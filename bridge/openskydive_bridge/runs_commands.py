@@ -129,6 +129,7 @@ NOT_NAMED = ("Not run: this call does not show which app gets its input, and tha
 NOT_OPEN = ("Not run: openSkydive finds no open app with this name, so it cannot tell what the app does with input. "
             "Open it in a call of its own, or take its name from computer.list_apps(), then send the input in the next call.")
 SOME_APP = Message("ask.someApp")
+_QUOTES = str.maketrans(dict.fromkeys('"“”„‟＂″', "'"))  # none in a name can look like the end of the name
 # Roles of an element that a click only puts the focus or the cursor in; any other (a button, a menu item) may act.
 _CLICK_IS_FOCUS = ("text area", "text field", "edit", "text entry", "text", "static text", "document", "scroll area",
                    "scroll pane", "group", "pane", "window", "terminal", "tab", "tab item", "radio button")
@@ -141,13 +142,14 @@ class Found:
     """What a step would run, for the question about it."""
 
     question: Message | None  # the question's words in place of the step's title; None: ``about`` the title
-    where: str
+    where: str | Message  # a ``Message``: that the app runs commands is not known
     sites: list[Site] = field(default_factory=list)
     more: bool = False  # the step sends other input too, which ``question`` does not tell of
+    unsure: bool = False  # of an app that ``question`` tells of, it is not known that it runs commands
 
     def about(self, step: str) -> Message:
         """The step's title with where it may run something that cannot be shown."""
-        note = Message("ask.inSomeApp", step=step) if self.where == SOME_APP else Message("ask.inApp", step=step, where=self.where)
+        note = Message("ask.inMaybe" if isinstance(self.where, Message) else "ask.inApp", step=step, where=self.where)
         return note if step else note.worded(note.strip())
 
 
@@ -377,8 +379,7 @@ class CommandInput:
         if site.method not in TYPES:
             return False
         if site.text is not None:
-            key = site.method == "press_key"
-            enters = chord(site.text) <= _ENTER if key else "\n" in site.text or "\r" in site.text
+            key, enters = site.method == "press_key", _enters(site)
             if enters and self._ends_a_name(site, reading, apps):
                 return False
             if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES):
@@ -391,22 +392,27 @@ class CommandInput:
                   and any(name in apps.files for name in self._known_as(app, apps)) for app in targets)
 
     def _ends_a_name(self, site: Site, reading: Reading, apps: Apps) -> bool:
-        """Whether this Enter only ends a file's name that is open for typing: nothing but the name is typed between
-        the key that opens it, or the step's start where it is open already, and this."""
+        """Whether this Enter only ends a file's name that is open for typing."""
+        return self._name_since(site, reading, apps) is not None
+
+    def _name_since(self, site: Site, reading: Reading, apps: Apps) -> tuple[int, int] | None:
+        """Where the code opens the file's name that this Enter ends, or its start where one is open already. Nothing but
+        the name is typed in between, and only there."""
         def types_it(other: Site) -> bool:
-            return other.method in ("type_text", "paste") and other.text is not None and not re.search(r"[\r\n]", other.text)
+            return (other.method in ("type_text", "paste") and other.text is not None and not re.search(r"[\r\n]", other.text)
+                    and _one_place(other, site) and other.window in (None, site.window))
 
         lines = (site.text or "").splitlines() if site.method != "press_key" else []
-        if not _straight(reading.code) or len(lines) > 1:  # the second line's Enter opens something
-            return False
+        if not reading.ordered or len(lines) > 1:  # the second line's Enter opens something
+            return None
         for other in sorted(_before(site, reading), key=lambda other: other.place, reverse=True):
-            if other.method == "press_key" and other.text is not None and chord(other.text) in _NAMES_A_FILE:
-                return other.window == site.window
+            if _opens_a_name(other):
+                return other.place if _opens_it_for(other, site) else None
             if other.method not in HARMLESS and not types_it(other):
-                return False
+                return None
         title = next((title for app in self._targets(site, reading) if isinstance(app, App)
                       if (title := self._windows.get((plain(app.selector), site.window)))), None)
-        return apps.all_naming if title is None else title in apps.naming
+        return (0, 0) if (apps.all_naming if title is None else title in apps.naming) else None
 
     def _unclear(self, site: Site, reading: Reading, apps: Apps) -> str | None:
         """Why this call does not tell whether an app would run this input."""
@@ -419,11 +425,13 @@ class CommandInput:
             return NOT_OPEN
         if site.method not in TYPES:
             return None
+        since = self._name_since(site, reading, apps) if _enters(site) and self._to_files(targets, apps, any) else None
+        if since is not None and any(since < place < site.place for place in reading.refocus):
+            return MAY_HAVE_MOVED  # the Enter would not go to the name; in a step of its own it is seen where it goes
         before = _before(site, reading)
-        if _straight(reading.code) and self._to_files(targets, apps, all):
+        if reading.ordered and self._to_files(targets, apps, all):
             # The key that opens a file's name puts the keyboard there, wherever a click before it was.
-            named = max((other.place for other in before if other.method == "press_key" and other.text is not None
-                         and chord(other.text) in _NAMES_A_FILE and other.window == site.window), default=None)
+            named = max((other.place for other in before if _opens_it_for(other, site)), default=None)
             before = [other for other in before if named is None or other.place > named]
         if _runs_nothing(site):
             # Text with no line's end runs nothing in a command line that a click opens. One that is open is known, unless
@@ -505,7 +513,7 @@ class CommandInput:
         """The place, when all a step does is type text it shows, with no line break, into it."""
         quiet = all(site.method in ("type_text", "paste") and site.text is not None
                     and "\n" not in site.text and "\r" not in site.text for site in sites)
-        app = self._one_app(sites) if quiet and _straight(reading.code) else None
+        app = self._one_app(sites) if quiet and _straight(reading) else None
         places = {_Place(app, site.elements, site.window) for site in sites} if app is not None else set()
         place = next(iter(places)) if len(places) == 1 else None
         return place if place and len(place.elements) <= 1 and place.window != UNKNOWN else None
@@ -514,7 +522,7 @@ class CommandInput:
         """Only Enter, where the text is: in the same window, and in its element or in no other."""
         enter = (len(sites) == 1 and sites[0].method == "press_key" and sites[0].text is not None
                  and sites[0].text.strip().casefold() in _ENTER)
-        return (enter and _straight(reading.code) and not reading.refocuses and self._one_app(sites) == typed.app
+        return (enter and _straight(reading) and not reading.refocuses and self._one_app(sites) == typed.app
                 and sites[0].window == typed.window and sites[0].elements in (frozenset(), typed.elements))
 
     # --- the question
@@ -522,9 +530,10 @@ class CommandInput:
     def _question(self, sites: list[Site], reading: Reading, apps: Apps) -> Found:
         where = self._where(sites, reading, apps)
         typed = [site for site in sites if site.method in TYPES]
+        unsure = any(isinstance(self._where([site], reading, apps), Message) for site in typed)
         if not typed:
             return Found(None, where, sites)
-        straight = _straight(reading.code)
+        straight = _straight(reading)
         if len(typed) == 1 and typed[0].method == "press_key" and typed[0].text is not None:
             press = "ask.pressPaste" if chord(typed[0].text) in _PASTES else "ask.press"
             question = Message(press, key=self._fit(typed[0].text), where=where)
@@ -537,7 +546,7 @@ class CommandInput:
             question = Message("ask.codeDecides" if len(typed) == 1 else "ask.codeDecidesWhich", step=question)
         if any(site.method == "paste" and len((site.text or "").splitlines()) > 1 for site in typed):
             question = Message("ask.lineByLine", step=question)
-        return Found(question, where, sites)
+        return Found(question, where, sites, unsure=unsure)
 
     def _runs_what(self, typed: list[Site], reading: Reading, apps: Apps, straight: bool) -> Message:
         groups: list[tuple[str, list[str | None]]] = []  # what goes to one app in a row, app by app
@@ -565,14 +574,22 @@ class CommandInput:
         words = [NOT_SHOWN if part is None else f'"{self._fit(part)}"' for part in shown or [None]]
         return reduce(lambda before, what: Message("ask.then" if straight else "ask.also", before=before, what=what), words)
 
-    def _where(self, sites: list[Site], reading: Reading, apps: Apps) -> str:
+    def _where(self, sites: list[Site], reading: Reading, apps: Apps) -> str | Message:
+        """The app that runs commands; a ``Message`` where that is not known of it."""
         named = [app for site in sites for app in self._targets(site, reading)]
         for app in sorted((a for a in named if isinstance(a, App)), key=lambda a: a.selector):
             if self._kind(app, apps) is not None and plain(app.selector) in apps.commands | apps.launchers | apps.hosts:
                 return self._fit(app.selector)
         if FRONT in named and apps.front is not None and apps.front_name:
             return self._fit(apps.front_name)
-        return SOME_APP
+        return self._maybe(named)
+
+    def _maybe(self, named: list[object]) -> Message:
+        """The one app it can be, by the name in the call or the driver's for its id. Not its window: a page picks that title."""
+        app = named[0] if len(set(named)) == 1 else None
+        if not isinstance(app, App) or self.names.unsure(app.selector):
+            return SOME_APP
+        return Message("ask.maybeApp", app=f'"{self._fit(app.selector).translate(_QUOTES)}"')
 
     def _fit(self, text: str) -> str:
         """The text with keys taken out, nothing invisible in it. Never cut: the person agrees to all of it."""
@@ -620,9 +637,31 @@ class _Place:
 
 def _before(site: Site, reading: Reading) -> list[Site]:
     """The input that may come before this one: by its place in the code, or any where that is not the order."""
-    if _straight(reading.code):
+    if reading.ordered:
         return [other for other in reading.sites if other.place < site.place]
     return [other for other in reading.sites if other is not site]
+
+
+def _enters(site: Site) -> bool:
+    """Whether an Enter is all this key does, or is in this text."""
+    if site.text is None:
+        return False
+    return chord(site.text) <= _ENTER if site.method == "press_key" else "\n" in site.text or "\r" in site.text
+
+
+def _opens_a_name(site: Site) -> bool:
+    return site.method == "press_key" and site.text is not None and chord(site.text) in _NAMES_A_FILE
+
+
+def _opens_it_for(other: Site, site: Site) -> bool:
+    """Whether the key ``other`` has surely opened a file's name in the window that ``site`` types into."""
+    return (_opens_a_name(other) and _one_place(other, site) and other.window == site.window != UNKNOWN
+            and site.surely_after(other))
+
+
+def _one_place(other: Site, site: Site) -> bool:
+    """Whether both go to one app, and the code tells which."""
+    return other.apps == site.apps and len(site.apps) == 1
 
 
 def _runs_nothing(site: Site) -> bool:
@@ -650,15 +689,16 @@ def _role_of(label: str, roles: tuple[str, ...]) -> bool:
     return any(text == role or (text.startswith(role) and not text[len(role)].isalnum()) for role in roles)
 
 
-def _straight(code: str) -> bool:
-    """Whether every line of the code runs once, in order: no loop, branch or function, but for reads that may fail."""
-    try:
-        tree = ast.parse(code)
-    except (SyntaxError, ValueError):
-        return False
-    repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) for line in tree.body)
-            and not any(isinstance(node, repeats) for node in ast.walk(tree)))
+def _straight(reading: Reading) -> bool:
+    """Whether all the input of a step that ran to its end was sent, once and in order, and nothing in it hides that
+    something failed: the window with the text may have closed. What the code does with what it read does not count."""
+    return reading.whole and not _hides_a_failure(ast.parse(reading.code))
+
+
+def _hides_a_failure(node: ast.AST) -> bool:
+    if isinstance(node, (ast.Try, ast.TryStar)):
+        return not _only_reads(node)
+    return isinstance(node, (ast.With, ast.AsyncWith)) or any(map(_hides_a_failure, ast.iter_child_nodes(node)))
 
 
 CLOSED_SAID = " so the whole app is read."
@@ -668,9 +708,10 @@ def _only_reads(line: ast.stmt) -> bool:
     if not isinstance(line, ast.Try):
         return False
     inside = list(ast.walk(line))
+    more = (ast.NamedExpr, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
     return (all(isinstance(node, (ast.Try, ast.Expr, ast.If, ast.Raise)) for node in inside if isinstance(node, ast.stmt))
             and any(isinstance(node, ast.Constant) and str(node.value).endswith(CLOSED_SAID) for node in inside)
-            and any(isinstance(node, ast.Raise) for node in inside) and not any(isinstance(node, ast.NamedExpr) for node in inside)
+            and any(isinstance(node, ast.Raise) for node in inside) and not any(isinstance(node, more) for node in inside)
             and all((isinstance(call.func, ast.Attribute) and call.func.attr == "read")
                     or (isinstance(call.func, ast.Name) and call.func.id in ("print", "str"))
                     for call in inside if isinstance(call, ast.Call)))

@@ -26,7 +26,7 @@ Remove when: the pinned commit reports ended applications on Windows.
 Test: tests/regression/test_windows_closed_apps.py; the native rules in tests/native/windows/ApplicationEndTests.cs
 
 diff --git a/computer_use_engine/interaction/application_reopen.py b/computer_use_engine/interaction/application_reopen.py
-index f002e31535579d3492085987d3054e40da7ed3d6..5b2dcb94924e03ca5d5005fa67fd1ba591ec7003 100644
+index 885d2acc18f91c995a29db765a9fd66b7c0fcff5..d3f0d102c176b416b03258864da8a5b8b5b9c147 100644
 --- a/computer_use_engine/interaction/application_reopen.py
 +++ b/computer_use_engine/interaction/application_reopen.py
 @@ -19,6 +19,14 @@ from computer_use.session.results import action_result
@@ -43,8 +43,8 @@ index f002e31535579d3492085987d3054e40da7ed3d6..5b2dcb94924e03ca5d5005fa67fd1ba5
 +)
  ONLY_DESKTOP = "only the desktop and taskbar, no folder window"
  ONLY_DESKTOP_HINT = (
-     "Only the desktop and taskbar are open. "
-@@ -55,6 +63,10 @@ def has_working_window(directory):
+     "Only the desktop and taskbar are open, no folder window. "
+@@ -56,6 +64,10 @@ def has_working_window(directory):
  
  def can_reopen_application(controller, directory):
      """Use completeness of window roots independently of gaps in attached menu content."""
@@ -55,7 +55,7 @@ index f002e31535579d3492085987d3054e40da7ed3d6..5b2dcb94924e03ca5d5005fa67fd1ba5
      return (
          "nativeBackgroundApplicationReopen" in controller.transport.capabilities
          and not has_working_window(directory)
-@@ -62,6 +74,11 @@ def can_reopen_application(controller, directory):
+@@ -63,6 +75,11 @@ def can_reopen_application(controller, directory):
      )
  
  
