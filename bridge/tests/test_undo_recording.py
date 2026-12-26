@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import code_loop, undo_recording
-from openskydive_bridge.arbiter import pause_button, resume_button
+from openskydive_bridge.arbiter import pause_button, resume_button, voice_resume, voice_soft_hold
 from openskydive_bridge.id_ledger import STALE_IDS
 from openskydive_bridge.live_brain import translate
 from openskydive_bridge.plan_steps import Expect, Step, step_code
@@ -132,6 +132,13 @@ class Task:
 
 
 ADA = [(("text field Name",), "", "Ada")]
+
+
+def seen_given_back(task) -> list[bool]:
+    """Each time the Authorizer is asked just before a call is sent; True: it is not, and what the yes held is given back."""
+    asked, real = [], task.authorize.before_dispatch
+    task.authorize.before_dispatch = lambda *, cancelled=False: (asked.append(cancelled), real(cancelled=cancelled))[1]
+    return asked
 
 
 async def test_a_plan_step_is_kept_with_the_text_before_and_after():
@@ -265,21 +272,63 @@ async def test_a_slow_read_ends_before_the_typing_is_sent_and_takes_none_of_its_
 
 
 async def test_a_read_the_driver_never_answers_ends_in_a_reset_and_nothing_is_typed_by_an_old_number(monkeypatch):
-    monkeypatch.setattr(code_loop, "READ_CALL_LIMIT", 0.05)
+    monkeypatch.setattr(undo_recording, "LIMIT_S", 0.05)
     task = Task()
     task.window.reads_until = asyncio.Event()
+    given_back = seen_given_back(task)
     out = await asyncio.wait_for(task.step(NAME), 2)
     assert not out.success and out.error.startswith(STALE_IDS) and task.window.fields[5] == ""
-    assert task.agent.session == 1 and task.window.resets == 1
+    assert task.agent.session == 1 and task.window.resets == 1 and given_back.count(True) == 1
+
+
+@pytest.mark.parametrize("why", ["never answered", "paused"])
+async def test_a_call_not_sent_because_of_its_read_is_told_as_not_started(why, monkeypatch):
+    monkeypatch.setattr(undo_recording, "LIMIT_S", 0.05 if why == "never answered" else 60)
+    task = Task()
+    task.window.reads_until = asyncio.Event()
+    assert await task.authorize("Type", NAME) is None
+    calling = asyncio.ensure_future(task.agent._recorded({"title": "Type"}, NAME, lambda: pytest.fail("sent")))
+    await task.window.reading.wait()
+    if why == "paused":
+        task.arbiter.signal(pause_button("Paused"), running=True)
+    assert (await asyncio.wait_for(calling, 2)).started is False
 
 
 async def test_a_read_the_driver_never_answers_after_the_typing_does_not_lose_its_result(monkeypatch):
-    monkeypatch.setattr(code_loop, "READ_CALL_LIMIT", 0.05)
+    monkeypatch.setattr(undo_recording, "LIMIT_S", 0.05)
     task = Task()
     task.window.slow_after_typing = True
     out = await asyncio.wait_for(task.step(NAME), 2)
     assert out.success and [did for did in task.window.did if did[0] == "typed"] == [("typed", 5)]
     assert task.undo.stopped and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
+
+
+async def test_speech_that_begins_after_the_yes_refuses_the_typing_at_once_as_without_a_record():
+    notes = []
+    for undo in (UndoLog(), None):
+        task = Task()
+        task.authorize.undo = undo
+        assert await task.authorize("Type", NAME) is None
+        task.arbiter.signal(voice_soft_hold())
+        out = await asyncio.wait_for(task.toolkit.call("computer_use", {"title": "Type", "code": NAME}), 1)
+        assert not out.success and task.window.did == [] and task.window.resets == 0
+        notes.append(out.error)
+    assert notes[0] == notes[1]
+
+
+@pytest.mark.parametrize("hold, resets", [(voice_soft_hold(), 0), (pause_button("Paused"), 1)], ids=["speech", "pause"])
+async def test_a_hold_while_the_text_is_typed_delays_no_result_and_the_next_fields_are_kept(hold, resets):
+    task = Task()
+    task.window.names["held"] = lambda: task.arbiter.signal(hold)
+    out = await asyncio.wait_for(task.step(NAME + "\nheld()"), 1)
+    if not resets:
+        assert out.success
+    assert task.window.fields[5] == "Ada" and not task.undo.stopped
+    task.arbiter.signal(voice_resume() if not resets else resume_button())
+    task.agent.ledger.given('computer.app("Shop").read(view="tree", full=True)', TREE)
+    task.agent.ledger.plan()
+    await task.step('computer.app("Shop").element(6).type_text("2")')
+    assert [(f.before, f.after) for f in task.undo.fields] == [("1", "12")]
 
 
 @pytest.mark.parametrize("goes_on", [False, True])
@@ -295,6 +344,7 @@ async def test_a_pause_during_the_read_takes_effect_at_once_and_nothing_is_typed
     assert not out.success and task.window.fields[5] == "" and task.window.resets == 1
     assert "may have" not in out.error, "nothing was sent"
     assert task.undo.fields == [] and task.undo.not_kept == []
+    assert not task.undo.stopped, "the later fields of the request are still read"
 
 
 async def test_a_stop_during_the_read_gives_back_what_the_yes_held():
@@ -302,9 +352,7 @@ async def test_a_stop_during_the_read_gives_back_what_the_yes_held():
     task.window.reads_until = asyncio.Event()
     typing = asyncio.ensure_future(task.step(NAME))
     await task.window.reading.wait()
-    given_back = []
-    real = task.authorize.before_dispatch
-    task.authorize.before_dispatch = lambda *, cancelled=False: (given_back.append(cancelled), real(cancelled=cancelled))[1]
+    given_back = seen_given_back(task)
     typing.cancel()
     with pytest.raises(asyncio.CancelledError):
         await typing
@@ -371,11 +419,11 @@ async def test_text_that_grew_long_since_it_was_shown_is_not_kept():
 
 
 async def test_the_run_log_gets_the_time_of_both_reads_and_the_number_of_fields_and_no_text(monkeypatch):
-    clock = iter([10.0, 10.01, 20.0, 20.02044])
+    clock = iter([10.0, 11.0, 20.0, 20.02044])  # a read of just SLOW_S is not slow
     monkeypatch.setattr(undo_recording, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     task = Task()
     await task.step(NAME)
-    assert [fields for event, fields in task.marks if event == "undo_read"] == [{"ms": 30.4, "fields": 1, "stopped": False}]
+    assert [fields for event, fields in task.marks if event == "undo_read"] == [{"ms": 1020.4, "fields": 1, "stopped": False}]
 
 
 @pytest.mark.parametrize("undo", [None, UndoLog()])
@@ -386,11 +434,11 @@ async def test_without_a_record_or_without_input_nothing_is_read(undo):
     assert task.read == set() and "undo_read" not in [event for event, _ in task.marks]
 
 
-async def test_a_call_with_no_code_goes_on_as_it_is():
+async def test_a_call_with_no_code_goes_on_as_it_is(caplog):
     task = Task()
 
     async def answers(name, inputs):
         return SimpleNamespace(success=False, error="code is missing", data={"content": "code is missing"})
 
     out = await task.agent._limited_call(answers, "computer_use", {"title": "Type"})
-    assert out.error == "code is missing" and task.undo.others == []
+    assert out.error == "code is missing" and task.undo.others == [] and caplog.text == ""

@@ -41,6 +41,7 @@ from . import open_first
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 from .undo_log import typed_fields
+from . import undo_recording
 from .undo_recording import Recording
 
 GATED_TOOL = "computer_use"
@@ -726,7 +727,19 @@ class RealAgent:
         app = fields[0][0] if fields else ""
         return Recording(undo, str(inputs.get("title") or ""), app, authorize.app_name_of(code) if fields else None,
                          {number: authorize.labels_of(number) for _, number in fields}, did_more, self.session,
-                         lambda look: limited(lambda: self._bridge_look(look), look, authorize.held, worker=self._worker))
+                         self._look_unless_held)
+
+    async def _look_unless_held(self, code: str) -> Any:
+        """A read for an undo, or None when the run is held before or while it is made. It never waits for a hold to end:
+        the call it belongs to is refused then, or has its result already."""
+        authorize = self._authorize
+        holds = authorize.holds
+
+        async def look():
+            return await self._bridge_look(code) if authorize.free else None
+
+        reply = await limited(look, code, authorize.held, worker=self._worker, prepare=undo_recording.LIMIT_S)
+        return None if isinstance(reply, Cut) and authorize.holds != holds else reply
 
     def _rereads(self) -> bool:
         """Whether a call refused for its numbers is answered with a new read (a live brain looks again itself)."""

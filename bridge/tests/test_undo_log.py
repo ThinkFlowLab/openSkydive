@@ -177,6 +177,6 @@ def test_the_record_is_bounded_and_says_so():
         log.add(field("", "x", number=number))
         log.leave_out("text field N", Why.UNREAD)
         log.did_more("Click")
+        assert log.dropped is (number >= MAX_FIELDS)
     assert len(log.fields) == len(log.not_kept) == len(log.others) == MAX_FIELDS
     assert (log.fields[0].key, log.not_kept[0], log.others[0]) == ((0, 0), NotKept("text field N", Why.UNREAD), "Click")
-    assert log.dropped

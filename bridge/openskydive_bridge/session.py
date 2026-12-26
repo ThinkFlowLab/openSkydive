@@ -1245,6 +1245,7 @@ class Session:
                 finished, result = True, summary
         finally:
             authorize.ended(stopped)
+            authorize.undo = None  # only the session has the record now, and forgets it in time
             self._forget_typing_later()
             for watcher in watchers:
                 watcher.cancel()

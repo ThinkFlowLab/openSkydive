@@ -14,13 +14,15 @@ from .element_labels import identity
 from .plan_runner import Reply
 from .undo_log import Field, UndoLog, Why, read_code, texts, whole_or_why, why_not_read, window_title
 
+LIMIT_S = 15.0  # a read with no answer by then is cut and the driver reset, as a call that sends input is (code_loop)
 SLOW_S = 1.0  # an app whose read takes longer is not read again for the same request
 AGAIN, AGAIN_S = 3, 0.15  # reads of a field that still shows its old text, and the time between them
 
 
 @dataclass
 class Recording:
-    """One call that types into fields of one app. ``look`` makes a read of the bridge's own, ended by a pause or a stop."""
+    """One call that types into fields of one app. ``look`` makes a read of the bridge's own: its answer, or None when the run
+    was held (a pause, the person speaking), which says nothing of the app."""
 
     undo: UndoLog
     title: str
@@ -29,7 +31,7 @@ class Recording:
     words: dict[int, list[str]]  # what the run was shown of each field typed into
     did_more: bool  # whether the call sends other input too
     session: int
-    look: Callable[[str], Awaitable[Reply | Cut | str]]
+    look: Callable[[str], Awaitable[Reply | Cut | str | None]]
     read_ms: float = 0.0
     _before: dict[int, str | None] = field(default_factory=dict)
 
@@ -86,16 +88,18 @@ class Recording:
         return now
 
     async def _read(self) -> dict[int, str | None]:
-        """The texts of the fields that may be read; empty when a read failed."""
+        """The texts of the fields that may be read; empty when a read failed or the run is held."""
         if not self._open or self.undo.stopped:
             return {}
         started = time.monotonic()
         try:
             reply = await self.look(read_code(self.app, tuple(self._open)))
-        except Exception:  # noqa: BLE001 - as a read that failed: the typing goes on, and the run log says so
-            reply = None
+        except Exception as error:  # noqa: BLE001 - as a read that failed: the typing goes on, and the run log says so
+            reply = type(error).__name__
         took = time.monotonic() - started
         self.read_ms += took * 1000
+        if reply is None:
+            return {}
         answered = isinstance(reply, Reply) and reply.ok
         self.undo.stopped = took > SLOW_S or not answered
         return texts(reply.text) if answered else {}

@@ -86,6 +86,19 @@ async def test_a_call_under_way_when_private_mode_changes_leaves_nothing_behind(
     await overlay.send("stop", task="t1")
 
 
+async def test_only_the_session_holds_the_record_once_a_task_is_over():
+    seen, authorizers = [], []
+
+    async def run(on_event, authorize):
+        authorizers.append(authorize)
+        return await types("a", seen=seen)(on_event, authorize)
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start()
+    await overlay.until("done")
+    assert seen == [overlay.session._undo] and authorizers[0].undo is None  # noqa: SLF001
+
+
 async def test_the_typing_is_forgotten_after_a_while_counted_from_its_own_request(monkeypatch):
     monkeypatch.setattr(session_module, "KEEP_S", 0.1)
     overlay = Overlay(Scripted(types("a"), types("b"), types("c")))
