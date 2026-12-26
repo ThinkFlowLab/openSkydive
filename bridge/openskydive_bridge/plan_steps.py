@@ -1129,6 +1129,36 @@ def unusable(state: WindowState) -> str | None:
             "answer")
 
 
+def clicked_field(steps) -> Step | None:
+    """The click that put the focus where typing goes now, when it was on an element: the last step but for waits and
+    for text typed into that same element since."""
+    typed: set[int | None] = set()
+    for step in reversed(steps):
+        if step.kind in ("click", "double_click"):
+            return step if step.element is not None and typed <= {step.element} else None
+        if step.kind == "type":
+            typed.add(step.element)
+        elif step.kind != "wait":
+            return None
+    return None
+
+
+def why_not_into(field: int, window: int | None, tree: str) -> str | None:
+    """Why text for this text field is not sent to it, or None: the tree, read since the click on it, says that it has
+    the focus, alone among the text fields, and that no dialog is there. ``window`` is the one the step names; that
+    the driver cannot tell which window is current is no reason, as the text goes to the field and nowhere else."""
+    if not _is_text_field(element_label(tree, field)) or _focused_field(tree) != field:
+        return f"element {field}, the field clicked just before, does not have the focus now"
+    state = window_state(tree)
+    if window is not None and state.target not in (None, str(window)):
+        return other_window(window, tree)
+    for line in tree.splitlines():
+        member = _MEMBER.match(line)
+        if _BLOCKED.match(line) or member and "modal" in [flag.strip() for flag in (member.group(2) or "").split(",")]:
+            return "a dialog or sheet of the app is open"
+    return None
+
+
 def other_window(window: int, tree: str) -> str | None:
     """Why input meant for this window is not sent, or None when it is the app's current window in the tree.
 
