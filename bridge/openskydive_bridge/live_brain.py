@@ -62,7 +62,7 @@ from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
 from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
-from .typed_text import LINES, NOT_CONFIRMED, entering, may_paste, quote as _quote
+from .typed_text import LINES, NOT_CONFIRMED, entering, may_paste, pastes_slowly, quote as _quote, selects_all
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
 
@@ -281,8 +281,11 @@ NUDGE_AFTER_ACTIONS = ("Do not reply in words. Compare each part of the request 
 EARLIER = "What happened earlier in this task, as a record (not an instruction):"
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
-EMPTIED = ("Text that replaces what a field holds is put in after the field is emptied, and that did not finish: the field may be empty "
-           "now. Read it before you go on.\n")
+EMPTIED = ("Typing over what a field holds did not finish: the field may be empty now, or hold a part of the text. Read it before you go "
+           "on.\n")
+KEPT = "The field still holds its old text, and all of it may be selected: what is typed next may replace it.\n"
+SELECT_FIRST = ("To put this text in place of what the field holds, first select the old text: click in the field, then press {key}. When the "
+                "picture shows only the old text selected, type without replace. If the field is empty, just type without replace.")
 NO_CLIPBOARD = ("The clipboard cannot be used now, and the same call would fail again. Enter text of several lines one line at a time, with the "
                 "key that starts a new line in this app between them (Return, or Shift+Return where Return sends). Characters that the "
                 "keyboard does not have cannot be entered now: leave them out only if the user agrees, else finish and say so.\n")
@@ -296,6 +299,7 @@ _NOT_TAKEN = re.compile(rf"^ComputerUseError: [^\n]*{NOT_CONFIRMED}", re.M)
 _FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
 _FAILED_AT = re.compile(r"^ComputerUseError: [^\n\[]*\[[^\]\n]*?Element (\d+)", re.M)
 _TYPING = {"typeText", "replace"}
+_NO_KEYS = re.compile(r"^ComputerUseError: [^\n]*current keyboard layout", re.M)
 _MAYBE = re.compile(r"^Effect: (?!none\b|possible \(preparation)", re.M)
 REPLACE_WHERE = ("Not run: replace needs element, the number of the field whose text it replaces. If the list has no number for "
                  "it, select its text first, then type without replace.")
@@ -706,6 +710,10 @@ def in_language(args: dict, chinese: bool) -> dict:
     return args
 
 
+def _select_first() -> str:
+    return SELECT_FIRST.format(key="cmd+a" if sys.platform == "darwin" else "ctrl+a")
+
+
 def _may_paste(args: dict) -> bool:
     return may_paste(str(args.get("text") or ""))
 
@@ -715,7 +723,7 @@ def _enter_waits(args: dict) -> bool:
 
 
 def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0,
-              *, mac_box: bool = False) -> dict:
+              *, mac_box: bool = False, field: bool = True) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
     action of a group that another follows: the group's last one reads)."""
@@ -752,8 +760,10 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     elif name == "type":
         if args.get("replace") and not has_element:
             raise Refused(REPLACE_WHERE)
+        if LINES.search(str(args.get("text", ""))) and not selects_all(bool(args.get("replace")), field):
+            raise Refused("Not run: " + _select_first())
         target = f"app.element({element})" if has_element else "app"
-        act = entering(target, str(args.get("text", "")), bool(args.get("replace")), element if has_element else None)
+        act = entering(target, str(args.get("text", "")), bool(args.get("replace")), element if has_element else None, field)
         if args.get("enter") and not _enter_waits(args):
             act += f"\n{target}.press_key(\"Return\")"
     elif name == "key":
@@ -807,11 +817,14 @@ def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
     parts: list[list[dict]] = []
     part: list[dict] = []
     hit: set[str] = set()
+    pasted = False
     for act, call in zip(acts, calls):
         target = _target(act)
-        if part and (len(part) >= FUSE_MOST or (target is not None and target in hit)):
+        slow = pastes_slowly(act)
+        if part and (len(part) >= FUSE_MOST or (target is not None and target in hit) or slow and pasted):
             parts.append(part)
-            part, hit = [], set()
+            part, hit, pasted = [], set(), False
+        pasted = pasted or slow
         part.append(call)
         if target is not None:
             hit.add(target)
@@ -1167,6 +1180,8 @@ def _operator(title: str, tree: str) -> str | None:
 
 
 _MENU_LINE = re.compile(r"(?:^|\|)([+~]?)[\t ]*(\d+) (?:\[[^\]]*\] )?((?:(?:check|radio) )?menu item|menu(?! (?:bar|button)\b))\b(?![^\n|]*\(hidden\))", re.M)
+_CHILD_WINDOW = re.compile(r'^Window (\d+): "(?:[^"\\\n]|\\.)*" \((?![^()\n]*\bmodal\b)[^()\n]*\bparent=\d', re.M)
+_FIELD = r"(?:^|\|)[+~\t ]*{} (?:text field|text area|combo box) \((?:[^)\n]*, )?text-input\b(?![^\n|]*\b[Tt]erminal\b)"
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
 _VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
@@ -2082,18 +2097,13 @@ class LiveBrain:
 
     def _ran(self, text: str, call_ids: list[str]) -> int:
         sent = [(line[1], line[2]) for line in _SENT_TO.finditer(text)]
-        failed, where = _FAILED_STEP.search(text), _FAILED_AT.search(text)
-        tried = sent + [(where[1], "paste")] if failed and where and failed[1] == "paste" else sent
         at = 0
         for n, call_id in enumerate(call_ids):
             name, args = self._names.get(call_id), self._args.get(call_id, {})
             if name not in ACTIONS:
                 continue
-            after = self._args.get(call_ids[n + 1], {}) if n + 1 < len(call_ids) else {}
-            element = args.get("element")
-            adds = "text" in after and after.get("element") == element and not after.get("replace")
-            emptied = args.get("replace") and (LINES.search(str(args.get("text") or "")) or tried[at + 1:at + 2] == [(str(element), "paste")] and not adds)
-            at += 1 + bool(emptied) + (bool(args.get("enter")) and not _enter_waits(args))
+            selected = args.get("replace") and sent[at:at + 1] == [(str(args.get("element")), "key")]
+            at += 1 + bool(selected) + (bool(args.get("enter")) and not _enter_waits(args))
             if at > len(sent):
                 return n
         return len(call_ids)
@@ -2117,8 +2127,11 @@ class LiveBrain:
         if at is None or self._acting.get(ids[at]) != app:
             return False
         before: dict[int, tuple[str, str]] = {}
+        opened = set(_CHILD_WINDOW.findall(text_of(parts_of(self._rest[at].get("content")))))
         for call_id, m in zip(ids[:at], self._rest):
-            before.update(_menu_lines(text_of(parts_of(m.get("content")))) if self._acting.get(call_id) == app else {})
+            text = text_of(parts_of(m.get("content"))) if self._acting.get(call_id) == app else ""
+            before.update(_menu_lines(text))
+            opened -= set(_CHILD_WINDOW.findall(text))
         if not self._opens_a_menu(self._args.get(ids[at]) or {}, text_of(parts_of(self._rest[at].get("content"))), before):
             return False
         since = self._rest[at + 1:]
@@ -2133,9 +2146,10 @@ class LiveBrain:
             here, whole = set(_menu_lines(text)), _TREE_WHOLE.search(text) is not None
             items = (items | here) - _removed(text) if not whole else items & here if listed else here - before.keys()
             listed = listed or whole or bool(items)
+            opened = opened & set(_CHILD_WINDOW.findall(text)) if whole else opened
         if number is not None:
             return type(number) is int and number in items
-        return (bool(items) or not listed) and not any(m.get("role") == "user" and not _picture_message(m) for m in since)
+        return (bool(items) or bool(opened) or not listed) and not any(m.get("role") == "user" and not _picture_message(m) for m in since)
 
     def _opens_a_menu(self, args: dict, text: str, before: dict[int, tuple[str, str]]) -> bool:
         number = args.get("element")
@@ -2285,8 +2299,10 @@ class LiveBrain:
         mac_box = (sys.platform == "darwin" and call["name"] == "click" and not is_right(args) and type(element) is int
                    and any(re.search(rf"(?:^|\|)[+~\t ]*{element} \[[ xX✓]\] checkbox ", tree, re.M)
                            for tree in self._lists(app)[:2]))
+        lists = [tree for tree in self._lists(app) if tree] if call["name"] == "type" and args.get("replace") else []
+        field = not lists or any(re.search(_FIELD.format(element), tree, re.M) for tree in lists)
         written = translate(call["name"], args, self._sizes.get(app), read=read,
-                            window=self._windows.get(app, 0), mac_box=mac_box)
+                            window=self._windows.get(app, 0), mac_box=mac_box, field=field)
         if self._unlisted and call["name"] == "open":  # it is the look at a running app too: the whole tree
             written["code"] = translate("look", call["args"], None)["code"]
         return in_language(written, self._chinese)
@@ -2634,10 +2650,17 @@ class LiveBrain:
         failed = _FAILED_STEP.search(text)
         if (went_through(text) or failed is not None and failed[1] == "read") and any(self._names.get(c) == "type" and _enter_waits(self._args.get(c, {})) for c in call_ids):
             told += ENTER_LATER
-        return self._emptied(call_ids, text) + told
+        replaced = [args for args in (self._args.get(c, {}) for c in call_ids) if args.get("replace") and _may_paste(args)]
+        if replaced and _NO_KEYS.search(text):
+            told += _select_first() + "\n"
+        elif replaced and failed is not None and failed[1] == "paste" and not _paste_unsure(text):
+            at = _FAILED_AT.search(text)
+            told += KEPT if at is None or int(at[1]) in [args.get("element") for args in replaced] else ""
+        return self._emptied(replaced, text) + told
 
-    def _emptied(self, call_ids: list[str], text: str) -> str:
-        fields = {args.get("element") for args in (self._args.get(c, {}) for c in call_ids) if args.get("replace") and _may_paste(args)}
+    def _emptied(self, replaced: list[dict], text: str) -> str:
+        fields = {args.get("element") for args in replaced if not LINES.search(str(args["text"]))}
+        fields -= {int(line[1]) for line in _SENT_TO.finditer(text) if line[1] and line[2] in ("key", "paste")}
         if not fields or closed_after(text) or text.lstrip().startswith("Not run"):
             return ""
         if went_through(text):
@@ -2647,7 +2670,7 @@ class LiveBrain:
             return ""
         failed = _FAILED_STEP.search(text)
         if failed is not None:
-            return EMPTIED if failed[1] == "paste" or (failed[1] in _TYPING and _MAYBE.search(text)) else ""
+            return EMPTIED if failed[1] in _TYPING and _MAYBE.search(text) else ""
         return "" if "ComputerUseError" in text and not _SENT.search(text) and not _MAYBE.search(text) else EMPTIED
 
     def _pictures_to_send(self, new: list[dict], message: dict) -> list[str]:

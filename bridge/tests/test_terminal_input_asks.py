@@ -319,7 +319,7 @@ def test_the_bridges_own_way_to_enter_a_text_calls_nothing_the_model_can_give_an
             raise Refused("not with the current keyboard layout")
 
     app = SimpleNamespace(type_text=type_text, paste=lambda text: did.append(text) or SimpleNamespace(detail=says))
-    app.element = lambda number: app
+    app.element, app.press_key = lambda number: app, lambda key: None
     for text, element, replace in (("\u00e9", None, False), ("\u00e9", 7, True), ("a\nb", None, False)):
         code = typed_text.entering("app", text, replace, element)
         called = {node.func.id for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}

@@ -18,6 +18,7 @@ UNLESS_TAKEN = """pasted = {paste}
 if not pasted.detail.endswith({taken}):
     raise ComputerUseError({{"code": "execution_unknown", "effect": "possible", "target": {target}, "detail": {said}}})"""
 LINES = re.compile(r"[\t\r\n\u2028\u2029]")
+_KEYLESS = re.compile(r"[^\n -?A-~]")
 
 
 def quote(text: Any) -> str:
@@ -32,17 +33,26 @@ def may_paste(text: str) -> bool:
     return LINES.search(text) is not None or _on_linux() and text != ""
 
 
-def entering(target: str, text: str, replace: bool, element: int | None) -> str:
+def pastes_slowly(act: str) -> bool:
+    return _on_linux() and ".paste(" in act and (".type_text(" not in act or _KEYLESS.search(act) is not None)
+
+
+def selects_all(replace: bool, field: bool) -> bool:
+    return not replace or field and _on_linux()
+
+
+def entering(target: str, text: str, replace: bool, element: int | None, field: bool = True) -> str:
     text = re.sub("\r\n?", "\n", text) if _on_linux() else text
     typed = f"{target}.type_text({quote(text)}{', replace=True' if replace else ''})"
     pasted = f"{target}.paste({quote(text)})"
     if _on_linux():
         pasted = UNLESS_TAKEN.format(paste=pasted, taken=quote(TAKEN), said=quote(NOT_CONFIRMED),
                                      target=quote(f"Element {element}" if element is not None else "paste"))
-    pasted = (f'{target}.type_text("", replace=True)\n' if replace else "") + pasted
+    pasted = (f'{target}.press_key("ctrl+a")\n' if replace else "") + pasted
     if LINES.search(text):
         return pasted
-    return UNLESS_NO_KEYS.format(typed=typed, pasted=pasted.replace("\n", "\n    ")) if may_paste(text) else typed
+    over = may_paste(text) and selects_all(replace, field)
+    return UNLESS_NO_KEYS.format(typed=typed, pasted=pasted.replace("\n", "\n    ")) if over else typed
 
 
 def as_typed(code: str) -> str:
