@@ -166,6 +166,9 @@ Every change to cloud voice is checked against this rule.
     waits. The ear never judged typed words, so a number that changes a typed task is asked about when the two differ.
   - *Anything else* (a sum, the volume) starts with the cloud's number and no question. Until 2026-12-26 two hearings had to
     agree everywhere. That refused right sums: the small recognizer here leaves out a syllable or writes another word.
+  - *How well the ear does it:* on 2026-12-26 Gemini judged 40 made-up sentences 3 times each. It called 6 of 60 that may do
+    harm harmless: 5 changes of a number ("改成五百"), which the app's own rule about the task still asks about, and once a
+    code to fill in, which nothing caught. It called 2 of 60 harmless ones harmful.
   - *What this does not catch:* a number that the cloud itself got wrong in a request the ear calls harmless, and one that
     both heard wrong. The question before a step is a second check only for the steps that ask: a button such as "捐款" or
     "打赏" does not ask today.
@@ -586,14 +589,19 @@ desktop agent still uses its own model and sharing settings.
   and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. The words that are a
   yes are in `bridge/openskydive_bridge/spoken_yes.json`, for 13 languages; "ok" alone is none. Ukrainian "так" alone is
   none either, because in Russian it only means "so": say "так, вірно" or "підтверджую". In another language no word is
-  a yes: press the button, or say "yes". It ends only the pause that the question made. A sentence with another
-  number ("no, 1900") corrects it and goes with the request. Another request or change
-  goes alone, and the bar says what was not sent.
+  a yes: press the button, or say "yes". The question is "is that right?", so "对", "是的", "没错", "correct" and "that's
+  right" answer it too; they allow no step. It ends only the pause that the question made.
+  Until a yes, nothing puts these words together with others or sends them. Another number ("不是，500", "make it 500")
+  takes the place of the one read back, and the whole request with this one number is asked about again. Another request, or the
+  whole request said again, goes alone: the bar says what was not sent, and if it has a number and may do harm it
+  gets a question of its own. The ear's kind (a change, or a request) tells the two apart. With a task running, a change that the ear calls
+  harmless goes to that task alone. The app never guesses at a correction that says part of the request again, has several
+  numbers, or goes on after its number: it asks about the user's own words.
   The bar and the panel show the question with two buttons. "Yes, that is right" does what a spoken yes does, and also
   ends a pause that your hand made on its way there, in the 2 seconds before the press. An older pause by your hand stays:
   the number goes to the task, and the task waits for Resume. "No, that is wrong" does what a no does. Neither allows a step: a step
   that needs your OK still asks. After an answer the app cannot place, such as a yes in a language that is not in the file,
-  nothing is sent, the question stays and only its buttons answer it. A yes said while a step's question is on screen too
+  nothing is sent and the question stays open for a yes. After talk that the ear answers, only its buttons answer it. A yes said while a step's question is on screen too
   counts for neither of them: the bar asks you to press a button. A no, a stop, another request or change, Resume, the
   end of the task, voice going off, or 2 minutes without an answer end the question, and the bar says what was not sent
   (not when you switch voice off yourself). The end of the question settles only that number. A change that did not get

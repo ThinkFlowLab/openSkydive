@@ -508,6 +508,53 @@ def corrects_number(words: str) -> bool:
     return any(value.kind or len(value.digits.lstrip("-")) >= 2 for value in _values(latin))
 
 
+_UNIT = r"(?: ?(?:元|块钱?|美元|欧元|人民币|dollars?|euros?|pounds?)(?![a-z]))"
+
+
+def _the_number(text: str) -> tuple[str, str, str, str, str] | None:
+    """The one number of a sentence, which may be read back and corrected: what stands before it, its currency sign, the
+    number, its unit of money and what stands after it. None with no number or with several. A single Han figure is no
+    number beside a longer one ("张三")."""
+    text = unicodedata.normalize("NFKC", text)
+    if not _HAN_TEXT.search(text):  # its other words keep their capitals
+        text = re.sub(_SPELLED.pattern, lambda said: _SPELLED.sub(_spelled, said[0].lower()), text, flags=re.IGNORECASE)
+    found = _numbers(text)
+    if len(found) > 1:
+        found = [match for match in found if len(match[0]) > 1 or match[0].isascii()]
+    if len(found) != 1:
+        return None
+    before, after = text[:found[0].start()], text[found[0].end():]
+    sign = re.search(r"[$€£¥] ?$", before)
+    unit = re.match(_UNIT, after, re.IGNORECASE)
+    return (before[:sign.start()] if sign else before, sign[0] if sign else "", found[0][0], unit[0] if unit else "",
+            after[unit.end():] if unit else after)
+
+
+def _spoken(text: str) -> set[str]:
+    return set(re.findall(r"[^\W\d_]+", _HAN.sub(r" \g<0> ", _plain(text))))
+
+
+def only_a_number(words: str) -> bool:
+    """Whether a sentence is a number and nothing else, but a yes or a no before it: "500", "不是，500"."""
+    if (said := _the_number(words)) is None:
+        return False
+    before, *_, after = said
+    return not re.search(r"\w", after) and (not re.search(r"\w", before) or is_no(before) or is_yes(before))
+
+
+def with_number(request: str, words: str) -> str | None:
+    """``request`` with the number that ``words`` end with in the place of its own. None where it is not sure which number
+    takes the place of which, and where they say any of the request again: then they may name another person, and only
+    the user's own words may be asked about."""
+    old, new = _the_number(request), _the_number(words)
+    if old is None or new is None or not corrects_number(words) or re.search(r"\w", new[4]):
+        return None
+    if not only_a_number(words) and _spoken(new[0]) & _spoken(old[0] + " " + old[4]):
+        return None
+    sign, unit = (new[1], new[3]) if new[1] or new[3] else (old[1], old[3])
+    return "".join((old[0], sign, new[2], unit, old[4]))
+
+
 class _YesWords(NamedTuple):
     yes: tuple[str, ...]
     beside: tuple[str, ...]  # counts beside a yes, never alone
@@ -536,10 +583,14 @@ def is_english_yes(words: str) -> bool:
     return _ENGLISH_YES.issuperset(re.findall(r"[^\W\d_]+", _HAN.sub(" ", text)))
 
 
+def is_question(words: str) -> bool:
+    return re.search(r"[?¿؟]|[吗呢么嘛][\W_]*$", _plain(words)) is not None
+
+
 def _statement(words: str) -> tuple[list[str], str]:
     """The words of a sentence in one script and what stands between them; none for a question, a digit or two scripts."""
     text = _plain(words).replace("\u2019", "'").strip()
-    if re.search(r"[?¿؟]|[吗呢么嘛][\W_]*$", text) or any(ch.isdigit() for ch in text):
+    if is_question(text) or any(ch.isdigit() for ch in text):
         return [], ""
     han = _HAN.findall(text.translate(_KATAKANA))
     if not han:

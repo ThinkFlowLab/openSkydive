@@ -8,6 +8,7 @@ from openskydive_bridge.voice_numbers import ask_whole
 
 from .test_live_voice import SLOW, App, LiveEvent, Steerable, ear
 from .test_local_words import FakeSpotter
+from .test_voice_whole_transcript import LOUD
 
 # (what this computer heard, what the cloud heard): each pays, sends or deletes, and no list of words has them all.
 OTHER_NUMBER = [
@@ -65,14 +66,128 @@ async def test_another_number_in_a_request_that_may_do_harm_is_asked_about_once(
     assert talk.sent() == [cloud] and len(talk.alerts()) == 1
 
 
-@pytest.mark.parametrize("here, cloud, local, again, sent", [
-    ("给小王转五百", "给小王转5000", "给小王转五百", "给小王转500", "给小王转500"),
-    ("给小王转五百", "给小王转5000", "不是五百", "不是，500", "给小王转5000，不是，500"),
-    ("WIRE ANNA FIVE HUNDRED", "Wire Anna 5000", "WIRE FIVE HUNDRED TO ANNA", "Wire 500 to Anna", "Wire 500 to Anna")])
-async def test_the_whole_request_said_again_takes_the_place_of_the_first(talk, here, cloud, local, again, sent):
-    await talk.says(here, cloud, grave=True)
-    await talk.says(local, again, "change", grave=True)
-    assert talk.sent() == [sent]
+# --- what is said to the question instead of a yes ---------------------------------------------------------------------
+ZH, EN = ("给小王转五百", "给小王转5000"), ("WIRE ANNA FIVE HUNDRED", "Wire Anna 5000")
+CORRECTED = [  # said, the ear's kind, the whole request that is asked about then
+    (ZH, "50", "change", "给小王转50"), (ZH, "50", "request", "给小王转50"), (ZH, "不是，500", "change", "给小王转500"),
+    (ZH, "不是，500", "request", "给小王转500"), (ZH, "改成500", "change", "给小王转500"), (ZH, "给小王转500", "change", "给小王转500"),
+    (ZH, "给小王转500", "request", "给小王转500"), (ZH, "帮我给小王转5000", "request", "帮我给小王转5000"),
+    (ZH, "转小王500", "request", "转小王500"), (ZH, "给小李转500", "change", "给小李转500"),
+    (EN, "50", "change", "Wire Anna 50"), (EN, "No, 500", "request", "Wire Anna 500"), (EN, "Make it 500", "change", "Wire Anna 500"),
+    (EN, "Wire 500 to Anna", "change", "Wire 500 to Anna"), (EN, "Wire Anna 500", "request", "Wire Anna 500")]
+OTHER = [  # nothing of it pays
+    (ZH, "计算157×283", "request"), (ZH, "音量调到30", "request"), (EN, "Add 157 and 283", "request"), (EN, "Set the volume to 30", "request"),
+    (ZH, "打开计算器", "request"), (EN, "Open the calculator", "request")]
+TASK = "写一份报告"
+
+
+class Asked(Talk):
+    """A payment that was read back and has no yes, on a page with the buttons or without, with a task that runs or none."""
+
+    def __init__(self, button, running):
+        super().__init__(FakeSpotter(""))
+        self.button, self.running = button, running
+
+    async def begins(self, here, cloud):
+        await self.app.voice_on(**({"ui": ["voice_number"]} if self.button else {}))
+        if self.running:
+            await self.says(TASK, TASK, grave=False)
+            await self.runs(TASK)
+        await self.says(here, cloud, "change" if self.running else "request", grave=True)
+        assert self.paid() == [] and self.question() == ask_whole(cloud, cloud > "\u3400")
+
+    async def says(self, here, cloud, kind="request", **more):
+        self.spotter.final = self.spotter.partial = here
+        await self.app.live.speech_start()
+        long = len(cloud) * (0.2 if cloud > "\u3400" else 0.08)
+        for frame in range(1, round(max(long, 0.4) * 50) + 1):
+            await self.app.live.audio(LOUD, speech_s=frame / 50)
+        await self.app.live.speech_end()
+        await self.app.backend.says(LiveEvent("heard", text=cloud), ear(kind, cloud, **more), LiveEvent("turn_done"))
+
+    def paid(self):
+        """All that went on, and what waits in the queue, but for the task that ran before."""
+        out = self.sent() + self.app.live._queued + [words for _, _, words, _ in self.app.live._deferred]
+        out += self.app.session._agent.steered
+        return sorted({words for words in out if words != TASK})
+
+    def question(self):
+        return self.app.of("voice_number")[-1].fields["question"] if self.button else self.alerts()[-1]
+
+
+@pytest.fixture(params=[(button, running) for button in (True, False) for running in (True, False)],
+                ids=["button-task", "button-idle", "plain-task", "plain-idle"])
+async def asked(request):
+    asked = Asked(*request.param)
+    yield asked
+    await asked.app.session.close()
+
+
+@pytest.mark.parametrize("first, said, kind, whole", CORRECTED)
+async def test_a_correction_is_asked_about_and_one_payment_goes_after_a_yes(asked, first, said, kind, whole):
+    await asked.begins(*first)
+    await asked.says("", said, kind, grave=True)
+    assert asked.paid() == [] and asked.question() == ask_whole(whole, whole > "\u3400")
+    for yes in ("对", "同意") if whole > "\u3400" else ("That's right", "yes"):  # the second one finds nothing to send
+        await asked.says(yes, yes, "ack")
+    assert [words.endswith(whole) for words in asked.paid()] == [True]
+
+
+@pytest.mark.parametrize("first, said, kind, whole", CORRECTED)
+async def test_a_correction_with_no_yes_pays_nothing(asked, first, said, kind, whole):
+    await asked.begins(*first)
+    await asked.says("", said, kind, grave=True)
+    await asked.says("不要", "不要", "unclear")
+    await asked.says("同意", "同意", "ack")
+    assert asked.paid() == []
+
+
+@pytest.mark.parametrize("first, said, kind", OTHER)
+async def test_another_request_goes_alone_and_the_payment_is_over(asked, first, said, kind):
+    await asked.begins(*first)
+    await asked.says("", said, kind, grave=False)
+    assert asked.paid() == [said] and first[1] in asked.alerts()[-1]
+    await asked.says("同意", "同意", "ack")
+    assert asked.paid() == [said]
+
+
+@pytest.mark.parametrize("said, grave", [("第二段加粗20号字", False), ("第二段加粗20号字", True), ("音量调到30", False), ("Make the title 20 points", True)])
+async def test_a_change_to_the_task_never_takes_the_payment_with_it(said, grave):
+    asked = Asked(True, True)
+    await asked.begins(*ZH)
+    await asked.says("", said, "change", grave=grave)
+    if grave:
+        assert asked.paid() == [] and asked.question() == ask_whole(said, said > "\u3400")
+        await asked.says("对", "对", "ack")
+    assert [words.endswith(said) for words in asked.paid()] == [True] and "5000" not in asked.paid()[0]
+    await asked.app.session.close()
+
+
+@pytest.mark.parametrize("yes", ["对", "是的", "对的", "没错", "correct", "Right.", "that's right", "同意"])
+@pytest.mark.parametrize("kind", ["ack", "answer", "unclear", "chat", "request"])
+async def test_right_is_a_yes_to_is_that_right(asked, yes, kind):
+    await asked.begins(*ZH)
+    await asked.says(yes, yes, kind)
+    assert [words.endswith(ZH[1]) for words in asked.paid()] == [True]
+
+
+@pytest.mark.parametrize("said", ["嗯", "对吧应该", "那个那个", "五千对吗", "对吗"])
+@pytest.mark.parametrize("kind", ["ack", "unclear", "answer"])
+async def test_an_answer_nobody_understood_leaves_the_question_open_for_a_yes(asked, said, kind):
+    await asked.begins(*ZH)
+    await asked.says(said, said, kind)
+    assert asked.paid() == []
+    await asked.says("对", "对", "ack")
+    assert len(asked.paid()) == 1
+
+
+async def test_muted_since_and_with_no_button_a_correction_is_refused():
+    asked = Asked(False, False)
+    await asked.begins(*ZH)
+    asked.app.live.sound = False
+    await asked.says("", "不是，500", grave=True)
+    assert asked.paid() == []
+    await asked.app.session.close()
 
 
 async def test_a_no_sends_nothing(talk):

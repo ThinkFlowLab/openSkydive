@@ -69,7 +69,7 @@ async def test_a_clear_yes_gives_the_task_the_words_and_it_goes_on(reply):
     await app.session.close()
 
 
-@pytest.mark.parametrize("answer", ["no", "continue", "is that right?", "what is the weather", "yes but no"])
+@pytest.mark.parametrize("answer", ["no", "wrong", "stop"])
 async def test_anything_but_a_clear_yes_keeps_it_paused(answer):
     app, agent = await asked()
     await app.speak(answer)
@@ -78,6 +78,18 @@ async def test_anything_but_a_clear_yes_keeps_it_paused(answer):
     await app.speak("yes")  # too late: the yes no longer answers the question
     await app.backend.says(LiveEvent("turn_done"))
     assert agent.steered == [] and app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("answer", ["is that right?", "yes but no", "mm hmm"])
+async def test_an_answer_that_nobody_understood_leaves_the_question_open(answer):
+    app, agent = await asked()
+    await app.speak(answer)
+    await app.backend.says(LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.paused
+    await app.speak("that's right")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY)
     await app.session.close()
 
 
@@ -92,12 +104,15 @@ async def test_no_answer_keeps_it_paused_and_a_noise_does_not_use_the_question_u
     await app.session.close()
 
 
-async def test_corrected_words_go_with_the_request_and_it_goes_on():
+async def test_a_request_said_to_the_question_never_goes_with_the_first_one():
     app, agent = await asked()
     await app.speak("no, 1900")
     await app.backend.says(call("start_task", text="no, 1900"), LiveEvent("turn_done"))
-    assert len(agent.steered) == 1 and agent.steered[0].endswith("transfer 1500 to Anna, no, 1900")
-    assert not app.session._arbiter.paused
+    assert agent.steered == [] and app.session._arbiter.paused
+    await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
+    await app.speak("yes")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert [said.endswith("transfer 1900 to Anna") for said in agent.steered] == [True] and not app.session._arbiter.paused
     await app.session.close()
 
 
@@ -108,7 +123,7 @@ async def test_a_correction_heard_once_is_asked_about_too():
     assert agent.steered == [] and app.session._arbiter.paused
     await app.speak("yes")
     await app.backend.says(LiveEvent("turn_done"))
-    assert agent.steered[-1].endswith("transfer 1500 to Anna, no, 1900")
+    assert len(agent.steered) == 1 and agent.steered[0].endswith("transfer 1900 to Anna")
     await app.session.close()
 
 
@@ -206,7 +221,7 @@ async def test_a_yes_in_the_next_task_confirms_nothing_of_the_last():
 
 @pytest.mark.parametrize(("answer", "calls", "passed_on"), [
     ("yes go ahead please", [], "pay 1500"),
-    ("no 1900 to anna", [call("start_task", text="no 1900 to anna")], "pay 1500")])
+    ("no 1900 to anna", [call("start_task", text="no 1900 to anna")], "no 1900 to anna")])
 async def test_the_answer_to_a_number_read_back_starts_no_task_of_its_own(answer, calls, passed_on):
     app = VoiceApp(FakeSpotter(""), backend=Responds)
     await app.voice_on()
@@ -220,7 +235,14 @@ async def test_the_answer_to_a_number_read_back_starts_no_task_of_its_own(answer
     await app.finish(answer)
     await app.backend.says(LiveEvent("heard", text=answer), *calls, LiveEvent("turn_done"))
     await asyncio.sleep(0.05)
-    assert passed_on in app.of("voice_request")[-1].fields["text"] and app.session._running()
+    if calls:  # a request of its own, which gets its own yes; the first one is over
+        assert not app.of("voice_request")
+        await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
+        await app.say("yes", "yes")
+        await app.finish("yes")
+        await app.backend.says(LiveEvent("heard", text="yes"), LiveEvent("turn_done"))
+        await asyncio.sleep(0.05)
+    assert app.of("voice_request")[-1].fields["text"] == passed_on
     await app.session.close()
 
 
@@ -250,7 +272,11 @@ async def test_a_correction_by_the_ear_goes_with_the_request():
     app, agent = await asked()
     await app.speak("no, 1900")
     await app.backend.says(ear("change", "no, 1900"), LiveEvent("turn_done"))
-    assert len(agent.steered) == 1 and agent.steered[0].endswith("transfer 1500 to Anna, no, 1900")
+    assert agent.steered == []
+    await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
+    await app.speak("correct")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith("transfer 1900 to Anna")
     await app.session.close()
 
 
@@ -262,7 +288,8 @@ async def test_a_correction_that_the_ear_quotes_with_another_number_is_not_passe
     await app.session.close()
 
 
-@pytest.mark.parametrize(("words", "yes"), [("Yes, go ahead.", True), ("好的，可以", True), ("ok yes", True), ("对的", False),
+@pytest.mark.parametrize(("words", "yes"), [("Yes, go ahead.", True), ("好的，可以", True), ("ok yes", True), ("对的", True), ("对", True), ("是的", True), ("没错", True), ("Correct.", True), ("Right", True), ("That's right.", True),
+                                            ("对吗", False), ("对不对", False), ("不对", False), ("not right", False), ("all right", False),
                                             ("ok", False), ("可以吗", False), ("yes 1900", False), ("不可以", False),
                                             ("yes 可以", False), ("", False)])
 def test_only_a_whole_clear_yes_is_one(words, yes):

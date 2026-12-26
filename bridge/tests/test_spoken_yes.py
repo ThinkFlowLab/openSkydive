@@ -47,7 +47,7 @@ def test_a_question_a_number_or_another_word_beside_a_yes_makes_it_none(plain, a
 @pytest.mark.parametrize("words", [
     # agreement that is said to anything, or is heard out of a hum
     "ok", "ОК", "окей", "ладно", "gut", "vale", "d'accord", "va bene", "dobrze", "genau", "richtig", "correcto", "верно", "okej",
-    "うん", "ええ", "いいです", "はい、いいです", "大丈夫です", "はい、大丈夫です", "結構です", "응", "좋아요", "맞아요", "好", "對",
+    "うん", "ええ", "いいです", "はい、いいです", "大丈夫です", "はい、大丈夫です", "結構です", "응", "좋아요", "맞아요", "好", "行",
     # a yes in one language and something else in another, or without its accent
     "si", "Si.", "так", "Так...", "da", "ja no", "no", "ne", "na", "em", "o", "nee", "nei", "ní", "si si", "no tak", "tack",
     "mm-hm", "ага", "угу", "doch", "jawel", "pois não", "вот так",

@@ -9,7 +9,7 @@ from openskydive_bridge import live_voice
 from openskydive_bridge.arbiter import pause_button
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import TOO_QUIET_EN, TOO_QUIET_ZH
-from openskydive_bridge.voice_numbers import is_no, read_back
+from openskydive_bridge.voice_numbers import ask_whole, is_no, read_back
 
 from .test_live_voice import SLOW, App, Steerable, call, ear
 from .test_live_voice_answer import FakeQwen, asking
@@ -319,7 +319,7 @@ async def test_a_second_number_is_a_new_question_and_the_first_press_is_not_for_
     await press(app, True, first)
     assert agent.steered == []
     await press(app, True)
-    assert len(agent.steered) == 1 and agent.steered[0].endswith(f"{PAY}, no, 1900") and holder(app) is None
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY.replace("1500", "1900")) and holder(app) is None
     await app.session.close()
 
 
@@ -330,18 +330,23 @@ async def test_a_correction_that_did_not_get_through_drops_the_first_number():
     await app.session.close()
 
 
-async def test_a_correction_that_got_through_takes_the_question_away():
+async def test_a_correction_is_a_question_of_its_own_and_a_press_answers_it():
     app, agent = await asked()
     await says(app, "no, 1900", "", ear("change", "no, 1900"))
-    assert len(agent.steered) == 1 and not is_open(app) and not app.of("voice_alert")
+    assert agent.steered == [] and shown(app)["question"] == ask_whole(PAY.replace("1500", "1900"), False) and not app.of("voice_alert")
+    await press(app, True)
+    assert len(agent.steered) == 1 and not is_open(app)
     await app.session.close()
 
 
-async def test_a_correction_after_other_words_goes_through_and_waits_for_continue():
+async def test_a_correction_after_other_words_is_asked_about_and_waits_for_continue():
     app, agent = await asked()
     await says(app, "what is the weather", "", ear("chat", "what is the weather"))
     await says(app, "no, 1900", "", ear("change", "no, 1900"))
-    assert agent.steered[0].endswith(f"{PAY}, no, 1900") and holder(app) == "voice" and not is_open(app)
+    assert agent.steered == [] and is_open(app)
+    await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
+    await says(app, "yes", "yes")
+    assert agent.steered[0].endswith(PAY.replace("1500", "1900")) and holder(app) == "voice" and not is_open(app)
     await says(app, "continue", "continue", ear("resume", "continue"))
     assert holder(app) is None
     await app.session.close()
@@ -634,7 +639,7 @@ async def test_with_nothing_running_a_short_sound_starts_nothing_either():
 
 
 async def test_a_short_yes_no_or_number_still_answers_and_a_longer_change_still_goes():
-    for words, sent, still_open in (("yes", [PAY], False), ("no", [], False), ("1900", [f"{PAY}, 1900"], False), ("rot, bitte", ["rot, bitte"], False)):
+    for words, sent, still_open in (("yes", [PAY], False), ("no", [], False), ("1900", [], True), ("rot, bitte", ["rot, bitte"], False)):
         app, agent = await asked()
         await says(app, words, "", ear("change", words), seconds=0.6 if " " in words else 0.4)
         assert [said.endswith(want) for said, want in zip(agent.steered, sent, strict=True)] == [True] * len(sent)
@@ -686,7 +691,7 @@ async def test_a_hand_that_paused_exactly_two_seconds_ago_reached_for_the_button
 
 async def test_a_second_number_after_other_words_leaves_the_pause_when_it_is_confirmed():
     app, agent = await asked()
-    await says(app, "Evet.", "", ear("ack", "Evet."))
+    await says(app, "what is the weather", "", ear("question", "what is the weather"))
     await asks(app, "no, 1900")
     await says(app, "yes", "yes")
     assert len(agent.steered) == 1 and holder(app) == "voice"
@@ -723,17 +728,18 @@ async def test_a_page_that_does_not_show_it_gets_todays_notice():
     assert not app.of("voice_number") and alert(app) == read_back(PAY)
     told = len(app.of("voice_alert"))
     await says(app, "Evet.", "", ear("ack", "Evet."))
+    assert not app.of("voice_number") and len(app.of("voice_alert")) == told + 1 and alert(app) == read_back(PAY)  # asked again
     await says(app, "yes", "yes", ear("ack", "yes"))
-    assert not app.of("voice_number") and len(app.of("voice_alert")) == told
+    assert len(app.of("voice_steer")) + len(app.session._agent.steered) >= 1
     await app.session.close()
 
 
-async def test_a_page_that_does_not_show_it_is_told_to_say_a_lost_answer_again():
+async def test_a_page_that_does_not_show_it_is_asked_again_after_a_lost_answer():
     app = App(backend=Responds)
     await app.voice_on()
     await asks(app, name="start_task")
     await says(app, "Evet.", "")
-    assert alert(app).code == "voiceSaid.sayAgain"
+    assert alert(app) == read_back(PAY) and requests(app) == []
     await app.session.close()
 
 

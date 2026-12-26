@@ -1,21 +1,22 @@
 {
   "en": {
-    "yes": ["go ahead", "do it", "yes", "allow", "allow it", "approve", "confirm"],
+    "yes": ["go ahead", "do it", "yes", "allow", "allow it", "approve", "confirm", "right", "correct", "is right", "is correct",
+            "that's right", "that's correct"],
     "beside": ["yeah", "yep", "ok", "okay", "sure", "fine", "alright", "all right"],
     "ignored": ["please", "it", "that", "just", "then"],
-    "no": ["no", "nope", "no thanks", "no thank you", "don't", "do not", "cancel"]
+    "no": ["no", "nope", "no thanks", "no thank you", "don't", "do not", "cancel", "wrong", "that's wrong", "not right"]
   },
   "zh": {
-    "yes": ["没问题", "可以", "确定", "允许", "同意", "确认", "批准", "確認", "確定", "允許"],
-    "beside": ["好", "行", "是", "对", "對"],
+    "yes": ["没问题", "可以", "确定", "允许", "同意", "确认", "批准", "確認", "確定", "允許", "对", "對", "是", "没错"],
+    "beside": ["好", "行"],
     "ignored": ["啊", "呀", "的", "哦", "噢"],
-    "no": ["不", "不要", "不用", "不用了", "不行", "不对", "取消", "算了"]
+    "no": ["不", "不要", "不用", "不用了", "不行", "不对", "不是", "取消", "算了"]
   },
   "zh-Hant": {
-    "yes": ["沒問題", "可以", "確定", "允許", "同意", "確認", "批准"],
-    "beside": ["好", "行", "是", "對"],
+    "yes": ["沒問題", "可以", "確定", "允許", "同意", "確認", "批准", "對", "是", "沒錯"],
+    "beside": ["好", "行"],
     "ignored": ["啊", "呀", "的", "哦", "噢"],
-    "no": ["不", "不要", "不用", "不用了", "不行", "不對", "取消", "算了"]
+    "no": ["不", "不要", "不用", "不用了", "不行", "不對", "不是", "取消", "算了"]
   },
   "de": {
     "yes": ["ja", "jawohl", "ich bestätige", "ich bestätige das"],
