@@ -132,7 +132,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider,
   or the gateway you set, one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
-  request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
+  request that names the app or, on macOS and Windows, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
