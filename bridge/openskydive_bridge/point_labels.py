@@ -147,7 +147,9 @@ class GivenPictures:
         shown = _pictures(blocks) if len(apps) == 1 else []
         # One that is not written out may be any of them, and so may one with no caption.
         others = self._last if apps == known and shown and shown[-1].app else {}
-        self._last = {app: before for app, before in others.items() if before[-1].app != shown[-1].app}
+        # A function of an earlier call may have read an app that the code does not name.
+        shown_apps = {seen.app for seen in shown}
+        self._last = {app: before for app, before in others.items() if before[-1].app not in shown_apps}
         self._last.update({app: shown for app in known if shown})
 
 
