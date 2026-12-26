@@ -1,0 +1,331 @@
+What: trial
+  clipboard history and does not send it to the person's other devices. The driver puts the person's own content back after the
+  paste, but the history (Windows key and V) and the cloud clipboard keep every unmarked text that was on the clipboard once.
+  The mark is the format that Windows documents for this, ExcludeClipboardContentFromMonitorProcessing. It is on the driver's
+  temporary text only, and goes with it. If it cannot be set, the paste goes on.
+Default behaviour changed: no, except what the clipboard history shows.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0067)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (its clipboard code for Windows has no temporary text)
+Upstream: TODO
+Remove when: the driver itself marks its temporary clipboard text.
+Test: on a Windows desktop, openSkydive's qa/live/browser_keys.py.
+
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs b/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs
+index d7bcc61..ea5488b 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs
+@@ -107,7 +107,7 @@ namespace ComputerUse.Windows
+             // reads the payload. On interrupted observation or worker exit,
+             // preserve the existing bounded wait even on an early reply.
+             // No wait can prove that a future read will not occur.
+-            if (documentPaste && saved.Count != 0)
++            if (documentPaste)
+                 while (Wire.Now < publishedAt + 1000 && OwnsPublication()) Thread.Sleep(10);
+         }
+ 
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 1cd31b4..4aa29fd 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -556,13 +556,44 @@ namespace ComputerUse.Windows
+ 
+         void Key(bool release, int timeout)
+         {
+-            uint message = release ? up : down;
+-            int bits = release ? data | unchecked((int)0xc0000000) : data;
+-            if (!release && modifiers != 0)
++            if (release || modifiers == 0)
++            {
++                DeliverKey(release, timeout);
++                return;
++            }
++            ModifierDelivery = "SetKeyboardState";
++            AcceleratorPosted = accelerator && !Pasting;
++            double began = 0;
++            Func<bool> mark = () => { began = NativeDragSession.Uptime; return state.Mark(); };
++            Action end = () => {
++                EndState();
++                System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mark.txt"),
++                    (NativeDragSession.Uptime - began).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "\n");
++            };
++            try
+             {
+-                ModifierDelivery = "SetKeyboardState";
+-                AcceleratorPosted = accelerator && !Pasting;
++                MarkedKey.Send(modifiers, mark, () => DeliverKey(false, timeout),
++                               AcceleratorPosted ? wait => Responsive(original, wait) : (Func<int, bool>)null, end,
++                               () => NativeDragSession.Uptime, timeout);
+             }
++            catch (DirectedNotSent)
++            {
++                pressed = unacknowledged = false;
++                throw;
++            }
++        }
++
++        void EndState()
++        {
++            var ended = state;
++            state = null;
++            ended.Dispose();
++        }
++
++        void DeliverKey(bool release, int timeout)
++        {
++            uint message = release ? up : down;
++            int bits = release ? data | unchecked((int)0xc0000000) : data;
+             if (!queued && !AcceleratorPosted)
+                 Emit(original, message, value, new IntPtr(bits), timeout);
+             else if (!PostMessage(original.Handle, message, new IntPtr(value), new IntPtr(bits)))
+@@ -571,15 +602,6 @@ namespace ComputerUse.Windows
+                 if (!release) pressed = false;
+                 throw new DirectedNotSent("input_unavailable", "the original key queue rejected the message (Win32 " + error + ")");
+             }
+-            else if (AcceleratorPosted)
+-            {
+-                // TranslateAccelerator runs in the application's message
+-                // loop. Keep the projected modifiers across a pump turn.
+-                // A returned WM_NULL does not prove command consumption.
+-                int wait = Math.Min(timeout, release ? 12 : 38);
+-                if (wait > 0) Thread.Sleep(wait);
+-                Responsive(original, Math.Min(30, timeout - wait));
+-            }
+         }
+ 
+         int StateKey { get { return wheel ? 0 : key ? value : value == 16 ? 4 : value; } }
+@@ -627,7 +649,7 @@ namespace ComputerUse.Windows
+             }
+             finally { if (!CaptureUnknown) Abort(); }
+         }
+-        internal bool Borrowed { get { return state != null && state.Applied; } }
++        internal bool Borrowed { get { return state != null && (state.Applied || state.Attached); } }
+ 
+         bool NativeListView()
+         {
+@@ -892,6 +914,7 @@ namespace ComputerUse.Windows
+                 if (first)
+                 {
+                     QueueModifiers.RequireDelivery(modifiers, Borrowed);
++                    if (modifiers != 0) MarkedKey.RequireAnswer(wait => Responsive(original, wait), () => NativeDragSession.Uptime);
+                     entering(this);
+                 }
+                 if (TakenOver) throw new InputTakenOver();
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs b/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
+index 53a17e9..a1bbe7c 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
+@@ -68,6 +68,9 @@ namespace ComputerUse.Windows
+         internal NativeDesktopEvents.CaptureToken CaptureToken;
+         Exception error;
+         internal bool Applied { get; private set; }
++        // The keys of a shortcut are marked by Mark, just before its key is posted.
++        readonly ManualResetEventSlim marking, marked;
++        internal bool Attached { get; private set; }
+         internal bool Captured { get { return captured; } }
+ 
+         DirectedQueueState(Window target, uint thread, int key, int modifiers, double deadline,
+@@ -87,6 +90,11 @@ namespace ComputerUse.Windows
+                 entered = new ManualResetEventSlim();
+                 proceed = new ManualResetEventSlim();
+             }
++            if (key != 0 && modifiers != 0 && !button && !standby && !recovery)
++            {
++                marking = new ManualResetEventSlim();
++                marked = new ManualResetEventSlim();
++            }
+             worker = new Thread(Run) { IsBackground = true, Name = "Directed input queue state" };
+         }
+ 
+@@ -238,6 +246,13 @@ namespace ComputerUse.Windows
+             if (error != null) throw error;
+         }
+ 
++        internal bool Mark()
++        {
++            marking.Set();
++            if (!marked.Wait(300)) throw new DirectedNotSent("input_unavailable", "the keys of the shortcut were not marked in time");
++            return error == null && Applied;
++        }
++
+         // Recover only a bit borrowed by a dead sender, or the exact mouse
+         // capture that survived an acknowledged WM_CANCELMODE.
+         internal static void Recover(Window target, uint thread, int key, int modifiers)
+@@ -316,6 +331,14 @@ namespace ComputerUse.Windows
+                     target.Validate();
+                 }
+                 if (release.IsSet) return;
++                if (marking != null)
++                {
++                    Attached = true;
++                    ready.Set();
++                    if (WaitHandle.WaitAny(new[] { release.WaitHandle, marking.WaitHandle },
++                                           (int)Math.Max(1, deadline - NativeDragSession.Uptime)) != 1) return;
++                    target.Validate();
++                }
+                 if (key != 0)
+                 {
+                     if (!PrepareButton() || !Change(true)) return;
+@@ -326,6 +349,7 @@ namespace ComputerUse.Windows
+                 try
+                 {
+                     ready.Set();
++                    if (marked != null) marked.Set();
+                     if (button) MaintainButton();
+                     else release.Wait((int)Math.Max(1, deadline - NativeDragSession.Uptime));
+                 }
+@@ -369,6 +393,7 @@ namespace ComputerUse.Windows
+                     }
+                     restored.Set();
+                     ready.Set();
++                    if (marked != null) marked.Set();
+                     if (entered != null) entered.Set();
+                 }
+             }
+@@ -530,6 +555,7 @@ namespace ComputerUse.Windows
+             release.Dispose();
+             finish.Dispose();
+             if (entered != null) { entered.Dispose(); proceed.Dispose(); }
++            if (marking != null) { marking.Dispose(); marked.Dispose(); }
+             if (error != null) throw error;
+         }
+     }
+diff --git a/os_adapter/windows/Sources/Control/NativeClipboardWin32.cs b/os_adapter/windows/Sources/Control/NativeClipboardWin32.cs
+index ba69da5..97fa5c8 100644
+--- a/os_adapter/windows/Sources/Control/NativeClipboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeClipboardWin32.cs
+@@ -94,7 +94,7 @@ namespace ComputerUse.Windows
+                 if (SetClipboardData(UnicodeText, memory) == IntPtr.Zero)
+                     throw Error("clipboard was cleared but text could not be published");
+                 memory = IntPtr.Zero; // Win32 owns the eager data past owner exit.
+-                if (temporary) KeepOutOfHistory();
++                KeepOutOfHistory();
+                 published = true;
+                 return true;
+             }
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/MarkedKey.cs b/os_adapter/windows/Sources/Control/VirtualInput/MarkedKey.cs
+new file mode 100644
+index 0000000..27c0706
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/VirtualInput/MarkedKey.cs
+@@ -0,0 +1,43 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++
++namespace ComputerUse.Windows
++{
++    // A window reads the modifiers of a key from its queue when it takes the key. The mark for them starts when the window
++    // has just answered and ends when it has taken the key, so that a key the person types meanwhile rarely meets it.
++    internal static class MarkedKey
++    {
++        const int BusyMs = 250;
++        // An answer comes from inside the message loop. The key is taken after it, and handled before the loop answers again.
++        const int TurnsBefore = 2, TurnsAfter = 3;
++
++        internal static void RequireAnswer(Func<int, bool> answers, Func<double> now)
++        {
++            if (!Turns(TurnsBefore, answers, now, BusyMs))
++                throw new DirectedNotSent("input_unavailable", "the app is busy and does not answer, so the shortcut was not sent; " +
++                                          "wait until it answers, then try again");
++        }
++
++        // "answers" is null for a key that the window has handled when "post" returns.
++        internal static void Send(int modifiers, Func<bool> mark, Action post, Func<int, bool> answers, Action unmark,
++                                  Func<double> now, int budget)
++        {
++            QueueModifiers.RequireDelivery(modifiers, mark());
++            post();
++            // The mark stays: without it the key would still arrive, as its plain key.
++            if (answers != null && !Turns(TurnsAfter, answers, now, budget))
++                throw new Failure("execution_unknown", "the app stopped answering while the shortcut was sent; " +
++                                  "look at the window before you try again");
++            unmark();
++        }
++
++        static bool Turns(int count, Func<int, bool> answers, Func<double> now, int budget)
++        {
++            double until = now() + budget;
++            for (int turn = 0; turn < count; turn++)
++                if (!answers((int)Math.Max(1, until - now()))) return false;
++            return true;
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index cf89701..81b7d4c 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1601,6 +1601,7 @@ namespace ComputerUse.Windows
+             Require(conflict, "A changed live RuntimeId cannot borrow a new address");
+             TargetOrder();
+             LastUsedWindow();
++            MarkedKeyTests.Run();
+             HeldDragTests.Run();
+             AppHeldDragTests.Run();
+             ShellWindowTests.Run();
+diff --git a/tests/native/windows/MarkedKeyTests.cs b/tests/native/windows/MarkedKeyTests.cs
+new file mode 100644
+index 0000000..584ff5a
+--- /dev/null
++++ b/tests/native/windows/MarkedKeyTests.cs
+@@ -0,0 +1,59 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++
++namespace ComputerUse.Windows
++{
++    // An app that answers after a given time, and what is done to its key queue, in order.
++    internal sealed class MarkedKeyTests
++    {
++        readonly List<string> events = new List<string>();
++        double now, stuckUntil, stuckAfterPost;
++        bool delivered = true;
++
++        static void Check(bool ok, string what) { if (!ok) throw new Exception("Marked key: " + what); }
++
++        bool Answers(int wait)
++        {
++            Check(wait > 0, "a wait without time");
++            if (now + wait < stuckUntil) { now += wait; events.Add("silent"); return false; }
++            now = Math.Max(now + 1, stuckUntil);
++            events.Add("answer");
++            return true;
++        }
++
++        Failure Send(bool posted, int budget)
++        {
++            try
++            {
++                MarkedKey.RequireAnswer(Answers, () => now);
++                MarkedKey.Send(2, () => { events.Add("mark"); return delivered; },
++                    () => { events.Add("post"); if (stuckAfterPost != 0) stuckUntil = now + stuckAfterPost; },
++                    posted ? Answers : (Func<int, bool>)null, () => events.Add("unmark"), () => now, budget);
++                return null;
++            }
++            catch (Failure error) { return error; }
++        }
++
++        static void Case(MarkedKeyTests app, bool posted, string events, string code, bool notSent, string what)
++        {
++            var error = app.Send(posted, 400);
++            Check(String.Join(" ", app.events) == events, what + ": " + String.Join(" ", app.events));
++            Check((error == null ? null : error.Code) == code && error is DirectedNotSent == notSent, what + ": " + (error == null ? "sent" : error.Message));
++        }
++
++        internal static void Run()
++        {
++            const string ready = "answer answer ", read = "mark post answer answer answer unmark";
++            Case(new MarkedKeyTests(), true, ready + read, null, false, "a key that is read at once");
++            Case(new MarkedKeyTests { stuckUntil = 200 }, true, ready + read, null, false, "an app that is busy for a moment before");
++            Case(new MarkedKeyTests { stuckUntil = 2000 }, true, "silent", "input_unavailable", true, "an app that is stuck before");
++            Case(new MarkedKeyTests { stuckAfterPost = 300 }, true, ready + read, null, false, "an app that is busy for a moment after");
++            Case(new MarkedKeyTests { stuckAfterPost = 2000 }, true, ready + "mark post silent", "execution_unknown", false,
++                 "an app that is stuck after: the mark stays");
++            Case(new MarkedKeyTests { delivered = false }, true, ready + "mark", "input_unavailable", true, "a mark that is refused");
++            Case(new MarkedKeyTests(), false, ready + "mark post unmark", null, false, "a key that was handled when the call returns");
++        }
++    }
++}
