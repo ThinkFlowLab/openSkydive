@@ -112,6 +112,18 @@ def focused(pid: int) -> str:
     return f"{said} [{(time.perf_counter() - began) * 1000:.1f} ms]"
 
 
+def switch_on(pid: int) -> str:
+    """Tells a macOS Chrome that somebody reads its page, as the driver does before it reads a tree."""
+    ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    pointer = ctypes.c_void_p
+    ax.AXUIElementCreateApplication.restype, ax.AXUIElementCreateApplication.argtypes = pointer, [ctypes.c_int]
+    ax.AXUIElementSetAttributeValue.argtypes = [pointer, pointer, pointer]
+    cf.CFStringCreateWithCString.restype, cf.CFStringCreateWithCString.argtypes = pointer, [pointer, ctypes.c_char_p, ctypes.c_uint32]
+    name = cf.CFStringCreateWithCString(None, b"AXManualAccessibility", 0x08000100)
+    return str(ax.AXUIElementSetAttributeValue(ax.AXUIElementCreateApplication(pid), name, pointer.in_dll(cf, "kCFBooleanTrue")))
+
+
 def pointer_at() -> tuple[int, int]:
     match sys.platform:
         case "win32":

@@ -26,7 +26,7 @@ from computer_use import Computer  # noqa: E402
 from PIL import Image, ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
-from focus_readers import focused, pointer_at  # noqa: E402
+from focus_readers import focused, pointer_at, switch_on  # noqa: E402
 from instant_bench import _activate_pid_macos, _find_chrome  # noqa: E402
 from instant_live import ending_in, reply_to, TASK  # noqa: E402
 from instant_pages import FLAGS, DevTools, port_in  # noqa: E402
@@ -34,7 +34,7 @@ from openskydive_bridge.instant import desktop_target_reader  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 MAC, WIN = sys.platform == "darwin", sys.platform == "win32"
-FOCUS = ("number", "range", "radio", "listbox", "select")
+FOCUS = ("number", "range", "radio", "listbox", "text", "select")
 PAGE = """<!doctype html><meta charset="utf-8"><title>NAME</title><style>
 body{margin:0;height:9000px;font:24px sans-serif;background:repeating-linear-gradient(#fff 0 90px,#def 90px 180px)}
 .c{position:fixed;left:10px;font-size:22px} .mid{left:50%!important;top:50%!important;transform:translate(-50%,-50%);width:320px;height:160px}
@@ -45,6 +45,7 @@ body{margin:0;height:9000px;font:24px sans-serif;background:repeating-linear-gra
 <input id="number" class="c" type="number" style="top:220px;width:90px">
 <input id="range" class="c" type="range" min="0" max="100" style="top:270px;width:90px">
 <span id="radios" class="c" style="top:320px">RADIOS</span>
+<textarea id="text" class="c" rows="2" style="top:360px;width:120px">one two</textarea>
 <div id="inner"><div style="height:4000px;background:repeating-linear-gradient(#fe9 0 60px,#fc6 60px 120px)">inner</div></div>
 <script>
 let moves = 0, wheels = []; const by = id => document.getElementById(id), start = {};
@@ -64,8 +65,9 @@ function look() { return JSON.stringify({y: Math.round(scrollY), inner: Math.rou
   focused: document.hasFocus(), moves, wheels: wheels.slice(0, 3), turns: wheels.length, page: innerHeight, end: document.documentElement.scrollHeight - innerHeight}); }
 </script>"""
 PAGE = (PAGE.replace("OPTIONS", "".join(f"<option>option {n}</option>" for n in range(12)))
-        .replace("RADIOS", "".join(f'<input type="radio" name="r" id="r{n}" value="{n}">' for n in range(1, 6))))
+        .replace("RADIOS", "".join(f'<input type="radio" name="r" id="r{n}" value="{n}"{" checked" if n == 3 else ""}>' for n in range(1, 6))))
 VALUES = ("select", "listbox", "number", "range", "radio")
+FAR = 100 if MAC or WIN else 20  # on Linux a page takes 0.3 s and a call ends after 30 s
 BEFORE = {"select": 5, "listbox": 5, "number": 50, "range": 50, "radio": 3}
 
 
@@ -160,9 +162,14 @@ def changes(before: dict, after: dict) -> str:
 class Driver:
     def __init__(self, computer: Computer, log: io.TextIOBase, out: Path) -> None:
         self.computer, self.log, self.out = computer, log, out
+        self.bind()
+
+    def bind(self) -> None:
+        computer, out = self.computer, self.out
         if MAC or WIN:
-            rows = self.quiet("list_windows", lambda: computer.list_windows(app_name="Google Chrome")).windows
-            row = next(r for r in rows if "Probe" in (r.title or ""))
+            found = self.quiet("list_windows", lambda: computer.list_windows(app_name="Google Chrome" if MAC else "chrome"))
+            fact("windows", [(r.app_id, r.window_ref, r.title) for r in found.windows], found.stop_reasons)
+            row = next(r for r in found.windows if "Probe" in (r.title or ""))
             self.app, self.window = computer.app(row.app_id), row.window_ref
         else:
             apps = self.quiet("list_apps", computer.list_apps)
@@ -190,10 +197,24 @@ class Driver:
             from computer_use.session import real_keys
 
             real_keys.run_started(key)
-        self.quiet(key, lambda: self.app.press_key(key, window=self.window), say=False)
+        self.bound(key, lambda: self.app.press_key(key, window=self.window), say=False)
+
+    def bound(self, what: str, call, say: bool):
+        """Once more with the window looked up again, when the driver says that the one it knew is gone."""
+        try:
+            return self.quiet(what, call, say)
+        except Exception as error:  # noqa: BLE001
+            if "identity no longer exists" not in str(error):
+                raise
+            fact("REBIND", what, repr(str(error)[:90]))
+            ImageGrab.grab().save(self.out / f"rebind-{int(time.time())}.png")
+            time.sleep(1)
+            self.bind()
+            return self.quiet(what, call, say)
 
     def shot(self, say: bool = False) -> tuple[int, int]:
-        picture = self.quiet("read image", lambda: self.app.read(view="image", window=self.window), say=say).screenshot
+        seen = self.bound("read image", lambda: self.app.read(view="image", window=self.window), say=say)
+        picture = getattr(seen, "source_screenshot", None) or seen.screenshot  # without the rulers at the edges
         return Image.open(io.BytesIO(bytes(picture))).size
 
     def scroll(self, direction: str, at: tuple[int, int], pages: float) -> str:
@@ -241,15 +262,17 @@ def wheel(chrome: Chrome, driver: Driver, front) -> None:
     for focus in ("none", *FOCUS):
         turn(chrome, driver, front, f"plain focus={focus}", "down", 1, chrome.put(focus, "plain"))
         if focus != "none":
-            for listens in (False, True):
+            for listens in (False, True) if focus == "number" else (False,):
                 turn(chrome, driver, front, f"OVER focus={focus} listener={listens}", "down", 1, chrome.put(focus, "over", listens))
-    turn(chrome, driver, front, "point at the right edge, focus=number over the middle", "down", 1, chrome.put("number", "over", True), (0.95, 0.5))
+    for spot in ((0.985, 0.6), (0.02, 0.9)):
+        turn(chrome, driver, front, f"EDGE point {spot}, focus=number over the middle", "down", 1, chrome.put("number", "over", True), spot)
+        turn(chrome, driver, front, f"EDGE point {spot}, inner area", "down", 1, chrome.put("none", "inner", True), spot)
     for pages in (0.1, 0.25, 0.5, 1, 3):
         turn(chrome, driver, front, "amount", "down", pages, chrome.put("none", "plain", True))
     turn(chrome, driver, front, "amount", "up", 1, chrome.put("none", "plain", True))
     for direction in ("up", "down"):
-        turn(chrome, driver, front, "to the end", direction, 100, chrome.put("none", "plain"))
-    for direction, pages in (("down", 1), ("down", 0.25), ("down", 100), ("up", 100)):
+        turn(chrome, driver, front, "to the end", direction, FAR, chrome.put("none", "plain"))
+    for direction, pages in (("down", 1), ("down", 0.25), ("down", FAR), ("up", FAR)):
         turn(chrome, driver, front, "INNER", direction, pages, chrome.put("none", "inner"))
     ImageGrab.grab().save(driver.out / "inner.png")
     chrome.front("Behind")
@@ -291,7 +314,7 @@ def who(chrome: Chrome, driver: Driver | None) -> None:
 def element(chrome: Chrome, driver: Driver) -> None:
     before = chrome.put("number", "over", True)
     text = driver.quiet("tree for element", lambda: driver.app.read(view="tree", window=driver.window)).text
-    rows = [m for m in re.finditer(r"^\s*(\d+) (.*)$", text, re.M) if re.search(r"web area|html content|document|网页", m[2], re.I)]
+    rows = [m for m in re.finditer(r"^\s*(?:Region: )?(\d+) (.*)$", text, re.M) if re.search(r"(?:web area|html content|document)\b", m[2], re.I)]
     if not rows:
         return fact("element: no document in the tree")
     fact("element row", rows[0][0].strip()[:120])
@@ -309,6 +332,8 @@ def bridge(chrome: Chrome, out: Path) -> None:
     os.environ.update(model.env)
     talks, last = Bridge(out, TASK), None
 
+    log = (out / "bridge-events.jsonl").open("w", encoding="utf-8")
+
     def say(words: str) -> str:
         nonlocal last
         asked = len(model.requests)
@@ -319,7 +344,10 @@ def bridge(chrome: Chrome, out: Path) -> None:
         ended, deadline = ("nothing in time", ""), time.monotonic() + 40
         while (left := deadline - time.monotonic()) > 0:
             try:
-                event = json.loads(talks.q.get(timeout=left)[1])
+                line = talks.q.get(timeout=left)[1]
+                log.write(line)
+                log.flush()
+                event = json.loads(line)
             except queue.Empty:
                 break
             if (found := ending_in(event, False)) is not None:
@@ -339,7 +367,7 @@ def bridge(chrome: Chrome, out: Path) -> None:
             for words in ("scroll down", "scroll down a little", "scroll to the top", "scroll to the bottom"):
                 before = chrome.put(focus, "plain")
                 said = say(words)
-                fact("BRIDGE", f"focus={focus}", repr(words) + ":", changes(before, chrome.settled()[0]), "|", said)
+                fact("BRIDGE", f"focus={focus}", repr(words) + ":", changes(before, chrome.settled()[0]), "|", said, "| focus reader:", focused(chrome.process.pid))
                 if focus == "select":
                     chrome.reload()
     finally:
@@ -350,13 +378,14 @@ def bridge(chrome: Chrome, out: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--only-cold", action="store_true")
     parser.add_argument("--chrome-flag", action="append", default=[])
     chosen = parser.parse_args()
     if not os.environ.get("GITHUB_ACTIONS"):
         raise SystemExit("this sends real input: only on GitHub's machines")
     out = chosen.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    limit = threading.Timer(12 * 60, lambda: (fact("the time is up"), os._exit(3)))
+    limit = threading.Timer(15 * 60, lambda: (fact("the time is up"), os._exit(3)))
     limit.daemon = True
     limit.start()
     failed = 0
@@ -369,19 +398,27 @@ def main() -> None:
 
     fact("front", front(), "pointer", pointer_at(), "chrome", chrome.tools.ask(chrome.target("Probe"), "Browser.getVersion", {}).get("product"))
     who(chrome, None)
+    if chosen.only_cold:
+        os._exit(0)
+    if MAC or WIN:
+        bridge(chrome, out)
+        chrome.front("Probe")
+    if MAC:
+        fact("Q4 accessibility switched on:", switch_on(chrome.process.pid))
+        for _ in range(8):
+            chrome.put("number", "plain")
+            fact("Q4 after switching on, focus=number:", focused(chrome.process.pid))
+            time.sleep(0.25)
     with (out / "driver.txt").open("w", encoding="utf-8") as log, Computer() as computer:
         driver = Driver(computer, log, out)
-        for part in (lambda: wheel(chrome, driver, front), lambda: again(chrome, driver), lambda: element(chrome, driver),
-                     lambda: who(chrome, driver), lambda: keys(chrome, driver)):
+        for part in (lambda: keys(chrome, driver), lambda: wheel(chrome, driver, front), lambda: again(chrome, driver),
+                     lambda: element(chrome, driver), lambda: who(chrome, driver)):
             try:
                 part()
             except Exception as error:  # noqa: BLE001 - the other questions are still asked
                 failed += 1
                 fact("PART FAILED", repr(error)[:600])
                 chrome.reload()
-    if MAC or WIN:
-        chrome.front("Probe")
-        bridge(chrome, out)
     chrome.process.kill()
     fact("parts failed", failed)
     os._exit(min(failed, 1))
