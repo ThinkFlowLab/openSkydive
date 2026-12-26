@@ -26,6 +26,7 @@ describe("plans that cannot be used yet", () => {
       ["OpenRouter", "Anthropic", "OpenAI", "Google", "DeepSeek", "Other provider", "ChatGPT plan", "Claude planNot available yet", "Gemini planNot available yet"]);
     const [claude, gemini] = chips.slice(-2).map((each) => each.querySelector("input")!);
     expect([claude!.disabled, gemini!.disabled]).toEqual([true, true]);
+    expect(chips.map((each) => each.classList.contains("not-yet")).lastIndexOf(false)).toBe(6); // the others keep their colour, also while saving
     claude!.click();
     expect([picked, claude!.checked]).toEqual([[], false]);
     expect(list.node.querySelector("[data-part=plans-not-yet]")!.textContent).toBe(NOTE);
@@ -43,6 +44,7 @@ describe("plans that cannot be used yet", () => {
     await createSettingsView(root, api, "models", false);
     await flush();
     const options = [...root.querySelectorAll<HTMLOptionElement>(".model-picker select option")];
+    expect(options[0]!.closest("select")!.getAttribute("aria-label")).toBe("Provider"); // and not the note below it
     expect(options.slice(-4).map((each) => [each.textContent, each.disabled])).toEqual([
       ["Custom server", false], ["ChatGPT plan", false], ["Claude plan (not available yet)", true], ["Gemini plan (not available yet)", true]]);
     link(root).click();

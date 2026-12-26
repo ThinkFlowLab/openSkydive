@@ -88,7 +88,7 @@ export class ProviderList implements ProviderChooser {
 
   private notYet(name: string): HTMLElement {
     const input = el("input", { type: "radio", name: "provider", value: name, disabled: "" });
-    return el("label", { class: "provider-chip" }, [input, el("span", {}, [name]), el("span", { class: "hint" }, [this.copy.planNotYet])]);
+    return el("label", { class: "provider-chip not-yet" }, [input, el("span", {}, [name]), el("span", { class: "hint" }, [this.copy.planNotYet])]);
   }
 
   private async check(): Promise<void> {

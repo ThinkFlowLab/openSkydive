@@ -16,6 +16,7 @@ In use
 OpenRouter · qwen/qwen4-35b-a3b
 Add a model or change a key
 Provider
+aria-label: Provider
 OpenRouter
 Anthropic
 OpenAI
@@ -365,6 +366,7 @@ Your notes stay here, and none goes with any request.
 + OpenRouter · qwen/qwen4-35b-a3b
 + Add a model or change a key
 + Provider
++ aria-label: Provider
 + OpenRouter
 + Anthropic
 + OpenAI
@@ -1149,6 +1151,7 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + OpenRouter · qwen/qwen4-35b-a3b
 + Add a model or change a key
 + Provider
++ aria-label: Provider
 + Anthropic
 + OpenAI
 + Google
@@ -1519,6 +1522,7 @@ In use
 OpenRouter · qwen/qwen4-35b-a3b
 Add a model or change a key
 Provider
+aria-label: Provider
 OpenRouter
 Anthropic
 OpenAI

@@ -231,6 +231,7 @@ class ModelPicker {
   constructor(private readonly api: ModelPickerApi, private readonly options: ModelPickerOptions) {
     this.text = textIn(options.locale);
     this.copy = this.text.onboarding;
+    this.select.setAttribute("aria-label", this.copy.providerLabel); // the row's label has the note about other plans in it
     this.select.replaceChildren(
       ...PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [providerName(listed, this.text)])),
       ...PLANS_NOT_YET.map((name) => el("option", { disabled: "", value: name }, [fill(this.copy.planOptionNotYet, { name })])),
