@@ -28,7 +28,7 @@ from .sse import events
 _LOG = logging.getLogger(__name__)
 CONNECT_S = 30.0
 KEPT_S = 60.0  # how long a connection waits for the next step, as openJiuwen has it for its other clients
-WAITS_S = (2.0, 5.0)  # before a call is made again: OpenAI was not there, or the connection broke
+WAITS_S = (2.0, 15.0)  # before a call is made again: OpenAI was not there or too busy, or the connection broke
 # What may be sent, of all that openJiuwen puts in a request: this address refuses a request with any other setting of its.
 SENT = frozenset({"model", "tools", "tool_choice", "parallel_tool_calls"})
 # OpenAI's codes (https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery, read 2026-12-26).
@@ -39,7 +39,8 @@ TOLD = {
     "subscription_sharing_invalid_user": "notAccepted", "chatpass_v2_scope_not_authorized": "planOff",
     "chatpass_v2_invalid_authorization_context": "planOff",
     # Codes and types of OpenAI's servers (https://developers.openai.com/api/docs/guides/error-codes, read 2026-12-26).
-    "server_is_overloaded": "unavailable", "slow_down": "unavailable", "server_error": "unavailable", "service_unavailable_error": "unavailable",
+    "server_is_overloaded": "unavailable", "slow_down": "unavailable", "rate_limit_exceeded": "unavailable",
+    "server_error": "unavailable", "service_unavailable_error": "unavailable",
 }
 STATUSES = {401: "notAccepted", 403: "notAllowed", **dict.fromkeys((500, 502, 503, 504), "unavailable")}  # for an answer without one of those codes
 _CODE = re.compile(r"[\w.-]{1,80}")
