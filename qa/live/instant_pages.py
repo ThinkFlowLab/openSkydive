@@ -125,7 +125,7 @@ class Browser:
     def __init__(self, chrome_flags: tuple[str, ...], clock: Clock) -> None:
         self._clock = clock
         self._server = _Server(("127.0.0.1", 0), _Pages)
-        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        threading.Thread(target=self._server.serve_forever, name="instant-pages", daemon=True).start()
         self._folder = tempfile.TemporaryDirectory(prefix="openskydive-instant-", ignore_cleanup_errors=True)
         self._profile = Path(self._folder.name)
         self._chrome = [_find_chrome(), f"--user-data-dir={self._profile}", *FLAGS, *chrome_flags, "--new-window"]
@@ -154,7 +154,7 @@ class Browser:
         while not (value := found()):
             if self._clock.now() >= deadline:
                 raise SystemExit(f"{what} within {OPENS_WITHIN_S:.0f} s")
-            self._clock.sleep(0.1)
+            self._clock.sleep(0.125)
         return value
 
     def _until_titles(self, titles: list[str]) -> None:

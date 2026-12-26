@@ -27,6 +27,8 @@ class Time:
 class FakeBridge:
     """Answers each request with the next list of events; ``None`` in it is a silence until the time is up."""
 
+    event_takes_s = 1.5
+
     def __init__(self, time: Time, *answers: list) -> None:
         self.sent, self._answers, self._events, self._time = [], list(answers), [], time
         self.q = SimpleNamespace(get=self._get)
@@ -38,7 +40,7 @@ class FakeBridge:
 
     def _get(self, timeout: float) -> tuple[float, str]:
         event = self._events.pop(0) if self._events else None
-        self._time.at += timeout if event is None else 1.5
+        self._time.at += timeout if event is None else self.event_takes_s
         if event is None:
             raise queue.Empty
         return self._time.at, json.dumps(event)
@@ -140,8 +142,23 @@ def test_events_without_an_end_do_not_go_on_for_ever():
     assert time.at == 140.5  # the event that began before the end
 
 
+def test_an_end_that_comes_when_the_time_is_up_is_too_late():
+    time = Time()
+    bridge = FakeBridge(time, [{"type": "thinking"}] * 4 + [DONE])
+    bridge.event_takes_s = 10
+    bridge.send({"type": "start"})
+    assert session(time, bridge, FakeBrowser(ONE)).ending(asks=False)[0] == "nothing within the time"
+
+
+def test_the_log_can_be_read_in_chinese():
+    time, log = Time(), []
+    bridge = FakeBridge(time, [{"type": "done", "summary": "已放大。"}])
+    session(time, bridge, FakeBrowser(ONE), log.append).say(Step("放大", nothing))
+    assert "已放大。" in log[0]
+
+
 @pytest.mark.parametrize("step, windows, waited, right", (
-    (Step("x", shows("Two")), (ONE, ONE, ONE, TWO), 0.1, True),
+    (Step("x", shows("Two")), (ONE, ONE, ONE, TWO), 0.125, True),
     (Step("x", shows("Two")), (ONE,), 8.0, False),
     (Step("x", nothing), (ONE,), 1.0, True),
     (Step("x", nothing), (ONE, ONE, ONE, TWO), 1.0, False),
@@ -151,7 +168,7 @@ def test_how_long_the_page_is_watched(step, windows, waited, right):
     said = session(time, FakeBridge(time, [DONE]), FakeBrowser(ONE, *windows))
     row = said.say(step)
     assert (row["faults"] == []) is right
-    assert time.at - 101.5 == pytest.approx(waited, abs=0.051)
+    assert time.at - 101.5 == waited
 
 
 def test_the_model_and_the_other_window_count():

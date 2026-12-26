@@ -48,7 +48,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Tries the instant commands in a real browser.")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--chrome-flag", action="append", default=[], help="such as --no-sandbox, for a Linux container")
     chosen = parser.parse_args()
