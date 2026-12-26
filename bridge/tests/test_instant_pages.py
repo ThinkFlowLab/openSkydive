@@ -206,7 +206,7 @@ class Parts:
 
             def say(self, step: object) -> dict:
                 parts.done.append(f"said {step.words}")
-                return {"said": "Zoomed."}
+                return {"words": step.words, "mode": step.mode, "faults": [], "seconds": 1.0, "said": "Zoomed."}
 
             def close(self) -> None:
                 parts.done.append(f"{name} closed")
@@ -227,7 +227,7 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", "session", "said reset zoom",
                           "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
     assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
-    assert capsys.readouterr().out == f"warm-up: Zoomed.\n{15 - failed} of 15 commands did what they say\n"
+    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{15 - failed} of 15 commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
 
 

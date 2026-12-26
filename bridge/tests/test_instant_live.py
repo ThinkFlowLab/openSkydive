@@ -9,7 +9,7 @@ from PIL import Image
 
 from tests import live_path  # noqa: F401 - makes qa/live importable
 from instant_commands import Step, Tab, Window, nothing, shows
-from instant_live import Clock, Film, Session, ending_in, lines_for, reply_to, say_all, told
+from instant_live import Clock, Film, Session, ending_in, lines_for, reply_to, say_all, told, warm_up
 
 ONE, TWO = Window(("a", "b"), Tab("One", width=900)), Window(("a", "b"), Tab("Two", width=900))
 DONE = {"type": "done", "summary": "Switched."}
@@ -195,3 +195,20 @@ def test_no_picture_is_no_film(tmp_path):
     assert not (tmp_path / "film.gif").exists()
 
 
+
+
+LATE = {"type": "failed", "reason": "took too long"}
+
+
+@pytest.mark.parametrize("answers, tries, last", (
+    (([DONE],), 1, "warm-up: PASS  1"),
+    (([LATE], [LATE], [DONE]), 3, "warm-up: PASS  3"),
+    (([LATE], [LATE], [LATE]), 3, "warm-up: FAIL  3 'reset zoom' (act) 1.50 s: it ended with failed: took too long"),
+))
+def test_the_driver_is_warmed_up_until_a_command_works_or_three_times(capsys, answers, tries, last):
+    time = Time()
+    bridge = FakeBridge(time, *answers)
+    warm_up(session(time, bridge, FakeBrowser(ONE)))
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == tries and lines[-1].startswith(last)
+    assert [line["type"] for line in bridge.sent].count("follow_up") == tries - 1
