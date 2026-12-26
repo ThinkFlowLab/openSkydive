@@ -4788,9 +4788,19 @@ data-chip: Collapse · K1
 - Take over your mouse and keyboard to E1?
 + Take over your mouse and keyboard?
 
-## ask.keysGoTo, panel
+## ask.takeOverTask, panel
 (as before, but)
 - Take over your mouse and keyboard?
++ Take over your mouse and keyboard for the rest of this task, beginning with this step: E1?
+
+## ask.takeOverTaskPlain, panel
+(as before, but)
+- Take over your mouse and keyboard for the rest of this task, beginning with this step: E1?
++ Take over your mouse and keyboard for the rest of this task?
+
+## ask.keysGoTo, panel
+(as before, but)
+- Take over your mouse and keyboard for the rest of this task?
 + E1 The keys go to E1, the app in front now.
 
 ## ask.run, panel
@@ -5033,10 +5043,24 @@ data-chip: Expand · K1
 + title: Take over your mouse and keyboard?
 + Take over your mouse and keyboard?
 
-## ask.keysGoTo, pill
+## ask.takeOverTask, pill
 (as before, but)
 - title: Take over your mouse and keyboard?
 - Take over your mouse and keyboard?
++ title: Take over your mouse and keyboard for the rest of this task, beginning with this step: E1?
++ Take over your mouse and keyboard for the rest of this task, beginning with this step: E1?
+
+## ask.takeOverTaskPlain, pill
+(as before, but)
+- title: Take over your mouse and keyboard for the rest of this task, beginning with this step: E1?
+- Take over your mouse and keyboard for the rest of this task, beginning with this step: E1?
++ title: Take over your mouse and keyboard for the rest of this task?
++ Take over your mouse and keyboard for the rest of this task?
+
+## ask.keysGoTo, pill
+(as before, but)
+- title: Take over your mouse and keyboard for the rest of this task?
+- Take over your mouse and keyboard for the rest of this task?
 + title: E1 The keys go to E1, the app in front now.
 + E1 The keys go to E1, the app in front now.
 
