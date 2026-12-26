@@ -284,10 +284,11 @@ def test_a_task_that_does_not_end_is_stopped(played, tmp_path, monkeypatch):
     assert played.sent[-1] == {"type": "stop", "task": "slow1"}
 
 
-def test_a_page_that_does_not_open_ends_the_run(monkeypatch):
+def test_a_page_that_does_not_open_ends_the_run_which_then_says_nothing(monkeypatch, capsys):
     monkeypatch.setattr(slow_click, "OPENS_WITHIN_S", 0.05)
-    with pytest.raises(SystemExit, match="trial 3"):
+    with pytest.raises(SystemExit) as ended:
         Shop().begin(3, True, 0.0, False)
+    assert ended.value.code == 2 and "trial 3" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("more, code", [([], 0), ([True], 1)])

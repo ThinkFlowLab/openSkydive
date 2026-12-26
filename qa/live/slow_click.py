@@ -11,7 +11,7 @@ a change under the pointer counts as the answer, as on a canvas. Only the macOS 
   bridge/.venv/bin/python qa/live/slow_click.py --out DIR
 
 It sends real clicks: hands off while it runs, about two minutes. On Linux run it in Xvfb, as the slow-click workflow does.
-Exit code: 0 every trial ended with one mug; 1 one did not; 2 a trial did not work, so the run says nothing.
+Exit code: 0 every trial ended with one mug; 1 one did not; 2 the page or a trial did not work, so the run says nothing.
 """
 
 import argparse
@@ -49,7 +49,7 @@ AIMS = ("element", "point")
 CLICKS_MOST = 4
 LATE_S = 0.7
 TRIAL_S = 60.0
-OPENS_WITHIN_S = 30.0
+OPENS_WITHIN_S = 120.0  # Chrome's first start on a new computer has taken more than 20
 COMES_FORWARD_S = 1.0
 FLAGS = ("--window-position=80,60", "--window-size=640,520", "--no-first-run", "--no-default-browser-check", "--lang=en-US",
          "--disable-features=Translate,TranslateUI", "--disable-search-engine-choice-screen", "--disable-background-timer-throttling",
@@ -99,12 +99,11 @@ def decide(messages: list[dict], at: list[int] | None) -> tuple[str, dict]:
     return "click", {"app": app, **({"title": BUTTON, "element": button} if at is None else {"title": "Press here", "at": at})}
 
 
-def _events(name: str, args: dict, number: int) -> Iterator[str]:
-    call = {"index": 0, "id": f"call_{number}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
-    yield json.dumps({"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [call]}}]})
-    yield json.dumps({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
-    yield json.dumps({"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
-    yield "[DONE]"
+def _reply(name: str, args: dict, number: int) -> str:
+    """An answer as a chat-completions stream, with what the brain reads of it."""
+    call = {"index": 0, "id": f"call_{number}", "function": {"name": name, "arguments": json.dumps(args)}}
+    answer = {"choices": [{"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]}
+    return f"data: {json.dumps(answer)}\n\ndata: [DONE]\n\n"
 
 
 class Shopper(ThreadingHTTPServer):
@@ -135,8 +134,7 @@ class _Answer(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        for event in _events(*decide(body["messages"], self.server.at), len(self.server.asked)):
-            self.wfile.write(f"data: {event}\n\n".encode())
+        self.wfile.write(_reply(*decide(body["messages"], self.server.at), len(self.server.asked)).encode())
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -162,7 +160,8 @@ class Shop(DryPage):
         until = time.monotonic() + OPENS_WITHIN_S
         while number not in self.ready:
             if time.monotonic() > until:
-                raise SystemExit(f"the page did not show trial {number}")
+                print(f"the page did not show trial {number}", file=sys.stderr)
+                raise SystemExit(2)
             time.sleep(0.05)
         return self.ready[number]
 
