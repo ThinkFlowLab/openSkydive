@@ -68,7 +68,8 @@ export class FakeWelcomeApi implements WelcomeApi {
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
     const source = variable === null ? null : this.inEnvironment.has(variable) ? "environment" : this.keyFound ? "keychain" : null;
-    return { variable, found: variable === null || source !== null, source, addressFound: false };
+    const signedIn = this.chatgpt.now.signedIn && this.chatgpt.now.plan === true;
+    return { variable, found: provider === "chatgpt" ? signedIn : variable === null || source !== null, source, addressFound: false };
   };
   storeKey = async (variable: string, key: string): Promise<void> => {
     this.stored.push([variable, key]);

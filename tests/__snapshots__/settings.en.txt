@@ -752,12 +752,19 @@ Your notes stay here, and none goes with any request.
 + GPT-6.1 Terra
 + Save
 
-## models, ChatGPT plan, signed in, models unread
+## models, ChatGPT plan, saved
 (as before, but)
 - You're using your ChatGPT plan
 - Got it
++ Saved chatgpt/gpt-6.1-terra. It applies from the next task.
++ Saved (connection not tested). Run a live connection test to try the model on your plan.
+
+## models, ChatGPT plan, signed in, models unread
+(as before, but)
 - GPT-9 Large
 - GPT-6.1 Terra
+- Saved chatgpt/gpt-6.1-terra. It applies from the next task.
+- Saved (connection not tested). Run a live connection test to try the model on your plan.
 + Could not read the models of your plan: E1
 
 ## models, ChatGPT plan, streaming

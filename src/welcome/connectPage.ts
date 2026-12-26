@@ -4,7 +4,7 @@ import { codesOf, englishOf, reasonOf, wordsOf } from "../core/said";
 import { fill, fillParts, type OnboardingText, type UiLocale } from "../i18n";
 import { classifyModelConnection, modelCheckHint, type LocalModelStatus, type ModelConnectionState } from "../settings/api";
 import { realtimeInUse, type TaskChoice } from "../settings/inUse";
-import { createModelPicker, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
+import { createModelPicker, TASKS_CHANGED, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
 import { providersFor, ProviderList, type ModelRoute, type ProviderListApi } from "./providerList";
 
@@ -25,6 +25,8 @@ export interface ConnectOptions {
   back: HTMLButtonElement[];
   /** Whether this page is still the one on screen. */
   isCurrent(): boolean;
+  /** `heard` gets the settings each time they are saved, whichever window saved them. */
+  follow(heard: (now: ModelChoice & TaskChoice) => void): void;
   saved(choice: ModelChoice): void;
   tested(state: ModelConnectionState): void;
   next(): void;
@@ -110,6 +112,10 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
       void test();
     },
     locale,
+  });
+  options.follow((now) => {
+    inUse = { ...inUse, ...now };
+    picker.dispatchEvent(new Event(TASKS_CHANGED));
   });
   const connect = picker.querySelector("button[type=submit]") as HTMLButtonElement;
 

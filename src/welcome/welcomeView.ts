@@ -55,11 +55,26 @@ function keepsPage(root: HTMLElement, step: Step): boolean {
   return step === "connect" || said || root.querySelector("button:disabled:not([hidden])") !== null;
 }
 
-/** A language changed in Settings is taken now, or with the next page where drawing this one again would lose something. */
-function followLanguage(api: WelcomeApi, root: HTMLElement, step: () => Step, take: (language: NonNullable<Settings["uiLanguage"]>) => void, render: () => void): void {
-  api.watchSettings(() => void api.choice().then(({ uiLanguage }) => {
+/** Whether the model has what it needs; `before` where that cannot be read. */
+const readyNow = async (api: WelcomeApi, choice: ModelChoice, before: boolean): Promise<boolean> =>
+  isDemoModel(choice.model) || api.keyStatus(choice.model.provider).then((status) => isReady(choice, status), () => before);
+
+/** For the last page: the person may have signed out, here or in Settings, since the model was found ready. */
+const onceChanged = (reading: Promise<boolean>, before: boolean, isCurrent: () => boolean, changed: (ready: boolean) => void): void =>
+  void reading.then((ready) => isCurrent() && ready !== before && changed(ready));
+
+/** What a test found holds for the model that it tested. */
+const stillTested = (found: ModelConnectionState, before: ModelChoice, now: ModelChoice): ModelConnectionState =>
+  formatModelRef(before.model) === formatModelRef(now.model) ? found : "not_tested";
+
+type Kept = Awaited<ReturnType<WelcomeApi["choice"]>>;
+
+/** What Settings changes is taken now; a page that would lose something is drawn in another language only when it is opened next. */
+function followSettings(api: WelcomeApi, root: HTMLElement, step: () => Step, take: (now: Kept) => void, render: () => void): void {
+  api.watchSettings(() => void api.choice().then((now) => {
+    const { uiLanguage } = now;
+    take(now);
     if (uiLanguage === undefined) return;
-    take(uiLanguage);
     if (resolveUiLocale(uiLanguage) !== root.lang && !keepsPage(root, step())) render();
   }, () => {}));
 }
@@ -105,6 +120,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   ];
   let index = 0;
   let revision = 0;
+  let followed: (now: ModelChoice & TaskChoice) => void = () => {};
   let stopPolling: () => void = () => {};
 
   /** The steps the choice so far leads through: Demo needs no key and no permission. */
@@ -223,6 +239,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       skip: button(copy().notNow, "", () => void leave()),
       back: back(),
       isCurrent: () => pageRevision === revision,
+      follow: (heard) => (followed = heard),
       saved: (saved) => {
         connection = "not_tested";
         choice = { ...choice, ...saved };
@@ -233,10 +250,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     });
     async function leave(): Promise<void> {
       if (isDemoModel(choice.model)) route = null;
-      else {
-        // The key may have been found by Check again.
-        modelReady = await api.keyStatus(choice.model.provider).then((status) => isReady(choice, status), () => modelReady);
-      }
+      modelReady = await readyNow(api, choice, modelReady); // the key may have been found by Check again
       advanceFrom(pageRevision);
     }
   }
@@ -295,7 +309,14 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     return [el("p", { class: "hint" }, [fill(copy().uncheckedModel, { model })])];
   }
 
-  followLanguage(api, root, () => steps[index] as Step, (uiLanguage) => void (choice = { ...choice, uiLanguage }), render);
+  /** A model that another window put in use counts here too. */
+  function take(now: Kept): void {
+    connection = stillTested(connection, choice, now);
+    choice = { ...choice, ...now };
+    followed(choice);
+  }
+
+  followSettings(api, root, () => steps[index] as Step, take, render);
 
   function render(): void {
     stopPolling();
@@ -308,7 +329,14 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       el("span", {}, ["openSkydive"]),
     ]);
     const content = pages[step]();
-    if (step === "ready") content.splice(1, 0, ...connectionLine());
+    if (step === "ready") {
+      content.splice(1, 0, ...connectionLine());
+      const pageRevision = revision;
+      onceChanged(readyNow(api, choice, modelReady), modelReady, () => pageRevision === revision, (ready) => {
+        modelReady = ready;
+        render();
+      });
+    }
     root.replaceChildren(el("main", { class: "welcome" }, [brand, progress(step), ...content]));
     document.documentElement.scrollTop = 0;
   }

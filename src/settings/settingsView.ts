@@ -7,6 +7,7 @@ import { fill, listed, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiT
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote } from "../ui/voice";
+import { signsIn } from "../core/providers";
 import type { View } from "../core/overlayState";
 import { modelCheckHint, classifyModelConnection, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
@@ -153,6 +154,7 @@ function savedNote(follow: Saving["follow"]): SavedNote {
 }
 
 /** Whether folding the section would hide something: typed text, a save that is still running, or why one was refused. */
+const checkPrompt = (id: string, text: SettingsText): string => (signsIn({ id }) ? text.checkPromptPlan : text.checkPrompt);
 const isBusy = (section: HTMLElement): boolean => hasUnsaved(section) || section.querySelector("fieldset:disabled, .alert:not(:empty)") !== null;
 
 /** The model form under its title. It folds away when a realtime model takes over the tasks, unless it is busy. */
@@ -617,7 +619,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           actions: [demo],
           saved: ({ model }) => {
             saved.say(model, stored.now);
-            verifyHint.textContent = settingsText().checkPrompt;
+            verifyHint.textContent = checkPrompt(model.provider, settingsText());
             verifyHint.hidden = isDemoModel(model) || stored.now.privateMode;
             drafts.forget("models", picker, () => void render());
           },
@@ -630,6 +632,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         saved.clear();
         verifyHint.hidden = true;
       });
+      picker.addEventListener("change", () => (verifyHint.hidden = true));
       demo.addEventListener("click", async () => {
         if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
         picker.reset();

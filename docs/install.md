@@ -101,7 +101,7 @@ and skips any you already have:
 1. **Permissions.** Accessibility and Screen Recording. The window opens System Settings at the right place;
    turn on **Jiuwen CUA**, the helper openSkydive sees and clicks through. The window moves on by itself once
    each permission is on.
-2. **A model.** Pick any [provider](models.md), enter a model ID and paste its key, which goes to the system keychain.
+2. **A model.** Pick any [provider](models.md), enter a model ID and paste its key, which goes to the system keychain. With a [ChatGPT plan](chatgpt-plan.md), sign in instead.
    OpenRouter with `qwen/qwen4-35b-a3b` is filled in. The window skips this step when that provider's key is
    already in your shell profile, such as `OPENROUTER_API_KEY`.
 
