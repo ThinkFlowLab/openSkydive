@@ -464,9 +464,11 @@ const REFUSED_WAIT_MS = 50;
 /** The waits after the first and the second failed run in a row; the third ends listening. */
 const WAITS_MS: readonly number[] = [1000, 3000];
 
-/** What the person reads for an error of the web view's recogniser. */
-const webReason = (error: string, { errors, keepsStopping }: DictationText): string =>
-  Object.hasOwn(errors, error) ? errors[error as keyof typeof errors] : keepsStopping;
+/** What the person reads for an error of the web view's recogniser, which also calls a refused connection "network". */
+const webReason = (error: string, { errors, keepsStopping, notConnected }: DictationText): string => {
+  if (error === "network" && navigator.onLine) return notConnected;
+  return Object.hasOwn(errors, error) ? errors[error as keyof typeof errors] : keepsStopping;
+};
 
 /** The runs of one recogniser, each from a start to its end, and how many failed in a row. */
 class WebRuns {

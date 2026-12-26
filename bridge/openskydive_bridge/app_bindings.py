@@ -41,6 +41,21 @@ class Element:
 
 
 @dataclass(frozen=True)
+class Place:
+    x: float
+    y: float
+    window: int | None  # the window whose picture it is in, or None: the app's newest picture
+
+
+@dataclass(frozen=True)
+class Aim:
+    """A click at a point of an app's window."""
+
+    app: int | str
+    place: Place
+
+
+@dataclass(frozen=True)
 class _Unresolved:
     shape: str
     element: bool = True  # an element, or a value that holds some; False: an app
@@ -65,6 +80,7 @@ _MAY_REBIND = frozenset({"exec", "eval", "globals", "locals", "vars", "setattr",
 class Resolved:
     elements: list[Element] = field(default_factory=list)  # in order, each once
     unresolved: dict[str, int] = field(default_factory=dict)  # shape: how many uses
+    aims: list[Aim] = field(default_factory=list)  # in order, each once
     earlier: bool = False  # an element, or a function that acts on one, of an earlier call whose number is unknown here
     names: dict = field(default_factory=dict)  # every name the code bound, to its value at the end
 
@@ -75,6 +91,8 @@ FILL = frozenset({"append", "appendleft", "add", "insert", "extend", "extendleft
 _GIVE = frozenset({"get", "pop", "popleft", "popitem", "items", "keys", "values", "copy", "setdefault", "__getitem__",
                    "target"})  # the last one: where an element is, which a click takes too
 _READS = frozenset({"read", "read_text", "text", "screenshot"})
+
+_CLICKS = frozenset({"click", "double_click", "right_click"})
 
 _STATEMENT_LISTS = ("body", "orelse", "finalbody")
 
@@ -135,7 +153,7 @@ class _Walk:
 
     def _bind(self, target: ast.AST, value) -> None:
         if isinstance(target, ast.Name):
-            self.scope.names[target.id] = (value if isinstance(value, (App, Element, _Unresolved, _Function))
+            self.scope.names[target.id] = (value if isinstance(value, (App, Element, Place, _Unresolved, _Function))
                                            or value is COMPUTER or type(value) is int else UNKNOWN)
             return
         if isinstance(value, (Element, _Unresolved)):
@@ -197,12 +215,13 @@ class _Walk:
             case ast.ListComp() | ast.SetComp() | ast.GeneratorExp() | ast.DictComp():
                 self._comprehension(node)
                 return UNKNOWN
+        values = []
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.expr):
-                self._value(child)
+                values.append(self._value(child))
             elif isinstance(child, ast.keyword):
                 self._value(child.value)
-        return UNKNOWN
+        return _place(node, values)
 
     def _call(self, node: ast.Call):
         func = node.func
@@ -217,12 +236,35 @@ class _Walk:
             self._arguments(node)
             return UNKNOWN
         callee = self._eval(func)  # a method of an element (``e.click``) is its use; ``e.read`` is not
-        self._arguments(node)
+        place = self._pointed(func, self._arguments(node))
         if isinstance(callee, (_Function, _Unresolved)) and callee.earlier and _acts_or_is_element(callee):
             self._use(_Unresolved("called_function", earlier=True))  # one an earlier call defined: its uses were not read here
         called = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
         if called in _MAY_REBIND or not isinstance(func, (ast.Name, ast.Attribute)):
             self._forget_all()  # it may rebind any name (a computed callee may be one of them)
+        return place
+
+    def _quietly(self, node: ast.AST):
+        """What the expression gives, with no use recorded."""
+        recording, self.recording = self.recording, False
+        value = self._eval(node)
+        self.recording = recording
+        return value
+
+    def _pointed(self, func: ast.expr, given: list[tuple[str | None, object]]):
+        """The point an app keeps (``app.point((x, y))``); a click of an app at one is recorded."""
+        if not (isinstance(func, ast.Attribute) and func.attr in {*_CLICKS, "point"}):
+            return UNKNOWN
+        app = self._quietly(func.value)
+        place = next((value for name, value in given if name in ("", "at") and isinstance(value, Place)), None)
+        if place is None or not isinstance(app, App):
+            return UNKNOWN
+        place = _in_window(place, dict(given).get("window"))
+        return place if func.attr == "point" or place is UNKNOWN else self._aim(Aim(app.literal, place))
+
+    def _aim(self, aim: Aim):
+        if self.recording and aim not in self.result.aims:
+            self.result.aims.append(aim)
         return UNKNOWN
 
     def _forget_all(self) -> None:
@@ -243,11 +285,10 @@ class _Walk:
                 elif isinstance(node, ast.ExceptHandler) and node.name:
                     self.scope.names[node.name] = UNKNOWN
 
-    def _arguments(self, node: ast.Call) -> None:
-        for argument in node.args:
-            self._value(argument.value if isinstance(argument, ast.Starred) else argument)
-        for keyword in node.keywords:
-            self._value(keyword.value)
+    def _arguments(self, node: ast.Call) -> list[tuple[str | None, object]]:
+        """What the call is given, by name: "" for one given by position."""
+        given = [("", self._value(argument.value if isinstance(argument, ast.Starred) else argument)) for argument in node.args]
+        return given + [(keyword.arg, self._value(keyword.value)) for keyword in node.keywords]
 
     def _app(self, node: ast.Call):
         self._arguments(node)
@@ -447,6 +488,21 @@ class _Walk:
                         self._unknown_names(statement)
                 for case in getattr(node, "cases", []) or []:
                     self._unknown_names(case)
+
+
+def _place(node: ast.AST, values: list):
+    """The point a pair of written numbers is; ``values``: what this could work out of its parts."""
+    if not isinstance(node, ast.Tuple) or len(node.elts) != 2:
+        return UNKNOWN
+    parts = [part.value if isinstance(part, ast.Constant) else value for part, value in zip(node.elts, values)]
+    return Place(*parts, None) if all(type(part) in (int, float) for part in parts) else UNKNOWN
+
+
+def _in_window(place: Place, window: object):
+    """The point in the window that the call around it names, if any."""
+    if window is None or window == place.window:
+        return place
+    return Place(place.x, place.y, window) if place.window is None and type(window) is int else UNKNOWN
 
 
 def _holds_elements(value: ast.expr) -> bool:

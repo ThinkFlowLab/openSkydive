@@ -143,7 +143,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider,
   or the gateway you set, one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
-  request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
+  request that names the app or, on macOS and Windows, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
@@ -274,7 +274,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 ## Reading the screen on your computer
 
-- **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
+- **Text recognition on Linux** (`watch_and_click`, `locate`'s check and the check of a click at a point, with the `local-ocr` extra) runs on your
   computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
   driver's own recognition is on macOS and Windows: in the answers the agent's model gets.
 - **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, Linux under
@@ -299,8 +299,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   file), and any other path keeps its last part (`…/plan.txt`). Your name anywhere else, such as in a window
   title or an email address on screen, goes out as it is. A program that reads the app's token and talks to the
   socket itself gets the full paths. Of a task you
-  started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
-  the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
+  started yourself, an agent learns only that the task is working, waiting for you, paused or over. The question of a
+  step that clicks at a point can quote the text on the screen at that point, such as a price. No agent gets
+  the picture or the longer window text shown with a question, where a guide mark sits on your screen, what voice heard, or
   the keys you use.
 - **Star on GitHub** opens the project page in your browser when you click it. The app never asks for a GitHub
   login or checks your stars. The overlay stores a local count of up to three successful Act or Background tasks
