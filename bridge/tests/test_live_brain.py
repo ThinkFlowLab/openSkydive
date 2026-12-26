@@ -4372,6 +4372,38 @@ def test_a_new_task_after_one_that_could_not_connect_again_starts_clean_too(kept
     assert not b._trees and not b._sizes
 
 
+@pytest.mark.parametrize("renumbered, title", [("", "Confirm (may submit)"), (RENUMBERED_SAID + "\n", "Confirm")])
+def test_a_button_that_the_task_before_listed_is_still_asked_about_in_a_window_too_large_to_list(kept_driver, monkeypatch, renumbered, title):
+    monkeypatch.setitem(globals(), "SHEET", SHEET.replace("button Close", "button Confirm"))
+    b, history = _second_task([act(4, "look", app=1)], [act(5, "apps")], [act(6, "apps")])
+    history += result(ask(b, history).calls[0]["id"], renumbered + 'Window 2: "Sheet", App: "Shop"\nTree: deferred (18000 elements).', png(100, 101))
+    ask(b, history)
+    b._sizes[1] = (100, 100)
+    b._outdated.add(1)
+    args = b._click_args(1, {"app": 1, "at": [500, 500], "title": "Confirm"})
+    assert args["title"] == title and args.get("element") is None
+
+
+def test_a_new_connection_is_not_given_the_progress_note_of_the_task_before(kept_driver):
+    b, history = _first_task([act(2, "finish", answer="Done")], [act(3, "apps")])
+    ask(b, history)
+    b.run_over()
+    b._memo, b._clean = "The total is 1235", False
+    ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}])
+    assert b._memo == "" and "The total is 1235" not in str(sent(-1))
+
+
+def test_a_new_task_after_a_stop_in_a_group_starts_as_any_other(kept_driver):
+    b, history = _first_task([act(n, "click", app=1, title=f"Press {n}", element=n) for n in range(1, 7)], [act(8, "apps")])
+    b._start = True
+    ask(b, history)
+    assert b._queue
+    b._failed["key"] = 1
+    b.run_over()
+    assert ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}]).calls[0]["args"]["title"] == "List the running apps"
+    assert not b._failed
+
+
 def test_a_scroll_of_the_task_before_does_not_hold_up_the_end_of_a_new_one(kept_driver):
     b, history = _first_task([act(2, "scroll", app=1, title="Go down", direction="down")], [act(3, "look", app=2)], [act(4, "finish", answer="Done")])
     history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 2 / scroll. Sent.", png(100, 101))

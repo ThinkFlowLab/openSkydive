@@ -38,6 +38,8 @@ from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
+from .undo_log import UndoLog
+from .quoted_text import unquoted
 from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
@@ -101,9 +103,9 @@ def _apps_in(text: str) -> dict[int, tuple[str, tuple[str, ...], int | None]]:
     """The apps an app list shows, by number: name, window titles, and how many windows (None: not said)."""
     listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
     for number, name, count, titles in _LISTED.findall(text):
-        name = _unquoted(name)
+        name = unquoted(name)
         if name and int(number) not in listed:
-            shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
+            shown = tuple(t for t in (unquoted(q) for q in _TITLE.findall(titles)) if t)
             listed[int(number)] = (name, shown, int(count) if count else None)
     return listed
 
@@ -131,14 +133,6 @@ def _lists_apps(code: str) -> bool:
         return False
     return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                and node.func.attr == "list_apps" for node in ast.walk(tree))
-
-
-def _unquoted(text: str) -> str | None:
-    try:
-        value = ast.literal_eval(text)
-    except (ValueError, SyntaxError):
-        return None
-    return value if isinstance(value, str) else None
 
 
 NOT_RUN = {
@@ -413,23 +407,12 @@ def _in_a_row(code: str) -> bool:
     except (SyntaxError, ValueError):
         return False
     repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) or _only_stops(line)
+    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line)
                 or ast.unparse(line) == "import time" for line in tree.body)
             and not any(isinstance(node, repeats) for node in ast.walk(tree)))
 
 
-def _only_stops(line: ast.stmt) -> bool:
-    match line:
-        case ast.If(test=ast.UnaryOp(op=ast.Not(), operand=ast.Call(
-                        func=ast.Attribute(value=ast.Attribute(value=ast.Name(), attr="detail"), attr="endswith"), args=[ast.Constant()], keywords=[])),
-                    body=[ast.Raise(exc=ast.Call(func=ast.Name(id="ComputerUseError"), args=[ast.Dict(keys=keys, values=values)],
-                                                 keywords=[]), cause=None)], orelse=[]):
-            return all(isinstance(word, ast.Constant) for word in (*keys, *values))
-    return False
-
-
 def _closes_the_menu(code: str) -> str:
-    """How a step with a right click may have closed its menu again: "escape", "click", or "" when that is not sure."""
     if not _in_a_row(code) or len(apps_of(code)) != 1:
         return ""
     tree = ast.parse(code)
@@ -540,6 +523,7 @@ class Authorizer:
         self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
+        self.undo: UndoLog | None = None  # where this run's typing is kept for an undo; set by the session
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
@@ -1095,6 +1079,13 @@ class Authorizer:
             return None  # in Private mode, by its name only the shared app
         return name, titles
 
+    def app_name_of(self, code: str) -> str | None:
+        """The name of the app the code binds first, by which another driver process finds it too."""
+        app = self._app_of(code)
+        if app is None or self._apps.unsure(app[0]):
+            return None
+        return self._apps.of(app[0]) or app[0]  # an id of the driver's stands for the app only in its own process
+
     async def _show_app(self, code: str) -> None:
         """Bring the app this step binds forward, unless it is the one last brought forward (see the class).
 
@@ -1206,6 +1197,11 @@ class Authorizer:
     def holds(self) -> int:
         """How many times this run has been held so far (paused, or stopped): work can tell it was."""
         return self._arbiter.epoch
+
+    @property
+    def free(self) -> bool:
+        """Whether nothing holds the run now: no pause, no stop, and nobody speaking to it."""
+        return self._arbiter.free
 
     def _note_menu(self, said: str) -> None:
         last = said.rsplit("Action [", 1)[-1]

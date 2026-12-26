@@ -7,6 +7,7 @@ import pytest
 
 from openskydive_bridge.authorizer import MENU_CLOSES, MENU_MAY_CLOSE
 from openskydive_bridge.element_labels import ElementLabels
+from openskydive_bridge.live_brain import translate
 
 from .test_always_ask import authorizer_for
 
@@ -135,6 +136,13 @@ FAILED = "\nComputerUseError: click [Window 0 / Element 41]: element reference e
 BY_NAME = 'app = computer.app("Notes")\nright = ClickOption(button="right")\napp.element(4).click(right)'
 
 
+def _live(name, **args):
+    return "\n" + translate(name, {"app": 1, "title": "Go on", **args}, None)["code"].partition("\n")[2]
+
+
+BY_LIVE = 'app = computer.app("Notes")' + _live("click", element=4, right=True)
+
+
 @pytest.mark.parametrize("code, said, closed", [
     (RIGHT + ESCAPE, SENT, True), (RIGHT + "; " + ESCAPE.strip(), SENT, True), (RIGHT + ESCAPE.replace("Escape", "esc"), SENT, True),
     (RIGHT + "\nimport time\ntime.sleep(0.5)" + CLICK, SENT + WINDOW, True), (RIGHT + CLICK, SENT + WINDOW, True),
@@ -149,7 +157,9 @@ BY_NAME = 'app = computer.app("Notes")\nright = ClickOption(button="right")\napp
     (RIGHT + "\napp.scroll(0, 3)", SENT + WINDOW, False), (RIGHT + '\napp.type_text("a")', SENT + WINDOW, False),
     (RIGHT + '\napp.press_key("Down")', SENT + WINDOW, False), (RIGHT + '\napp.type_text("Escape")', SENT + WINDOW, False),
     (RIGHT + '\ncomputer.app("Mail").press_key("Escape")', SENT + WINDOW, False), (RIGHT + '\ncomputer.app("Mail").element(9).click()', SENT + WINDOW, False),
-    (RIGHT + '\nif app:\n    app.press_key("Escape")', SENT + WINDOW, False), (RIGHT + '\nkey = "Escape"\napp.press_key(key)', SENT + WINDOW, False)])
+    (RIGHT + '\nif app:\n    app.press_key("Escape")', SENT + WINDOW, False), (RIGHT + '\nkey = "Escape"\napp.press_key(key)', SENT + WINDOW, False),
+    (BY_LIVE + _live("key", key="Escape"), SENT, True), (BY_LIVE + _live("click", element=41), SENT + WINDOW, True), (BY_LIVE, SENT + WINDOW, False),
+    (RIGHT + '\nlater = lambda: app.press_key("Escape")', SENT + WINDOW, False), (RIGHT + '\n[app.press_key("Escape") for row in rows]', SENT + WINDOW, False)])
 async def test_the_same_step_closed_the_menu_only_by_escape_or_by_a_click_after_which_no_menu_is_shown(code, said, closed):
     authorizer, _, questions = authorizer_for(confirm=True)
     assert await authorizer("Look at the menu", code) is None

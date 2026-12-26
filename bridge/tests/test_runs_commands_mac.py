@@ -114,3 +114,94 @@ def test_a_developer_tool_may_open_a_command_line(tmp_path):
     pane = reader(tmp_path, [code], code, f"  100     1 ??       {code}/Contents/MacOS/Code\n"
                                           "  102   100 ttys004  /bin/zsh\n")()
     assert "code" in pane.commands - pane.hosts and pane.front is Kind.COMMANDS
+
+
+XML = """<?xml version="1.0" encoding="{}"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.term</string>
+<key>CFBundleDisplayName</key><string>终端机</string>{}</dict></plist>
+"""
+MISLABELLED = XML.format("UTF-8", "").encode("utf-16")  # iTerm 3.7.10 has its InfoPlist.strings like this
+CUT_OFF = b'<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleName</key>'
+NO_DATE = XML.format("UTF-8", "<key>Built</key><date>yesterday</date>").encode()  # plistlib raises AttributeError
+
+
+def strings_of(path: str) -> Path:
+    folder = Path(path, "Contents/Resources/de.lproj")
+    folder.mkdir()
+    return folder / "InfoPlist.strings"
+
+
+@pytest.mark.parametrize("raw", (
+    MISLABELLED, XML.format("UTF-16", "").encode("utf-8"), XML.format("UTF-8", "").encode(), XML.format("UTF-16", "").encode("utf-16"),
+    '/* names */\nCFBundleDisplayName = "终端机";\n'.encode("utf-16"), '"CFBundleDisplayName" = "终端机";'.encode(),
+))
+def test_a_translated_name_is_read_whatever_encoding_the_file_says_it_has(tmp_path, raw):
+    path = app(tmp_path, "Term", "com.example.term")
+    strings_of(path).write_bytes(raw)
+    assert "终端机" in bundle(path).names
+
+
+NO_ENCODING = b'<?xml version="1.0" encoding="no-such"?><plist version="1.0"><dict></plist>'
+KEY_ALONE = b'<plist version="1.0"><key>CFBundleName</key></plist>'  # IndexError
+A_LIST = b'<plist version="1.0"><array/></plist>'
+
+
+def nested() -> bytes:
+    """A binary list in a list and so on, deeper than Python goes: RecursionError."""
+    count = 20_000
+    objects = [b"\xa1" + (n + 1).to_bytes(2, "big") for n in range(count)] + [b"\xa0"]
+    places, at = b"", 8
+    for one in objects:
+        places, at = places + at.to_bytes(4, "big"), at + len(one)
+    return (b"bplist00" + b"".join(objects) + places + bytes(6) + b"\x04\x02" + len(objects).to_bytes(8, "big") + bytes(8)
+            + at.to_bytes(8, "big"))
+
+
+BROKEN = (CUT_OFF, NO_DATE, NO_ENCODING, KEY_ALONE, A_LIST, nested(), b"\xff\xfe", b"\x00\xd8", b"bplist00")
+
+
+@pytest.mark.parametrize("raw", BROKEN, ids=lambda raw: str(raw[:12] + raw[-20:]))
+def test_an_app_whose_own_file_cannot_be_read_may_be_a_shell_and_the_others_stay_known(mac, raw):
+    folder, paths = mac
+    broken = app(folder, "Broken", "com.example.broken")
+    Path(broken, "Contents/Info.plist").write_bytes(raw)
+    apps = reader(folder, [broken], broken)()
+    assert {"terminal", "broken"} <= apps.commands and "notes" in apps.others
+    assert apps.front is Kind.COMMANDS
+
+
+@pytest.mark.parametrize("raw", BROKEN, ids=lambda raw: str(raw[:12] + raw[-20:]))
+@pytest.mark.parametrize("place", ("InfoPlist.loctable", "de.lproj/InfoPlist.strings"))
+def test_a_broken_file_of_names_only_leaves_out_its_names(mac, place, raw):
+    folder, paths = mac
+    broken = app(folder, "Broken", "com.example.broken")
+    strings_of(broken)
+    Path(broken, "Contents/Resources", place).write_bytes(raw)
+    apps = reader(folder, [broken], broken)()
+    assert "terminal" in apps.commands and {"broken", "com.example.broken", "notes"} <= apps.others
+
+
+def test_a_number_too_long_to_write_does_not_stop_the_reading(tmp_path):
+    path = app(tmp_path, "Term", "com.example.term")
+    long = "<integer>0x" + "f" * 5000 + "</integer>"
+    Path(path, "Contents/Info.plist").write_text(
+        f"<plist><dict><key>CFBundleIdentifier</key>{long}<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key>"
+        f"<string>Shell</string><key>LSItemContentTypes</key><array>{long}<string>public.unix-executable</string></array></dict></array>"
+        "</dict></plist>")
+    assert (bundle(path).id, bundle(path).shell, bundle(path).unread) == ("", True, False)
+
+
+@pytest.mark.parametrize("types", (7, "public.unix-executable", [1, "public.unix-executable"], None))
+def test_file_types_of_another_kind_do_not_stop_the_reading(tmp_path, types):
+    kind = {"CFBundleTypeRole": "Shell", **({} if types is None else {"LSItemContentTypes": types})}
+    path = app(tmp_path, "Term", "com.example.term", CFBundleDocumentTypes=[kind])
+    assert bundle(path).shell is ("unix" in str(types))
+
+
+def test_a_shell_whose_own_file_is_mislabelled_is_still_a_shell(tmp_path):
+    path = app(tmp_path, "Term", "com.example.term")
+    shell = ("<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key><string>Shell</string>"
+             "<key>LSItemContentTypes</key><array><string>public.unix-executable</string></array></dict></array>")
+    Path(path, "Contents/Info.plist").write_bytes(XML.format("UTF-8", shell).encode("utf-16"))
+    assert bundle(path).shell and bundle(path).id == "com.example.term"

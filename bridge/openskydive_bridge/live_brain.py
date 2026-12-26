@@ -1704,6 +1704,7 @@ class LiveBrain:
         # app -> its latest whole tree as the model read it in this driver session: a new connection starts from a
         # record and the last picture, with no numbered tree unless the record's last read had one.
         self._trees: dict[int, str] = {}
+        self._earlier: dict[int, str] = {}
         self._not_whole: set[int] = set()
         self._outdated: set[int] = set()
         self._newest: dict[int, str] = {}  # app -> what its latest read listed, whole or only what changed
@@ -2065,17 +2066,19 @@ class LiveBrain:
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
             for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                         self._windows, self._chosen, self._numbers, self._words_now):
+                         self._windows, self._chosen, self._numbers, self._words_now, self._earlier):
                 kept.clear()
 
     def _forget_windows(self) -> None:
+        self._earlier.update(self._trees)
+        self._memo, self._queue = "", []
         for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
                      self._chosen, self._sizes, self._looks, self._words_now):
             kept.clear()
         self._windows = dict.fromkeys(self._windows)
         self._in_view.clear()
         self._last_result, self._shown_app, self._scrolled_any = "", None, False
-        self._memo, self._noted, self._dropped = "", [], False
+        self._noted, self._dropped = [], False
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
         """The app drew a control anew: the calls planned with its old number are dropped, and the app is looked at."""
@@ -2672,7 +2675,7 @@ class LiveBrain:
         if (found != args or app not in self._outdated) and not elsewhere:
             return found
         now, *older = (self._asks({"name": "click", "args": given})
-                       for given in (found, *elsewhere, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
+                       for given in (found, *elsewhere, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees, self._earlier))))
         return {**found, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else found
 
     def _still_titled(self, app: int | None, args: dict, number: int, tree: str) -> bool:
