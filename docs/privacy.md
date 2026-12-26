@@ -109,8 +109,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
   The app keeps the sign-in in the system keychain, in the entry `OPENSKYDIVE_CHATGPT`: the account, the token that renews the
   sign-in for 30 days, and the token for the next hour. On Windows the last one has entries of its own, `OPENSKYDIVE_CHATGPT_0` and on.
-  The app reads the sign-in once and keeps it in memory until it ends. The file `chatgpt.changed` in the settings folder has a random word
-  that tells other copies of the app to read it again. The
+  The app keeps what it has read of the keychain in memory until it ends. The
   bridge gets only the token for the next hour, when a model call needs it. Signing out deletes the tokens, the email address and the account number.
   The random ID of this computer and OpenAI's ID for the sign-in stay for the next one.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
@@ -120,7 +119,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   requests go to Google, or to `OPENSKYDIVE_GATEWAY_URL`. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
-  keychain itself.
+  keychain itself, then choose **Check again** in Settings or restart openSkydive.
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
   found, never the key. On a Mac it looks only for the key of the provider you pick. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
   user and system environment variables in the Windows registry, or from your login shell on Linux and macOS. Nothing is sent.

@@ -27,12 +27,13 @@ impl Remembered {
         self.known.lock().unwrap().entry(name.into()).or_default().clone()
     }
 
-    /// A key, or the sign-in for somebody who only looks. A key that was refused is asked for again, the sign-in is not.
     pub fn look_up(&self, name: &str) -> Option<String> {
-        if name != chatgpt::ENTRY {
-            self.ask_again(name);
-        }
         self.read(name).ok().flatten()
+    }
+
+    /// The person may have added, changed or removed a key in the keychain itself.
+    pub fn look_for_keys_again(&self) {
+        self.known.lock().unwrap().retain(|name, _| name.starts_with(chatgpt::ENTRY));
     }
 
     /// The entry was written with this text.
@@ -71,11 +72,11 @@ impl Entries for Remembered {
         self.entries.splits()
     }
 
+    /// Also for each server's key, whose names begin with this one.
     fn ask_again(&self, name: &str) {
         // Locked means that the question is on the screen now, and its answer counts for this one too.
-        if let Ok(mut known) = self.slot(name).try_lock() {
-            known.take_if(|known| known.is_err());
-        }
+        let refused = |slot: &Arc<Mutex<Known>>| slot.try_lock().is_ok_and(|known| matches!(*known, Some(Err(_))));
+        self.known.lock().unwrap().retain(|each, slot| !(each.starts_with(name) && refused(slot)));
     }
 
     fn forget(&self) {

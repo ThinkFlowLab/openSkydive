@@ -19,6 +19,8 @@ const HOUR: u64 = 3600;
 struct Vault {
     mac: bool,
     reads: Mutex<Vec<String>>,
+    /// How many of the next writes the person refuses.
+    refusals: Mutex<usize>,
     entries: Mutex<BTreeMap<String, String>>,
     /// What cannot be done: "read", or "write" or "delete" and an entry's name.
     broken: Mutex<Vec<&'static str>>,
@@ -50,6 +52,11 @@ impl Entries for Vault {
     }
     fn write(&self, name: &str, text: &str) -> Result<(), Said> {
         self.works(&format!("write {name}"))?;
+        let mut refusals = self.refusals.lock().unwrap();
+        if *refusals > 0 {
+            *refusals -= 1;
+            return Err(refusal());
+        }
         assert!(self.mac || text.encode_utf16().count() * 2 <= 2560, "{name} is too long for Windows");
         self.written.lock().unwrap().push(name.into());
         self.entries.lock().unwrap().insert(name.into(), text.into());
@@ -715,11 +722,54 @@ fn a_mac_has_one_entry_and_each_start_of_the_app_reads_it_once() {
         (0..4).for_each(|_| drop(scope.spawn(|| app.status(false).unwrap())));
     });
     assert_eq!((known.look_up("OPENSKYDIVE_CHATGPT").is_some(), app.check(), app.token().unwrap().token.as_str()), (true, Ok(()), "access-1"));
-    desk.at(HOUR);
-    assert_eq!(app.access(0).unwrap().token, "access-2", "a renewal is written, and not read back");
-    assert_eq!(app.access(0).unwrap().token, "access-2");
-    assert_eq!((app.sign_out(&|| ()), app.status(true).unwrap().signed_in), (Ok(true), false));
     assert_eq!(reads(&desk), 1);
+    desk.at(HOUR);
+    assert_eq!(app.access(0).unwrap().token, "access-2");
+    assert_eq!((app.access(0).unwrap().token.as_str(), reads(&desk)), ("access-2", 1), "read anew before a renewal alone");
+    assert_eq!((app.sign_out(&|| ()), app.status(true).unwrap().signed_in), (Ok(true), false));
+}
+
+#[test]
+fn a_keychain_that_locks_later_loses_no_sign_in() {
+    for mac in [true, false] {
+        let desk = Desk::new([Some(signed_in(json!(true))), renewed(2), renewed(3)]);
+        let desk = if mac { desk.on_a_mac() } else { desk };
+        let (_, app) = started(&desk);
+        app.sign_in(false, &|_| Ok(())).unwrap();
+        desk.vault.breaks("read");
+        desk.at(HOUR);
+        assert_eq!(app.access(0).err().unwrap().english(), "the keychain is locked");
+        assert_eq!(desk.asked(), ["sign_in"], "OpenAI would have replaced the token");
+        desk.vault.broken.lock().unwrap().clear();
+
+        desk.vault.breaks("write OPENSKYDIVE_CHATGPT"); // refused after OpenAI has answered
+        assert_eq!(app.access(0).unwrap().token, "access-2", "it is good for an hour");
+        assert_eq!((app.access(0).unwrap().token.as_str(), app.status(false).unwrap().signed_in), ("access-2", true));
+        assert_eq!(app.access(NOW + 2 * HOUR).err().unwrap().english(), "the keychain is locked");
+        assert_eq!((desk.asked(), desk.record()["refresh"].as_str()), (vec!["sign_in".into(), "renew".into()], Some("refresh-1")));
+        desk.vault.broken.lock().unwrap().clear();
+        assert_eq!(app.access(0).unwrap().token, "access-2");
+        assert_eq!(desk.record()["refresh"], "refresh-2", "kept as soon as that works");
+        assert_eq!(desk.at(2 * HOUR).app().access(0).unwrap().token, "access-3");
+    }
+}
+
+#[test]
+fn a_person_who_refuses_at_a_renewal_is_not_asked_twice_and_a_sign_out_forgets_what_was_not_kept() {
+    let desk = Desk::new([Some(signed_in(json!(true))), renewed(2), Some(json!({ "revoked": true }))]).on_a_mac();
+    let (_, app) = started(&desk);
+    app.sign_in(false, &|_| Ok(())).unwrap();
+    *desk.vault.refusals.lock().unwrap() = 1;
+    assert_eq!(desk.at(HOUR).app().access(0).unwrap().token, "access-2");
+    assert_eq!((desk.record()["refresh"].as_str(), *desk.vault.refusals.lock().unwrap()), (Some("refresh-1"), 0), "one try");
+    let desk = Desk::new([Some(signed_in(json!(true))), renewed(2), Some(json!({ "revoked": true }))]).on_a_mac();
+    let (_, app) = started(&desk);
+    app.sign_in(false, &|_| Ok(())).unwrap();
+    *desk.vault.refusals.lock().unwrap() = 1;
+    app.access(desk.at(HOUR).now.load(Ordering::SeqCst)).unwrap();
+    assert_eq!((app.sign_out(&|| ()), app.status(false).unwrap().signed_in), (Ok(true), false));
+    assert_eq!(desk.helper.asked.lock().unwrap()[2]["refresh_token"], "refresh-2");
+    assert!(desk.has_forgotten());
 }
 
 #[test]
@@ -735,6 +785,10 @@ fn a_renewal_by_another_program_is_read_and_not_undone() {
     assert_eq!(desk.helper.asked.lock().unwrap()[1]["refresh_token"], "refresh-2");
 }
 
+fn refusal() -> Said {
+    serde_json::from_value(json!({ "text": "Refused", "say": { "code": "core.chatgpt.keychainRefused", "values": {} } })).unwrap()
+}
+
 /// A keychain that asks the person, who takes a moment and refuses.
 struct Refusing(Arc<AtomicU64>);
 
@@ -742,7 +796,7 @@ impl Entries for Refusing {
     fn read(&self, _: &str) -> Result<Option<String>, Said> {
         std::thread::sleep(std::time::Duration::from_millis(100));
         self.0.fetch_add(1, Ordering::SeqCst);
-        Err(serde_json::from_value(json!({ "text": "Refused", "say": { "code": "core.chatgpt.keychainRefused", "values": {} } })).unwrap())
+        Err(refusal())
     }
     fn write(&self, _: &str, _: &str) -> Result<(), Said> {
         unreachable!("nothing is written over a sign-in that was not read")
@@ -777,7 +831,12 @@ fn a_person_who_refused_is_asked_again_only_when_they_want_something() {
         assert_eq!(wanted.unwrap().code(), Some(refused));
     }
     assert_eq!(times(), 4);
-    assert_eq!((known.look_up("OPENAI_API_KEY"), known.look_up("OPENAI_API_KEY"), times()), (None, None, 2), "a key is looked for as before");
+    let key = "OPENSKYDIVE_API_KEY@https://my-server/v1";
+    assert_eq!((known.look_up(key), known.look_up(key), times()), (None, None, 1));
+    known.ask_again("OPENSKYDIVE_API_KEY");
+    assert_eq!((known.look_up(key), known.look_up("OPENSKYDIVE_CHATGPT"), times()), (None, None, 1));
+    known.look_for_keys_again();
+    assert_eq!((known.look_up(key), known.look_up("OPENSKYDIVE_CHATGPT"), times()), (None, None, 1));
 }
 
 #[test]
@@ -793,5 +852,8 @@ fn a_locked_keychain_is_read_again_and_a_found_key_is_not() {
     reads(&desk);
     assert_eq!((known.look_up("OPENAI_API_KEY").as_deref(), reads(&desk)), (Some("sk-1"), 0));
     known.forget();
-    assert_eq!((known.look_up("OPENAI_API_KEY").is_some(), reads(&desk)), (true, 0), "only the sign-in changes elsewhere");
+    assert_eq!((known.look_up("OPENAI_API_KEY").is_some(), reads(&desk)), (true, 0), "the sign-in alone is forgotten");
+    desk.vault.entries.lock().unwrap().remove("OPENAI_API_KEY");
+    known.look_for_keys_again();
+    assert_eq!(known.look_up("OPENAI_API_KEY"), None, "removed in the keychain itself");
 }

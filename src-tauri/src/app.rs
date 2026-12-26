@@ -20,7 +20,7 @@ use crate::agent::{bridge_dir, Agent};
 use crate::backend::{Invocation, PRIVATE_APP};
 use crate::bar_spot::SpotFile;
 use crate::callers::{self, Callers};
-use crate::chatgpt::{self, Plan};
+use crate::chatgpt::{self, Entries, Plan};
 use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
@@ -208,6 +208,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
         && !invocation.args.iter().any(|arg| arg == "--fake")
         && task_key != Some("OPENAI_API_KEY");
     for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
+        KEYCHAIN.ask_again(name); // a task needs it now
         invocation.env.extend(server_vault(&settings, None).given(name));
     }
     invocation.env.push(("OPENSKYDIVE_BAR".into(), "1".into()));
@@ -1415,6 +1416,7 @@ fn key_status_of(provider: &str, shell: &dyn Fn(&str) -> Option<String>, vault: 
 /// the login shell, so it runs off the async threads.
 #[tauri::command]
 async fn recheck_keys(app: AppHandle) -> Result<(), String> {
+    KEYCHAIN.look_for_keys_again();
     let changed = tauri::async_runtime::spawn_blocking(|| {
         let mut names: Vec<&str> = PROVIDERS.iter().filter_map(|provider| provider.key_variable.as_deref()).collect();
         names.push(ADDRESS_VARIABLE);

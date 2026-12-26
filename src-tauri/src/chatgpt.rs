@@ -47,7 +47,7 @@ pub trait Entries: Send + Sync {
     fn splits(&self) -> bool;
     /// The person wants it now: a read that they refused may ask them once more.
     fn ask_again(&self, name: &str);
-    /// Another program changed the sign-in: it is read anew.
+    /// The sign-in is read anew: another program may have changed it.
     fn forget(&self);
 }
 
@@ -83,8 +83,9 @@ impl Entries for Keychain {
     }
 }
 
-/// macOS asked the person: they chose Deny (errSecUserCanceled), or gave no right password (errSecAuthFailed).
-const REFUSED_BY_PERSON: [&str; 2] = ["-128", "-25293"];
+/// macOS asked the person: they chose Deny (errSecUserCanceled), or gave no right password (errSecAuthFailed). At a write
+/// `keyring` then adds the entry, which is there already (errSecDuplicateItem).
+const REFUSED_BY_PERSON: [&str; 3] = ["-128", "-25293", "-25299"];
 
 /// The system words its errors in a language of its own, so a person gets our sentence and the log the number.
 fn unusable(error: keyring::Error) -> Said {
@@ -102,7 +103,7 @@ fn number_of(error: &keyring::Error) -> String {
 }
 
 /// The sign-in, as JSON. Not `Debug`: a token is in no log.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Record {
     /// This computer to OpenAI: random, and the same for every sign-in here.
@@ -130,6 +131,12 @@ enum Stage {
 }
 
 impl Record {
+    /// What OpenAI does not say about the plan stays as it was.
+    fn with(self, tokens: Tokens) -> Self {
+        let Tokens { access_token, refresh_token, expires_at, not_before, plan } = tokens;
+        Self { refresh: Some(refresh_token), access: Some(access_token), expires_at, not_before, plan: plan.or(self.plan), ..self }
+    }
+
     /// Counted back from the token's end, which this computer's clock gave, so a clock that is ahead renews no earlier. One that
     /// is behind makes the time to renew shorter; a token that ends in a call comes back as refused.
     fn stage(&self, now: u64) -> Stage {
@@ -194,8 +201,8 @@ pub struct Plan {
     now: Box<dyn Fn() -> u64 + Send + Sync>,
     /// How often a sign-in was cancelled. One that began before the last time keeps nothing.
     cancelled: AtomicU64,
-    /// What the file beside the lock said when the entries were last read: each change by any program puts another word in it.
-    seen: Mutex<String>,
+    /// A renewed sign-in that the keychain did not take. OpenAI has ended the one that is there, so this one counts.
+    unkept: Mutex<Option<Record>>,
     /// The sign-ins under way, each as what `cancelled` was when it began. A cancelled one takes a moment to end.
     signing_in: Mutex<Vec<u64>>,
 }
@@ -218,11 +225,6 @@ pub fn is_ready(vault: &dyn KeyVault) -> bool {
     kept.is_some_and(|record| record.plan == Some(true) && record.refresh.is_some())
 }
 
-/// An empty one for text that is no record: a new sign-in or a sign-out writes it again.
-fn readable(entries: &dyn Entries) -> Result<Record, Said> {
-    Ok(parsed(entries)?.unwrap_or_default())
-}
-
 /// None for text that is no record. What is wrong with it is not said: that could name the person.
 fn parsed(entries: &dyn Entries) -> Result<Option<Record>, Said> {
     Ok(entries.read(ENTRY)?.map_or(Some(Record::default()), |text| serde_json::from_str(&text).ok()))
@@ -230,8 +232,19 @@ fn parsed(entries: &dyn Entries) -> Result<Option<Record>, Said> {
 
 impl Plan {
     pub fn new(entries: Arc<dyn Entries>, helper: Arc<dyn Asks>, lock: PathBuf, now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
-        let seen = Mutex::new(changed_last(&lock));
-        Self { entries, helper, lock, now: Box::new(now), cancelled: AtomicU64::default(), seen, signing_in: Mutex::default() }
+        let unkept = Mutex::default();
+        Self { entries, helper, lock, now: Box::new(now), cancelled: AtomicU64::default(), unkept, signing_in: Mutex::default() }
+    }
+
+    /// None for text that is no record.
+    fn known(&self) -> Result<Option<Record>, Said> {
+        let unkept = self.unkept.lock().unwrap().clone();
+        if unkept.is_some() { Ok(unkept) } else { parsed(&*self.entries) }
+    }
+
+    /// An empty one for text that is no record: a new sign-in or a sign-out writes it again.
+    fn readable(&self) -> Result<Record, Said> {
+        Ok(self.known()?.unwrap_or_default())
     }
 
     /// From the keychain; OpenAI is not asked. `again`: the person wants it read although they refused it before.
@@ -239,7 +252,7 @@ impl Plan {
         if again {
             self.entries.ask_again(ENTRY);
         }
-        let kept = parsed(&*self.entries)?;
+        let kept = self.known()?;
         let waiting = self.signing_in.lock().unwrap().iter().any(|begun| !self.is_over(*begun));
         let signed_in = kept.as_ref().is_none_or(|kept| kept.refresh.is_some()); // a damaged one can be signed out
         let known = kept.unwrap_or_default();
@@ -280,7 +293,7 @@ impl Plan {
     fn sign_in_request(&self, another: bool) -> Result<Value, Said> {
         self.entries.ask_again(ENTRY);
         let _turn = self.turn()?;
-        let mut record = readable(&*self.entries)?;
+        let mut record = self.readable()?;
         if record.host_id.is_empty() {
             // Kept before the first sign-in: OpenAI wants the same one also after a try that came to nothing.
             record.host_id = new_host_id();
@@ -317,12 +330,12 @@ impl Plan {
         if self.is_over(begun) {
             return Ok(false); // the person signed out, or cancelled, while the answer was on its way
         }
-        let mut record = readable(&*self.entries)?;
-        record.plan = None;
-        (record.client_id, record.email, record.subject) = (Some(account.client_id), account.email, Some(account.subject));
-        let Err(why) = self.keep(&mut record, &tokens) else { return Ok(true) };
-        if self.has(&tokens)? {
-            self.forget(&mut record)?; // kept in part; otherwise an earlier sign-in is as it was
+        let host_id = self.readable()?.host_id;
+        let person = Record { host_id, client_id: Some(account.client_id), email: account.email, subject: Some(account.subject), ..Record::default() };
+        let next = person.with(tokens);
+        let Err(why) = self.keep(&next) else { return Ok(true) };
+        if self.readable()?.refresh == next.refresh {
+            self.forget(next)?; // kept in part; otherwise an earlier sign-in is as it was
         }
         Err(why)
     }
@@ -338,10 +351,11 @@ impl Plan {
     pub fn access(&self, refused: u64) -> Result<Access, Said> {
         self.entries.ask_again(ENTRY);
         let _turn = self.turn()?;
-        let mut record = self.usable()?;
+        let saved = self.keep_the_unkept();
+        let record = self.usable()?;
         match (self.kept_access(&record, refused)?, record.stage((self.now)())) {
             (Some(access), Stage::Good) => Ok(access),
-            (kept, stage) => self.renewed(&mut record).or_else(|failed| match kept {
+            (kept, stage) => saved.map_err(Failed::from).and_then(|()| self.renewed(refused)).or_else(|failed| match kept {
                 Some(access) if stage == Stage::Ending && !failed.ended => Ok(access),
                 _ => Err(failed.why),
             }),
@@ -360,7 +374,7 @@ impl Plan {
 
     /// The sign-in, when it is there and may use the plan.
     fn usable(&self) -> Result<Record, Said> {
-        let record = parsed(&*self.entries)?.ok_or_else(|| said!("core.chatgpt.damaged"))?;
+        let record = self.known()?.ok_or_else(|| said!("core.chatgpt.damaged"))?;
         match record.plan {
             _ if record.refresh.is_none() => Err(said!("core.chatgpt.signedOut")),
             Some(true) => Ok(record),
@@ -372,13 +386,13 @@ impl Plan {
     /// `gone` runs once the sign-in is deleted here: OpenAI's answer can take minutes.
     pub fn sign_out(&self, gone: &dyn Fn()) -> Result<bool, Said> {
         self.cancel(); // one that is open in the browser would sign the person in again
-        self.entries.ask_again(ENTRY);
         let turn = self.turn()?;
-        let kept = parsed(&*self.entries)?;
+        self.entries.forget();
+        let kept = self.known()?;
         let damaged = kept.is_none();
-        let mut record = kept.unwrap_or_default();
+        let record = kept.unwrap_or_default();
         let (client_id, refresh) = (record.client_id.clone().unwrap_or_default(), record.refresh.clone());
-        let forgotten = self.forget(&mut record);
+        let forgotten = self.forget(record);
         drop(turn);
         gone();
         let confirmed = !damaged && refresh.is_none_or(|refresh| self.end(&client_id, &refresh));
@@ -407,22 +421,32 @@ impl Plan {
         self.asked(&request, &mut |_| ()).is_ok_and(|answer| answer["revoked"] == true)
     }
 
-    fn renewed(&self, record: &mut Record) -> Result<Access, Failed> {
+    /// Only once the keychain has answered: OpenAI ends the token that it replaces, and the new one has to be kept.
+    fn renewed(&self, refused: u64) -> Result<Access, Failed> {
+        self.entries.forget();
+        let record = self.usable()?;
+        if let (Some(access), Stage::Good) = (self.kept_access(&record, refused)?, record.stage((self.now)())) {
+            return Ok(access); // another program has renewed it
+        }
         let request = json!({ "do": "renew", "client_id": record.client_id, "refresh_token": record.refresh });
-        let answer = self.asked(&request, &mut |_| ()).map_err(|failed| match failed.ended.then(|| self.forget(record)) {
+        let answer = self.asked(&request, &mut |_| ()).map_err(|failed| match failed.ended.then(|| self.forget(record.clone())) {
             Some(Err(why)) => Failed { why, ended: true },
             _ => failed,
         })?;
         let tokens: Tokens = part(&answer, "tokens")?;
-        // Tried twice: OpenAI has replaced the token before it, and without this one the sign-in is lost.
-        if let Err(why) = self.keep(record, &tokens).or_else(|_| self.keep(record, &tokens)) {
-            if !self.has(&tokens)? {
-                eprintln!("openSkydive: the renewed ChatGPT sign-in could not be kept, and may have to be made again: {why}");
-                return Err(why.into());
-            }
-            eprintln!("openSkydive: a renewed ChatGPT token could not be kept, and is renewed again for the next call: {why}");
-        }
-        Ok(Access { token: tokens.access_token, expires_at: tokens.expires_at })
+        let access = Access { token: tokens.access_token.clone(), expires_at: tokens.expires_at };
+        *self.unkept.lock().unwrap() = Some(record.with(tokens));
+        let _ = self.keep_the_unkept(); // it logs why, and the next call tries again
+        Ok(access)
+    }
+
+    /// Tried twice, unless the person refused.
+    fn keep_the_unkept(&self) -> Result<(), Said> {
+        let Some(next) = self.unkept.lock().unwrap().clone() else { return Ok(()) };
+        let refused = |why: &Said| why.code() == Some("core.chatgpt.keychainRefused");
+        let kept = self.keep(&next).or_else(|why| if refused(&why) { Err(why) } else { self.keep(&next) });
+        *self.unkept.lock().unwrap() = kept.is_err().then_some(next);
+        kept.inspect_err(|why| eprintln!("openSkydive: a renewed ChatGPT sign-in is not in the keychain yet: {why}"))
     }
 
     fn asked(&self, request: &Value, heard: &mut dyn FnMut(&Value)) -> Result<Value, Failed> {
@@ -434,31 +458,20 @@ impl Plan {
     }
 
     /// In one change where an entry can take it. Otherwise the first change has the token that renews, and the last one says that
-    /// the parts are whole.
-    fn keep(&self, record: &mut Record, tokens: &Tokens) -> Result<(), Said> {
-        let split = self.entries.splits();
-        record.plan = tokens.plan.or(record.plan);
-        record.refresh = Some(tokens.refresh_token.clone());
-        record.access = (!split).then(|| tokens.access_token.clone());
-        (record.expires_at, record.not_before) = (if split { 0 } else { tokens.expires_at }, tokens.not_before);
-        self.write(record)?;
-        if split { self.keep_parts(record, tokens) } else { Ok(()) }
-    }
-
-    /// Whether the sign-in that is kept is this one.
-    fn has(&self, tokens: &Tokens) -> Result<bool, Said> {
-        Ok(readable(&*self.entries)?.refresh.as_ref() == Some(&tokens.refresh_token))
-    }
-
-    /// The parts have no gap at any time.
-    fn keep_parts(&self, record: &mut Record, tokens: &Tokens) -> Result<(), Said> {
-        let parts: Vec<&[u8]> = tokens.access_token.as_bytes().chunks(PART).collect();
+    /// the parts are whole. The parts have no gap at any time.
+    fn keep(&self, next: &Record) -> Result<(), Said> {
+        if !self.entries.splits() {
+            return self.write(next);
+        }
+        let mut record = Record { access: None, expires_at: 0, ..next.clone() };
+        self.write(&record)?;
+        let parts: Vec<&[u8]> = next.access.as_deref().unwrap_or_default().as_bytes().chunks(PART).collect();
         for (number, part) in parts.iter().enumerate() {
             self.entries.write(&part_name(number), &String::from_utf8_lossy(part))?;
         }
         self.drop_parts(parts.len())?;
-        record.expires_at = tokens.expires_at;
-        self.write(record)
+        record.expires_at = next.expires_at;
+        self.write(&record)
     }
 
     fn kept_access(&self, record: &Record, refused: u64) -> Result<Option<Access>, Said> {
@@ -479,20 +492,15 @@ impl Plan {
     }
 
     /// Everything but what the next sign-in uses again.
-    fn forget(&self, record: &mut Record) -> Result<(), Said> {
-        *record = Record { host_id: std::mem::take(&mut record.host_id), client_id: record.client_id.take(), ..Record::default() };
-        self.write(record)?;
+    fn forget(&self, record: Record) -> Result<(), Said> {
+        self.write(&Record { host_id: record.host_id, client_id: record.client_id, ..Record::default() })?;
         if self.entries.splits() { self.drop_parts(0) } else { Ok(()) }
     }
 
-    /// The word in the file changes first: a program that ends in between makes the others read once more, and no less.
     fn write(&self, record: &Record) -> Result<(), Said> {
-        let word = new_host_id();
-        if let Err(error) = fs::write(word_file(&self.lock), &word) {
-            eprintln!("openSkydive: other copies are not told of the changed ChatGPT sign-in (error {:?})", error.raw_os_error());
-        }
-        *self.seen.lock().unwrap() = word;
-        self.entries.write(ENTRY, &json!(record).to_string())
+        self.entries.write(ENTRY, &json!(record).to_string())?;
+        *self.unkept.lock().unwrap() = None;
+        Ok(())
     }
 
     /// Waits until no renewal is under way, for this long at most: one that is cut off loses the sign-in.
@@ -505,17 +513,6 @@ impl Plan {
     }
 
     fn turn(&self) -> Result<File, Said> {
-        let file = self.locked()?;
-        let (now, mut seen) = (changed_last(&self.lock), self.seen.lock().unwrap());
-        if *seen != now {
-            self.entries.forget();
-            *seen = now;
-        }
-        drop(seen);
-        Ok(file)
-    }
-
-    fn locked(&self) -> Result<File, Said> {
         let locked = || {
             fs::create_dir_all(self.lock.parent().unwrap_or(&self.lock))?;
             let file = crate::one_copy::open(&self.lock)?;
@@ -531,15 +528,6 @@ impl Plan {
 
 fn part_name(number: usize) -> String {
     format!("{ENTRY}_{number}")
-}
-
-fn word_file(lock: &std::path::Path) -> PathBuf {
-    lock.with_extension("changed")
-}
-
-/// Empty when nothing has changed yet.
-fn changed_last(lock: &std::path::Path) -> String {
-    fs::read_to_string(word_file(lock)).unwrap_or_default()
 }
 
 fn part<T: serde::de::DeserializeOwned>(answer: &Value, name: &str) -> Result<T, Said> {
