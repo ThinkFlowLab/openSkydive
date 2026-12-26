@@ -8,6 +8,7 @@ import pytest
 
 from openskydive_bridge import keys
 from openskydive_bridge.plan_runner import PlanRun, Reply
+from openskydive_bridge.runs_commands import MAY_HAVE_MOVED
 from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
 
 from .test_harmless_asks import Run
@@ -163,6 +164,34 @@ async def test_a_folder_clicked_made_and_named_in_one_step_runs(tmp_path, name):
     assert await run.step("Make the folder ABC", f'a = computer.app({name!r})\na.click(at=a.point((800, 1000), window=1), window=1)\n'
                           'a.press_key("ctrl+shift+n", window=1)\na.type_text("ABC", window=1)\na.press_key("enter", window=1)') is None
     assert run.questions == []
+
+
+CLICKS = {"right": ("options=ClickOption(button='right'), ", False), "middle": ("options=ClickOption(button='middle'), ", False),
+          "right by a word": ("button='right', ", False), "with a key": ("modifiers=['shift'], ", False), "plain": ("", True)}
+
+
+@pytest.mark.parametrize("through", ["app", "computer"])
+@pytest.mark.parametrize("click", CLICKS)
+async def test_a_letter_after_a_click_that_may_open_a_menu_is_not_typed_in_the_same_step(tmp_path, click, through):
+    """D is Delete in a file's menu. In a step of its own the open menu is seen, and it is asked about."""
+    options, runs = CLICKS[click]
+    run = await explorer(tmp_path)
+    note = await run.step("Go on", f'app = computer.app("explorer")\n{through}.click(at=app.point((800, 300), window=1), {options}'
+                                   'window=1)\napp.type_text("d", window=1)')
+    assert (note is None) == runs and (runs or note == MAY_HAVE_MOVED)
+    assert len(run.questions) == (runs and through == "computer")  # that one takes the mouse over
+    run.questions.clear()
+    run.computer._system._open_lines = [FOLDER]  # noqa: SLF001
+    assert await run.asked('computer.app("explorer").type_text("d", window=1)') == 1
+
+
+@pytest.mark.parametrize("words, runs", [("list item Report", True), ("button View", False), ("menu item Sort by", False), (None, False)])
+async def test_a_letter_after_a_click_on_an_element_is_typed_where_that_is_a_file(tmp_path, words, runs):
+    run = await explorer(tmp_path)
+    if words:
+        run.step.saw(f'Window 1: "x", App: "explorer"; window=1\nTree: full\n\t7 {words}\n')
+    note = await run.step("Go on", 'a = computer.app("explorer")\na.element(7).click()\na.type_text("d", window=1)')
+    assert note == (None if runs else MAY_HAVE_MOVED) and run.questions == []
 
 
 async def test_an_enter_with_no_window_named_ends_a_name_only_where_that_is_open_in_every_folder(tmp_path):

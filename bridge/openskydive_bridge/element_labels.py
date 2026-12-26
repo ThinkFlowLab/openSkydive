@@ -49,6 +49,7 @@ MAX_ELEMENTS = 5_000
 PER_ELEMENT = 4
 MAX_RISKY = 2 * MAX_ELEMENTS
 MAX_VERDICTS = 20_000
+MADE_OF = 5  # how many variables a text may be put together through, one from another
 RISKY_PER_ELEMENT = 2
 _MARK = re.compile(LEAD)
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
@@ -300,12 +301,10 @@ class ElementLabels:
         element_numbers.py): one question too many is safe. ``apps``: the step's apps, None where it does not say them.
         A number that it only may act on is not one that an earlier task read in another app. An element that it names by its
         text may be a button that an earlier task read in one of the ``apps``."""
-        names, unsaid, made = _names(code)
+        names, unsaid = _names(code)
         named = self._named(names, apps)
         # Which element is not said: any that a tree showed, so one that is asked about is enough.
         shown = [words for labels in self._task.risky.values() for words in labels[:1]][:1] if unsaid else []
-        if made and not shown:
-            shown = [words for labels in self._earlier_in(apps) for words in labels[:1]][:1]
         written, possible = _written_numbers(code), [*possible]
         lines = self._lines([*written, *(n for n in possible if not self._elsewhere(n, apps))])
         guessed = [w for n in dict.fromkeys([*_guessed_numbers(code), *possible]) for w in self._task.of(n)]
@@ -365,14 +364,14 @@ def _guessed_numbers(code: str) -> list[int]:
     return values
 
 
-def _names(code: str) -> tuple[set[tuple[str, str]], bool, bool]:
+def _names(code: str) -> tuple[set[tuple[str, str]], bool]:
     """The (role, name) of each element the code names by its text, "" for a role it does not give; and whether the text
-    of one is worked out, or not given, so that the code does not say which element it is; and whether one is surely worked out
-    as a text, not as a number (``int("4" + "4")``)."""
+    of one is worked out, or not given, so that the code does not say which element it is. One worked out from texts that the
+    code has is read as if it were written out (``_worked_out``)."""
     nodes = _nodes(code)
     given, only = _variables(code, nodes)
     names: list[tuple[str, str]] = []
-    unsaid = unknown = by_text = False
+    unsaid = unknown = False
     made: set[str] = set()  # the variables looked through already
     for target in _targets(nodes):
         match target:
@@ -389,18 +388,15 @@ def _names(code: str) -> tuple[set[tuple[str, str]], bool, bool]:
                 unsaid = unsaid or not segment[1]
             case ast.Name(id=variable):
                 unknown = True
-                if variable not in made:
-                    unsaid = unsaid or any(map(_makes_text, given.get(variable, ())))
-                    by_text = by_text or any(map(_makes_name, given.get(variable, ())))
+                unsaid = unsaid or variable not in made and any(map(_makes_text, given.get(variable, ())))
                 made.add(variable)
             case other:
                 unknown = True
                 unsaid = unsaid or _makes_text(other)
-                by_text = by_text or _makes_name(other)
     if unknown:  # as for a number: whatever text the code has may be the name
         names += [("", node.value) for node in nodes if _is_text(node)]
     written = {(role[:MAX_NAME], " ".join(name[:MAX_NAME].split())) for role, name in names}
-    return {(role, name) for role, name in written if name}, unsaid, by_text
+    return {(role, name) for role, name in written if name}, unsaid
 
 
 def _segment(last: ast.Dict) -> tuple[str, str] | None:
@@ -424,29 +420,63 @@ def _makes_text(value: ast.AST | None) -> bool:
         for node in ast.walk(value))
 
 
-def _makes_name(value: ast.AST | None) -> bool:
-    return _makes_text(value) and not _is_number(value)
-
-
-def _is_number(node: ast.AST | None) -> bool:
-    match node:
-        case ast.Constant(value=int()) | ast.Call(func=ast.Name(id="int" | "len")):
-            return True
-        case ast.BinOp(op=ast.Add() | ast.Sub(), left=left, right=right):  # a text and a number cannot be added
-            return _is_number(left) or _is_number(right)
-    return False
-
-
 def _is_text(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and isinstance(node.value, str)
 
 
 def _nodes(code: str) -> list[ast.AST]:
-    """The code's syntax tree; empty when it does not parse."""
+    """The code's syntax tree, with each text that is worked out from what the code has written out; empty when it does not
+    parse."""
     try:
-        return list(ast.walk(ast.parse(code)))
+        tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return []
+    known: dict[str, int | str] = {}
+    for _ in range(MADE_OF):
+        tree = _WritesOut(known).visit(tree)
+        found = _variables(code, list(ast.walk(tree)))[1]
+        if found == known:
+            break
+        known = found
+    return list(ast.walk(tree))
+
+
+class _WritesOut(ast.NodeTransformer):
+    def __init__(self, known: dict[str, int | str]) -> None:
+        self._known = known
+
+    def generic_visit(self, node: ast.AST) -> ast.AST:
+        node = super().generic_visit(node)
+        if isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)) and isinstance(text := _worked_out(node, self._known), str):
+            return ast.copy_location(ast.Constant(text), node)
+        return node
+
+
+def _worked_out(node: ast.AST, known: dict[str, int | str]) -> int | str | None:
+    """The text or number this gives each time, None where that is not plain. ``known``: variables set once, to a constant."""
+    def of(part: ast.AST) -> int | str | None:
+        return _worked_out(part, known)
+
+    match node:
+        case ast.Constant(value=str() | int() as value):
+            return value
+        case ast.Name(id=name):
+            return known.get(name)
+        case ast.BinOp(op=ast.Add(), left=left, right=right) if isinstance(a := of(left), str) and isinstance(b := of(right), str):
+            return a + b
+        case ast.JoinedStr(values=parts) if None not in (made := [of(part) for part in parts]):
+            return "".join(map(str, made))
+        case ast.FormattedValue(value=value, conversion=-1, format_spec=None):
+            return of(value)
+        case ast.Call(func=ast.Name(id="str"), args=[value], keywords=[]) if (made := of(value)) is not None:
+            return str(made)
+        case ast.Call(func=ast.Attribute(value=between, attr="join"), args=[ast.List(elts=parts) | ast.Tuple(elts=parts)], keywords=[]):
+            text, made = of(between), [of(part) for part in parts]
+            return text.join(made) if all(isinstance(one, str) for one in (text, *made)) else None
+        case ast.Call(func=ast.Attribute(value=value, attr="lower" | "upper" | "title" | "capitalize" | "strip" as method),
+                      args=[], keywords=[]) if isinstance(text := of(value), str):
+            return getattr(text, method)()
+    return None
 
 
 def _variables(code: str, nodes: list[ast.AST]) -> tuple[dict[str, list[ast.expr]], dict[str, int | str]]:

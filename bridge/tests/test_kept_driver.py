@@ -608,13 +608,25 @@ async def test_a_delete_button_that_only_an_earlier_task_read_is_asked_about_by_
     assert driver.clicked == [] and len(overlay.of("confirm")) == 1, agent.notes
 
 
-@pytest.mark.parametrize("code", [code.replace(MAIL, NOTES) for code in NAMED.values()], ids=NAMED)
-async def test_the_same_name_in_an_app_that_no_task_read_asks_nothing(asking, code):
-    """As before: what Mail showed says nothing about it."""
+HARMLESS = {name: code.replace('"De"', '"Re"').replace('"le"', '"p"').replace('"te"', '"ly"').replace('lete', 'ply')
+            .replace("{De", "{Re").replace('f"De', 'f"Re') for name, code in NAMED.items()}
+HARMLESS["not known before it runs"] = f'i = 3\nfor i in (i,):\n    {MAIL}.element(f"Item {{i}}").click()'
+
+
+@pytest.mark.parametrize("code", HARMLESS.values(), ids=HARMLESS)
+async def test_another_name_worked_out_asks_nothing_though_an_earlier_task_read_a_delete_button(asking, code):
     driver = MailDriver()
     agent, overlay = await asking(driver, [READ], [code])
     assert overlay.of("confirm") == [], agent.notes
     assert driver.clicked == [code] or "join" in code and agent.notes[-1] == WRITE_THE_NUMBER  # it may be a number
+
+
+@pytest.mark.parametrize("code, asks", [(HARMLESS["in place"], 0), (HARMLESS["in a variable"], 0), (NAMED["in place"], 1),
+                                        (HARMLESS["not known before it runs"], 1)])
+async def test_a_name_worked_out_is_judged_by_what_it_is_where_this_task_read_a_delete_button(asking, code, asks):
+    driver = MailDriver()
+    agent, overlay = await asking(driver, [READ, code])
+    assert len(overlay.of("confirm")) == asks, agent.notes
 
 
 async def test_a_number_that_only_the_running_code_knows_is_to_be_written_where_an_earlier_task_saw_a_risky_button(asking):

@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import time
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
@@ -398,6 +398,16 @@ def quick_element_click(code: str) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class _Undone:
+    """A step that was not run."""
+
+    title: str
+    apps: frozenset[str]  # those it was for
+    withdrawals: int  # the count then
+    texts: frozenset[str]  # what it was to type, of which nothing was typed since
+
+
 class Authorizer:
     """Applies the gate for one run, asking the user and honouring pause.
 
@@ -511,8 +521,7 @@ class Authorizer:
         self._renewed: Callable[[], None] = lambda: None
         self._apps_read: asyncio.Task | None = None  # the read of which apps run commands, on after its step gave up
         self._not_run_in_a_row = 0
-        # Steps not run (``_not_run``): the title, the apps they were for, and ``withdrawals`` then.
-        self._undone: list[tuple[str, frozenset[str], int]] = []
+        self._undone: list[_Undone] = []  # steps not run (``_not_run``)
         self._apps_read_at = 0.0  # when the last read of them began
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
@@ -689,7 +698,7 @@ class Authorizer:
         if reading is not None:
             self._commands.allowed(reading, command, self._moment)
             if self._commands.sends(reading):
-                self._ran_after(reading)
+                self._ran_after(title, reading)
         if asked and command is not None and (text := self._shown_paste(code, reading, command)) is not None:
             self._agreed_paste = code, text, self._moment
         self._listing = self._apps.session if _lists_apps(code) else None
@@ -786,13 +795,17 @@ class Authorizer:
     def _not_run(self, title: str, reading: Reading, why: str) -> str:
         """``why`` for the model, and the step for the person, should the task end without it."""
         self._not_run_in_a_row += 1
-        self._undone.append((title, self._shown_in(reading), self._confirmations.withdrawals))
+        self._undone.append(_Undone(title, self._shown_in(reading), self._confirmations.withdrawals, self._commands.texts(reading)))
         return why if self._not_run_in_a_row < TOO_OFTEN else why + GIVE_UP.format(count=self._not_run_in_a_row)
 
-    def _ran_after(self, reading: Reading) -> None:
-        """A step sent input: it stands for those not run before it, but for one that was surely for another app."""
+    def _ran_after(self, title: str, reading: Reading) -> None:
+        """A step sent input: it stands for those not run before it, but for one that was surely for another app. That one
+        is done there too when it has the same title, or all of its text was typed since."""
         self._not_run_in_a_row, to = 0, self._shown_in(reading)
-        self._undone = [step for step in self._undone if step[1] and to and not step[1] & to]
+        texts = self._commands.texts(reading)
+        left = [replace(step, texts=step.texts - texts) for step in self._undone
+                if step.apps and to and not step.apps & to and step.title != title and not (step.texts and step.texts <= texts)]
+        self._undone = left
 
     def _shown_in(self, reading: Reading) -> frozenset[str]:
         """The apps a step sends input to, by every name the driver showed them under. One it never showed may be no app."""
@@ -801,7 +814,7 @@ class Authorizer:
     def not_done(self) -> Message | None:
         """What the person is told when the task ends and a step of it was never sent. A new instruction ends the steps
         planned before it."""
-        undone = [title for title, _, withdrawals in self._undone if withdrawals == self._confirmations.withdrawals]
+        undone = [step.title for step in self._undone if step.withdrawals == self._confirmations.withdrawals]
         if not undone:
             return None
         step = instruction(undone[0])
