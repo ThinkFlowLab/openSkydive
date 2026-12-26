@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import io
+import itertools
 import json
 import queue
 import re
@@ -30,10 +31,12 @@ LISTS_S, PICTURES_S = 0.8, 0.2  # how long the driver takes for the window's lis
 FOCUS = "(reports focus) "
 
 
-def picture(mugs: int) -> str:
-    """The page as the driver pictures it: green once a mug shows."""
-    out = io.BytesIO()
-    Image.new("RGB", (100, 100 + mugs), (32, 192, 64) if mugs else (250, 250, 250)).save(out, "PNG")
+def picture(mugs: int, under_the_pointer: bool = False) -> str:
+    """The page as the driver pictures it: green once a mug shows, its button in another colour under the pointer."""
+    out, page = io.BytesIO(), Image.new("RGB", (100, 100), (32, 192, 64) if mugs else (250, 250, 250))
+    page.paste((180, 200, 220) if under_the_pointer else (238, 238, 238), (10, 40, 40, 55))
+    page.putpixel((99, 99), (mugs, 0, 0))
+    page.save(out, "PNG")
     return base64.b64encode(out.getvalue()).decode()
 
 
@@ -43,8 +46,8 @@ class Window:
     ``windows``: a click ends with a picture of its own there, half a second after it. The driver sends it with the read's
     when the two differ."""
 
-    def __init__(self, counts: bool, after: float, windows: bool = False) -> None:
-        self.now, self.mugs = 0.0, 0
+    def __init__(self, counts: bool, after: float, windows: bool = False, reacts: bool = False) -> None:
+        self.now, self.mugs, self.reacts = 0.0, 0, reacts
         self.first_counts, self.after, self.windows = counts, after, windows
         self.clicked: list[float] = []
         self.listed: dict[int, str] = {}  # what the last read listed
@@ -75,7 +78,8 @@ class Window:
 
     def _take_picture(self) -> None:
         self.now += PICTURES_S
-        self.pictures = [*(p for p in self.pictures if p != picture(self._shown())), picture(self._shown())]
+        taken = picture(self._shown(), self.reacts and bool(self.clicked))
+        self.pictures = [*(p for p in self.pictures if p != taken), taken]
 
     def run(self, code: str) -> tuple[str, list[str]]:
         """What the driver answers to this code: its text and the pictures it took."""
@@ -106,7 +110,7 @@ async def shop(window: Window, at: list[int] | None) -> list[str]:
     """Runs the task to its end. Returns all that the model was told in words."""
     model, told = Shopper(), []
     model.at = at
-    brain = live_brain.LiveBrain(model.env, live_brain.wires(model.env, None), clock=lambda: window.now)
+    brain = live_brain.LiveBrain(model.env, live_brain.wires(model.env, None))
     history, asked = [SYSTEM, {"role": "user", "content": _PREAMBLES["act"] + "\n\n" + TASK}], 0
     try:
         while calls := (await brain.ask(history, TOOLS)).calls:
@@ -126,7 +130,7 @@ async def shop(window: Window, at: list[int] | None) -> list[str]:
 @pytest.mark.parametrize("at", [None, [500, 500]], ids=["element", "point"])
 @pytest.mark.parametrize("after", [step / 5 for step in range(0, 16)])
 def test_one_mug_is_added_however_late_the_page_shows_it(after, at, windows):
-    window = Window(True, after, windows)
+    window = Window(True, after, windows, reacts=at is None)
     told = asyncio.run(shop(window, at))
     assert window.mugs == 1 and not any(live_brain.NO_EFFECT in words for words in told)
 
@@ -136,13 +140,13 @@ def test_a_lost_click_is_made_again_after_three_seconds(at):
     window = Window(False, 0.0)
     told = asyncio.run(shop(window, at))
     first, second = window.clicked
-    assert window.mugs == 1 and 3.0 <= second - first <= 3.0 + 2 * live_brain.SETTLE + LISTS_S + PICTURES_S + THINKS_S
+    assert window.mugs == 1 and second - first == pytest.approx(3.0 + 3 * (LISTS_S + PICTURES_S) + THINKS_S)
     assert any(live_brain.NO_EFFECT in words for words in told) is (at is not None)
 
 
 @pytest.mark.parametrize("windows", [False, True])
 def test_a_click_that_shows_at_once_costs_no_further_read(windows):
-    window = Window(True, 0.0, windows)
+    window = Window(True, 0.0, windows, reacts=True)
     asyncio.run(shop(window, None))
     look, click = LISTS_S + PICTURES_S, live_brain.SETTLE + LISTS_S + PICTURES_S + (0.5 + PICTURES_S) * windows
     assert window.now == pytest.approx(look + THINKS_S + click)
@@ -223,7 +227,7 @@ class Played:
             state = self.states[-1]
             for counted in [*([True] if state["counts"] else [False, True]), *self.more]:
                 self._post(op="click", n=state["n"], counted=counted, ms=0)
-            self.shopper.asked.append(time.monotonic() + 0.3)
+            self.shopper.asked[:] = [time.monotonic() + 0.3]
             other = {"type": "failed", "task": "another"}
             for event in (other, {"type": "keys", "active": True}, {"type": "confirm", "id": 7, "preview": "a picture"}, {"type": self.ends_with}):
                 self.q.put((0.0, json.dumps({"task": message["task"], **event})))
@@ -244,10 +248,11 @@ def test_every_kind_and_aim_is_tried_and_the_late_answer_comes_after_the_measure
     with (tmp_path / "log").open("w") as log:
         rows = list(trials(played, played.page, played.shopper, 1, log))
     assert [(r["trial"], r["kind"], r["aim"]) for r in rows] == [
-        (1, "now", "element"), (2, "now", "point"), (3, "slow", "element"), (4, "slow", "point"), (5, "lost", "element"), (6, "lost", "point")]
-    assert {r["result"] for r in rows} == {"right"} and [len(r["clicks"]) for r in rows] == [1, 1, 1, 1, 2, 2]
-    assert [(s["counts"], s["after"] > 0) for s in played.states] == [(True, False)] * 2 + [(True, True)] * 2 + [(False, False)] * 2
-    assert all(0.2 + LATE_S < s["after"] / 1000 < 0.4 + LATE_S for s in played.states[2:4])
+        (n, kind, aim) for n, (kind, aim) in enumerate(itertools.product(("now", "now", "slow", "lost"), ("element", "point")), 1)]
+    assert {r["result"] for r in rows} == {"right"} and [len(r["clicks"]) for r in rows] == [1] * 6 + [2] * 2
+    assert [(s["counts"], s["after"] > 0) for s in played.states] == [(True, False)] * 4 + [(True, True)] * 2 + [(False, False)] * 2
+    assert [s["reacts"] for s in played.states] == [True, False] * 4  # the place that a point hits does not
+    assert all(0.2 + LATE_S < s["after"] / 1000 < 0.4 + LATE_S for s in played.states[4:6])
     assert played.shopper.at == [100, 200]
     assert played.sent[:3] == [{"type": "start", "task": "slow1", "text": TASK, "mode": "act"}, {"type": "keys_ready", "task": "slow1"},
                                {"type": "answer", "task": "slow1", "id": 7, "allow": True}]
@@ -257,7 +262,7 @@ def test_a_task_that_pauses_is_a_broken_trial(played, tmp_path):
     played.ends_with = "paused"
     with (tmp_path / "log").open("w") as log:
         rows = list(trials(played, played.page, played.shopper, 1, log))
-    assert {r["result"] for r in rows} == {"broken"} and rows[2]["late_s"] == LATE_S
+    assert {r["result"] for r in rows} == {"broken"} and rows[4]["late_s"] == LATE_S
 
 
 def test_a_task_that_does_not_end_is_stopped(played, tmp_path, monkeypatch):
@@ -272,7 +277,7 @@ def test_a_task_that_does_not_end_is_stopped(played, tmp_path, monkeypatch):
 def test_a_page_that_does_not_open_ends_the_run(monkeypatch):
     monkeypatch.setattr(slow_click, "OPENS_WITHIN_S", 0.05)
     with pytest.raises(SystemExit, match="trial 3"):
-        Shop().begin(3, True, 0.0)
+        Shop().begin(3, True, 0.0, False)
 
 
 @pytest.mark.parametrize("more, code", [([], 0), ([True], 1)])
@@ -299,11 +304,11 @@ def test_the_whole_run_is_written_down_and_everything_it_opened_is_closed(more, 
     monkeypatch.setattr("sys.argv", ["slow_click.py", "--out", str(tmp_path / "a" / "b"), "--repeats", "1"])
     assert slow_click.main() == code
     rows = json.loads((tmp_path / "a" / "b" / "trials.json").read_text())
-    assert len(rows) == 6 and began[-1] == 7 and len(closed) == 3
+    assert len(rows) == 8 and began[-1] == 7 and len(closed) == 3
     assert slow_click.os.environ["OPENSKYDIVE_BRAIN"] == "qwen4-local" and slow_click.os.environ["OPENSKYDIVE_LOCATE"] == "off"
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == rows
     events = [json.loads(line) for line in (tmp_path / "a" / "b" / "events.jsonl").read_text().splitlines()]
-    assert len(events) == 24 and not any("preview" in event for event in events)
+    assert len(events) == 32 and not any("preview" in event for event in events)
 
 
 @pytest.mark.parametrize("system, program, shows, for_the_tree", [

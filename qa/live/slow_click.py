@@ -5,6 +5,8 @@ A page of its own adds a mug on each click and turns green once it shows one. Th
 trial before on this computer. The task is to add exactly one mug. The realtime brain runs as in the app, against a
 stand-in for its model on this computer, which goes by the latest picture, as the brain's instructions say: it clicks
 while that shows no mug. So a second mug means that it was given a look that was too early. The page counts, not the agent.
+The button looks different under the pointer when it is clicked by its number. A place that is clicked by a point does not: there
+a change under the pointer counts as the answer, as on a canvas.
 
   bridge/.venv/bin/python qa/live/slow_click.py --out DIR
 
@@ -75,16 +77,20 @@ def shows_a_mug(picture: str) -> bool:
     return green > red + 60 and green > blue + 60
 
 
+def _pictures(messages: list[dict]) -> list[str]:
+    """Those since the last click, the click's own included."""
+    clicks = [n for n, m in enumerate(messages) if _clicks([m])]
+    return [part["image_url"]["url"] for part in _parts(messages[clicks[-1] if clicks else 0:]) if part["type"] == "image_url"]
+
+
 def decide(messages: list[dict], at: list[int] | None) -> tuple[str, dict]:
     """The next action: click while no mug shows, then finish. ``at``: click there, not on the button's number."""
-    parts = _parts(messages)
-    text = "\n".join(part["text"] for part in parts if part["type"] == "text")
+    text = "\n".join(part["text"] for part in _parts(messages) if part["type"] == "text")
     app, button = _last(rf"app=(\d+) [^\n]*{TITLE}", text), _last(rf"(\d+) button\b[^|\n]*?\b{BUTTON}\b", text)
+    pictures = _pictures(messages)
     if app is None:
         return "apps", {}
-    clicks = [n for n, m in enumerate(messages) if _clicks([m])]
-    pictures = [part["image_url"]["url"] for part in _parts(messages[clicks[-1] if clicks else 0:]) if part["type"] == "image_url"]
-    if button is None or not pictures:  # no picture since the last click: the driver could not take one
+    if button is None or not pictures:  # none since the last click: the driver could not take one
         return "look", {"app": app}
     if shows_a_mug(pictures[-1]) or _clicks(messages) >= CLICKS_MOST:
         return "finish", {"answer": "The mug is added."}
@@ -151,9 +157,9 @@ class Shop(DryPage):
         else:
             self.ops.append({**op, "at": time.monotonic()})
 
-    def begin(self, number: int, counts: bool, after_s: float) -> list[int]:
+    def begin(self, number: int, counts: bool, after_s: float, reacts: bool) -> list[int]:
         """Shows this trial. Returns the button's middle on the grid that the model points on."""
-        self.state = {"n": number, "counts": counts, "after": round(after_s * 1000)}
+        self.state = {"n": number, "counts": counts, "after": round(after_s * 1000), "reacts": reacts}
         until = time.monotonic() + OPENS_WITHIN_S
         while number not in self.ready:
             if time.monotonic() > until:
@@ -218,8 +224,9 @@ def open_page(url: str, profile: str) -> subprocess.Popen:
 
 def trials(bridge: Bridge, shop: Shop, shopper: Shopper, repeats: int, log) -> Iterator[dict]:
     late: dict[str, float] = {}
-    for number, (kind, aim) in enumerate([(kind, aim) for _ in range(repeats) for kind in KINDS for aim in AIMS], 1):
-        at = shop.begin(number, kind != "lost", late[aim] if kind == "slow" else 0.0)
+    kinds = ["now", *KINDS * repeats]  # the first clicks on a computer are slow: "now" once more, to measure the look
+    for number, (kind, aim) in enumerate([(kind, aim) for kind in kinds for aim in AIMS], 1):
+        at = shop.begin(number, kind != "lost", late[aim] if kind == "slow" else 0.0, aim == "element")
         shopper.at = at if aim == "point" else None
         began = time.monotonic()
         ended = ending(bridge, f"slow{number}", log)
@@ -242,7 +249,7 @@ def run(out: Path, repeats: int) -> list[dict]:
             (out / "events.jsonl").open("w", encoding="utf-8") as log:
         browser, bridge = open_page(shop.url, profile), Bridge(out, "slow-click")
         try:
-            shop.begin(0, True, 0.0)
+            shop.begin(0, True, 0.0, False)
             _activate_pid_macos(browser.pid)
             time.sleep(COMES_FORWARD_S)
             for row in trials(bridge, shop, shopper, repeats, log):

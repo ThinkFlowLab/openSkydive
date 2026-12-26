@@ -10,6 +10,12 @@ on:
       - bridge/openskydive_bridge/live_brain.py
       - bridge/openskydive_bridge/late_answer.py
       - bridge/openskydive_bridge/chat_wire.py
+      - bridge/openskydive_bridge/jiuwen_agent.py
+      - bridge/openskydive_bridge/real_agent.py
+      - qa/demo/demo_platform.py
+      - qa/live/bridge_task.py
+      - qa/live/form_page.py
+      - qa/live/instant_bench.py
       - qa/live/slow_click.*
       - scripts/computer-use*
       - scripts/computer-use-patches/**

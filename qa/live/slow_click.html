@@ -6,7 +6,8 @@
 <style>
   body { font: 24px sans-serif; margin: 40px; background: #fafafa; color: #222; }
   body.bought { background: #20c040; }
-  button { width: 240px; height: 90px; font-size: 24px; }
+  button { position: fixed; top: 200px; width: 200px; height: 70px; font-size: 24px; background: #eee; }
+  button.reacts:hover { background: #bcd; }
 </style>
 </head>
 <body>
@@ -14,8 +15,9 @@
 <p id="count" role="status">Mugs: 0</p>
 <button id="add">Add a mug</button>
 <script>
-// One trial at a time, from /state: {n, counts, after}. counts: whether the first click adds a mug. after: ms until the page
-// shows it.
+// One trial at a time, from /state: {n, counts, after, reacts}. counts: whether the first click adds a mug. after: ms until the
+// page shows it. reacts: whether the button looks different under the pointer. It is on another side each time, so that the
+// pointer comes to it with the click, as on a page just opened.
 const byId = id => document.getElementById(id);
 let trial = {}, first = null, count = 0;
 
@@ -39,6 +41,8 @@ function reset(next) {
   show();
   document.activeElement.blur();  // each trial's first click moves the focus, as on a page just opened
   byId("trial").textContent = `Trial ${trial.n}`;
+  byId("add").className = trial.reacts ? "reacts" : "";
+  byId("add").style.left = trial.n % 2 ? "40px" : "360px";
   post({op: "ready", at: spot()});
 }
 
