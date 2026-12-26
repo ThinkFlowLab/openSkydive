@@ -20,6 +20,7 @@ from bisect import bisect
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import chain, islice
+from typing import NamedTuple
 
 HEADING = r"[A-Za-z][A-Za-z ]*(?: \[(?P<role>[^\]\n]*)\])?: "  # "Region: ", "Toolbar: ", "Elements [button]: "
 MAX_SHARED = 5_000  # the most numbers read from one line's set ("5–7, 9")
@@ -42,16 +43,21 @@ _QUOTED = re.compile(r'(?<!\S)"(?:[^"\\]|\\.)*"')
 _BAR = re.compile(r" \| ")
 
 
-@dataclass(frozen=True, slots=True)
-class Element:
+class Element(NamedTuple):
     number: int
     words: str  # what the line shows after its number, up to the next bar
     at: int | None  # where the number starts on the line; None when the line gives it in a heading or a set
 
 
+def starts_with_number(line: str) -> bool:
+    return "0" <= line[:1] <= "9"
+
+
 def elements_on(line: str) -> list[Element]:
     """Every element a line of the tree shows, in order."""
     line = line.rstrip()
+    if starts_with_number(line):  # most lines, without their mark and tabs: no heading or row starts so
+        return _in_parts(line + " ", 0, _PART)
     alike = _ALIKE.fullmatch(line)
     if alike:
         return [Element(number, alike[1], None) for number in _numbers(alike[2])]
@@ -71,11 +77,11 @@ class Columns:
     roles: list[str]  # empty for a column whose cells have their own
     depth: int  # how much deeper than the heading its rows are, at most
 
-    def cells(self, line: str, deeper: int) -> Iterator[tuple[Element, str]]:
-        """Each cell with its column's role; none on a line with another number of columns, such as one inside a cell."""
+    def cells(self, line: str, deeper: int, elements: list[Element]) -> Iterator[tuple[Element, str]]:
+        """Each cell of a line, which shows these ``elements``, with its column's role; none on a line with another number of columns, such as one inside a cell."""
         bars = [bar.start() for bar in _BAR.finditer(_QUOTED.sub(lambda text: "_" * len(text[0]), line))]
         if deeper <= self.depth and len(bars) + 1 == len(self.roles):
-            for element in elements_on(line):
+            for element in elements:
                 if element.at is not None and (role := self.roles[bisect(bars, element.at)]):
                     yield element, role
 

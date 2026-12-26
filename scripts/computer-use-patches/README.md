@@ -139,6 +139,13 @@ Each patch's note says what it does in full. In short:
   pixels they show. A window that changes size is still refused. The desktop goes straight to PrintWindow.
 - `0055-take-the-place-of-an-app-click-first.patch`: `app.click(p)` and `app.click(p, ClickOption(count=2))` work. The first
   argument was the option, so a place written there was a Python error.
+- `0056-read-the-names-of-installed-apps-in-one-pass-on-windows.patch`: on Windows, `list_apps(closed=...)` reads the names of
+  the installed applications in one pass over Windows' list. Nothing is kept between lookups.
+- `0057-forget-between-calls-without-ending-the-worker.patch`: a host can have the worker drop the names its code left, and the
+  record of what the model was shown, and keep the process and its numbers. openSkydive does so at the end of a task that
+  ended as usual, and resets after a stop, a pause or a failure. Not for the Linux driver commit.
+- `0058-build-without-downloading-the-unicode-tables.patch`: the build takes the Unicode tables and three license texts from
+  the driver's own files, checked by their SHA-256, and not from two servers that sometimes answered 503.
 
 ## Adding a patch
 

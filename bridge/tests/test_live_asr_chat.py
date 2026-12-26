@@ -699,7 +699,7 @@ def test_the_local_speech_model_is_loaded_once(monkeypatch, tmp_path, model, fol
     made: list = []
     monkeypatch.setattr(live_asr_chat, "_SPOTTER_CACHE", {})
     monkeypatch.setattr(local_words, "model_dir", lambda: model and tmp_path / model)
-    monkeypatch.setattr(local_words, "SherpaSpotter", lambda path, tail_s: made.append(path) or object())
+    monkeypatch.setattr(local_words, "SherpaSpotter", lambda path: made.append(path) or object())
     if model is None:
         with pytest.raises(RuntimeError):
             live_asr_chat._default_asr()

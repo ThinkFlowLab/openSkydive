@@ -337,7 +337,7 @@ class Refresher:
         if sys.platform == "win32":
             from . import default_browser
 
-            self._browser = default_browser.name()
+            self._browser = await default_browser.in_time()
         if not closed:
             return _given(_listing_text(result))
         shown, self.closed_apps = split_listing(_listing_text(result))

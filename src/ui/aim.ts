@@ -1,4 +1,4 @@
-/** How long a button must have been in its place before a pointer's press there counts as meant for it. */
+/** How long a button that lets the agent act must have been in its place before a pointer's press there counts as meant for it. */
 export const AIMED_AFTER_MS = 500;
 
 /** An ordinary double-click: its second press comes no later than this after its first. */
@@ -28,8 +28,8 @@ export class Aim {
   /** When the first press of this burst went down; its later ones were aimed no later than that. */
   private burstAt = -Infinity;
   private swappedAt = -Infinity;
-  /** What came later than this was not in its place yet when the click being handled was aimed. */
-  private aimedAt = Infinity;
+  /** When the click being handled went down, and the first of its burst. Endless for a click that names its button. */
+  private click = { downAt: Infinity, burstAt: Infinity };
   /** The press is the second of a double-click that began on another button: the only one Stop does not take. */
   private strays = false;
   /** The Stop or Pause button held down now, and where in the page the pointer pressed it. */
@@ -37,7 +37,7 @@ export class Aim {
   private heldAt = { x: 0, y: 0 };
 
   constructor(
-    private readonly root: HTMLElement,
+    root: HTMLElement,
     readonly now: () => number,
     private readonly after: (ms: number, run: () => void) => void,
   ) {
@@ -49,11 +49,11 @@ export class Aim {
   /** The pill took the panel's place or the panel the pill's, so every button is in another's place. */
   swapped(): void {
     this.swappedAt = this.now();
-    this.settle(this.root, () => this.swappedAt);
   }
 
-  /** Shows on `node` (`data-early`) that a pointer's click there does nothing yet, until it does. `since`: when it came there, asked again. */
-  settle(node: HTMLElement, since: () => number): void {
+  /** Shows on a button that waits (`data-early`) that a pointer's click there does nothing yet, until it does. `came`: when it came there, asked again. */
+  settle(node: HTMLElement, came: () => number): void {
+    const since = (): number => Math.max(came(), this.swappedAt);
     const from = since();
     const left = from + AIMED_AFTER_MS - this.now();
     if (left <= 0) return node.removeAttribute("data-early");
@@ -69,9 +69,13 @@ export class Aim {
     this.after(MISSED_MS, () => button.removeAttribute("data-missed"));
   }
 
-  /** Whether the click being handled was meant for a button in its place since `since`. */
-  meantFor(since: number): boolean {
-    return since <= this.aimedAt;
+  /**
+   * Whether the click being handled was meant for a button in its place since `since`: not one of a burst that began
+   * before, as the second of a double-click. For a button that `waits`, nor one too soon after it came to be aimed at it.
+   */
+  meantFor(since: number, waits: boolean): boolean {
+    const from = Math.max(since, this.swappedAt);
+    return from <= this.click.burstAt && (!waits || from <= this.click.downAt - AIMED_AFTER_MS);
   }
 
   /** The button that left the page, or the pointer, while it was held down: the browser sends it no click. Asked once. */
@@ -103,9 +107,9 @@ export class Aim {
 
   private clicked(event: MouseEvent): void {
     const stops = actsAtOnce(buttonAt(event.target));
-    this.aimedAt = event.detail === 0 || stops ? Infinity : Math.min(this.downAt - AIMED_AFTER_MS, this.burstAt);
+    this.click = event.detail === 0 || stops ? { downAt: Infinity, burstAt: Infinity } : { downAt: this.downAt, burstAt: this.burstAt };
     const strays = stops && this.strays && event.detail !== 0;
-    if (!strays && this.meantFor(this.swappedAt)) return;
+    if (!strays && this.meantFor(this.swappedAt, false)) return;
     event.stopImmediatePropagation(); // a click after a pointer capture is the root's own
     const button = buttonAt(event.target);
     if (button !== null) this.missed(button);

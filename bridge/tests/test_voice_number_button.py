@@ -8,8 +8,8 @@ import pytest
 from openskydive_bridge import live_voice
 from openskydive_bridge.arbiter import pause_button
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import TOO_QUIET_EN, TOO_QUIET_ZH
-from openskydive_bridge.voice_numbers import is_no, read_back
+from openskydive_bridge.live_voice import AS_ONE_EN, TOO_QUIET_EN, TOO_QUIET_ZH
+from openskydive_bridge.voice_numbers import ask_both, is_no, read_back
 
 from .test_live_voice import SLOW, App, Steerable, call, ear
 from .test_live_voice_answer import FakeQwen, asking
@@ -21,6 +21,7 @@ from .test_voice_number_yes import alert, hands, holder, says
 from .test_voice_undelivered import Refusing
 from .test_voice_whole_transcript import LOUD
 
+CORRECTED = AS_ONE_EN.format(words=f"{PAY}, no, 1900")
 NOT_SENT = f"Not sent: \u201c{PAY}\u201d."
 
 
@@ -39,6 +40,8 @@ def waits(app):
 
 async def press(app, yes, id=None):
     await app.send("voice_number_answer", id=shown(app)["id"] if id is None else id, yes=yes)
+    if yes and app.live._pressed is not None:
+        await asyncio.wait({app.live._pressed}, timeout=2)  # 20 ms alone is now and then too short for it
     await asyncio.sleep(0.02)
 
 
@@ -299,10 +302,14 @@ async def test_a_no_that_only_the_model_knows_ends_it(more):
     await app.session.close()
 
 
-async def test_another_request_or_change_goes_alone():
+async def test_a_change_with_no_number_is_not_sent_and_another_request_goes_alone():
     app, agent = await asked()
     await says(app, "use the blue one", "", ear("change", "use the blue one"))
-    assert len(agent.steered) == 1 and PAY not in agent.steered[0] and not is_open(app) and alert(app).startswith(NOT_SENT)
+    assert agent.steered == [] and not is_open(app)
+    assert alert(app) == f"Not sent: \u201c{PAY}, use the blue one\u201d. Say the whole request again"
+    await stays_paused(app, PAY, "use the blue one")  # the change is not lost in silence
+    await says(app, "use the blue one", "", ear("change", "use the blue one"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith("use the blue one") and PAY not in agent.steered[0]
     await app.session.close()
 
     app = await asked_with_nothing_running()
@@ -319,7 +326,7 @@ async def test_a_second_number_is_a_new_question_and_the_first_press_is_not_for_
     await press(app, True, first)
     assert agent.steered == []
     await press(app, True)
-    assert len(agent.steered) == 1 and agent.steered[0].endswith(f"{PAY}, no, 1900") and holder(app) is None
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(CORRECTED) and holder(app) is None
     await app.session.close()
 
 
@@ -330,18 +337,23 @@ async def test_a_correction_that_did_not_get_through_drops_the_first_number():
     await app.session.close()
 
 
-async def test_a_correction_that_got_through_takes_the_question_away():
+async def test_a_correction_is_a_question_of_its_own_and_a_press_answers_it():
     app, agent = await asked()
     await says(app, "no, 1900", "", ear("change", "no, 1900"))
-    assert len(agent.steered) == 1 and not is_open(app) and not app.of("voice_alert")
+    assert agent.steered == [] and shown(app)["question"] == ask_both(f"{PAY}, no, 1900", False) and not app.of("voice_alert")
+    await press(app, True)
+    assert len(agent.steered) == 1 and not is_open(app)
     await app.session.close()
 
 
-async def test_a_correction_after_other_words_goes_through_and_waits_for_continue():
+async def test_a_correction_after_other_words_is_asked_about_and_waits_for_continue():
     app, agent = await asked()
     await says(app, "what is the weather", "", ear("chat", "what is the weather"))
     await says(app, "no, 1900", "", ear("change", "no, 1900"))
-    assert agent.steered[0].endswith(f"{PAY}, no, 1900") and holder(app) == "voice" and not is_open(app)
+    assert agent.steered == [] and is_open(app)
+    await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
+    await says(app, "yes", "yes")
+    assert agent.steered[0].endswith(CORRECTED) and holder(app) == "voice" and not is_open(app)
     await says(app, "continue", "continue", ear("resume", "continue"))
     assert holder(app) is None
     await app.session.close()
@@ -507,6 +519,7 @@ async def test_a_new_request_settles_no_earlier_change():
 
 async def test_a_change_the_task_takes_settles_what_was_lost_before_it():
     app, agent = await with_a_lost_change()
+    await says(app, "no", "", ear("chat", "no"))
     await says(app, "use the red one", "", ear("change", "use the red one"))
     assert len(agent.steered) == 1 and not is_open(app)
     await says(app, "continue", "continue", ear("resume", "continue"))
@@ -610,8 +623,8 @@ async def test_a_short_sound_taken_for_a_change_sends_nothing_and_keeps_the_ques
     await app.session.close()
 
 
-@pytest.mark.parametrize("words, seconds, sent", [("use the blue one please", 1.2, True), ("嗯嗯", 0.4, False)])
-async def test_a_change_is_measured_by_all_of_its_speech_also_when_it_went_to_the_model_early(words, seconds, sent):
+@pytest.mark.parametrize("words, seconds, taken", [("use the blue one please", 1.2, True), ("嗯嗯", 0.4, False)])
+async def test_a_change_is_measured_by_all_of_its_speech_also_when_it_went_to_the_model_early(words, seconds, taken):
     app, agent = await asked()
     app.live._spotter = FakeSpotter("")
     await app.live.speech_start()
@@ -622,7 +635,7 @@ async def test_a_change_is_measured_by_all_of_its_speech_also_when_it_went_to_th
     await app.live.speech_end()
     await app.backend.says(LiveEvent("heard", text=words), ear("change", words), LiveEvent("turn_done"))
     await asyncio.sleep(0.02)
-    assert [said.endswith(words) for said in agent.steered] == [True] * sent and is_open(app) != sent
+    assert agent.steered == [] and is_open(app) != taken  # a change with no number: the question is over, or it was a hum
     await app.session.close()
 
 
@@ -633,8 +646,8 @@ async def test_with_nothing_running_a_short_sound_starts_nothing_either():
     await app.session.close()
 
 
-async def test_a_short_yes_no_or_number_still_answers_and_a_longer_change_still_goes():
-    for words, sent, still_open in (("yes", [PAY], False), ("no", [], False), ("1900", [f"{PAY}, 1900"], False), ("rot, bitte", ["rot, bitte"], False)):
+async def test_a_short_yes_no_or_number_still_answers_and_so_does_a_longer_change():
+    for words, sent, still_open in (("yes", [PAY], False), ("no", [], False), ("1900", [], True), ("rot, bitte", [], False)):
         app, agent = await asked()
         await says(app, words, "", ear("change", words), seconds=0.6 if " " in words else 0.4)
         assert [said.endswith(want) for said, want in zip(agent.steered, sent, strict=True)] == [True] * len(sent)

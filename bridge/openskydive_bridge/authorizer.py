@@ -7,8 +7,8 @@ import logging
 import os
 import re
 import time
-from dataclasses import KW_ONLY, dataclass, field
-from typing import Any, Callable, Mapping
+from dataclasses import KW_ONLY, dataclass, field, replace
+from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
@@ -40,7 +40,9 @@ from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
-from .runs_commands import SOME_APP, TYPES, UNREAD, CommandInput, Found, Reader, _shown, _straight
+from .app_bindings import bound_apps
+from .app_names import AppNames
+from .runs_commands import SOME_APP, TYPES, Apps, CommandInput, Found, Reader, _shown, _straight
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -59,10 +61,26 @@ def _cancelling() -> bool:
 
 log = logging.getLogger(__name__)
 
-# Which apps run what is typed: how long reading that may take before the step is asked about unread, and how old
-# the answer may be when the step is sent.
-READ_APPS_S = 5.0
+# Which apps run what is typed: how long reading that may take before the step is not run, and how old the answer may be
+# when the step is sent.
+READ_APPS_S = 10.0
+LIST_APPS = "print(computer.list_apps())"
+TOO_OFTEN = 3  # steps in a row not run for want of knowing where their input goes, before the model is told to give up
+GIVE_UP = (" This is the {count}. step in a row that was not run. Do not try it again: tell the user which step was not done and "
+           "why, and do not say it is done.")
+JUST_OPENED = ("Not run: the app {app!r} was closed and has just been opened for this step. It may start a command line that would "
+               "run this input. Nothing was sent. Read the app in a call of its own, then send the input in the next call.")
+NOT_READ = ("Not run: openSkydive could not read the app {app!r}, so it cannot tell what the app does with input. Nothing was "
+            "sent. Read it in a call of its own: that says why. If it cannot be read, tell the user which step was not done "
+            "and why.")
 LOOK_AGAIN_S = 1.0
+# Both in place of a question: the person at the screen could not tell what the app is either.
+APPS_NOT_READ = ("Not run: openSkydive could not read in time what the app that gets this input is, and it may run the input "
+                 "as a command. Nothing was sent. Try the same step once more. If it is not run again, tell the user which "
+                 "step was not done, and that Windows did not say in time which app it goes to; do not say it is done.")
+NOT_LISTED = ("Not run: app number {number} is in no app list of the driver's current session, so openSkydive cannot tell which "
+              "app would get this input. Give the app by its name, as computer.app(\"its name\"), or run "
+              "print(computer.list_apps()) on its own first and use the number it shows now.")
 
 # After a question, the bar may hand the focus back to another app (src/core/windowEffects.ts,
 # return_focus): the front app is read again once it has stayed the same this long.
@@ -77,6 +95,17 @@ _LISTED = re.compile(
     rf"\bapp=(\d+) ({_QUOTED})(?: \(running\))?(?: · (\d+) windows?((?: (?:{_QUOTED}))(?:, (?:{_QUOTED}))*)?)?"
 )
 _TITLE = re.compile(_QUOTED)
+
+
+def _apps_in(text: str) -> dict[int, tuple[str, tuple[str, ...], int | None]]:
+    """The apps an app list shows, by number: name, window titles, and how many windows (None: not said)."""
+    listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
+    for number, name, count, titles in _LISTED.findall(text):
+        name = _unquoted(name)
+        if name and int(number) not in listed:
+            shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
+            listed[int(number)] = (name, shown, int(count) if count else None)
+    return listed
 
 
 def _bound_app(code: str) -> int | str | None:
@@ -373,6 +402,16 @@ def quick_element_click(code: str) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class _Undone:
+    """A step that was not run."""
+
+    title: str
+    apps: frozenset[str]  # those it was for
+    withdrawals: int  # the count then
+    texts: frozenset[str]  # what it was to type, of which nothing was typed since
+
+
 class Authorizer:
     """Applies the gate for one run, asking the user and honouring pause.
 
@@ -476,12 +515,19 @@ class Authorizer:
         # step's code, and whether it used global input.
         self._noting: tuple[concurrent.futures.Future, str, bool] | None = None
         self._show = show
-        # The apps the last app list showed, by number: name, window titles, and how many windows (None: not said).
-        self._listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
-        self._listing = False  # the step last allowed lists the apps: its result is read for them
+        self._apps = AppNames()  # what the driver's numbers and ids of apps stand for
+        # The driver session (AppNames.session), when the step last allowed lists the apps: its result is read for them.
+        self._listing: int | None = None
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
-        self._commands = (CommandInput(runs_commands, self.scrub, self._labels.words)
+        self._commands = (CommandInput(runs_commands, self.scrub, lambda number: self._labels.words(number))
                           if runs_commands is not None else None)
+        self.keep_names_of(self._labels, self._apps)
+        self._look: Callable[[str], Awaitable[Any]] | None = None  # a read of the bridge's own: see ``reads_with``
+        self._renewed: Callable[[], None] = lambda: None
+        self._apps_read: asyncio.Task | None = None  # the read of which apps run commands, on after its step gave up
+        self._not_run_in_a_row = 0
+        self._undone: list[_Undone] = []  # steps not run (``_not_run``)
+        self._apps_read_at = 0.0  # when the last read of them began
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
     async def __call__(
@@ -570,11 +616,16 @@ class Authorizer:
             return REPEAT_ENDED
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
-        looked = time.monotonic()
+        looked_at = self.holds
+        self._renewed()
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
+        if self.holds != looked_at:
+            return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+        untold, command = (command, None) if isinstance(command, str) else (None, command)
         numbers = element_numbers(code, names)
+        apps = self._apps_of(code, names)
         decision = self._gate.check(title, code, taking_over, risky=risky,
-                                    label=self._labels.to_ask_about(code, numbers.possible),
+                                    label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
             decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
@@ -584,8 +635,10 @@ class Authorizer:
             case Decision.REFUSE:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
+        if untold is not None:
+            return self._not_run(title, reading, untold)
         if decision is Decision.ALLOW and not numbers.known and self._gate.check(
-                title, code, taking_over, label=self._labels.asked_about(),
+                title, code, taking_over, label=self._labels.asked_about(apps),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
         if agreed and decision is Decision.CONFIRM:
@@ -630,10 +683,13 @@ class Authorizer:
             if not await self._in_front(self._agent_app, settle=True):
                 return self._pointer_not_run(self._front())
         # An app may have opened a command line while a question or a pause was waited out: look once more.
-        if reading is not None and command is None and time.monotonic() - looked > LOOK_AGAIN_S:
+        if reading is not None and command is None and time.monotonic() - self._apps_read_at > LOOK_AGAIN_S:
             opened = (await self._runs_command(code))[1]
             if note := self.before_dispatch():
                 return note  # paused or steered while the apps were read: asking anew would take the step as a new one
+            if isinstance(opened, str):
+                self.before_dispatch(cancelled=True)  # not sent: give back what the wait took
+                return self._not_run(title, reading, opened)
             if opened is not None:
                 return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat,
                                            preview=preview, screen_text=screen_text, target=target, quick=quick,
@@ -650,9 +706,11 @@ class Authorizer:
         self._on_allowed(title, code)
         if reading is not None:
             self._commands.allowed(reading, command, self._moment)
+            if self._commands.sends(reading):
+                self._ran_after(title, reading)
         if asked and command is not None and (text := self._shown_paste(code, reading, command)) is not None:
             self._agreed_paste = code, text, self._moment
-        self._listing = _lists_apps(code)
+        self._listing = self._apps.session if _lists_apps(code) else None
         if repeat is not None:
             if always_ask:
                 self._repeats[id(repeat)] = (repeat, self.holds)
@@ -687,23 +745,161 @@ class Authorizer:
         return text if command.question and SOME_APP not in command.question else None
 
     def _app_name(self, number: int) -> str | None:
-        listed = self._listed.get(number)
+        listed = self._apps.listed.get(number)
         return listed[0] if listed is not None else None
 
-    async def _runs_command(self, code: str) -> tuple[Reading | None, Found | None]:
-        """Where this step's input goes, and what of it an app would run as a command."""
+    def _apps_of(self, code: str, names: dict | None) -> set[str] | None:
+        """The names of the apps this step binds, or None where one is not known."""
+        found = {self._app_name(app) if isinstance(app, int) else self._apps.of(app) or app
+                 for app in bound_apps(code, names) or (None,)}
+        return None if None in found else {name.casefold() for name in found}
+
+    async def _runs_command(self, code: str) -> tuple[Reading | None, Found | str | None]:
+        """Where this step's input goes, and what of it an app would run as a command. A text says why that cannot be
+        told, for the model: then the step is not run, and not asked about."""
         if self._commands is None:
             return None, None
-        reading = self._commands.reading(code, self._app_name)
+        unlisted: list[int] = []
+        opened = None
+
+        def name_of(number: int) -> str | None:
+            name = self._app_name(number)
+            if name is None:
+                unlisted.append(number)
+            return name
+
+        reading = self._commands.reading(code, name_of)
         if self._gate.mode != "act" or not self._commands.sends(reading):
             return reading, None
-        look = asyncio.to_thread(lambda: (self._commands.apps(), self._name(self._keys_go_to)))
         try:
-            apps, keys_app = await asyncio.wait_for(look, READ_APPS_S)
-        except TimeoutError:  # a folder on a network that is gone, say
-            log.warning("Reading which apps run commands took too long; the step is asked about")
-            apps, keys_app = UNREAD, None
-        return reading, self._commands.found(reading, apps, self._moment, keys_app)
+            if unlisted and await self._list_again(set(unlisted)):
+                unlisted.clear()
+                reading = self._commands.reading(code, name_of)
+            apps, keys_app = await self._step_apps(reading)
+            if self._look is not None and not unlisted and (app := self._commands.not_found(reading, apps, keys_app)) is not None:
+                # A picture: the driver writes the model only what is new in a tree since the last one read, also by us.
+                if (shown := await self._looked(f"computer.app({app!r}).read(view=\"image\")")) is None:
+                    return reading, NOT_READ.format(app=app)
+                self.saw(shown)
+                self._commands.saw(shown, asked=app)
+                opened = None if self._commands.was_open(app, apps) else app
+                apps, keys_app = await self._step_apps(reading)
+            if not unlisted and not self._commands.told(reading, apps, keys_app):
+                # It matters now whether a terminal is open at all.
+                apps, keys_app = await self._unless_held(self._read_apps(), READ_APPS_S)
+            if not unlisted and self._commands.unmatched(reading, apps, keys_app) and (
+                    text := await self._looked(LIST_APPS)) is not None:
+                self._commands.listed((name, titles) for name, titles, _ in _apps_in(text).values())
+        except TimeoutError:  # its program's file is on a network that is gone, say
+            log.warning("Reading what the app of this step is took too long; the step is not run")
+            return reading, APPS_NOT_READ
+        command = self._commands.found(reading, apps, self._moment, keys_app)
+        if command is not None and unlisted:
+            return reading, NOT_LISTED.format(number=unlisted[0])
+        if command is None and opened is not None and self._commands.types(reading) and not await asyncio.to_thread(
+                self._commands.holds_no_console, opened):
+            return reading, JUST_OPENED.format(app=opened)
+        return reading, command
+
+    def _not_run(self, title: str, reading: Reading, why: str) -> str:
+        """``why`` for the model, and the step for the person, should the task end without it."""
+        self._not_run_in_a_row += 1
+        self._undone.append(_Undone(title, self._shown_in(reading), self._confirmations.withdrawals, self._commands.texts(reading)))
+        return why if self._not_run_in_a_row < TOO_OFTEN else why + GIVE_UP.format(count=self._not_run_in_a_row)
+
+    def _ran_after(self, title: str, reading: Reading) -> None:
+        """A step sent input: it stands for those not run before it, but for one that was surely for another app. That one
+        is done there too when it has the same title, or all of its text was typed since."""
+        self._not_run_in_a_row, to = 0, self._shown_in(reading)
+        texts = self._commands.texts(reading)
+        left = [replace(step, texts=step.texts - texts) for step in self._undone
+                if step.apps and to and not step.apps & to and step.title != title and not (step.texts and step.texts <= texts)]
+        self._undone = left
+
+    def _shown_in(self, reading: Reading) -> frozenset[str]:
+        """The apps a step sends input to, by every name the driver showed them under. One it never showed may be no app."""
+        return self._commands.shown_in(reading, {name.strip().lower(): titles for name, titles, _ in self._apps.listed.values()})
+
+    def not_done(self) -> Message | None:
+        """What the person is told when the task ends and a step of it was never sent. A new instruction ends the steps
+        planned before it."""
+        undone = [step.title for step in self._undone if step.withdrawals == self._confirmations.withdrawals]
+        if not undone:
+            return None
+        step = instruction(undone[0])
+        return Message("failed.stepNotSent", step=step) if step else Message("failed.stepNotSentPlain")
+
+    def reads_with(self, look: Callable[[str], Awaitable[Any]], renewed: Callable[[], None] = lambda: None) -> None:
+        """What finds out by itself which app a step means, in place of a question or of the model's next try. ``look``
+        reads with the driver (it asks ``may_look`` first). ``renewed`` has the numbers dropped (AppNames.renumbered) when
+        the connection began a new driver session by itself."""
+        self._look, self._renewed = look, renewed
+
+    async def _looked(self, code: str) -> str | None:
+        """What this read shows, or None when it could not be made."""
+        if self._look is None:
+            return None
+        try:
+            reply = await self._unless_held(self._look(code))
+        except Exception:  # noqa: BLE001 - the step is judged by what is known without it
+            log.warning("Could not look up which app a step means", exc_info=True)
+            return None
+        return reply.text if getattr(reply, "ok", False) else None
+
+    async def _unless_held(self, work: Awaitable[Any], limit: float | None = None) -> Any:
+        """What this work of the check gives, unless the run is paused or stopped meanwhile: then it is let go at once."""
+        work, held = asyncio.ensure_future(work), asyncio.ensure_future(self._arbiter.held())
+        try:
+            await asyncio.wait({work, held}, timeout=limit, return_when=asyncio.FIRST_COMPLETED)
+            if not work.done():
+                raise TimeoutError
+            return work.result()
+        finally:
+            held.cancel()
+            work.cancel()
+
+    async def _list_again(self, numbers: set[int]) -> bool:
+        """List the apps, for numbers this task has no app for. The input goes to the app that has the number now, and
+        that is judged. Only where it still is the app the model was told of, if it was: after a reset of the driver a
+        number may be another app's."""
+        session, before = self._apps.session, self._apps.listed
+        if (text := await self._looked(LIST_APPS)) is None:
+            return False
+        self._list(text, session)
+        now = {number: (self._app_name(number) or "").strip().lower() for number in numbers}
+        if all(name and self._apps.told(number) in (None, name) for number, name in now.items()):
+            return True
+        if session == self._apps.session:
+            self._apps.listed = before
+        return False
+
+    async def _step_apps(self, reading: Reading) -> tuple[Apps, str | None]:
+        """The apps this step names, and the app keys go to."""
+        if not self._commands.reads_one:
+            return await self._unless_held(self._read_apps(), READ_APPS_S)
+
+        self._apps_read_at = time.monotonic()
+
+        def read() -> tuple[Apps, str | None]:
+            keys_app = self._name(self._keys_go_to)
+            return self._commands.apps(reading, keys_app), keys_app
+
+        return await self._unless_held(asyncio.to_thread(read), READ_APPS_S)
+
+    async def _read_apps(self) -> tuple[Apps, str | None]:
+        """All open apps, and the app keys go to. One read at a time, which goes on when its step gives up: what it
+        found out about each program is kept, so the next one is quicker."""
+        if self._apps_read is not None and not self._apps_read.done():
+            await asyncio.shield(self._apps_read)  # begun for an earlier step: too old by now, but the next is quick
+        self._apps_read_at = time.monotonic()
+        self._apps_read = asyncio.create_task(asyncio.to_thread(
+            lambda: (self._commands.apps(), self._name(self._keys_go_to))))
+        return await asyncio.shield(self._apps_read)
+
+    def _warm_apps(self) -> None:
+        """Begin the first such read, the slow one, while nothing waits for it yet: before the model's first step."""
+        if self._commands is not None and self._gate.mode == "act" and self._apps_read is None:
+            self._apps_read = asyncio.create_task(asyncio.to_thread(lambda: (self._commands.apps(), None)))
 
     def _command_question(self, title: str, command: Found, shown: dict | None) -> str:
         """The question's words: the command itself, not the model's title for it. What the step was to be asked about
@@ -758,6 +954,13 @@ class Authorizer:
         self._kept = kept
         if self._commands is not None:
             self._commands.left_before(kept.may_send)
+
+    def keep_names_of(self, labels: ElementLabels, apps: AppNames) -> None:
+        """What elements and apps are, kept with the driver's numbers (IdLedger): a number read in an earlier task still
+        names the same one, so a button read then is asked about now, and an app that is no terminal is not."""
+        self._labels, self._apps = labels, apps
+        if self._commands is not None:
+            self._commands.names = apps
 
     def _refused(self, outcome: TaskOutcome, title: str, code: str) -> str | None:
         """What the check says of a step, and, when it may use stored input, of each step that stored some under other words."""
@@ -815,29 +1018,23 @@ class Authorizer:
         if self.save is not None:
             self.save.saw(result)
 
-    def _list(self, result: Any) -> None:
-        """Note the apps the app list in this result shows, by number. The first line for a number counts: text
+    def _list(self, result: Any, session: int) -> None:
+        """Note the apps the app list in this result shows, by number, unless the driver began anew since ``session``. The first line for a number counts: text
         further on (a window title, say) cannot rename it."""
-        listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
-        for number, name, count, titles in _LISTED.findall(result_text(result)):
-            name = _unquoted(name)
-            if name and int(number) not in listed:
-                shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
-                listed[int(number)] = (name, shown, int(count) if count else None)
-        if listed:
-            self._listed = listed
+        if session == self._apps.session and (listed := _apps_in(result_text(result))):
+            self._apps.listed = listed
 
     def _app_of(self, code: str) -> tuple[str, tuple[str, ...]] | None:
         """The app the code binds first and its window titles: by number, as the last app list showed it; or by name.
         None for an app with no window to show, or one the gate's scope would not let a look reach (Private mode)."""
         bound = _bound_app(code)
         if isinstance(bound, int):
-            listed = self._listed.get(bound)
+            listed = self._apps.listed.get(bound)
             if listed is None or listed[2] == 0:
                 return None
             name, titles = listed[0], listed[1]
         elif isinstance(bound, str) and bound.strip():
-            titles = next((shown for name, shown, _ in self._listed.values() if name.casefold() == bound.casefold()), ())
+            titles = next((shown for name, shown, _ in self._apps.listed.values() if name.casefold() == bound.casefold()), ())
             name = bound
         else:
             return None
@@ -897,6 +1094,7 @@ class Authorizer:
         refuses what reaches past the shared app). Unlike ``__call__`` it changes nothing this keeps
         about the steps: a look between a step's yes and its end must not end that step's accounting.
         """
+        self._warm_apps()
         await self._arbiter.admit()
         decision = self._gate.check("", code)
         if isinstance(decision, OutOfScope):
@@ -963,8 +1161,8 @@ class Authorizer:
             self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
         if kind == "tool_result":
             self.saw(data.get("result"), added=data.get("added") is True)
-            if self._listing:
-                self._list(data.get("result"))
+            if self._listing is not None:
+                self._list(data.get("result"), self._listing)
         if kind == "tool_cancelled" and code is not None:
             self._may_still_send = True
             return
