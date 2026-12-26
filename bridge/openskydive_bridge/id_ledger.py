@@ -27,8 +27,8 @@ from .window_frames import app_of  # the app a read's header names: ``App: "X".`
 
 STALE_IDS = ("Not run: this code names an element number, and no read of its app in the driver's current session was "
              "given to you before you wrote it. The driver's worker was reset since (a pause, a stop or a call cut at "
-             "its limit), or the app was not read yet, so the numbers you have may name other elements. Read the window "
-             "with app.read(full=True) and use only the numbers of that read.")
+             "its limit), or the app was not read yet in this task, so the numbers you have may name other elements. "
+             "Read the window with app.read(full=True) and use only the numbers of that read.")
 RENUMBERED_SAID = ("Discard all element numbers from before the reset. If this result includes the target window's "
                    "new full tree, use its numbers directly. Otherwise read it with app.read(full=True). "
                    "Plan only the remaining steps from the current state.")
@@ -219,6 +219,16 @@ class IdLedger:
         self.app_names.new_conversation()
         self._read = set()
         self._planned = self._planned and Planned(self.session, frozenset())  # ``labels`` stay: the numbers still name the same
+
+    def reads_left_out(self) -> None:
+        """A new task's model no longer has the windows that the tasks before it read: an element number of theirs is not
+        one it can know, though the driver still has it. ``labels`` stay, as in a new conversation.
+
+        A window number (``window=2``) is not refused. In one driver session it names the same window for good: the driver
+        counts them up and never gives one again (its session/windows.py), so an old one names its window or none. After
+        a reset the driver itself refuses input to a window that was not read since (``UNREAD``)."""
+        self._read = set()
+        self._planned = self._planned and Planned(self.session, frozenset())
 
     def only_old_numbers(self) -> bool:
         """Whether every number the conversation has, of an app, a window or an element, is of a driver session that ended."""
