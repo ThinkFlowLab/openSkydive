@@ -1,6 +1,6 @@
 [project]
 name = "openskydive-bridge"
-version = "0.3.2"
+version = "0.3.3"
 description = "Adapts the openJiuwen computer-use agent to the openSkydive overlay protocol."
 requires-python = ">=3.11,<3.14"
 dependencies = ["httpx[socks]>=0.28,<1"]  # model_proxy.py: a SOCKS proxy, also for the clients openJiuwen makes
