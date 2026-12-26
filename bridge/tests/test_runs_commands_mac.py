@@ -114,3 +114,48 @@ def test_a_developer_tool_may_open_a_command_line(tmp_path):
     pane = reader(tmp_path, [code], code, f"  100     1 ??       {code}/Contents/MacOS/Code\n"
                                           "  102   100 ttys004  /bin/zsh\n")()
     assert "code" in pane.commands - pane.hosts and pane.front is Kind.COMMANDS
+
+
+XML = """<?xml version="1.0" encoding="{}"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.term</string>
+<key>CFBundleDisplayName</key><string>终端机</string>{}</dict></plist>
+"""
+MISLABELLED = XML.format("UTF-8", "").encode("utf-16")  # iTerm 3.7.10 has its InfoPlist.strings like this
+CUT_OFF = b'<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleName</key>'
+NO_DATE = XML.format("UTF-8", "<key>Built</key><date>yesterday</date>").encode()  # plistlib raises AttributeError
+
+
+def strings_of(path: str) -> Path:
+    folder = Path(path, "Contents/Resources/de.lproj")
+    folder.mkdir()
+    return folder / "InfoPlist.strings"
+
+
+@pytest.mark.parametrize("raw", (
+    MISLABELLED, XML.format("UTF-16", "").encode("utf-8"), XML.format("UTF-8", "").encode(), XML.format("UTF-16", "").encode("utf-16"),
+    '/* names */\nCFBundleDisplayName = "终端机";\n'.encode("utf-16"), '"CFBundleDisplayName" = "终端机";'.encode(),
+))
+def test_a_translated_name_is_read_whatever_encoding_the_file_says_it_has(tmp_path, raw):
+    path = app(tmp_path, "Term", "com.example.term")
+    strings_of(path).write_bytes(raw)
+    assert "终端机" in bundle(path).names
+
+
+@pytest.mark.parametrize("raw", (CUT_OFF, NO_DATE, b"", b"\xff\xfe", b"\x00\xd8", b"bplist00"))
+@pytest.mark.parametrize("place", ("Info.plist", "Resources/InfoPlist.loctable", "Resources/de.lproj/InfoPlist.strings"))
+def test_one_app_with_a_broken_file_leaves_the_others_known(mac, place, raw):
+    folder, paths = mac
+    broken = app(folder, "Broken", "com.example.broken")
+    strings_of(broken)
+    Path(broken, "Contents", place).write_bytes(raw)
+    apps = reader(folder, [paths["terminal"], broken], broken)()
+    assert "terminal" in apps.commands and {"broken", "notes"} <= apps.others
+
+
+def test_a_shell_whose_own_file_is_mislabelled_is_still_a_shell(tmp_path):
+    path = app(tmp_path, "Term", "com.example.term")
+    shell = ("<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key><string>Shell</string>"
+             "<key>LSItemContentTypes</key><array><string>public.unix-executable</string></array></dict></array>")
+    Path(path, "Contents/Info.plist").write_bytes(XML.format("UTF-8", shell).encode("utf-16"))
+    assert bundle(path).shell and bundle(path).id == "com.example.term"
