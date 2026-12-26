@@ -3,7 +3,9 @@ menu): v8.1 test 12-21, "删除" in Notes' context menu was asked about twice, t
 note left. An item of a menu or popup that belongs to a window, which the gate would ask about, is not asked
 about and not run; the model is told to use the menu bar or a keyboard shortcut."""
 
-from openskydive_bridge.authorizer import MENU_CLOSES
+import pytest
+
+from openskydive_bridge.authorizer import MENU_CLOSES, MENU_MAY_CLOSE
 from openskydive_bridge.element_labels import ElementLabels
 
 from .test_always_ask import authorizer_for
@@ -81,3 +83,52 @@ def test_only_a_menu_item_of_a_hosted_menu_counts_and_each_read_has_its_header()
     labels = ElementLabels()
     labels.saw('Menu for window=1: ""\nTree: full\n\t20 button 删除\n')  # not a menu item, whatever the heading
     assert not labels.in_menu(press(20))
+
+
+RIGHT = 'app = computer.app("Notes")\napp.element(4).click(ClickOption(button="right"))'
+POINT = 'app = computer.app("Notes")\napp.click(at=app.point((40, 60), window=0))'
+
+
+@pytest.mark.parametrize("right", [RIGHT, POINT.replace("click(", 'click(ClickOption(button="right"), '), RIGHT.replace("button=", ""), RIGHT.replace("button=", "count=1, button=")])
+async def test_a_point_in_the_menu_a_right_click_opened_is_not_asked_about_either(right):
+    authorizer, _, questions = authorizer_for(confirm=True)
+    authorizer.saw(TREE)
+    assert await authorizer("Open the menu", right) is None
+    assert await authorizer("Read it", 'app = computer.app("Notes")\napp.read(window=0)') is None
+    assert await authorizer("Delete the note", POINT) == MENU_MAY_CLOSE and questions == []
+    assert await authorizer("Pin the note", POINT) is None and questions == []
+
+
+@pytest.mark.parametrize("between, app", [('app = computer.app("Notes")\napp.press_key("Escape")', "Notes"), (None, "Mail")])
+async def test_a_point_is_asked_about_as_before_when_the_menu_is_gone_or_another_apps(between, app):
+    authorizer, _, questions = authorizer_for(confirm=True)
+    assert await authorizer("Delete the note", POINT) is None and len(questions) == 1
+    assert await authorizer("Open the menu", RIGHT) is None
+    if between:
+        assert await authorizer("Close it", between) is None
+    assert await authorizer("Delete the note", POINT.replace("Notes", app)) is None and len(questions) == 2
+
+
+async def test_a_right_click_that_is_asked_about_is_asked_about_again_and_nothing_is_refused_with_questions_off():
+    authorizer, _, questions = authorizer_for(confirm=True)
+    again = POINT.replace("click(", 'click(ClickOption(button="right"), ')
+    assert await authorizer("Open the menu", RIGHT) is None and await authorizer("Delete the note", again) is None
+    assert len(questions) == 1
+    authorizer, _, questions = authorizer_for(confirm=False)
+    assert await authorizer("Open the menu", RIGHT) is None and await authorizer("Delete the note", POINT) is None
+    assert questions == []
+
+
+@pytest.mark.parametrize("code", [press(3), 'app = computer.app("Notes")\napp.press_key("cmd+backspace")'])
+async def test_after_a_right_click_what_is_not_a_point_is_asked_about_as_before(code):
+    authorizer, _, questions = authorizer_for(confirm=True)
+    authorizer.saw(TREE)
+    assert await authorizer("Open the menu", RIGHT) is None and await authorizer("Delete the note", code) is None
+    assert len(questions) == 1
+
+
+async def test_text_that_speaks_of_a_right_click_opens_no_menu():
+    authorizer, _, questions = authorizer_for(confirm=True)
+    typed = 'app = computer.app("Notes")\napp.type_text("button=\\"right\\"")'
+    assert await authorizer("Write it", typed) is None and await authorizer("Delete the note", POINT) is None
+    assert len(questions) == 1

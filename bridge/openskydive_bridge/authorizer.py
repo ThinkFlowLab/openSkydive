@@ -33,6 +33,7 @@ from .gate import (
 from .code_apps import Reading
 from .element_labels import ElementLabels, result_text
 from .element_numbers import element_numbers
+from .id_ledger import apps_of
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
@@ -145,6 +146,9 @@ NOT_RUN = {
 # would then be pressed on a menu gone (v8.1 test 12-21: Notes' "删除", asked about twice, the note left).
 MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu closes when the user answers the "
                "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
+MENU_MAY_CLOSE = MENU_CLOSES + " If the menu is closed already, press Escape first."
+_RIGHT_CLICK = re.compile(r"ClickOption\([^()\n]*[\"']right[\"']")
+_AT_A_POINT = re.compile(r"\.click\([^\n]*\bat\s*=")
 WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (their numbers come from the screen's text "
                     "or from an earlier call), and the app shows buttons the user must be asked about. Write each "
                     "element's number in this call, as in app.element(12).click().")
@@ -493,6 +497,7 @@ class Authorizer:
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
         self.app_request = self.app_blocker = ""
+        self._menu_in: set = set()
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -642,6 +647,8 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
+        if asked and _AT_A_POINT.search(code) and not _RIGHT_CLICK.search(code) and self._menu_in & apps_of(code):
+            return MENU_MAY_CLOSE
         if asked and self._labels.in_menu(code, numbers.exact):
             return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
         # A pause while the question is open invalidates the action, even if a
@@ -691,6 +698,8 @@ class Authorizer:
         self._real_keys = False
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
+        if is_input(code):
+            self._menu_in = apps_of(code) if _RIGHT_CLICK.search(code) else set()
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         if reading is not None:

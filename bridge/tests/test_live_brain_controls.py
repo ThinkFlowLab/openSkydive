@@ -7,9 +7,10 @@ import time
 import pytest
 
 from openskydive_bridge import live_brain, restart
-from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
+from openskydive_bridge.id_ledger import RENUMBERED_SAID
+from openskydive_bridge.live_brain import KEPT_BACK, NOT_SCROLLED, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
 
-from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
+from .test_live_brain import SCOPE, SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
 
 MAIL = "Mock Mail"
 TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
@@ -567,3 +568,488 @@ def test_an_answer_that_the_result_is_wrong_is_still_sent_back_after_a_refused_a
     history += result(ask(b, history).calls[0]["id"], "ComputerUseError: [action]: the element is disabled\nEffect: none")
     assert ask(b, history).text == answers[1]
     assert REFUSED_LAST in str(sent()) and live_brain.OFF in str(sent())
+
+
+FILES = "Window 0\nTree: full\n4 row Report\n5 row Notes\n6 tick box Keep"
+OPENED = "Action [dispatched]: #1 Window 0 / click.\nWindow 0\nTree: diff\n+40 menu item Rename\n+41 menu item Delete\n+42 menu item Properties"
+
+
+def files(*replies):
+    b = gemini([[act(1, "look", app=1)], *replies])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tidy up"}]
+    return b, history + result(ask(b, history).calls[0]["id"], FILES, png(1000, 500))
+
+
+@pytest.mark.parametrize("target, code", [
+    ({"element": 4}, 'app.element(4).click(ClickOption(button="right"))'), ({"at": [500, 500]},
+        'app.click(ClickOption(button="right"), at=app.point((500, 250), window=0))'),
+    ({"element": 4, "double": True}, 'app.element(4).click(ClickOption(button="right"))')])
+@pytest.mark.parametrize("title", ["Right click on Report", "Open the menu of Report", "Click Notes"])
+def test_a_right_click_is_made_with_the_right_button_where_the_model_asked_for_it(target, code, title):
+    from openskydive_bridge import live_brain
+    from openskydive_bridge.gate import needs_confirmation
+
+    b, history = files([act(2, "click", app=1, title=title, right=True, **target)])
+    call = ask(b, history).calls[0]["args"]
+    assert code in call["code"] and "app.read(" in call["code"].split(code)[1] and not needs_confirmation(call["title"], call["code"], label="Report")
+    if "at" in target:
+        assert live_brain._POINTER.match(code)
+
+
+@pytest.mark.parametrize("title", ["Right click on Report", "Right-click Report", "right click", "右键点击 Report", "右击报告", "鼠标右键单击"])
+@pytest.mark.parametrize("target", [{"element": 4}, {"at": [500, 500]}, {}])
+@pytest.mark.parametrize("right", [{}, {"right": False}])
+def test_a_right_click_only_in_words_is_not_made_with_the_left_button_and_the_model_hears_how(title, target, right):
+    from openskydive_bridge.live_brain import SET_RIGHT
+
+    b, history = files([act(2, "click", app=1, title=title, **target, **right)], [act(3, "wait", app=1, seconds=1)])
+    assert ask(b, history).calls[0]["id"] == "c3" and ("output", "c2", SET_RIGHT) in sent()
+
+
+@pytest.mark.parametrize("title", [
+    "Click Copy in the right-click menu", "Click Copy in the right-click popup", "Right-click menu: Rename", "Right click context menu: Copy",
+    "右键菜单中点击重命名", "在右键弹出的菜单中点击复制", "Open right click notes.txt", "Enable secondary click", "Dismiss the right-click overlay",
+    "Нажать правую кнопку «Далее»", "Open context menu for Reddit", "Click the right arrow", "Choose Align right", "Click 右侧"])
+def test_other_titles_with_these_words_are_left_clicks_as_before(title):
+    b, history = files([act(2, "click", app=1, title=title, element=4)])
+    assert "app.element(4).click()" in ask(b, history).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("item", [dict(element=41, title="Click 41"), dict(element=41, title="Choose it"), dict(at=[300, 300],
+    title="Delete the file"), dict(at=[300, 300], title="Click Delete")])
+def test_a_menu_item_that_deletes_is_never_run_with_the_right_click_and_goes_to_the_gate_as_risky(item):
+    from openskydive_bridge.gate import needs_confirmation
+
+    b, history = files([act(2, "click", app=1, title="Right click on Report", element=4, right=True), act(3, "click", app=1,
+        **item)], [act(4, "click", app=1, **item)])
+    first = ask(b, history).calls[0]
+    assert first["args"]["code"].count(".click(") == 1 and 'button="right"' in first["args"]["code"]
+    chosen = ask(b, history + result(first["id"], OPENED, png(1000, 499))).calls[0]
+    code = chosen["args"]["code"]
+    assert chosen["id"] == "c4" and "right" not in code and needs_confirmation(chosen["args"]["title"], code, label=b._labels.of(code))
+    assert any(s[0] == "output" and s[1] == "c3" and s[2].startswith("Not run") for s in sent())
+
+
+def test_the_model_is_offered_the_right_button_in_click_and_in_steps():
+    from openskydive_bridge.live_brain import BRAIN_TOOLS
+
+    fields = {t["name"]: t["parameters"]["properties"] for t in BRAIN_TOOLS}
+    for offered in (fields["click"]["right"], fields["steps"]["actions"]["items"]["properties"]["right"]):
+        assert offered["type"] == "boolean" and "context menu" in offered["description"]
+
+
+def test_in_steps_a_right_click_is_the_last_action_that_runs():
+    b, history = files([act(2, "steps", app=1, actions=[{"do": "click", "title": "Notes", "element": 5}, {"do": "click",
+        "title": "Right click on Report", "element": 4, "right": True}, {"do": "click", "title": "Choose it", "element": 41}])])
+    code = ask(b, history).calls[0]["args"]["code"]
+    assert 'app.element(4).click(ClickOption(button="right"))' in code and "element(41)" not in code
+
+
+def test_a_right_click_on_a_control_drawn_anew_is_made_again_with_the_right_button():
+    b, history = files([act(2, "click", app=1, title="Open its menu", element=6, right=True)])
+    history += result(ask(b, history).calls[0]["id"], EXPIRED.replace("249", "6"))
+    history += result(ask(b, history).calls[0]["id"], FILES.replace("6 tick", "16 tick"), png(1000, 500))
+    assert 'app.element(16).click(ClickOption(button="right"))' in ask(b, history).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("title", ["Click Confirm", "Right click on Confirm", "Right-click Confirm", "右键点击Confirm"])
+def test_a_right_click_at_a_point_on_a_control_the_person_is_asked_about_carries_its_label(title):
+    from openskydive_bridge.gate import needs_confirmation
+
+    b, history = files([act(2, "click", app=1, title="Open it", element=4)], [act(3, "click", app=1, title=title, at=[500, 500], right=True)])
+    history += result(ask(b, history).calls[0]["id"], OPENED + "\n+43 menu item Confirm", png(1000, 499))
+    call = ask(b, history).calls[0]["args"]
+    assert 'app.element(43).click(ClickOption(button="right"))' in call["code"] and call["title"] == title
+    assert needs_confirmation(call["title"], call["code"], label=b._labels.of(call["code"]))
+
+
+@pytest.mark.parametrize("value, made", [(True, "right"), ("true", "right"), ("True", "right"), (1, "right"), (False, "left"),
+    ("false", "left"), (0, "left"), (None, "left"), ("yes", None), (2, None), ([], "left")])
+def test_what_the_model_writes_for_right_is_taken_as_right_left_or_refused(value, made):
+    from openskydive_bridge.live_brain import RIGHT_IS
+
+    b, history = files([act(2, "click", app=1, title="Open the menu of Report", element=4, right=value)], [act(3, "wait", app=1, seconds=1)])
+    call = ask(b, history).calls[0]
+    assert call["id"] == ("c3" if made is None else "c2") and (("output", "c2", RIGHT_IS) in sent()) is (made is None)
+    assert ('button="right"' in call["args"]["code"]) is (made == "right")
+
+
+def test_a_right_click_whose_menu_is_not_in_the_picture_is_not_said_to_have_changed_nothing():
+    from openskydive_bridge.live_brain import MISSED, NO_EFFECT
+
+    b, history = files([act(2, "click", app=1, title="Right click on the page", at=[500, 500], right=True)], [act(3, "finish",
+        answer="Opened")], [act(4, "finish", answer="Opened")])
+    history += result(ask(b, history).calls[0]["id"], OPENED, png(1000, 500))
+    assert ask(b, history).text == "Opened" and MISSED not in str(sent()) and NO_EFFECT not in str(sent())
+
+
+def test_a_button_whose_own_name_has_these_words_is_clicked_and_pressed_as_before():
+    tree = FILES + "\n7 button Right Click Me"
+    for call in (act(2, "click", app=1, title="Click Right Click Me", element=7), act(2, "click", app=1,
+        title="Click Right Click Me", at=[500, 500]), act(2, "press", app=1, names=["Right Click Me"])):
+        b = gemini([[act(1, "look", app=1)], [call]])
+        history = [SYSTEM, {"role": "user", "content": preamble_act() + "Try it"}]
+        history += result(ask(b, history).calls[0]["id"], tree, png(1000, 500))
+        assert "app.element(7).click()" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_right_click_on_a_tick_box_does_not_count_as_ticking_it():
+    b, history = files([act(2, "click", app=1, title="Its menu", element=6, right=True), act(3, "click", app=1, title="Tick it",
+        element=6)], [act(4, "wait", app=1, seconds=1)])
+    first = ask(b, history).calls[0]
+    ask(b, history + result(first["id"], OPENED, png(1000, 499)))
+    assert ("output", "c3", TICKED_ONCE) not in sent()
+
+
+@pytest.mark.parametrize("target", ["app.element(4).click({})", "app.click({}, at=app.point((5, 5), window=0))"])
+def test_a_right_click_is_let_through_in_a_task_that_shares_the_app_it_is_in_and_no_other(target):
+    code = 'app = computer.app("{}")\n' + target.replace("{}", 'ClickOption(button="right")') + '\napp.read(view="both", window=0)'
+    assert SCOPE.refusal(code.replace("{}", "Calculator")) is None and SCOPE.refusal(code.replace("{}", "Mail"))
+
+
+def test_a_right_click_is_not_counted_as_picking_a_row():
+    row = act(2, "click", app=1, title="Right click on Report", element=4, right=True)
+    b, history = files([row], [act(3, "click", app=1, title="Right click on Notes", element=5, right=True)])
+    ask(b, history + result(ask(b, history).calls[0]["id"], OPENED, png(1000, 499)))
+    assert b._picked == 0
+
+
+LONG_LIST = FILES + "\n8 menu Edit\n9 button Delete\n10 scroll area"
+IN_VIEW = "\n10 scroll area"
+MENU_OF_REPORT = act(4, "click", app=1, title="Right click on Report", element=4, right=True)
+
+
+def picked(*replies):
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, title="Pick Report", element=4)], [act(3, "click", app=1, title="Pick Notes", element=5)],
+                *replies, [act(90, "wait", app=1, seconds=1)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tidy up"}]
+    history += result(ask(b, history).calls[0]["id"], LONG_LIST, png(1000, 500))
+    for k in range(2):
+        history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.\nTree: unchanged" + IN_VIEW, png(1000, 501 + k))
+    return b, history
+
+
+def after(b, history, *said):
+    for k, text in enumerate(said):
+        history += result(ask(b, history).calls[0]["id"], text + IN_VIEW, png(1000, 510 + k))
+    call = ask(b, history).calls[0]
+    return call, any(NOT_SCROLLED in str(sent(k)) for k in range(len(FakeWire.opened)))
+
+
+@pytest.mark.parametrize("item", [dict(element=41, title="Delete"), dict(at=[300, 300], title="Delete the file"), dict(at=[300, 300], title="Mark as read")])
+def test_an_item_of_the_menu_that_a_right_click_opened_does_not_wait_for_a_scroll(item):
+    b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, **item)])
+    call, held = after(b, history, OPENED)
+    assert call["id"] == "c5" and not held
+
+
+def test_an_item_that_deletes_is_still_asked_about_in_an_open_menu():
+    from openskydive_bridge.gate import needs_confirmation
+
+    b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, element=41, title="Choose it")])
+    call, held = after(b, history, OPENED)
+    code = call["args"]["code"]
+    assert "element(41)" in code and needs_confirmation(call["args"]["title"], code, label=b._labels.of(code)) and not held
+
+
+SAME = "Tree: unchanged"
+WITH_MENU = LONG_LIST + "\n40 menu item Rename\n41 menu item Delete"
+
+
+@pytest.mark.parametrize("between, said", [("look", WITH_MENU), ("look", SAME), ("wait", WITH_MENU), ("wait", SAME), ("wait", "Tree: diff\n+44 text Ready")])
+@pytest.mark.parametrize("item", [dict(element=41, title="Delete"), dict(at=[300, 300], title="Mark as read")])
+def test_the_menu_is_still_open_after_a_look_or_a_wait(between, said, item):
+    b, history = picked([MENU_OF_REPORT], [act(5, between, app=1, **({"seconds": 1} if between == "wait" else {}))], [act(6, "click", app=1, **item)])
+    call, held = after(b, history, OPENED, said)
+    assert call["id"] == "c6" and not held
+
+
+@pytest.mark.parametrize("item", [dict(element=41, title="Delete"), dict(at=[300, 300], title="Mark as read")])
+def test_a_whole_read_without_the_menu_shows_that_it_is_closed(item):
+    b, history = picked([MENU_OF_REPORT], [act(5, "look", app=1)], [act(6, "click", app=1, **item)])
+    call, held = after(b, history, OPENED, LONG_LIST)
+    assert held and call["id"] == "c90"
+
+
+POPUP = 'Window 2: "Files" (parent=0{}); window=2'
+
+
+@pytest.mark.parametrize("first, then, held", [
+    (POPUP.format(""), POPUP.format(", not expanded"), False), (POPUP.format(""), "", True), ("", POPUP.format(""), True), (POPUP.format(", modal"), POPUP.format(", modal"), True)])
+@pytest.mark.parametrize("between", [dict(name="look"), dict(name="wait", seconds=1)])
+def test_a_menu_in_a_window_of_its_own_is_open_while_the_window_is_there(first, then, held, between):
+    b, history = picked([MENU_OF_REPORT], [act(5, app=1, **between)], [act(6, "click", app=1, at=[300, 300], title="Move to Trash")])
+    call, was_held = after(b, history, f"Action [dispatched]: #1 Window 0 / click.\n{first}\nTree: unchanged", f"{LONG_LIST}\n{then}")
+    assert was_held is held and call["id"] == ("c90" if held else "c6")
+
+
+def test_a_window_that_was_there_before_the_right_click_is_not_its_menu():
+    b, history = picked([act(4, "wait", app=1, seconds=1)], [{**MENU_OF_REPORT, "id": "c5"}], [act(6, "look", app=1)], [act(7, "click", app=1, at=[300, 300], title="Move to Trash")])
+    there = POPUP.format("")
+    call, held = after(b, history, f"{LONG_LIST}\n{there}", f"Action [dispatched]: #1 Window 0 / click.\n{there}\nTree: unchanged", f"{LONG_LIST}\n{there}")
+    assert held and call["id"] == "c90"
+
+
+def test_an_item_read_again_before_the_menu_closed_is_not_open_after_a_whole_read_without_it():
+    b, history = picked([MENU_OF_REPORT], [act(5, "wait", app=1, seconds=1)], [act(6, "look", app=1)], [act(7, "click", app=1, element=41, title="Delete")])
+    call, held = after(b, history, OPENED, "Tree: diff\n~41 menu item Delete", LONG_LIST)
+    assert held and call["id"] == "c90"
+
+
+@pytest.mark.parametrize("item, goes", [(dict(element=41, title="Delete"), True), (dict(at=[300, 300], title="Mark as read"),
+    True), (dict(element=77, title="Move it"), False)])
+def test_a_look_at_another_app_says_nothing_of_the_menu(item, goes):
+    b, history = picked([MENU_OF_REPORT], [act(5, "look", app=2)], [act(6, "click", app=1, **item)])
+    call, held = after(b, history, OPENED, "Window 3\nTree: full\n70 window Other\n77 menu item Move it")
+    assert (call["id"] == "c6") is goes and held is not goes
+
+
+@pytest.mark.parametrize("number", ["41", 41.0, True])
+def test_a_number_not_given_as_one_is_not_taken_as_in_the_menu(number):
+    b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, element=number, title="Mark it")])
+    call, held = after(b, history, OPENED)
+    assert held and call["id"] == "c90"
+
+
+@pytest.mark.parametrize("said", ["Tree: diff\n\t40 menu item Copy\n\t41 menu item (hidden) Delete", "Tree: diff\n+\t40 menu item Copy\n+\t41 menu item (hidden) Delete",
+                                  "Tree: full\n\t40 menu item Copy\n\t45 menu (hidden) More\n\t\t41 menu item Delete"])
+def test_a_hidden_item_is_not_in_the_open_menu(said):
+    b, history = picked([act(4, "click", app=1, title="Open Edit", element=8)], [act(5, "click", app=1, element=41, title="Delete")])
+    call, held = after(b, history, "Action [dispatched]: #1\n" + said)
+    assert held and call["id"] == "c90"
+
+
+BY_NUMBER_OR_POINT = pytest.mark.parametrize("item", [dict(element=41, title="Delete"), dict(at=[300, 300], title="Mark as read")])
+
+
+@BY_NUMBER_OR_POINT
+@pytest.mark.parametrize("gone", [["Tree: diff\nRemoved element IDs: 40, 41, 42"],
+    ["Tree: diff\n" + "\n".join(f"~\t{n} menu item (hidden) X" for n in (40, 41, 42))],
+                                  ["Tree: diff\nRemoved element IDs: 40, 41, 42", LONG_LIST + "\n60 menu item Dock"], [LONG_LIST + "\n60 menu item Dock"]])
+def test_the_menu_is_closed_once_a_read_says_that_its_items_are_gone(gone, item):
+    b, history = picked([MENU_OF_REPORT], *[[act(5 + k, "wait", app=1, seconds=1)] for k in range(len(gone))], [act(8, "click", app=1, **item)])
+    call, held = after(b, history, OPENED, *gone)
+    assert held and call["id"] == "c90"
+
+
+@BY_NUMBER_OR_POINT
+def test_the_items_of_other_menus_do_not_open_the_one_that_never_showed(item):
+    b, history = picked([act(4, "look", app=1)], [act(5, "click", app=1, title="Right click on Report", element=4, right=True)],
+                        [act(6, "wait", app=1, seconds=1)], [act(7, "click", app=1, **item)])
+    whole = LONG_LIST + "\n60 menu item Dock"
+    call, held = after(b, history, whole, "Action [dispatched]: #1\n" + SAME, whole)
+    assert held and call["id"] == "c90"
+
+
+WHOLE = LONG_LIST + "\n8 menu Edit\n9 menu item More\n60 menu item Dock"
+
+
+@pytest.mark.parametrize("opening", [dict(element=4, right=True, title="Right click on Report"), dict(element=8, title="Open Edit"),
+                                     dict(element=9, title="Open More")])
+@pytest.mark.parametrize(("shown", "number", "goes"), [("", 60, False), ("\n41 menu item Delete", 41, True), ("\n41 menu item Delete", 60, False)])
+def test_a_whole_list_after_the_click_tells_the_new_menu_from_the_others(opening, shown, number, goes):
+    b, history = picked([act(4, "look", app=1)], [act(5, "click", app=1, **opening)], [act(6, "click", app=1, element=number, title="Delete")])
+    call, held = after(b, history, WHOLE, "Action [dispatched]: #1\n" + WHOLE + shown)
+    assert (call["id"] == "c6") is goes and held is not goes
+
+
+@pytest.mark.parametrize("opening", [dict(element=4, right=True, title="Right click on Report"), dict(element=8, title="Open Edit")])
+@pytest.mark.parametrize("closed", [WHOLE, "Tree: diff\nRemoved element IDs: 41", "Tree: diff\n~\t41 menu item (hidden) Delete"])
+def test_a_menu_opened_a_second_time_is_open_too(opening, closed):
+    menu = "Action [dispatched]: #1\n" + WHOLE + "\n41 menu item Delete"
+    b, history = picked([act(4, "click", app=1, **opening)], [act(5, "wait", app=1, seconds=1)], [act(6, "click", app=1, **opening)],
+                        [act(7, "click", app=1, element=41, title="Delete")])
+    call, held = after(b, history, menu, closed, menu)
+    assert call["id"] == "c7" and not held
+
+
+def test_a_click_after_which_a_whole_list_has_no_new_item_opened_no_menu():
+    b, history = picked([act(4, "look", app=1)], [act(5, "click", app=1, element=9, title="Open More")], [act(6, "click", app=1, at=[300, 300], title="Mark as read")])
+    call, held = after(b, history, WHOLE, "Action [dispatched]: #1\n" + WHOLE)
+    assert held and call["id"] == "c90"
+
+
+@BY_NUMBER_OR_POINT
+def test_a_menu_that_showed_late_and_is_gone_again_is_not_open(item):
+    b, history = picked([MENU_OF_REPORT], [act(5, "wait", app=1, seconds=1)], [act(6, "wait", app=1, seconds=1)], [act(7, "click", app=1, **item)])
+    call, held = after(b, history, "Action [dispatched]: #1\n" + SAME, "Tree: diff\n+41 menu item Delete", "Tree: diff\nRemoved element IDs: 41")
+    assert held and call["id"] == "c90"
+
+
+@pytest.mark.parametrize("since", [[], [SAME]])
+def test_a_point_right_after_a_right_click_is_in_its_menu_also_when_no_item_is_listed(since):
+    b, history = picked([MENU_OF_REPORT], *[[act(5, "wait", app=1, seconds=1)] for _ in since], [act(6, "click", app=1, at=[300, 300], title="Mark as read")])
+    call, held = after(b, history, "Action [dispatched]: #1\n" + SAME, *since)
+    assert call["id"] == "c6" and not held
+
+
+def test_the_items_that_are_left_are_still_in_the_menu():
+    b, history = picked([MENU_OF_REPORT], [act(5, "wait", app=1, seconds=1)], [act(6, "click", app=1, element=41, title="Delete")])
+    call, held = after(b, history, OPENED, "Tree: diff\nRemoved element IDs: 40")
+    assert call["id"] == "c6" and not held
+
+
+@BY_NUMBER_OR_POINT
+@pytest.mark.parametrize("said", [WITH_MENU, "Tree: diff\n+41 menu item Delete"])
+def test_a_menu_that_shows_only_in_the_next_read_is_open_too(said, item):
+    b, history = picked([MENU_OF_REPORT], [act(5, "look", app=1)], [act(6, "click", app=1, **item)])
+    call, held = after(b, history, "Action [dispatched]: #1 Window 0 / click.\n" + SAME, said)
+    assert call["id"] == "c6" and not held
+
+
+@BY_NUMBER_OR_POINT
+@pytest.mark.parametrize("said", [RENUMBERED_SAID, live_brain.STALE_IDS])
+def test_after_the_driver_was_reset_no_menu_is_open(said, item):
+    b, history = picked([MENU_OF_REPORT], [act(5, "wait", app=1, seconds=1)], [act(6, "click", app=1, **item)])
+    history += result(ask(b, history).calls[0]["id"], OPENED + IN_VIEW, png(1000, 510))
+    history += result(ask(b, history).calls[0]["id"], said + "\nTree: diff\n+41 menu item Delete" + IN_VIEW, png(1000, 511))
+    b._rest = history
+    assert not b._in_open_menu({"id": "x", "name": "click", "args": dict(item, app=1)})
+
+
+def test_a_number_that_is_a_menu_in_another_app_opens_none_here():
+    b, history = picked([act(4, "look", app=2)], [act(5, "click", app=1, title="Pick Keep", element=6)], [act(6, "click", app=1, element=41, title="Delete")])
+    call, held = after(b, history, "Window 3\nTree: full\n6 menu Tools", OPENED)
+    assert held and call["id"] == "c90"
+
+
+def test_the_menu_is_still_known_to_a_new_connection():
+    b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, element=41, title="Delete")])
+    history += result(ask(b, history).calls[0]["id"], OPENED + IN_VIEW, png(1000, 510))
+    b._clean = False
+    b._last_result = "scroll area"
+    assert ask(b, history).calls[0]["id"] == "c5" and len(FakeWire.opened) == 2
+
+
+@pytest.mark.parametrize("item, goes", [(dict(element=41, title="Delete"), True), (dict(at=[300, 300], title="Mark as read"), False)])
+def test_after_words_of_the_person_only_an_item_with_a_number_is_taken_as_in_the_menu(item, goes):
+    b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, **item)])
+    history += result(ask(b, history).calls[0]["id"], OPENED + IN_VIEW, png(1000, 510))
+    call = ask(b, [*history, {"role": "user", "content": "[STEERING] Go on"}]).calls[0]
+    assert (call["id"] == "c5") is goes and any(NOT_SCROLLED in str(s) for s in sent()) is not goes
+
+
+@pytest.mark.parametrize("kind", ["menu item", "check menu item", "radio menu item", "menu"])
+def test_an_item_of_a_menu_opened_by_its_number_does_not_wait_for_a_scroll(kind):
+    b, history = picked([act(4, "click", app=1, title="Open Edit", element=8)], [act(5, "click", app=1, element=41, title="Move to")])
+    call, held = after(b, history, f"Action [dispatched]: #1\nTree: diff\n~\t40 menu item Copy\n~\t41 {kind} Move to")
+    assert call["id"] == "c5" and not held
+
+
+@pytest.mark.parametrize("kind", ["menu", "menu item"])
+@pytest.mark.parametrize("item", [dict(element=51, title="Archive"), dict(at=[300, 300], title="Archive")])
+def test_an_item_of_a_menu_inside_the_menu_does_not_wait_for_a_scroll(kind, item):
+    b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, element=43, title="Put it")], [act(6, "click", app=1, **item)])
+    call, held = after(b, history, OPENED + f"\n+43 {kind} Put it", "Action [dispatched]: #1\nTree: diff\n+\t51 menu item Archive")
+    assert call["id"] == "c6" and not held
+
+
+@pytest.mark.parametrize("said", [SAME, "Tree: diff\n~8 menu Edit"])
+def test_a_menu_that_a_second_click_closed_is_not_open(said):
+    edit = dict(app=1, title="Edit", element=8)
+    b, history = picked([act(4, "click", **edit)], [act(5, "click", **edit)], [act(6, "click", app=1, at=[300, 300], title="Mark as read")])
+    call, held = after(b, history, "Action [dispatched]: #1\nTree: diff\n~\t40 menu item Copy", "Action [dispatched]: #1\n" + said)
+    assert held and call["id"] == "c90"
+
+
+@pytest.mark.parametrize("line", ["60 menu item Delete", "60 menu button Delete options", "60 menu bar Delete it"])
+def test_an_item_listed_before_the_menu_was_opened_is_not_in_it(line):
+    b, history = picked([act(4, "look", app=1)], [act(5, "click", app=1, title="Right click on Report", element=4, right=True)],
+        [act(6, "click", app=1, element=60, title="Delete")])
+    call, held = after(b, history, LONG_LIST + "\n" + line, OPENED + ("" if "item" in line else "\n+" + line))
+    assert held and call["id"] == "c90"
+
+
+@pytest.mark.parametrize("junk", ["(", "4)", "*", [], True])
+def test_a_number_that_is_none_in_a_title_that_names_a_control_does_not_break_the_task(junk):
+    b, history = picked([act(4, "click", app=1, title="Pick Keep", element=6)], [act(5, "click", app=1, at=[300, 300], title="Mark as read")])
+    call = ask(b, history).calls[0]
+    b._args[call["id"]]["element"] = junk
+    history += result(call["id"], OPENED + IN_VIEW, png(1000, 510))
+    assert ask(b, history).calls[0]["id"] == "c90"
+
+
+def test_a_right_click_as_the_last_of_a_group_opens_a_menu_too():
+    b, history = picked([act(4, "steps", app=1, actions=[{"do": "click", "title": "Pick Keep", "element": 6}, {"do": "click",
+        "title": "Right click on Report", "element": 4, "right": True}])],
+                        [act(5, "click", app=1, element=41, title="Delete")])
+    call, held = after(b, history, OPENED)
+    assert call["id"] == "c5" and not held
+
+
+@pytest.mark.parametrize("opened, said, then", [
+    (MENU_OF_REPORT, OPENED, dict(element=9, title="Delete selected")),
+    (MENU_OF_REPORT, "Action [dispatched]: #1 Window 0 / click.\nTree: unchanged", dict(at=[300, 300], title="Click Delete")),
+    (MENU_OF_REPORT, "ComputerUseError: click [Window 0]: No click delivery.\nEffect: none", dict(at=[300, 300], title="Mark as read")),
+    (act(4, "click", app=1, title="Pick Keep", element=6), OPENED, dict(element=41, title="Delete")),
+    (act(4, "click", app=1, title="Open Edit", element=8),
+        "ComputerUseError: click [Window 0]: No click delivery.\nEffect: none\nTree: diff\n+41 menu item Delete",
+        dict(element=41, title="Delete")),
+    (act(4, "click", app=1, title="Pick a row", at=[100, 100]), OPENED, dict(element=41, title="Delete")),
+    (act(4, "key", app=1, title="Close it", key="Escape"), OPENED, dict(element=41, title="Delete")),
+    (act(4, "click", app=2, title="Right click on Report", at=[100, 100], right=True), OPENED, dict(at=[300, 300], title="Mark as read"))])
+def test_a_step_on_the_picked_rows_waits_for_a_scroll_where_no_menu_is_open_or_it_is_not_in_the_menu(opened, said, then):
+    b, history = picked([opened], [act(5, "click", app=1, **then)])
+    b._sizes[2] = (1000, 500)
+    call, held = after(b, history, said)
+    assert held and call["id"] == "c90"
+
+
+def test_the_menu_is_gone_once_something_else_was_clicked():
+    b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, element=5, title="Pick Notes")], [act(6, "click", app=1, element=41, title="Delete")])
+    call, held = after(b, history, OPENED, "Action [dispatched]: #1\nTree: unchanged")
+    assert held and call["id"] == "c90"
+
+
+def test_the_menu_is_gone_once_an_item_of_it_was_chosen():
+    b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, element=40, title="Rename")], [act(6, "click", app=1, at=[300, 300], title="Mark as read")])
+    call, held = after(b, history, OPENED, "Action [dispatched]: #1\nTree: diff\n~40 menu item Rename\n~41 menu item Delete")
+    assert held and call["id"] == "c90"
+
+
+@pytest.mark.parametrize("then", [act(5, "key", app=1, key="Delete", title="Delete selected"), act(5, "drag", app=1,
+    title="Move the selected rows", start=[100, 100], end=[300, 300])])
+def test_a_key_or_a_drag_after_a_right_click_still_waits_for_a_scroll(then):
+    b, history = picked([MENU_OF_REPORT], [then])
+    call, held = after(b, history, OPENED)
+    assert held and call["id"] == "c90"
+
+
+def test_only_the_first_action_of_a_reply_is_in_the_menu():
+    b, history = picked([MENU_OF_REPORT], [act(5, "steps", app=1, actions=[{"do": "click", "title": "Pick Notes", "element": 5},
+        {"do": "click", "title": "Move to", "element": 40}])])
+    call, held = after(b, history, OPENED)
+    assert held and call["id"] == "c90"
+
+
+def test_the_scroll_is_still_asked_for_once_after_a_step_in_a_menu():
+    b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, element=41, title="Delete")], [act(6, "click", app=1, element=9, title="Delete selected")])
+    call, held = after(b, history, OPENED, "Action [dispatched]: #1\nTree: unchanged")
+    assert held and call["id"] == "c90"
+
+
+@pytest.mark.parametrize("numbers, done, back", [((5, 6), 0, True), ((5, 6), 1, False), ((5, 6, 5), 0, True), ((5, 6, 5), 1, True), ((5,), 0, False)])
+@pytest.mark.parametrize("clicked, refused", [(CLICKED, False), (NOT_IN_WINDOW, True)])
+def test_the_steps_after_a_control_drawn_anew_are_not_taken_for_done(numbers, done, back, clicked, refused):
+    rows = "Tree: full\n{} [ ] Tick box Select Garden Notes, Minimum: 0\n{} [ ] Tick box Select City News, Minimum: 0"
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": "Tick"} for n in numbers])],
+                *[[act(n, "finish", answer="Ticked")] for n in range(2, 7)]])
+    b._keep_tree(1, rows.format(5, 6))
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / Element 5 / click.\n" * done
+                      + "ComputerUseError: click: the original reference was retired")
+    history += result(ask(b, history).calls[0]["id"], rows.format(15, 16))
+    history += result(ask(b, history).calls[0]["id"], clicked)
+    assert ask(b, history).text == "Ticked"
+    assert [why for why in (REFUSED_LAST, live_brain.STOPPED_EARLY) if why in str(sent())] == [
+        REFUSED_LAST] * refused + [live_brain.STOPPED_EARLY] * (back and not refused)
+
+
+def test_the_steps_that_a_new_driver_session_dropped_are_not_taken_for_done():
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": 5, "title": "Tick"}] * 2)],
+                *[[act(n, "finish", answer="Ticked")] for n in range(2, 7)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
+    history += result(ask(b, history).calls[0]["id"], CLICKED + "\n" + RENUMBERED_SAID)
+    history += result(ask(b, history).calls[0]["id"], "Applications (1):\n[app=1 'Notes' (running)]")
+    history += result(ask(b, history).calls[0]["id"], "Window 0\nTree: full\n5 [x] checkbox Row")
+    assert ask(b, history).text == "Ticked" and live_brain.STOPPED_EARLY in str(sent())

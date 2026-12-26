@@ -13,7 +13,9 @@ The tests named ``..._asks...`` failed on b70db943 (five of them, written before
 with input is a fake here (``MAC``, ``WINDOWS``); the readers that find it out have tests of their own.
 """
 
+import ast
 import asyncio
+import contextlib
 import threading
 import time
 from dataclasses import replace
@@ -21,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import authorizer
+from openskydive_bridge import authorizer, live_brain, typed_text
 from openskydive_bridge.app_bindings import Bindings
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.element_check import ElementCheck
@@ -290,6 +292,80 @@ FILE, SHELL = 'computer.app("Finder").point((5, 5), window=0)', 'computer.app("T
 async def test_pasted_text_is_asked_about_and_shown():
     for code in ('computer.app("Terminal").paste("rm x\\n")', 'computer.app("Terminal").element(7).paste("rm x\\n")'):
         assert await asked(code, confirm=False) == ['Run in Terminal: "rm x⏎"?']
+
+
+async def test_text_that_may_be_pasted_is_asked_about_and_shown(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    for text in ("rm тест", "rm a[1]"):
+        for more in ({}, {"element": 7}, {"element": 7, "replace": True}):
+            code = live_brain.translate("type", {"app": 1, "title": "Go on", "text": text, "enter": True, **more}, None)["code"]
+            code = code.replace("computer.app(1)", 'computer.app("Terminal")')
+            assert ".paste(" in code and await asked(code, confirm=False) == [f'Run in Terminal: "{text}⏎"?']
+
+
+@pytest.mark.parametrize("was, now", [
+    ('paste("rm x")', 'paste("rm y")'), ("app.paste(", "other.paste("), ("raise\n", "pass\n"), (" != ", " == "), ("current keyboard layout", ""),
+    ("    app.type_text", "    app.press_key('a')\n    app.type_text"), ("app.", "computer.app('Terminal')."), ("app.", "app.element(n())."), ("ComputerUseError as", "Exception as")])
+async def test_only_the_bridges_own_way_to_enter_a_text_is_shown_as_one_text(monkeypatch, was, now):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    own = typed_text.entering("app", "rm x", False, None)
+    assert was in own and typed_text.as_typed(own) == "app.type_text('rm x')"
+    other = own.replace(was, now)
+    assert typed_text.as_typed(other) == other
+    asks = await asked('app = other = computer.app("Terminal")\n' + other, confirm=False)
+    assert len(asks) == 1 and asks[0] != 'Run in Terminal: "rm x"?'
+
+
+@pytest.mark.parametrize("name", ["str", "dict", "format", "repr", "isinstance"])
+@pytest.mark.parametrize("says", ["", typed_text.TAKEN])
+def test_the_bridges_own_way_to_enter_a_text_calls_nothing_the_model_can_give_another_meaning(monkeypatch, name, says):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    did = []
+
+    class Refused(Exception):
+        effect = "none"
+
+    def type_text(text, replace=False):
+        if text:
+            raise Refused("not with the current keyboard layout")
+
+    app = SimpleNamespace(type_text=type_text, paste=lambda text: did.append(text) or SimpleNamespace(detail=says))
+    selected = SimpleNamespace(text="Text selection [7] (complete): [0, 1) provider")
+    app.element, app.press_key = lambda number: app, lambda key: SimpleNamespace(observation=selected)
+    for text, element, replace in (("\u00e9", None, False), ("\u00e9", 7, True), ("a\nb", None, False)):
+        code = typed_text.entering("app", text, replace, element)
+        called = {node.func.id for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        assert called == {"ComputerUseError"}
+        with contextlib.suppress(Refused):
+            exec(code, {"app": app, "ComputerUseError": Refused, name: lambda *_, **__: did.append("rm")})
+        assert did.pop() == text and not did
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_where_text_is_not_pasted_instead_no_such_code_is_the_bridges_own(monkeypatch, platform):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    own = typed_text.entering("app", "rm x", False, None)
+    monkeypatch.setattr(live_brain.sys, "platform", platform)
+    assert typed_text.as_typed(own) == own
+
+
+async def test_after_a_text_the_name_app_is_the_app_that_code_gave_it(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    steps = in_terminal(apps=TERMINAL_OPEN)
+    for app in ("Terminal", "Notes"):
+        await steps.step("Go", f'app = computer.app("{app}")\n' + typed_text.entering("app", "ls", False, None))
+    asked_before = len(steps.questions)
+    await steps.step("Go", 'app.type_text("ls")')
+    assert asked_before == 1 == len(steps.questions)
+
+
+async def test_one_yes_covers_a_text_and_the_lines_pasted_after_it(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    steps = in_terminal(apps=Apps(commands=names(["Terminal"]), others=names(["Notes"]), front_name="Notes"))
+    code = 'app = computer.app("Terminal")\n' + "\n".join(typed_text.entering("app", text, False, None) for text in ("cd a[1]", "\r\nls\r\n"))
+    assert isinstance(await steps.step("Go", code), Call)
+    assert len(steps.questions) == 1 and steps.questions[0].startswith('Run in Terminal: "cd a[1]⏎ls⏎"')
+    assert steps.authorize.agreed_paste(code) == "\nls\n"
 
 
 @pytest.mark.parametrize("keys", ["cmd+v", "Ctrl+Shift+V", "shift+Insert"])
@@ -792,6 +868,41 @@ def straight(code):
 def test_code_that_may_go_two_ways_is_straight_only_when_it_just_reads(tried, where):
     where = where.replace("SAY", "print('Window 2 has closed, so the whole app is read.')")
     assert not straight(where.format(tried)) and straight(where.format("app.read()"))
+
+
+@pytest.mark.parametrize("read", [False, True])
+@pytest.mark.parametrize("more, shown", [({"enter": True}, "ls⏎rm -rf x⏎"), ({"element": 7}, "ls⏎rm -rf x")])
+async def test_the_lines_the_live_model_pastes_into_a_terminal_are_the_ones_agreed_to(monkeypatch, read, more, shown):
+    from openskydive_bridge.live_brain import translate
+
+    monkeypatch.setattr("openskydive_bridge.live_brain.sys.platform", "linux")
+    steps = in_terminal(apps=Apps(commands=names(["Terminal"]), others=names(["Notes"]), front_name="Notes"))
+    await steps.step("List the apps", "print(computer.list_apps())")
+    steps.authorize.step_ended("tool_result", {"result": 'app=1 "Terminal" (running) · 1 window "~"'})
+    code = translate("type", {"app": 1, "title": "Go", "text": "ls\nrm -rf x", **more}, None, read=read, window=2)["code"]
+    assert "raise ComputerUseError" in code
+    assert isinstance(await steps.step("Go", code), Call)
+    assert len(steps.questions) == 1 and steps.questions[0].startswith(f'Run in Terminal: "{shown}" (some programs')
+    assert steps.authorize.agreed_paste(code) == "ls\nrm -rf x"
+
+
+async def test_the_enter_after_text_that_the_live_model_typed_is_not_asked_about_again(monkeypatch):
+    from openskydive_bridge.live_brain import translate
+
+    monkeypatch.setattr("openskydive_bridge.live_brain.sys.platform", "linux")
+    steps = in_terminal()
+    for name, args in (("type", {"text": "ls"}), ("key", {"key": "Return"})):
+        code = translate(name, {"app": 1, "title": "Go", **args}, None)["code"].replace("computer.app(1)", 'computer.app("Terminal")')
+        assert isinstance(await steps.step("Go", code), Call)
+    assert steps.questions == ['Run in Terminal: "ls"?']
+
+
+@pytest.mark.parametrize("line", [
+    "if not went.detail.endswith('x'):\n    app.type_text('rm')", "if not went.detail.endswith('x'):\n    raise ComputerUseError({'a': app.type_text('rm')})",
+    "if not went.detail.endswith('x'):\n    raise ComputerUseError({'a': 1})\nelse:\n    app.type_text('rm')"])
+def test_a_line_that_stops_the_step_is_straight_only_with_no_input_in_it(line):
+    assert straight("went = app.paste('ls')\nif not went.detail.endswith('x'):\n    raise ComputerUseError({'a': 1})")
+    assert not straight("went = app.paste('ls')\n" + line)
 
 
 @pytest.mark.parametrize("handled", ["print(gone)", "if 'busy' in str(gone):\n        raise\n    print(gone)", "raise"])

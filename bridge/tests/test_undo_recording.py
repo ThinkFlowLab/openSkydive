@@ -161,6 +161,19 @@ async def test_an_action_of_the_live_model_is_kept_under_the_app_s_name():
     assert task.kept == ADA and task.undo.fields[0].app == "Shop"
 
 
+@pytest.mark.parametrize("replace, before, after", [(False, "1", "12"), (True, "1", "2")])
+async def test_typing_that_can_fall_back_to_a_paste_is_kept_as_typing_and_nothing_more(monkeypatch, replace, before, after):
+    monkeypatch.setattr("sys.platform", "linux")
+    task = Task(app=7)
+    task.agent.ledger.app_names.listed = {7: ("Shop", ("Orders",), 1)}
+    task.authorize.keep_names_of(task.authorize._labels, task.agent.ledger.app_names)
+    task.window.shows_after = 2
+    code = translate("type", {"app": 7, "title": "Gears", "text": "2", "element": 6, "replace": replace}, None, read=False)["code"]
+    assert ".paste(" in code
+    await task.step(code)
+    assert task.kept == [(("text field Gears",), before, after)] and task.undo.others == []
+
+
 @pytest.mark.parametrize("names, kept", [(["Shop"], ["Shop"]), (["Shop", "Notes"], [])], ids=["one app", "shown with two names"])
 async def test_an_app_named_by_the_driver_s_id_is_kept_by_the_name_that_another_driver_process_knows(names, kept):
     task = Task(app=ID)
