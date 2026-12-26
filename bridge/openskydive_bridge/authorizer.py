@@ -38,6 +38,8 @@ from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
+from .undo_log import UndoLog
+from .quoted_text import unquoted
 from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
@@ -101,9 +103,9 @@ def _apps_in(text: str) -> dict[int, tuple[str, tuple[str, ...], int | None]]:
     """The apps an app list shows, by number: name, window titles, and how many windows (None: not said)."""
     listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
     for number, name, count, titles in _LISTED.findall(text):
-        name = _unquoted(name)
+        name = unquoted(name)
         if name and int(number) not in listed:
-            shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
+            shown = tuple(t for t in (unquoted(q) for q in _TITLE.findall(titles)) if t)
             listed[int(number)] = (name, shown, int(count) if count else None)
     return listed
 
@@ -131,14 +133,6 @@ def _lists_apps(code: str) -> bool:
         return False
     return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                and node.func.attr == "list_apps" for node in ast.walk(tree))
-
-
-def _unquoted(text: str) -> str | None:
-    try:
-        value = ast.literal_eval(text)
-    except (ValueError, SyntaxError):
-        return None
-    return value if isinstance(value, str) else None
 
 
 NOT_RUN = {
@@ -496,6 +490,7 @@ class Authorizer:
         self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
+        self.undo: UndoLog | None = None  # where this run's typing is kept for an undo; set by the session
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
@@ -917,6 +912,10 @@ class Authorizer:
         if self._commands is not None:
             self._commands.ran(code, whole)
 
+    def bring_forward_with(self, show: Shower | None) -> None:
+        """From now on the app a step acts on is brought forward with ``show``."""
+        self._show = show
+
     async def _make_way(self, code: str, shared_mouse: bool, repeat: Agreement | None) -> None:
         """The app lets go of Esc for a step that presses it, and lets the step's clicks through its bar."""
         if presses_keys(code):
@@ -1042,6 +1041,13 @@ class Authorizer:
             return None  # in Private mode, by its name only the shared app
         return name, titles
 
+    def app_name_of(self, code: str) -> str | None:
+        """The name of the app the code binds first, by which another driver process finds it too."""
+        app = self._app_of(code)
+        if app is None or self._apps.unsure(app[0]):
+            return None
+        return self._apps.of(app[0]) or app[0]  # an id of the driver's stands for the app only in its own process
+
     async def _show_app(self, code: str) -> None:
         """Bring the app this step binds forward, unless it is the one last brought forward (see the class).
 
@@ -1153,6 +1159,11 @@ class Authorizer:
     def holds(self) -> int:
         """How many times this run has been held so far (paused, or stopped): work can tell it was."""
         return self._arbiter.epoch
+
+    @property
+    def free(self) -> bool:
+        """Whether nothing holds the run now: no pause, no stop, and nobody speaking to it."""
+        return self._arbiter.free
 
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""

@@ -350,12 +350,18 @@ def whole(first: str, rest: str) -> str:
     return f"{first}{rest}" if _UNSPACED.search(first + rest) else f"{first} {rest}"
 
 
+def now_said(words: str) -> str:
+    """The words without the task that ``follows`` put before them."""
+    for form in (FOLLOWS_ZH, FOLLOWS_EN):  # only the last task, never a chain of them
+        prefix, end = form.removesuffix("{now}").split("{before}")
+        if words.startswith(prefix):
+            words = words.split(end, 1)[-1]
+    return words
+
+
 def follows(before: str, now: str) -> str:
     """A sentence said while a task ran, once it has ended, as a new task: the ended task's words go with it."""
-    for prefix in (FOLLOWS_ZH.split("{")[0], FOLLOWS_EN.split("{")[0]):  # only the last task, never a chain of them
-        if before.startswith(prefix):
-            before = before.split("）：" if prefix == FOLLOWS_ZH.split("{")[0] else '"): ', 1)[-1]
-    before = before.strip().rstrip("。.!！?？，,;；")
+    before = now_said(before).strip().rstrip("。.!！?？，,;；")
     if not before:
         return now
     zh = bool(_SYLLABLE.search(now))  # in the language of what the user says now
@@ -3235,7 +3241,7 @@ class LiveVoice:
             self._tell_not_sent(self._unchecked.words)
         self._ask_number(_Number(turn.n, turn.task_epoch, name, words, paused, question, corrections=turn.corrections))
         if self._hands.running():
-            self._block_continue(turn)  # "continue" is no yes
+            self._unsettled.append(turn)  # "continue" is no yes, however faint the request was
         return True
 
     def _with_instead(self, turn: _Turn | None, args: dict) -> dict:
@@ -3787,9 +3793,23 @@ class LiveVoice:
         return self._echoes(turn, heard) or self._only_read_out(turn, heard)
 
     def _echoes(self, turn: _Turn, words: str) -> bool:
-        """A reply counts whole once it sounded before the sentence ended: its text does not say when each word is spoken.
-        One that no sound is known of counts too."""
         return turn.near_playback and vd.echoes(words, turn.local_words, self._heard_from_app(turn))
+
+    def _only_echo(self, turn: _Turn) -> bool:
+        """Whether it is the app's echo and nothing of the user's is lost with it."""
+        return self._echo(turn) and not self._cut_to_echo(turn)
+
+    def _cut_to_echo(self, turn: _Turn) -> bool:
+        """Whether one hearing cut the user's sentence short to the app's words: "don't continue, use the second row" as
+        "continue". A real echo that the other hearing got wrong has no more words or numbers there."""
+        said = self._heard_from_app(turn)
+        return any(vd.echoes(short, "", said) and not vd.echoes(full, vd.in_digits(full), said) for short, full in self._uneven_hearings(turn))
+
+    @staticmethod
+    def _uneven_hearings(turn: _Turn) -> list[tuple[str, str]]:
+        """The shorter hearing and the longer one, where one has clearly more in it (``vd.more_said``)."""
+        cloud, here = " ".join(turn.heard).strip(), turn.local_words.strip()
+        return [(short, full) for short, full in ((cloud, here), (here, cloud)) if short and vd.more_said(full, short)]
 
     def _state(self, turn: _Turn) -> vd.State:
         h = self._hands
@@ -4154,7 +4174,9 @@ class LiveVoice:
 
     @staticmethod
     def _words_of(turn: "_Turn") -> str:
-        return " ".join(turn.heard).strip() or turn.local_words.strip()
+        """The model's transcript, or this machine's where that has all of it and clearly more, or is the only one."""
+        whole = [full for short, full in LiveVoice._uneven_hearings(turn) if vd.has_words(full, short)]
+        return whole[0] if whole else " ".join(turn.heard).strip() or turn.local_words.strip()
 
     def _ask_for_all(self, turn: "_Turn") -> None:
         """The user is told what was lost before a sentence, unless that one was a stop or "never mind"."""
@@ -4201,7 +4223,7 @@ class LiveVoice:
     def _cut_off(self, turn: "_Turn | None") -> None:
         """An older sentence that no connection has, nor will: no reply to it can come. The user is told at once, and what
         it did not deliver holds the task."""
-        if turn is None or not self._unreachable(turn) or self._handled(turn) or self._echo(turn):
+        if turn is None or not self._unreachable(turn) or self._handled(turn) or self._only_echo(turn):
             return
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
@@ -4225,7 +4247,7 @@ class LiveVoice:
 
     def _tell_cut_off(self, turn: "_Turn") -> None:
         turn.loss_told = True
-        words = turn.local_words.strip()
+        words = self._longer_hearing(turn).strip()
         note = SAY_AGAIN_ZH if _SYLLABLE.search(words) or not words else SAY_AGAIN
         self._alert(quoting(note, words) if words else note)
 
@@ -4233,8 +4255,10 @@ class LiveVoice:
         """A sentence with words was lost while the agent asks to allow a step: the user is told, and it may have been a
         change to that step (``_lost_before``). One that was asked "which one?" about is not lost."""
         asked = self._hands.question()
-        if asked is None or turn.asked or turn.faint or not turn.local_words.strip() or self._echo(turn):
+        if asked is None or turn.asked or turn.faint or self._only_echo(turn):
             return
+        if not turn.local_words.strip() and self._a_word_or_two(turn):
+            return  # most likely a "yes"; a short correction ("改成李四") is not told from one
         lost = self._lost_at[1] if self._lost_at[0] == asked[0] else []
         self._lost_at = asked[0], self._with_lost(lost, turn)
         if not turn.loss_told:
@@ -4254,7 +4278,7 @@ class LiveVoice:
         if question != turn.question:
             return ""
         self._lost_at = question, [t for t in lost if not self._a_word_or_two(t)]
-        return next((t.local_words.strip() for t in lost if not vd.whole(turn.local_words, t.local_words)), "")
+        return next((self._longer_hearing(t).strip() for t in lost if not self._says_again(turn, t)), "")
 
     def _settle_cut_off(self, turn: "_Turn") -> None:
         """A change taken after a sentence that was cut off settles it, and so do its own words said again and taken."""
@@ -4264,17 +4288,24 @@ class LiveVoice:
                 self._keep_owed()
             self._owed_pause = None
         question, kept = self._lost_at
-        self._lost_at = question, [t for t in kept if not self._settles(turn, t)]
+        self._lost_at = question, self._still_lost(kept, turn)
         if taken:  # only what the app took lets a spoken "continue" go on
-            self._unsettled = [t for t in self._unsettled if t.n >= turn.n or not self._settles(turn, t)]
+            self._unsettled = self._still_lost(self._unsettled, turn)
 
-    @staticmethod
-    def _settles(turn: "_Turn", lost: "_Turn") -> bool:
+    def _still_lost(self, lost: "list[_Turn]", turn: "_Turn") -> "list[_Turn]":
+        """Those that ``turn`` does not settle. A sentence settles neither itself nor a later one."""
+        return [t for t in lost if t.n >= turn.n or not self._settles(turn, t)]
+
+    def _settles(self, turn: "_Turn", lost: "_Turn") -> bool:
         if STEER in turn.done:
             return True
         asked = [i for i in turn.intents if i in TAKES_TEXT and i not in turn.done]
         heard = turn.called and not asked and (turn.intent or {}).get("kind") != "unclear"
-        return heard and vd.whole(turn.local_words, lost.local_words)
+        return heard and self._says_again(turn, lost)
+
+    def _says_again(self, turn: "_Turn", lost: "_Turn") -> bool:
+        """Whether one of the two hearings has the whole of a lost sentence."""
+        return any(vd.whole(words, self._longer_hearing(lost)) for words in (" ".join(turn.heard), turn.local_words))
 
     def _voice_can_resume(self) -> bool:
         """Whether the task is in a pause that a spoken "continue" can end: a spoken one, or your hands'."""
@@ -4300,13 +4331,18 @@ class LiveVoice:
     def _block_continue(self, turn: "_Turn") -> None:
         """"continue" alone does not go on until what this sentence said is said again and taken, or Resume is pressed.
         The app's own echo and speech too faint to count block nothing (the user's decision, 2026-12-23)."""
-        if not (turn.faint or turn.go_on is not None or self._echo(turn) or (turn.cut_off and self._a_word_or_two(turn))):
+        if not (turn.faint or turn.go_on is not None or self._only_echo(turn) or (turn.cut_off and self._a_word_or_two(turn))):
             self._unsettled.append(turn)
 
     @staticmethod
     def _a_word_or_two(turn: "_Turn") -> bool:
         """Too short for a change to say again, such as "继续", or a sound with no words."""
-        return vd.syllables(" ".join(turn.heard) or turn.local_words) <= vd.HOLD_MAX_SYLLABLES
+        return vd.syllables(LiveVoice._longer_hearing(turn)) <= vd.HOLD_MAX_SYLLABLES
+
+    @staticmethod
+    def _longer_hearing(turn: "_Turn") -> str:
+        """The other one may have cut the sentence short."""
+        return max(" ".join(turn.heard), turn.local_words, key=vd.syllables)
 
     def _lost_while_paused(self, turn: "_Turn") -> "_Turn | None":
         """The sentence that reached nobody, once this one ended in a pause voice can undo: this one, or one it was
@@ -4319,18 +4355,28 @@ class LiveVoice:
         """Whether it asked for something that was not taken, or the ear made no call for it. The app's own echo loses
         nothing, and a refused "continue" may simply be said again. Faint speech or a few words ("hmm") are no loss when
         the ear could not place them, nor with no call in your hands' pause: they paused nothing."""
-        if any((turn.asked, turn.asks_nothing, turn.duplicate_paused, self._echo(turn))):
+        if any((turn.asked, turn.asks_nothing, turn.duplicate_paused, self._only_echo(turn))):
             return False
         if turn.intents and turn.intents != ["unclear"]:
-            return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+            return self._asked_for_what_was_not_taken(turn)
         if turn.delivery_note:  # even a short committed change ("改成汇编") can be lost
             return True
         no_loss = turn.intents or self._hands.paused_by_hands()
         return not self._handled(turn) and not (no_loss and self._is_slight(turn))
 
+    def _asked_for_what_was_not_taken(self, turn: "_Turn") -> bool:
+        if RESUME in turn.intents and RESUME not in turn.done and self._quoted_in_part(turn):
+            return True
+        return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+
+    def _quoted_in_part(self, turn: "_Turn") -> bool:
+        """Whether a hearing has clearly more than the other, and the ear did not take the whole of it for the "continue"."""
+        quote, cloud = str((turn.intent or {}).get("evidence") or ""), " ".join(turn.heard).strip()
+        return any(full != cloud or not vd.whole(quote, cloud) for _, full in self._uneven_hearings(turn))
+
     @staticmethod
     def _is_slight(turn: "_Turn") -> bool:
-        words = " ".join(turn.heard) or turn.local_words
+        words = LiveVoice._longer_hearing(turn)
         return turn.faint or (0 < vd.syllables(words) <= vd.HOLD_MAX_SYLLABLES and not corrects_number(words))
 
     def _remember_lost(self, turn: "_Turn") -> None:
@@ -4361,8 +4407,8 @@ class LiveVoice:
                                           "note": note}))
 
     def _told_words(self, said: "_Turn") -> str:
-        """The words a notice quotes: the model's transcript, or this machine's when the model never answered."""
-        return self._words_of(said) if said.no_reply else " ".join(said.heard).strip()
+        """The words a notice quotes. Those that only this machine heard count when the model never answered."""
+        return self._words_of(said) if said.no_reply or " ".join(said.heard).strip() else ""
 
     def _settle_all(self) -> None:
         """Nothing the user said waits to be said again: a spoken "continue" goes on."""

@@ -132,7 +132,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider,
   or the gateway you set, one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
-  request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
+  request that names the app or, on macOS and Windows, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
@@ -166,7 +166,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 | File | What it has |
 | --- | --- |
-| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the models you connected, the addresses you entered for Ollama, LM Studio and a custom server, the region and ID of your Qwen workspace and the name of the app Private mode shares, and whether setup was shown. No keys. |
+| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the models you connected, the addresses you entered for Ollama, LM Studio and a custom server, the region and ID of your Qwen workspace and the name of the app Private mode shares, whether setup was shown and the version that last started. No keys. |
 | `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
 | `bar-spot.json` | Where you dragged the bar to, and the display scaling of that screen. |
 | `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
@@ -211,7 +211,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
-  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. On Windows, with
+  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. It also holds what some
+  fields said just before and just after the agent typed into them (the next entry says which). On Windows, with
   Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said.
   On Windows it gets the same entry when you open the bar and no task runs, with voice on or off; that one also holds that list of the running apps, without window titles. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
@@ -222,6 +223,17 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
   or size, which can reach many gigabytes, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
   that folder.
+- **What a text field said before the agent typed into it** is kept in memory, so that “undo that” can put it back. For
+  this, openSkydive reads the field once more just before the typing and again after it.
+  - It reads only a field that it was shown, each time it still remembers, as empty or with one short line (the field's line, with its name, has under 200
+    characters). A larger text area or a document is read only while it is empty.
+  - It does not read a field with several lines or a longer text, one whose text it was not shown whole, one marked as a password field,
+    or one named like one.
+  - The driver's own log above gets the text again with each of these reads (up to five for one typing step), up to 4,096 characters each time, and the driver never deletes that log. “Undo that”
+    reads the fields with the same name in that app and types the old text, and the log gets these texts too. Neither the model nor the run logs get them.
+  - In memory it keeps at most 50 fields of your last request, with the old and the new text, the field's name, the app and the window
+    title, and the titles of the other steps. It forgets a text once it is put back, and all of it when you make the next request that may act (a command that needs no model, such as “next tab”, does not count), when you turn Private mode on
+    or off, when you quit, and 10 minutes after the request ended (an undo that is still going on then finishes first).
 - **What the driver keeps in memory:** on macOS and Windows the driver keeps running after a task that ended as usual, so
   that the next task starts at once. It holds the numbers it gave to apps, windows and elements, with what it read about
   them, and openSkydive keeps what these showed. What the task's code stored and the pictures it took are dropped. The rest
@@ -262,7 +274,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 ## Reading the screen on your computer
 
-- **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
+- **Text recognition on Linux** (`watch_and_click`, `locate`'s check and the check of a click at a point, with the `local-ocr` extra) runs on your
   computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
   driver's own recognition is on macOS and Windows: in the answers the agent's model gets.
 - **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, Linux under
@@ -287,8 +299,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   file), and any other path keeps its last part (`…/plan.txt`). Your name anywhere else, such as in a window
   title or an email address on screen, goes out as it is. A program that reads the app's token and talks to the
   socket itself gets the full paths. Of a task you
-  started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
-  the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
+  started yourself, an agent learns only that the task is working, waiting for you, paused or over. The question of a
+  step that clicks at a point can quote the text on the screen at that point, such as a price. No agent gets
+  the picture or the longer window text shown with a question, where a guide mark sits on your screen, what voice heard, or
   the keys you use.
 - **Star on GitHub** opens the project page in your browser when you click it. The app never asks for a GitHub
   login or checks your stars. The overlay stores a local count of up to three successful Act or Background tasks

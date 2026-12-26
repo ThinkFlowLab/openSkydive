@@ -587,6 +587,7 @@
     "tryAgain": "{reason}请关闭再开启麦克风，或重新打开面板重试，也可以直接打字。",
     "tryingAgain": "{reason}未在监听，正在重试…",
     "keepsStopping": "听写反复中断。",
+    "notConnected": "语音服务没有接受听写的连接。网络正常时也可能发生这种情况。",
     "errors": {
       "not-allowed": "听写无法使用麦克风。在 Windows 上，请到 设置 → 隐私和安全性 → 麦克风 开启“允许桌面应用访问麦克风”，并在 openSkydive 询问时允许使用麦克风。",
       "service-not-allowed": "此系统的语音服务拒绝了听写。",
@@ -830,6 +831,12 @@
       "cancel": "取消",
       "install": "安装并重启",
       "download": "下载",
+      "updated": {
+        "title": "已更新到 {version}",
+        "ready": "openSkydive 已就绪，按 {keys} 打开。",
+        "readyNoKey": "openSkydive 已就绪。",
+        "whatsNew": "查看更新内容"
+      },
       "daily": {
         "label": "检查更新",
         "help": "每天向 GitHub 查询一次最新版本。仅在你点击后安装。"
@@ -1184,6 +1191,26 @@
       "withheld": "openSkydive 无法继续：computer-use 辅助程序没有确认已重新启动，因此这次运行的某一步可能已经点击。请重新开始任务。如果再次出现此消息，请退出并重新启动 openSkydive。",
       "privateNow": "未执行：发送快捷键前隐私模式已开启。",
       "lateCheck": "未执行：发送快捷键前确认目标窗口超时。"
+    },
+    "undo": {
+      "putBack": "已恢复 {fields} 中原来的文字。",
+      "already": "本来就是原样：{fields}。",
+      "changed": "没有改动，因为我写的文字已经不在了：{fields}。",
+      "several": "没有改动，因为有多个输入框符合：{fields}。",
+      "missing": "找不到：{fields}。它的窗口可能已关闭或有变化。",
+      "earlier": "更早的文字没有恢复，因为输入框在此期间有变化：{fields}。",
+      "unread": "无法读取：{fields}。它的窗口可能已关闭。",
+      "left": "保持不变：{fields}。",
+      "unsure": "不确定原来的文字是否已恢复：{fields}。请看一下。",
+      "password": "我不保留密码框里的任何内容：{fields}。",
+      "cut": "没有改动，因为我的输入中途被打断：{fields}。",
+      "notKept": "没有保留原来的文字：{fields}。我只保留能读到的一行短文字。",
+      "others": "没有撤销：{steps}。",
+      "dropped": "内容超出了我能保留的数量，有一部分没有撤销。",
+      "more": "{names} 等另外 {count} 项",
+      "nothing": "没有更多可以恢复的内容。",
+      "title": "恢复 {field} 中原来的文字",
+      "question": "恢复窗口“{window}”里 {field} 中原来的文字"
     },
     "setup": {
       "unreached": "无法连接 {address}：{why}",

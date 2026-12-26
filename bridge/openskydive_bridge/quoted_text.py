@@ -1,4 +1,5 @@
-"""Find quoted text in a request, in time that grows with its length also when quotes never close."""
+"""Find quoted text in a request, in time that grows with its length also when quotes never close, and read what ``repr`` wrote."""
+import ast
 import re
 from collections.abc import Iterator
 
@@ -14,3 +15,12 @@ def closed_quotes(lead: re.Pattern[str], quote: re.Pattern[str], text: str,
             read = found.end()
             if found["closed"]:
                 yield before, found
+
+
+def unquoted(text: str) -> str | None:
+    """The string that this Python literal writes, or None when it is no whole string."""
+    try:
+        value = ast.literal_eval(text)
+    except (ValueError, SyntaxError):
+        return None
+    return value if isinstance(value, str) else None

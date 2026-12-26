@@ -121,6 +121,12 @@ export class FakeSettingsApi implements SettingsApi {
   }
   repositoryOpens = 0;
   async openRepository() { this.repositoryOpens++; }
+  releaseNotesOpens = 0;
+  releaseNotesFail: string | null = null;
+  async openReleaseNotes() {
+    if (this.releaseNotesFail !== null) throw new Error(this.releaseNotesFail);
+    this.releaseNotesOpens += 1;
+  }
   async openUpdate() {
     if (this.openFails !== null) throw new Error(this.openFails);
     this.opened += 1;

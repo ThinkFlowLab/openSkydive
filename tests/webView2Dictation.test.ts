@@ -87,7 +87,7 @@ describe("dictation in WebView2, whose speech service refuses most connections",
   it("gives up after 20 refusals in a row, and tries anew when the person asks", () => {
     refused(30);
     expect([starts, source.available, watching]).toEqual([20, true, 0]);
-    expect(source.stopped).toContain(TEXT.errors.network);
+    expect(source.stopped).toContain(TEXT.notConnected);
     voice.update(initialState());
     voice.update(open);
     expect(starts).toBe(21);
@@ -108,7 +108,7 @@ describe("dictation in WebView2, whose speech service refuses most connections",
     refused(19);
     expect([starts, source.stopped]).toEqual([21, TEXT.connecting]);
     refused(1);
-    expect(source.stopped).toContain(TEXT.errors.network);
+    expect(source.stopped).toContain(TEXT.notConnected);
   });
 
   it("says that it tries again when a connection that it had is lost", () => {

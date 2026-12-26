@@ -16,8 +16,9 @@ if lsof -nP -iTCP:1420 -sTCP:LISTEN >/dev/null 2>&1; then
   exit 1
 fi
 rm -rf "$OUT" && mkdir -p "$HOME_DIR" "$OUT/frames"
+# lastVersion is later than any version, so no notice of an update opens over the recording.
 cat > "$HOME_DIR/settings.json" <<JSON
-{"showMascot": false, "micOn": false, "mcpEnabled": true, "keepHistory": false, "shortcuts": {}}
+{"showMascot": false, "micOn": false, "mcpEnabled": true, "keepHistory": false, "shortcuts": {}, "lastVersion": "999.0.0"}
 JSON
 
 # OPENSKYDIVE_RECORD_REAL=1 uses the real agent (and your model key) instead of the demo.

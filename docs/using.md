@@ -44,7 +44,8 @@ Turn it off in Settings → Privacy and safety.
 
 Keep short notes the agent follows in one app, for example Mail: *Sign emails with 'Best, Sam'*. Add and remove
 them in Settings → Notes for one app. A task gets an app's notes when its request names the app, or when that app
-was in front as you last opened the bar (on macOS). Other tasks never see them. You can keep notes for 10 apps, 5 notes per
+was in front as you last opened the bar (on macOS and Windows). On Windows an app in front goes by its Start menu name if it comes
+from the Microsoft Store or is File Explorer, else by the name Task Manager shows. Other tasks never see them. You can keep notes for 10 apps, 5 notes per
 app, 200 characters per note. The check before risky steps never reads notes, and the agent is told that
 notes change no confirmation. *Never send notes* keeps them stored and sends none.
 
@@ -55,6 +56,17 @@ catches most risky steps and misses some. Overwriting a file and closing without
 only Replace does not, as in find and replace. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
+
+A click at a point, as on a page drawn as one picture, has no button name to go by. Before a step that clicks at a point,
+openSkydive reads the text there, or up to 24 pixels beside it, on your computer. It asks when that text names something
+risky, such as a price. It does not ask in these cases:
+
+- The text cannot be read. On Linux this needs the `local-ocr` extra.
+- One such read took longer than 8 seconds: the clicks of that task are not read any more.
+- The button shows only a picture.
+- The step's code does not write out the point or the app, names the app in another way than the last look did, or is a `run_plan` step.
+- The last pictures the agent was given do not show that window, or there was a separate one for each of several windows.
+- An earlier click of the same step changes the text.
 
 Input to an app that runs what it is given as a command does not depend on those words, and has no switch. openSkydive
 asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
@@ -235,11 +247,34 @@ or hears "click it" as another language. A picked language:
 The language's name goes to the model providers you already use, with your request or your speech. A task another
 agent starts through MCP goes without it.
 
+## Undo that
+
+Say or type `undo that` after a task, and openSkydive puts back the text that its last request typed over. It uses no model.
+`undo it`, `revert that`, `take that back`, `change it back`, `put it back how it was`, `撤销`, `还原` and `改回去` do the same. Only
+the whole sentence counts: `undo that and send it` goes to the agent.
+
+- **What it puts back:** the text of a field that was empty or had one short line. It types only while the field still says what the
+  agent left there, so what you wrote since then stays. If the window's title is another one now, or cannot be told,
+  it asks first.
+- **What it cannot put back:** clicks, keys, saved, sent or deleted things. It names those steps. It also says when it did not keep a
+  field's old text: from password fields it keeps nothing, and it does not keep long texts or several lines. A line with formatting
+  (bold, a link) comes back as plain text.
+- **How long:** until your next request that may act, and for at most 10 minutes. A field whose window was closed can still be put
+  back within that time: open the window again and repeat it.
+- **On Windows, a browser window that another window covers whole** (in Background, say) still reports the text from before. Undo then
+  says that it is not sure, and what the agent typed there may not have been kept. Uncover the window and look.
+- When the last request typed nothing, or in Dry run and Guide, the sentence goes to the agent. So does it after a task that another
+  agent drove.
+
+It goes through the same safety gate, Private mode, Pause and **Esc Esc** as every step.
+
 ## Instant commands (no model call)
 
-Fresh, finalized browser tab and zoom commands run locally on macOS and Windows without calling a model when the target window is a verified web browser:
+Finalized browser tab and zoom commands run locally on macOS and Windows without calling a model when the target window is a verified web browser:
 
 - **Tabs**: `next tab`, `previous tab`, `prev tab`, `switch to next tab`, `下一个标签页`, `上一个标签页`, `切到下一个标签页`.
 - **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`, `重置缩放`.
 
-Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. Anything negated, questioned, compound (`next tab and reload`), follow-up, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model. Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.
+A command also runs this way when you give it after a finished task, so you can say several in a row.
+
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, nothing is sent and the request goes to the model. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model. Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

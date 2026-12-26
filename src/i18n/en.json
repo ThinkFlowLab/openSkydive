@@ -590,6 +590,7 @@
     "tryAgain": "{reason} Turn the mic off and on, or reopen the bar, to try again. You can type instead.",
     "tryingAgain": "{reason} Not listening, trying again…",
     "keepsStopping": "Dictation keeps stopping.",
+    "notConnected": "The speech service did not accept dictation’s connection. This can happen while the internet works.",
     "errors": {
       "not-allowed": "Dictation may not use the microphone. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone, and allow the microphone if openSkydive asks for it.",
       "service-not-allowed": "The speech service of this system refused dictation.",
@@ -833,6 +834,12 @@
       "cancel": "Cancel",
       "install": "Install and restart",
       "download": "Download",
+      "updated": {
+        "title": "Updated to {version}",
+        "ready": "openSkydive is ready. Press {keys} to open it.",
+        "readyNoKey": "openSkydive is ready.",
+        "whatsNew": "See what's new"
+      },
       "daily": {
         "label": "Check for updates",
         "help": "Asks GitHub once a day for the latest release. Nothing is installed until you click."
