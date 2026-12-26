@@ -2800,7 +2800,7 @@ def test_windows_reads_the_browser_under_the_bar_with_its_program(monkeypatch, t
         def _listed(self):
             return [(1, "openSkydive", instant.OWN_PROGRAM), (42, title, "chrome")]
 
-    monkeypatch.setattr(instant, "_user32", lambda: SimpleNamespace(GetForegroundWindow=lambda: 1))
+    monkeypatch.setattr(instant, "_user32", lambda: SimpleNamespace(GetForegroundWindow=lambda: 1, IsWindowEnabled=lambda window: True))
     monkeypatch.setattr(instant, "_kernel32", lambda: SimpleNamespace())
     monkeypatch.setattr(instant, "_declare_show", lambda user32, kernel32: None)
     monkeypatch.setattr(instant, "WindowsShow", Show)

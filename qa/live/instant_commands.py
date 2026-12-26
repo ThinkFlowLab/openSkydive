@@ -116,7 +116,7 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
-    opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
+    opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
 

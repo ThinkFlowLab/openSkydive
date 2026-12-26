@@ -17,13 +17,14 @@ watch_and_click needs only to read which app is in front, to stop when another c
 back on either.
 """
 
+import ctypes
 import logging
 import os
 import re
 import socket
 import subprocess
 import sys
-from typing import Callable, Iterable, Protocol
+from typing import Callable, Iterable, Protocol, runtime_checkable
 
 log = logging.getLogger(__name__)
 
@@ -248,6 +249,14 @@ def desktop_foreground() -> Foreground | None:
 Shower = Callable[[str, tuple[str, ...]], bool]
 """Bring the running app with this name (and, if known, these window titles) forward; whether it is in front."""
 
+
+@runtime_checkable
+class BringsWindows(Protocol):
+    """A ``Shower`` that can also bring one window to the front, by the system's handle for it (Windows)."""
+
+    def bring(self, window: int) -> bool: ...
+
+
 _ENTRY = re.compile(r'^\s*\d+\) "((?:[^"\\]|\\.)*)" ASN:', re.M)
 _ENTRY_PATH = re.compile(r'^\s*bundle path="([^"]+)"', re.M)
 _ENTRY_ID = re.compile(r'^\s*bundleID="([^"]+)"', re.M)
@@ -319,7 +328,29 @@ def pick_window(windows: Iterable[Window], name: str, titles: tuple[str, ...] = 
 
 SW_RESTORE = 9
 GW_OWNER = 4
+GWL_EXSTYLE = -20
+WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW = 0x1, 0x80
+CHROMIUM_CLASS = "Chrome_WidgetWin_"
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def _class_name(user32, window: int) -> str:
+    text = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(window, text, len(text))
+    return text.value
+
+
+def browser_window(user32, window: int) -> int | None:
+    """``window`` itself, or the browser's when it is a small one of Chrome's or Edge's, as after a new bookmark.
+    None for a dialog: it waits for an answer, and the browser's window takes no input until then."""
+    owner = user32.GetWindow(window, GW_OWNER)
+    if not owner:
+        return window
+    small = user32.GetWindowLongW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME) == WS_EX_TOOLWINDOW
+    same_browser = (user32.GetWindowThreadProcessId(window, None) == user32.GetWindowThreadProcessId(owner, None)
+                    and all(_class_name(user32, each).startswith(CHROMIUM_CLASS) for each in (window, owner)))
+    takes_input = not user32.GetWindow(owner, GW_OWNER) and user32.IsWindowEnabled(owner)
+    return owner if small and same_browser and takes_input else None
 
 
 def instant_window(user32, window: int, cloaked: Callable[[int], bool]) -> bool:
@@ -357,8 +388,12 @@ class WindowsShow:
     def __call__(self, name: str, titles: tuple[str, ...] = ()) -> bool:
         try:
             window = pick_window(self._windows(), name, titles)
-            if window is None:
-                return False
+        except (OSError, AttributeError, ValueError, TypeError):
+            return False
+        return window is not None and self.bring(window)
+
+    def bring(self, window: int) -> bool:
+        try:
             u = self._user32
             if u.IsIconic(window):
                 u.ShowWindow(window, SW_RESTORE)
@@ -493,6 +528,8 @@ def _declare_show(user32, kernel32) -> None:
 
     for call, restype, argtypes in (
         ("GetWindowLongW", wintypes.LONG, [wintypes.HWND, ctypes.c_int]),
+        ("GetClassNameW", ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
+        ("IsWindowEnabled", wintypes.BOOL, [wintypes.HWND]),
         ("IsIconic", wintypes.BOOL, [wintypes.HWND]),
         ("ShowWindow", wintypes.BOOL, [wintypes.HWND, ctypes.c_int]),
         ("SetForegroundWindow", wintypes.BOOL, [wintypes.HWND]),
