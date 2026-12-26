@@ -2,6 +2,7 @@
 
 import http.server
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,9 @@ LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: 
 OPENS_WITHIN_S = 25.0
 FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--remote-debugging-port=0",
          "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
-         *(("--force-renderer-accessibility",) if sys.platform == "linux" else ()))  # else its pages are not in the tree there
+         *(("--force-renderer-accessibility",) if sys.platform == "linux" else ()))
+# On Linux a Chrome that was started without this and the flag above shows the driver no tree at all.
+ACCESSIBLE = {**os.environ, "ACCESSIBILITY_ENABLED": "1"} if sys.platform == "linux" else None
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
@@ -119,7 +122,7 @@ class Browser:
         return f"http://{host}:{self._server.server_port}/{name}"
 
     def _open(self, *rest: str) -> subprocess.Popen[bytes]:
-        return subprocess.Popen([*self._chrome, *rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return subprocess.Popen([*self._chrome, *rest], env=ACCESSIBLE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _port_file(self) -> str:
         path = self._profile / "DevToolsActivePort"

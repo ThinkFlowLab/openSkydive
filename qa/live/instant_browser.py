@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -138,6 +139,10 @@ async def tree() -> str:
             for title in ("The first read", "The second read"):
                 answer = await desktop.call(title, code)
                 texts += [f"{title}, {time.monotonic() - began:.2f} s", *(block.get("text", "") for block in answer["content"])]
+            app = "0" if sys.platform != "linux" else repr(target.program)
+            for number in re.findall(r"(\d+) [^|\n]*?(?:Home|Count up|Rush order|Three)\b", texts[-1]):
+                answer = await desktop.call("One element", f"computer.app({app}).element({number}).read()")
+                texts += [f"element {number}, {time.monotonic() - began:.2f} s", *(block.get("text", "") for block in answer["content"])]
         return "\n".join(texts)
     finally:
         await desktop.close()
