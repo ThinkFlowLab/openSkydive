@@ -27,6 +27,7 @@ EARLIER_NOTE = ("Of the earlier tasks in this conversation you have what was ask
                 "this message.\n\n")
 LEFT_OUT = "[window text left out]"
 # What stays of one result beside its window text: what the code printed, mostly. Longer, it is window text that was printed.
+# Its beginning and its end stay, since a result is often printed last.
 KEEP_CHARS = 1_500
 KEEP_NOTES = 4_000  # and of its errors, receipts and notes, which count apart
 _CUT_DOWN = "openskydive_earlier_task"  # in a result's metadata: it is never cut down a second time
@@ -34,6 +35,11 @@ CUT = "[{size} characters left out]"
 
 _HEADER = re.compile(r'(?:App: "|Window \d+[:,]|Element \d+:$)')
 _TREE = "Tree: "
+# A line that is surely the driver's: what it says before and after a window's elements, and an element under another one,
+# which has a tab.
+_WINDOW_LINE = re.compile(r"Tree: |AX: |Reported AX focus |[+~]? ?\t|Application menu:$|\d+ menu bar$|Menus unexpanded: |"
+                          r"Native notes \(")
+_ELEMENT = re.compile(r"[+~ ]?\d+ ")
 # The driver's and the bridge's own lines: what a call did or did not do. A window's text is indented or begins with a number.
 _SAID = re.compile(r"\(|(?:\w*Error|Effect|OUTCOME|SCOPE|Launch|Related observation|Original window)\b.*?:|Action\b|NOT SENT|Not run|"
                    r"Stopped|Traceback|Still frame|Discard all")
@@ -97,18 +103,27 @@ def _result(message, plan: bool) -> str:
     content = message.content
     if not isinstance(content, str):
         content = "\n".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str))
-        spans = _trees(content)
+        spans = None
     else:
         spans = _known_trees(message)
-        spans = _trees(content) if spans is None else spans
-    out, at = [], 0
-    for start, end in [*spans, (len(content), len(content))]:
-        rest = content[at:start]
-        out.append(rest if plan else _shorter(rest))  # a plan's report says what each step did
-        if end > start and content[start:end] != LEFT_OUT:
-            out.append(LEFT_OUT)
-        at = end
-    return "".join(out)
+    shorter = (lambda text: text) if plan else _shorter  # a plan's report says what each step did
+    out, rest, at = [], "", 0
+    for start, end in _trees(content) if spans is None else spans:
+        out += [shorter(rest + content[at:start]), LEFT_OUT]
+        rest, at = _not_the_windows(content[start:end]), end
+    return "".join([*out, shorter(rest + content[at:])])
+
+
+def _not_the_windows(tree: str) -> str:
+    """The lines among a window's that are not surely the driver's: what the code printed may stand right after the window's
+    last line, and it can be the only word of what was sent."""
+    kept, element = [], False
+    for line in tree.split("\n")[1:]:  # after the header
+        if not element and _ELEMENT.match(line):
+            element = True  # the window itself, the one element without a tab
+        elif line.strip() and not _WINDOW_LINE.match(line):
+            kept.append(line)
+    return "".join(f"\n{line}" for line in kept)
 
 
 def _known_trees(message) -> list[tuple[int, int]] | None:
@@ -120,36 +135,42 @@ def _known_trees(message) -> list[tuple[int, int]] | None:
 
 
 def _trees(text: str) -> list[tuple[int, int]]:
-    """The same for a result that has no such note (the first look, a plan's report): from a window's header with a tree
-    after it to the next line that is no window's."""
-    spans, header, start, at = [], None, None, 0
-    for line in text.splitlines(keepends=True):
-        if start is not None and _SAID.match(line):
-            spans.append((start, at))
-            header = start = None
-        elif start is None and _HEADER.match(line.rstrip("\n")):
-            header = at if header is None else header
-        elif start is None and header is not None and line.startswith(_TREE):
-            start = header
+    """The same for a result that has no such note (the first look, a plan's report, a result that the bridge put a note
+    before): from a window's header, with a tree after it, to the next empty line. The driver ends a window with one; what
+    comes after it may be printed by the code, so it stays."""
+    spans, header, tree, at = [], None, False, 0
+    for line in [*text.splitlines(keepends=True), ""]:
+        if header is None:
+            if _HEADER.match(line.rstrip("\n")):
+                header = at
+        elif not line.strip() or _SAID.match(line):
+            if tree:
+                spans.append((header, at))
+            header, tree = None, False
+        elif line.startswith(_TREE):
+            tree = True
         at += len(line)
-    if start is not None:
-        spans.append((start, at))
     return [(a, a + len(text[a:b].rstrip("\n"))) for a, b in spans]
 
 
 def _shorter(text: str) -> str:
-    """What a call said, with only the beginning of what its code printed."""
+    """What a call said, with only the beginning and the end of what its code printed."""
     if len(text) <= KEEP_CHARS:
         return text
-    out, room, notes, cut = [], KEEP_CHARS, KEEP_NOTES, 0
-    for line in text.splitlines(keepends=True):
-        said = bool(_SAID.match(line))
-        have = notes if said else room
-        part = line[:have]
-        if said:
-            notes -= len(part)
+    lines = [(line, bool(_SAID.match(line))) for line in text.splitlines(keepends=True)]
+    size = {kind: sum(len(line) for line, said in lines if said == kind) for kind in (True, False)}
+    room, seen = {True: KEEP_NOTES // 2, False: KEEP_CHARS // 2}, {True: 0, False: 0}
+    out, cut = [], 0
+    for line, said in lines:
+        start, half = seen[said], room[said]
+        seen[said] += len(line)
+        head = line[:max(0, half - start)]
+        tail = line[max(len(head), size[said] - half - start):]
+        gone = len(line) - len(head) - len(tail)
+        if gone and not cut:
+            out += [head, "" if not head or head.endswith("\n") else "\n", CUT, "\n"]
         else:
-            room -= len(part)
-        cut += len(line) - len(part)
-        out.append(part)
-    return "".join(out) + (f"\n{CUT.format(size=cut)}\n\n" if cut else "")
+            out.append(head)
+        out.append(tail)
+        cut += gone
+    return "".join(cut and part == CUT and CUT.format(size=cut) or part for part in out)

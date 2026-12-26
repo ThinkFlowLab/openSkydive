@@ -216,7 +216,11 @@ class IdLedger:
 
     def reads_left_out(self) -> None:
         """A new task's model no longer has the windows that the tasks before it read: an element number of theirs is not
-        one it can know, though the driver still has it. ``labels`` stay, as in a new conversation."""
+        one it can know, though the driver still has it. ``labels`` stay, as in a new conversation.
+
+        A window number (``window=2``) is not refused. In one driver session it names the same window for good: the driver
+        counts them up and never gives one again (its session/windows.py), so an old one names its window or none. After
+        a reset the driver itself refuses input to a window that was not read since (``UNREAD``)."""
         self._read = set()
         self._planned = self._planned and Planned(self.session, frozenset())
 

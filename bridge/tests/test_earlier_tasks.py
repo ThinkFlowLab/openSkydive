@@ -14,7 +14,8 @@ from openjiuwen.core.foundation.llm import AssistantMessage, ToolCall, ToolMessa
 
 from openskydive_bridge import earlier_tasks  # noqa: E402
 from openskydive_bridge.earlier_tasks import EARLIER_NOTE, LEFT_OUT, leave_out  # noqa: E402
-from openskydive_bridge.id_ledger import STALE_IDS  # noqa: E402
+from openskydive_bridge.code_loop import CLEARED_SAID, NAMES_GONE, NAMES_GONE_SAID  # noqa: E402
+from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS  # noqa: E402
 from openskydive_bridge.open_first import UNFINISHED_NOTE  # noqa: E402
 from openskydive_bridge.plan_runner import APP_NOW  # noqa: E402
 from openskydive_bridge.preamble import with_preamble  # noqa: E402
@@ -156,6 +157,43 @@ def test_window_text_that_the_code_printed_is_cut_and_the_receipts_after_it_stay
     [text] = [m.content for m in messages if m.role == "tool"]
     assert len(text) < earlier_tasks.KEEP_CHARS + 200 and "row 3 of" in text and "characters left out" in text
     assert "Action #1 [dispatched]\nEffect: possible" in text
+
+
+SENT = "to Bob sent, to Carol failed"
+
+
+@pytest.mark.parametrize("before", ("", f"{CLEARED_SAID} {RENUMBERED_SAID}\n\n"))
+@pytest.mark.parametrize("between", ("\n", "\n\n"))
+@pytest.mark.parametrize("noted", (True, False))
+def test_what_the_code_printed_after_a_window_stays(before, between, noted):
+    """After a stop, a pause or a failure the bridge puts a note before the result, and computer-use then does not say where
+    the window is in it. What was sent must not go with the window: the next task would send it again."""
+    window = tree("Mail").rstrip("\n")
+    messages = history(before + window + between + SENT)
+    if noted:
+        parts = [window, SENT] if between == "\n\n" else [window + between + SENT]
+        remember_observations(messages[2], {"content": [{"type": "text", "text": part} for part in parts]})
+    assert leave_out(messages, "run_plan")
+    [text] = [m.content for m in messages if m.role == "tool"]
+    assert SENT in text and before in text and LEFT_OUT in text and "line 9" not in text
+
+
+def test_the_end_of_a_long_print_stays_as_its_beginning_does():
+    printed = "".join(f"row {n} of the list\n" for n in range(600))
+    messages = history("Checked the list\n" + printed + SENT, "x" * 9_000 + SENT)
+    assert leave_out(messages, "run_plan")
+    first, second = (m.content for m in messages if m.role == "tool")
+    assert first.startswith("Checked the list\nrow 0 of") and first.endswith(SENT) and "row 300 of" not in first
+    assert second.startswith("xxx") and second.endswith(SENT) and "characters left out" in second
+    assert max(len(first), len(second)) < earlier_tasks.KEEP_CHARS + 100
+
+
+async def test_a_new_task_is_told_one_thing_about_the_old_numbers():
+    model, _, agent = await run_tasks([read(1), text_reply("Read."), text_reply("Done.")],
+                                      ["Read the notes", "And now?"], lambda name, inputs: tree("Notes"))
+    asked = said(model.requests[-1], "user")[-1]
+    assert "Use no window or element number from before this message" in asked
+    assert NAMES_GONE in asked and NAMES_GONE_SAID not in asked and "are as they were" not in asked
 
 
 def test_a_plan_s_report_keeps_its_steps():

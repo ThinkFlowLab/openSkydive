@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping
 from . import code_loop
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import CLEARED_SAID, NAMES_GONE_SAID, Cut, Worker, begin_run, limited, reset_when_held
+from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
@@ -154,8 +154,10 @@ class RealAgent:
                 self._conversation = conversation_id
                 self.ledger.new_conversation()
                 self._worker.names_gone()  # nor were there names it knows
+                self._worker.windows_left_out = False
             elif new_task and self._leaves_out_earlier():
                 self.ledger.reads_left_out()  # of the tasks before it: a new conversation has none
+                self._worker.windows_left_out = True
             self.ledger.began(new_task)
             keep_names_of = getattr(authorize, "keep_names_of", None)
             if keep_names_of is not None:
@@ -179,7 +181,7 @@ class RealAgent:
                     if old_numbers and not self.ledger.has_read():
                         query = OLD_NUMBERS_NOTE + query
                     elif names_gone and not self.ledger.only_old_numbers():
-                        query = f"{NAMES_GONE_SAID}\n\n{query}"
+                        query = f"{self._worker.names_note()}\n\n{query}"
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
                         and self._clock() - carried[1] <= open_first.CARRY_S):
@@ -651,7 +653,7 @@ class RealAgent:
         told = not plan_step and self.ledger.notice()
         if not isinstance(outcome, Cut):
             note = self._worker.cleared_note()
-            if told and note == NAMES_GONE_SAID:
+            if told and note is not None and note.startswith(NAMES_GONE):
                 note = CLEARED_SAID  # a new connection meanwhile: the numbers are gone too
             if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
                 self._given(code, _content(outcome))  # not a read the model does not get: its numbers are not its
