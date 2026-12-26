@@ -11,6 +11,7 @@ from .agent_port import Authorize, OnEvent
 from .app_bindings import Bindings
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, kept_may_send, limited, reset_when_held
+from .messages import sentence_of
 from .protocol import Outcome, StepAnswer
 
 TOOL = "computer_use"
@@ -201,7 +202,7 @@ async def run_step(
     except Exception as error:
         if on_error is not None:
             on_error()
-        on_event("tool_error", {"name": TOOL, "error": str(error) or type(error).__name__})
+        on_event("tool_error", {"name": TOOL, "error": sentence_of(error) or type(error).__name__})
         raise
     finally:
         if bindings is not None:
