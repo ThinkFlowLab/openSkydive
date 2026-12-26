@@ -1,0 +1,66 @@
+# The instant commands (no model) in a real Chrome on a real Windows and a real macOS desktop: qa/live/instant_browser.py.
+# The bridge runs as the app starts it. A stand-in takes the model's place and counts requests: no key, no paid call.
+# It also runs on drafts, which is where a new command is tried out, and once a day, as Chrome and the systems change.
+# Linux is not here: the instant commands do not run there.
+name: instant-browser
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/instant-browser.yml
+      - bridge/openskydive_bridge/**
+      - qa/live/bridge_task.py
+      - qa/live/instant_*
+      - scripts/computer-use*
+      - scripts/computer-use-patches/**
+      - scripts/setup-agent.*
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+      - run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\instant"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: instant-windows
+          path: ${{ runner.temp }}/instant
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      # The driver as a child of this job's shell, which GitHub's Macs already let control apps and see the screen.
+      COMPUTER_USE_MACOS_DRIVER: parent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+      - run: bridge/.venv/bin/python -u qa/live/instant_browser.py --out "$RUNNER_TEMP/instant"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: instant-macos
+          path: ${{ runner.temp }}/instant
