@@ -84,7 +84,7 @@ class Page:
                                        visual=SimpleNamespace(elements=lines if page.texts else [], detail=""))
 
         with contextlib.redirect_stdout(out):
-            exec(code, {"computer": SimpleNamespace(app=lambda *_: App())})
+            exec(code, {"computer": SimpleNamespace(app=lambda *_, **__: App())})
         blocks = [{"type": "text", "text": f'Window {self.window}: "Page", App: "Counter"\n{"" if self.mute else out.getvalue()}'}]
         return blocks + (picture(self.size, self.window, "") if "image" in pictures else [])
 
@@ -206,6 +206,28 @@ async def test_a_click_after_a_switch_to_another_app_under_the_same_name_is_aske
     codes = [code.replace("Counter", app) for app in apps for code in (LOOK, CLICK)]
     _, question = await until_asked(PageAgent(page, *codes[:-1:2], codes[-1]))
     assert question is not None and page.pressed == []
+
+
+SECOND = 'computer.app("Second")'
+
+
+@pytest.mark.parametrize("switch", [
+    f"import time\napp = {SECOND}", f"print(1)\napp = {SECOND}", f"app: object = {SECOND}", 'app = computer.app(name="Second")',
+    f"other = {SECOND}\napp = {SECOND}"])
+async def test_a_switch_counts_whatever_comes_before_it_that_does_not_use_the_name(switch):
+    page = Page("Pay $30")
+    _, question = await until_asked(PageAgent(page, LOOK, switch + '\napp.read(view="image")', CLICK.replace("Counter", "Second")))
+    assert question is not None and page.pressed == []
+
+
+@pytest.mark.parametrize("code", [
+    f'app.read(view="image")\napp = {SECOND}', f"def look():\n    app.read()\nlook()\napp = {SECOND}",
+    f"if ready:\n    app = {SECOND}\napp.read()", f"app = app or {SECOND}",
+    f"other = {SECOND}\napp = other\napp.read()"])
+def test_a_name_that_may_still_be_the_earlier_app_leaves_no_picture(code):
+    given = GivenPictures()
+    given.given(code, resolve(LOOK).names, PICTURE, 1)
+    assert given.of("Second", 1) == []
 
 
 async def test_a_step_with_a_risky_title_is_asked_about_once():
