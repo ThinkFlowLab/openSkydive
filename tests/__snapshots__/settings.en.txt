@@ -2161,7 +2161,7 @@ Clear history
 + a time
 + Clear history
 
-## updates, found
+## updates, just updated
 aria-label: Settings
 openSkydive
 Models
@@ -2175,13 +2175,33 @@ Updates
 Interface language
 English
 Updates
+Updated to 0.1.0
+aria-label: Dismiss
+×
+openSkydive is ready. Press ⌥Space to open it.
+See what's new
 openSkydive 0.1.0
-Update available: 9.9.9
-Download
+Up to date
 Check now
 Check for updates
 Asks GitHub once a day for the latest release. Nothing is installed until you click.
 Star on GitHub
+
+## updates, just updated, no key
+(as before, but)
+- openSkydive is ready. Press ⌥Space to open it.
++ openSkydive is ready.
+
+## updates, found
+(as before, but)
+- Updated to 0.1.0
+- aria-label: Dismiss
+- ×
+- openSkydive is ready.
+- See what's new
+- Up to date
++ Update available: 9.9.9
++ Download
 
 ## updates, found, can install
 (as before, but)

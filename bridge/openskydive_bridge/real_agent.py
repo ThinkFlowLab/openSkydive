@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping
 from . import code_loop
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import CLEARED_SAID, NAMES_GONE_SAID, Cut, Worker, begin_run, limited, reset_when_held
+from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
@@ -154,6 +154,10 @@ class RealAgent:
                 self._conversation = conversation_id
                 self.ledger.new_conversation()
                 self._worker.names_gone()  # nor were there names it knows
+                self._worker.windows_left_out = False
+            elif new_task and self._leaves_out_earlier():
+                self.ledger.reads_left_out()  # of the tasks before it: a new conversation has none
+                self._worker.windows_left_out = True
             self.ledger.began(new_task)
             keep_names_of = getattr(authorize, "keep_names_of", None)
             if keep_names_of is not None:
@@ -177,7 +181,7 @@ class RealAgent:
                     if old_numbers and not self.ledger.has_read():
                         query = OLD_NUMBERS_NOTE + query
                     elif names_gone and not self.ledger.only_old_numbers():
-                        query = f"{NAMES_GONE_SAID}\n\n{query}"
+                        query = f"{self._worker.names_note()}\n\n{query}"
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
                         and self._clock() - carried[1] <= open_first.CARRY_S):
@@ -325,6 +329,10 @@ class RealAgent:
     def _gives_apps(self) -> bool:
         """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent."""
         return True
+
+    def _leaves_out_earlier(self) -> bool:
+        """Whether a new task's model no longer has the windows that earlier tasks read (earlier_tasks.py)."""
+        return False
 
     async def _task_ended(self) -> None:
         """A task ended as usual: the driver is kept for the next one, without what this one's code left in it."""
@@ -648,10 +656,10 @@ class RealAgent:
         told = not plan_step and self.ledger.notice()
         if not isinstance(outcome, Cut):
             note = self._worker.cleared_note()
-            if told and note == NAMES_GONE_SAID:
+            if told and note is not None and note.startswith(NAMES_GONE):
                 note = CLEARED_SAID  # a new connection meanwhile: the numbers are gone too
             if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
-                self._given(code, _content(outcome))  # not a read the model does not get: its numbers are not its
+                self._given(code, _content(outcome), _blocks(outcome))  # not one the model does not get
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
             if (not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get()
@@ -716,9 +724,9 @@ class RealAgent:
         self.ledger.notice()  # said by ``said``: told once more after the next call, the model would read again
         return said + reply.text
 
-    def _given(self, code: str, text: str) -> None:
+    def _given(self, code: str, text: str, blocks: list | None = None) -> None:
         """A result that the model is given at its next call."""
-        self.ledger.given(code, text)
+        self.ledger.given(code, text, self._bindings.names(self.session), blocks)
 
     @property
     def session(self) -> int:
@@ -843,6 +851,16 @@ def _content(output: Any) -> str:
     data = getattr(output, "data", None)
     content = data.get("content") if isinstance(data, dict) else None
     return content if isinstance(content, str) else ""
+
+
+def _blocks(output: Any) -> list | None:
+    """The texts of a result as the driver sent them, one for each block; None where the output does not keep them."""
+    data = getattr(output, "data", None)
+    result = data.get("mcp_result") if isinstance(data, dict) else None
+    content = result.get("content") if isinstance(result, dict) else None
+    if not isinstance(content, list):
+        return None
+    return [block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)]
 
 
 def _with_note(output: Any, note: str | None) -> Any:

@@ -10,7 +10,7 @@ import pytest
 
 from openskydive_bridge import keys
 from openskydive_bridge.plan_runner import PlanRun, Reply
-from openskydive_bridge.runs_commands import MAY_HAVE_MOVED
+from openskydive_bridge.runs_commands import MAY_HAVE_MOVED, NAME_LEFT
 from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
 
 from .test_harmless_asks import Run
@@ -445,7 +445,124 @@ async def test_an_enter_after_the_focus_moved_waits_for_a_step_of_its_own(tmp_pa
     run = await task(tmp_path, False)
     if naming:
         run.computer._system.naming.append(FOLDER)  # noqa: SLF001
-    assert await run.step("Go on", NAMES + code) == MAY_HAVE_MOVED and run.questions == []
+    assert await run.step("Go on", NAMES + code) == NAME_LEFT and run.questions == []
+
+
+TYPED, ELEMENT = "app.type_text('123', window=1)", "app.element(5)"
+MOVED = {  # before the name is opened, between that and its Enter
+    "getattr": ("", f'getattr({ELEMENT}, "focus")()'), "getattr with a default": ("", f'getattr({ELEMENT}, "focus", None)()'),
+    "a window closed so": ("", "getattr(app, 'close_window')(window=1)"), "a kept method": (f"go = {ELEMENT}.focus", "go()"),
+    "a method kept by its name": (f'go = getattr({ELEMENT}, "focus")', "go()"),
+    "a method kept in a list": (f"held = [{ELEMENT}.focus]", "held[0]()"),
+    "a method kept in an object": (f"import types\na = types.SimpleNamespace(read={ELEMENT}.focus)", "a.read()"),
+    "under the name of a function": (f'print = getattr({ELEMENT}, "focus")', "print()"),
+    "by attrgetter": ("import operator", f'operator.attrgetter("focus")({ELEMENT})()'),
+    "by methodcaller": ("import operator", f'operator.methodcaller("focus")({ELEMENT})'),
+    "through the class": ("", f'type({ELEMENT}).focus({ELEMENT})'), "by __call__": (f"go = {ELEMENT}.focus", "go.__call__()"),
+    "by map": ("", f'list(map(lambda e: getattr(e, "focus")(), [{ELEMENT}]))'),
+    "in a function": (f'def go():\n    getattr({ELEMENT}, "focus")()', "go()"), "in a lambda": (f'go = lambda: getattr({ELEMENT}, "focus")()', "go()"),
+    "in a generator": (f'go = (getattr({ELEMENT}, "focus")() for _ in "a")', "for _ in go:\n    pass"),
+    "in a comprehension": ("", f'[getattr({ELEMENT}, "focus")() for _ in "a"]'),
+    "in a loop": ("", f'for _ in "a":\n    getattr({ELEMENT}, "focus")()'),
+    "in a branch": ("", f'if {TEXT}:\n    getattr({ELEMENT}, "focus")()'),
+    "when something failed": ("", f'try:\n    1 / 0\nexcept (getattr({ELEMENT}, "focus")(), Exception)[1]:\n    pass'),
+    "as what a function sorts by": (f'go = getattr({ELEMENT}, "focus")', "sorted([1], key=go)"),
+    "a with": ("go = app.gesture()", "with go:\n    pass"), "an import under the name of a function": ("from somewhere import go as print", "print()"),
+    "something not known": ("import somewhere", "somewhere.go()"),
+    "another app opened": ("", "computer.app('notepad')")}
+
+
+@pytest.mark.parametrize("way", MOVED)
+@pytest.mark.parametrize("naming", [False, True], ids=["opened here", "a name open"])
+async def test_the_focus_moved_in_any_way_of_writing_it_is_seen(tmp_path, way, naming):
+    before, between = MOVED[way]
+    run = await task(tmp_path, False)
+    if naming:
+        run.computer._system.naming.append(FOLDER)  # noqa: SLF001
+    code = "\n".join(part for part in (before, "" if naming else F2, TYPED, between, ENTER) if part)
+    assert await run.step("Go on", NAMES + code) == NAME_LEFT and run.questions == []
+
+
+@pytest.mark.parametrize("before, between", [
+    ("", f'x: getattr({ELEMENT}, "focus")() = 1'), (f"class A: pass\na = A()\na.read = {ELEMENT}.focus", "a.read()")])
+async def test_a_move_in_code_in_no_known_order_leaves_the_enter_asked_about(tmp_path, before, between):
+    code = "\n".join(part for part in (before, F2, TYPED, between, ENTER) if part)
+    assert (await in_a_folder(tmp_path, code, naming=False))[0] == 1
+
+
+async def test_a_move_kept_in_an_earlier_step_is_seen_too(tmp_path):
+    run = await task(tmp_path, False)
+    assert await run.step("Look", f'{NAMES}go = getattr({ELEMENT}, "focus")') is None
+    run.step.step_ended("tool_result", {"result": ""})
+    assert await run.step("Go on", f"{NAMES}{F2}\n{TYPED}\ngo()\n{ENTER}") == NAME_LEFT and run.questions == []
+
+
+@pytest.mark.parametrize("before, keeps, between", [
+    ("", f'go = (getattr({ELEMENT}, "focus")() for _ in "a")', "next(go)"),
+    ("", f"go = map(lambda e: e.focus(), [{ELEMENT}])", "list(go)"),
+    ("from collections import defaultdict", f"go = defaultdict({ELEMENT}.focus)", "go[0]"),
+    ("held = []", f"held.append({ELEMENT}.focus)", "held[0]()"), ("held = []\nsame = held", f"held.append({ELEMENT}.focus)", "same[0]()"),
+    ("", f"def go():\n    {ELEMENT}.focus()", "go()"), ("", f"def go():\n    {ELEMENT}.focus()\nrun = [go]", "for one in run:\n    one()")])
+@pytest.mark.parametrize("steps", [1, 2, 3])
+async def test_what_moves_the_focus_only_when_it_is_used_is_seen_there_in_any_step(tmp_path, before, keeps, between, steps):
+    run = await task(tmp_path, False)
+    parts = [f"{F2}\n{TYPED}\n{between}\n{ENTER}"]
+    parts = {1: [f"{before}\n{keeps}\n{parts[0]}"], 2: [f"{before}\n{keeps}", *parts], 3: [before or "x = 1", keeps, *parts]}[steps]
+    for part in parts[:-1]:
+        assert await run.step("Look", NAMES + part) is None
+        run.step.step_ended("tool_result", {"result": ""})
+    note = await run.step("Go on", NAMES + parts[-1])
+    # A written out .focus() is input too: in a function it leaves the order unknown, and the Enter is asked about.
+    assert note == NAME_LEFT and run.questions == [] or steps == 1 and note is None and "Press enter in explorer" in run.questions[0]
+
+
+ORDINARY = [  # before the name is opened, between that and its Enter
+    ("import time", "time.sleep(0.5)"), ("from time import sleep", "sleep(0.5)"), ("", "print(app.read(window=1).text)"),
+    ("", 'print(getattr(app.read(window=1), "text", None))'), ("", "app = computer.app('explorer')"),
+    ("", f"print(next((l for l in {TEXT}.splitlines() if '123' in l), None))"),
+    ("def shown(t):\n    return t.strip()", f"lines = [l.strip() for l in {TEXT}.splitlines()]\nprint(len(lines))"),
+    (f"getattr({ELEMENT}, 'focus')()", ""), (f"go = getattr({ELEMENT}, 'focus')\ngo()", ""),
+    (f"r = {ELEMENT}.focus()", "print(r.status)"),
+    ("", f'r = {TYPED}\nif r.status != "ok":\n    raise RuntimeError(r.status)'), ("", f'r = {TYPED}\nassert r.status == "ok", str(r)'),
+    ("def shown(text):\n    return [l.strip() for l in text.splitlines() if l]", f"print(shown({TEXT}))"),
+    ("", f"def shown(text):\n    return text.strip()\nprint(shown({TEXT}))"),
+    ("shown = lambda t: t.strip()", f"print(shown({TEXT}))"), ("", f"print((lambda t: t.strip())({TEXT}))"),
+    ("import re", f'print(re.sub(r"\\s+", " ", {TEXT}))'), ("import re", f'print(re.sub("a", lambda m: m.group().upper(), {TEXT}))'),
+    ("", f"print(sorted({TEXT}.split(), key=len))"), ("", f"print(list(map(str.strip, {TEXT}.splitlines())))"),
+    ("def size(l):\n    return len(l)", f"print(max({TEXT}.split(), key=size))"),
+    ("import time\nbegan = time.perf_counter()", "print(time.perf_counter() - began)"),
+    ("from collections import Counter", f"print(Counter({TEXT}).most_common(3))"),
+    ("import json", f'print(json.dumps({{"text": {TEXT}}}, ensure_ascii=False))'),
+    ("from datetime import datetime", "print(datetime.now().isoformat())")]
+
+
+@pytest.mark.parametrize("before, between", ORDINARY)
+@pytest.mark.parametrize("steps", [1, 2])
+async def test_working_on_text_waiting_and_reading_before_the_enter_run_in_one_call(tmp_path, before, between, steps):
+    run = await task(tmp_path, False)
+    if steps == 2 and before:
+        assert await run.step("Look", NAMES + before) is None
+        run.step.step_ended("tool_result", {"result": ""})
+        before = ""
+    code = "\n".join(part for part in (before, F2, TYPED, between, ENTER) if part)
+    assert await run.step("Go on", NAMES + code) is None and run.questions == []
+
+
+async def test_a_name_given_a_new_value_no_longer_moves_the_focus(tmp_path):
+    run = await task(tmp_path, False)
+    for part in (f"r = {ELEMENT}.focus", "r = 1", f"{F2}\n{TYPED}\nprint(r)\n{ENTER}"):
+        assert await run.step("Go on", NAMES + part) is None and run.questions == []
+        run.step.code_ran(NAMES + part, True)
+        run.step.step_ended("tool_result", {"result": ""})
+
+
+@pytest.mark.parametrize("last", [
+    "d[{enter}] = [{move} for _ in 'a']", "d[{enter}] = list({move} for _ in 'a')", "d[{enter}] = {move}",
+    "print([{move} for _ in 'a'], {enter})", "x = [{move} for _ in 'a'] and {enter}"])
+async def test_what_runs_before_the_enter_though_written_after_it_is_seen(tmp_path, last):
+    run = await task(tmp_path, False)
+    code = last.format(enter=ENTER, move=f'getattr({ELEMENT}, "focus")()')
+    assert await run.step("Go on", f"{NAMES}d = {{}}\n{F2}\n{TYPED}\n{code}") == NAME_LEFT and run.questions == []
 
 
 @pytest.mark.parametrize("code", [
@@ -492,11 +609,47 @@ async def test_what_may_open_the_address_bar_and_typing_into_it_do_not_run_as_on
         assert note.startswith("Not run: a click or a shortcut") and run.questions == []
 
 
-@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "ctrl+l", "enter",
+@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "alt+d", "enter",
                                  "space", " ", "ctrl+z"])
 async def test_a_key_in_a_folder_that_may_delete_open_a_menu_or_start_a_file_is_asked_about(tmp_path, key):
     run = await task(tmp_path, False)
     assert await run.asked(f'computer.app(1).press_key("{key}", window=1)') == 1
+
+
+TO_ADDRESS = [step("key", "Go to the address", text="ctrl+l"), step("type", "Type it", text="cmd"),
+              step("key", "Open it", text="enter")]
+
+
+@pytest.mark.parametrize("plan", [False, True], ids=["in code", "run_plan"])
+@pytest.mark.parametrize("app, asks", [("explorer", [0, 1, 0]), ("chrome", [0, 0, 0]), ("WindowsTerminal", [1, 1, 0])])
+async def test_the_key_that_goes_to_the_address_asks_nothing_and_what_is_typed_there_does(tmp_path, app, asks, plan):
+    """In a terminal the key asks too. The Enter right after a line that was agreed to never does."""
+    run = Run(computer(tmp_path, app == "WindowsTerminal"))
+    system = run.step._commands._read._system  # noqa: SLF001
+    system._processes.append(CHROME)  # noqa: SLF001
+    system._windows.append(TAB)  # noqa: SLF001
+    window, asked = 1 if app == "explorer" else 0, []
+    for one in TO_ADDRESS:
+        before = len(run.questions)
+        if plan:
+            desktop = Desktop(run, "explorer")
+            desktop.tree = f'Window {window}: "x", App: "{app}"; window={window}\nTree: full\n\t3 list Items\n'
+            outcome = await PlanRun(desktop)({"app": app, "steps": [one | {"window": window}], "done": False, "summary": ""})
+            assert desktop.acted == 1, outcome.text
+        else:
+            sends = f'press_key("{one["text"]}"' if one["kind"] == "key" else f'type_text("{one["text"]}"'
+            assert await run.step(one["title"], f'computer.app("{app}").{sends}, window={window})') is None
+            run.step.step_ended("tool_result", {"result": ""})
+        asked.append(len(run.questions) - before)
+        if one["text"] == "ctrl+l" and app == "explorer":
+            system._open_lines = [FOLDER]  # noqa: SLF001 - the address bar is open now
+    assert asked == asks, run.questions
+
+
+async def test_the_key_that_goes_to_the_address_asks_nothing_where_it_may_be_open_already(tmp_path):
+    run = Run(computer(tmp_path, False, open_lines=[FOLDER]))
+    assert await run.asked('computer.app("explorer").press_key("ctrl+l", window=1)') == 0
+    assert await run.asked('computer.app("explorer").press_key("alt+d", window=1)') == 1
 
 
 async def test_the_whole_folder_in_one_step_asks_nothing_and_a_line_with_no_name_open_does(tmp_path):

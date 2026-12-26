@@ -1206,6 +1206,13 @@ fn open_repository() -> Result<(), Said> {
     update::open_link(update::LINK_PREFIX).map_err(|e| said!("core.open.gitHub", error = e.to_string()))
 }
 
+/// What the running version changed, on GitHub.
+#[tauri::command]
+fn open_release_notes(app: AppHandle) -> Result<(), Said> {
+    let url = format!("{}releases/tag/v{}", update::LINK_PREFIX, app.package_info().version);
+    update::open_link(&url).map_err(|e| said!("core.open.gitHub", error = e.to_string()))
+}
+
 #[tauri::command]
 fn open_update(core: tauri::State<'_, Core>) -> Result<(), Said> {
     let found = core.update.lock().unwrap().clone();
@@ -1778,6 +1785,34 @@ fn own_model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String
         Some(ADDRESS_VARIABLE) => settings.address_env(shell).is_some(),
         Some(key) => keys::find_key(key, shell, vault).is_some(),
     }
+}
+
+/// The window that opens by itself as the app starts.
+#[derive(Debug, PartialEq, Eq)]
+enum FirstWindow {
+    Welcome,
+    /// Settings, which says that a newer version runs: nothing else shows it after Install and restart.
+    Updated,
+}
+
+/// Only one opens. What a task still misses comes before the news of an update.
+fn first_window(demo: bool, needs_welcome: impl FnOnce() -> bool, updated: bool) -> Option<FirstWindow> {
+    if !demo && needs_welcome() {
+        return Some(FirstWindow::Welcome);
+    }
+    updated.then_some(FirstWindow::Updated)
+}
+
+/// The check starts the helper and may ask the login shell for the key: off the main thread.
+fn open_first_window(app: AppHandle, updated: bool) {
+    std::thread::spawn(move || {
+        let Some(first) = first_window(demo_from_env(), || needs_welcome(&app), updated) else { return };
+        let shown = app.clone();
+        let _ = app.run_on_main_thread(move || match first {
+            FirstWindow::Welcome => show_welcome(&shown),
+            FirstWindow::Updated => show_settings(&shown, "updated"),
+        });
+    });
 }
 
 fn show_welcome(app: &AppHandle) {
@@ -2684,6 +2719,8 @@ pub fn run() {
             let (nudge, nudges) = mpsc::channel();
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
+            // First, as the next two may write the file that tells an update from a new installation.
+            let updated = store.note_version(&app.package_info().version.to_string());
             store.move_work_in_background();
             store.note_unnamed_entry(&login_env::lookup);
             let in_force = InForce::new(store.load());
@@ -2741,16 +2778,7 @@ pub fn run() {
             place_mascot(&handle);
             start_bridge(&handle);
             open_bar_when_asked(handle.clone(), asks);
-            if !demo_from_env() {
-                // The check starts the helper and may ask the login shell for the key: off the main thread.
-                let checking = handle.clone();
-                std::thread::spawn(move || {
-                    if needs_welcome(&checking) {
-                        let shown = checking.clone();
-                        let _ = checking.run_on_main_thread(move || show_welcome(&shown));
-                    }
-                });
-            }
+            open_first_window(handle.clone(), updated);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2830,6 +2858,7 @@ pub fn run() {
             is_forced_demo,
             open_key_page,
             open_repository,
+            open_release_notes,
             crate::voice::voice_status,
             crate::voice::voice_start,
             crate::voice::voice_stop,
@@ -3142,6 +3171,16 @@ mod tests {
             ..Settings::default()
         };
         assert!(!needed(&demo, false, ""));
+    }
+
+    #[test]
+    fn one_window_opens_at_the_start_and_what_is_missing_comes_before_the_news_of_an_update() {
+        assert_eq!(first_window(false, || false, false), None);
+        assert_eq!(first_window(false, || false, true), Some(FirstWindow::Updated));
+        assert_eq!(first_window(false, || true, true), Some(FirstWindow::Welcome));
+        assert_eq!(first_window(false, || true, false), Some(FirstWindow::Welcome));
+        assert_eq!(first_window(true, || panic!("demo asks for no permission"), true), Some(FirstWindow::Updated));
+        assert_eq!(first_window(true, || true, false), None);
     }
 
     #[test]
