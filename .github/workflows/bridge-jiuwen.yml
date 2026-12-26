@@ -40,10 +40,10 @@ jobs:
         working-directory: bridge
         run: |
           python -c "import importlib; from openskydive_bridge.doctor import JIUWEN_BUILD; [getattr(importlib.import_module(m), n) for m, n in JIUWEN_BUILD]; print('jiuwen build names: ok')"
-          xvfb-run -a python -m pytest -q -rs tests/test_doctor.py tests/test_jiuwen_agent.py tests/test_jiuwen_plan_cancel.py tests/test_jiuwen_rails.py tests/test_jiuwen_locate.py \
-            tests/test_gemini_signatures.py tests/test_background_input.py tests/test_live_brain_controls.py \
-            tests/test_app_bindings.py tests/test_call_target_check.py tests/test_element_baseline_marks.py \
-            tests/test_gateway.py tests/test_model_proxy.py tests/test_driver_patches.py tests/test_plan_quick_clicks.py
+          # Every file that asks for the driver or openjiuwen, and one that needs neither (the live brain's controls).
+          files="$(python ../scripts/ci_driver_tests.py list) tests/test_live_brain_controls.py"
+          xvfb-run -a python -m pytest -q -rs --durations=15 --junitxml="$RUNNER_TEMP/tests.xml" $files
+          python ../scripts/ci_driver_tests.py check "$RUNNER_TEMP/tests.xml" --installed
       - name: Test when the Linux driver takes an action by number for answered
         working-directory: ${{ runner.temp }}/computer-use
         run: |

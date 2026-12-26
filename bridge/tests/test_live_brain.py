@@ -3496,7 +3496,8 @@ def test_nothing_is_told_as_done_and_no_later_call_is_made_when_the_text_may_not
     assert live_brain.GROUP_DONE not in said and "done." not in said
 
 
-@pytest.mark.parametrize("said", [REFUSED_CLIPBOARD, NOT_TAKEN, "ComputerUseError: paste [Window 0 / Element 4]: no\nEffect: none"])
+@pytest.mark.parametrize("said", [REFUSED_CLIPBOARD, NOT_TAKEN, "ComputerUseError: paste [Window 0 / Element 4]: no\nEffect: none",
+                                  f"ComputerUseError: [Element 4]: {live_brain.NOT_SELECTED}\nEffect: none"])
 @pytest.mark.parametrize("replace", [False, True])
 @pytest.mark.parametrize("more", [False, True])
 def test_the_same_failed_paste_is_not_made_again_before_a_look(on_linux, said, replace, more):
@@ -3924,6 +3925,14 @@ def test_what_another_window_listed_is_not_used_when_the_open_gives_no_list_at_a
     b._windows[67] = 3
     b._keep_tree(67, "Tree: full\n7 button Confirm")
     assert ask(b, history).calls[0]["id"] == "c3" and "7 button" not in str([b._newest.get(67), b._newest_given.get(67), b._trees.get(67)])
+
+
+@pytest.mark.parametrize("listing", [ONE + "\napp=68 'gnome-terminal-server' (running) \u00b7 1 window 'another'", "ComputerUseError: no list."])
+def test_an_older_picture_of_an_app_opened_again_is_not_pointed_in_when_its_number_is_not_certain(listing):
+    b, history = _open_then([act(2, "click", app=67, title="Click there", at=[500, 500])], [act(3, "apps")], said=KNOWN, listing=listing, first=ONE, start=False)
+    b._sizes[67] = (300, 300)
+    history += result(ask(b, history).calls[0]["id"], listing)
+    assert ask(b, history).calls[0]["id"] == "c3" and 67 not in b._sizes
 
 
 def test_the_last_picture_of_the_open_is_the_window_s():
@@ -4546,6 +4555,34 @@ def test_each_element_of_a_line_is_judged_on_its_own():
 def test_an_unnamed_element_that_can_be_pressed_keeps_its_number():
     tree = "Tree: full\n0 window Draw\n\t12 container, Secondary Actions: click\n\t13 container, Secondary Actions: showContextMenu"
     assert live_brain.slim(tree).splitlines()[2:] == ["\t12 container"]
+
+
+FULL_LIST = 'Window 0: "Doc", App: "Writer"\nImage: Window 0\nTree: full\n0 window Doc\n\t1 menu File\n'
+CLOSED_MENU = "\t\t2 menu item (hidden) Save\n\t\t3 menu item (hidden) Confirm\n"
+BUTTONS = "\t4 button Save\n\t5 button Confirm"
+ITS_CHANGE = 'Window 0: "Doc", App: "Writer"\nImage: Window 0\nTree: diff\n 0 window Doc\n~\t6 text Saved'
+TIP = 'Window 2: "Hint", App: "Writer"\nImage: Window 2\nTree: diff\n 9 window Hint\n~\t10 text Tip'
+MIXED = [ITS_CHANGE + "\n" + FULL_LIST + CLOSED_MENU + BUTTONS, TIP + "\n" + FULL_LIST + CLOSED_MENU + BUTTONS,
+         FULL_LIST + CLOSED_MENU + BUTTONS + "\n" + ITS_CHANGE]
+
+
+@pytest.mark.parametrize("said", MIXED)
+def test_a_whole_list_beside_a_list_of_changes_is_shortened_as_a_whole_list(said):
+    change = TIP if said.startswith("Window 2") else ITS_CHANGE
+    parts = [live_brain._slimmed(part) for part in (change, FULL_LIST + BUTTONS)]
+    assert live_brain._slimmed(said) == "\n".join(parts if said.startswith(change) else parts[::-1])
+
+
+@pytest.mark.parametrize("said", MIXED)
+@pytest.mark.parametrize("call, number", [(act(2, "press", app=1, names=["Save"]), 4), (act(2, "click", app=1, title="Click Confirm", at=[500, 500]), 5)])
+def test_a_button_is_found_in_a_whole_list_beside_a_list_of_changes(said, call, number):
+    b = brain([[act(1, "look", app=1)], [call]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    code = ask(b, history + result("c1", said, png(100, 100))).calls[0]["args"]["code"]
+    assert f"app.element({number}).click()" in code and b._windows[1] == 0
+    b._labels.saw(said)
+    assert bool(gate.needs_confirmation("Go on", code, label=b._labels.of(code))) is (number == 5)
 
 
 def _slimmed(*lines):

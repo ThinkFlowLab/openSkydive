@@ -65,6 +65,7 @@ const AUDIO_START: What = || said!("core.device.audioStart");
 const NO_SPEAKER: What = || said!("core.device.noSpeaker");
 const NO_MICROPHONE: What = || said!("core.device.noMicrophone");
 const ECHO_START: What = || said!("core.device.echoStart");
+#[cfg(test)]
 const SETTINGS_UNREAD: What = || said!("core.device.settingsUnread");
 
 /// How the device's errors read to the person: a refusal at the microphone is the Windows privacy switch.

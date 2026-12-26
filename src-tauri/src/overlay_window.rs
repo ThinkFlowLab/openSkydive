@@ -287,6 +287,21 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_strip_is_never_larger_than_its_place_and_is_there_when_it_shows() {
+        unseen("strip", |app| {
+            let strip = crate::app::build_strip(app.handle(), "ring-top").unwrap();
+            let built = strip.outer_size().unwrap();
+            // Windows gives a new window a least size, larger than the one asked for.
+            assert!(built.width < 400 && built.height < 200, "built at {built:?}");
+            let place = crate::ring::Rect { x: 5, y: 7, w: 640, h: 6 };
+            crate::app::show_strip(&strip, place);
+            assert!(on_screen(&strip) && passes_clicks(&strip) && is_drawn(&strip));
+            let (at, size) = (strip.outer_position().unwrap(), strip.outer_size().unwrap());
+            assert_eq!((at.x, at.y, size.width, size.height), (place.x, place.y, place.w, place.h));
+        });
+    }
+
+    #[test]
     fn it_leaves_the_keyboard_where_it_is() {
         unseen("keyboard", |app| {
             let typed_in = typed_in(app);

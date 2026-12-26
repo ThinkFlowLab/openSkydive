@@ -26,7 +26,10 @@ const voice: OverlayInput[] = [
 ];
 
 beforeEach(() => localStorage.clear());
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("the bar that is open while the language changes", () => {
   const states: Record<string, OverlayInput[]> = {
@@ -179,6 +182,7 @@ describe("dictation", () => {
 
   it.each(LOCALES)("says why it stopped in the interface's language (%s)", (locale) => {
     const text = textIn(locale).dictation;
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     for (const [error, reason] of Object.entries(text.errors)) {
       const { source } = listening(locale);
       Recognition.last.onerror!({ error });

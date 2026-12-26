@@ -518,7 +518,7 @@ class CommandInput:
         """The place, when all a step does is type text it shows, with no line break, into it."""
         quiet = all(site.method in ("type_text", "paste") and site.text is not None
                     and "\n" not in site.text and "\r" not in site.text for site in sites)
-        app = self._one_app(sites) if quiet and _straight(reading) and not _waits(reading) else None
+        app = self._one_app(sites) if quiet and _straight(reading) else None
         places = {_Place(app, site.elements, site.window) for site in sites} if app is not None else set()
         place = next(iter(places)) if len(places) == 1 else None
         return place if place and len(place.elements) <= 1 and place.window != UNKNOWN else None
@@ -527,7 +527,7 @@ class CommandInput:
         """Only Enter, where the text is: in the same window, and in its element or in no other."""
         enter = (len(sites) == 1 and sites[0].method == "press_key" and sites[0].text is not None
                  and sites[0].text.strip().casefold() in _ENTER)
-        return (enter and _straight(reading) and not _waits(reading) and not reading.refocuses and self._one_app(sites) == typed.app
+        return (enter and _straight(reading) and not reading.refocuses and self._one_app(sites) == typed.app
                 and sites[0].window == typed.window and sites[0].elements in (frozenset(), typed.elements))
 
     # --- the question
@@ -698,10 +698,6 @@ def _straight(reading: Reading) -> bool:
     """Whether all the input of a step that ran to its end was sent, once and in order, and nothing in it hides that
     something failed: the window with the text may have closed. What the code does with what it read does not count."""
     return reading.whole and not _hides_a_failure(ast.parse(reading.code))
-
-
-def _waits(reading: Reading) -> bool:
-    return any(ast.unparse(line) == "import time" for line in ast.parse(reading.code).body)
 
 
 def _hides_a_failure(node: ast.AST) -> bool:

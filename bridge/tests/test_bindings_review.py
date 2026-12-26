@@ -140,6 +140,7 @@ def test_a_failed_call_leaves_every_name_it_bound_unknown():
 
 @pytest.mark.parametrize("kind", ["jiuwen", "classic"])
 async def test_a_call_whose_transport_fails_binds_nothing_for_sure(kind, monkeypatch):
+    pytest.importorskip("openjiuwen")
     from .test_app_bindings import BIND, Driver, agent_with_rail
 
     driver = Driver()

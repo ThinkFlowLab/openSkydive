@@ -21,9 +21,9 @@ PAGE = ("src/", "public/", "brand/", "index.html", "package.json", "package-lock
         "vite.config.ts", "bridge/openskydive_bridge/providers.json", "bridge/openskydive_bridge/messages.json")
 OVERLAY = (*PAGE, "tests/", "protocol/", "qa/overlay-webkit/",
            "qa/replay/duplex_controller.mjs")
-CORE = ("src-tauri/", "protocol/", "qa/replay/duplex_native.rs", "qa/replay/duplex_windows.rs",
-        "bridge/openskydive_bridge/providers.json", "bridge/openskydive_bridge/languages.py",
-        "bridge/openskydive_bridge/messages.json", "src/i18n/")
+CORE = ("src-tauri/", "protocol/", "qa/replay/duplex_native.rs", "qa/replay/duplex_windows.rs", "src/i18n/", "scripts/",
+        "bridge/openskydive_bridge/", "README.md", ".github/pull_request_template.md", ".github/workflows/build.yml",
+        "qa/update/in_app.py")
 BRIDGE_CODE = ("bridge/openskydive_bridge/", "bridge/native/", "bridge/pyproject.toml")
 BRIDGE = ("bridge/", "protocol/")
 SCREEN_STREAM = (*BRIDGE, "scripts/build-screen-stream.sh", "scripts/build-exe.ps1", "scripts/build-linux.sh",
@@ -41,14 +41,15 @@ READS = {
     "overlay": OVERLAY,
     "overlay-macos": OVERLAY,
     "overlay-windows": OVERLAY,
-    "core": (*CORE, "scripts/", "bridge/openskydive_bridge/", "README.md", ".github/pull_request_template.md",
-             ".github/workflows/build.yml", "qa/update/in_app.py"),
+    "core": CORE,
     "core-windows": CORE,
-    "bridge": (*SCREEN_STREAM, "scripts/computer-use-patches/", "src-tauri/src/app.rs", "src/i18n/", "qa/live/", "qa/replay/"),
-    "bridge-jiuwen": (*BRIDGE, *DRIVER, ".github/workflows/bridge-jiuwen.yml"),
+    "bridge": (*SCREEN_STREAM, "scripts/computer-use-patches/", "src-tauri/src/app.rs", "src/i18n/", "qa/live/", "qa/replay/",
+               "scripts/ci_driver_tests.py"),
+    "bridge-jiuwen": (*BRIDGE, *DRIVER, "scripts/ci_driver_tests.py", ".github/workflows/bridge-jiuwen.yml"),
     "bridge-macos": (*SCREEN_STREAM, *SIGN_MAC),
     "bridge-linux-stream": SCREEN_STREAM,
-    "bridge-windows": (*BRIDGE, "scripts/build-screen-stream-win.ps1", "scripts/setup-agent.ps1", "scripts/computer-use.ref"),
+    "bridge-windows": (*BRIDGE, "scripts/build-screen-stream-win.ps1", "scripts/setup-agent.ps1", "scripts/need-dotnet48.ps1",
+                       "scripts/computer-use.ref"),
     "linux-remote-start": (*APP, *DRIVER, "bridge/tests/__init__.py", "bridge/tests/jiuwen_stand_ins.py",
                            "scripts/setup-agent.sh", "qa/linux-remote-start/", "qa/isolated_x11.py"),
     "qa-demo": ("qa/demo/", "qa/live/", "bridge/openskydive_bridge/watch_click.py",
@@ -56,7 +57,8 @@ READS = {
                 "bridge/openskydive_bridge/jiuwen_agent.py"),
     "ui-linux-smoke": (*APP, "qa/linux-smoke/"),
     "driver-patches": (*DRIVER, "scripts/tests/test_computer_use_patches.py", *BRIDGE_CODE,
-                       "bridge/tests/__init__.py", "bridge/tests/conftest.py", "bridge/tests/test_background_input.py"),
+                       "bridge/tests/__init__.py", "bridge/tests/conftest.py", "bridge/tests/test_background_input.py",
+                       "bridge/tests/test_instant.py", "bridge/tests/test_id_ledger.py", "bridge/tests/test_warm_on_speech.py"),
     "demo-replay": (*BRIDGE_CODE, *DRIVER, "scripts/setup-agent.sh", "scripts/build-screen-stream.sh", "qa/demo/",
                     "qa/live/", "qa/isolated_x11.py"),
 }

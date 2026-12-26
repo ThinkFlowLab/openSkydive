@@ -1,11 +1,13 @@
-// Offline self-test of how cdp.mjs starts Chrome (a slow start is waited for, a Chrome that ends is reported at once)
-// and of how selftest.mjs waits for the server's copy of a result; and that the form demo's page
-// (qa/live/form_page.html) shows an operation when it is made, not at its next poll.
+// Offline self-test of how cdp.mjs starts and ends Chrome (a slow start is waited for, a Chrome that ends is reported at
+// once, its profile is deleted though its helpers still write) and of how selftest.mjs waits for the server's copy of a
+// result; and that the form demo's page (qa/live/form_page.html) shows an operation when it is made, not at its next poll.
 //
 //   node --test qa/demo/selftest_cdp.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -51,6 +53,46 @@ test("two pages open at once are each driven by their own Chrome", { timeout: 80
       assert.equal(await first.eval("document.title"), "first");
     } finally { await second.close(); }
   } finally { await first.close(); }
+});
+
+// A Chrome with a helper process that writes into the profile until a second after Chrome itself has ended.
+const LATE_WRITER = `
+for arg; do case $arg in --user-data-dir=*) profile=\${arg#*=};; esac; done
+printf %s "$profile" > "$0.profile"
+(
+  i=0; write() { i=$(((i+1)%50)); echo > "$profile/Default/late$i"; }
+  while kill -0 $$; do write; done
+  sleep 1 & late=$!
+  while kill -0 $late; do write; done
+) 2>/dev/null &
+exec "${REAL}" "$@"`;
+
+test("closing a page deletes the profile that Chrome's helpers still write to", { timeout: 80_000 }, async (t) => {
+  const openPage = await openPageWith(t, "writes", LATE_WRITER);
+  const page = await openPage("about:blank");
+  const profile = readFileSync(`${process.env.DEMO_CHROME}.profile`, "utf8");
+  assert.ok(existsSync(join(profile, "Default")), "Chrome has no profile to delete");
+  await page.close();
+  assert.ok(!existsSync(profile), "the profile is still there");
+});
+
+test("closing a page gives up after 5 s on a profile that cannot be deleted", { timeout: 80_000 }, async (t) => {
+  const openPage = await openPageWith(t, "refused", `exec "${REAL}" "$@"`);
+  const page = await openPage("about:blank");
+  let profile;
+  const refuse = async (path) => { profile = path; throw Object.assign(new Error("refused"), { code: "ENOTEMPTY" }); };
+  const mock = t.mock.method(fsPromises, "rm", refuse);
+  syncBuiltinESMExports();
+  const began = Date.now();
+  try {
+    await assert.rejects(page.close(), { code: "ENOTEMPTY" });
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const took = Date.now() - began;
+  await fsPromises.rm(profile, { recursive: true, maxRetries: 3, retryDelay: 100 });
+  assert.ok(took >= 5000 && took < 7000, `it gave up after ${took} ms`);
 });
 
 // What a server would answer, one copy a read.

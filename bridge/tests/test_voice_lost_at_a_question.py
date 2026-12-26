@@ -89,6 +89,69 @@ async def test_the_question_read_aloud_coming_back_with_no_reply_is_nothing_lost
     await app.session.close()
 
 
+async def test_a_correction_cut_short_to_the_apps_own_yes_is_lost_when_the_line_drops():
+    """The cloud wrote only "可以", which the app had just said; this computer heard the whole correction."""
+    app = await at_a_question()
+    correction = "可以但是改成发给李四不要发给张三"
+    app.live._app_said[0], app.live._overlap.until = "要发送吗？可以的话请说可以", app.live._clock() + 5
+    app.live._spotter.words = correction
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text="可以"), LiveEvent("closed", reason="ConnectionClosedError"))
+    app.live._overlap.until = 0.0
+    await said(app, "可以", ear(True, "可以"))
+    assert not allowed(app) and app.session._open_question() is not None
+    assert alerts(app)[0] == f"{SAY_AGAIN_ZH}: “{correction}”"
+    await app.session.close()
+
+
+@pytest.mark.parametrize("here", ["可以", ""])
+@pytest.mark.parametrize("speaks", [True, False])
+async def test_a_correction_that_only_the_cloud_heard_whole_is_lost_when_the_line_drops(here, speaks):
+    app = await at_a_question()
+    correction = "可以但是改成发给李四不要发给张三"
+    if speaks:
+        app.live._app_said[0], app.live._overlap.until = "要发送吗？可以的话请说可以", app.live._clock() + 5
+    app.live._spotter.words = here
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=correction), LiveEvent("closed", reason="ConnectionClosedError"))
+    app.live._overlap.until = 0.0
+    await said(app, "可以", ear(True, "可以"))
+    assert not allowed(app) and app.session._open_question() is not None
+    assert alerts(app)[0] == f"{SAY_AGAIN_ZH}: “{correction}”"
+    await app.session.close()
+
+
+@pytest.mark.parametrize("cloud", ["可以", "可以但是改成发给李四不要发给张三"])
+@pytest.mark.parametrize("speaks", [True, False])
+async def test_a_correction_that_the_ear_took_for_a_yes_before_the_line_dropped_does_not_settle_itself(cloud, speaks):
+    app = await at_a_question()
+    if speaks:
+        app.live._app_said[0], app.live._overlap.until = "要发送吗？可以的话请说可以", app.live._clock() + 5
+    app.live._spotter.words = "可以但是改成发给李四不要发给张三"
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=cloud), ear(True, "可以"), LiveEvent("closed", reason="ConnectionClosedError"))
+    app.live._overlap.until = 0.0
+    await said(app, "可以", ear(True, "可以"))
+    assert not allowed(app) and app.session._open_question() is not None
+    await app.session.close()
+
+
+@pytest.mark.parametrize("cloud, here", [
+    ("Yes, please go ahead and send it.", "YES PLEASE GO AHEAD AND SEND"), ("Yes, please go ahead and send it.", ""),
+    ("可以发送吧", "可以发送"),
+])
+async def test_a_yes_that_was_lost_counts_when_it_is_said_again_and_heard_the_same_way(cloud, here):
+    app = await at_a_question()
+    app.live._spotter.words = here
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=cloud), LiveEvent("closed", reason="ConnectionClosedError"))
+    app.live._spotter.words = here
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=cloud), ear(True, cloud), LiveEvent("turn_done"))
+    assert allowed(app)
+    await app.session.close()
+
+
 async def test_speech_too_faint_to_count_is_nothing_lost():
     app = await at_a_question()
     app.live._spotter.words = CHANGE

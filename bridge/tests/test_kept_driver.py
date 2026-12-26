@@ -436,7 +436,9 @@ async def test_a_plan_in_the_next_task_asks_about_a_button_the_last_task_read(wo
     desk = CalculatorDriver()
 
     def answer(name, inputs):
-        return desk(name, inputs).replace("button 8", words)
+        reply = desk(name, inputs)  # an action's reply is a list, its text blocks
+        return ([text.replace("button 8", words) for text in reply] if isinstance(reply, list)
+                else reply.replace("button 8", words))
 
     plan = tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(10, words.removeprefix("button "))]}))
     model = ScriptedModel([

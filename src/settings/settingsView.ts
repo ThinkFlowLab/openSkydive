@@ -16,6 +16,7 @@ import { notesPane } from "./notesPane";
 import { savedModels } from "./savedModels";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
 import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
+import { updatedNotice } from "./updatedNotice";
 import { VoicePane } from "./voicePane";
 
 export interface SettingsView {
@@ -44,6 +45,10 @@ export const LANGUAGES: [Exclude<Language, "auto">, string][] = [
 ];
 
 const isPane = (pane: string): pane is Pane => PANES.some((id) => id === pane);
+
+/** What the core opens on the first start of a newer version: the Updates page, with a notice. */
+const UPDATED = "updated";
+const paneOf = (asked: string): Pane => (asked === UPDATED ? "updates" : isPane(asked) ? asked : "models");
 
 const alert = (message: string): HTMLElement => el("p", { role: "alert", class: "alert" }, [message]);
 
@@ -384,7 +389,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const follow = (draw: Draw): void => stored.follow(draw);
   const locale = (): UiLocale => resolveUiLocale(stored.now.uiLanguage);
   const settingsText = (): SettingsText => textFor(stored.now);
-  let pane: Pane = isPane(initial) ? initial : "models";
+  let pane = paneOf(initial);
+  let justUpdated = initial === UPDATED;
   const body = el("section", { class: "pane" });
   const nav = el("nav");
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
@@ -742,8 +748,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async updates(into) {
       const text = settingsText();
-      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls, displayed);
+      const status = await api.updateStatus();
+      const update = updateLine(status, checking !== null, updateCalls, displayed);
       installMoved = update.moved;
+      if (justUpdated) into.append(await updatedNotice(status.current, api, displayed, () => (justUpdated = false)));
       into.append(
         update.line,
         toggle(text.updates.daily, "checkUpdates"),
@@ -807,7 +815,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
 
   const show = async (next: string): Promise<void> => {
-    pane = isPane(next) ? next : "models";
+    pane = paneOf(next);
+    justUpdated ||= next === UPDATED;
     await render();
   };
 
