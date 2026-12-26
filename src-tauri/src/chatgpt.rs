@@ -70,10 +70,14 @@ impl Entries for SystemVault {
     }
 }
 
+/// macOS asked the person: they chose Deny (errSecUserCanceled), or gave no right password (errSecAuthFailed).
+const REFUSED_BY_PERSON: [&str; 2] = ["-128", "-25293"];
+
 /// The system words its errors in a language of its own, so a person gets our sentence and the log the number.
 fn unusable(error: keyring::Error) -> Said {
-    eprintln!("openSkydive: the system keychain refused the ChatGPT sign-in (error {})", number_of(&error));
-    said!("core.chatgpt.keychain")
+    let number = number_of(&error);
+    eprintln!("openSkydive: the system keychain refused the ChatGPT sign-in (error {number})");
+    if REFUSED_BY_PERSON.contains(&number.as_str()) { said!("core.chatgpt.keychainRefused") } else { said!("core.chatgpt.keychain") }
 }
 
 /// The system's number for an error, as `Error { code: -25308, … }` on a Mac and `Error(5)` on Windows.
@@ -591,11 +595,14 @@ mod tests {
     #[test]
     fn a_keychain_that_refuses_is_told_in_our_words_and_logged_by_its_number() {
         let mac = r#"Error { code: -25308, message: "不允许用户进行交互操作。25 " }"#;
-        for (debug, number) in [(mac, "-25308"), ("Error(1312)", "1312"), ("Locked", "unknown")] {
+        let (denied, no_password) = ("Error { code: -128, message: \"x\" }", "Error { code: -25293, message: \"x\" }");
+        let (keychain, refused) = ("core.chatgpt.keychain", "core.chatgpt.keychainRefused");
+        for (debug, number, code) in [(mac, "-25308", keychain), ("Error(1312)", "1312", keychain), ("Locked", "unknown", keychain),
+                                      (denied, "-128", refused), (no_password, "-25293", refused)] {
             for error in [keyring::Error::PlatformFailure(Box::new(System(debug))), keyring::Error::NoStorageAccess(Box::new(System(debug)))] {
                 assert_eq!(number_of(&error), number);
                 let told = unusable(error);
-                assert_eq!(told.code(), Some("core.chatgpt.keychain"));
+                assert_eq!(told.code(), Some(code));
                 assert!(told.english().is_ascii() && !told.english().contains(number), "{told}");
             }
         }
