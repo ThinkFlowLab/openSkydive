@@ -542,19 +542,34 @@ def _build_cached_every_app_code(
 
 def _found_linux_window(app_class: str, title: str, then: list[str]) -> str:
     """For Linux, whose driver has no list of windows: a read of the app names them, and ``then`` is done only when one has
-    ``title``. It finds ``app``, its window as ``found[0]``, and ``windows()``, which says whether each still has the title."""
+    ``title``. It finds ``app``, its window as ``found[0]``, and ``windows()``, which says whether each still has the title.
+    The title of a window whose tree is shown stands on the first line of the tree only. An app that tells the system what is
+    in its windows goes by the name it gives itself ("Google Chrome"), any other by the class of its window ("Google-chrome")."""
+    in_body = rf"^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\([^()]*\) )?\"?{re.escape(title)}\"?(?:, |$)"
     return "\n".join([
+        "import re",
         "import time",
         f"wanted = {json.dumps(json.dumps(title, ensure_ascii=False), ensure_ascii=False)}",
-        f"app = computer.app({json.dumps(app_class, ensure_ascii=False)})",
+        f"in_body = {json.dumps(in_body, ensure_ascii=False)}",
         "def windows():",
-        "    lines = [line for line in app.read(view='tree').text.splitlines() if line.startswith('Window ') and 'window=' in line]",
-        "    return {int(line.rsplit('window=', 1)[1].split()[0].rstrip('.;,')): wanted in line for line in lines}",
+        "    lines = app.read(view='tree', full=True).text.splitlines()",
+        "    root = next((line for line in lines if re.match('[0-9]+ ', line)), '')",
+        "    shown = {}",
+        "    for line in lines:",
+        "        if re.match('Window [0-9]+[:,] ', line) and 'window=' in line:",
+        "            ref = int(line.rsplit('window=', 1)[1].split()[0].rstrip('.;,)'))",
+        "            shown[ref] = wanted in line or (line.startswith('Window ' + str(ref) + ', App: ') and re.search(in_body, root) is not None)",
+        "    return shown",
         "t0 = time.perf_counter()",
-        "try:",
-        "    found = [ref for ref, same in windows().items() if same]",
-        "except Exception:",
-        "    found = []",
+        "found = []",
+        *(line for name in dict.fromkeys((app_class, app_class.replace("-", " "))) for line in (
+            "if not found:",
+            f"    app = computer.app({json.dumps(name, ensure_ascii=False)})",
+            "    try:",
+            "        found = [ref for ref, same in windows().items() if same]",
+            "    except Exception:",
+            "        found = []",
+        )),
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "if len(found) != 1:",
         f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",

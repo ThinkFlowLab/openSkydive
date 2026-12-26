@@ -146,7 +146,7 @@ class LinuxApp:
     def __init__(self, titles: list[str], after: list[str]):
         self._titles, self._after, self.sent = titles, after, []
 
-    def read(self, *, view: str) -> SimpleNamespace:
+    def read(self, *, view: str, full: bool) -> SimpleNamespace:
         lines = [f'Window {ref}: {json.dumps(title, ensure_ascii=False)} (not expanded); window={ref}' for ref, title in enumerate(self._titles)]
         return SimpleNamespace(text="\n".join(['App: "Google-chrome".', *lines, "Tree: not expanded."]))
 
@@ -164,7 +164,7 @@ def run_on_linux(words: str, titles: list[str], after: list[str]) -> tuple[list[
     computer = SimpleNamespace(app=lambda name: asked.append(name) or app)
     with contextlib.redirect_stdout(said):
         exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
-    assert asked == ["Google-chrome"]
+    assert asked[0] == "Google-chrome" and set(asked[1:]) <= {"Google chrome"}
     return app.sent, said.getvalue()
 
 
@@ -185,6 +185,38 @@ def test_linux_sends_the_keys_to_the_window_with_that_title_or_nowhere(words, ti
     keys, printed = run_on_linux(words, titles, after)
     assert keys == sent
     assert said in printed.splitlines()
+
+
+OPEN = """Window 1, App: "Google Chrome" (window scope); computer.app('application:6').read(window=1).
+Window 0: "Other - Google Chrome" (outside read scope); window=0
+Tree: full
+0 window (reports focus) Say "hi" - Google Chrome, Actions: "x"
+\t1 button Say "hi" - Google Chrome
+"""
+
+
+@pytest.mark.parametrize("change, said", (
+    (("", ""), MARKER_SENT),
+    (("window (reports focus) Say", 'frame Say'), MARKER_SENT),
+    (("window (reports focus) Say", "window (reports focus) More: Say"), ABORT_PREFIX + "missing"),
+    (('Chrome, Actions: "x"', "Chrome and more"), ABORT_PREFIX + "missing"),
+))
+def test_on_linux_the_window_whose_tree_is_shown_has_its_title_there_and_the_app_the_name_it_gives_itself(change, said):
+    step = plan("zoom in", target=Target("chrome", 9, HI, program="Google-chrome"), scope=EveryApp(), platform="linux")
+    sent, out = [], io.StringIO()
+
+    def read(**_: object) -> SimpleNamespace:
+        return SimpleNamespace(text=OPEN.replace(*change))
+
+    def unknown(**_: object) -> None:
+        raise RuntimeError("Application selector has no unique match: Google-chrome")
+
+    apps = {"Google-chrome": SimpleNamespace(read=unknown),
+            "Google chrome": SimpleNamespace(read=read, press_key=lambda keys, window: sent.append((keys, window)))}
+    with contextlib.redirect_stdout(out):
+        exec(step.code, {"computer": SimpleNamespace(app=apps.__getitem__)})  # noqa: S102 - our own generated code
+    assert said in out.getvalue().splitlines()
+    assert sent == ([("ctrl+=", 1)] if said == MARKER_SENT else [])
 
 
 def test_an_app_the_linux_driver_cannot_read_gets_no_key():

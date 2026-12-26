@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import time
 from dataclasses import replace
 
@@ -18,7 +19,17 @@ from .messages import Message
 from .plan_runner import Reply
 from .plan_steps import element_read_code
 
+# The app of the window that was read, by the driver's own name for the running program, which no other app shares.
+_READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.$")
 SHOWS_WITHIN_S = 1.0  # after a click: how long its effect may take to show
+
+
+def _app_of(tree: str) -> int | str | None:
+    binding = _parse_binding(({"text": tree},))
+    if binding is not None:
+        return binding[0]
+    named = _READ_FROM.search(tree)
+    return named[1] if named is not None else None
 
 
 class AimedAgent(InstantAgent):
@@ -36,8 +47,7 @@ class AimedAgent(InstantAgent):
         if found is None:
             raise WindowNotFound("unsure")
         authorize.saw(seen.text)  # the words by which the gate judges the click
-        binding = _parse_binding(({"text": seen.text},))
-        self._app = binding[0] if binding is not None else step.target.program or step.target.app
+        self._app = _app_of(seen.text) or step.target.program or step.target.app
         self._command, self._control = command, found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
         if command.so is not None and command.so(found):
