@@ -634,7 +634,7 @@ class CounterDriver:
         driver = self
 
         class App:
-            def point(self, xy):
+            def point(self, xy, window=None):
                 return xy
 
             def click(self, at=None):
@@ -693,6 +693,9 @@ async def counter(*codes):
     COUNTER + "def go(n):\n    if n:\n        app.click(at=(830, 298))\n        go(n - 1)\ngo(7)",  # recursion
     COUNTER + "def add():\n    app.click(at=app.point((830, 298)))\n" + "add()\n" * 7,  # one function, called 7 times
     COUNTER + "while True:\n    app.click(at=(830, 298))",
+    # seven click lines, each with its own name for the same point
+    COUNTER + "".join(f"p{i} = app.point((830, 298))\napp.click(at=p{i})\n" for i in range(7)),
+    COUNTER + "".join(f"p{i} = app.point((830, 298), window=0)\napp.click(at=p{i})\n" for i in range(7)),
 ])
 async def test_repro_the_counter_loop_never_clicks_the_paid_button_unasked(code):
     """Before: the gate looked at the call once, before it ran, when the button still read "+ 加一件"; the loop then
@@ -704,14 +707,12 @@ async def test_repro_the_counter_loop_never_clicks_the_paid_button_unasked(code)
 
 
 @pytest.mark.xfail(strict=True, reason="known gap, not in this PR: a click at a point has no label for the gate to "
-                   "read (counter.html is drawn on a canvas), so clicks the model sends one a call, or written with "
-                   "different names, still reach the paid button unasked; a check of the text under the point before "
+                   "read (counter.html is drawn on a canvas), so clicks the model sends one a call "
+                   "still reach the paid button unasked; a check of the text under the point before "
                    "each click is the follow-up")
 @pytest.mark.parametrize("codes", [
     # what the refusal asks for: one click a call, then a read
     [COUNTER + "app.click(at=app.point((830, 298)))\nprint(app.read().text)"] * 7,
-    # seven click lines, each with its own name for the same point
-    [COUNTER + "".join(f"p{i} = app.point((830, 298))\napp.click(at=p{i})\n" for i in range(7))],
 ])
 async def test_the_counter_s_paid_button_is_still_reached_by_clicks_the_gate_cannot_label(codes):
     driver, _ = await counter(*codes)
@@ -729,6 +730,7 @@ async def test_the_counter_s_paid_button_is_still_reached_by_clicks_the_gate_can
     "def hit():\n    app.click(at=(1, 1))\nfor _ in range(3):\n    hit()",
     "def hit(p):\n    app.click(at=p)\nhit((1, 1))\nhit((1, 1))",
     "app.click(at=(830, 298))\napp.click(at=(830, 298))",
+    "p = (830, 298)\napp.click(at=p)\napp.click(at=app.point((830, 298)))",
     "app.element(5).click(); app.element(5).click()",
     "for t in iter([1, 2]):\n    app.click(at=(1, 1))\nprint(app.read().text)",
 ])
@@ -747,6 +749,14 @@ def test_the_refusal_names_only_the_tools_the_model_has():
 
 @pytest.mark.parametrize("code", [
     "app.click(at=(830, 298))\nprint(app.read().text)",  # one click, then read
+    "p = (1, 1)\nq = (2, 2)\napp.click(at=p)\napp.click(at=q)",  # two points with names
+    "p = app.point((1, 1), window=0)\nq = app.point((1, 1), window=2)\napp.click(at=p)\napp.click(at=q)",  # two windows
+    "p = q.pop()\nr = q.pop()\napp.click(at=p)\napp.click(at=r)",  # names of what is not a written point
+    "app.click(at=app.point(p))\napp.click(at=app.point(q))",
+    "computer.click(target=a.point((1, 1)))\ncomputer.click(target=b.point((1, 1)))",  # two apps
+    "p = a.point((1, 1))\nq = b.point((1, 1))\ncomputer.click(target=p)\ncomputer.click(target=q)",
+    "computer.click(at=computer.point((1, 1)))\ncomputer.click(at=app.point((1, 1)))",  # the screen, then a window
+    "computer.click(at=(1, 1))\ncomputer.click(at=computer.point((1, 1)))",  # the screen's own units, then a picture's
     "app.element(3).click()\napp.element(5).click()",  # two different elements, once each
     # a different target each turn (2188 calls of the 12-16..12-19 runs: 219 such loops, none a repeat)
     "for e in (116, 127, 128):\n    if e == 127:\n        continue\n    app.element(e).click()",
