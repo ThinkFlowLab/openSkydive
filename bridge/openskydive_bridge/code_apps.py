@@ -32,6 +32,7 @@ HARMLESS = frozenset({"scroll", "focus", "reopen", "close", "close_window", "rel
 # Where a held drag goes next. Its release drops there, so the move is what counts: one held through ``computer`` may
 # end in any app, one an app began stays in that app's window.
 MOVES = frozenset({"move_to", "move_and_observe"})
+DRAGS = MOVES | {"drag", "drag_point", "begin_drag"}
 POINTS = frozenset(INPUT_METHODS) - TYPES - HARMLESS - MOVES
 
 # These leave the keys in another place than before, though they send nothing themselves.
@@ -108,6 +109,7 @@ class Site:
     elements: Values = _NONE  # every element it may act on, also one a name holds
     window: object = None  # the window the call names; ``UNKNOWN`` when that is not a plain number
     plain: bool = False  # a left click, once
+    onto: bool = False  # a drag that begins or ends on an element, rather than between two places
 
 
 @dataclass
@@ -467,7 +469,7 @@ class _Reader:
         self.site(node, method, _each_told(targets), None, None, True)
 
     def input(self, node: ast.expr, base: Values, method: str, inner: ast.expr, call: ast.Call | None) -> None:
-        given: Values = _NONE
+        given = aimed = _NONE
         text = pointed = None
         if call is not None:
             text = self.text(method, call)
@@ -489,7 +491,7 @@ class _Reader:
         window = next((k.value for k in call.keywords if k.arg == "window"), None) if call is not None else None
         self.site(node, method, apps, text, pointed or _element_of(inner), _COMPUTER in base, elements,
                   window.value if isinstance(window, ast.Constant) else UNKNOWN if window is not None else None,
-                  call is not None and _plain_click(call))
+                  call is not None and _plain_click(call), any(isinstance(v, _Element) for v in aimed | base))
 
     def text(self, method: str, call: ast.Call) -> str | None:
         if method not in TYPES or any(isinstance(a, ast.Starred) for a in call.args):
@@ -501,9 +503,10 @@ class _Reader:
         return texts[0] if len(values) == 1 and texts else None
 
     def site(self, node: ast.AST, method: str, apps: Values, text: str | None, element: int | None,
-             shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False) -> None:
+             shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False,
+             onto: bool = False) -> None:
         place = (getattr(node, "end_lineno", 0) or 0, getattr(node, "end_col_offset", 0) or 0)
-        new = Site(method, apps, text, element, place, shared, elements, window, plain)
+        new = Site(method, apps, text, element, place, shared, elements, window, plain, onto)
         key = (id(node), method)
         self.sites[key] = _merged(self.sites.get(key), new)
 
@@ -586,7 +589,7 @@ def _merged(old: Site | None, new: Site) -> Site:
     text = new.text if old.text == new.text else None
     window = new.window if old.window == new.window else UNKNOWN
     return Site(new.method, old.apps | new.apps, text, new.element, new.place, new.shared,
-                old.elements | new.elements, window, old.plain and new.plain)
+                old.elements | new.elements, window, old.plain and new.plain, old.onto or new.onto)
 
 
 def _only_apps(values: Values) -> bool:

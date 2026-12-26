@@ -27,21 +27,23 @@ from .gate import (
     points_at_screen,
     points_globally,
     presses_keys,
+    shows_its_input,
     takes_over_input,
     used_global_input,
 )
-from .code_apps import Reading
+from .code_apps import DRAGS, CodeApps, Reading
 from .element_labels import ElementLabels, result_text
 from .element_numbers import element_numbers
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
+from .plan_steps import SECRET, normalize_chord, risky_chord
 from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
 from .app_names import AppNames
-from .runs_commands import SOME_APP, TYPES, Apps, CommandInput, Found, Reader, _shown, _straight
+from .runs_commands import SOME_APP, TYPES, Apps, CommandInput, Found, Reader, _shown, _straight, pastes
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -64,6 +66,7 @@ log = logging.getLogger(__name__)
 # when the step is sent.
 READ_APPS_S = 10.0
 LIST_APPS = "print(computer.list_apps())"
+DELETES = ("delete", "backspace")  # how the names of the keys end that delete what is chosen: "forward_delete" too
 TOO_OFTEN = 3  # steps in a row not run for want of knowing where their input goes, before the model is told to give up
 GIVE_UP = (" This is the {count}. step in a row that was not run. Do not try it again: tell the user which step was not done and "
            "why, and do not say it is done.")
@@ -523,6 +526,7 @@ class Authorizer:
         self._not_run_in_a_row = 0
         self._undone: list[_Undone] = []  # steps not run (``_not_run``)
         self._apps_read_at = 0.0  # when the last read of them began
+        self._handed_over: tuple[int, int] | None = None  # the ``_moment`` of a yes to take over for the whole task
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
     async def __call__(
@@ -619,9 +623,19 @@ class Authorizer:
         untold, command = (command, None) if isinstance(command, str) else (None, command)
         numbers = element_numbers(code, names)
         apps = self._apps_of(code, names)
-        decision = self._gate.check(title, code, taking_over, risky=risky,
+
+        def judged(handed_over: bool) -> Decision | OutOfScope:
+            return self._gate.check(title, code, taking_over, risky=risky,
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
-                                    always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
+                                    always_ask=always_ask or command is not None, kept=self._kept.used_by(code),
+                                    handed_over=handed_over)
+
+        decision = judged(False)
+        # Asked about for the takeover alone: one yes is for the whole task.
+        only_takeover = decision is Decision.CONFIRM and self._shows_no_harm(code, reading) and judged(True) is Decision.ALLOW
+        covered = only_takeover and self._handed_over == self._moment
+        if covered:
+            decision = Decision.ALLOW
         if command is not None and decision is Decision.ALLOW:
             decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
         match decision:
@@ -632,9 +646,11 @@ class Authorizer:
                 return NOT_RUN[self._gate.mode]
         if untold is not None:
             return self._not_run(title, reading, untold)
-        if decision is Decision.ALLOW and not numbers.known and self._gate.check(
-                title, code, taking_over, label=self._labels.asked_about(apps),
-                kept=self._kept.used_by(code)) is Decision.CONFIRM:
+        unclear = not numbers.known and self._gate.check(
+            title, code, taking_over, label=self._labels.asked_about(apps), kept=self._kept.used_by(code),
+            handed_over=only_takeover) is Decision.CONFIRM
+        only_takeover = only_takeover and not unclear  # a yes to a step that may press such a button is for that step
+        if decision is Decision.ALLOW and unclear:
             return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
         if agreed and decision is Decision.CONFIRM:
             decision = Decision.ALLOW  # asked when the repeated clicking began
@@ -653,15 +669,20 @@ class Authorizer:
         question = title if command is None else self._command_question(title, command, shown)
         if command is not None:
             shown = {**(shown or {}), "whole": True}  # the overlay allows it only once all of it was on screen
-        if asked and not await self._ask(question, taking_over, keys and not aimed_here, shown):
+        if asked and not await self._ask(question, taking_over, keys and not aimed_here, shown, only_takeover):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+        if asked and only_takeover and self._confirmations.withdrawals == withdrawn:
+            self._handed_over = self._moment
         if self.counts_as_input(code) and (taking_over or continuing or not self._hands_only_taking_over):
             await self._hands_off_first()
         if self._confirmations.withdrawals != withdrawn:
             return STEERED_NOTE  # a new instruction came while it waited (a pause, your hands): it never runs
+        if covered and self._handed_over != self._moment:  # a pause while it waited ended the yes it was let go by
+            return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat, preview=preview,
+                                       screen_text=screen_text, target=target, quick=quick, names=names)
         if agreed and not (self._agreed(repeat) and repeat.covers(code)):
             return REPEAT_ENDED  # paused, stopped or revoked while it waited: the agreement does not outlast that
         # Handing back focus and Esc can both yield to the microphone. Even a quick
@@ -671,9 +692,9 @@ class Authorizer:
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
         # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
-        # handed the focus to another app.
-        if asked and self._agent_app is not None and points_at_screen(code):
-            if not await self._in_front(self._agent_app, settle=True):
+        # handed the focus to another app, and in a task that was given the mouse, another app may have come up.
+        if (asked or covered) and self._agent_app is not None and points_at_screen(code):
+            if not await self._in_front(self._agent_app, settle=asked):
                 return self._pointer_not_run(self._front())
         # An app may have opened a command line while a question or a pause was waited out: look once more.
         if reading is not None and command is None and time.monotonic() - self._apps_read_at > LOOK_AGAIN_S:
@@ -992,10 +1013,33 @@ class Authorizer:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         unsure = bool(self.outcome and self.outcome.asking)
-        if self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
-                            always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
-            return True
-        return (await self._runs_command(code))[1] is not None
+        reading, command = await self._runs_command(code)
+        handed_over = self._handed_over == self._moment and self._shows_no_harm(code, reading)
+        return command is not None or self._gate.check(
+            title, code, taking_over, label=self._labels.to_ask_about(code), always_ask=unsure,
+            kept=self._kept.used_by(code), handed_over=handed_over) is Decision.CONFIRM
+
+    def _shows_no_harm(self, code: str, reading: Reading | None) -> bool:
+        """Whether taking over is the only thing to ask of this step, as far as its input goes: the code shows all of it,
+        and no key of it deletes or is a shortcut not known to be harmless, no text goes to a password field, and nothing
+        is dropped where that may delete, move or send it. The words of the step are the gate's to judge."""
+        if self._kept.used_by(code) or not shows_its_input(code):
+            return False
+        sites = (reading or CodeApps().read(code)).sites
+        if any(site.method in DRAGS for site in sites) and not (
+                self._commands is not None and reading is not None and self._commands.drags_in_place(reading)):
+            return False
+        if self._commands is not None and reading is not None and self._commands.may_run_unseen(reading):
+            return False
+        for site in sites:
+            key = site.method == "press_key"
+            if key and (site.text is None or risky_chord(site.text) or normalize_chord(site.text).endswith(DELETES)):
+                return False
+            types = site.method in TYPES and not key or key and (len(site.text) == 1 or pastes(site))
+            if types and any(map(
+                    SECRET.search, self._labels.words(site.element) if site.element is not None else self._labels.read())):
+                return False
+        return True
 
     def saw(self, result, *, added: bool = False) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
@@ -1344,12 +1388,14 @@ class Authorizer:
         self._arbiter.signal(user_input(YOU_MOVED))
         await self._arbiter.admit()
 
-    async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None) -> bool:
+    async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None,
+                   whole_task: bool = False) -> bool:
         request_id, answer = self._confirmations.open()
         outcome, withdrawn = self.outcome, self._confirmations.withdrawals
         if taking_over:
             into = self._name(self._keys_go_to) if keys else None
-            question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
+            hand_pauses = bool(getattr(self._hands_off, "sees_pointer", False))
+            question, allow = take_over_question(title, into, whole_task, hand_pauses), TAKE_OVER_ALLOW
         else:
             question, allow = question_for(title), allow_label(title)
         self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))

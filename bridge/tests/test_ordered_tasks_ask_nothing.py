@@ -124,6 +124,36 @@ async def test_with_numbers_this_task_has_not_listed_every_step_runs_too(tmp_pat
     assert run.questions == []
 
 
+def place(app, x, y, window, more=""):
+    return f"app = computer.app({app})\np = app.point(({x}, {y}), window={window})\ncomputer.click(target=p{more})"
+
+
+TWICE = ", options=ClickOption(count=2)"
+# The same tasks where the model takes the real mouse and keyboard: the app keys go to, and the steps.
+WITH_THE_MOUSE = {
+    "work out 1+100": ("计算器", [place(11, 40, 40, 0), 'computer.type_text("1+100=")']),
+    "work out 135×565 instead": ("计算器", [place(11, 40, 40, 0), 'computer.press_key("Escape")', 'computer.type_text("135*565=")']),
+    "write 123": ("notepad", [place(3, 40, 90, 0), 'computer.type_text("123")']),
+    "open This PC": ("explorer", [place(1, 40, 40, 0, TWICE)]),
+    "go into drive C": ("explorer", [place(1, 705, 512, 1, TWICE)]),
+    "make a folder and name it ABC": ("explorer", [
+        place(1, 800, 1000, 1), 'computer.press_key("ctrl+shift+n")', 'computer.type_text("ABC")', 'computer.press_key("enter")']),
+}
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+@pytest.mark.parametrize("name", WITH_THE_MOUSE)
+async def test_with_the_real_mouse_and_keyboard_a_task_asks_once(tmp_path, monkeypatch, name, terminal):
+    run = await task(tmp_path, terminal)
+    app, codes = WITH_THE_MOUSE[name]
+    run.computer._system._front = {"计算器": SUM, "notepad": NOTE, "explorer": FOLDER}[app]  # noqa: SLF001
+    monkeypatch.setattr(run.step, "_name", lambda who: app)
+    for code in codes:
+        assert await go(run, code, name) is None
+        run.step._aimed = True  # noqa: SLF001 - no front app is read here
+    assert run.questions == [f"Take over your mouse and keyboard for the rest of this task, beginning with this step: {name}?"]
+
+
 # --- one app under every name it has ----------------------------------------------------------------------------------
 
 EVERY_NAME = {"its program": "explorer", "its file": "explorer.exe", "its path": "C:\\Windows\\explorer.exe",
@@ -166,21 +196,19 @@ async def test_a_folder_clicked_made_and_named_in_one_step_runs(tmp_path, name):
     assert run.questions == []
 
 
-CLICKS = {"right": ("options=ClickOption(button='right'), ", False), "middle": ("options=ClickOption(button='middle'), ", False),
-          "right by a word": ("button='right', ", False), "with a key": ("modifiers=['shift'], ", False), "plain": ("", True)}
+CLICKS = {"right": "options=ClickOption(button='right'), ", "middle": "options=ClickOption(button='middle'), ",
+          "right by a word": "button='right', ", "with a key": "modifiers=['shift'], ", "plain, on a menu button say": ""}
 
 
 @pytest.mark.parametrize("through", ["app", "computer"])
 @pytest.mark.parametrize("click", CLICKS)
 async def test_a_letter_after_a_click_that_may_open_a_menu_is_not_typed_in_the_same_step(tmp_path, click, through):
     """D is Delete in a file's menu. In a step of its own the open menu is seen, and it is asked about."""
-    options, runs = CLICKS[click]
+    options = CLICKS[click]
     run = await explorer(tmp_path)
     note = await run.step("Go on", f'app = computer.app("explorer")\n{through}.click(at=app.point((800, 300), window=1), {options}'
                                    'window=1)\napp.type_text("d", window=1)')
-    assert (note is None) == runs and (runs or note == MAY_HAVE_MOVED)
-    assert len(run.questions) == (runs and through == "computer")  # that one takes the mouse over
-    run.questions.clear()
+    assert note == MAY_HAVE_MOVED and run.questions == []
     run.computer._system._open_lines = [FOLDER]  # noqa: SLF001
     assert await run.asked('computer.app("explorer").type_text("d", window=1)') == 1
 
@@ -206,9 +234,9 @@ async def test_an_enter_with_no_window_named_ends_a_name_only_where_that_is_open
 # --- a click and then typing, in one step -----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
-@pytest.mark.parametrize("app, runs", [("notepad", True), ("Code", False), ("explorer", False)])
-async def test_text_after_a_click_runs_and_a_line_does_where_no_command_line_can_open(tmp_path, app, runs, terminal):
-    for text, sent in (("hello", True), ("hello\\nthere", runs)):
+@pytest.mark.parametrize("app, texts, runs", [("notepad", True, True), ("Code", True, False), ("explorer", False, False)])
+async def test_text_after_a_click_runs_and_a_line_does_where_no_command_line_can_open(tmp_path, app, texts, runs, terminal):
+    for text, sent in (("hello", texts), ("hello\\nthere", runs)):
         run = await task(tmp_path, terminal)
         run.computer._system._processes.append(Process(90, 10, "Code.exe"))  # noqa: SLF001
         run.computer._system._windows.append(Window(900, 90, "Chrome", "a.py - Visual Studio Code"))  # noqa: SLF001

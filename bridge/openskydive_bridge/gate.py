@@ -460,6 +460,23 @@ def takes_over_input(code: str) -> bool:
     )
 
 
+def shows_its_input(code: str) -> bool:
+    """Whether the code shows each input it sends: a call of a method on ``computer`` or on an object it names, and nothing
+    handed on, kept for later, or reached another way."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    if any(_sdk_imports(tree)) or _reaches_indirectly(tree):
+        return False
+    nodes = list(ast.walk(tree))
+    used = {id(node.value) for node in nodes if isinstance(node, ast.Attribute)}
+    called = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
+    if any(id(taken) not in called or not isinstance(taken, ast.Attribute) for taken in input_taken(tree)):
+        return False
+    return not any(isinstance(node, ast.Name) and node.id in ("computer", "Computer") and id(node) not in used for node in nodes)
+
+
 def _sdk_imports(tree: ast.AST) -> tuple[bool, set[str], set[str]]:
     """Whether the code imports the SDK in a way that can reach Computer, and the names that gives
     ``computer`` and ``Computer``.
@@ -714,7 +731,8 @@ def presses_keys(code: str) -> bool:
     return bool(_PRESS_KEY.search(code))
 
 
-def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False) -> bool:
+def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False,
+                       handed_over: bool = False) -> bool:
     """Whether the user should be asked before this call runs.
 
     Best effort: it reads the words the model chose for the step, and ``label``, what the app showed on
@@ -724,10 +742,12 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
     words not above.
     takes_over: the caller already counts this step as taking over (see Authorizer).
     kept: the code uses a name an earlier step left that may send input (kept_names.py).
+    handed_over: the user already gave the task the mouse and keyboard, so taking them over is no reason to ask.
     """
     if not _sends(code, kept):
         return False
-    return takes_over or takes_over_input(code) or risky_words(title) or risky_words(code) or risky_element(label)
+    return (not handed_over and (takes_over or takes_over_input(code)) or risky_words(title) or risky_words(code)
+            or risky_element(label))
 
 
 class Gate:
@@ -752,9 +772,11 @@ class Gate:
         return self._mode
 
     def check(self, title: str, code: str, takes_over: bool = False, *, risky: bool = False,
-              label: str = "", always_ask: bool = False, kept: bool = False) -> Decision | OutOfScope:
+              label: str = "", always_ask: bool = False, kept: bool = False,
+              handed_over: bool = False) -> Decision | OutOfScope:
         """``always_ask``: ask even with confirmations off (repeated clicking that holds your mouse a while).
-        ``kept``: the code uses a name an earlier step left that may send input (kept_names.py)."""
+        ``kept``: the code uses a name an earlier step left that may send input (kept_names.py).
+        ``handed_over``: see ``needs_confirmation``."""
         sends = _sends(code, kept)
         # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.
         if sends and self._mode != "act":
@@ -770,6 +792,7 @@ class Gate:
             return Decision.ALLOW
         if always_ask:
             return Decision.CONFIRM
-        if self._confirm_all or (self._confirm and (risky or needs_confirmation(title, code, takes_over, label, kept))):
+        if self._confirm_all or (self._confirm and (risky or needs_confirmation(
+                title, code, takes_over, label, kept, handed_over))):
             return Decision.CONFIRM
         return Decision.ALLOW

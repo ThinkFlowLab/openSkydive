@@ -226,20 +226,6 @@ def click(app):
     return f'computer.click(target=computer.app("{app}").point((5, 5), window=0))'
 
 
-@MISJUDGED
-async def test_taking_over_the_mouse_is_asked_about_once_for_an_app():
-    run = Run()
-    assert [await run.asked(click("Notepad")) for _ in range(3)] == [1, 0, 0]
-
-
-async def test_taking_it_over_is_asked_about_again_after_a_pause_and_for_another_app():
-    run = Run()
-    assert await run.asked(click("Notepad")) == 1
-    assert await run.asked(click("Calculator")) == 1
-    run.arbiter.epoch += 1  # paused, and resumed since
-    assert await run.asked(click("Notepad")) == 1
-
-
 async def test_a_click_that_sends_is_asked_about_after_a_yes_to_the_mouse():
     run = Run()
     assert await run.asked(click("Notepad")) == 1

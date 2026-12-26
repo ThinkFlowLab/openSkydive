@@ -363,6 +363,10 @@ class ElementLabels:
         earlier = (words for n, words in self._earlier.risky.items() if not self._elsewhere(n, apps))
         return "\n".join(dict.fromkeys(w for words in chain(self._task.risky.values(), earlier) for w in words))
 
+    def read(self) -> Iterator[str]:
+        """Every label this task read."""
+        return chain.from_iterable(chain(self._task.words.values(), self._task.risky.values()))
+
     def _elsewhere(self, number: int, apps: set[str] | None) -> bool:
         """Whether this element is surely in none of these apps: each is one that was read, under another name."""
         return bool(apps) and apps <= self._apps and number in self._app and self._app[number] not in apps
@@ -610,6 +614,27 @@ _ELEMENT_READ = re.compile(r"\s*Element (\d+)[ \t]*:")
 _APP_READ = re.compile(r'^(?:App: |Window \d+[^\n]*, App: )"([^"\n]+)"', re.M)
 _ELEMENT_HEAD = re.compile(r"^Element \d+[ \t]*:[ \t]*$")
 _TREE_LINE = re.compile(r"^Tree: ")
+
+
+# Roles that a window has also where the app draws the rest itself, as one that shows another computer's screen does.
+_FRAME = frozenset({"window", "pane", "group", "title bar", "menu bar", "menu item", "toolbar", "tool bar", "button", "image",
+                    "scroll bar", "custom", "unknown"})
+
+
+def content_shown(text: str) -> dict[str, bool]:
+    """The apps whose windows these trees show, by the driver's name, and whether the last tree of each shows anything in
+    it: a text, a field, a list. A tree with the changes alone tells of an app only when it does."""
+    shown: dict[str, bool] = {}
+    text = without_element_reads(text)
+    heads = [*_APP_READ.finditer(text)]
+    for head, following in zip(heads, [*heads[1:], None]):
+        tree = text[head.end():following.start() if following else None]
+        if "Tree:" not in tree or len(tree) > MAX_TEXT:
+            continue
+        some = any(_role_and_name(words)[0] not in _FRAME for labels in tree_labels(tree).values() for words in labels)
+        if some or "Tree: full" in tree:
+            shown[head[1]] = some
+    return shown
 
 
 def without_element_reads(text: str) -> str:

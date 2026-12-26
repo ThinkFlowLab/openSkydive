@@ -36,8 +36,9 @@ from functools import reduce
 from typing import Callable, Iterable, Mapping
 
 from .app_names import AppNames
+from .element_labels import content_shown
 from .messages import Message
-from .code_apps import FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
+from .code_apps import DRAGS, FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
 
 log = logging.getLogger(__name__)
 
@@ -167,8 +168,10 @@ class CommandInput:
         self._process: dict[str, frozenset[str]] = {}  # the process that had such a title then (``Apps.windows``)
         self._unplaced: dict[str, frozenset[str]] = {}  # no window had it: every process with a window then
         self._windows: dict[tuple[str, int], str] = {}  # the title of an app's window, by the app's name and its number
+        self._content: dict[str, bool] = {}  # whether the last tree read of an app showed anything in its window
         self._keys_app: str | None = None
         self._front_told = True
+        self._seen = UNREAD  # the apps, as last read
         self._pointed: frozenset = frozenset()  # the apps of the last click through ``computer``: keys may go there
         # The command the user just agreed to have typed, so the Enter that runs it is not asked about again.
         self._typed: tuple[_Place, object] | None = None
@@ -184,6 +187,7 @@ class CommandInput:
         """Note the names of the apps whose ids this result shows. An id shown with two names stands for neither: a
         text on the screen that looks like the driver's line cannot give a terminal's id another app's name.
         ``asked``: the name of the one app that was read, which the driver may show under another."""
+        self._content |= {plain(name): some for name, some in content_shown(text).items()}
         titles: dict[str, set[str]] = {}
         for number, title, name, _, selector in _WINDOW.findall(text):
             title, name = _unquoted(title), _unquoted(name)
@@ -199,7 +203,7 @@ class CommandInput:
 
     def _note(self, apps: Apps, keys_app: str | None) -> None:
         """What the check goes by: the app keys go to, and which process each app is whose windows were just shown."""
-        self._keys_app, self._front_told = keys_app, apps.front_known
+        self._keys_app, self._front_told, self._seen = keys_app, apps.front_known, apps
         for name, asked in [*self._new.items()] if apps.windows else ():
             process = frozenset().union(*(apps.windows.get(title, ()) for title in self._titles[name]))
             if not process and not asked:
@@ -270,6 +274,31 @@ class CommandInput:
         except Exception:  # noqa: BLE001 - then it is not known
             log.warning("Could not read what an app just opened is", exc_info=True)
             return False
+
+    def drags_in_place(self, reading: Reading) -> bool:
+        """Whether every drag of this step goes from one place to another in one app that keeps no files: it draws,
+        selects or moves a slider there. Another may drop something where that deletes, moves or sends it: a drag onto an
+        element, to another app or a bare place of the screen, one held, or one in a file manager, if any is known."""
+        return all(site.method in ("drag", "drag_point") and not site.onto and len(site.apps) == 1
+                   and all(isinstance(app, App) for app in site.apps) and bool(self._seen.files)
+                   and not self._to_files(self._targets(site, reading), self._seen, any)
+                   for site in reading.sites if site.method in DRAGS)
+
+    def may_run_unseen(self, reading: Reading) -> bool:
+        """Whether this step may end a line, or paste, in an app of which no tree shows what is in its window: a remote
+        desktop or a virtual machine, say, where that may be a command line. The file manager has rules of its own."""
+        for site in reading.sites:
+            if site.method in TYPES and ends_a_line(site):
+                targets = self._targets(site, reading) - {FRONT}  # in front is the app that was clicked
+                if not targets or not all(isinstance(app, App) and self._shows_content(app) for app in targets) and not (
+                        self._to_files(targets, self._seen, all)):
+                    return True
+        return False
+
+    def _shows_content(self, app: App) -> bool:
+        called = names(_called(app))
+        return any(some and (name in called or called & self._process.get(name, frozenset()) or called & self._titles.get(name, frozenset()))
+                   for name, some in self._content.items())
 
     @staticmethod
     def types(reading: Reading) -> bool:
@@ -427,9 +456,9 @@ class CommandInput:
             before = [other for other in before if named is None or other.place > named]
         if _runs_nothing(site):
             # Text with no line's end runs nothing in a command line that a click opens. One that is open is known, unless
-            # the click is at a place of the screen that may be any app's. In a file manager it may choose from a menu, so
-            # there only a plain click goes before it.
-            files = self._to_files(targets, apps, any)
+            # the click is at a place of the screen that may be any app's. In a file manager a letter may choose from a menu
+            # the click opened (D deletes), so there only one that opens none goes before it.
+            files = (site.method != "press_key" or len(site.text.strip()) == 1) and self._to_files(targets, apps, any)
             before = [other for other in before if other.method not in POINTS or files and not self._opens_no_menu(other)
                       or not all(isinstance(app, App) for app in other.apps)]
         moved = (FRONT in site.apps and any(self._switches(other, apps) for other in before)
@@ -481,11 +510,12 @@ class CommandInput:
         return process | (titles & apps.windows.keys()) if process else titles
 
     def _opens_no_menu(self, site: Site) -> bool:
-        """A plain click at a place, or on something that is no button."""
+        """A plain click on something that is no button. What is at a place is not known: a button may open a menu there,
+        where a letter chooses. In the next step the open menu is seen."""
         if site.method != "click" or not site.plain:
             return False
         words = self._words_of(site.element) if site.element is not None else []
-        return all(_role_of(label, _CLICK_IS_FOCUS + _FILES) for label in words) if words else not site.elements
+        return bool(words) and all(_role_of(label, _CLICK_IS_FOCUS + _FILES) for label in words)
 
     def _only_focus(self, site: Site) -> bool:
         """A plain click on an element whose every label seen says it only takes the focus."""
@@ -630,6 +660,20 @@ def _runs_nothing(site: Site) -> bool:
     if site.text is None:
         return False
     return chord(site.text) in _IN_FILES if site.method == "press_key" else "\n" not in site.text and "\r" not in site.text
+
+
+def pastes(site: Site) -> bool:
+    """Whether what this types is the clipboard's, which the code does not show."""
+    return site.method == "press_key" and site.text is not None and chord(site.text) in _PASTES
+
+
+def ends_a_line(site: Site) -> bool:
+    """Whether this types a line's end, or may."""
+    if site.text is None or pastes(site):
+        return True
+    if site.method == "press_key":
+        return site.text.casefold().replace(" ", "").endswith(("enter", "return"))
+    return len((site.text + "x").splitlines()) > 1
 
 
 def _opens_a_command_line(site: Site, apps: Apps) -> bool:
