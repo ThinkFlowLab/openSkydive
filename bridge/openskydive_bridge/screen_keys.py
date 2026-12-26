@@ -24,13 +24,13 @@ from .plan_steps import TOOL as RUN_PLAN
 _WINDOW = re.compile(r"Window (\d+)[:,].*")
 _BUTTON = re.compile(r"\d+ button ([^|,(\"=][^|,(\"=]*|=)")  # a name only: a state or a value keeps the line whole
 # A key named in words ("button Seven, Visual label: 76"), and the text drawn on it, on the next line ("76 text 7").
-_NAMED_KEY = re.compile(r"\d+ button [^|,(\"=]+, Visual label: (\d+)")
+_NAMED_KEY = re.compile(r"\d+ button [^|,(\"=\d]+, Visual label: (\d+)")
 _DRAWN = re.compile(r"(\d+) text (?:\(read-only\) )?(\S+)")
 _DIGITS = frozenset("0123456789")
 _APP = re.compile(r"\('(application:\w+)'\)")
 _ACTION = re.compile(r"^Action \[.*", re.M)
 _TYPED = re.compile(r"""\btype_text\(\s*(?:text\s*=\s*)?(["'])((?:(?!\1)[^\\\n])*)\1""")
-_SHOWN = re.compile(r"(?:\btext\b(?: \([^()|\n]*\))?|\bValue:)([^|\n]*)")  # not the state, as "(heading level 1)"
+_SHOWN = re.compile(r"(?:\btext\b(?: \([a-z][^()|\n]*\))?|\bValue:)([^|\n]*)")  # not the state, as "(heading level 1)"
 _NUMBER = r"\d+(?:[.,]\d+)*"
 _OPEN = re.compile(rf"[a-zA-Z]?{_NUMBER}\s*[^\w\s.,=][^=\n]*?({_NUMBER})\s*")  # also after a C; no =
 # A plan's line for a step: it ran, it did not run, or (neither group) that is not sure.
@@ -128,8 +128,8 @@ def _entry(lines: list[str], at: int) -> tuple[list[str], str | None]:
 
 def _drawn_key(lines: list[str], drawn: str) -> tuple[list[str], list[str]]:
     """The lines to keep of a key named in words, and the name it goes by, if any."""
-    # A letter may only stand for the name ("C" on Clear), and an icon font's symbol is on no keyboard.
-    if len(drawn) == 1 and (drawn.isalpha() or not drawn.isprintable()):
+    # A letter may only stand for the name ("C" on Clear), and a symbol such as a tick is on no keyboard.
+    if len(drawn) == 1 and (drawn.isalpha() or not drawn.isascii()):
         return lines, []
     return lines if len(drawn) > 1 else [], [drawn]
 

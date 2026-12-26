@@ -144,8 +144,9 @@ def test_the_numbers_of_named_keys_come_back_on_a_second_look():
 
 
 def test_named_keys_whose_drawn_text_is_no_character_to_type_keep_their_lines():
-    """"C" on Clear is no letter to type, and a font's own symbol is no character of a keyboard."""
-    others = _faced(["Clear", "Backspace", "Pay now"], ["C", "\ue94f", "Pay"], first=81)
+    """"C" on Clear is no letter to type, and a symbol such as a tick is no character of a keyboard."""
+    others = _faced(["Clear", "Backspace", "Pay now", "Submit payment", "Delete everything"],
+                    ["C", "\ue94f", "Pay", "\u2713", "\u00d7"], first=81)
     shown = _show(ScreenKeys(), STORE_HEAD + _faced(PAD_NAMES, PAD_FACES) + "\n" + others)
     assert shown.startswith(STORE_HEAD + others + "\n\t\ton-screen keys")
     assert "1, 2, 3, 0 (read again" in shown
@@ -154,6 +155,7 @@ def test_named_keys_whose_drawn_text_is_no_character_to_type_keep_their_lines():
 @pytest.mark.parametrize("text", [
     _store((*PAD_NAMES, "Ten"), (*PAD_FACES, "10")),                                 # a grade from 0 to 10
     _store(PAD_NAMES[:-1], PAD_FACES[:-1]),                                          # no zero
+    _store([f"Open channel {face}" for face in PAD_FACES]),                          # a name that says more
     _store().replace("Visual label: 62", "Visual label: 99"),                        # the text is not that key's
     _store().replace("Visual label: 62", 'Visual label: 62, Shortcut: "Alt, 7"'),    # a key that says more
 ])
@@ -181,6 +183,7 @@ def test_a_sum_left_open_on_a_keypad_of_named_keys_is_told():
     _show(keys, _store())
     _show(keys, TYPED.replace("application:1a", "application:e0"), _code("99-42"))
     assert _show(keys, _store().replace("Display is 0", "Display is 42")).endswith(SAID)
+    assert _show(keys, _store().replace('(heading level 1) "Display is 0"', "(42)")).endswith(SAID)
 
 
 def test_text_that_is_no_window_is_left_alone():
