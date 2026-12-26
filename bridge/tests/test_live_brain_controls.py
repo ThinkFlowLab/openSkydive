@@ -2,10 +2,12 @@
 
 import asyncio
 import re
+import time
 
 import pytest
 
-from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, TICKED_ONCE, GaveUp
+from openskydive_bridge import live_brain, restart
+from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
 
 from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
 
@@ -130,8 +132,8 @@ def test_a_model_that_keeps_naming_the_old_number_ends_and_does_not_loop():
     with pytest.raises(GaveUp):
         for _ in range(9):
             code = (call := ask(b, history).calls[0])["args"]["code"]
-            looks, clicks = looks + ("full=True" in code), clicks + ("element(249)" in code)
-            history += result(call["id"], "Window 0\nTree: full\n249 checkbox x" if "full=True" in code else EXPIRED)
+            looks, clicks = looks + ("osk_look" in call["id"]), clicks + ("element(249)" in code)
+            history += result(call["id"], "Window 0\nTree: full\n249 checkbox x" if "osk_look" in call["id"] else EXPIRED)
     assert (looks, clicks) == (1, 1)
 
 
@@ -382,3 +384,186 @@ def test_a_right_answer_read_from_the_window_at_the_start_is_taken_at_once():
     history += result(ask(b, history).calls[0]["id"], LISTED)
     history += result(ask(b, history).calls[0]["id"], TREE + "\n\t35 text Balance 987654")
     assert ask(b, history).text == "The balance is 987654." and b.calls == 1
+
+
+LIST = "Window 1\nTree: full\n363 menu item Videos\n364 menu item VLC media player"
+NOT_IN_WINDOW = ('App: "Settings".\nWindow 1: "Settings"; window=1\nTree: diff\n'
+                 "ComputerUseError: click [Window 2 / Element 364 / desktop]: The native control no longer belongs to the "
+                 "selected working window.\nEffect: none")
+CLICKED = "Action [dispatched]: #1 Window 1 / click.\nTree: unchanged"
+SENT_THEN_CLOSED = ("OUTCOME: unconfirmed - the input may already have been delivered; read the window. Never repeat this action "
+                    "to find out whether it landed.\n\nAction [dispatched]: #1 Window 1 / Element 364 / click. Sent once.\n"
+                    "ComputerUseError: [working window]: The fixed working window lifetime ended.\nEffect: none")
+VLC = "Select VLC media player"
+
+
+@pytest.mark.parametrize("said, asked", [
+    (NOT_IN_WINDOW, True),
+    (SENT_THEN_CLOSED, False),
+    (NOT_IN_WINDOW.replace("Effect: none", "Effect: possible"), False),
+    (NOT_IN_WINDOW.replace("Effect: none", "Effect: possible\nEffect: none"), False),
+    (NOT_IN_WINDOW.replace("\nEffect: none", ' The page says "Effect: none"'), False),
+    ("Not run: the user said no.", False),
+    (SENT_THEN_CLOSED.replace("Action [dispatched]: #1 Window 1 / Element 364 / click. Sent once.\n", ""), False),
+    (CLICKED + "\nEffect: none", False),
+    ("Tree: unchanged\nEffect: none", False),
+    (CLICKED, False)])
+def test_before_the_task_ends_the_model_is_first_asked_about_a_last_action_that_did_nothing(said, asked):
+    b = gemini([[act(1, "scroll", app=1, direction="down", title="Scroll")],
+                [act(2, "click", app=1, element=364, title=VLC)],
+                *[[act(n, "finish", answer="Set")] for n in (3, 4, 5)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Set the player"}]
+    scrolled = "Action [dispatched]: #1 Window 1 / scroll.\n" + LIST
+    history += result(ask(b, history).calls[0]["id"], scrolled, png(1000, 500))
+    history += result(ask(b, history).calls[0]["id"], said)
+    assert ask(b, history).text == "Set"
+    answers = [s[2] for s in sent() if s[0] == "output" and s[1] in ("c3", "c4")]
+    assert (answers[0] == REFUSED_LAST) is asked and answers.count(REFUSED_LAST) == asked
+
+
+OPEN_VLC = act(2, "open", app_name="vlc", title="Open it")
+LOOK = act(2, "look", app=1)
+TICKS = act(2, "steps", app=1, actions=[{"do": "click", "element": n, "title": f"Tick {n}"} for n in (363, 364)])
+
+
+@pytest.mark.parametrize("first, second, said, picture, asked", [
+    (NOT_IN_WINDOW, LOOK, LIST, None, True),
+    (NOT_IN_WINDOW, LOOK, LIST, png(1000, 500), True),
+    (NOT_IN_WINDOW, OPEN_VLC, "It is open.\nWindow 0", None, False),
+    (CLICKED, OPEN_VLC, "ComputerUseError: [application]: no unique match: vlc\nEffect: none", None, True),
+    (CLICKED, OPEN_VLC, "Launch: The direct application process was launched.\nComputerUseError: [working window]: ended.\nEffect: none", None, False),
+    (CLICKED, TICKS, NOT_IN_WINDOW, None, True),
+    (CLICKED, TICKS, CLICKED + "\n" + NOT_IN_WINDOW, None, False)])
+@pytest.mark.parametrize("reopened", [False, True])
+def test_which_action_was_the_last_one_also_on_a_new_connection(first, second, said, picture, asked, reopened):
+    b = gemini([[act(1, "click", app=1, element=364, title=VLC)], [second], *[[act(n, "finish", answer="Set")] for n in (3, 4)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Set the player"}]
+    history += result(ask(b, history).calls[0]["id"], first, png(1000, 499) if first == CLICKED else None)
+    history += result(ask(b, history).calls[0]["id"], said, picture)
+    b._clean = not reopened
+    assert ask(b, history).text == "Set" and len(FakeWire.opened) == 1 + reopened
+    assert (REFUSED_LAST in str([sent(n) for n in range(len(FakeWire.opened))])) is asked
+
+
+def test_a_watch_after_the_refusal_or_new_words_of_the_person_end_it():
+    b = gemini([[act(1, "click", app=1, element=364, title=VLC)], [act(2, "wait", app=1, seconds=1)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Set the player"}]
+    refused = history + result(ask(b, history).calls[0]["id"], NOT_IN_WINDOW)
+    ask(b, refused)
+    b._names["w1"] = "watch_and_click"
+    b._rest = refused
+    assert b._last_did_nothing()
+    b._rest = [*refused, *result("w1", "Clicked 12 times.")]
+    assert not b._last_did_nothing()
+    b._rest = [*refused, {"role": "user", "content": "[STEERING] It is fine as it is"}]
+    assert not b._last_did_nothing()
+
+
+NO_MATCH = "ComputerUseError: [application]: Application selector has no unique match: vlc\nEffect: none"
+NO_VLC = NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE + restart.NAMES_NOTE.format(names="{names}") + restart.MAYBE_OPEN_NOTE
+OTHERS = "'Files' 1 window(s)\n'LibreOffice Calc' 0 window(s), also 'Calc'"
+WINDOWS = "ComputerUseError: [application]: No Windows launch entry matches vlc.\nEffect: none" + restart.NOT_FOUND_NOTE
+NOT_ALL = ("ComputerUseError: [application]: Windows execution alias lookup could not read an installed package manifest\nEffect: none"
+           + restart.NOT_ALL_SEARCHED_NOTE)
+INSTALLED = restart.INSTALLED_NOTE.format(names="'Notepad', 'Paint'", more="{more}")
+NOT_THERE = ["VLC could not be found.", "I closed it, but couldn't open VLC. Should I use another one instead?",
+             "I could not play the song because VLC is not installed.", "VLC media player isn't installed on this computer. Please install it first.",
+             "There is no app called VLC", "VLC is not on this computer", "I couldn't locate VLC", 'I could not find an app called "VLC"!', "The app is not available",
+             "VLC нет на этом компьютере", "这台电脑上没有 VLC", "没能找到 VLC", "电脑上没装 VLC", "VLC не найден", "Не удалось открыть VLC",
+             "窗口已关闭，但没有找到 VLC", "VLC 未安装", "没有名为 VLC 的应用。请先安装。", "Не удалось найти программу VLC. Открыть другую?"]
+SOMETHING_ELSE = ["The song is playing.", "VLC was not open, so I opened it and the song is playing.", "VLC wasn't open, so I started it. The song is playing now.",
+                  "The song did not start at first, but it is playing now.", "The song is playing. I have not opened any other files.",
+                  "The song is playing. Which program should I use next?", "The song is playing in VLC. I did not find any other app open.",
+                  "VLC could not be opened at first. It is playing the song.", "VLC could not be found at first and now it plays the song.",
+                  "VLC was not installed. I installed it and the song is playing.", "VLC is not installed, the song is playing in Files.",
+                  "The song is playing in VLC, the lyrics are not available.", "VLC is playing but lyrics are not available.", "VLC plays but lyrics aren't available.",
+                  "歌曲正在播放。接下来想听哪个？", "VLC 没有打开，所以我打开了它，歌曲正在播放。", "一开始找不到 VLC，现在歌曲正在播放。", "歌曲正在播放。没有打开其他应用。",
+                  "Песня играет. Какую включить следующей?", "Не удалось открыть VLC сначала. Теперь песня играет.", "VLC не был открыт, я открыл его, песня играет."]
+
+
+def _finish_after(texts, answer, last=OPEN_VLC):
+    calls = [act(1, "click", app=1, element=364, title=VLC), last][2 - len(texts):]
+    b = gemini([*[[call] for call in calls], *[[act(n, "finish", answer=answer)] for n in range(3, 8)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Play the song in vlc"}]
+    for text in texts:
+        history += result(ask(b, history).calls[0]["id"], text)
+    assert ask(b, history).text == answer
+    return [why for why in (REFUSED_LAST, live_brain.OFF) if why in str(sent())] + ["number"] * str(sent()).count("your answer has")
+
+
+@pytest.mark.parametrize("text", [
+    NO_VLC.format(names=OTHERS), WINDOWS + INSTALLED.format(more=""), NOT_ALL + INSTALLED.format(more=""),
+    "ComputerUseError: [application]: application not found: vlc\nEffect: none" + restart.NAMES_NOTE.format(names=OTHERS)])
+@pytest.mark.parametrize("answer", NOT_THERE)
+def test_an_answer_that_there_is_no_such_app_ends_the_task_at_once(answer, text):
+    assert _finish_after([text], answer) == _finish_after([CLICKED, text], answer) == []
+
+
+@pytest.mark.parametrize("text", [
+    NO_VLC.format(names="'VLC media player' 0 window(s)"), NO_VLC.format(names="'Player' 0 window(s), also 'VLC'"),
+    NO_VLC.format(names=OTHERS + "\n'计算器' 0 window(s)"),
+    NO_VLC.format(names=OTHERS + "\n" + restart.MORE_APPS), NO_MATCH + restart.NAMES_NOTE.format(names=OTHERS)
+    + restart.closed_not_listed_note("linux"), WINDOWS + INSTALLED.format(more="\n3 more are not shown: the app may be one of them."),
+    NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE, WINDOWS, NOT_ALL, "ComputerUseError: [application]: launch failed\nEffect: none",
+    "ComputerUseError: [application]: launch failed\nEffect: none\n" + NO_VLC.format(names=OTHERS),
+    "ComputerUseError: [application]: multiple running instances match vlc\nEffect: none" + restart.NAMES_NOTE.format(names=OTHERS)])
+def test_when_the_app_may_be_there_or_the_open_failed_otherwise_the_answer_is_sent_back(text):
+    assert _finish_after([text], "VLC could not be opened.") == [REFUSED_LAST]
+
+
+@pytest.mark.parametrize("asked, listed, alike", [
+    ("计算器", "Calculator", True), ("VS Code", "Visual Studio Code", True), ("MS Word", "Microsoft Word", True), ("Calk", "Calc", True), ("Spotify", "Sublime", False), ("Spotify", "Spotlight", True),
+    ("Google Chrome", "Chrome", True), ("Chrome", "Google Chrome", True), ("vlc", "Files", False), ("vlc", "Visual Studio Code", False),
+    ("Spotify", "LibreOffice Calc", False), ("Spotify", "Terminal", False)])
+def test_an_app_that_the_list_may_have_under_another_name(asked, listed, alike):
+    text = WINDOWS.replace("vlc", asked) + INSTALLED.replace("'Notepad', 'Paint'", repr(listed)).format(more="")
+    assert live_brain.no_such_app(text, asked) is not alike
+
+
+@pytest.mark.parametrize("answer", [*SOMETHING_ELSE, "The song plays", "The song is playing in VLC. Anything else?", "Done, the song plays with no problems.",
+                                    "The song is playing in VLC. Which one would you like next?", "I didn't find any problems, the song is playing",
+                                    "The song wasn't playing, so I opened it", "The missing song is now playing",
+                                    "已在 VLC 中播放《不将就》。"])
+def test_an_answer_that_all_is_done_is_sent_back_after_an_app_that_is_not_there(answer):
+    assert REFUSED_LAST in _finish_after([NO_VLC.format(names=OTHERS)], answer)
+
+
+def test_what_went_wrong_in_an_action_before_the_app_was_looked_for_is_still_sent_back():
+    for answer in ("The volume is wrong and VLC could not be found.", "The email could not be sent and VLC is not installed."):
+        assert _finish_after([CLICKED, NO_VLC.format(names=OTHERS)], answer) == [live_brain.OFF]
+
+
+def test_an_open_that_went_through_leaves_nothing_of_the_result_before_it():
+    total = CLICKED + "\nTree: full\n0 window Sums\n\t30 text 1234"
+    opened = "Launch: vlc\nTree: full\n0 window VLC\n\t30 text 5678"
+    assert _finish_after([total, opened], "The total is 1234.") == ["number"] * live_brain.UNSEEN_MOST
+
+
+def test_very_long_answers_are_judged_quickly():
+    began = time.monotonic()
+    for word in ("which app ", "VLC ", "not find ", "n't ", " ", "VLC is not installed. ", "没有", "电脑", "but ", "app 'x' "):
+        live_brain.says_not_there(word * (20000 // len(word)), "vlc")
+    assert time.monotonic() - began < 2
+
+
+def test_a_number_that_the_app_showed_before_the_open_that_found_nothing_is_taken():
+    total = CLICKED + "\nTree: full\n0 window Sums\n\t30 text 1234"
+    assert _finish_after([total, NO_VLC.format(names=OTHERS)], "The total is 1234. VLC is not installed.") == []
+    text = NO_VLC.replace("vlc", "Photoshop 2025").format(names=OTHERS)
+    call = act(2, "open", app_name="Photoshop 2025", title="Open it")
+    assert _finish_after([total, text], "The total is 1234. Photoshop 2025 is not installed.", last=call) == []
+    assert _finish_after([total.replace("1234", "5678")], "The total is 5678.") == []
+
+
+def test_another_action_refused_with_such_words_is_sent_back():
+    call = act(2, "click", app=1, element=5, title="Open vlc")
+    assert _finish_after([NO_VLC.format(names=OTHERS)], "VLC could not be found.", last=call) == [REFUSED_LAST]
+
+
+def test_an_answer_that_the_result_is_wrong_is_still_sent_back_after_a_refused_action():
+    answers = ("The song is playing.", "The song is playing but it is the wrong one.")
+    b = gemini([[act(1, "click", app=1, element=5, title="Press Play")], *[[act(n, "finish", answer=answers[n > 2])] for n in range(2, 8)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Play the song"}]
+    history += result(ask(b, history).calls[0]["id"], "ComputerUseError: [action]: the element is disabled\nEffect: none")
+    assert ask(b, history).text == answers[1]
+    assert REFUSED_LAST in str(sent()) and live_brain.OFF in str(sent())

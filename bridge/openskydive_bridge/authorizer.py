@@ -822,7 +822,7 @@ class Authorizer:
             return True
         return (await self._runs_command(code))[1] is not None
 
-    def saw(self, result) -> None:
+    def saw(self, result, *, added: bool = False) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
         self._labels.saw(result)
         self._focus = reported_focus(result_text(result)) or self._focus
@@ -831,7 +831,7 @@ class Authorizer:
         if self._commands is not None:
             self._commands.saw(result_text(result))
         if self.outcome:
-            self.outcome.saw(result)
+            self.outcome.saw(result, added=added)
         if self.save is not None:
             self.save.saw(result)
 
@@ -982,7 +982,7 @@ class Authorizer:
         if code is not None:
             self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
         if kind == "tool_result":
-            self.saw(data.get("result"))
+            self.saw(data.get("result"), added=data.get("added") is True)
             if self._listing:
                 self._list(data.get("result"))
         if kind == "tool_cancelled" and code is not None:

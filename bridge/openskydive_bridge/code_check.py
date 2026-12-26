@@ -183,8 +183,11 @@ _PRIVATE_FIX = ("use the SDK's public methods and attributes, and name your own 
 _DUNDER_FIX = "call the operation itself (len(x), str(x), x == y); this attribute is not open to computer_use code"
 _MODULE_VALUE_FIX = ("use the module's members where they are needed (as {name}.{example}(...)); a module cannot be "
                      "kept in a variable, passed on or returned")
-_FILE_FIX = ("computer_use code reads and writes no file: give it an in-memory one, as buf = io.BytesIO() before "
-             "{what}(buf, ...) in the same code")
+_FILE_FIX = ("computer_use code reads and writes no file: give it an in-memory one, as buf = io.BytesIO(), with "
+             "import io, before {what}(buf, ...) in the same code")
+
+_OFTEN_FORGOTTEN = {"io": ("io", "import io"), "BytesIO": ("io.BytesIO", "from io import BytesIO"),
+                    "Image": ("PIL.Image", "from PIL import Image")}
 
 
 @dataclass(frozen=True)
@@ -444,16 +447,50 @@ def _image_formats_finding(node: ast.Call) -> "_Finding | None":
     return _Finding(node.lineno, "`Image.open(...)` is not told which formats to read", _IMAGE_FORMATS_FIX)
 
 
+def _forgotten(tree: ast.AST, names: dict[str, str]) -> dict[str, int]:
+    bound = _bindings(tree)
+    member = {id(node.value): node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    lines: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Name) or node.id not in _OFTEN_FORGOTTEN or node.id in names or node.id in bound:
+            continue
+        path = _OFTEN_FORGOTTEN[node.id][0]
+        if path not in MEMBERS or member.get(id(node)) in MEMBERS[path]:
+            lines[node.id] = min(node.lineno, lines.get(node.id, node.lineno))
+    return lines
+
+
 def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | None:
     """The note for code that uses what computer_use code may not use here (see the module), else None. ``known``:
     names earlier calls' imports bound (``KNOWN``); this code's own imports are added to it when nothing is found."""
+    not_allowed: list[_Finding] = []
+    imported = _imports(tree, not_allowed)
+    names = {**(known or {}), **imported}
+    found = not_allowed + _uses(tree, names)
+    missing: list[_Finding] = []
+    if found and (forgotten := _forgotten(tree, names)):
+        found = not_allowed + _uses(tree, {**names, **{name: _OFTEN_FORGOTTEN[name][0] for name in forgotten}})
+        missing = [_Finding(line, f"`{name}` is not imported", f"add `{_OFTEN_FORGOTTEN[name][1]}` before it")
+                   for name, line in forgotten.items()]
+    if not found and not missing:
+        if known is not None:
+            known.update(imported)
+        return None
+    found = missing + sorted(dict.fromkeys(found), key=lambda finding: finding.line)
+    shown = found[:8]
+    more = f" ({len(found) - len(shown)} more like these.)" if len(found) > len(shown) else ""
+    return ("Not run: this code uses what computer_use code may not use here. "
+            + " ".join(finding.said() for finding in shown) + more
+            + " Change those lines and send the call again.")
+
+
+def _uses(tree: ast.AST, names: dict[str, str]) -> list[_Finding]:
     found: list[_Finding] = []
-    imported = _imports(tree, found)
     parents: dict[int, ast.AST] = {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             parents[id(child)] = node
-    reader = _Reader(tree, {**(known or {}), **imported}, parents)
+    reader = _Reader(tree, names, parents)
     inside_refused: set[int] = set()  # syntax inside refused syntax (a match's cases) is not told again
     for node in ast.walk(tree):
         if id(node) in inside_refused:
@@ -497,7 +534,7 @@ def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | No
                 what = ast.unparse(node.func)
                 found.append(_Finding(node.lineno, f"`{what}(...)` is given a file that is not in memory",
                                       _FILE_FIX.format(what=what)))
-            elif callee == "PIL.Image.open" and (finding := _image_formats_finding(node)) is not None:
+            if callee == "PIL.Image.open" and (finding := _image_formats_finding(node)) is not None:
                 found.append(finding)
         if path is None or not isinstance(node.ctx, ast.Load):
             continue
@@ -511,16 +548,7 @@ def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | No
         elif path in _TAKES_FILE and not (isinstance(parent, ast.Call) and parent.func is node):
             found.append(_Finding(node.lineno, f"`{ast.unparse(node)}` is used as a value",
                                   _FILE_FIX.format(what=ast.unparse(node))))
-    if not found:
-        if known is not None:
-            known.update(imported)
-        return None
-    found = sorted(set(found), key=lambda finding: finding.line)
-    shown = found[:8]
-    more = f" ({len(found) - len(shown)} more like these.)" if len(found) > len(shown) else ""
-    return ("Not run: this code uses what computer_use code may not use here. "
-            + " ".join(finding.said() for finding in shown) + more
-            + " Change those lines and send the call again.")
+    return found
 
 
 def _bound(tree: ast.AST) -> set[str]:
