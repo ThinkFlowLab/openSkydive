@@ -6,7 +6,7 @@ import pytest
 
 
 
-from openskydive_bridge.live_voice import (NUMBERS_EN, QUIET_PAUSED_EN, RESUME, SAY_AGAIN, STOPPED_AFTER, TOO_QUIET_EN,
+from openskydive_bridge.live_voice import (QUIET_PAUSED_EN, RESUME, SAY_AGAIN, STOPPED_AFTER, TOO_QUIET_EN,
                                            UNDELIVERED_EN)
 from openskydive_bridge.arbiter import user_input
 
@@ -342,7 +342,7 @@ async def test_a_hyphen_heard_as_minus_goes_on_and_a_wrong_number_is_logged_with
         await sentence(app, local, LiveEvent("heard", text=heard), ear("change", quote))
         intent = [f for e, f in app.marks if e == "live_intent"][-1]
         assert intent["done"] is (numbers is None)
-        assert intent.get("numbers") == numbers and intent.get("why") == (None if numbers is None else "numbers_conflict")
+        assert intent.get("numbers") == numbers and intent.get("why") == (None if numbers is None else "read_back" if numbers["check"] == "hearings" else "numbers_conflict")
         assert not any(said in str(intent) for said in ("99", "42", "24"))
     finally:
         await app.session.close()
@@ -360,7 +360,7 @@ async def test_a_lost_change_is_told_once(why):
         local = "CHANGE IT TO FIVE HUNDRED" if why == "not taken" else "CHANGE IT TO NINE HUNDRED"
         await sentence(app, local, LiveEvent("heard", text="change it to 500"), ear("change", "change it to 500"))
         alerts = [e.fields["text"] for e in app.of("voice_alert")[before:]]
-        assert len(alerts) == 1 and (alerts == [NUMBERS_EN]) is (why == "numbers")
+        assert len(alerts) == 1 and ("Is that right?" in alerts[0]) is (why == "numbers")
         await sentence(app, *CONTINUE)
         assert holder(app) == "voice"
     finally:

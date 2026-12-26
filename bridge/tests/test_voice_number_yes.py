@@ -8,9 +8,9 @@ import pytest
 from openskydive_bridge import live_gemini
 from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import (NUMBERS_EN, TOO_QUIET_EN, TOO_QUIET_ZH, UNDELIVERED_EN, UNDELIVERED_ZH, UNFINISHED_EN,
+from openskydive_bridge.live_voice import (AS_ONE_EN, TOO_QUIET_EN, TOO_QUIET_ZH, UNDELIVERED_EN, UNDELIVERED_ZH, UNFINISHED_EN,
                                            UNFINISHED_ZH)
-from openskydive_bridge.voice_numbers import corrects_number, read_back
+from openskydive_bridge.voice_numbers import ask_both, ask_whole, corrects_number, read_back
 
 from .test_live_gemini import DONE, WORDS
 from .test_live_gemini import call as calls
@@ -164,6 +164,10 @@ async def in_your_hands_pause():
 async def test_an_answer_goes_to_a_task_you_had_paused_before_the_question_and_it_stays_paused(words, calls):
     app, agent = await in_your_hands_pause()
     await says(app, words, words, *calls)
+    if calls:  # another number gets a yes of its own
+        assert agent.steered == []
+        await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
+        await says(app, "yes", "yes")
     assert len(agent.steered) == 1 and holder(app) == "user_input"
     await app.session.close()
 
@@ -181,7 +185,7 @@ async def test_a_correction_ends_no_pause_by_your_hands():
     app, agent = await asked()
     hands(app)
     await says(app, "no, 1900", "no 1900", ear("change", "no, 1900"))
-    assert len(agent.steered) == 1 and holder(app) == "user_input"
+    assert agent.steered == [] and holder(app) == "user_input"
     await app.session.close()
 
 
@@ -276,16 +280,17 @@ async def test_a_plain_yes_starts_the_request_at_once(words):
 # --- something else instead of an answer ------------------------------------------------------------------------------
 @pytest.mark.parametrize("refused_yes", [False, True])
 @pytest.mark.parametrize("words", ["use the blue one", "and tell her thanks", "用那一个蓝色的"])
-async def test_another_change_goes_alone_and_the_bar_says_what_was_not_sent(words, refused_yes):
+async def test_a_change_with_no_number_is_not_sent_and_the_bar_says_so(words, refused_yes):
     app, agent = await asked()
     if refused_yes:
         await says(app, "yes", "yes", ear("ack", "yes"), loud=False)
     await says(app, words, words, ear("change", words))
-    assert len(agent.steered) == 1 and agent.steered[0].endswith(words) and "1500" not in agent.steered[0]
-    assert alert(app) == f"Not sent: \u201c{PAY}\u201d. Paused: say continue, or press Resume"
-    assert holder(app) == "voice"
+    # Alone, "not her" would go to a task that knows of no payment. Said again, it is a change like any other.
+    assert agent.steered == [] and PAY in alert(app) and words in alert(app) and holder(app) == "voice"
     await says(app, "continue", "continue", ear("resume", "continue"))
-    assert holder(app) is None and len(agent.steered) == 1
+    assert holder(app) == "voice"
+    await says(app, words, words, ear("change", words))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(words) and "1500" not in agent.steered[0]
     await app.session.close()
 
 
@@ -318,6 +323,7 @@ async def test_a_change_the_task_does_not_take_is_told_as_that():
     await app.start()
     await app.speak()
     await app.backend.says(once(PAY), call("steer", text=PAY), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    await says(app, "no", "no", ear("ack", "no"))
     await says(app, "use the blue one", "use the blue one", ear("change", "use the blue one"))
     assert alert(app).startswith(UNDELIVERED_EN[:-1]) and holder(app) == "voice"
     await says(app, "continue", "continue", ear("resume", "continue"))
@@ -336,12 +342,13 @@ async def test_the_words_not_sent_are_said_in_their_language():
     await app.session.close()
 
 
-async def test_a_corrected_number_goes_with_the_request_and_nothing_is_told_as_lost():
+async def test_a_corrected_number_is_asked_about_with_the_first_words():
     app = await asked_with_nothing_running()
-    told = len(app.of("voice_alert"))
     await says(app, "no, 1900", "no 1900", ear("request", "no, 1900"))
-    assert [e.fields["text"] for e in app.of("voice_request")] == [f"{PAY}, no, 1900"]
-    assert len(app.of("voice_alert")) == told
+    assert app.of("voice_request") == [] and alert(app) == ask_both(f"{PAY}, no, 1900", False)
+    await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
+    await says(app, "yes", "yes")
+    assert [e.fields["text"] for e in app.of("voice_request")] == [AS_ONE_EN.format(words=f"{PAY}, no, 1900")]
     await app.session.close()
 
 
@@ -514,22 +521,33 @@ async def test_a_yes_to_the_number_allows_no_step_that_waits_on_screen():
 
 # --- a request after the question whose numbers this computer heard differently ------------------------------------------------
 @pytest.mark.parametrize("words, local", [("no, 1900", "NO NINETEEN HUNDRED"), ("no, 50", "NO FIFTY"), ("对，五十", "对五十")])
-async def test_a_corrected_number_that_both_heard_goes_through(words, local):
+async def test_a_corrected_number_that_both_heard_goes_through_after_a_yes(words, local):
     app, agent = await asked()
     await says(app, words, local, ear("change", words))
-    assert len(agent.steered) == 1 and agent.steered[0].endswith(words) and PAY in agent.steered[0]
+    assert agent.steered == []
+    await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
+    await says(app, "yes", "yes")
+    assert len(agent.steered) == 1 and PAY in agent.steered[0] and words in agent.steered[0]
     assert holder(app) is None
     await app.session.close()
 
 
-@pytest.mark.parametrize("words, local", [("no, 1900", "NO NINETEEN FIFTY"), ("set a timer for 5 minutes", "SET A TIMER FOR NINE MINUTES")])
-@pytest.mark.parametrize("running", [True, False])
-async def test_other_numbers_heard_here_are_asked_for_again_in_one_message(words, local, running):
+BOTH = ("no, 1900", "NO NINETEEN FIFTY", ask_both(f"{PAY}, no, 1900", False), AS_ONE_EN.format(words=f"{PAY}, no, 1900"))
+
+
+@pytest.mark.parametrize("words, local, asks, sends, running", [
+    (*BOTH, True), (*BOTH, False),
+    ("set a timer for 5 minutes", "SET A TIMER FOR NINE MINUTES", ask_whole("set a timer for 5 minutes", False), "set a timer for 5 minutes", False)])
+async def test_other_numbers_heard_here_are_asked_about_once_and_go_on_after_a_yes(words, local, asks, sends, running):
     app = (await asked())[0] if running else await asked_with_nothing_running()
     told = len(app.of("voice_alert"))
     await says(app, words, local, ear("change" if running else "request", words))
-    assert [e.fields["text"] for e in app.of("voice_alert")[told:]] == [NUMBERS_EN]
+    alerts = [e.fields["text"] for e in app.of("voice_alert")[told:]]
+    assert alerts[-1] == asks
+    assert len(alerts) == 1 if sends != words else PAY in alerts[0] and len(alerts) == 2  # the first one is over
     assert not app.of("voice_steer") and not app.of("voice_request")
+    await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
     await says(app, "yes", "yes", ear("ack", "yes"))
-    assert not app.of("voice_steer") and not app.of("voice_request")
+    sent = app.of("voice_steer") + app.of("voice_request")
+    assert len(sent) == 1 and sent[0].fields["text"] == sends
     await app.session.close()

@@ -4469,10 +4469,24 @@ data-chip: Expand · K1
 + title: I heard E1. Is that right?
 + I heard E1. Is that right?
 
-## voiceSaid.numberWaits
+## voiceSaid.bothRight
 (as before, but)
 - title: I heard E1. Is that right?
 - I heard E1. Is that right?
++ title: “E1”. Is that right?
++ “E1”. Is that right?
+
+## voiceSaid.sayInFull
+(as before, but)
+- title: “E1”. Is that right?
+- “E1”. Is that right?
++ title: Not sent: “E1”. Say the whole request again
++ Not sent: “E1”. Say the whole request again
+
+## voiceSaid.numberWaits
+(as before, but)
+- title: Not sent: “E1”. Say the whole request again
+- Not sent: “E1”. Say the whole request again
 + title: Nothing was sent. Press a button, or say the number again
 + Nothing was sent. Press a button, or say the number again
 

@@ -144,6 +144,12 @@ def read_back(text: str) -> Message:
     return asked.worded(f"我听到的是{'、'.join(numbers)}，对吗？") if _HAN_TEXT.search(text) else asked
 
 
+def ask_whole(text: str, zh: bool) -> Message:
+    """As ``read_back``, with the whole sentence: beside a number heard two ways, a unit may be another one too."""
+    asked = Message("voiceSaid.readBack", numbers=f"“{text.strip()}”")
+    return asked.worded(f"我听到的是“{text.strip()}”，对吗？") if zh else asked
+
+
 def heard_once(text: str) -> Message:
     """The numbers heard in ``text``, to show; the whole text when none is in figures."""
     numbers = _shown(text)
@@ -257,6 +263,24 @@ def one_form(text: str) -> tuple[str, ...]:
     return tuple(_TOKEN.findall(_in_figures(text)))
 
 
+_MONEY = re.compile(rf"\d (?:{'|'.join(_CURRENCY.values())})")  # "50 dollars", not "单元"
+
+
+def same_request(request: str, words: str) -> bool:
+    """Whether two sentences are one request but for their numbers and their order: all the words of the shorter are in the
+    longer ("给小王转5000", "帮我转小王500"). A name that only one of them has makes them two."""
+    one, other = (set(re.findall(r"[^\W\d_]+", _HAN.sub(r" \g<0> ", _NUMBER.sub(" ", in_digits(text))).lower())) for text in (request, words))
+    return bool(one and other) and (one <= other or other <= one)
+
+
+def about_money(text: str) -> bool:
+    """Whether a sentence surely names a payment, an amount of money or an account. No list names them all: this only checks
+    the ear, which says of each request whether it may (``intent``'s ``grave``)."""
+    plain = _plain(text)
+    return (_FIELD.search(plain) is not None or any(value.kind for value in _values(plain))
+            or _MONEY.search(" ".join(one_form(text))) is not None)
+
+
 def find_hearing_conflict(*texts: str) -> Conflict | None:
     """Where the hearings of one sentence differ in a number, or None. This computer's recognizer writes "FIFTY DOLLARS"
     where the other writes "$50": they agree if the whole sentences are the same once their numbers are in digits. Any
@@ -316,7 +340,7 @@ def _another_number(a: list[str], b: list[str], place: tuple[str, int, int, int,
 
 
 def find_request_conflict(here: str, *cloud: str) -> Conflict | None:
-    """Where this computer and the cloud heard another number, for any request: as ``find_hearing_conflict``, and also
+    """Where this computer and the cloud heard another number, for a request that is or may be ``grave``: as ``find_hearing_conflict``, and also
     where the two have another whole number in the same place. With nothing heard here there is nothing to compare."""
     if (found := find_hearing_conflict(here, *cloud)) is not None:
         return found
@@ -491,6 +515,18 @@ def corrects_number(words: str) -> bool:
     return any(value.kind or len(value.digits.lstrip("-")) >= 2 for value in _values(latin))
 
 
+def only_a_number(words: str) -> bool:
+    """Whether a sentence is a number and nothing else, but a yes or a no before it: "500", "不是，500"."""
+    rest = _NUMBER.sub(" ", _plain(words))
+    return corrects_number(words) and (not re.search(r"\w", rest) or is_no(rest) or is_yes(rest))
+
+
+def ask_both(words: str, zh: bool) -> Message:
+    """The question to a request and what corrected it: exactly the words that go on after a yes."""
+    asked = Message("voiceSaid.bothRight", words=words)
+    return asked.worded(f"“{words}”，对吗？") if zh else asked
+
+
 class _YesWords(NamedTuple):
     yes: tuple[str, ...]
     beside: tuple[str, ...]  # counts beside a yes, never alone
@@ -519,10 +555,14 @@ def is_english_yes(words: str) -> bool:
     return _ENGLISH_YES.issuperset(re.findall(r"[^\W\d_]+", _HAN.sub(" ", text)))
 
 
+def is_question(words: str) -> bool:
+    return re.search(r"[?¿؟]|[吗呢么嘛][\W_]*$", _plain(words)) is not None
+
+
 def _statement(words: str) -> tuple[list[str], str]:
     """The words of a sentence in one script and what stands between them; none for a question, a digit or two scripts."""
     text = _plain(words).replace("\u2019", "'").strip()
-    if re.search(r"[?¿؟]|[吗呢么嘛][\W_]*$", text) or any(ch.isdigit() for ch in text):
+    if is_question(text) or any(ch.isdigit() for ch in text):
         return [], ""
     han = _HAN.findall(text.translate(_KATAKANA))
     if not han:

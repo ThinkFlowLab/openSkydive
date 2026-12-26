@@ -47,7 +47,7 @@ def test_a_question_a_number_or_another_word_beside_a_yes_makes_it_none(plain, a
 @pytest.mark.parametrize("words", [
     # agreement that is said to anything, or is heard out of a hum
     "ok", "ОК", "окей", "ладно", "gut", "vale", "d'accord", "va bene", "dobrze", "genau", "richtig", "correcto", "верно", "okej",
-    "うん", "ええ", "いいです", "はい、いいです", "大丈夫です", "はい、大丈夫です", "結構です", "응", "좋아요", "맞아요", "好", "對",
+    "うん", "ええ", "いいです", "はい、いいです", "大丈夫です", "はい、大丈夫です", "結構です", "응", "좋아요", "맞아요", "好", "行",
     # a yes in one language and something else in another, or without its accent
     "si", "Si.", "так", "Так...", "da", "ja no", "no", "ne", "na", "em", "o", "nee", "nei", "ní", "si si", "no tak", "tack",
     "mm-hm", "ага", "угу", "doch", "jawel", "pois não", "вот так",
@@ -61,6 +61,28 @@ def test_a_question_a_number_or_another_word_beside_a_yes_makes_it_none(plain, a
     "", " ", "...", "\u0301", "👍", "\u200f"])
 def test_what_is_no_clear_yes_is_none(words):
     assert not is_yes(words)
+
+
+# Asked back in the order of a question, or with its particle, as speech is often written: with no question mark.
+ASKED_BACK = ["Is that right", "Is that correct", "Is it right", "Is it correct", "Is right", "Is that right then", "Is that okay",
+              "Yes, is that right", "Is that a yes", "Did you say right", "对吗", "对么", "对吧", "对不对", "是吗", "是不是", "是对的吗", "没错吧", "可以吗", "可不可以",
+              "對嗎", "對吧", "對不對", "是嗎", "沒錯吧", "Ist das richtig", "Stimmt das", "Ja, stimmt das so", "Est-ce correct", "Est-ce que c'est exact",
+              "C'est bien ça", "Es correcto", "Está bien", "Es así", "È giusto", "È corretto", "Va bene", "Está certo", "É isso mesmo", "Is dat juist",
+              "Klopt dat", "Czy to się zgadza", "Zgadza się", "Это верно", "Верно ли это", "Так ли это", "Чи це вірно", "Усе вірно", "そうですか",
+              "合ってますか", "間違いありませんか", "맞습니까", "맞나요", "그렇습니까"]
+
+
+@pytest.mark.parametrize("words", ASKED_BACK)
+@pytest.mark.parametrize("end", ["", ".", "?"])
+@pytest.mark.parametrize("case", [str, str.upper])
+def test_a_question_asked_back_is_no_yes_whatever_sign_it_ends_with(words, end, case):
+    assert not is_yes(case(words) + end)
+
+
+@pytest.mark.parametrize("words", ["That is right", "that's right", "It is correct.", "It's right", "Yes, it is.", "Yes, that's correct",
+                                   "yes please do it", "Allow that", "Confirm it", "yes, do that", "just do it then", "是对的", "对，没错", "對的"])
+def test_a_yes_in_whole_words_stays_one(words):
+    assert is_yes(words)
 
 
 @pytest.mark.parametrize("words", ["да", "ja", "はい"])
