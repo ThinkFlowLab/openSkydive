@@ -14,15 +14,15 @@ from .controls import Control, controls
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text
-from .instant import MARKER_SENT, InstantStep, not_done
+from .instant import APP_PREFIX, MARKER_SENT, InstantStep, not_done
 from .instant_agent import InstantAgent, WindowNotFound
 from .messages import Message
 from .plan_runner import Reply
 from .plan_steps import element_read_code
 
-# The app of the window that was read, by the driver's own name for the running program. No other app has it, and the
-# Authorizer knows from the same line which app it is.
-_READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.$")
+# The app of the window that was read: what the look says (Linux), else the driver's own name for the running program. No
+# other app has that name, and the Authorizer knows from the same line which app it is.
+_READ_FROM = re.compile(rf"(?m)^(?:{APP_PREFIX}(.+)|Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.)$")
 SHOWS_WITHIN_S = 1.0  # after a click: how long its effect may take to show
 
 
@@ -43,12 +43,12 @@ class AimedAgent(InstantAgent):
             raise WindowNotFound("unsure")
         seen = await self._look(step.code)
         found = command.find(seen.text, heard["name"], command.kind(heard)) if seen.ok else None
+        read_from = _READ_FROM.search(seen.text)
         self._run_log.mark("instant_looked", found=found is not None, ms=round((time.perf_counter() - started) * 1000, 1))
-        if found is None:
+        if found is None or read_from is None:
             raise WindowNotFound("unsure")
         authorize.saw(seen.text)  # the words by which the gate judges the click
-        read_from = _READ_FROM.search(seen.text)
-        self._app = read_from[1] if read_from is not None else step.target.program or step.target.app
+        self._app = read_from[1] or read_from[2]
         self._command, self._control = command, found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
         if command.so is not None and command.so(found):

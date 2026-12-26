@@ -35,6 +35,7 @@ class Window:
 class Seen:
     window: Window
     ending: str
+    said: str
     model_calls: int
     others_changed: bool  # another window of the browser shows something else than before
 
@@ -139,6 +140,7 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
+    says: str = ""  # what must be in the words at the end, where the page cannot tell
     on: str = ""  # the page that is brought to the front before it; "": the one that is there
 
 
@@ -152,15 +154,15 @@ BY_NAME = (
     Step("click locked", nothing, asks_model=True),
     Step("click secret code", nothing, asks_model=True),
     Step("click home", nothing, asks_model=True),  # a hidden button of the browser, not on the page
-    Step("click count up", nothing, mode="dry"),
-    Step("tick rush order", ticks("Rush order", "Gift wrap")),
-    Step("勾选“Rush order”", nothing),  # it is ticked already
-    Step("untick the gift wrap checkbox", ticks("Rush order")),
-    Step("取消勾选 Gift wrap", nothing),
+    Step("click count up", nothing, mode="dry", says="Count up"),
+    Step("tick rush order", ticks("Rush order", "Gift wrap"), says="is ticked"),
+    Step("勾选“Rush order”", nothing, says="本来就已勾选"),
+    Step("untick the gift wrap checkbox", ticks("Rush order"), says="not ticked any more"),
+    Step("取消勾选 Gift wrap", nothing, says="没有勾选"),
     Step("tick count up", nothing, asks_model=True),  # it is no checkbox
     Step("go to the three tab", shows("Three")),
     Step("切换到 Two 标签页", shows("Two")),
-    Step("go to the two tab", nothing),  # it is showing already
+    Step("go to the two tab", nothing, says="already showing"),
     Step("go to the four tab", nothing, asks_model=True),
 )
 
@@ -223,6 +225,7 @@ def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     """What is wrong after ``step``; ``first``: the window as the run began."""
     found = [
         _said(now.ending == "done", f"it ended with {now.ending}"),
+        _said(step.says in now.said, f"it said {now.said!r}"),
         step.change(first, before, now.window),
         _said(not now.others_changed, "another window changed"),
     ]

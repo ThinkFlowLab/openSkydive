@@ -24,7 +24,7 @@ def now(**changed) -> Window:
 
 
 def seen(window: Window, **changed) -> Seen:
-    return Seen(**{"window": window, "ending": "done", "model_calls": 0, "others_changed": False, **changed})
+    return Seen(**{"window": window, "ending": "done", "said": "Done.", "model_calls": 0, "others_changed": False, **changed})
 
 
 @pytest.mark.parametrize("change, window", [
@@ -94,6 +94,7 @@ def test_a_reset_goes_back_to_the_zoom_of_the_start():
 @pytest.mark.parametrize("step, changed, said", [
     (Step("x", nothing), {"ending": "failed: x"}, "it ended with failed: x"),
     (Step("x", nothing), {"others_changed": True}, "another window changed"),
+    (Step("x", nothing, says="already"), {}, "it said 'Done.'"),
     (Step("x", nothing), {"model_calls": 1}, "the model was asked 1 time(s)"),
     (Step("x", nothing, asks_model=True), {}, "the model was not asked"),
 ])

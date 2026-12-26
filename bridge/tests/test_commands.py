@@ -198,6 +198,7 @@ Tree: full
 @pytest.mark.parametrize("change, said", (
     (("", ""), MARKER_SENT),
     (("window (reports focus) Say", 'frame Say'), MARKER_SENT),
+    (("Window 1, App: \"Google Chrome\" (window scope); computer.app('application:6').read(window=1).", "Window 1: (current); window=1"), MARKER_SENT),
     (("window (reports focus) Say", "window (reports focus) More: Say"), ABORT_PREFIX + "missing"),
     (('Chrome, Actions: "x"', "Chrome and more"), ABORT_PREFIX + "missing"),
 ))

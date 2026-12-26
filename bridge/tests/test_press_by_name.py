@@ -182,8 +182,9 @@ def test_it_is_for_any_app_but_openskydive_and_not_in_private_mode(target, scope
 class Shop:
     """A desktop with one window, as the driver shows it. ``then`` changes its lines after so many calls."""
 
-    def __init__(self, *lines: str, then: Mapping[int, tuple[str, ...]] | None = None, found: bool = True) -> None:
-        self._lines, self._then, self._found = lines, then or {}, found
+    def __init__(self, *lines: str, then: Mapping[int, tuple[str, ...]] | None = None, found: bool = True,
+                 before: str = "INSTANT_BINDING app_id=3 window_ref=0\n") -> None:
+        self._lines, self._then, self._found, self._before = lines, then or {}, found, before
         self.codes: list[str] = []
         self.pressed: list[int] = []
         self.resets = 0
@@ -206,7 +207,7 @@ class Shop:
         if read := re.search(r"\.element\((\d+)\)\.read\(\)", code):
             line = next((line for line in self._lines if line.startswith(f"{read[1]} ")), None)
             return f"Element {read[1]}:\nTree: full\n{line}" if line else "ComputerUseError: stale_target"
-        return "INSTANT_BINDING app_id=3 window_ref=0\n" + tree(*self._lines) if self._found else "INSTANT_ABORT:missing"
+        return self._before + tree(*self._lines) if self._found else "INSTANT_ABORT:missing"
 
     async def reset(self) -> None:
         self.resets += 1
@@ -514,3 +515,20 @@ async def test_a_look_that_a_pause_cut_is_made_again_after_it():
     assert (await _wait_for(events, "done", "failed")).fields.get("summary") == "Pressed “Save”."
     await session.close()
     assert desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+async def test_on_linux_the_click_goes_to_the_app_by_the_name_it_was_found_with(monkeypatch):
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    desktop = Shop(*SAVE, before="INSTANT_APP Google chrome\n")
+    front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
+    assert (await said("click save", desktop, front=lambda: front))[0] == "Pressed “Save”."
+    assert "print(\"INSTANT_APP \" + called)" in desktop.codes[0]
+    assert all(code.startswith('computer.app("Google chrome").element(4).') for code in desktop.codes[1:]) and desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+async def test_a_look_that_does_not_say_its_app_presses_nothing():
+    desktop = Shop(*SAVE)
+    desktop._answer = lambda code: tree(*SAVE).split("\n", 1)[1]
+    assert (await said("click save", desktop))[0] == "Planner handled it." and len(desktop.codes) == 1

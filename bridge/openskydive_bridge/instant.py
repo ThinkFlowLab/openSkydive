@@ -60,6 +60,7 @@ MARKER_VERIFIED = "INSTANT_VERIFIED"
 MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
+APP_PREFIX = "INSTANT_APP "  # the name by which the Linux driver found the app, and by which it knows the numbers of its elements
 WINDOW_CACHE_TTL_S = 15.0
 
 _KEY_OBSERVE_NONE_SUPPORTED: bool | None = None
@@ -542,7 +543,7 @@ def _build_cached_every_app_code(
 
 def _found_linux_window(app_class: str, title: str, then: list[str]) -> str:
     """For Linux, whose driver has no list of windows: a read of the app names them, and ``then`` is done only when one has
-    ``title``. It finds ``app``, its window as ``found[0]``, and ``windows()``, which says whether each still has the title.
+    ``title``. It finds ``app``, the name it is ``called`` by, its window as ``found[0]``, and ``windows()``, which says whether each still has the title.
     The title of a window whose tree is shown stands on the first line of the tree only. An app that tells the system what is
     in its windows goes by the name it gives itself ("Google Chrome"), any other by the class of its window ("Google-chrome")."""
     in_body = rf"^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\([^()]*\) )?\"?{re.escape(title)}\"?(?:, |$)"
@@ -558,7 +559,7 @@ def _found_linux_window(app_class: str, title: str, then: list[str]) -> str:
         "    for line in lines:",
         "        if re.match('Window [0-9]+[:,] ', line) and 'window=' in line:",
         "            ref = int(line.rsplit('window=', 1)[1].split()[0].rstrip('.;,)'))",
-        "            shown[ref] = wanted in line or (line.startswith('Window ' + str(ref) + ', App: ') and re.search(in_body, root) is not None)",
+        "            shown[ref] = wanted in line or (re.match('Window [0-9]+(?:, App: |: [(])', line) is not None and re.search(in_body, root) is not None)",
         "    return shown",
         "t0 = time.perf_counter()",
         "found = []",
@@ -567,6 +568,7 @@ def _found_linux_window(app_class: str, title: str, then: list[str]) -> str:
             f"    app = computer.app({json.dumps(name, ensure_ascii=False)})",
             "    try:",
             "        found = [ref for ref, same in windows().items() if same]",
+            f"        called = {json.dumps(name, ensure_ascii=False)}",
             "    except Exception:",
             "        found = []",
         )),
@@ -596,7 +598,8 @@ def build_look_code(target: Target, platform: str | None = None) -> str | None:
     if _platform_key(platform) == "linux":
         if target.program is None or title is None:
             return None
-        return _found_linux_window(target.program, title, ["app.read(view='tree', window=found[0], full=True)"])
+        return _found_linux_window(target.program, title, [
+            f"print({json.dumps(APP_PREFIX)} + called)", "app.read(view='tree', window=found[0], full=True)"])
     count = target.visible_count if _platform_key(platform) == "darwin" else None
     return "\n".join(_found_window(target.program or target.app, title, count, [
         _BINDING, "computer.app(row.app_id).read(view='tree', window=row.window_ref, full=True)"]))
