@@ -1,0 +1,256 @@
+"""Does the agent click twice when an app answers its first click late? Real browser, real clicks, no paid model.
+
+A page of its own adds a mug on each click. The first click shows at once (``now``), shows after 1.6 s (``slow``) or gets
+lost (``lost``). Until 1.6 s have passed the last two look the same. The task is to add exactly one mug. The realtime brain runs
+as in the app, against a stand-in for its model on this computer: it clicks again whenever it is shown no mug. So a
+second mug means that the brain gave it a look that was too early. The page counts, not the agent.
+
+  bridge/.venv/bin/python qa/live/slow_click.py --out DIR
+
+It sends real clicks: hands off while it runs, about two minutes. On Linux run it in Xvfb, as the slow-click workflow does.
+Exit code: 0 every trial ended with one mug; 1 one did not; 2 a trial did not work, so the run says nothing.
+"""
+
+import argparse
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "demo"), str(HERE.parents[1] / "bridge")]
+
+import demo_platform  # noqa: E402
+from bridge_task import ENDINGS, Bridge, answer_for, belongs  # noqa: E402
+from form_page import DryPage  # noqa: E402
+from instant_bench import _activate_pid_macos, _find_chrome  # noqa: E402
+
+TITLE = "Slow mug shop"
+BUTTON = "Add a mug"
+TASK = f"In the window {TITLE}, add exactly one mug."
+KINDS = ("now", "slow", "lost")
+AIMS = ("element", "point")
+CLICKS_MOST = 4
+TRIAL_S = 60.0
+OPENS_WITHIN_S = 30.0
+FLAGS = ("--window-position=80,60", "--window-size=640,520", "--no-first-run", "--no-default-browser-check", "--lang=en-US",
+         "--disable-features=Translate,TranslateUI", "--disable-search-engine-choice-screen", "--disable-background-timer-throttling",
+         "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
+
+
+# ---- the stand-in for the model ------------------------------------------------------------------------------------
+
+def _texts(messages: list[dict]) -> str:
+    """What the model was told, in order, without its instructions and the pictures."""
+    parts = [m.get("content") for m in messages if m["role"] != "system"]
+    return "\n".join(part for part in parts if isinstance(part, str))
+
+
+def _last(pattern: str, text: str) -> int | None:
+    found = re.findall(pattern, text)
+    return int(found[-1]) if found else None
+
+
+def _clicks(messages: list[dict]) -> int:
+    return sum(call["function"]["name"] == "click" for m in messages for call in m.get("tool_calls") or [])
+
+
+def decide(messages: list[dict], at: list[int] | None) -> tuple[str, dict]:
+    """The next action: click while no mug shows, then finish. ``at``: click there, not on the button's number."""
+    text = _texts(messages)
+    app, button = _last(rf"app=(\d+) [^\n]*{TITLE}", text), _last(rf"(\d+) button\b[^|\n]*?\b{BUTTON}\b", text)
+    if app is None:
+        return "apps", {}
+    if button is None:
+        return "look", {"app": app}
+    mugs = _last(r"Mugs: (\d+)", text)
+    if mugs or _clicks(messages) >= CLICKS_MOST:
+        return "finish", {"answer": f"The page shows {mugs or 0}."}
+    # Named like no control, or the brain would click the control of that name instead of the point.
+    return "click", {"app": app, **({"title": BUTTON, "element": button} if at is None else {"title": "Press here", "at": at})}
+
+
+def _events(name: str, args: dict, number: int) -> Iterator[str]:
+    call = {"index": 0, "id": f"call_{number}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+    yield json.dumps({"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [call]}}]})
+    yield json.dumps({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+    yield json.dumps({"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    yield "[DONE]"
+
+
+class Shopper(ThreadingHTTPServer):
+    """A chat-completions server on this computer that answers with ``decide``."""
+
+    daemon_threads = True
+
+    def __init__(self) -> None:
+        self.at: list[int] | None = None
+        self.asked = 0
+        super().__init__(("127.0.0.1", 0), _Answer)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    @property
+    def env(self) -> dict[str, str]:
+        return {"OPENSKYDIVE_BRAIN": "qwen4-local", "OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_MODEL": "stand-in",
+                "OPENSKYDIVE_API_BASE": f"http://127.0.0.1:{self.server_port}/v1", "OPENSKYDIVE_LOCATE": "off"}
+
+    def close(self) -> None:
+        self.shutdown()
+        self.server_close()
+
+
+class _Answer(BaseHTTPRequestHandler):
+    server: Shopper
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.asked += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event in _events(*decide(body["messages"], self.server.at), self.server.asked):
+            self.wfile.write(f"data: {event}\n\n".encode())
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+
+# ---- the page and what came of a trial -----------------------------------------------------------------------------
+
+class Shop(DryPage):
+    def __init__(self) -> None:
+        super().__init__()
+        self.ready: dict[int, list[int]] = {}
+
+    def document(self) -> bytes:
+        return Path(__file__).with_suffix(".html").read_bytes()
+
+    def apply(self, op: dict) -> None:
+        if op["op"] == "ready":
+            self.ready[op["n"]] = op["at"]
+        else:
+            self.ops.append(op)
+
+    def begin(self, number: int, kind: str) -> list[int]:
+        """Shows this trial. Returns the button's middle on the grid that the model points on."""
+        self.state = {"n": number, "kind": kind}
+        until = time.monotonic() + OPENS_WITHIN_S
+        while number not in self.ready:
+            if time.monotonic() > until:
+                raise SystemExit(f"the page did not show trial {number}")
+            time.sleep(0.05)
+        return self.ready[number]
+
+    def clicks(self, number: int) -> list[dict]:
+        return [op for op in self.ops if op["n"] == number]
+
+
+def result(ending: str, clicks: list[dict]) -> str:
+    mugs = sum(click["counted"] for click in clicks)
+    if ending != "done" or not clicks:
+        return "broken"
+    return {0: "none", 1: "right"}.get(mugs, "too many")
+
+
+def judge(rows: list[dict]) -> int:
+    results = {row["result"] for row in rows}
+    if not rows or "broken" in results:
+        return 2
+    return 0 if results == {"right"} else 1
+
+
+def table(rows: list[dict]) -> str:
+    lines = [f"{'first click':12} {'aim':8} {'results':32} seconds"]
+    for kind, aim in dict.fromkeys((row["kind"], row["aim"]) for row in rows):
+        mine = [row for row in rows if (row["kind"], row["aim"]) == (kind, aim)]
+        lines.append(f"{kind:12} {aim:8} {', '.join(row['result'] for row in mine):32} "
+                     f"{', '.join(str(row['seconds']) for row in mine)}")
+    return "\n".join(lines)
+
+
+# ---- the run -------------------------------------------------------------------------------------------------------
+
+def ending(bridge: Bridge, tag: str, log) -> str:
+    """Runs the task to its end and says how it ended."""
+    bridge.send({"type": "start", "task": tag, "text": TASK, "mode": "act"})
+    until = time.monotonic() + TRIAL_S
+    while (left := until - time.monotonic()) > 0:
+        try:
+            event = json.loads(bridge.q.get(timeout=left)[1])
+        except queue.Empty:
+            break
+        log.write(json.dumps({key: value for key, value in event.items() if key != "preview"}, ensure_ascii=False) + "\n")
+        if not belongs(event, tag):
+            continue
+        if event["type"] == "keys" and event.get("active"):
+            bridge.send({"type": "keys_ready", "task": tag})
+        if (answer := answer_for(event, "allow", tag)) is not None:
+            bridge.send(answer)
+        if event["type"] in (*ENDINGS, "paused"):
+            return event["type"]
+    bridge.send({"type": "stop", "task": tag})
+    return "no end"
+
+
+def open_page(url: str, profile: str) -> subprocess.Popen:
+    linux = sys.platform.startswith("linux")
+    program = demo_platform.browser()[0] if linux else _find_chrome()
+    flags = demo_platform.browser_flags() if linux else []
+    page = subprocess.Popen([program, f"--user-data-dir={profile}", f"--app={url}", *FLAGS, *flags],
+                            env=demo_platform.browser_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return page
+
+
+def run(out: Path, repeats: int) -> list[dict]:
+    rows: list[dict] = []
+    shopper, shop = Shopper(), Shop()
+    shop.start()
+    os.environ.update(shopper.env, OPENSKYDIVE_BRAIN_TRACE=str(out / "trace.jsonl"))
+    with tempfile.TemporaryDirectory(prefix="qa-slow-", ignore_cleanup_errors=True) as profile, \
+            (out / "events.jsonl").open("w", encoding="utf-8") as log:
+        browser, bridge = open_page(shop.url, profile), Bridge(out, "slow-click")
+        try:
+            shop.begin(0, "now")
+            _activate_pid_macos(browser.pid)
+            time.sleep(1)
+            for number, (kind, aim) in enumerate([(k, a) for _ in range(repeats) for k in KINDS for a in AIMS], 1):
+                at = shop.begin(number, kind)
+                shopper.at = at if aim == "point" else None
+                began = time.monotonic()
+                ended = ending(bridge, f"slow{number}", log)
+                clicks = shop.clicks(number)
+                rows.append({"trial": number, "kind": kind, "aim": aim, "ending": ended, "result": result(ended, clicks),
+                             "seconds": round(time.monotonic() - began, 1), "clicks": clicks})
+                print(json.dumps(rows[-1]), flush=True)
+        finally:
+            bridge.close()
+            browser.kill()
+            browser.wait()
+            shop.close()
+            shopper.close()
+    return rows
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Tries clicks that an app answers late, in a real browser.")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--repeats", type=int, default=2, help="times each kind runs with each aim")
+    chosen = parser.parse_args()
+    out = chosen.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    rows = run(out, chosen.repeats)
+    (out / "trials.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    print(table(rows))
+    return judge(rows)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
