@@ -12,7 +12,7 @@ from typing import Any
 from .driver_options import background_input
 from .protocol import MODES
 from .scope import Scope
-from .typed_text import without_typed_text
+from .typed_text import title_without, typed_text
 
 # Methods of the computer-use SDK that send input or change an application.
 INPUT_METHODS = (
@@ -717,25 +717,30 @@ def presses_keys(code: str) -> bool:
 
 # A password field, as the driver writes it in a tree. The Authorizer asks before a step types into one.
 SECRET = re.compile(r"Protected: true|安全文本栏|secure text", re.IGNORECASE)
+# A search box, an address bar or a command palette, by its role and name: Enter runs what is typed there. Terminals
+# and launchers are told by their program (runs_commands.py).
+RUNS_ITS_TEXT = re.compile(r"\b(?:search|command|address bar)\b|搜索|搜尋|命令|地址栏", re.IGNORECASE)
 
 
-def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False) -> bool:
+def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False,
+                       runs_typed: bool = False) -> bool:
     """Whether the user should be asked before this call runs.
 
     Best effort: it reads the words the model chose for the step, and ``label``, what the app showed on
     the elements the code names by number (Authorizer keeps it from the trees the run read): a button
     labelled Enviar asks with a title in any language. Not covered: an element named another way (by its
     text, a point, a number not written in this code), a key such as Return, a label in a language or with
-    words not above. The text a step only types is no word for what it does (typed_text.py), except where the title
-    says that it confirms something ("Type DELETE to confirm").
+    words not above. The text a step only types is no word for what it does (typed_text.py).
     takes_over: the caller already counts this step as taking over (see Authorizer).
     kept: the code uses a name an earlier step left that may send input (kept_names.py).
+    runs_typed: it types where Enter runs the text (a search box, a command palette): there the text counts too.
     """
     if not _sends(code, kept):
         return False
     acts = code
-    if not (_CONFIRM.search(title) or _CONFIRM_CJK.search(title)):
-        title, acts = without_typed_text(title, code, frozenset(INPUT_METHODS))
+    if not runs_typed:
+        typed = typed_text(code)
+        title, acts = title_without(title, typed), typed.code
     return (takes_over or takes_over_input(code) or risky_words(title) or risky_words(acts)
             or risky_element(label))
 
@@ -762,9 +767,11 @@ class Gate:
         return self._mode
 
     def check(self, title: str, code: str, takes_over: bool = False, *, risky: bool = False,
-              label: str = "", always_ask: bool = False, kept: bool = False) -> Decision | OutOfScope:
+              label: str = "", always_ask: bool = False, kept: bool = False,
+              runs_typed: bool = False) -> Decision | OutOfScope:
         """``always_ask``: ask even with confirmations off (repeated clicking that holds your mouse a while).
-        ``kept``: the code uses a name an earlier step left that may send input (kept_names.py)."""
+        ``kept``: the code uses a name an earlier step left that may send input (kept_names.py).
+        ``runs_typed``: see ``needs_confirmation``."""
         sends = _sends(code, kept)
         # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.
         if sends and self._mode != "act":
@@ -780,6 +787,7 @@ class Gate:
             return Decision.ALLOW
         if always_ask:
             return Decision.CONFIRM
-        if self._confirm_all or (self._confirm and (risky or needs_confirmation(title, code, takes_over, label, kept))):
+        if self._confirm_all or (self._confirm and (risky or needs_confirmation(
+                title, code, takes_over, label, kept, runs_typed))):
             return Decision.CONFIRM
         return Decision.ALLOW

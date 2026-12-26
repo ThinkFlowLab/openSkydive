@@ -17,6 +17,7 @@ from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_la
 from .foreground import Foreground, Shower
 from .messages import Message
 from .gate import (
+    RUNS_ITS_TEXT,
     SECRET,
     Decision,
     Gate,
@@ -39,6 +40,7 @@ from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
+from .plan_steps import reported_focus
 from .redact import Redactor
 from .run import Run
 from .runs_commands import SOME_APP, TYPES, UNREAD, CommandInput, Found, Reader, _shown, _straight
@@ -94,6 +96,10 @@ def _bound_app(code: str) -> int | str | None:
                     if type(v) in (int, str):
                 calls.append((node.lineno, node.col_offset, v))
     return min(calls)[2] if calls else None
+
+
+def _runs_its_text(fields: list[str]) -> bool:
+    return any(RUNS_ITS_TEXT.search(field.partition(", ")[0]) for field in fields)
 
 
 def _lists_apps(code: str) -> bool:
@@ -459,6 +465,7 @@ class Authorizer:
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
         self.app_request = self.app_blocker = ""
+        self._focus: int | None = None  # the element the driver last reported the keyboard in
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -570,10 +577,12 @@ class Authorizer:
         looked = time.monotonic()
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
         numbers = element_numbers(code, names)
-        risky = risky or self._types_a_password(code, numbers.possible)
+        fields = self._typed_into(code, numbers.possible)
+        risky = risky or any(map(SECRET.search, fields))
         decision = self._gate.check(title, code, taking_over, risky=risky,
                                     label=self._labels.to_ask_about(code, numbers.possible),
-                                    always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
+                                    always_ask=always_ask or command is not None, kept=self._kept.used_by(code),
+                                    runs_typed=_runs_its_text(fields))
         if command is not None and decision is Decision.ALLOW:
             decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
         match decision:
@@ -769,15 +778,20 @@ class Authorizer:
         """Whether this step may send input, by its own code or by a name that an earlier step left."""
         return is_input(code) or self._kept.used_by(code)
 
-    def _types_a_password(self, code: str, possible: Iterable[int]) -> bool:
-        """Whether this types into an element last seen as a password field: asked about by the field, not by the title,
-        as in run_plan."""
-        typed_into = {element.ref for site in CodeApps().read(code).sites if site.method in TYPES
-                      for element in site.elements}
-        numbers = {int(ref) for ref in typed_into if ref.isdecimal()}
-        if any(ref.isidentifier() for ref in typed_into):  # a number kept in a name
-            numbers |= set(possible)
-        return any(SECRET.search(self._labels.now(number)) for number in numbers)
+    def _typed_into(self, code: str, possible: Iterable[int] = ()) -> list[str]:
+        """What the fields this types into are: as last seen, or the name the code gives. Text for no element goes to
+        the last one this clicks before it, or to where the keyboard was last reported."""
+        fields, clicked = [], frozenset() if self._focus is None else {str(self._focus)}
+        for site in sorted(CodeApps().read(code).sites, key=lambda site: site.place):
+            refs = {str(element.ref) for element in site.elements}
+            if site.method in TYPES:
+                for ref in refs or clicked:
+                    # A name of the code's may stand for any number the code has.
+                    numbers = [int(ref)] if ref.isdecimal() else possible if ref.isidentifier() else ()
+                    fields += [ref, *map(self._labels.now, numbers)]
+            elif site.method in ("click", "focus"):
+                clicked = refs
+        return fields
 
     def counts_as_drag(self, code: str) -> bool:
         """Whether this step may drag, by its own code or by a name left when an earlier step kept a drag for later."""
@@ -803,13 +817,15 @@ class Authorizer:
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         unsure = bool(self.outcome and self.outcome.asking)
         if self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
-                            always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
+                            always_ask=unsure, kept=self._kept.used_by(code),
+                            runs_typed=_runs_its_text(self._typed_into(code))) is Decision.CONFIRM:
             return True
         return (await self._runs_command(code))[1] is not None
 
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
         self._labels.saw(result)
+        self._focus = reported_focus(result_text(result)) or self._focus
         if self.app_request:
             self.app_blocker = app_blocker(self.app_request, result)
         if self._commands is not None:

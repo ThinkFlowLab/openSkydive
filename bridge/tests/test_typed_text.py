@@ -1,15 +1,29 @@
 """The text a step types is not taken for what the step does; the same words on a button, or as a key's target, still are."""
 
+import ast
+import time
+
 import pytest
 
 from openskydive_bridge.gate import needs_confirmation
+from openskydive_bridge.keys import KeyHold
 from openskydive_bridge.plan_steps import read_plan, step_code
-from openskydive_bridge.typed_text import without_typed_text
+from openskydive_bridge.typed_text import typed_text
 
 from .test_always_ask import authorizer_for
 
 TEXTS = ["请把文件发送给我", "明天删除旧文件", "Please send it", "付款记录", "发送", "不保存", "覆盖", "替换文件",
          "I forgot my password", "Mein Passwort", "Delete", "He said 'send'\\nand paid"]
+
+
+@pytest.fixture(autouse=True)
+def the_app_answers_for_the_keys(monkeypatch):
+    async def at_once(self):
+        pass
+
+    monkeypatch.setattr(KeyHold, "hold", at_once)
+
+
 APP = 'app = computer.app("Notepad")\n'
 
 WAYS = {
@@ -18,24 +32,23 @@ WAYS = {
     "pasted": 'app.paste("{0}")',
     "to a named field": 'app.element("Name").type_text("{0}")',
     "a variable": 'text = "{0}"\napp.type_text(text)',
-    "a variable that is printed and compared": 'text = "{0}"\napp.type_text(text)\nprint(text, f"{{text}}", text in app.read())',
-    "put together": 'text = "a" + "{0}"\ntext += "{0}"\ntext = text + "{0}"\napp.type_text(f"{{text}} {0}" + "\\n")',
+    "a variable typed twice": 'text = "{0}"\napp.element(4).type_text(text)\napp.element(5).type_text(text)',
+    "put together": 'text = "a" + "{0}"\napp.type_text(text + "\\n" + "{0}")',
+    "in a format": 'day = "{0}"\ncount = 3\napp.type_text(f"{{day}} {0} {{count:>4}}")',
     "joined lines": 'lines = ["a", "{0}"]\napp.type_text("\\n".join(lines))',
     "a loop": 'for line in ["a", "{0}"]:\n    app.type_text(line)',
     "a loop over a list kept": 'lines = ["a", "{0}"]\nfor line in lines:\n    app.type_text(line)',
-    "a form": 'fields = {{"Name": "{0}"}}\nfor field, text in fields.items():\n    app.element(field).type_text(text)',
     "pairs": 'for number, text in [(4, "{0}"), (5, "b")]:\n    app.element(number).type_text(text)',
-    "a function": 'def fill(number, text):\n    app.element(number).type_text(text)\nfill(4, "{0}")\nfill(5, text="{0}")',
-    "a list added to": 'lines = []\nlines.append("{0}")\napp.type_text("\\n".join(lines))',
-    "lines that are not empty": 'for line in ["a", "{0}"]:\n    if line:\n        app.type_text(line)',
-    "rows by a key": 'for f in [{{"id": 4, "text": "{0}"}}]:\n    app.element(f["id"]).type_text(f["text"])',
-    "rows by a place": 'rows = [(4, "{0}")]\nfor row in rows:\n    app.element(row[0]).type_text(row[1])',
-    "numbered rows": 'for i, (n, t) in enumerate([(4, "{0}")]):\n    app.element(n).type_text(t)',
-    "a tidied text": 'import textwrap\ntext = textwrap.dedent("""\n  {0}\n""")\napp.type_text(text)',
-    "a default": 'def write(text="{0}"):\n    app.type_text(text)\nwrite()',
-    "looked for afterwards": 'text = "{0}"\napp.type_text(text)\nif text not in app.read().text:\n    print("missing")',
-    "asserted": 'app.type_text("{0}")\nassert "{0}" in app.read().text\nprint("{0}")',
-    "either": 'late = True\napp.type_text("{0}" if late else "b")',
+}
+# Every other use of the text, or way to write it, counts it as before.
+UNCLEAR = {
+    "printed": 'text = "{0}"\napp.type_text(text)\nprint(text)',
+    "set twice": 'text = "a"\ntext = "{0}"\napp.type_text(text)',
+    "two names": 'label = text = "{0}"\napp.type_text(text)',
+    "a function": 'def fill(text):\n    app.type_text(text)\nfill("{0}")',
+    "a table": 'fields = {{"Name": "{0}"}}\nfor field, text in fields.items():\n    app.element(field).type_text(text)',
+    "chosen": 'app.type_text("{0}" if late else "b")',
+    "a method of its own": 'def type_text(name):\n    app.element(name).click()\nself.type_text("{0}")',
 }
 
 
@@ -58,6 +71,68 @@ async def test_no_question_opens_for_a_step_or_for_a_plan(text):
         assert await authorize("写字", code) is None
     assert questions == []
     assert await authorize("点按钮", APP + 'app.element("发送").click()') is None and len(questions) == 1
+
+
+@pytest.mark.parametrize("way", UNCLEAR)
+def test_what_is_not_plainly_only_typed_counts(way):
+    assert needs_confirmation("Go on", APP + UNCLEAR[way].format("Delete"))
+
+
+@pytest.mark.parametrize("way", {**WAYS, **UNCLEAR})
+@pytest.mark.parametrize("text", ["é 删除\\n", "Ada"])
+def test_the_code_left_still_parses(way, text):
+    code = APP + {**WAYS, **UNCLEAR}[way].format(text)
+    left = typed_text(code).code
+    ast.parse(left)
+    assert (text in left) == (way in UNCLEAR)
+
+
+SENTENCES = [text for text in TEXTS if "\\n" not in text]
+
+
+@pytest.mark.parametrize("text", SENTENCES)
+@pytest.mark.parametrize("title", ["在记事本里写字", "把文件夹命名为“{0}”", '新建文件夹并命名为"{0}"，按回车确认', "“{0}”", "在名称框输入{0}"])
+@pytest.mark.parametrize("ends", ['.type_text("{0}")\napp.press_key("Return")', '.type_text("{0}\\n")', '.type_text("{0}")'])
+async def test_naming_a_folder_and_writing_a_note_ask_nothing(text, title, ends):
+    authorize, _, questions = authorizer_for(confirm=True)
+    authorize.saw(tree("4 text field Name"))
+    for before in ("app", "app.element(4)", "app.element(4).click()\napp"):
+        assert await authorize(title.format(text), APP + before + ends.format(text)) is None
+    plan = read_plan({"app": "Notepad", "steps": [
+        {"kind": "type", "title": title.format(text), "element": 4, "label": "Name", "text": text, "expect": {"kind": "none"}},
+        {"kind": "key", "title": "按回车", "text": "return", "expect": {"kind": "none"}}]}, None)
+    for step in plan.steps:
+        assert step.risk() is None and await authorize(step.title, step_code(plan.app, step)) is None
+    assert questions == []
+
+
+@pytest.mark.parametrize("code", [
+    'app.element(5).type_text("Ada", replace=True)\napp.element("Confirm").click()',
+    'app.element(5).type_text("Ada")\napp.element("确定").click()',
+    'for name in ["Ada", "Bo"]:\n    app.element(5).type_text(name)\napp.element([{"role": "button", "name": "Delete"}]).click()',
+    't = "Delete"\napp.type_text(t)\nfor e in entries:\n    if t in e.read():\n        e.click()',
+    't = "Delete"\napp.type_text(t)\nprint([b.click() for b in bs if b.name == t])',
+])
+async def test_a_button_pressed_after_typing_is_asked_about(code):
+    authorize, _, questions = authorizer_for(confirm=True)
+    assert await authorize("Fill in the form", APP + code) is None and len(questions) == 1
+
+
+@pytest.mark.parametrize("field", ["4 search field", "4 text field Search files", "4 combo box 搜索框", "4 edit Command palette",
+                                   "4 text field (text-input) Address and search bar, Value: x"])
+async def test_text_counts_where_enter_runs_it(field):
+    """By the field the keys go to, not by the title."""
+    for before in ("app.element(4)", "app.element(4).click()\napp", "app"):
+        authorize, _, questions = authorizer_for(confirm=True)
+        authorize.saw(tree(field).replace("Tree: full", "Reported AX focus in window 0 at capture: element 4.\nTree: full"))
+        assert await authorize("Go on", APP + before + '.type_text("Empty Trash and Delete")') is None and len(questions) == 1
+
+
+def test_a_long_code_is_read_quickly():
+    code = APP + 'app.type_text("a")\n' * 20_000
+    started = time.thread_time()
+    typed_text(code)
+    assert time.thread_time() - started < 2
 
 
 @pytest.mark.parametrize("way", WAYS)
@@ -131,20 +206,8 @@ def test_a_title_that_repeats_what_is_typed_does_not_ask(title, text):
     assert not needs_confirmation(title, APP + f'app.type_text("{text}")')
 
 
-@pytest.mark.parametrize("title, text", [
-    ('Type "DELETE" to confirm', "DELETE"), ("确认框里输入“删除”", "删除"), ("Confirm in the dialog", "permanently delete"),
-    ("Click the confirmation button", "delete my account")])
-@pytest.mark.parametrize("after", ["", '\napp.press_key("enter")', "\napp.click(at=(400, 300))"])
-def test_a_word_that_is_typed_to_confirm_something_asks(title, text, after):
-    assert needs_confirmation(title, APP + f'app.element(4).type_text("{text}")' + after)
-
-
-@pytest.mark.parametrize("title, text, after", [
-    ("Run the command Delete File", "Delete File", 'press_key("enter")'), ("Search for Empty Trash", "Empty Trash", 'press_key("enter")'),
-    ("Find and Delete", "Delete", "click(at=(3, 4))"), ("用新版本替换文件", "文件", "click(at=(3, 4))"),
-    ("Run Delete File", "Delete File\\n", "read()")])
-def test_the_title_is_read_whole_where_the_step_may_run_what_it_typed(title, text, after):
-    assert needs_confirmation(title, APP + f'app.type_text("{text}")\napp.{after}')
+def test_a_title_that_clicks_after_typing_is_read_whole():
+    assert needs_confirmation("Find and Delete", APP + 'app.type_text("Delete")\napp.click(at=(3, 4))')
 
 
 @pytest.mark.parametrize("title, text", [
@@ -154,8 +217,7 @@ def test_the_words_of_a_title_around_the_typed_text_still_ask(title, text):
     assert needs_confirmation(title, APP + f'app.type_text("{text}")')
 
 
-def test_only_the_typed_text_is_blanked_whatever_its_letters_take():
+def test_only_the_typed_text_is_left_out_whatever_its_letters_take():
     code = 'x = "é"; app.type_text("删除\\n" "发送"); app.element("发送").click()'
-    acts = without_typed_text("", code, frozenset())[1]
-    assert "删除" not in acts and acts.endswith('app.element("发送").click()')
-    assert without_typed_text("", "app.type_text('''a\nsend\nb''')\nx = 1", frozenset())[1].split("\n")[-1] == "x = 1"
+    assert typed_text(code).code == 'x = "é"; app.type_text(""); app.element("发送").click()'
+    assert typed_text("app.type_text('''a\r\nsend\nb''')\r\nx = 1").code == 'app.type_text("")\r\nx = 1'
