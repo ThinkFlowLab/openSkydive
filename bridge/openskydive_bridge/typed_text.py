@@ -9,14 +9,14 @@ from typing import Any
 UNLESS_NO_KEYS = """try:
     {typed}
 except ComputerUseError as error:
-    if error.effect != "none" or "current keyboard layout" not in str(error):
+    if error.effect != "none" or "current keyboard layout" not in f"{{error}}":
         raise
     {pasted}"""
 TAKEN = "clipboard data transferred to the target process; read to verify its effect."
 NOT_CONFIRMED = "nothing confirmed that the text went in"
 UNLESS_TAKEN = """pasted = {paste}
 if not pasted.detail.endswith({taken}):
-    raise ComputerUseError(dict(code="execution_unknown", effect="possible", target={target}, detail={said}))"""
+    raise ComputerUseError({{"code": "execution_unknown", "effect": "possible", "target": {target}, "detail": {said}}})"""
 LINES = re.compile(r"[\t\r\n\u2028\u2029]")
 
 
