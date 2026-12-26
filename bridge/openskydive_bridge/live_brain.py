@@ -465,7 +465,7 @@ _DRIVER_ADVICE = re.compile(r"(?m)^(?:Image point for window|Preview this point|
                             r"Window \d+ tree partial|Reported input window).*$")
 _NO_TREE = re.compile(r"(?m)^Tree: deferred \([^)\n]*\)\.[^\n]*(?:\n(?:page = |print\(page\)|Continue with )[^\n]*)*")
 WITHOUT_TREE = ("The window's elements are not listed here: there was too much to list. If a look at this window has not listed them "
-                "either, do not look again for them: work from the picture, with at, and with keys.")
+                "either, do not look again for them: work from the picture, with at. Text and keys may be refused in such a window.")
 STILL_ASKED = "{title} (may submit)"
 _UNCONFIRMED = re.compile(r"(?m)^OUTCOME: unconfirmed\b.*$")
 
