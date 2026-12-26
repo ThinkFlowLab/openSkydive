@@ -35,7 +35,6 @@ _NOT_TYPED = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # what the driver'
 _SHOWN = re.compile(r'\bValue: (?:("(?:[^"\\]|\\.)*")|([^"].*?))(?=, [A-Z][A-Za-z ]*: |$)')
 # The two notes that the driver writes of a field under a tree (its content/readable.rs), neither with the field's text.
 _NOTE = re.compile(r'[^,:]+: (?:Selected text: ""$|Secondary Actions: )')
-_ANSWER = re.compile(r"^OSD_FIELD (\d+) (.*)$", re.MULTILINE)
 _WINDOW = re.compile(r'^Window \S+: ("(?:[^"\\]|\\.)*")', re.MULTILINE)
 
 
@@ -136,21 +135,22 @@ def _typed_into(node: ast.AST) -> int | None:
     return None
 
 
-def read_code(app: int | str, numbers: tuple[int, ...]) -> str:
+def read_code(app: int | str, numbers: tuple[int, ...], word: str) -> str:
     """One read of these fields' whole texts. ``repr`` keeps each answer on a line of its own, whatever the text is. The
-    driver keeps the names of a call for the next one, the model's among them: this uses one of its own and deletes it."""
+    driver also prints each text as it is: only the ``word`` before an answer, new for each read, tells it from a page's
+    text. It keeps the names of a call for the next one, the model's among them: this uses one of its own and deletes it."""
     return (f"for osd_field in {numbers!r}:\n"
             "    try:\n"
-            '        print("OSD_FIELD", osd_field, (lambda page: repr(page.text) if page.next is None else "LONG")(\n'
+            f'        print("{word}", osd_field, (lambda page: repr(page.text) if page.next is None else "LONG")(\n'
             f"            {app_handle(app)}.element(osd_field).read_text(length={MAX_READ})))\n"
             "    except Exception:\n"
-            '        print("OSD_FIELD", osd_field, "UNREAD")\n'
+            f'        print("{word}", osd_field, "UNREAD")\n'
             "del osd_field")
 
 
-def texts(answer: str) -> dict[int, str | None]:
+def texts(answer: str, word: str) -> dict[int, str | None]:
     """Each field's text in the answer to ``read_code``; None where it was too long or could not be read."""
-    return {int(line[1]): unquoted(line[2]) for line in _ANSWER.finditer(answer)}
+    return {int(line[1]): unquoted(line[2]) for line in re.finditer(rf"^{word} (\d+) (.*)$", answer, re.MULTILINE)}
 
 
 def why_not_read(words: Sequence[str]) -> Why | None:
