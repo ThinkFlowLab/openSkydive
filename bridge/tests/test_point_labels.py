@@ -440,6 +440,12 @@ async def test_the_first_live_click_at_a_point_after_an_open_is_asked_about_as_a
     assert question is None and page.pressed == ["9"] and page.reads == 1 and agent.notes == []
 
 
+@pytest.mark.parametrize("typed", ["  Terminal ", "Terminal" + "l" * 90])
+async def test_a_name_that_open_shortens_still_leads_to_the_text_under_the_point(typed):
+    _, question = await until_asked(LiveAgent(page := Desk("Pay $30"), {**OPENS, "args": {**OPENS["args"], "app_name": typed}}, POINTS))
+    assert "Pay $30" in str(question.fields["question"]) and page.pressed == []
+
+
 def test_a_number_told_for_an_app_has_the_pictures_the_app_was_opened_with():
     given = GivenPictures()
     given.given(LOOK, {}, PICTURE, 1)

@@ -34,12 +34,6 @@ _ACTIONS = {
     "overwrite": r'覆盖|\boverwrite\b',
 }
 _BUTTON = re.compile(r'(?:^|\b(\d{1,8}) )(?:button|按钮|menu item) ([^,|\n]{1,80})', re.I | re.M)
-_NAMES_A_BUTTON = re.compile(
-    r"\s*(?:(?:点击|单击|双击|按下|选择|确认)|(?:double[- ])?(?:click|press|choose|select|tap|hit|push|pick|confirm|go to)\b)?:?\s*(?:on\s+)?(?:the\s+)?"
-    r"(?:button\s+|按钮\s*)?[^\w\s]*(?P<name>(?:save|submit|send|overwrite|replace)(?: (?:as|all|now|anyway))?(?: (?:and|&) \w+)?"
-    r"|保存|另存为|存储|提交|发送|覆盖|替换|取代)(?P<rest>并\w+)?[^\w\s]*"
-    r"(?:\s+(?:the\s+)?(?:button|file|document|changes|message|form))?(?:\s*(?:按钮|文件|文档|消息))?[^\w\s]*\s*", re.I)
-_ADDED = re.compile(r"(?:\s*\((?:may submit|“.*”)\))+\s*$", re.S)
 _VERB = "(?:" + "|".join(_ACTIONS.values()) + ")"
 _CLICK = r'\s*(?:点击?|按下|click)?\s*[“"]?'
 # A single negation can govern several actions: "不要提交或发送", "don't save or submit".
@@ -571,7 +565,7 @@ class TaskOutcome:
         asked = Message("ask.named", action=actions, step=title)
         return asked.worded(f"{'和'.join(_NAMES[a] for a in self.asking)} （{title}）") if self.chinese else asked
 
-    def refusal(self, code: str, labels: str, title: str = "") -> str | None:
+    def refusal(self, code: str, labels: str, title: str = "", titled: str = "") -> str | None:
         self.asking = []
         if len(code) <= 16000 and is_input(code):
             self._cancelled = _CANCELS.search(f"{labels}\n{code}") is not None
@@ -610,8 +604,7 @@ class TaskOutcome:
                     arg = str(node.args[0].value)
                     actions.update(self.actions.get(arg) or _actions(arg, self.save_requested))
                 elif node.func.attr == "click" and not _right(node) and any(word.arg == "at" for word in node.keywords):
-                    named = _NAMES_A_BUTTON.fullmatch(title) or _NAMES_A_BUTTON.fullmatch(_ADDED.sub("", title))
-                    actions.update(_actions(named["name"], self.save_requested) if named else ())
+                    actions.update(action for _, name in _BUTTON.findall(titled) for action in _actions(name, self.save_requested))
                 elif node.func.attr == "press_key":
                     key = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "key"), None)
                     if isinstance(key, ast.Constant) and _SAVE_KEY.fullmatch(str(key.value)):

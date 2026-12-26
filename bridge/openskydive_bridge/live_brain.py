@@ -55,7 +55,7 @@ from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .element_labels import ElementLabels, same_element, tree_labels
+from .element_labels import _VERB, ElementLabels, _begins_with, _said, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .mapping import OWN_TITLES_ZH
@@ -1310,11 +1310,6 @@ def _control(tree: str, name: str) -> list[str]:
     return re.findall(rf"(?:^|[|:]|^[+~\t ]+) ?(\d+) (?:button )?{re.escape(name)}(?= *(?:\||,|\(|$))", tree, re.I | re.M)
 
 
-def _said(name: str) -> str:
-    """A name as it is compared: Gemini leaves out marks that the list has ("Newsletter: five tools")."""
-    return " ".join(re.sub(r"[^\w\s+\-=/*×÷−%]", " ", name).lower().split())
-
-
 def _pressable(tree: str, name: str) -> list[str]:
     """The numbers of the tree's buttons, boxes, links and tabs with this name, whatever state they are in."""
     return list(dict.fromkeys(number for number, listed in _CONTROL_LINE.findall(tree) if _said(listed) == _said(name)))
@@ -1346,15 +1341,6 @@ _NO_TEXT = re.compile(r'[,)] Value: ""(?=,|$)')
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
 _TICKED = re.compile(r"^\[[^\]]*\] ")
-_VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
-# What a title may say after a control's name and still mean that control, not one row's: "Archive selected emails".
-_STILL_IT = re.compile(r"^(?: (?:the )?(?:label|button|checkbox|checkboxes|tick box|folder|tab|link|box|control)$"
-                       r"| (?:all|the selected|selected|the remaining|remaining)\b.*)?$", re.I)
-
-
-def _begins_with(said: str, name: str) -> bool:
-    rest = said[len(name):]
-    return said.startswith(name) and ((" " in name and rest[:1] in ("", " ")) or _STILL_IT.match(rest) is not None)
 
 
 def _named_control(title: str, tree: str) -> tuple[str, str] | None:

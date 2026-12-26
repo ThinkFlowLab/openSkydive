@@ -3929,9 +3929,9 @@ def test_what_another_window_listed_is_not_used_when_the_open_gives_no_list_at_a
 @pytest.mark.parametrize("listing", [ONE + "\napp=68 'gnome-terminal-server' (running) \u00b7 1 window 'another'", "ComputerUseError: no list."])
 def test_an_older_picture_of_an_app_opened_again_is_not_pointed_in_when_its_number_is_not_certain(listing):
     b, history = _open_then([act(2, "click", app=67, title="Click there", at=[500, 500])], [act(3, "apps")], said=KNOWN, listing=listing, first=ONE, start=False)
-    b._sizes[67] = (300, 300)
+    b._sizes.update({67: (300, 300), 13: (200, 200)})
     history += result(ask(b, history).calls[0]["id"], listing)
-    assert ask(b, history).calls[0]["id"] == "c3" and 67 not in b._sizes
+    assert ask(b, history).calls[0]["id"] == "c3" and 67 not in b._sizes and b._sizes[13] == (200, 200)
 
 
 def test_the_last_picture_of_the_open_is_the_window_s():
