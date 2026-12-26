@@ -1,0 +1,224 @@
+"""How qa/live/instant_pages.py opens and asks its Chrome, with a made-up Chrome and debugging port."""
+
+import http
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("websockets")  # not in every environment that runs these tests
+from websockets.datastructures import Headers  # noqa: E402
+from websockets.http11 import Response  # noqa: E402
+from websockets.sync.server import serve  # noqa: E402
+
+from tests import live_path  # noqa: E402, F401 - makes qa/live importable
+import instant_browser  # noqa: E402
+import instant_pages  # noqa: E402
+from instant_commands import Tab, Window  # noqa: E402
+from instant_live import Clock  # noqa: E402
+from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
+
+LOOK = {"shown": True, "title": "One", "width": 900, "scroll": 5, "bottom": 4000, "loaded": 1.5, "ready": True, "focused": True, "text": "abc"}
+
+
+def look(id: str, window: int, **changed) -> dict:
+    return {**LOOK, "id": id, "window": window, **changed}
+
+
+def test_the_window_under_test_is_the_one_that_is_not_another():
+    looks = [look("b", 2), look("a", 2, shown=False), look("z", 1)]
+    assert window_in(looks, {1}, 3) == Window(("a", "b"), Tab("One", 900, 5, 4000, 1.5, "abc", True), 3)
+
+
+@pytest.mark.parametrize("looks", (
+    [], [look("z", 1)], [look("a", 2, shown=False)], [look("a", 2, ready=False)], [look("a", 2), look("b", 2)],
+))
+def test_no_page_or_two_in_front_is_no_window_yet(looks):
+    assert window_in(looks, {1}, 0) is None
+
+
+def test_the_titles_are_those_that_have_loaded():
+    assert titles_in([look("a", 2), look("b", 2, title="B"), look("c", 2, ready=False), look("z", 1)], {1}) == ["B", "One"]
+
+
+def test_bookmarks_and_port_are_read_from_the_profile(tmp_path):
+    assert bookmarks_in(tmp_path) == 0 and port_in(tmp_path) is None
+    (tmp_path / "Default").mkdir()
+    (tmp_path / "Default/Bookmarks").write_text('{"type": "url"} {"type": "folder"} {"type": "url"}', encoding="utf-8")
+    (tmp_path / "DevToolsActivePort").write_text("")
+    assert bookmarks_in(tmp_path) == 2 and port_in(tmp_path) is None
+    (tmp_path / "DevToolsActivePort").write_text("4711\n/devtools/browser/x")
+    assert port_in(tmp_path) == 4711
+
+
+def test_only_the_third_page_has_a_field():
+    assert "<title>One</title>" in page("One") and "textarea" not in page("One") and ">29</p>" in page("One") and ">30<" not in page("One")
+    assert ">abc</textarea>" in page("Three")
+
+
+@pytest.fixture
+def port():
+    """A debugging port with a page, one that closes when it is asked, and a worker."""
+    def answer(line) -> None:
+        asked = json.loads(line.recv())
+        line.send(json.dumps({"method": "Page.loaded"}))
+        if line.request.path == "/gone":
+            line.send(json.dumps({"id": asked["id"], "error": {"message": "no such page"}}))
+            return
+        results = {"Runtime.evaluate": {"result": {"value": json.dumps(LOOK)}}, "Browser.getWindowForTarget": {"windowId": 7}}
+        line.send(json.dumps({"id": asked["id"], "result": results.get(asked["method"], {"got": asked["params"]})}))
+
+    def listed(line, request) -> Response | None:
+        if request.path != "/json/list":
+            return None
+        at = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
+        body = json.dumps([{"type": kind, "id": kind[0] + path, "title": path, "webSocketDebuggerUrl": f"{at}/{path}"}
+                           for kind, path in (("page", "one"), ("page", "gone"), ("worker", "w"))]).encode()
+        return Response(http.HTTPStatus.OK, "OK", Headers({"Content-Length": str(len(body))}), body)
+
+    server = serve(answer, "127.0.0.1", 0, process_request=listed)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.socket.getsockname()[1]
+    server.shutdown()
+
+
+def test_chrome_is_asked_over_its_port(port):
+    chrome = DevTools(port)
+    assert [target["title"] for target in chrome.targets()] == ["one", "gone"]
+    assert chrome.ask(chrome.targets()[0], "Page.navigate", {"url": "x"}) == {"got": {"url": "x"}}
+    assert chrome.looks() == [{**LOOK, "id": "pone", "window": 7}]
+
+
+class FakeChrome:
+    """Chrome's windows and pages as its starts and the debugging port change them."""
+
+    def __init__(self, profile_slow: int = 0, never: str = "") -> None:
+        self.starts, self.asked, self.pages, self.killed = [], [], [], 0
+        self.focused, self._slow, self._never = False, profile_slow, never
+        self.pid = 99
+
+    def start(self, command: list[str], **_: object) -> "FakeChrome":
+        self.starts.append(command)
+        window = len(self.starts)
+        if self._never != f"window {window}":
+            self.pages += [look(url.rsplit("/", 1)[1], window, title=url.rsplit("/", 1)[1], shown=n == 0)
+                           for n, url in enumerate(c for c in command if c.startswith("http"))]
+        profile = next(Path(c.partition("=")[2]) for c in command if c.startswith("--user-data-dir="))
+        if self._never != "port":
+            (profile / "DevToolsActivePort").write_text("4711\n/x")
+        self.profile = profile
+        return self
+
+    def __call__(self, port: int) -> "FakeChrome":
+        assert port == 4711
+        return self
+
+    def targets(self) -> list[dict]:
+        return self.pages
+
+    def looks(self) -> list[dict]:
+        return [{**each, "focused": self.focused} for each in self.pages]
+
+    def ask(self, target: dict, method: str, params: dict) -> dict:
+        self.asked.append((target["id"], method, params))
+        if method == "Page.navigate":
+            target["title"] = params["url"].rsplit("/", 1)[1]
+        return {}
+
+    def to_front(self, pid: int) -> None:
+        self.focused = pid == self.pid and self._never != "front"
+
+    def kill(self) -> None:
+        self.killed += 1
+
+    def wait(self) -> None:
+        self.killed += 10
+
+
+def opened(monkeypatch, chrome: FakeChrome) -> tuple[instant_pages.Browser, list[float]]:
+    at = [0.0]
+    monkeypatch.setattr(instant_pages, "_find_chrome", lambda: "chrome")
+    monkeypatch.setattr(instant_pages.subprocess, "Popen", chrome.start)
+    monkeypatch.setattr(instant_pages, "DevTools", chrome)
+    monkeypatch.setattr(instant_pages, "_activate_pid_macos", chrome.to_front)
+    clock = Clock(lambda: at[0], lambda seconds: at.__setitem__(0, at[0] + seconds))
+    try:
+        return instant_pages.Browser(("--no-sandbox",), clock), at
+    except SystemExit:
+        assert at[0] == pytest.approx(25.0, abs=0.11) and chrome.killed == 11
+        raise
+
+
+def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
+    chrome = FakeChrome()
+    browser, _ = opened(monkeypatch, chrome)
+    first, second = chrome.starts
+    assert first[0] == "chrome" and "--no-sandbox" in first and "--new-window" in second and "--remote-debugging-port=0" in first
+    assert first[-1].startswith("http://localhost:") and all(url.startswith("http://127.0.0.1:") for url in second[-3:])
+    assert [(id, method) for id, method, _ in chrome.asked] == [("Before", "Page.navigate"), ("Before", "Page.bringToFront")]
+    assert browser.window().front.name == "One" and browser.window().tabs == ("Before", "Three", "Two")
+    assert browser.others() == [("Other", 900, 5, 1.5)]
+    with urllib.request.urlopen(second[-1]) as answer:
+        assert "<title>Three</title>" in answer.read().decode() and answer.headers["Cache-Control"] == "no-store"
+    with pytest.raises(urllib.error.HTTPError, match="404"):
+        urllib.request.urlopen(second[-1] + "x")
+    browser.close()
+    assert chrome.killed == 11 and not chrome.profile.exists()
+
+
+@pytest.mark.parametrize("never, said", (
+    ("port", "Chrome opened no debugging port"), ("window 1", "the first window did not open"),
+    ("window 2", "the pages ['Before', 'Three', 'Two'] did not open"), ("front", "did not come to the front"),
+))
+def test_what_does_not_open_ends_the_run_and_chrome(monkeypatch, never, said):
+    with pytest.raises(SystemExit) as ended:
+        opened(monkeypatch, FakeChrome(never=never))
+    assert said in str(ended.value) and "within 25 s" in str(ended.value)
+
+
+class Parts:
+    """Stands for the bridge, the model, the browser and the film in ``instant_browser.run``."""
+
+    def __init__(self) -> None:
+        self.done: list[str] = []
+        self.env, self.requests = {"OPENSKYDIVE_TEST_MODEL": "stand-in"}, []
+
+    def part(self, name: str):
+        parts = self
+
+        class Part:
+            env, requests = parts.env, parts.requests
+
+            def __init__(self, *given: object) -> None:
+                parts.done.append(f"{name} {given[0]!r}" if name == "browser" else name)
+
+            def start(self) -> None:
+                parts.done.append("film starts")
+
+            def save(self, path: Path) -> None:
+                parts.done.append(f"film saved as {path.name}")
+
+            def close(self) -> None:
+                parts.done.append(f"{name} closed")
+
+        return Part
+
+
+@pytest.mark.parametrize("failed, code", ((0, 0), (1, 1), (3, 1)))
+def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, code):
+    parts = Parts()
+    for name, part in (("Browser", "browser"), ("Bridge", "bridge"), ("ScriptedModel", "model"), ("Film", "film"), ("Session", "session")):
+        monkeypatch.setattr(instant_browser, name, parts.part(part))
+    monkeypatch.setattr(instant_browser.os, "environ", {})
+    monkeypatch.setattr(instant_browser, "say_all", lambda *given: failed)
+    out = tmp_path / "a" / "b"
+    monkeypatch.setattr(instant_browser.sys, "argv", ["x", "--out", str(out), "--chrome-flag=--no-sandbox"])
+    assert instant_browser.main() == code
+    assert parts.done == ["model", "browser ('--no-sandbox',)", "bridge", "film", "film starts", "session",
+                          "bridge closed", "model closed", "browser closed", "film saved as film.gif"]
+    assert instant_browser.os.environ == parts.env and (out / "events.jsonl").exists()
+    assert capsys.readouterr().out == f"{15 - failed} of 15 commands did what they say\n"
+    assert instant_browser.main() == code  # into the same folder

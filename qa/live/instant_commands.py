@@ -1,93 +1,156 @@
-"""The commands that instant_browser.py tries in a real browser, and how it judges each from what the page shows.
+"""The commands that instant_browser.py tries in a real browser, and how it judges each from what the browser shows.
 
-A new instant command gets a line in ``STEPS``: what is said, and what must be true of the page afterwards."""
+A new instant command gets a line in ``STEPS``: what is said, and what must have changed. Nothing else may change."""
 
-from collections.abc import Iterable
-from dataclasses import dataclass
-from typing import Literal, Protocol
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import Literal
 
-TABS = 3  # the window under test has tabs T1 to T3
 SLACK = 3  # px a page's width may differ at the same zoom
+
+
+@dataclass(frozen=True)
+class Tab:
+    """One tab as the browser reports it. ``loaded`` differs after each load; ``text`` is what is in the page's text field."""
+
+    name: str
+    width: int = 0  # of the page in its own pixels: smaller when zoomed in
+    scroll: int = 0
+    bottom: int = 0  # the furthest it scrolls
+    loaded: float = 0.0
+    text: str = ""
+    focused: bool = True  # whether keys reach the page, and not the browser's own fields
+
+
+@dataclass(frozen=True)
+class Window:
+    tabs: tuple[str, ...]  # in the order in which they were opened
+    front: Tab
+    bookmarks: int = 0
+
+
+@dataclass(frozen=True)
+class Seen:
+    window: Window
+    ending: str
+    model_calls: int
+    others_changed: bool  # another window of the browser shows something else than before
+
+
+# (at the start of the run, before the command, after it) -> what is wrong, or ""
+Change = Callable[[Window, Window, Window], str]
+
+
+def _said(right: bool, wrong: str) -> str:
+    return "" if right else wrong
+
+
+def _same(tab: Tab, before: Tab, *, but: tuple[str, ...]) -> str:
+    """Which of the page's properties changed that the command is not for."""
+    kept = replace(tab, **{name: getattr(before, name) for name in but})
+    if abs(kept.width - before.width) <= SLACK:
+        kept = replace(kept, width=before.width)
+    changed = [name for name in vars(before) if getattr(kept, name) != getattr(before, name)]
+    return f"the page's {', '.join(changed)} changed" if changed else ""
+
+
+def nothing(first: Window, before: Window, now: Window) -> str:
+    return _said(now.tabs == before.tabs, "the tabs changed") or _same(now.front, before.front, but=())
+
+
+def shows(name: str) -> Change:
+    """This page is in front, and there are as many tabs as before."""
+    def change(first: Window, before: Window, now: Window) -> str:
+        return (_said(now.front.name.casefold() == name.casefold(), f"{now.front.name} is showing, not {name}")
+                or _said(len(now.tabs) == len(before.tabs), "the number of tabs changed"))
+    return change
+
+
+def tabs(more: int, name: str) -> Change:
+    """There are so many more tabs, and this page is in front."""
+    def change(first: Window, before: Window, now: Window) -> str:
+        return (_said(len(now.tabs) - len(before.tabs) == more, f"{len(now.tabs) - len(before.tabs):+} tabs, not {more:+}")
+                or _said(now.front.name.casefold() == name.casefold(), f"{now.front.name} is showing, not {name}"))
+    return change
+
+
+def zooms(way: Literal["in", "out", "base"]) -> Change:
+    def change(first: Window, before: Window, now: Window) -> str:
+        width, was = now.front.width, before.front.width
+        right = {"in": width < was - SLACK, "out": width > was + SLACK, "base": abs(width - first.front.width) <= SLACK}[way]
+        return _said(right, f"the zoom is wrong: {was} px wide before, {width} now") or _same(
+            now.front, before.front, but=("width", "scroll", "bottom"))
+    return change
+
+
+def scrolls(way: Literal["down", "up", "top", "bottom"]) -> Change:
+    def change(first: Window, before: Window, now: Window) -> str:
+        place, was = now.front.scroll, before.front.scroll
+        right = {"down": place > was, "up": place < was, "top": place == 0 < was,
+                 "bottom": was < place and place >= now.front.bottom - SLACK}[way]
+        return _said(right, f"scrolled from {was} to {place}") or _same(now.front, before.front, but=("scroll",))
+    return change
+
+
+def loads_again(first: Window, before: Window, now: Window) -> str:
+    return _said(now.front.loaded != before.front.loaded, "the page was not loaded again") or _same(
+        now.front, before.front, but=("loaded", "scroll", "text"))
+
+
+def leaves_the_page(first: Window, before: Window, now: Window) -> str:
+    """The keys now go to a field of the browser: its address bar, or its search on the page."""
+    return _said(not now.front.focused, "the page still has the keys") or _same(now.front, before.front, but=("focused",))
+
+
+def text(value: str) -> Change:
+    def change(first: Window, before: Window, now: Window) -> str:
+        return _said(now.front.text == value, f"the field says {now.front.text!r}, not {value!r}") or _same(
+            now.front, before.front, but=("text",))
+    return change
+
+
+def bookmarks(first: Window, before: Window, now: Window) -> str:
+    return _said(now.bookmarks == before.bookmarks + 1, "there is no new bookmark")
 
 
 @dataclass(frozen=True)
 class Step:
     words: str
-    tabs: int = 0  # how many tabs further the browser must be
-    zoom: Literal["", "in", "out", "base"] = ""
+    change: Change
+    asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
 
 
-@dataclass(frozen=True)
-class Page:
-    tab: int
-    width: int  # of the page in its own pixels: smaller when zoomed in
-
-
-@dataclass(frozen=True)
-class Seen:
-    page: Page
-    ending: str
-    model_calls: int
-    elsewhere: int  # events from the browser window that no command is for
-
-
+# The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
 STEPS = (
-    Step("next tab", tabs=1),
-    Step("next tab", tabs=1),
-    Step("previous tab", tabs=-1),
-    Step("下一个标签页", tabs=1),
-    Step("go to the next tab", tabs=1),
-    Step("上一个标签页", tabs=-1),
-    Step("zoom in", zoom="in"),
-    Step("放大", zoom="in"),
-    Step("zoom out", zoom="out"),
-    Step("reset zoom", zoom="base"),
-    Step("缩小", zoom="out"),
-    Step("恢复默认大小", zoom="base"),
-    Step("next tab", mode="dry"),
-    Step("next tab and reload", asks_model=True),
-    Step("next tab", tabs=1),
+    Step("next tab", shows("Two")),
+    Step("next tab", shows("Three")),
+    Step("previous tab", shows("Two")),
+    Step("下一个标签页", shows("Three")),
+    Step("go to the next tab", shows("One")),
+    Step("上一个标签页", shows("Three")),
+    Step("zoom in", zooms("in")),
+    Step("放大", zooms("in")),
+    Step("zoom out", zooms("out")),
+    Step("reset zoom", zooms("base")),
+    Step("缩小", zooms("out")),
+    Step("恢复默认大小", zooms("base")),
+    Step("next tab", nothing, mode="dry"),
+    Step("next tab and reload", nothing, asks_model=True),
+    Step("next tab", shows("One")),
 )
 
 
-class PageEvent(Protocol):
-    win: str
-    tab: str
-    visible: bool | None
-    width: int | None
-
-
-def page_of(events: Iterable[PageEvent]) -> Page | None:
-    """What the window under test shows: the last page in it that said it is visible."""
-    shown = [event for event in events if event.win == "W2" and event.visible and event.width]
-    return Page(int(shown[-1].tab[1:]), shown[-1].width) if shown else None
-
-
-def _zoom_fault(step: Step, first: Page, before: Page, now: Page) -> str:
-    match step.zoom:
-        case "in":
-            return "" if now.width < before.width - SLACK else "the page did not zoom in"
-        case "out":
-            return "" if now.width > before.width + SLACK else "the page did not zoom out"
-        case "base":
-            return "" if abs(now.width - first.width) <= SLACK else "the zoom is not back"
-        case _:
-            return "" if abs(now.width - before.width) <= SLACK else "the zoom changed"
-
-
-def faults(step: Step, first: Page, before: Page, now: Seen) -> list[str]:
-    """What is wrong after ``step``; ``first``: the page as the run began, whose zoom a reset goes back to."""
-    want = (before.tab - 1 + step.tabs) % TABS + 1
+def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
+    """What is wrong after ``step``; ``first``: the window as the run began."""
     found = [
-        "" if now.ending == "done" else f"it ended with {now.ending}",
-        "" if now.page.tab == want else f"tab {now.page.tab} is showing, not tab {want}",
-        _zoom_fault(step, first, before, now.page),
-        "another window changed" if now.elsewhere else "",
+        _said(now.ending == "done", f"it ended with {now.ending}"),
+        step.change(first, before, now.window),
+        _said(not now.others_changed, "another window changed"),
     ]
     if step.asks_model:
-        found.append("" if now.model_calls else "the model was not asked")
-    elif now.model_calls:
-        found.append(f"the model was asked {now.model_calls} time(s)")
+        found.append(_said(now.model_calls > 0, "the model was not asked"))
+    else:
+        found.append(_said(now.model_calls == 0, f"the model was asked {now.model_calls} time(s)"))
     return [fault for fault in found if fault]

@@ -1,0 +1,181 @@
+"""Says commands to the bridge one after another, as the app does, and writes down what came of each.
+
+What it works with is handed in: the bridge, the browser, the model's stand-in, a camera and a clock."""
+
+import json
+import queue
+import threading
+from collections.abc import Callable, Iterable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Protocol
+
+from PIL import Image
+
+from bridge_task import ENDINGS, answer_for
+from instant_commands import Seen, Step, Window, faults, nothing
+
+TASK = "instant"
+ENDS_WITHIN_S = 40.0  # the first command also starts the driver
+SHOWS_WITHIN_S = 8.0  # after the command ended: the page can change later than the bridge says so
+STAYS_FOR_S = 1.0  # a page that must not change is watched this long
+LOOKS_EVERY_S = 0.05
+FILM_EVERY_S = 0.25
+FILM_WIDTH = 960
+
+
+class Talks(Protocol):
+    """The bridge, as ``bridge_task.Bridge`` runs it: ``q`` has (time, line) for each event."""
+
+    q: "queue.Queue[tuple[float, str]]"
+
+    def send(self, msg: dict) -> None: ...
+
+
+class Shows(Protocol):
+    def window(self) -> Window: ...
+    def others(self) -> list[tuple]: ...
+
+
+class Counts(Protocol):
+    requests: list
+
+
+@dataclass(frozen=True)
+class Clock:
+    now: Callable[[], float]
+    sleep: Callable[[float], None]
+
+
+def small(picture: Image.Image) -> Image.Image:
+    return picture.convert("RGB").resize((FILM_WIDTH, picture.height * FILM_WIDTH // picture.width))
+
+
+class Film(threading.Thread):
+    """Pictures of the whole screen while the commands run."""
+
+    def __init__(self, grab: Callable[[], Image.Image], every_s: float) -> None:
+        super().__init__(daemon=True)
+        self.frames: list[Image.Image] = []
+        self._grab, self._every_s, self._over = grab, every_s, threading.Event()
+
+    def run(self) -> None:
+        while not self._over.wait(self._every_s):
+            self.frames.append(small(self._grab()))
+
+    @property
+    def seconds(self) -> float:
+        """How long the film is so far."""
+        return round(len(self.frames) * self._every_s, 2)
+
+    def save(self, path: Path) -> None:
+        self._over.set()
+        self.join()
+        if self.frames:
+            first, *rest = self.frames
+            first.save(path, save_all=True, append_images=rest, duration=round(self._every_s * 1000), loop=0)
+
+
+def reply_to(event: dict, asks: bool) -> dict | None:
+    """What the app sends back at once: that it let go of its keys, and a yes to a question that is expected."""
+    match event:
+        case {"type": "keys", "active": True}:
+            return {"type": "keys_ready", "task": TASK}
+        case {"type": "confirm"} if asks:
+            return answer_for(event, "allow", TASK)
+    return None
+
+
+def ending_in(event: dict, asks: bool) -> tuple[str, str] | None:
+    """(how the command ended, what the bar says), or None while it goes on. ``asks``: a question is still expected."""
+    match event:
+        case {"type": "confirm", "question": question} if not asks:
+            return f"a question: {question}", ""
+        case {"type": "paused"}:
+            return f"a pause: {event.get('reason')}", ""
+        case {"type": "done"}:
+            return "done, and it did not ask first" if asks else "done", event.get("summary", "")
+        case {"type": kind} if kind in ENDINGS:
+            return f"{kind}: {event.get('reason')}", ""
+    return None
+
+
+def lines_for(step: Step, last: tuple[str, str] | None) -> list[dict]:
+    """What the app sends for these words: a new task, or a follow-up to the last one with its mode said before it."""
+    if last is None:
+        return [{"type": "start", "task": TASK, "text": step.words, "mode": step.mode}]
+    return [{"type": "set_mode", "mode": step.mode},
+            {"type": "follow_up", "task": TASK, "text": step.words, "previous_request": last[0], "previous_summary": last[1]}]
+
+
+@dataclass
+class Session:
+    bridge: Talks
+    browser: Shows
+    model: Counts
+    clock: Clock
+    log: Callable[[str], object]  # gets each event of the bridge as a line
+
+    def __post_init__(self) -> None:
+        self._first = self.browser.window()
+        self._last: tuple[str, str] | None = None
+
+    def ending(self, asks: bool) -> tuple[str, str]:
+        deadline = self.clock.now() + ENDS_WITHIN_S
+        while (left := deadline - self.clock.now()) > 0:
+            try:
+                event = json.loads(self.bridge.q.get(timeout=left)[1])
+            except queue.Empty:
+                break
+            self.log(json.dumps(event, ensure_ascii=False) + "\n")
+            if (ended := ending_in(event, asks)) is not None:
+                return ended
+            if (reply := reply_to(event, asks)) is not None:
+                self.bridge.send(reply)
+                asks = asks and event["type"] != "confirm"
+        return "nothing within the time", ""
+
+    def settled(self, step: Step, before: Window, look: Callable[[], Seen]) -> list[str]:
+        """The faults once the page had its time: at once when it is right and was to change, else after the wait."""
+        changes = step.change is not nothing
+        deadline = self.clock.now() + (SHOWS_WITHIN_S if changes else STAYS_FOR_S)
+        found = faults(step, self._first, before, look())
+        while (found or not changes) and self.clock.now() < deadline:
+            self.clock.sleep(LOOKS_EVERY_S)
+            found = faults(step, self._first, before, look())
+        return found
+
+    def say(self, step: Step) -> dict:
+        """Sends one command and says what came of it."""
+        before, others, asked = self.browser.window(), self.browser.others(), len(self.model.requests)
+        began = self.clock.now()
+        for line in lines_for(step, self._last):
+            self.bridge.send(line)
+        ending, summary = self.ending(step.asks)
+        took = self.clock.now() - began
+
+        def look() -> Seen:
+            return Seen(self.browser.window(), ending, len(self.model.requests) - asked, self.browser.others() != others)
+
+        found = self.settled(step, before, look)
+        self._last = step.words, summary
+        return {"words": step.words, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
+                "model_calls": len(self.model.requests) - asked, "front": asdict(self.browser.window().front)}
+
+
+def told(number: int, row: dict) -> str:
+    return (f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {row['words']!r} ({row['mode']}) {row['seconds']:.2f} s: "
+            f"{'; '.join(row['faults']) or row['said']}")
+
+
+def say_all(session: Session, steps: Iterable[Step], film: Film, picture: Callable[[], Image.Image], out: Path) -> int:
+    """Says every command, keeps a picture and a line for each in ``out``, and gives back how many went wrong."""
+    failed = 0
+    with (out / "steps.jsonl").open("w", encoding="utf-8") as results:
+        for number, step in enumerate(steps, 1):
+            row = {"film_from_s": film.seconds, **session.say(step)}
+            small(picture()).save(out / f"{number:02}.png")
+            results.write(json.dumps(row, ensure_ascii=False) + "\n")
+            print(told(number, row), flush=True)
+            failed += bool(row["faults"])
+    return failed
