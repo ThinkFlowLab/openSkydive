@@ -161,6 +161,36 @@ async def test_a_password_field_is_still_asked_about():
     assert page.codes[1].startswith("element(10).type_text") and page.risky[1] is True
 
 
+@pytest.mark.parametrize("window", [0, None])
+@pytest.mark.parametrize("current", ["", " (current)"])
+async def test_a_focus_that_went_on_to_a_password_field_is_asked_about_or_stops(window, current):
+    page = Page("Name", "Password", current=current)
+    whole, act = page.tree, page.act
+    page.tree = lambda: whole().replace(") Password", ") Password, Protected: true")
+
+    async def goes_on(title, code, **options):
+        reply = await act(title, code, **options)
+        page.focus = 11
+        return reply
+
+    page.act = goes_on
+    typed = {name: value for name, value in type_there("made-up", "x").items() if name != "window" or window == 0}
+    await run(page, click_in(10, "Name", {"kind": "screen_change"}), typed, app="Form")
+    assert page.fields[10][1] == "" and page.risky[1:] in ([], [True])
+    assert bool(page.risky[1:]) is (window is None or bool(current))  # refused only for the window that is not known
+
+
+async def test_beside_a_password_field_text_for_the_clicked_field_is_not_asked_about():
+    # The user agreed to this: the text goes to that field by its number, and cannot land in the other one.
+    page = Page("Name", "Password")
+    whole = page.tree
+    page.tree = lambda: whole().replace(") Password", ") Password, Protected: true").replace(
+        "Tree: full\n", "Tree: full\n1 window (reports focus) Form\n")
+    await run(page, click_in(10, "Name", {"kind": "screen_change"}), type_there("Kai", "Name: Kai"), app="Form")
+    assert page.codes[1] == 'element(10).type_text("Kai")' and page.risky == [False, False]
+    assert page.fields[10][1] == "Kai" and page.fields[11][1] == ""
+
+
 async def test_no_field_was_clicked_so_nothing_is_guessed():
     page = Page()
     page.focus = 10
