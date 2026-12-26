@@ -1,0 +1,158 @@
+What: a list of items that hold nothing but their name, set out in rows and columns, is read as a list again. The Windows
+  desktop is one: its icons are native list items without cells. The compact layout took such items for the members of a
+  visual grid, but its own check does not accept a native record as the member of a grid row, so the layout was refused.
+  The part that undoes a refused layout then took the grid apart and left the pattern that describes it, the second check
+  failed ("selected pattern lost its original input inventory"), and the reader fell back to printing every raw fact. One
+  desktop gave 932,359 characters so, more than a reply may hold: the whole read became "Tree: deferred (MCP text
+  budget)", without the lines above the tree that say that only the desktop is open. The same desktop is 7,602 now.
+  Two changes: a grid takes as a member only what the check accepts, and undoing a block that a pattern names or made restores
+  the owner of the pattern, in its source order, with the pattern.
+Default behaviour changed: yes, for the lists above and for a layout that was refused because of a pattern: they show the
+  items one below the other instead of the raw facts. No item, number or action is left out. Other layouts are as before.
+Systems: the shared Rust reader, on all three; seen on Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0058)
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commit reads such a list without the fallback.
+Test: src/geometric/patterns/tests.rs in the read engine (icons_without_cells_stay_a_plain_list,
+  an_invalid_grid_is_undone_with_its_pattern, an_invalid_child_beside_a_grid_is_undone_with_the_pattern_that_names_it)
+
+diff --git a/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/grid.rs b/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/grid.rs
+index 9ba7e23fa1e95ec52cd25300d8cdda0b209b7c86..19b07c2fbcd32009fc4510e97e4a6b702e2c3bcb 100644
+--- a/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/grid.rs
++++ b/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/grid.rs
+@@ -6,6 +6,7 @@ use super::super::{
+     alignment::{analyze, LayoutItem},
+     block_key,
+     columns::project_columns,
++    rows::inline_unit_refs,
+     Block, BlockId, GeometricContext, GeometricPlan, Result,
+ };
+ use super::{source, PatternPlan, PatternRow};
+@@ -29,7 +30,10 @@ pub(super) fn select(
+     let mut current = Vec::new();
+     for &key in &block.children {
+         if let (Some(chain), Some(bounds)) = (
+-            source::inline_chain(plan, context, key),
++            // The finished layout is checked with the same rule. A native row
++            // without cells is a record, which a grid row cannot hold.
++            source::inline_chain(plan, context, key)
++                .filter(|chain| chain.len() > 1 || inline_unit_refs(key, plan).is_some()),
+             source::item_box(plan, context, key),
+         ) {
+             chains.insert(key, chain);
+diff --git a/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/tests.rs b/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/tests.rs
+index 53667fdcbe6b74ef5bfe8e6bf0c56d1ebb24781e..e9b0ee130f1b082a9f14c2b540e9531df8ff77c6 100644
+--- a/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/tests.rs
++++ b/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/tests.rs
+@@ -71,6 +71,67 @@ fn measured_grid_keeps_positions_with_a_conflicting_reading_order() {
+     assert_eq!(conflicting.block(conflicting.roots[0]).unwrap().children, plan.block(plan.roots[0]).unwrap().children);
+ }
+ 
++fn icons(count: usize) -> (Projection, Geometry) {
++    let children = (1..=count)
++        .map(|i| format!(r#"{{"ref":"{i}","role":"row","name":"Icon {i}","children":[]}}"#))
++        .collect::<Vec<_>>()
++        .join(",");
++    let geometry = (1..=count)
++        .map(|i| (NodeId(i), Box {
++            space: "screen".into(), x: 112. * ((i - 1) % 2) as f64, y: 147. * ((i - 1) / 2) as f64, width: 112., height: 103.,
++        }))
++        .collect();
++    (projection(&format!(r#"{{"ref":"0","role":"list","name":"Desktop","children":[{children}]}}"#), count + 1), geometry)
++}
++
++#[test]
++fn icons_without_cells_stay_a_plain_list() {
++    // The desktop: native list items with a name and nothing inside, in rows and columns.
++    let (projection, geometry) = icons(6);
++    let context = GeometricContext { projection: &projection, geometry: &geometry, facts: None, atoms: None };
++    let plan = GeometricPlan::build(&context, true).unwrap();
++    assert!(plan.geometric_patterns.is_empty());
++    assert!(!plan.decisions.iter().any(|decision| decision.starts_with("local-layout-fallback")), "{:?}", plan.decisions);
++    let owner = plan.block(plan.roots[0]).unwrap();
++    assert_eq!(owner.children.iter().map(|id| plan.block(*id).unwrap().primary_ref).collect::<Vec<_>>(),
++               (1..=6).map(|i| Some(NodeId(i))).collect::<Vec<_>>());
++}
++
++#[test]
++fn an_invalid_grid_is_undone_with_its_pattern() {
++    let children = (1..=4).map(|i| format!(r#"{{"ref":"{i}","role":"button","children":[]}}"#)).collect::<Vec<_>>().join(",");
++    let projection = projection(&format!(r#"{{"ref":"0","role":"list","children":[{children}]}}"#), 5);
++    let (_, geometry) = icons(4);
++    let context = GeometricContext { projection: &projection, geometry: &geometry, facts: None, atoms: None };
++    let mut plan = GeometricPlan::seed(&context, true).unwrap();
++    apply_patterns(&mut plan, &context).unwrap();
++    assert_eq!(plan.geometric_patterns[0].kind, "grid");
++    let button = plan.source_block(NodeId(3)).unwrap();
++    plan.block_mut(button).unwrap().kind = "record"; // a later pass changed a member
++    let plan = super::super::validation::finish(plan, &context).expect("only the list falls back to its source order");
++    assert!(plan.geometric_patterns.is_empty());
++    let owner = plan.block(plan.roots[0]).unwrap();
++    assert_eq!(owner.primary_ref, Some(NodeId(0)));
++    assert_eq!(owner.children.iter().map(|id| plan.block(*id).unwrap().primary_ref).collect::<Vec<_>>(),
++               (1..=4).map(|i| Some(NodeId(i))).collect::<Vec<_>>());
++}
++
++#[test]
++fn an_invalid_child_beside_a_grid_is_undone_with_the_pattern_that_names_it() {
++    let children = (1..=5).map(|i| format!(r#"{{"ref":"{i}","role":"button","children":[]}}"#)).collect::<Vec<_>>().join(",");
++    let projection = projection(&format!(r#"{{"ref":"0","role":"list","children":[{children}]}}"#), 6);
++    let (_, geometry) = icons(4); // the fifth button has no place, so the grid leaves it out
++    let context = GeometricContext { projection: &projection, geometry: &geometry, facts: None, atoms: None };
++    let mut plan = GeometricPlan::seed(&context, true).unwrap();
++    apply_patterns(&mut plan, &context).unwrap();
++    let button = plan.source_block(NodeId(5)).unwrap();
++    assert_eq!(plan.geometric_patterns[0].remaining_keys, [button]);
++    plan.block_mut(button).unwrap().layout = "visual-row";
++    let plan = super::super::validation::finish(plan, &context).expect("a restored block has a new id, so its pattern goes too");
++    assert!(plan.geometric_patterns.is_empty());
++    assert_eq!(plan.block_sources(plan.roots[0]), (0..=5).map(NodeId).collect::<Vec<_>>());
++}
++
+ #[test]
+ fn flat_logical_cells_keep_sparse_rows_and_leave_conflicting_extents_local() {
+     let projection = projection(r#"{"ref":"0","role":"table","children":[
+diff --git a/computer_use_engine/interaction/read/accessibility/src/geometric/validation.rs b/computer_use_engine/interaction/read/accessibility/src/geometric/validation.rs
+index 7a20a1def5af854d60932aaa659096d19f2cf721..d33cf7efa756822199e4eae70e95d37dff8f13c8 100644
+--- a/computer_use_engine/interaction/read/accessibility/src/geometric/validation.rs
++++ b/computer_use_engine/interaction/read/accessibility/src/geometric/validation.rs
+@@ -291,12 +291,37 @@ fn recover(plan: &mut GeometricPlan, context: &GeometricContext<'_>, issues: &[(
+         .flat_map(|id| plan.block(id).unwrap().children.iter().map(move |&child| (child, id)))
+         .collect();
+     let subtrees = subtrees(plan);
++    // A restored block gets a new id. A selected pattern names blocks by id: its
++    // owner's children, the members of its rows, and the blocks made for them.
++    // Restoring one of these restores the owner, and with it the pattern.
++    let named: HashSet<_> = plan
++        .geometric_patterns
++        .iter()
++        .flat_map(|pattern| {
++            let members = pattern.rows.iter().flat_map(|row| &row.members);
++            pattern.input_keys.iter().chain(members).chain(pattern.wrapper_chains.iter().flatten())
++        })
++        .copied()
++        .collect();
++    let patterned = |mut key: BlockId| loop {
++        if named.contains(&key) {
++            return true;
++        }
++        if plan.block(key).is_none_or(|block| block.primary_ref.is_some()) {
++            return false;
++        }
++        let Some(&parent) = parents.get(&key) else { return false; };
++        if plan.geometric_patterns.iter().any(|pattern| pattern.owner == parent) {
++            return true;
++        }
++        key = parent;
++    };
+     let mut selected = Vec::<(BlockId, Vec<&str>, Vec<NodeId>)>::new();
+     for &(mut key, reason) in issues {
+         loop {
+             let primary = plan.block(key).ok_or(GeometryError::MissingBlock(key))?.primary_ref;
+             if let Some(roots) = source_forest(plan, context, &subtrees[&key].refs)?
+-                .filter(|roots| primary.is_none_or(|primary| roots == &[primary]))
++                .filter(|roots| !patterned(key) && primary.is_none_or(|primary| roots == &[primary]))
+             {
+                 if let Some((_, reasons, _)) = selected.iter_mut().find(|(id, _, _)| *id == key) {
+                     reasons.push(reason);

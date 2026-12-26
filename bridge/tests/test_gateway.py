@@ -170,7 +170,7 @@ def test_a_ping_asks_anthropics_gateway_where_the_agent_does(ending):
 
 def test_a_model_client_that_cannot_be_kept_to_the_gateway_is_refused():
     with pytest.raises(AgentFailed, match="OPENSKYDIVE_GATEWAY_URL"):
-        real_agent._keep_to_the_gateway(object(), False)
+        real_agent._reach(object(), "https://gateway.example", True)
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])

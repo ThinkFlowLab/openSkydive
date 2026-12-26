@@ -42,7 +42,7 @@ from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
 from .app_names import AppNames
-from .runs_commands import SOME_APP, TYPES, Apps, CommandInput, Found, Reader, _shown, _straight
+from .runs_commands import TYPES, Apps, CommandInput, Found, Reader, _only_reads, _shown, _straight
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -407,9 +407,30 @@ def quick_element_click(code: str) -> bool:
     return False
 
 
+def _in_a_row(code: str) -> bool:
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return False
+    repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) or _only_stops(line)
+                or ast.unparse(line) == "import time" for line in tree.body)
+            and not any(isinstance(node, repeats) for node in ast.walk(tree)))
+
+
+def _only_stops(line: ast.stmt) -> bool:
+    match line:
+        case ast.If(test=ast.UnaryOp(op=ast.Not(), operand=ast.Call(
+                        func=ast.Attribute(value=ast.Attribute(value=ast.Name(), attr="detail"), attr="endswith"), args=[ast.Constant()], keywords=[])),
+                    body=[ast.Raise(exc=ast.Call(func=ast.Name(id="ComputerUseError"), args=[ast.Dict(keys=keys, values=values)],
+                                                 keywords=[]), cause=None)], orelse=[]):
+            return all(isinstance(word, ast.Constant) for word in (*keys, *values))
+    return False
+
+
 def _closes_the_menu(code: str) -> str:
     """How a step with a right click may have closed its menu again: "escape", "click", or "" when that is not sure."""
-    if not _straight(code, waits=True) or len(apps_of(code)) != 1:
+    if not _in_a_row(code) or len(apps_of(code)) != 1:
         return ""
     tree = ast.parse(code)
     calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
@@ -763,14 +784,14 @@ class Authorizer:
         """The step's one paste, if the question showed exactly that text and the app, and the step does it once and
         types nothing that the question could not show (which may be the same paste again)."""
         pastes = [site for site in reading.sites if site.method == "paste"]
-        if len(pastes) != 1 or pastes[0] not in command.sites or not _straight(reading.code, waits=True):
+        if len(pastes) != 1 or pastes[0] not in command.sites or not _straight(reading):
             return None
         if any(site.method in TYPES and _shown(site) is None for site in reading.sites):
             return None
         text = pastes[0].text
         if text is None or "\n" not in text or self.scrub(text) != text:
             return None
-        return text if command.question and SOME_APP not in command.question else None
+        return text if command.question and not command.unsure else None
 
     def _app_name(self, number: int) -> str | None:
         listed = self._apps.listed.get(number)
