@@ -198,11 +198,12 @@ _ORDER = ("super", "ctrl", "alt", "shift")
 # a modifier is asked about: a list of the dangerous ones is never complete (one more modifier, another
 # desktop's binding), a list of the harmless ones can be.
 # Ctrl+C and Ctrl+Z interrupt and suspend in a terminal: there, every key is asked about (runs_commands.py). So are
-# Ctrl+N, Ctrl+Shift+N and Ctrl+T, which elsewhere open something empty, and Ctrl+S, which saves the file that is open or
+# Ctrl+N, Ctrl+Shift+N and Ctrl+T, which elsewhere open something empty, Ctrl+L, which goes to an address bar (not Super+L:
+# Win+L locks the screen), and Ctrl+S, which saves the file that is open or
 # asks for a name: replacing another file is asked about where the app asks (gate.py).
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
 # Not asked about, but what follows needs a check first.
-_MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s"})
+_MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s", "ctrl+l"})
 _SAFE_CHORDS = frozenset(
     [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "x", "v", "y", "f", "g", *_NAVIGATION)]
     + [f"super+{k}" for k in ("c", "z")] + [f"ctrl+{k}" for k in ("c", "z")] + [*_MAY_OPEN]
