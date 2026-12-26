@@ -66,10 +66,13 @@ TASKS = {
 }
 
 
-def computer(folder, terminal, open_lines=()):
+QUESTION = Window(660, 10, "#32770", "Delete File")
+
+
+def computer(folder, terminal, open_lines=(), answers=()):
     fake = Fake(folder, [EXPLORER, NOTEPAD, *CALCULATOR, *(TERMINAL if terminal else [])],
-                [DESKTOP, FOLDER, NOTE, SUM, *([SHELL] if terminal else [])], FOLDER,
-                kinds={"powershell.exe": CONSOLE}, open_lines=open_lines)
+                [DESKTOP, FOLDER, NOTE, SUM, *answers, *([SHELL] if terminal else [])], FOLDER,
+                kinds={"powershell.exe": CONSOLE}, open_lines=open_lines, answers=answers)
     return WindowsApps(fake, [])
 
 
@@ -179,3 +182,11 @@ async def test_the_key_for_a_new_folder_asks_nothing_where_the_address_bar_canno
     await run.step("List the apps", LIST)
     run.step.step_ended("tool_result", {"result": EVERY})
     assert await run.asked('computer.app(1).press_key("ctrl+shift+n", window=1)') == 0
+
+
+@pytest.mark.parametrize("key", ["y", "space", "enter"])
+async def test_a_key_that_may_answer_explorers_question_about_files_is_asked_about(tmp_path, key):
+    run = Run(computer(tmp_path, False, answers=[QUESTION]), confirm=False)
+    await run.step("List the apps", LIST)
+    run.step.step_ended("tool_result", {"result": EVERY})
+    assert await run.asked(f'computer.app(1).press_key("{key}", window=2)') == 1

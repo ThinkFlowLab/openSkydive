@@ -73,6 +73,7 @@ class Field(Enum):
     """What one of Explorer's windows has open for typing."""
 
     LINE = "what is typed may start something"
+    ANSWER = "a letter or Space answers a question, such as whether to delete or replace files"
     NAME = "a file's name, in the file list"
 
 
@@ -158,7 +159,7 @@ class WindowsApps:
         explorers = {pid for pid, process in processes.items() if stem(process.program) in WINDOWS_EXPLORER}
         fields = {window: system.field(window) for window in windows if window.pid in explorers}
         lines = {window for window, field in fields.items() if field is Field.LINE}
-        typed_into = {window.pid for window in lines}
+        typed_into = {window.pid for window, field in fields.items() if field in (Field.LINE, Field.ANSWER)}
         launchers = typed_into | {
             pid for pid, process in processes.items() if stem(process.program) in WINDOWS_LAUNCHERS}
         hosted = launchers | explorers  # what is started from these is none of their own
@@ -427,6 +428,8 @@ class System:
                   if kind == "Edit" and self._user.IsWindowVisible(handle)]
         if not all(fields):
             return Field.LINE
+        if window.kind in (WINDOWS_DIALOG, "OperationStatusWindow"):
+            return Field.ANSWER
         if fields:  # the name closes when anything else takes the focus
             return Field.NAME
         known = not any(DRAWN_PARTS in kind for kind in kinds.values()) and any(

@@ -77,7 +77,7 @@ On Linux, several lines are pasted into a terminal only when the question showed
 terminal programs run each line as soon as it arrives, and openSkydive cannot stop that midway; the question says so.
 
 On Windows and Linux, search boxes and launchers ask only about what is typed or pasted into them. File Explorer on
-Windows does so while its address bar or one of its menus is open. Otherwise it asks only about keys that may delete or
+Windows does so while its address bar, one of its menus or one of its dialogs is open. Otherwise it asks only about keys that may delete or
 start a file or open a menu, so making and naming a folder does not ask. Not covered: Spotlight, a terminal inside a web
 page or a remote desktop, an app that runs code typed into its own window without a terminal (such as IDLE, RStudio or a database tool), and
 opening a script file by double-clicking it.

@@ -33,9 +33,10 @@ def link(target: str) -> bytes:
 
 class Fake:
     def __init__(self, folder, processes, windows, front=None, lines=None, kinds=None, about=None,
-                 open_lines=()):
+                 open_lines=(), answers=()):
         self._folder, self._processes, self._windows, self._front = folder, processes, windows, front
         self.naming = []  # those with a file's name open for typing
+        self._answers = answers
         self._open_lines = open_lines  # Explorer's windows with a field open for a line
         self._lines, self._kinds = lines or {}, kinds or {}
         self._about = {"Code.exe": ("Visual Studio Code",), **(about or {})}
@@ -58,6 +59,8 @@ class Fake:
         return str(path)
 
     def field(self, window):
+        if window in self._answers:
+            return Field.ANSWER
         return Field.LINE if window in self._open_lines else Field.NAME if window in self.naming else None
 
     def command_line(self, pid):
@@ -213,10 +216,11 @@ def test_the_run_dialog(read, title):
 
 
 def test_a_dialog_of_explorer_without_a_field_is_not_the_run_dialog(read):
-    """"Replace or skip files", say."""
-    dialog = Window(600, 10, "#32770", "Properties")
-    apps = read([], [dialog], dialog)
-    assert (apps.open, apps.front) == (False, Kind.HOST) and "properties" not in apps.commands
+    """"Delete these files permanently?", say: a letter answers it, so typing asks, but no terminal is open."""
+    dialog = Window(600, 10, "#32770", "Delete File")
+    apps = read([], [dialog], dialog, answers=[dialog])
+    assert (apps.open, apps.front) == (False, Kind.LAUNCHER) and "delete file" not in apps.commands
+    assert "explorer" in apps.launchers & apps.files
 
 
 FOLDER = Window(650, 10, "CabinetWClass", "Downloads")
@@ -275,6 +279,8 @@ def test_what_a_folder_has_open_for_typing(parts, more, field):
 
 def test_the_run_dialog_has_a_field_for_a_line_and_the_desktop_has_none():
     assert Parts([("ComboBox", 0), ("Edit", 1)]).field(Window(600, 10, "#32770", "Run")) is Field.LINE
+    assert Parts([("Button", 0)]).field(Window(601, 10, "#32770", "Delete File")) is Field.ANSWER
+    assert Parts([("DirectUIHWND", 0)]).field(Window(602, 10, "OperationStatusWindow", "Replace")) is Field.ANSWER
     assert Parts([FILES]).field(DESKTOP) is None and Parts([FILES, ("Edit", 1)]).field(DESKTOP) is Field.NAME
 
 
