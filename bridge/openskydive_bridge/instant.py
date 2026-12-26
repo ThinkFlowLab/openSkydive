@@ -8,15 +8,14 @@ Scope of the first milestone (#417):
   dispatch instead of sending the shortcut to the newly focused window.
 - Uses directed ``computer.app(...).press_key(...)`` input only; never falls back to global
   ``computer.press_key(...)`` (which ``Authorizer`` rejects on an unaimed run) and never runs
-  untargeted scrolling. On Windows that input asks for real keys (driver patch 0063), which reach the
-  bound window only while it is in front; the person gave the command, so it is not asked about.
+  untargeted scrolling. On Windows the bridge allows the step's one chord on the person's keyboard (driver patch
+  0063), which reaches the bound window only while it is in front; the person gave the command, so it is not asked about.
 - Prefers false negatives (fall back to the planner before committing) over false positives.
 """
 
 from __future__ import annotations
 
 import ctypes
-import functools
 import inspect
 import json
 import os
@@ -28,8 +27,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from . import code_check
-from .authorizer import REAL_KEYS
+from . import code_check, driver_patches
 from .driver_options import background_input
 from .foreground import (
     instant_window, is_cloaked,
@@ -63,28 +61,23 @@ TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
 WINDOW_CACHE_TTL_S = 15.0
 MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
-NOTHING_SENT = "Effect: none"  # in the driver's errors
+NOTHING_SENT = "Effect: none"  # a line of its own in the driver's errors
 
-
-@functools.cache
-def _press_key_takes(option: str) -> bool:
-    try:
-        from computer_use.client.computer import App
-
-        return option in inspect.signature(App.press_key).parameters
-    except Exception:  # noqa: BLE001 - optional driver import
-        return False
+_KEY_OBSERVE_NONE_SUPPORTED: bool | None = None
 
 
 def supports_press_key_observe_none() -> bool:
     """Whether the installed computer-use driver supports ``App.press_key(..., observe='none')``."""
-    return _press_key_takes("observe")
+    global _KEY_OBSERVE_NONE_SUPPORTED
+    if _KEY_OBSERVE_NONE_SUPPORTED is not None:
+        return _KEY_OBSERVE_NONE_SUPPORTED
+    try:
+        from computer_use.client.computer import App
 
-
-def supports_press_key_real_keys() -> bool:
-    """Whether the installed computer-use driver supports ``App.press_key(..., real_keys=True)`` (patch 0063)."""
-    return _press_key_takes(REAL_KEYS)
-
+        _KEY_OBSERVE_NONE_SUPPORTED = "observe" in inspect.signature(App.press_key).parameters
+    except Exception:  # noqa: BLE001 - optional driver import
+        _KEY_OBSERVE_NONE_SUPPORTED = False
+    return _KEY_OBSERVE_NONE_SUPPORTED
 
 # Verified web browser display names and explicit official release channels only.
 # Helper/renderer/companion processes (e.g. "Safari Helper", "Google Chrome Helper",
@@ -316,12 +309,7 @@ class InstantStep:
     risky: bool = False
     skip_postwrite_observe: bool = False
     used_window_cache: bool = False
-    real_keys: bool = False  # on Windows the shortcut goes through the person's keyboard, while the browser is in front
-
-    @property
-    def uses_own_options(self) -> bool:
-        """Whether its code says something to the driver that only openSkydive's own steps may."""
-        return self.skip_postwrite_observe or self.real_keys
+    real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
 
     @property
     def summary(self) -> str:
@@ -452,10 +440,6 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     return None
 
 
-def _options(skip_postwrite_observe: bool, real_keys: bool) -> str:
-    return (', observe="none"' if skip_postwrite_observe else "") + (f", {REAL_KEYS}=True" if real_keys else "")
-
-
 def _build_every_app_code(
     app_name: str,
     chord: str,
@@ -464,7 +448,6 @@ def _build_every_app_code(
     visible_count: int | None = None,
     verify_tab_change: bool,
     skip_postwrite_observe: bool = False,
-    real_keys: bool,
 ) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
 
@@ -476,7 +459,7 @@ def _build_every_app_code(
     chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
-    options = _options(skip_postwrite_observe, real_keys)
+    obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     lines = [
         "import time",
         "t0 = time.perf_counter()",
@@ -527,7 +510,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{options})",
+        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{obs_arg})",
         f"        print({json.dumps(MARKER_PRESSED)})",
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
@@ -567,7 +550,6 @@ def _build_cached_every_app_code(
     verify_tab_change: bool,
     before_title: str | None = None,
     skip_postwrite_observe: bool = False,
-    real_keys: bool,
 ) -> str:
     """Build a compact warm-worker script reusing a verified ``(app_id, window_ref)`` binding.
 
@@ -577,14 +559,14 @@ def _build_cached_every_app_code(
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
     chord_lit = json.dumps(chord, ensure_ascii=False)
-    options = _options(skip_postwrite_observe, real_keys)
+    obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     aid = int(app_id)
     wref = int(window_ref)
     if not verify_tab_change or not before_title:
         return "\n".join([
             "import time",
             "t1 = time.perf_counter()",
-            f"computer.app({aid}).press_key({chord_lit}, window={wref}{options})",
+            f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
             f"print({json.dumps(MARKER_PRESSED)})",
             "input_ms = (time.perf_counter() - t1) * 1000.0",
             f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
@@ -596,7 +578,7 @@ def _build_cached_every_app_code(
         "import time",
         f"before = {before_lit}",
         "t1 = time.perf_counter()",
-        f"computer.app({aid}).press_key({chord_lit}, window={wref}{options})",
+        f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
         f"print({json.dumps(MARKER_PRESSED)})",
         "input_ms = (time.perf_counter() - t1) * 1000.0",
         "t2 = time.perf_counter()",
@@ -647,6 +629,10 @@ def abort_message(code: str, *, cjk: bool = False) -> Message:
     return message.worded(chinese) if cjk else message
 
 
+def _on_the_keyboard(chord: str, platform: str) -> str | None:
+    return chord if platform == "win32" else None
+
+
 def _takes_shortcuts(app_name: str, platform: str, scope: Scope) -> bool:
     """False where the driver's messages would press a plain Tab in a browser that is in front: on Windows without real keys,
     which Private mode does not use."""
@@ -654,7 +640,7 @@ def _takes_shortcuts(app_name: str, platform: str, scope: Scope) -> bool:
         return False
     if platform != "win32":
         return True
-    return not isinstance(scope, OneApp) and supports_press_key_real_keys() and not background_input(system=platform)
+    return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
 
 
 def build_step(
@@ -688,7 +674,6 @@ def build_step(
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
     used_cache = False
     skip_observe = False
-    real_keys = plat == "win32"
     if isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title)
     else:
@@ -708,7 +693,6 @@ def build_step(
                 verify_tab_change=verify_tab,
                 before_title=clean_title,
                 skip_postwrite_observe=skip_observe,
-                real_keys=real_keys,
             )
         else:
             code = _build_every_app_code(
@@ -718,7 +702,6 @@ def build_step(
                 visible_count=target.visible_count if plat == "darwin" else None,
                 verify_tab_change=verify_tab,
                 skip_postwrite_observe=skip_observe,
-                real_keys=real_keys,
             )
 
     # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
@@ -764,7 +747,7 @@ def build_step(
         risky=risky,
         skip_postwrite_observe=skip_observe,
         used_window_cache=used_cache,
-        real_keys=real_keys,
+        real_keys=_on_the_keyboard(chord, plat),
     )
 
 

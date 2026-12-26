@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import math
 import time
 from typing import Any, Awaitable, Callable, Mapping
@@ -94,14 +95,24 @@ def _parse_script_timings(content: tuple[Mapping[str, Any], ...]) -> dict[str, f
     return parsed
 
 
+class _WithRealKeys:
+    """The desktop for the one step whose chord the person's keyboard may press."""
+
+    def __init__(self, desktop: Desktop, chord: str) -> None:
+        self._desktop, self._chord = desktop, chord
+
+    async def call(self, title: str, code: str) -> Mapping[str, Any]:
+        return await self._desktop.call(title, code, real_keys=self._chord)
+
+
 class WindowNotFound(Exception):
     """The driver lists no such window or refused the key, so nothing was sent and the request can go to the agent."""
 
 
 def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
     """``WindowNotFound`` only when the driver says that it sent nothing and the script never came past its key press."""
-    told = _joined_text(content)
-    if MARKER_PRESSED in step.code and NOTHING_SENT in told and MARKER_PRESSED not in told.splitlines():
+    lines = [line.strip() for line in _joined_text(content).splitlines()]
+    if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
     return AgentFailed(_error_text(content))
 
@@ -208,6 +219,21 @@ class InstantAgent:
         if self._on_timing is not None:
             self._on_timing(timing)
 
+    def _desktop_for_the_step(self) -> Desktop | _WithRealKeys:
+        return self._desktop if self._step.real_keys is None else _WithRealKeys(self._desktop, self._step.real_keys)
+
+    def _recheck(self, authorize: Authorize) -> Callable[[], Awaitable[str | None] | str | None] | None:
+        """The last look at the target before the step is sent; for real keys, once the bar gave the keyboard back."""
+        if self._step.real_keys is None:
+            return self._recheck_target
+
+        async def look() -> str | None:
+            await authorize.real_keys_next()
+            found = self._recheck_target() if self._recheck_target is not None else None
+            return await found if inspect.isawaitable(found) else found
+
+        return look
+
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         try:
             return await self._run_step(on_event, authorize)
@@ -242,7 +268,7 @@ class InstantAgent:
             try:
                 async with self._desktop.turn():
                     execution = await run_step(
-                        self._desktop,
+                        self._desktop_for_the_step(),
                         self._worker,
                         step.title,
                         step.code,
@@ -250,9 +276,9 @@ class InstantAgent:
                         authorize,
                         known=None,
                         risky=step.risky,
-                        recheck_target=self._recheck_target,
+                        recheck_target=self._recheck(authorize),
                         timings=step_timings,
-                        bridge_owned=step.uses_own_options,
+                        bridge_owned=step.skip_postwrite_observe,
                     )
             except asyncio.CancelledError:
                 outcome = "stopped"

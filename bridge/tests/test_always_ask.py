@@ -463,48 +463,6 @@ async def test_the_loops_click_with_no_read_after_it_is_covered_as_the_same_clic
     assert token.used == 1
 
 
-KEYS = 'computer.app("Google Chrome").press_key("ctrl+t", window=1'
-
-
-async def test_code_from_the_model_may_not_ask_for_real_keys():
-    """They go through the person's own keyboard with no question, which only the person's own command may do."""
-    from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE, SPELL_OUT_NOTE
-
-    for code in (KEYS + ", real_keys=True)",
-                 KEYS + ', **{"real_keys": True})',
-                 KEYS + ", real_keys=False)",
-                 'k = "real_keys"\n' + KEYS + ", **{k: True})",
-                 'getattr(computer.app("Google Chrome"), "press_key")("ctrl+t", window=1, real_keys=True)'):
-        authorizer, _, _ = authorizer_for()
-        assert await authorizer("New tab", code) == BRIDGE_ONLY_NOTE, code
-    for code in (KEYS + ', **{"real_" + "keys": True})',
-                 "o = dict(window=1)\n" + 'computer.app("Google Chrome").press_key("ctrl+t", **o)',
-                 'getattr(computer.app("Google Chrome"), "press_" + "key")("ctrl+t", **{"real_" + "keys": True})',
-                 'import functools\nfunctools.partial(computer.app("Google Chrome").press_key, **{"real_" + "keys": True})("ctrl+t")',
-                 'from functools import partial\nf = partial(computer.app("Google Chrome").press_key, "ctrl+t")\n'
-                 'f.keywords["real_" + "keys"] = True\nf()',
-                 'import operator\noperator.methodcaller("press_key", "ctrl+t", **{"real_" + "keys": True})(app)',
-                 'computer.app("Google Chrome").press_key.__call__("ctrl+t", **{"real_" + "keys": True})'):
-        authorizer, _, _ = authorizer_for()
-        assert await authorizer("New tab", code) == SPELL_OUT_NOTE, code
-    authorizer, _, _ = authorizer_for()
-    assert await authorizer("New tab", KEYS + ")") is None  # the model's own way, as before
-    assert await authorizer("Look", 'print("the real_keys option")') is None
-    assert await authorizer("New tab", 'press = computer.app("Google Chrome").press_key\npress.__call__("ctrl+t")') is None
-
-
-async def test_a_method_kept_by_an_earlier_step_may_not_be_given_options_that_cannot_be_read():
-    from openskydive_bridge.authorizer import SPELL_OUT_NOTE
-
-    for kept in ('press = computer.app("Google Chrome").press_key', 'app = computer.app("Google Chrome")\nkeep = [app.press_key]'):
-        call = "press" if kept.startswith("press") else "keep[0]"
-        authorizer, _, _ = authorizer_for()
-        assert await authorizer("Keep it", kept) is None
-        assert await authorizer("New tab", call + '("ctrl+t", window=1, **{"real_" + "keys": True})') == SPELL_OUT_NOTE, kept
-    authorizer, _, _ = authorizer_for()
-    assert await authorizer("Say it", 'options = {"sep": ","}\nprint(1, 2, **options)') is None  # nothing kept
-
-
 async def test_code_from_the_model_may_not_leave_out_the_read_after_a_click():
     """The model's computer_use code (and run_plan's, and MCP act's) reaches the Authorizer with no agreement."""
     from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE, SPELL_OUT_NOTE
