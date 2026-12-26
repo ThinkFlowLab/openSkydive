@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+import ast
+import json
+import re
+import sys
+from typing import Any
+
+UNLESS_NO_KEYS = """try:
+    {typed}
+except ComputerUseError as error:
+    if error.effect != "none" or "current keyboard layout" not in str(error):
+        raise
+    {pasted}"""
+TAKEN = "clipboard data transferred to the target process; read to verify its effect."
+NOT_CONFIRMED = "nothing confirmed that the text went in"
+UNLESS_TAKEN = """pasted = {paste}
+if not pasted.detail.endswith({taken}):
+    raise ComputerUseError(dict(code="execution_unknown", effect="possible", target={target}, detail={said}))"""
+LINES = re.compile(r"[\t\r\n\u2028\u2029]")
+
+
+def quote(text: Any) -> str:
+    return json.dumps(str(text), ensure_ascii=False)
+
+
+def _on_linux() -> bool:
+    return sys.platform.startswith("linux")
+
+
+def may_paste(text: str) -> bool:
+    return LINES.search(text) is not None or _on_linux() and text != ""
+
+
+def entering(target: str, text: str, replace: bool, element: int | None) -> str:
+    text = re.sub("\r\n?", "\n", text) if _on_linux() else text
+    typed = f"{target}.type_text({quote(text)}{', replace=True' if replace else ''})"
+    pasted = f"{target}.paste({quote(text)})"
+    if _on_linux():
+        pasted = UNLESS_TAKEN.format(paste=pasted, taken=quote(TAKEN), said=quote(NOT_CONFIRMED),
+                                     target=quote(f"Element {element}" if element is not None else "paste"))
+    pasted = (f'{target}.type_text("", replace=True)\n' if replace else "") + pasted
+    if LINES.search(text):
+        return pasted
+    return UNLESS_NO_KEYS.format(typed=typed, pasted=pasted.replace("\n", "\n    ")) if may_paste(text) else typed
+
+
+def as_typed(code: str) -> str:
+    if "type_text" not in code or "except ComputerUseError as error" not in code:
+        return code
+    try:
+        tree = ast.parse(code)
+        body = [_typed(line) or line for line in tree.body]
+        return code if body == tree.body else ast.unparse(ast.Module(body, []))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return code
+
+
+def _typed(line: ast.stmt) -> ast.stmt | None:
+    match line:
+        case ast.Try(body=[ast.Expr(value=ast.Call(func=ast.Attribute(value=target, attr="type_text"),
+                                                   args=[ast.Constant(value=str(text))], keywords=more))]):
+            match target:
+                case ast.Name():
+                    element = None
+                case ast.Call(func=ast.Attribute(value=ast.Name(), attr="element"), args=[ast.Constant(value=int(element))], keywords=[]):
+                    pass
+                case _:
+                    return None
+            written = ast.parse(entering(ast.unparse(target), text, bool(more), element)).body
+            return line.body[0] if len(written) == 1 and ast.dump(written[0]) == ast.dump(line) else None
+    return None
