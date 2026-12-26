@@ -145,10 +145,21 @@ def why_not_read(words: Sequence[str]) -> Why | None:
     """Why a field is left alone, by the lines the run was shown of it: None when each shows a text that can be put back."""
     if may_be_secret(words):
         return Why.PASSWORD
-    shown = [_shown_text(line) for line in words]
-    if None in shown:
+    lines = own_lines(words)
+    shown = [_shown_text(line) for line in lines]
+    if not lines or None in shown:
         return Why.UNREAD
-    return next(filter(None, (whole_or_why(identity(words[0]), text, "") for text in shown)), None)
+    return next(filter(None, (whole_or_why(identity(lines[0]), text, "") for text in shown)), None)
+
+
+def own_lines(words: Sequence[str]) -> list[str]:
+    """The lines that show the field itself. Under a tree the driver may note more of an element, by its role alone
+    ('text field: Selected text: ""', on macOS); another line then has more after that role than the colon."""
+    def is_note(line: str) -> bool:
+        role, colon, _ = line.partition(": ")
+        return bool(colon) and any(other.startswith(role + " ") for other in words)
+
+    return [line for line in words if not is_note(line)]
 
 
 def _shown_text(line: str) -> str | None:

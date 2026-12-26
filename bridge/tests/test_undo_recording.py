@@ -166,6 +166,14 @@ async def test_an_app_whose_name_is_not_known_is_left_out():
     assert task.read == set() and task.window.fields[5] == "Ada"
 
 
+async def test_a_field_is_kept_by_its_own_line_and_not_by_what_the_driver_notes_under_the_tree():
+    task = Task()
+    notes = '\n\nNative notes (original element references):\n\t5 text field: Selected text: ""'
+    task.authorize.saw(TREE + notes)
+    await task.step(NAME)
+    assert task.kept == ADA
+
+
 @pytest.mark.parametrize("number", [7, 8])
 async def test_a_password_field_is_never_read(number):
     task = Task()
@@ -419,6 +427,13 @@ async def test_typing_the_driver_says_failed_is_kept_if_the_field_changed():
     task.window.success = False
     assert not (await task.step(NAME)).success
     assert task.kept == ADA
+
+
+async def test_typing_that_failed_and_changed_nothing_is_read_once_after_it():
+    task = Task()
+    task.window.success, task.window.shows_after = False, 9
+    assert not (await task.step(NAME)).success
+    assert [did for did in task.window.did if did[0] == "read"] == [("read", 5)] * 2
 
 
 async def test_text_that_grew_long_since_it_was_shown_is_not_kept():

@@ -686,7 +686,7 @@ class RealAgent:
             raise
         try:
             if not isinstance(outcome, Cut):
-                await recording.after(_content(outcome))
+                await recording.after(_content(outcome), getattr(outcome, "success", True) is not False)
             elif outcome.started:
                 recording.cut()
         except Exception as error:  # noqa: BLE001 - the call ran: without its result the model would type again

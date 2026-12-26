@@ -108,6 +108,12 @@ def test_a_field_nothing_is_known_of_counts_as_a_password():
     ([("text field Note, Value: \"" + "x" * 300)[:200]], Why.UNREAD),
     (["text field Note"], Why.UNREAD),
     (["text field Note, Value: \"\"", "text field Note, Value:"], Why.UNREAD),
+    # macOS, as the driver wrote it: what it notes of a field in a part of its own, under the tree, is no line of the field.
+    (['text field: Selected text: ""', 'text field (text-input) Name, Value: "", Actions: "AXPress"'], None),
+    (['text entry area: Selected text: ""', 'text entry area (text-input) Note, Value: ""'], None),
+    (['text field: Selected text: ""'], Why.UNREAD),
+    (['text field Address: Home', 'text field (text-input) Address: Home, Value: ""'], Why.UNREAD),
+    (['text field: Protected: true', 'text field (text-input) Name, Value: ""'], Why.PASSWORD),
     (['text field Login, Protected: true, Value: ""'], Why.PASSWORD),
     ([], Why.PASSWORD),
 ])

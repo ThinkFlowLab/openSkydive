@@ -12,7 +12,7 @@ from typing import Awaitable, Callable
 from .code_loop import Cut
 from .element_labels import identity
 from .plan_runner import Reply
-from .undo_log import Field, UndoLog, Why, read_code, texts, whole_or_why, why_not_read, window_title
+from .undo_log import Field, UndoLog, Why, read_code, texts, own_lines, whole_or_why, why_not_read, window_title
 
 LIMIT_S = 15.0  # a read with no answer by then is cut and the driver reset, as a call that sends input is (code_loop)
 SLOW_S = 1.0  # an app whose read takes longer is not read again for the same request
@@ -39,21 +39,22 @@ class Recording:
         self._left = {number: why_not_read(words) or (Why.APP_UNKNOWN if self.app_name is None else None)
                       for number, words in self.words.items()}
         self._open = [number for number, why in self._left.items() if why is None]
+        self._names = {number: tuple(dict.fromkeys(map(identity, own_lines(words) or words))) for number, words in self.words.items()}
 
     async def before(self) -> None:
         self._before = await self._read()
 
-    async def after(self, result: str) -> None:
+    async def after(self, result: str, worked: bool) -> None:
         """The call ended with this result: keep what its fields said before it, or why not."""
         try:
-            now = await self._now()
+            now = await self._now(AGAIN if worked and not self.did_more else 0)
         except asyncio.CancelledError:
             self.cut()
             raise
         self._note_what_is_not_read()
         window = window_title(result)
         for number in self._open:
-            seen = tuple(dict.fromkeys(map(identity, self.words[number])))
+            seen = self._names[number]
             before, after = self._before.get(number), now.get(number)
             if why := whole_or_why(seen[0], before, after):
                 self.undo.leave_out(seen[0], why)
@@ -74,13 +75,13 @@ class Recording:
                 self.undo.leave_out(self._name(number), why)
 
     def _name(self, number: int) -> str:
-        return identity(self.words[number][0]) if self.words[number] else ""
+        return next(iter(self._names[number]), "")
 
-    async def _now(self) -> dict[int, str | None]:
-        """The fields after the call. One that still shows its old text is read again, as an app may show the new one late;
-        not after other input, which may have emptied it (a message sent)."""
+    async def _now(self, again: int) -> dict[int, str | None]:
+        """The fields after the call. One that still shows its old text is read ``again``, as an app may show the new one
+        late; not after a call that failed or sent other input, which may have emptied it (a message sent)."""
         now = await self._read()
-        for _ in range(0 if self.did_more else AGAIN):
+        for _ in range(again):
             if not any(text is not None and now.get(number) == text for number, text in self._before.items()):
                 break
             await asyncio.sleep(AGAIN_S)
