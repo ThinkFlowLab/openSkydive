@@ -784,6 +784,19 @@ def test_the_same_click_is_a_repeat_however_its_place_is_given(first, second):
     assert not clicks_repeatedly(f"{first}\n{second.replace('p)', 'q)')}")
 
 
+@pytest.mark.parametrize("there, back", (
+    ("app.drag(a, b)", "app.drag(b, a)"),
+    ("computer.drag(a, b)", "computer.drag(b, a)"),
+    ("held.drag_point(a, b)", "held.drag_point(b, a)"),
+    ("computer.begin_drag(a, b)", "computer.begin_drag(b, a)"),
+    ("app.element(5).perform_action(a, b)", "app.element(5).perform_action(b, a)"),
+))
+def test_an_action_whose_arguments_have_an_order_is_a_repeat_only_in_the_same_order(there, back):
+    """Dragging there and back is two different steps."""
+    assert not clicks_repeatedly(f"{there}\n{back}")
+    assert clicks_repeatedly(f"{there}\n{there}")
+
+
 def test_a_double_click_is_a_repeat_in_either_order_and_is_not_the_single_one():
     double = "app.click(p, ClickOption(count=2))"
     assert clicks_repeatedly(f"{double}\napp.click(ClickOption(count=2), at=p)")

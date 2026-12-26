@@ -297,9 +297,12 @@ def _same_each_turn(call: ast.Call, varying: set[str]) -> bool:
     return "*" not in varying and not (_names(call) & varying)
 
 
-def _as_done(call: ast.Call) -> tuple[str, list[tuple[str, str]]]:
-    """What a call acts on and how, the same for each way to write it: an app's click takes its place and its option in
-    either order, by position or as ``at=`` and ``options=`` (driver patch 0055), and None as an option is none."""
+def _as_done(call: ast.Call) -> object:
+    """What to compare a call by: as it is written, but for a click the same for each way to write it. An app's click takes
+    its place and its option in either order, by position or as ``at=`` and ``options=`` (driver patch 0055), and None as
+    an option is none. For another action the order counts: ``drag(a, b)`` and ``drag(b, a)`` go there and back."""
+    if _name(call.func) != "click":
+        return ast.dump(call)
     given = [("", value) for value in call.args]
     given += [("" if k.arg in ("at", "options") else str(k.arg), k.value) for k in call.keywords]
     return ast.dump(call.func), sorted((name, ast.dump(value)) for name, value in given
