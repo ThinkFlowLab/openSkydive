@@ -853,6 +853,22 @@ def test_a_whole_list_after_the_click_tells_the_new_menu_from_the_others(opening
     assert (call["id"] == "c6") is goes and held is not goes
 
 
+@pytest.mark.parametrize("opening", [dict(element=4, right=True, title="Right click on Report"), dict(element=8, title="Open Edit")])
+@pytest.mark.parametrize("closed", [WHOLE, "Tree: diff\nRemoved element IDs: 41", "Tree: diff\n~\t41 menu item (hidden) Delete"])
+def test_a_menu_opened_a_second_time_is_open_too(opening, closed):
+    menu = "Action [dispatched]: #1\n" + WHOLE + "\n41 menu item Delete"
+    b, history = picked([act(4, "click", app=1, **opening)], [act(5, "wait", app=1, seconds=1)], [act(6, "click", app=1, **opening)],
+                        [act(7, "click", app=1, element=41, title="Delete")])
+    call, held = after(b, history, menu, closed, menu)
+    assert call["id"] == "c7" and not held
+
+
+def test_a_click_after_which_a_whole_list_has_no_new_item_opened_no_menu():
+    b, history = picked([act(4, "look", app=1)], [act(5, "click", app=1, element=9, title="Open More")], [act(6, "click", app=1, at=[300, 300], title="Mark as read")])
+    call, held = after(b, history, WHOLE, "Action [dispatched]: #1\n" + WHOLE)
+    assert held and call["id"] == "c90"
+
+
 @BY_NUMBER_OR_POINT
 def test_a_menu_that_showed_late_and_is_gone_again_is_not_open(item):
     b, history = picked([MENU_OF_REPORT], [act(5, "wait", app=1, seconds=1)], [act(6, "wait", app=1, seconds=1)], [act(7, "click", app=1, **item)])
