@@ -2,14 +2,14 @@
 
 # The local model (`locate`, `watch_and_click`)
 
-This page is about the click helper, which needs no server. It is separate from the model that runs your tasks:
+This page is about the click helper, which needs no server. It is separate from a local model for your tasks:
 
-| | The model that runs your tasks | The click helper (this page) |
+| | A local model for your tasks | The click helper (this page) |
 | --- | --- | --- |
 | Job | Plans the task and chooses each step | Finds a described target, mainly for repeated clicking |
 | Server | One that you run: Ollama, LM Studio or another OpenAI-compatible server | None: openSkydive loads the model on this computer |
-| You install | The server, and a model in it | The model's files; on Windows and Linux also PyTorch; on Linux also RapidOCR, for [repeated clicking](#turning-it-on) |
-| Needed | Yes, unless you use a cloud model | No |
+| You install | The server, and a model in it | The model's files, and [PyTorch or MLX](#1-install-a-backend-into-the-bridges-environment-in-a-checkout) to run it (the Mac app for Apple silicon includes MLX). On Linux also RapidOCR, for [repeated clicking](#turning-it-on) |
+| Needed | No. A cloud model works too. | No |
 | Setup | [Run the agent on a local model](models.md#run-the-agent-on-a-local-model) | [With the installed app](#with-the-installed-app) |
 
 The agent (v2, the default) can find a described target ("the third star") in an
@@ -86,6 +86,14 @@ The runtime is under `/usr`, so this writes files that the package manager does 
 689 MB in `/usr/lib/openSkydive/bridge`. Delete that folder by hand after removing the package
 (`sudo rm -rf /usr/lib/openSkydive`). An upgrade to a newer version has not been checked. A checkout with
 `bridge/.venv` (step 1) is still the tested way to run the model on Linux.
+
+Repeated clicking on Linux also needs RapidOCR, which reads the text in a window:
+
+```bash
+sudo uv pip install --python /usr/lib/openSkydive/bridge/runtime/bin/python3 --break-system-packages "rapidocr_onnxruntime>=1.3,<2" "pillow>=13,<14"
+```
+
+This command has not been run on an installed app. uv finds matching packages for Linux on x86-64 and arm64.
 
 The PyTorch backend on Linux and Windows still needs the model's files from step 2; step 3 says what the bridge
 checks. The rest of this page applies to the installed app too.
@@ -266,7 +274,8 @@ more to download), and is offered when all of these hold:
   about 2 s old before the model answers).
 - The window's text can be read: the driver's text recognition on macOS and Windows. On Linux the driver
   has none; the bridge reads it itself with RapidOCR, when the `local-ocr` extra is installed:
-  `uv pip install --python bridge/.venv -e "bridge[local-ocr]"` (RapidOCR with ONNX Runtime on the CPU and
+  `uv pip install --python bridge/.venv -e "bridge[local-ocr]"` in a checkout, or the command for
+  [the installed app](#with-the-installed-app) (RapidOCR with ONNX Runtime on the CPU and
   OpenCV; its models come inside the package, so nothing is downloaded when it runs).
   Without it the log says "watch_and_click is not offered: the driver has no text recognition here, and
   RapidOCR is not installed …". A recognition that fails or takes over 10 s fails the look that needed

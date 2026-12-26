@@ -157,7 +157,7 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
    | Ollama | `qwen3.5:9b` | 无需密钥 |
    | LM Studio 或其他服务器 | 无。请填写服务器使用的完整模型 ID。 | 仅在服务器要求时填写 |
 
-   [所有服务商和建议模型](docs/models.md)。使用 Ollama 时，先打开 [Ollama](https://ollama.com/download)，运行 `ollama pull qwen3.5:9b`（下载约 7 GB）。内存允许时，将上下文长度设为 64k。Ollama 和 LM Studio 也可以运行在另一台电脑上，修改 **Address** 即可。[本地模型要求](docs/models.md#run-the-agent-on-a-local-model)
+   [所有服务商和建议模型](docs/models.md)。使用本地模型时，需要你自己运行模型服务，例如 Ollama 或 LM Studio。使用 Ollama 时，先打开 [Ollama](https://ollama.com/download)，运行 `ollama pull qwen3.5:9b`（下载约 7 GB）。内存允许时，将上下文长度设为 64k。Ollama 和 LM Studio 也可以运行在另一台电脑上，修改 **Address** 即可。[本地模型要求](docs/models.md#run-the-agent-on-a-local-model)
 
 2. **连接模型。** 使用云端模型时，在 **API key** 栏填写对应服务商的密钥。若已显示密钥可用，留空即可。点 **Connect**，模型响应后点 **Continue**。
 3. **在 Mac 上给 Jiuwen CUA 授权。** 在向导中点 **Open System Settings**，分别在**辅助功能**和**录屏与系统录音**中开启 **Jiuwen CUA**。列表里没有时，把引导中的应用图标拖入列表。两项都开启后，向导会自动进入下一步。[开关已开启但仍在等待？](#检查安装状态)

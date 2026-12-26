@@ -147,7 +147,8 @@ Setup skips steps you've already completed. Reopen it from **Permissions and key
    | Ollama | `qwen3.5:9b` | None |
    | LM Studio or another server | None. Enter the exact ID your server uses. | Only if your server needs one |
 
-   [All providers and their suggested models](docs/models.md). For Ollama, open [Ollama](https://ollama.com/download) and run
+   [All providers and their suggested models](docs/models.md). A local model needs a server that you run yourself, such as
+   Ollama or LM Studio. For Ollama, open [Ollama](https://ollama.com/download) and run
    `ollama pull qwen3.5:9b` (about 7 GB). Set its context length to 64k if memory allows.
    Ollama and LM Studio can also run on another computer: change **Address**.
    [Local model requirements](docs/models.md#run-the-agent-on-a-local-model)
