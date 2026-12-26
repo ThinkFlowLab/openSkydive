@@ -16,8 +16,8 @@ Each reply the server owes belongs to the side that asked for it, kept in order 
   its conversation the model answered the same request again from memory;
 * listen is no tool of either side, but a model can call it. In the reply to a sentence it decides nothing: the model
   is asked about that sentence once more (``SessionVoice._ask_again``), and the brain waits meanwhile;
-* a brain's reply that talks and does not act is over for the brain at once: the server sends speech only as fast as it
-  is spoken. The brain's next turn cuts the rest of it.
+* a brain's reply that talks and does not act, or talks on after ``finish``, is over for the brain at once: the server
+  sends speech only as fast as it is spoken. The brain's next turn cuts the rest of it.
 
 Context: compressed past 110,000 tokens back to 60,000. The brain starts again from a record past 100,000: a new start costs
 about a second and the window's controls. A reply bills the whole context: at 24,000 text tokens $0.018, at 100,000 $0.075.
@@ -135,6 +135,7 @@ class _Owed:
     spoke_at: float | None = None  # when its speech began
     replaced_at: float | None = None  # when a newer turn began before anything of this reply came
     late: list[tuple[str, str]] = field(default_factory=list)  # calls that came after the cut: (id, name)
+    guessed: float = 0.0  # dollars counted for a reply that ended at its finish, before its price came
     drops_as: str = CUT
     over: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -142,8 +143,16 @@ class _Owed:
         self.cut = True
         self.over.set()
 
+    @property
+    def finished(self) -> bool:
+        return bool(self.reply.calls) and self.reply.calls[-1]["name"] == FINISH
+
+    def takes(self, call: dict) -> None:
+        self.reply.calls.append(call)
+        self.spoke_at = None  # speech counts from the latest call on, so that an action right after a finish still runs
+
     def speaks(self, content: dict) -> None:
-        """Takes the reply's words. Speech that goes on with no call ends the reply for the brain."""
+        """Takes the reply's words. Speech that goes on with no call, or after a finish, ends the reply for the brain."""
         if self.over.is_set():
             return
         self.reply.text += (content.get("outputTranscription") or {}).get("text") or ""
@@ -151,7 +160,7 @@ class _Owed:
             return
         now = time.monotonic()
         self.spoke_at = self.spoke_at or now
-        if not self.reply.calls and now - self.spoke_at >= SPEAKS_S:
+        if (not self.reply.calls or self.finished) and now - self.spoke_at >= SPEAKS_S:
             self.drops_as = TOO_LATE
             self.over.set()
 
@@ -350,7 +359,9 @@ class _Link:
 
     async def _to_brain(self, owed: _Owed, brain: SessionBrain, reply: dict, content: dict) -> None:
         if usage := reply.get("usageMetadata"):
-            brain.usd += live_gemini.cost_usd(usage)
+            self.session.price = live_gemini.cost_usd(usage)
+            brain.usd += self.session.price - owed.guessed
+            owed.guessed = 0.0
             owed.reply.input_tokens = int(usage.get("promptTokenCount") or 0)
         if content.get("interrupted"):
             owed.end_early()
@@ -362,16 +373,25 @@ class _Link:
                 await self.answer(call_id, name, REFUSED if owed.drops_as != CUT and (name == INTENT or name in INTENTS) else owed.drops_as)
             owed.over.set()
 
+    def _came_late(self, owed: _Owed, brain: SessionBrain, call: dict) -> None:
+        """A call after the reply was over for the brain. The server may still cancel it: answered once the reply has ended."""
+        known = call["id"] in brain._names
+        if owed.finished and known:
+            return  # sent twice: it has its answer
+        owed.late.append((call["id"], call["name"]))
+        if owed.finished:  # not asked for again: the next turn may be another task's
+            log.warning("Not run, as it came after finish: %s", call["name"])
+        elif owed.drops_as != CUT and call["name"] != INTENT and call["name"] not in INTENTS and not known:
+            self.dropped.append((call["id"], call["name"]))
+
     async def _brain_call(self, owed: _Owed, brain: SessionBrain, call: dict) -> None:
-        if owed.over.is_set():  # the server may still cancel it: answered once the reply has ended
-            owed.late.append((call["id"], call["name"]))
-            if owed.drops_as != CUT and call["name"] != INTENT and call["name"] not in INTENTS and call["id"] not in brain._names:
-                self.dropped.append((call["id"], call["name"]))
+        if owed.over.is_set():
+            self._came_late(owed, brain, call)
         elif call["name"] == INTENT or call["name"] in INTENTS:
             log.warning("Refused a %s call in a reply to the brain", call["name"])
             await self.answer(call["id"], call["name"], REFUSED)
         elif brain.takes(call):
-            owed.reply.calls.append(call)
+            owed.takes(call)
             await self.answer(call["id"], call["name"], TAKEN)
 
     async def close(self) -> None:
@@ -662,12 +682,20 @@ class SessionBrain:
         self.answered, self._asked_again = True, False
         if owed.reply.calls:
             link.dropped = []
+        self._guess_price(owed, link)
         reply, self.usd = replace(owed.reply, text=owed.reply.text.strip(), usd=self.usd), 0.0
         if self._noting:
             self._noting = False
             said = next((c["args"].get("answer") for c in reply.calls if c["name"] == FINISH), None)
             return replace(reply, text=str(said or reply.text).strip(), calls=[])
         return reply
+
+    def _guess_price(self, owed: _Owed, link: _Link) -> None:
+        """A reply's price comes with its end, and the connection may close before that: until then the last one counts."""
+        if owed.finished and owed in link.owed:
+            log.info("A reply ended at its finish while the model talked on: an action after that is not run")
+            owed.guessed = self._session.price
+            self.usd += owed.guessed
 
     async def _asked(self, timeout: float) -> _Owed:
         """One turn, once the person leaves room for it, and its reply, whole or cut."""
@@ -795,6 +823,7 @@ class OneSession:
         self.ear: SessionVoice | None = None
         self.hands: SessionBrain | None = None
         self.ids = itertools.count()
+        self.price = 0.0  # what the brain's last reply with a price cost
         self._joining = asyncio.Lock()
         self._moved = asyncio.Event()
 
