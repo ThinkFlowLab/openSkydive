@@ -59,6 +59,9 @@ MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
 WINDOW_CACHE_TTL_S = 15.0
+RETRY_AFTER_S = 0.3
+MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
+NOTHING_SENT = "Effect: none"  # in the driver's errors
 
 _KEY_OBSERVE_NONE_SUPPORTED: bool | None = None
 
@@ -357,8 +360,23 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
 
 
 def _presses(app: str, chord: str, rest: str, times: int, indent: str = "") -> list[str]:
-    """The lines that press the keys, each to the app and never to whatever is in front."""
-    return [f"{indent}{app}.press_key({json.dumps(chord, ensure_ascii=False)}{rest})"] * times
+    """The lines that press the keys, each to the app and never to whatever is in front.
+
+    The first press is tried once more when the driver says that it sent nothing: its first call can come before it is ready."""
+    press = f"{app}.press_key({json.dumps(chord, ensure_ascii=False)}{rest})"
+    lines = [
+        "for last in (False, True):",
+        "    try:",
+        f"        {press}",
+        "        break",
+        "    except Exception as error:",
+        f"        if last or {json.dumps(NOTHING_SENT)} not in str(error):",
+        "            raise",
+        f"        time.sleep({RETRY_AFTER_S})",
+        f"print({json.dumps(MARKER_PRESSED)})",
+        *[press] * (times - 1),
+    ]
+    return [indent + line for line in lines]
 
 
 def _build_every_app_code(
@@ -528,7 +546,7 @@ def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int
         "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        *_presses("app", chord, "", times, "    "),
+        *[f"    app.press_key({json.dumps(chord, ensure_ascii=False)})"] * times,
         f"    print({json.dumps(MARKER_SENT)})",
     ]
     return "\n".join(lines)

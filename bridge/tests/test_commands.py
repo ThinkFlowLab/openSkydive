@@ -1,17 +1,25 @@
 """Every instant command, whatever its module: its words are its own, it can run on each system, and its texts exist."""
 
+import contextlib
+import io
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge import code_check, commands
 from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
+from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
-from openskydive_bridge.instant import VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
+from openskydive_bridge.instant import MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
+from openskydive_bridge.instant_agent import _sent_nothing
 from openskydive_bridge.plan_steps import unreadable_chord
+from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.session import Session
+from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
 
 MESSAGES = json.loads(Path(commands.__file__).parents[1].joinpath("messages.json").read_text(encoding="utf-8"))
 
@@ -114,7 +122,7 @@ def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, plat
     step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
     assert step is not None
     sent = [line.strip() for line in step.code.splitlines() if ".press_key(" in line]
-    assert len(sent) == command.times and len(set(sent)) == 1
+    assert len(sent) == command.times and len(set(sent)) == 1  # the first of them may be tried twice (_presses)
     assert json.dumps(command.keys[platform]) in sent[0] and "window=" in sent[0]
     assert not takes_over_input(step.code) and not keys_to_front(step.code) and code_check.check(step.code) is None
 
@@ -133,3 +141,73 @@ def test_only_closing_a_tab_asks_first():
 def test_a_browser_with_other_keys_for_it_gets_the_model():
     assert plan("show the downloads", target=Target("Safari", window=7), scope=EveryApp(), platform="darwin") is None
     assert plan("show the downloads", target=CHROME, scope=EveryApp(), platform="darwin") is not None
+
+
+class Refusing:
+    """A browser window whose driver refuses the first presses, saying each time whether anything was sent."""
+
+    def __init__(self, *errors: str) -> None:
+        self._errors, self.sent, self.tried = list(errors), 0, 0
+
+    def press_key(self, keys: str, **_: object) -> None:
+        self.tried += 1
+        if self._errors and (error := self._errors.pop(0)):
+            raise RuntimeError(error)
+        self.sent += 1
+
+
+UNSENT, PERHAPS = "context is not ready\nEffect: none", "lost the window\nEffect: possible"
+
+
+def pressed(words: str, *errors: str) -> tuple[Refusing, str, str]:
+    """(the window, what the script printed, its error)"""
+    step = build_step(match(words), target=CHROME, scope=EveryApp(), platform="darwin", cached_binding=(3, 4))
+    window, said, error = Refusing(*errors), io.StringIO(), ""
+    computer = SimpleNamespace(app=lambda ref: window, list_windows=lambda app_name: SimpleNamespace(windows=(), stop_reasons=()))
+    with contextlib.redirect_stdout(said):
+        try:
+            exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
+        except RuntimeError as raised:
+            error = str(raised)
+    return window, said.getvalue(), error
+
+
+@pytest.fixture(autouse=True)
+def no_waits(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+
+
+def test_a_first_press_that_sent_nothing_is_tried_once_more():
+    window, said, error = pressed("zoom in", UNSENT)
+    assert (window.sent, error) == (1, "") and MARKER_PRESSED in said.splitlines()
+
+
+@pytest.mark.parametrize("words, errors, tried", (
+    ("zoom in", (UNSENT, UNSENT), 2),
+    ("zoom in", (PERHAPS,), 1),
+    ("scroll down a little", ("", UNSENT), 2),
+))
+def test_a_press_that_may_have_been_sent_is_never_sent_again(words, errors, tried):
+    window, _, error = pressed(words, *errors)
+    assert (window.tried, error) == (tried, errors[-1])
+
+
+@pytest.mark.parametrize("told, nothing", (
+    (UNSENT, True), (PERHAPS, False), (MARKER_PRESSED + "\n" + UNSENT, False), ("driver exited", False),
+))
+def test_what_the_driver_says_it_sent(told, nothing):
+    assert _sent_nothing(told) is nothing
+
+
+@pytest.mark.parametrize("told, handed_over", ((UNSENT, True), ("driver exited", False)))
+@pytest.mark.asyncio
+async def test_the_agent_gets_the_request_only_when_nothing_was_sent(told, handed_over):
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(FakeDesktop(is_error=True, error_text=told), lambda _: None),
+                      scope=EveryApp(), instant=True, instant_target=lambda: CHROME)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": "zoom in", "mode": "act"}))
+    await _wait_for(events, "done" if handed_over else "failed")
+    await session.close()
+    assert len(planner.queries) == int(handed_over)

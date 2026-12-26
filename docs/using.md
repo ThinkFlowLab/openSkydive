@@ -249,10 +249,18 @@ agent starts through MCP goes without it.
 
 ## Instant commands (no model call)
 
-Finalized browser tab and zoom commands run locally on macOS and Windows without calling a model when the target window is a verified web browser:
+These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 
-- **Tabs**: `next tab`, `previous tab`, `prev tab`, `switch to next tab`, `下一个标签页`, `上一个标签页`, `切到下一个标签页`.
-- **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`, `重置缩放`.
+- **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first), `reopen the closed tab`,
+  `下一个标签页`, `切换到第三个标签页`, `新建标签页`, `关闭标签页`, `恢复标签页`.
+- **Page**: `go back`, `go forward`, `refresh the page`, `go to the address bar`, `find on this page`, `bookmark this page`, `后退`, `前进`, `刷新`,
+  `地址栏`, `页内查找`, `收藏这个网页`. In Chrome, Edge, Brave and Chromium also `home page`, `show my downloads` and `open the history`.
+- **Scrolling**: `scroll down`, `scroll up`, `scroll down a little`, `scroll to the top`, `scroll to the bottom`, `向下滚动`, `往上一点`, `回到顶部`,
+  `滚动到底部`.
+- **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
+- **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
+
+The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results.
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.
 

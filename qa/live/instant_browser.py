@@ -30,7 +30,7 @@ from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 TASK = "instant"
 ENDS_WITHIN_S = 40.0  # the first command also starts the driver
-SHOWS_WITHIN_S = 4.0  # after the command ended: the page's own report can come later than the bridge's
+SHOWS_WITHIN_S = 8.0  # after the command ended: the page's own report can come later than the bridge's
 STAYS_FOR_S = 1.0  # a page that must not change is watched this long
 FILM_EVERY_S = 0.25
 FILM_WIDTH = 960
