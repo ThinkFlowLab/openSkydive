@@ -110,20 +110,25 @@ def _the_one(tree: str, found: list[Control]) -> Control | None:
     return None
 
 
+def _has_name(control: Control, wanted: str, kind: str | None) -> bool:
+    shown = plain(control.name)
+    if control.kind == "other":  # with no kind said, a field or an unknown thing that ends in the name may be meant
+        return kind is None and shown.endswith(wanted)
+    if kind is None:
+        return shown == wanted
+    return shown == wanted and control.kind in LIKE.get(kind, {kind}) or shown in _with_kind(wanted, kind)
+
+
+def _with_kind(wanted: str, kind: str) -> set[str]:
+    """The name with the word for its kind, which may be a part of it ("Download button")."""
+    return {wanted + plain(word) for word in SAID[kind]}
+
+
 def named(tree: str, name: str, kind: str | None) -> Control | None:
     """The only enabled control with exactly this name, of this kind if one was said; None where there is none or it is not
-    sure. A name may end in the word for a kind ("Download button"). A field or an unknown thing with the same name makes it
-    unsure where no kind was said."""
+    sure."""
     wanted = plain(name)
-    whole = {wanted + plain(word) for word in SAID.get(kind or "", ())}
-
-    def fits(control: Control) -> bool:
-        shown = plain(control.name)
-        if kind is not None:
-            return control.kind != "other" and (shown == wanted and control.kind in LIKE.get(kind, {kind}) or shown in whole)
-        return shown == wanted if control.kind != "other" else shown.endswith(wanted)
-
-    return _the_one(tree, [c for c in controls(tree) if c.enabled and c.kind != "shown" and fits(c)]) if wanted else None
+    return _the_one(tree, [c for c in controls(tree) if wanted and c.enabled and c.kind != "shown" and _has_name(c, wanted, kind)])
 
 
 def _apart(text: str) -> str:

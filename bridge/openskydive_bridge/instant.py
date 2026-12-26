@@ -645,10 +645,10 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
     return dry, skipped
 
 
-def _look_step(command: Aimed, intent: Intent, target: Target, platform: str, language: str | None) -> InstantStep | None:
-    """The first part of a command for a control: a read of the window it is in. It presses nothing."""
+def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
+    """The first part of a command for a control: a read of the window it is in. It presses nothing. Not in Private mode."""
     code = build_look_code(target, platform)
-    if code is None or intent.heard is None or target.app.casefold() == OWN_PROGRAM or (command.only_browsers and not is_browser(target.app)):
+    if isinstance(scope, OneApp) or code is None or intent.heard is None or target.app.casefold() == OWN_PROGRAM or (command.only_browsers and not is_browser(target.app)):
         return None
     zh = speaks_chinese(language, intent.cjk)
     name = intent.heard["name"]
@@ -677,7 +677,7 @@ def build_step(
     if target is None or not target.app.strip() or target.window is None or target.window == "":
         return None
     if isinstance(intent.command, Aimed):
-        return None if isinstance(scope, OneApp) else _look_step(intent.command, intent, target, plat, language)
+        return _look_step(intent.command, intent, target, scope, plat, language)
 
     app_name = target.app.strip()
     if isinstance(scope, OneApp):

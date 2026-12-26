@@ -254,14 +254,12 @@ class InstantAgent:
                 raise
             except asyncio.CancelledError:
                 outcome = "stopped"
-                if self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
+                self._forget_binding()
                 self._worker.clear_soon()
                 raise
             except Exception:
                 outcome = "error"
-                if self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
+                self._forget_binding()
                 await self._worker.clear()
                 raise
             finally:
@@ -273,8 +271,7 @@ class InstantAgent:
                 outcome = "not_run"
                 if self._mode in ("dry", "guide"):
                     return step.dry_summary
-                if self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
+                self._forget_binding()
                 if execution.note == NOT_RUN["act"]:
                     return step.skipped_summary
                 if self._is_for_the_agent(execution.note):
@@ -283,14 +280,12 @@ class InstantAgent:
 
             if execution.uncertain:
                 outcome = "uncertain"
-                if self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
+                self._forget_binding()
                 raise AgentFailed(Message("failed.instantUnsure"))  # its note is for a model
 
             if execution.is_error:
                 outcome = "error"
-                if self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
+                self._forget_binding()
                 raise AgentFailed(_error_text(execution.content))
 
             script_timings = _parse_script_timings(execution.content)
@@ -298,8 +293,7 @@ class InstantAgent:
             if kind == "abort":
                 outcome = "abort"
                 abort_code = code or "unknown"
-                if self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
+                self._forget_binding()
                 if code in NOT_FOUND:
                     raise WindowNotFound(code)
                 return self._worker.told(abort_message(code, cjk=step.cjk))
@@ -307,8 +301,8 @@ class InstantAgent:
             if binding is not None and self._on_binding is not None:
                 if self._holds_epoch is None or self._holds_epoch() == start_holds:
                     self._on_binding(binding[0], binding[1])
-                elif self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
+                else:
+                    self._forget_binding()
             if kind == "verified" or proved:
                 outcome = "verified"
                 return self._worker.told(step.verified_summary)
@@ -322,6 +316,10 @@ class InstantAgent:
                 script_timings=script_timings,
                 abort_code=abort_code,
             )
+
+    def _forget_binding(self) -> None:
+        if self._on_invalidate_binding is not None:
+            self._on_invalidate_binding()
 
     async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep | str:
         """The step to run, or what is said when there is nothing left to do. ``WindowNotFound``: it is for the agent."""
