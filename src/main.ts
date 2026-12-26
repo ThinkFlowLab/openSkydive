@@ -4,7 +4,7 @@ import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import { readable, type Said } from "./core/said";
-import type { Platform } from "./core/shortcuts";
+import { NO_KEY_TROUBLE, type KeyTrouble, type Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, LocalModelStatus, Settings } from "./settings/api";
 import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
@@ -26,7 +26,7 @@ import { keepBarSized, type Room } from "./ui/barRoom";
 import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
-import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
+import { keyboardNow, PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { TalkReader } from "./ui/talk";
 import { createView, PAGE_SEEING } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
@@ -113,7 +113,7 @@ async function startBar(): Promise<void> {
   const show = createView(
     root,
     (intent) => controller?.handle(intent),
-    () => keys.labels(),
+    () => keys.labels(keyboardNow(document)),
     {
       get available() {
         return speech.available;
@@ -206,11 +206,20 @@ async function startBar(): Promise<void> {
     });
     void active.tellUnreadSettings();
     refreshSetupGaps();
+    const hearTrouble = (trouble: KeyTrouble | null): void => {
+      keys.trouble = trouble ?? NO_KEY_TROUBLE;
+      active.setKeyTrouble(keys.trouble);
+    };
+    void listenJson<KeyTrouble>("key-trouble", hearTrouble).then(async () => hearTrouble((await tauriShell.invoke("key_trouble")) as KeyTrouble | null));
   }
   // Panel keys reach this window only while it has the keyboard; the global ones come as "shortcut" events.
   window.addEventListener("keydown", (event) => keys.press(event, active));
   window.addEventListener("keyup", (event) => keys.release(event));
   window.addEventListener("blur", () => keys.forget());
+  // The buttons name only keys that work, which changes with the keyboard. Drawn once the event is over: drawing moves the focus.
+  const nameKeys = (): void => queueMicrotask(redraw);
+  for (const type of ["focus", "blur"]) window.addEventListener(type, nameKeys);
+  for (const type of ["focusin", "focusout"]) root.addEventListener(type, nameKeys);
 
   if (tauri) {
     nameButtons(root, platform, tauriShell, (told) => void listenJson<[number, number] | null>("bar-pointer", told));
@@ -295,6 +304,7 @@ async function startWelcome(): Promise<void> {
     openKeyPage,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
+    openKeyTrouble: async () => ((await tauriShell.invoke("key_trouble")) as KeyTrouble | null)?.open ?? null,
     voice: voiceSetupOn(platform),
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     checkSetup: (online) => readable(tauriShell.invoke("check_model_setup", { online }) as Promise<LocalModelStatus[]>),

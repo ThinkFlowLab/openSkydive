@@ -3,7 +3,7 @@ import type { OverlayState } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import { codesOf, englishOf, wordsOf, type Said } from "../core/said";
 import type { OverlayMode } from "../core/protocol";
-import type { Platform } from "../core/shortcuts";
+import type { KeyTrouble, Platform } from "../core/shortcuts";
 import type { VoiceKeeper } from "../ui/controller";
 import type { QwenWorkspace, VoiceSetupApi, VoiceSource } from "../ui/voiceChecklist";
 
@@ -205,6 +205,8 @@ export interface SettingsApi extends NotesApi {
   /** Rejects with a message a person can read. */
   save(settings: Settings): Promise<void>;
   bindings(): Promise<Record<string, string>>;
+  /** The global keys that the system did not give the app. */
+  keyTrouble(): Promise<KeyTrouble>;
   platform(): Platform;
   history(): Promise<HistoryItem[]>;
   clearHistory(): Promise<void>;

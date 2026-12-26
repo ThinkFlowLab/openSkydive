@@ -1,6 +1,7 @@
 import { historyDate, historyMeta, outcomeText, shownRequest } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { reasonOf, wordsIfAny, wordsOf, type Said } from "../core/said";
+import { openKeyLost } from "../core/keyTrouble";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { fill, listed, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
@@ -669,6 +670,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const text = settingsText();
       const bindings = (await api.bindings()) as Bindings;
       const platform = api.platform();
+      const { open } = await api.keyTrouble();
       const recorderOf = (action: Action): HTMLElement => into.querySelector(`[data-action="${action}"]`) as HTMLElement;
       const store = async (action: Action, change: (shortcuts: Record<string, string>) => Record<string, string>): Promise<void> => {
         if (await save((now) => ({ shortcuts: change(now.shortcuts) }), recorderOf(action))) await show("shortcuts");
@@ -685,7 +687,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           action,
           bindings[action] === "" ? text.shortcuts.notSet : keysLabel(bindings[action], platform),
           action in stored.now.shortcuts,
-          action === "mic" && !voice ? voiceUnavailable() : null,
+          action === "toggle" && open !== null ? openKeyLost(open, platform, locale()) : action === "mic" && !voice ? voiceUnavailable() : null,
           record,
           reset,
           text,

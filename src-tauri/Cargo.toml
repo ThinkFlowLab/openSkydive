@@ -60,5 +60,5 @@ windows-core = "0.62"
 windows-numerics = "0.3"
 
 [target.'cfg(windows)'.dev-dependencies]
-# The tests of src/quiet_show.rs show real windows, on a desktop that nobody sees.
+# The tests of src/overlay_window.rs show real windows, on a desktop that nobody sees.
 windows-sys = { version = "0.101", features = ["Win32_Graphics_Gdi", "Win32_Security", "Win32_System_StationsAndDesktops", "Win32_UI_Input_KeyboardAndMouse"] }

@@ -107,7 +107,7 @@ const HISTORY: HistoryItem[] = [
   { atMs: NOW - 400 * 86_400_000, request: "open the notes", mode: "guide", outcome: "stopped", summary: "", steps: 0, durationMs: 3_700_000 },
 ] as HistoryItem[];
 
-const KEYS = { ...NO_KEY_LABELS, toggle: "K1", mic: "K2" };
+const KEYS = { ...NO_KEY_LABELS, toggle: "K1", mic: "K2", run: "Enter" };
 
 interface Bar {
   past?: HistoryItem[];
@@ -212,6 +212,10 @@ const BAR: [string, Screen][] = [
   ["GPT-Live asks, no pictures", bar({ inputs: [open], more: { ...talk("gpt-live"), asksGptLive: true } })],
   ...(["dry", "guide", "background"] as const).map((mode): [string, Screen] => [`mode ${mode}`, bar({ inputs: [open, { type: "ui/setMode", mode }] })]),
   ["setup gaps", bar({ inputs: [open], start: { setupGaps: { model: true, accessibility: true, screen: true } } })],
+  ["open key lost", bar({ inputs: [open], start: { keyTrouble: { open: { keys: "K8", instead: "K9" }, stop: false } } })],
+  ["both open keys lost", bar({ inputs: [open], start: { keyTrouble: { open: { keys: "K8", instead: null }, stop: false } } })],
+  ["Esc lost, pill", bar({ inputs: working, start: { keyTrouble: { open: null, stop: true } } })],
+  ["Esc lost, panel", bar({ inputs: [...working, open], start: { keyTrouble: { open: null, stop: true } } })],
   ["model gap", bar({ inputs: [open], start: { setupGaps: { model: true, accessibility: false, screen: false } } })],
   ["permission gap", bar({ inputs: [open], start: { setupGaps: { model: false, accessibility: true, screen: false } } })],
   ["demo", bar({ inputs: [open], start: { demo: true } })],
@@ -541,6 +545,7 @@ const SETTINGS: [string, Screen][] = [
   ["privacy, no apps", page({ pane: "privacy", set: (api) => { api.settings.privateMode = true; api.appsError = new Error("E1"); } })],
   ["shortcuts, one changed", page({ pane: "shortcuts", set: (api) => (api.settings.shortcuts = { pause: "Cmd+J" }) })],
   ["shortcuts, a key taken", page({ pane: "shortcuts", set: (api) => (api.bindings = async () => ({ ...defaultBindings("mac"), pause: "" })) })],
+  ["shortcuts, open key lost", page({ pane: "shortcuts", set: (api) => (api.trouble = { open: { keys: "K8", instead: "K9" }, stop: false }) })],
   ["shortcuts, recording", page({ pane: "shortcuts", after: (root) => recorder(root, "pause").click() })],
   ["shortcuts, key in use", page({ pane: "shortcuts", after: (root) => record(root, "pause", { key: "d", code: "KeyD", metaKey: true }) })],
   ...(["mac", "windows"] as const).map((os): [string, Screen] => [

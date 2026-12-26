@@ -415,6 +415,13 @@
       "hide": "隐藏"
     },
     "tooltip": "{name}：{help}",
+    "keyTrouble": {
+      "open": "{keys} 无法打开操作栏，可能已被其他应用占用。",
+      "openInstead": "{keys} 无法打开操作栏，可能已被其他应用占用。请改按 {instead}。",
+      "stop": "无法用 Esc Esc 停止此任务，Esc 可能已被其他应用占用。请点击“停止”按钮。",
+      "stopShort": "Esc Esc 不可用",
+      "change": "更改快捷键"
+    },
     "changedWhile": "执行期间的修改：{request}",
     "dryStep": "· 预演"
   },

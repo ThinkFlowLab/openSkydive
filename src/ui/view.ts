@@ -42,7 +42,8 @@ import {
 import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, type OverlayMode, type VoiceProvider, type VoiceState } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
-import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
+import { openKeyLost } from "../core/keyTrouble";
+import { forInputMethod, NO_KEY_LABELS, type KeyLabels, type Platform } from "../core/shortcuts";
 import { counted, fill, listed, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { MODES, modeText } from "./modes";
 import { wordsOf } from "../core/bridgeWords";
@@ -314,9 +315,14 @@ class ButtonRow {
 
   update(specs: ButtonSpec[], labels: KeyLabels): void {
     const before = this.placed;
-    const keys = specs.map((spec) => JSON.stringify([spec, hintOf(spec, labels)]));
+    const keys = specs.map((spec) => JSON.stringify(spec));
+    // On the button it has: the click that gives the bar the keyboard, and so the keys their names, must not lose its button.
+    specs.forEach((spec, i) => {
+      const kept = before.find((button) => button.key === keys[i]);
+      if (kept !== undefined && spec.icon !== undefined) setChip(kept.node, spec.label, hintOf(spec, labels));
+    });
     if (keys.join() === before.map(({ key }) => key).join()) return;
-    const spots = this.spots(specs, labels);
+    const spots = this.spots(specs);
     const since = spots.map((spot) => before.find((button) => button.spot === spot)?.since ?? this.aim.now());
     this.placed = specs.map((spec, i) => {
       const key = keys[i] as string;
@@ -325,6 +331,7 @@ class ButtonRow {
       return kept === undefined ? this.draw(spec, key, hintOf(spec, labels), now) : Object.assign(kept, now);
     });
     this.place(before);
+    this.settle();
   }
 
   /** Looks where the row is now, once the page around it is drawn: if it moved, its buttons came there just now. */
@@ -336,17 +343,24 @@ class ButtonRow {
     if (Math.hypot(at.x - this.at.x, at.y - this.at.y) < 2) return;
     this.at = at;
     for (const button of this.placed) button.since = this.aim.now();
+    this.settle();
+  }
+
+  /** Greys the buttons that take no click yet. */
+  private settle(): void {
+    for (const button of this.placed) this.aim.settle(button.node, () => button.since);
   }
 
   /** Where each button is: it stays there while it and all between it and the fixed end stay the same. */
-  private spots(specs: ButtonSpec[], labels: KeyLabels): string[] {
-    const shown = specs.map((spec) => [spec.label, hintOf(spec, labels), spec.answers]);
+  private spots(specs: ButtonSpec[]): string[] {
+    const shown = specs.map((spec) => [spec.label, spec.answers]);
     return shown.map((_, i) => JSON.stringify(this.fixed === "right" ? shown.slice(i) : shown.slice(0, i + 1)));
   }
 
   private draw(spec: ButtonSpec, key: string, hint: string, now: Pick<PlacedButton, "spot" | "since">): PlacedButton {
     const send: Emit = (intent) => {
       if (this.aim.meantFor(button.since)) this.emit(intent);
+      else this.aim.missed(button.node);
     };
     const button: PlacedButton = { key, node: buttonFor(spec, send, hint), ...now };
     return button;
@@ -928,6 +942,24 @@ function withSharing(line: PillLine, state: OverlayState): PillLine {
   return line.tag === "" ? { ...line, tag: sharingLabel(state) } : line;
 }
 
+/** Whether a task runs that Esc Esc cannot stop. While clicks go through the bar, Esc is held or that mode does not start. */
+const escLost = (state: OverlayState): boolean => state.keyTrouble.stop && isRunning(state.phase) && state.hands === null;
+
+/** Beside the pill's words and its other tag, but not beside a question. */
+const showsEscLost = (state: OverlayState): boolean => escLost(state) && state.phase !== "confirm";
+
+const withEscLost = (line: PillLine, state: OverlayState): PillLine =>
+  showsEscLost(state) ? { ...line, tag: [line.tag, barText(state).keyTrouble.stopShort].filter((tag) => tag !== "").join(" · ") } : line;
+
+/** What the panel says of a global key that does not work, where that matters: Esc while a task runs, the open key before and after. */
+function keyTroubleLine(state: OverlayState): string {
+  if (state.phase === "confirm") return "";
+  if (escLost(state)) return barText(state).keyTrouble.stop;
+  const { open } = state.keyTrouble;
+  if (open === null || isRunning(state.phase)) return "";
+  return openKeyLost(open, (document.documentElement.dataset["platform"] || "mac") as Platform, state.uiLocale);
+}
+
 /** Whether the pill asks about the number read back. A question before a step goes first: only its own answers are there. */
 const asksNumber = (state: OverlayState): boolean => state.voiceNumber !== null && state.phase !== "confirm";
 
@@ -1036,7 +1068,7 @@ const saysMore = (state: OverlayState): boolean =>
 
 function pillSize(state: OverlayState): PillSize {
   if (folded(state)) return "chip";
-  const tagged = sharingLabel(state) !== "" || taskMode(state) === "dry";
+  const tagged = sharingLabel(state) !== "" || taskMode(state) === "dry" || showsEscLost(state);
   return saysMore(state) || tagged || voiceActive(state) ? "wide" : "short";
 }
 
@@ -1093,7 +1125,7 @@ const dictated = (state: OverlayState): string =>
 /** What the pill of this size says. */
 function shownLine(state: OverlayState, size: PillSize): PillLine {
   if (size === "chip") return foldedLine(state);
-  const line = withSharing(pillLine(state), state);
+  const line = withEscLost(withSharing(pillLine(state), state), state);
   // Its room is the running task's, so that Stop stays where it is.
   if (size === "short" && state.phase === "paused" && pauseCode(state) === "paused.byHands") return { ...line, title: barText(state).line.paused, hover: line.title };
   const words = dictated(state);
@@ -1375,6 +1407,9 @@ class Panel {
   private readonly demoBannerText: HTMLElement;
   private readonly demoSwitch: HTMLButtonElement;
   private readonly setupBanner: HTMLElement;
+  private readonly keyTroubleText = el("span", { class: "setup-banner-text" });
+  private readonly keyTroubleFix = el("button", { type: "button", class: "btn cloud-off", "data-part": "key-trouble-fix" });
+  private readonly keyTrouble = el("div", { class: "setup-banner", "data-part": "key-trouble", role: "status" }, [this.keyTroubleText, this.keyTroubleFix]);
   private readonly setupBannerText: HTMLElement;
   private readonly setupPermBtn: HTMLButtonElement;
   private readonly setupModelBtn: HTMLButtonElement;
@@ -1533,6 +1568,7 @@ class Panel {
     this.setupModelBtn.addEventListener("click", () => emit({ type: "openPane", pane: "models" }));
     this.setupDemoBtn = el("button", { type: "button", class: "btn cloud-off", "data-part": "setup-demo" });
     this.setupDemoBtn.addEventListener("click", () => emit({ type: "useDemo" }));
+    this.keyTroubleFix.addEventListener("click", () => emit({ type: "openPane", pane: "shortcuts" }));
     this.setupBanner = el("div", { class: "setup-banner", "data-part": "setup-banner", role: "status" }, [
       this.setupBannerText,
       el("span", { class: "setup-banner-actions" }, [this.setupPermBtn, this.setupModelBtn, this.setupDemoBtn]),
@@ -1618,6 +1654,7 @@ class Panel {
       ]),
       this.demoBanner,
       this.setupBanner,
+      this.keyTrouble,
       this.talkLine.node,
       this.cloudStatus,
       this.number,
@@ -1657,6 +1694,14 @@ class Panel {
       this.focus();
     });
     this.starterChips.replaceChildren(chip);
+  }
+
+  private updateKeyTrouble(state: OverlayState): void {
+    const line = keyTroubleLine(state);
+    setText(this.keyTroubleText, line);
+    setText(this.keyTroubleFix, barText(state).keyTrouble.change);
+    setShown(this.keyTroubleFix, !escLost(state)); // Esc is fixed
+    setShown(this.keyTrouble, line !== "");
   }
 
   private updateSetupBanner(state: OverlayState, demo: boolean, t: OnboardingText): void {
@@ -1794,7 +1839,7 @@ class Panel {
     for (const [mode, button] of this.modes) {
       const info = modeText(mode, text);
       setText(button.lastElementChild!, info.label);
-      setChip(button, info.label, labels[this.modeKeys.get(mode)!]);
+      setChip(button, info.label, isRunning(state.phase) ? "" : labels[this.modeKeys.get(mode)!]);
       setAttr(button, "title", info.more ? `${info.hint} ${info.more}` : info.hint);
       setAttr(button, "aria-pressed", String(mode === shown));
       button.disabled = isRunning(state.phase);
@@ -1802,7 +1847,7 @@ class Panel {
     const { hint, run } = modeText(shown, text);
     const { change } = text.bar.panel;
     setAttr(this.run, "aria-label", steers ? change.label : run);
-    setChip(this.run, steers ? change.label : run, labels.toggle === "" ? "" : "Enter"); // no keys where Settings hide them
+    setChip(this.run, steers ? change.label : run, labels.run);
     setAttr(this.run, "title", steers ? change.help : hint);
   }
 
@@ -1892,6 +1937,7 @@ class Panel {
     setShown(this.demoSwitch, !state.demoForced);
     setShown(this.demoBanner, demo && !isRunning(state.phase) && state.phase !== "confirm");
     this.updateSetupBanner(state, demo, t);
+    this.updateKeyTrouble(state);
     this.fillStarters(state.uiLocale);
     this.updateStarters(state);
     const note = voiceLine(state, this.voice, labels);
@@ -1947,7 +1993,7 @@ class Panel {
 
   private nameMic(state: OverlayState, on: boolean, labels: KeyLabels): void {
     const { mic } = barText(state);
-    setChip(this.mic, on ? mic.on : mic.off, labels.mic);
+    setChip(this.mic, on ? mic.on : mic.off, this.mic.disabled ? "" : labels.mic);
   }
 
   /** One main button: the microphone over an empty box, Run over words. A microphone that is on never hides. */
@@ -2289,7 +2335,7 @@ export function createView(
   let pill: Pill | null = null;
   let panel: Panel | null = null;
   let focused = false;
-  const aim = new Aim(root, () => seeing.now());
+  const aim = new Aim(root, () => seeing.now(), (ms, run) => seeing.after(ms, run));
   const put = (node: HTMLElement): void => {
     if (root.firstChild === node) return;
     if (root.firstChild !== null) aim.swapped();
