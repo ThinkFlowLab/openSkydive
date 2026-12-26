@@ -4100,11 +4100,12 @@ def _first_task(*replies):
     return b, history
 
 
-def _second_task(*replies, parts=None, outdated=()):
+def _second_task(*replies, parts=None, outdated=(), memo=""):
     b, history = _first_task([act(2, "finish", answer="Done")], [act(3, "apps")], *replies)
     ask(b, history)
     b.run_over()
     b._parts[1], b._outdated = parts, set(outdated)
+    b._memo, b._noted, b._dropped = memo, [memo][:len(memo)], bool(memo)
     history = [SYSTEM, {"role": "user", "content": "What is the total?"}]
     return b, history + result(ask(b, history).calls[0]["id"], "app=1 'Shop' (running) \u00b7 2 windows 'New' 'Sheet'")
 
@@ -4115,8 +4116,8 @@ def test_a_new_task_looks_at_the_app_s_window_of_now_not_at_the_one_chosen_in_th
 
 
 def test_nothing_that_was_read_in_the_task_before_is_left_in_a_new_one(kept_driver):
-    b, _ = _second_task(parts=2, outdated=[1])
-    assert not any((b._trees, b._newest, b._trees_given, b._newest_given, b._parts, b._outdated, b._sizes, b._looks, b._chosen, b._shown_app))
+    b, _ = _second_task(parts=2, outdated=[1], memo="Row 7 is next")
+    assert not any((b._memo, b._noted, b._dropped, b._trees, b._newest, b._trees_given, b._newest_given, b._parts, b._outdated, b._sizes, b._looks, b._chosen, b._shown_app))
 
 
 def test_in_a_new_task_a_point_needs_a_picture_of_that_task_and_is_no_number_of_the_task_before(kept_driver):
@@ -4128,6 +4129,27 @@ def test_a_key_in_a_new_task_is_followed_by_a_read_with_no_window_s_number_of_th
     b, history = _second_task([act(4, "key", **TAB)])
     code = ask(b, history).calls[0]["args"]["code"]
     assert "press_key" in code and "window=" not in code
+
+
+def test_a_new_connection_is_not_given_the_note_of_the_task_before(kept_driver):
+    b, history = _second_task([act(4, "key", **TAB)], [act(5, "apps")], memo="Row 7 is next")
+    history += result(ask(b, history).calls[0]["id"], KEY_SENT, png(100, 101))
+    b._clean = False
+    ask(b, history)
+    assert len(FakeWire.opened) == 3 and "Row 7 is next" not in str(sent(-1))
+
+
+def test_a_new_task_may_open_its_connection_again_after_one_that_ended_in_a_drop(kept_driver):
+    b, history = _first_task([act(2, "key", **TAB)])
+    history += result(ask(b, history).calls[0]["id"], KEY_SENT)
+    assert _drops_after(b, history, None, None)["name"] == "computer_use" and b._dropped
+    b.run_over()
+    wires = [FakeWire([]), FakeWire([[act(3, "look", app=1)]])]
+    async def never(timeout):
+        raise TimeoutError
+    wires[0].reply = never
+    b._wire_factory = lambda: wires.pop(0)
+    assert ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}]).calls[0]["name"] == "computer_use" and not wires
 
 
 @pytest.mark.parametrize("acts", [False, True])

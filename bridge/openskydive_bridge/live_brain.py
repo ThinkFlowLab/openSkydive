@@ -1999,6 +1999,7 @@ class LiveBrain:
             kept.clear()
         self._windows = dict.fromkeys(self._windows)
         self._last_result, self._shown_app, self._scrolled_any = "", None, False
+        self._memo, self._noted, self._dropped = "", [], False
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
         """The app drew a control anew: the calls planned with its old number are dropped, and the app is looked at."""
