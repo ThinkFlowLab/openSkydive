@@ -25,7 +25,7 @@ from .foreground import Foreground, Shower
 from .gate import Gate
 from .languages import language as picked_language
 from .messages import Message
-from .page_focus import FocusReader, keys_scroll_the_page
+from .page_focus import PageFocus
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
@@ -180,7 +180,7 @@ class Session:
         bar: bool = False,
         instant: bool = False,
         instant_target: TargetReader | None = None,
-        instant_focus: FocusReader | None = None,
+        instant_focus: PageFocus | None = None,
         run_log_folder: Path | None = None,
         on_instant_timing: Callable[[InstantTiming], None] | None = None,
         plan_access: PlanAccess | None = None,
@@ -498,9 +498,6 @@ class Session:
             return None
         return (step, lookup_ms, build_ms)
 
-    async def _keys_scroll(self) -> bool:
-        return self._instant_focus is not None and await keys_scroll_the_page(self._instant_focus)
-
     async def _run_instant(
         self,
         command: Command,
@@ -579,7 +576,7 @@ class Session:
             mode=self._mode,
             scope_kind="one_app" if isinstance(self._scope, OneApp) else "every_app",
             recheck_target=recheck,
-            keys_scroll_the_page=self._keys_scroll,
+            focus=self._instant_focus,
             started_at=started_at,
             target_lookup_ms=target_lookup_ms,
             build_step_ms=build_step_ms,

@@ -229,6 +229,8 @@ def listed(*titles: str | None, front: bool = True) -> SimpleNamespace:
     (listed("Window", "One", "Other"), 2, 2),  # macOS puts a small window of its own on one whose picture was taken
     (listed(None, "Window", "One", "Other"), 3, 3),
     (listed("Window", "One"), 1, 2),
+    (listed("Window", "One"), 2, 1),  # a page with that title
+    (listed("Window", "One"), 3, None),
 ))
 def test_a_mac_window_whose_title_is_not_known_is_the_first_one_with_a_title(catalogue, count, sent_to):
     step = plan("tab 2", target=Target("Google Chrome", 7, title=None, visible_count=count), scope=EveryApp(), platform="darwin")

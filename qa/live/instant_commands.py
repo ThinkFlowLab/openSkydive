@@ -175,6 +175,7 @@ STEPS = (
     Step("撤销", text("abcabc")),
     Step("open a new tab", tabs(+1, "New Tab")),
     Step("close this tab", tabs(-1, "Three"), asks=True),
+    Step("scroll down", scrolls("down")),
     Step("关闭标签页", tabs(-1, "Two"), asks=True),
     Step("reopen the closed tab", tabs(+1, "Three")),
     Step("show the downloads page", tabs(+1, "Download history")),
@@ -200,6 +201,11 @@ def scrolling(platform: str) -> tuple[Step, ...]:
     for control in (*TAKES_HOME_AND_END, "radio"):
         steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in=control))
         steps.append(Step("往上一点", scrolls("up"), keyboard_in=control))
+    to_write_in = platform == "win32"
+    steps.append(Step("scroll to the top", nothing if to_write_in else scrolls("top"), asks_model=to_write_in, keyboard_in="a page to write in"))
+    steps.append(Step("scroll to the bottom", scrolls("bottom"), keyboard_in="a very long page"))
+    steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in="the page beside a strip"))
+    steps.append(Step("scroll down", nothing, keyboard_in="number beside a strip"))
     return (*steps, Step("scroll up", scrolls_a_page("up"), keyboard_in="slider"), Step("scroll down a little", scrolls("down"), keyboard_in="slider"),
             Step("scroll down", scrolls_a_page("down"), keyboard_in="only an area scrolls"), Step("tab 1", shows("One")))
 

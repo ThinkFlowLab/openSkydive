@@ -25,25 +25,33 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>{name}</title>
 FIELD = '<textarea autofocus style="margin:0 40px;font:40px sans-serif" rows="2">abc</textarea>'
 # In the page Two. The number lies in the middle of the window, where a wheel over it would change it while it has the keyboard.
 _OPTIONS = "".join(f"<option>{number}</option>" for number in range(12))
-CONTROLS = """<style>#held > * {position:fixed;left:40px;font-size:20px} #held > .area {inset:0;overflow:auto;background:#fff} [hidden] {display:none}</style>
+CONTROLS = """<style>#held > * {position:fixed;left:40px;font-size:20px} #held > .area {inset:0;overflow:auto;background:#fff} #held > .area + div {inset:0 0 0 auto;width:56px;background:#ccc} [hidden] {display:none}</style>
 <div id="held"><select title="list" size="4" style="top:120px">%s</select><select title="closed list" style="top:240px">%s</select>
 <input title="number" type="number" style="top:50%%;left:50%%;width:300px;height:160px;transform:translate(-50%%,-50%%)">
 <input title="slider" type="range" style="top:280px"><textarea title="text" style="top:310px;width:120px">a b</textarea>
 <button title="button" style="top:380px">b</button><input title="check box" type="checkbox" style="top:420px">
 <a title="link" href="#held" style="top:450px">link</a><span style="top:480px"><input name="r" type="radio"><input title="radio" name="r" type="radio"></span>
-<div class="area" title="only an area scrolls" hidden><div style="height:5000px">area</div></div></div>
+<div class="area" title="only an area scrolls" hidden><div style="height:5000px">area</div></div><div hidden>strip</div></div>
 <script>
 const held = document.getElementById('held'), area = held.querySelector('.area'), named = title => held.querySelector(`[title="${title}"]`);
 const lists = held.querySelectorAll('select');
+const strip = area.nextElementSibling;
 function give(title) {
-  area.hidden = title !== area.title;
+  strip.hidden = !title.endsWith('beside a strip');
+  area.hidden = strip.hidden && title !== area.title;
+  area.style.right = strip.hidden ? '' : '56px';
+  document.body.style.height = title === 'a very long page' ? '500000px' : '5000px';
+  document.designMode = title === 'a page to write in' ? 'on' : 'off';
   document.documentElement.style.overflow = area.hidden ? '' : 'hidden';
   lists.forEach(list => list.selectedIndex = 5);
   named('number').value = named('slider').value = 50;
   named('radio').checked = true;
   (area.hidden ? document.documentElement : area).scrollTop = 1500;
   document.activeElement.blur();
-  named(title)?.focus({preventScroll: true});
+  const holder = named(title.replace(' beside a strip', ''));
+  holder?.focus({preventScroll: true});
+  if (holder && !strip.hidden) held.append(holder);
+  holder?.focus({preventScroll: true});
 }
 function values() {
   return [...lists].map(list => list.selectedIndex).concat([...held.querySelectorAll('input')].map(one => one.checked + one.value)).join();

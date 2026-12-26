@@ -1,17 +1,19 @@
 """Scrolling by command: the page moves and the control that has the keyboard keeps its value (issue 787)."""
 
+import asyncio
 import base64
 import contextlib
 import io
-import struct
 from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from openskydive_bridge import driver_patches, session as session_mod
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import Target, _only_to_the_app
+from openskydive_bridge.page_focus import PageFocus
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
 
@@ -30,18 +32,25 @@ def _a_driver_with_real_keys(monkeypatch):
     monkeypatch.setattr("time.sleep", lambda seconds: None)
 
 
+EDGE, MIDDLE = (985.0, 360.0), (500.0, 360.0)
+FOCUSED = "Reported AX focus in window 0 at capture: element 302.\n\t302 {} Value: 50\nNative notes:\n\t302 {}: Secondary Actions: {}"
+IN_THE_PAGE, IN_A_NUMBER = FOCUSED.format("HTML content", "x", '"AXShowMenu"'), FOCUSED.format("stepper", "stepper", '"AXIncrement", "AXDecrement"')
+
+
 class Browser:
     """The driver with browser windows whose picture is 1064 by 638, rulers included. ``errors``: what its next scrolls fail with, "" for none.
 
-    As the real one, it takes a place in a window only once a picture of it was given out, which is when a call has ended."""
+    As the real one, it takes a place in a window only once a picture of it was given out, which is when a call has ended.
+    ``moves_at``: the places where the wheel moves the page. ``tree``: what it reads after a turn, on macOS; on Windows it takes a picture."""
 
-    def __init__(self, *errors: str) -> None:
+    def __init__(self, *errors: str, moves_at: tuple = (EDGE, MIDDLE), tree: str | None = IN_THE_PAGE) -> None:
         self._errors = list(errors)
         self.windows = [SimpleNamespace(app_id=5, window_ref=9, title=CHROME.title, app_is_foreground=True)]
         self.scrolled: list[tuple] = []
         self.pressed: list[str] = []
         self.apps: list[int | str] = []
-        self.lists, self.pictures = 0, 0
+        self.lists, self.pictures, self.at = 0, 0, 0.0
+        self._moves_at, self._tree = moves_at, tree
         self._taken: set[int] = set()
         self._given: set[int] = set()
 
@@ -59,12 +68,17 @@ class Browser:
             self._taken.add(window)
         return SimpleNamespace(text="\n".join(f'Window {row.window_ref}: "{row.title}" (main); window={row.window_ref}' for row in self.windows))
 
-    def scroll(self, direction: str, *, at: tuple[float, float], pages: float, window: int) -> None:
+    def scroll(self, direction: str, *, at: tuple[float, float], pages: float, window: int) -> SimpleNamespace:
         if window not in self._given:
             raise RuntimeError("this UI has no current image mapping\nEffect: none")
         self.scrolled.append((direction, at, pages, window))
         if self._errors and (error := self._errors.pop(0)):
             raise RuntimeError(error)
+        self.at += pages if at in self._moves_at else 0
+        if self._tree is not None:
+            return SimpleNamespace(observation=SimpleNamespace(text=self._tree, screenshot=None))
+        self._taken.add(window)
+        return SimpleNamespace(observation=SimpleNamespace(text="Tree: not requested", screenshot=b"PNG"))
 
     def press_key(self, keys: str, **_: object) -> None:
         self.pressed.append(keys)
@@ -72,11 +86,18 @@ class Browser:
     def forget(self) -> None:
         self._given.clear()
 
+    def picture(self) -> bytes:
+        """The window: the browser's bars, then a line of the page whose height tells how far it is scrolled."""
+        shown, out = Image.new("RGB", (1064, 638), "white"), io.BytesIO()
+        top = 200 + round(self.at * 37) % 300
+        shown.paste("black", (100, top, 400, top + 12))
+        shown.save(out, "PNG")
+        return out.getvalue()
+
     def give_out(self) -> list[dict]:
         given, self._taken = self._taken, set()
         self._given |= given
-        head = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 1064, 638) + bytes(24)
-        return [{"type": "image", "mimeType": "image/png", "data": base64.b64encode(head).decode()}] * bool(given)
+        return [{"type": "image", "mimeType": "image/png", "data": base64.b64encode(self.picture()).decode()}] * bool(given)
 
 
 class Desktop(FakeDesktop):
@@ -107,7 +128,7 @@ class Conversation:
         self.events: list[Event] = []
         self.planner = RecordingPlanner()
         self.desktop = desktop
-        self.session = _chrome_session(self.planner, desktop, self.events, **{"instant_target": lambda: CHROME, "instant_focus": never, **given})
+        self.session = _chrome_session(self.planner, desktop, self.events, **{"instant_target": lambda: CHROME, "instant_focus": PageFocus(never) if platform == "win32" else None, **given})
         self._kind = "start"
 
     async def say(self, words: str, mode: str = "act") -> Event:
@@ -123,14 +144,14 @@ class Conversation:
     ("darwin", "向上滚动", "up", 0.65), ("win32", "向上滚动", "up", 0.9),
     ("darwin", "scroll down a little", "down", 0.25), ("win32", "scroll down a little", "down", 0.3),
     ("darwin", "往上一点", "up", 0.25), ("win32", "往上一点", "up", 0.3),
-    ("darwin", "scroll to the top", "up", 100), ("darwin", "滚动到底部", "down", 100),
+    ("darwin", "scroll to the top", "up", 10_000), ("darwin", "滚动到底部", "down", 10_000),
 ))
 async def test_the_wheel_turns_at_the_right_edge_of_that_window_and_no_key_is_pressed(monkeypatch, platform, words, direction, pages):
-    browser = Browser()
+    browser = Browser(tree=IN_THE_PAGE if platform == "darwin" else None)
     said = Conversation(monkeypatch, platform, Desktop(browser))
     done = await said.say(words)
-    assert browser.scrolled == [(direction, (985.0, 360.0), pages, 9)] and browser.apps == [5, 5]
-    assert (done.type, browser.pressed, browser.pictures, said.planner.queries) == ("done", [], 1, [])
+    assert browser.scrolled == [(direction, EDGE, pages, 9)] and set(browser.apps) == {5}
+    assert (done.type, browser.pressed, browser.pictures, said.planner.queries) == ("done", [], 2 if platform == "darwin" else 1, [])
     assert said.desktop.real_keys == [None, None] and "confirm" not in [event.type for event in said.events]
     assert [title.code for title in said.desktop.titles][0] == "step.look" and said.desktop.titles[1].code.startswith("step.scroll")
     for _, code in said.desktop.calls:
@@ -146,7 +167,7 @@ async def test_each_turn_has_a_picture_of_its_own(monkeypatch):
         browser.forget()
         browser.windows[0].window_ref = number
         await said.say(words)
-    assert [window for *_, window in browser.scrolled] == [1, 3] and (browser.pictures, browser.pressed) == (2, ["cmd+2"])
+    assert [window for *_, window in browser.scrolled] == [1, 3] and (browser.pictures, browser.pressed) == (4, ["cmd+2"])
     await said.session.close()
 
 
@@ -187,7 +208,7 @@ async def test_private_mode_turns_the_wheel_in_the_shared_app_only(monkeypatch, 
     for _ in range(2):
         done = await said.say("scroll down")
     assert [turn[-1] for turn in browser.scrolled] == ([] if window is None else [window] * 2)
-    assert done.fields["summary"].code == ("done.ambiguous" if window is None else "done.scrollSent")
+    assert done.fields["summary"].code == ("done.ambiguous" if window is None else "done.scrollDown")
     assert set(browser.apps) == {"Google Chrome"} and browser.lists == 0
     await said.session.close()
 
@@ -211,20 +232,100 @@ def never() -> int:
     raise AssertionError("what has the keyboard does not matter here")
 
 
+async def test_where_the_edge_does_not_scroll_the_wheel_turns_in_the_middle(monkeypatch):
+    """A strip of icons at the right edge, as in a mail program."""
+    browser = Browser(moves_at=(MIDDLE,))
+    said = Conversation(monkeypatch, "darwin", Desktop(browser))
+    done = await said.say("scroll down")
+    assert [at for _, at, *_ in browser.scrolled] == [EDGE, MIDDLE] and browser.at == 0.65
+    assert (done.fields["summary"], browser.lists, said.planner.queries) == ("Scrolled down.", 1, [])
+    await said.session.close()
+
+
+NUMBER_ON_WINDOWS, PAGE_ON_WINDOWS = PageFocus(lambda: SPINNER), PageFocus(lambda: DOCUMENT)
+
+
+@pytest.mark.parametrize("platform, tree, focus, turns", (
+    ("darwin", IN_THE_PAGE, None, 2), ("darwin", IN_A_NUMBER, None, 1), ("darwin", "no word about it", None, 1),
+    ("win32", None, PAGE_ON_WINDOWS, 2), ("win32", None, NUMBER_ON_WINDOWS, 1),
+), ids=("mac", "mac, number", "mac, unknown", "windows", "windows, number"))
+async def test_a_page_that_stands_still_says_so_and_no_number_field_gets_the_wheel(monkeypatch, platform, tree, focus, turns):
+    browser = Browser(moves_at=(), tree=tree)
+    said = Conversation(monkeypatch, platform, Desktop(browser), instant_focus=focus)
+    done = await said.say("scroll down")
+    assert [at for _, at, *_ in browser.scrolled] == [EDGE, MIDDLE][:turns]
+    assert (done.fields["summary"], said.planner.queries) == ("The page did not move.", [])
+    await said.session.close()
+
+
+async def test_a_refused_second_turn_does_not_go_to_the_agent(monkeypatch):
+    """The first turn was sent."""
+    browser = Browser("", GONE, moves_at=(MIDDLE,))
+    said = Conversation(monkeypatch, "darwin", Desktop(browser))
+    done = await said.say("scroll down")
+    assert len(browser.scrolled) == 2 and (done.fields["summary"].code, said.planner.queries) == ("done.notMoved", [])
+    await said.session.close()
+
+
+async def test_a_turn_without_a_picture_after_it_is_told_as_unsure(monkeypatch):
+    class Blind(Browser):
+        def give_out(self) -> list[dict]:
+            given = super().give_out()
+            return [] if self.scrolled else given
+
+    said = Conversation(monkeypatch, "darwin", Desktop(Blind()))
+    failed = await said.say("scroll down")
+    assert (failed.type, failed.fields["reason"].code, said.planner.queries) == ("failed", "failed.instantUnsure", [])
+    await said.session.close()
+
+
+async def test_a_pause_between_the_look_and_the_turn_waits_with_the_turn(monkeypatch):
+    class Pausing(Desktop):
+        async def call(self, title: str, code: str, *, real_keys: str | None = None) -> dict:
+            result = await super().call(title, code, real_keys=real_keys)
+            if len(self.titles) == 1:
+                await said.session.handle(Command("pause", {"task": "t"}))
+            return result
+
+    browser = Browser()
+    said = Conversation(monkeypatch, "darwin", Pausing(browser))
+    await said.session.handle(Command("start", {"task": "t", "text": "scroll down", "mode": "act"}))
+    await _wait_for(said.events, "paused")
+    await asyncio.sleep(0.05)
+    assert browser.scrolled == []
+    await said.session.handle(Command("resume", {"task": "t"}))
+    done = await _wait_for(said.events, "done", "failed")
+    assert (done.type, len(browser.scrolled), said.planner.queries) == ("done", 1, [])
+    await said.session.close()
+
+
 @pytest.mark.parametrize("words, mode, told", (
-    ("scroll down", "act", "Scroll sent."),
-    ("向下滚动", "act", "已发送滚动指令。"),
+    ("scroll down", "act", "Scrolled down."),
+    ("向下滚动", "act", "已向下滚动。"),
     ("scroll down a little", "guide", "Turn the mouse wheel or use the trackpad to scroll down a little."),
     ("向下滚动", "guide", "用鼠标滚轮或触控板可向下滚动。"),
     ("scroll up", "dry", "Dry run: Scroll up (nothing clicked or pressed)."),
 ))
 @pytest.mark.parametrize("platform", ("darwin", "win32"))
 async def test_what_the_person_reads_of_a_turn_of_the_wheel(monkeypatch, platform, words, mode, told):
-    browser = Browser()
+    browser = Browser(tree=IN_THE_PAGE if platform == "darwin" else None)
     said = Conversation(monkeypatch, platform, Desktop(browser))
     done = await said.say(words, mode)
     assert (done.type, done.fields["summary"], said.planner.queries) == ("done", told, [])
     assert len(browser.scrolled) == (mode == "act")
+    await said.session.close()
+
+
+@pytest.mark.parametrize("mode, shown", (("dry", "step"), ("guide", "guide")))
+async def test_outside_act_the_driver_is_not_asked_and_the_turn_is_only_shown(monkeypatch, mode, shown):
+    browser = Browser()
+    browser.windows.clear()
+    said = Conversation(monkeypatch, "darwin", Desktop(browser))
+    await said.say("scroll down", mode)
+    steps = [event for event in said.events if event.type in ("step", "guide")]
+    assert said.desktop.calls == [] and said.planner.queries == []
+    assert [(step.type, step.fields["title"].code) for step in steps] == [(shown, "step.scrollDown")]
+    assert steps[0].fields.get("dry", mode == "guide") is True
     await said.session.close()
 
 
@@ -248,10 +349,23 @@ def broken() -> int:
 async def test_windows_presses_home_and_end_only_when_they_scroll_the_page(monkeypatch, words, key, focus, pressed):
     monkeypatch.setattr("openskydive_bridge.page_focus.LOOKS_FOR_S", 0.2)
     monkeypatch.setattr("openskydive_bridge.page_focus.LOOKS_EVERY_S", 0.001)
-    said = Conversation(monkeypatch, "win32", FakeDesktop(), instant_focus=focus)
+    said = Conversation(monkeypatch, "win32", FakeDesktop(), instant_focus=PageFocus(focus))
     done = await said.say(words)
     assert done.type == "done"
     assert (said.desktop.real_keys, len(said.planner.queries)) == (([key], 0) if pressed else ([], 1))
+    await said.session.close()
+
+
+async def test_a_window_that_changed_while_the_keyboard_was_looked_at_gets_no_key(monkeypatch):
+    fronts = [CHROME, CHROME]
+
+    def focus() -> int:
+        fronts[:] = [Target("Google Chrome", window=8, title="Mail", visible_count=1)]
+        return DOCUMENT
+
+    said = Conversation(monkeypatch, "win32", FakeDesktop(), instant_focus=PageFocus(focus), instant_target=lambda: fronts[0])
+    done = await said.say("scroll to the top")
+    assert (said.desktop.calls, done.fields["summary"].code) == ([], "done.windowChanged")
     await said.session.close()
 
 
@@ -283,7 +397,7 @@ async def test_the_look_at_the_keyboard_comes_after_the_bar_let_go_of_it(monkeyp
         order.append("focus")
         return DOCUMENT
 
-    said = Conversation(monkeypatch, "win32", FakeDesktop(), instant_focus=focus, bar_in_front=bar_in_front)
+    said = Conversation(monkeypatch, "win32", FakeDesktop(), instant_focus=PageFocus(focus), bar_in_front=bar_in_front)
     await said.say("scroll to the top")
     assert order[:4] == ["bar", "bar", "free", "focus"] and said.desktop.real_keys == ["home"]
     await said.session.close()

@@ -143,8 +143,8 @@ async def test_a_window_that_cannot_be_read_again_is_told_with_its_code():
     assert done.fields["summary"].say == Message("done.windowUnread").say and desktop.calls == []
 
 
-INTERRUPTED = {"next tab": "Not run: the task was interrupted before the shortcut was sent.",
-               "下一个标签页": "未执行：快捷键发送前任务被中断。"}
+INTERRUPTED = {"next tab": "Not run: the task was interrupted before anything was sent.",
+               "下一个标签页": "未执行：任务在发送前被中断。"}
 
 
 @pytest.mark.parametrize("words", INTERRUPTED)
@@ -163,8 +163,8 @@ async def test_a_command_that_a_pause_held_back_says_so(words):
     assert done.fields["summary"].say == Message("done.interrupted").say
 
 
-@pytest.mark.parametrize("words, said", (("next tab", "Not run: Switch to next tab. The shortcut was not sent."),
-                                         ("下一个标签页", "未执行：切换到下一个标签页。快捷键没有发送。")))
+@pytest.mark.parametrize("words, said", (("next tab", "Not run: Switch to next tab. Nothing was sent."),
+                                         ("下一个标签页", "未执行：切换到下一个标签页。没有发送任何操作。")))
 @pytest.mark.parametrize("note", (authorizer.WRITE_THE_NUMBER, "Not run: interrupted before the desktop was ready."))
 async def test_a_reason_written_for_a_model_is_not_what_the_person_reads(note, words, said, caplog):
     async def refuses(title: str, code: str) -> str:

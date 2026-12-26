@@ -151,7 +151,7 @@ def test_every_way_to_scroll_is_tried_with_each_control_in_use():
 
 def test_only_windows_leaves_top_and_bottom_to_the_model_and_only_where_a_control_takes_the_keys():
     left = {(step.words, step.keyboard_in) for step in scrolling("win32") if step.asks_model}
-    assert left == {(words, control) for words in ("scroll to the top", "滚动到底部") for control in HOLDERS - {"radio"}}
+    assert left == {(words, control) for words in ("scroll to the top", "滚动到底部") for control in HOLDERS - {"radio"}} | {("scroll to the top", "a page to write in")}
     assert not any(step.asks_model for step in scrolling("darwin"))
 
 

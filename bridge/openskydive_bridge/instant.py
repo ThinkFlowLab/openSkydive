@@ -48,6 +48,7 @@ from .foreground import (
 )
 from .gate import keys_to_front, takes_over_input
 from .messages import Message
+from .page_wheel import Seen, turn_lines
 from .plan_steps import _RISKY_CHORDS, normalize_chord
 from .scope import OneApp, Scope
 
@@ -304,12 +305,13 @@ class InstantStep:
     bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
     turn: Turn | None = None  # this step only looks at the window, and the wheel turns next
     look: InstantStep | None = None  # this step turns the wheel; the look to go back to when the driver no longer knows the window
+    seen: Seen | None = None  # the window as it was before that turn
     needs_the_page: bool = False  # its key is pressed only while no control has the keyboard
     real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
 
     @property
     def used_window_cache(self) -> bool:
-        return self.bound_app is not None
+        return self.bound_app is not None and self.look is None
 
     @property
     def command_title(self) -> str:
@@ -413,11 +415,6 @@ def _does(app: str, window: str, chord: str | None, observe: str, retry: bool) -
     return [_look(app, window)] if chord is None else _presses(app, chord, f", window={window}{observe}", retry)
 
 
-# By whether it must be surely the window in front. macOS puts a small window of its own, with this title, on a window whose picture
-# was taken.
-_BROWSER_WINDOWS = {False: "[r for r in cat.windows if r.title != 'Window']", True: "list(cat.windows)"}
-
-
 def _look(app: str, window: str) -> str:
     return f'{app}.read(view="image", window={window})'
 
@@ -476,7 +473,9 @@ def _build_every_app_code(
         "        return False",
         "    row = None",
         "    abort = None",
-        f"    own = {_BROWSER_WINDOWS[surely]}",
+        # macOS puts a small window of its own, with this title, on a window whose picture was taken. It is not in the count.
+        "    own = [r for r in cat.windows if r.title != 'Window']",
+        "    own = own if len(own) == expected_count else list(cat.windows)",
         "    if expected is not None:",
         "        rows = [r for r in cat.windows if matches_title(r.title, expected)]",
         "        if len(rows) == 0:",
@@ -675,24 +674,14 @@ def _window_code(command: Shortcut, target: Target, title: str | None, platform:
     )
 
 
-# Where the wheel turns, as parts of the window's width and height. The middle is wrong: a number field that has the keyboard and
-# lies under the wheel changes its number.
-_AT_THE_EDGE = (0.985, 0.6)
-_RULERS = (64, 38)  # what the driver adds to its picture of a window, at the right and below
-
-
-def turn_step(look: InstantStep, app_id: int, window_ref: int, picture: tuple[int, int]) -> InstantStep:
+def turn_step(look: InstantStep, seen: Seen) -> InstantStep:
     """The turn of the wheel that ``look`` was for, at a place in the picture of the window that it got from the driver."""
     turn = look.turn
     assert turn is not None
-    across, down = ((size - ruler) * part for size, ruler, part in zip(picture, _RULERS, _AT_THE_EDGE))
-    app = app_id if turn.shared_app is None else json.dumps(turn.shared_app)
-    code = "\n".join([
-        f"computer.app({app}).scroll({json.dumps(turn.wheel.direction)}, at=({across:.1f}, {down:.1f}), pages={turn.wheel.pages}, window={window_ref})",
-        f"print({json.dumps(MARKER_PRESSED)})",
-        f"print({json.dumps(MARKER_SENT)})",
-    ])
-    return replace(look, title=turn.title, code=code, turn=None, look=look, bound_app=None if turn.shared_app is not None else app_id)
+    app = seen.app_id if turn.shared_app is None else json.dumps(turn.shared_app)
+    code = [*turn_lines(f"computer.app({app})", seen, turn.wheel, MARKER_PRESSED), f"print({json.dumps(MARKER_SENT)})"]
+    return replace(look, title=turn.title, code="\n".join(code), turn=None, look=look, seen=seen,
+                   bound_app=None if turn.shared_app is not None else seen.app_id)
 
 
 def _looks_first(step: InstantStep, wheel: Wheel, shared_app: str | None) -> InstantStep:
@@ -806,7 +795,7 @@ def _guide_summary(title: Message, way: Way, zh: bool) -> Message:
 
 def _sent_summary(way: Way, zh: bool) -> Message:
     if isinstance(way, Wheel):
-        message, chinese = Message("done.scrollSent"), "已发送滚动指令。"
+        message, chinese = Message("done.notMoved"), "页面没有移动。"  # when it moved, that was seen, and the command's own sentence says so
     else:
         message, chinese = Message("done.shortcutSent"), "已发送快捷键。"
     return message.worded(chinese) if zh else message

@@ -6,7 +6,7 @@ from .shortcut import PageKey, Shortcut, Wheel, sentence
 # Windows. Both amounts leave some of the old view in sight. On Windows the driver loses turns when it is to do many in a row.
 _PAGE = {"darwin": 0.65, "win32": 0.9}
 _LITTLE = {"darwin": 0.25, "win32": 0.3}
-_FARTHER_THAN_ANY_PAGE = 100
+_FARTHER_THAN_ANY_PAGE = 10_000  # the driver counts in 32 bits: a window of 2000 px could turn a million
 
 COMMANDS = (
     Shortcut(
