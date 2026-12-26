@@ -464,6 +464,8 @@ NO_MATCH = "ComputerUseError: [application]: Application selector has no unique 
 NO_VLC = NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE + restart.NAMES_NOTE.format(names="{names}") + restart.MAYBE_OPEN_NOTE
 OTHERS = "'Files' 1 window(s)\n'LibreOffice Calc' 0 window(s), also 'Calc'"
 WINDOWS = "ComputerUseError: [application]: No Windows launch entry matches vlc.\nEffect: none" + restart.NOT_FOUND_NOTE
+NOT_ALL = ("ComputerUseError: [application]: Windows execution alias lookup could not read an installed package manifest\nEffect: none"
+           + restart.NOT_ALL_SEARCHED_NOTE)
 INSTALLED = restart.INSTALLED_NOTE.format(names="'Notepad', 'Paint'", more="{more}")
 NOT_THERE = ["VLC could not be found.", "I closed it, but couldn't open VLC. Should I use another one instead?",
              "I could not play the song because VLC is not installed.", "VLC media player isn't installed on this computer. Please install it first.",
@@ -491,7 +493,7 @@ def _finish_after(texts, answer, last=OPEN_VLC):
 
 
 @pytest.mark.parametrize("text", [
-    NO_VLC.format(names=OTHERS), WINDOWS + INSTALLED.format(more=""),
+    NO_VLC.format(names=OTHERS), WINDOWS + INSTALLED.format(more=""), NOT_ALL + INSTALLED.format(more=""),
     "ComputerUseError: [application]: application not found: vlc\nEffect: none" + restart.NAMES_NOTE.format(names=OTHERS)])
 @pytest.mark.parametrize("answer", NOT_THERE)
 def test_an_answer_that_there_is_no_such_app_ends_the_task_at_once(answer, text):
@@ -503,7 +505,7 @@ def test_an_answer_that_there_is_no_such_app_ends_the_task_at_once(answer, text)
     NO_VLC.format(names=OTHERS + "\n'计算器' 0 window(s)"),
     NO_VLC.format(names=OTHERS + "\n" + restart.MORE_APPS), NO_MATCH + restart.NAMES_NOTE.format(names=OTHERS)
     + restart.closed_not_listed_note("linux"), WINDOWS + INSTALLED.format(more="\n3 more are not shown: the app may be one of them."),
-    NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE, WINDOWS, "ComputerUseError: [application]: launch failed\nEffect: none",
+    NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE, WINDOWS, NOT_ALL, "ComputerUseError: [application]: launch failed\nEffect: none",
     "ComputerUseError: [application]: launch failed\nEffect: none\n" + NO_VLC.format(names=OTHERS),
     "ComputerUseError: [application]: multiple running instances match vlc\nEffect: none" + restart.NAMES_NOTE.format(names=OTHERS)])
 def test_when_the_app_may_be_there_or_the_open_failed_otherwise_the_answer_is_sent_back(text):

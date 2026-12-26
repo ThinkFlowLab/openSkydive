@@ -25,7 +25,7 @@ const text = (part: string): string | undefined => document.querySelector(`[data
 it("asks the core about the settings file, says when it listens, and shows a task that runs already", async () => {
   document.body.innerHTML = '<div id="root"></div>';
   Object.assign(globalThis, { ResizeObserver: class { observe(): void {} } });
-  const settings = { micOn: false, defaultView: "pill", privateMode: true, privateApp: null, appearance: "pill", language: "auto" };
+  const settings = { micOn: false, privateMode: true, privateApp: null, language: "auto" };
   const core = fakeCore({
     platform: "mac",
     get_bindings: {},
@@ -34,11 +34,11 @@ it("asks the core about the settings file, says when it listens, and shows a tas
     unread_settings: "A copy is kept.",
   });
   await import("../src/main");
-  await expect.poll(() => text("detail")).toBe("A copy is kept.");
-  expect(text("answer")).toBe("Your settings could not be read");
+  await expect.poll(() => text("meta")).toBe("A copy is kept.");
+  expect(text("title")).toBe("Your settings could not be read");
   core.answers["unread_settings"] = "Your last change replaced it.";
   core.emit("settings-changed", settings);
-  await expect.poll(() => text("detail")).toBe("Your last change replaced it.");
+  await expect.poll(() => text("meta")).toBe("Your last change replaced it.");
   expect(core.heardBy).toHaveLength(1);
   expect(core.heardBy[0]).toEqual(expect.arrayContaining(["remote", "live-task", "agent-event", "open-bar"]));
   core.emit("live-task", { command: { task: "t1", text: "Export", mode: "act" }, fromAgent: false, elapsedMs: 0, events: [] });

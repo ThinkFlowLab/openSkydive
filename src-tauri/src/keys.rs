@@ -2,6 +2,7 @@
 //! Keys are never written to a file of ours.
 
 use crate::providers::{self, ADDRESS_VARIABLE, PROVIDERS};
+use crate::said::Said;
 use crate::settings::Settings;
 
 pub const SERVICE: &str = "dev.thinkflowlab.openskydive";
@@ -11,7 +12,7 @@ const QWEN_KEY: &str = "DASHSCOPE_API_KEY";
 
 pub trait KeyVault: Send + Sync {
     fn get(&self, variable: &str) -> Option<String>;
-    fn set(&self, variable: &str, key: &str) -> Result<(), String>;
+    fn set(&self, variable: &str, key: &str) -> Result<(), Said>;
 }
 
 /// The key of a custom server, which goes to an address the person enters: the keychain has one for each address.
@@ -65,13 +66,13 @@ impl KeyVault for ServerVault<'_> {
         named
     }
 
-    fn set(&self, variable: &str, key: &str) -> Result<(), String> {
+    fn set(&self, variable: &str, key: &str) -> Result<(), Said> {
         if variable != SERVER_KEY {
             return self.vault.set(variable, key);
         }
         let address = self.address();
         if address.is_empty() {
-            return Err("Enter the server's address before its key.".into());
+            return Err(said!("core.keys.addressFirst"));
         }
         self.vault.set(&format!("{SERVER_KEY}@{address}"), key)
     }
@@ -110,13 +111,13 @@ pub fn find_key(variable: &str, shell: &dyn Fn(&str) -> Option<String>, vault: &
     locate_key(variable, shell, vault).map(|(key, _)| key)
 }
 
-pub fn store_key(vault: &dyn KeyVault, variable: &str, key: &str) -> Result<(), String> {
+pub fn store_key(vault: &dyn KeyVault, variable: &str, key: &str) -> Result<(), Said> {
     if !is_known(variable) {
-        return Err(format!("{variable} is not a key openSkydive uses"));
+        return Err(said!("core.keys.unknown", variable = variable));
     }
     let key = key.trim();
     if key.is_empty() {
-        return Err("The key is empty".into());
+        return Err(said!("core.keys.empty"));
     }
     vault.set(variable, key)
 }
@@ -129,9 +130,9 @@ impl KeyVault for SystemVault {
         keyring::Entry::new(SERVICE, variable).ok()?.get_password().ok()
     }
 
-    fn set(&self, variable: &str, key: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(SERVICE, variable).map_err(|e| e.to_string())?;
-        entry.set_password(key).map_err(|e| e.to_string())
+    fn set(&self, variable: &str, key: &str) -> Result<(), Said> {
+        let entry = keyring::Entry::new(SERVICE, variable).map_err(|e| Said::from(e.to_string()))?;
+        entry.set_password(key).map_err(|e| e.to_string().into())
     }
 }
 
@@ -156,7 +157,7 @@ mod tests {
         fn get(&self, variable: &str) -> Option<String> {
             self.0.lock().unwrap().get(variable).cloned()
         }
-        fn set(&self, variable: &str, key: &str) -> Result<(), String> {
+        fn set(&self, variable: &str, key: &str) -> Result<(), Said> {
             self.0.lock().unwrap().insert(variable.into(), key.into());
             Ok(())
         }
@@ -251,6 +252,9 @@ mod tests {
     #[test]
     fn only_known_variables_can_be_stored() {
         assert!(store_key(&MemoryVault::default(), "PATH", "x").is_err());
+        let refused = store_key(&MemoryVault::default(), "PATH", "sk-secret").unwrap_err();
+        assert_eq!((refused.code(), refused.english()), (Some("core.keys.unknown"), "PATH is not a key openSkydive uses"));
+        assert!(!serde_json::to_string(&refused).unwrap().contains("sk-secret"));
         assert!(store_key(&MemoryVault::default(), "OPENROUTER_API_KEY", "sk").is_ok());
     }
 

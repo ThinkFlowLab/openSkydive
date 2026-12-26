@@ -79,7 +79,8 @@
     "ollamaPull": "如需下载模型，请在运行 Ollama 的电脑上执行以下命令，然后重试：{command}",
     "readyTitle": "准备就绪",
     "firstTaskTitle": "先试一个任务",
-    "firstTaskBody": "在面板中选择“{task}”。计算器应显示 84。",
+    "firstTask": "打开计算器，计算 12 × 7，把结果留在屏幕上",
+    "firstTaskBody": "在操作条中输入“{task}”。计算器应显示 84。",
     "almostSetTitle": "还差一步即可运行",
     "missingNames": {
       "accessibility": "辅助功能权限",
@@ -138,22 +139,13 @@
     "keySaveFailed": "无法确认 {variable} 已保存，请检查系统钥匙串后重试。",
     "keyCheckRetry": "无法检查 API 密钥，请重试。",
     "starterLabel": "试试",
-    "starters": [
-      "打开计算器，计算 12 × 7，把结果留在屏幕上",
-      "列出当前打开的窗口",
-      "总结当前屏幕内容"
-    ],
     "demoStarter": "播放 4 步导出演示",
-    "screenPrivacyNote": "提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。",
     "demoSavedBanner": "演示模式 · 仅播放脚本演示，不会点击或打字。",
     "demoForcedBanner": "演示模式（--demo）· 请去掉 --demo 或取消 OPENSKYDIVE_FAKE 后重启以使用真实模型。",
     "switchRealModel": "切换真实模型",
     "setupNeededModel": "尚未完成任务模型或 API 密钥配置，暂时无法运行真实任务。",
     "setupNeededPermissions": "尚缺少 macOS 权限：{names}。",
     "setupNeededBoth": "尚缺少任务模型与 macOS 权限（{permissions}）。",
-    "quickTipsBase": "Enter 执行 · 连按两次 Esc 停止",
-    "quickTipsActPause": "移动鼠标或打字可暂停",
-    "quickTipsBgPause": "接管鼠键步骤中动鼠键可暂停",
     "openModels": "打开模型设置",
     "openVoice": "打开语音设置",
     "openPermissions": "完成系统授权",
@@ -161,7 +153,6 @@
     "recoveryModelsHint": "请到 设置 → 模型 检查服务商、模型 ID、服务器地址或 API 密钥。",
     "recoveryVoiceHint": "请到 设置 → 语音 检查麦克风权限或语音配置。",
     "recoveryPermissionsHint": "请打开引导向导完成辅助功能和录屏权限授权。",
-    "recoveryPrivacyHint": "请到 设置 → 隐私与安全 选择允许操作的应用。",
     "stepOf": "第 {current}/{total} 步",
     "addressSet": "已设置 {variable}",
     "demoReady": "演示模式已开启：只会播放固定演示，不调用模型、不联网、不操作桌面。按 {key} 唤出面板，输入任意内容即可体验。准备好密钥后在 设置 → 模型 切换真实模型。",
@@ -173,13 +164,11 @@
   },
   "bar": {
     "status": {
-      "prompt": "准备就绪",
       "thinking": "思考中",
       "working": "执行中",
       "guiding": "引导中",
       "paused": "已暂停",
       "confirm": "等待确认",
-      "undone": "已撤销",
       "done": "已完成",
       "failed": "失败",
       "stopped": "已停止"
@@ -187,15 +176,11 @@
     "buttons": {
       "expand": {
         "label": "展开",
-        "help": "查看结果并提出后续要求。"
+        "help": "展开操作条：查看步骤和结果，并可继续输入要求。"
       },
-      "showSteps": {
-        "label": "查看步骤",
-        "help": "查看已完成的步骤，并可修改任务。"
-      },
-      "unfold": {
-        "label": "显示追问",
-        "help": "可从已停止的任务继续。"
+      "review": {
+        "label": "查看",
+        "help": "显示完整的问题，可在那里允许。"
       },
       "pause": {
         "label": "暂停",
@@ -211,7 +196,8 @@
       },
       "resume": {
         "label": "继续",
-        "help": "从暂停处继续。"
+        "help": "从停下的地方继续。",
+        "inMode": "以{mode}模式继续"
       },
       "dismiss": {
         "label": "关闭",
@@ -224,14 +210,6 @@
       "runForReal": {
         "label": "实际执行",
         "help": "在前台执行模式下执行同一请求。"
-      },
-      "followUp": {
-        "label": "追问",
-        "help": "继续提出要求，会记住此任务。"
-      },
-      "followUpStopped": {
-        "label": "追问",
-        "help": "从已停止的任务继续。"
       }
     },
     "panel": {
@@ -245,11 +223,7 @@
       },
       "collapse": {
         "label": "收起",
-        "help": "收起面板，同一快捷键可再次打开。"
-      },
-      "keep": {
-        "label": "持续听写",
-        "help": "每个任务结束后继续听写，并执行你说的内容。"
+        "help": "收起操作条。正在执行的任务会以小条显示。"
       },
       "change": {
         "label": "修改",
@@ -284,14 +258,11 @@
     "microphone": "麦克风",
     "mic": {
       "on": "停止监听",
+      "off": "说话",
       "onNamed": "停止监听 ({name})",
-      "off": "说出后续要求",
       "start": "开始监听",
       "listens": "正在监听",
-      "waits": "任务结束后才能听写",
-      "talk": "开始说话。{goes}",
-      "beforeTask": "请在任务开始前开启语音，执行期间无法开启",
-      "notSetUp": "{voice} 尚未配置"
+      "talk": "开始说话。{goes}"
     },
     "said": {
       "stopped": "已停止",
@@ -310,7 +281,6 @@
       "working": "执行中",
       "dryRun": "预演",
       "paused": "已暂停",
-      "undone": "已撤销",
       "sharing": "共享应用：{app}",
       "pausedMayGoOn": "已暂停。说“继续”或点击继续",
       "pausedByVoice": "已暂停。请重说改动，或点击继续",
@@ -321,13 +291,13 @@
       "next": "下一步",
       "last": "完成",
       "help": "这一步已完成，继续。",
-      "of": "引导 · 第 {n}/{total} 步",
-      "step": "引导 · 第 {n} 步"
+      "of": "第 {n}/{total} 步",
+      "step": "第 {n} 步"
     },
     "ask": {
       "skip": "跳过",
       "allow": "允许",
-      "openToReview": "展开面板查看",
+      "openToReview": "需要你确认",
       "pictureAlt": "点击仅限于此区域",
       "pictureMissing": "无法显示该区域的画面，因此不能允许此操作。",
       "from": "openSkydive",
@@ -358,33 +328,38 @@
       "realtime": "{model}：由实时模型决定每一步"
     },
     "placeholder": {
+      "first": {
+        "listening": "正在听… 试试“列出我的窗口”",
+        "speak": "说出或输入任务，例如“列出我的窗口”",
+        "type": "输入任务，例如“列出我的窗口”"
+      },
       "change": "输入新的指令，按回车修改任务",
-      "working": "执行中…",
       "followUp": "输入后续要求",
       "followUpListening": "正在听… 说出或输入后续要求",
       "cloud": "输入任务，或点击麦克风说话",
       "noVoice": "输入任务（语音不可用）",
-      "micOff": "输入任务，或点击麦克风开启语音",
       "listening": "正在听… 说出或输入任务",
       "typing": "输入任务",
       "waitsForGptLive": "等待 GPT-Live 连接，或直接输入",
       "waitsForMic": "等待麦克风开启，或直接输入",
       "gptLive": "与 GPT-Live 对话，输入文字操作电脑",
       "gptLiveConnecting": "等待 GPT-Live 连接",
+      "speakToRetry": "输入任务，或说话以重试语音",
       "speak": "说出或输入任务。说话可打断回复。",
       "speakMuted": "说出或输入任务。回复已静音。"
     },
+    "goOn": "从停下的地方继续。先查看屏幕，已完成的步骤不要重复。",
+    "saying": "你正在说：“{words}”",
     "notListening": {
       "short": "未在监听",
       "why": "任务执行期间不监听。查看步骤后可输入修改。",
-      "micOff": "麦克风已关闭，未在监听。",
       "typed": "输入框内有手动输入的文字，已暂停监听。",
       "click": "未在监听。点击麦克风开始说话。",
       "clickOrPress": "未在监听。点击麦克风或按 {key} 开始说话。",
       "running": "任务执行期间暂停监听。"
     },
     "change": {
-      "notTaken": "助手没有接受这次修改：它在执行中无法改变方向，或任务即将结束。你的文字已放回输入框：请停止任务，点击追问后执行，或等任务结束后再发送。",
+      "notTaken": "助手没有接受这次修改：它在执行中无法改变方向，或任务即将结束。你的文字已放回输入框：请停止任务，展开操作条并点击追问后执行，或等任务结束后再发送。",
       "notTakenAgent": "助手没有接受这次修改：它在执行中无法改变方向，或任务即将结束。你的文字已放回输入框：请停止任务后执行，或等任务结束后再发送。",
       "ended": "任务在收到修改前已结束。按回车可作为追问发送。",
       "sending": "正在发送修改…",
@@ -395,9 +370,14 @@
       "lost": "修改未送达，请核对输入框中的内容后再提交。"
     },
     "following": {
-      "on": "追问：{request}",
+      "followUp": "追问",
+      "followUpHelp": "从此任务继续，会记住之前的要求。",
       "newTask": "新任务",
       "newTaskHelp": "重新开始，不带上一个任务的内容"
+    },
+    "number": {
+      "yes": "数字正确",
+      "no": "数字不对"
     },
     "queue": {
       "paused": "当前任务已暂停，等待执行：{request}",
@@ -435,6 +415,13 @@
       "hide": "隐藏"
     },
     "tooltip": "{name}：{help}",
+    "keyTrouble": {
+      "open": "{keys} 无法打开操作栏，可能已被其他应用占用。",
+      "openInstead": "{keys} 无法打开操作栏，可能已被其他应用占用。请改按 {instead}。",
+      "stop": "无法用 Esc Esc 停止此任务，Esc 可能已被其他应用占用。请点击“停止”按钮。",
+      "stopShort": "Esc Esc 不可用",
+      "change": "更改快捷键"
+    },
     "changedWhile": "执行期间的修改：{request}",
     "dryStep": "· 预演"
   },
@@ -471,11 +458,9 @@
     "speaking": "正在说话",
     "waitingFor": "等待 {voice} 回复…",
     "waiting": "等待回复…",
-    "inFull": "云端语音：{words}",
     "opening": "正在开启云端语音，由 {maker} 提供。",
     "waitsForQuiet": "安静下来后切换到云端语音，在此之前由系统听写。",
     "waitsForAccess": "请等待麦克风权限。如系统弹出提示，请在系统设置中允许。",
-    "micOn": "云端语音已开启：麦克风正在使用。",
     "review": "点击执行前请核对文字。",
     "checkSetup": "设置 → 模型 → 检查配置。",
     "retry": "麦克风已开启，说话即可重试。",
@@ -607,7 +592,7 @@
       "network": "听写无法连接语音服务。请检查网络连接。",
       "audio-capture": "听写无法打开麦克风。请检查是否已连接麦克风。在 Windows 上，请到 设置 → 隐私和安全性 → 麦克风 开启“允许桌面应用访问麦克风”。"
     },
-    "windowsUnavailable": "Windows 听写服务不可用。请直接打字，或在设置中选择云端语音。",
+    "connecting": "还没有开始听：正在连接语音服务…",
     "label": "系统听写"
   },
   "settings": {
@@ -637,7 +622,7 @@
       "modeBackground": "后台执行",
       "allow": "允许操作",
       "skip": "跳过操作",
-      "rerun": "重新执行",
+      "rerun": "重新执行失败的任务",
       "history": "任务历史",
       "settings": "设置"
     },
@@ -723,25 +708,15 @@
       "connecting": "正在连接…",
       "connected": "连接成功，并已重新关闭。"
     },
+    "keepListening": {
+      "label": "持续听写",
+      "help": "每个任务结束后继续听写，并执行你说的内容。关闭麦克风或操作条后停止。"
+    },
     "appearance": {
       "mascot": {
         "label": "显示吉祥物",
         "help": "吉祥物会显示任务进展。点击可打开面板，拖动可移动位置，右键可隐藏到下次启动。关闭再开启此项可提前恢复显示。"
       },
-      "place": {
-        "label": "面板位置",
-        "help": "选择面板打开的位置。"
-      },
-      "placeOnLinux": "Linux 上面板始终显示在屏幕顶部。",
-      "top": "屏幕顶部",
-      "menuBar": "菜单栏图标下方",
-      "tray": "托盘图标旁",
-      "view": {
-        "label": "任务执行时",
-        "help": "从下个任务开始生效。执行中使用唤出快捷键可查看全部步骤。"
-      },
-      "currentStep": "当前步骤",
-      "allSteps": "全部步骤",
       "mic": {
         "label": "打开面板时开启麦克风",
         "help": "关闭麦克风也会结束云端语音。你仍可输入文字。"
@@ -767,8 +742,8 @@
       "panel": "面板快捷键",
       "about": "面板获得焦点时生效。点击快捷键后，按下新的组合键。",
       "hints": {
-        "label": "在按钮上显示快捷键",
-        "help": "显示面板按钮对应的快捷键。"
+        "label": "指向按钮时显示快捷键",
+        "help": "显示按钮名称时附上对应的快捷键。"
       },
       "reset": "重置",
       "notSet": "未设置（按键已被占用）",
@@ -903,6 +878,567 @@
       "byHandsDuringVoice": "已暂停：语音暂停任务期间，你使用了鼠标或键盘。说“继续”或点击继续",
       "whileYouWork": "正在等待你停止使用鼠标和键盘",
       "clickedUnasked": "已暂停：某一步可能点击了 {text}（屏幕上的文字），而事先没有询问你。请查看该应用，然后继续或停止。"
+    },
+    "failed": {
+      "agentStopped": "助手意外停止",
+      "agentFailed": "助手未能完成任务",
+      "toolStopped": "工具停止响应",
+      "notInstalled": "尚未安装操作电脑的助手",
+      "helperEnded": "上一个任务没有结束，openSkydive 已关闭其辅助程序",
+      "notDriven": "此处不能由其他智能体操控",
+      "privateMode": "隐私模式已开启，实时模型已停止。请重新运行任务，将由你自己的模型执行。",
+      "noCredits": "你的模型账户余额不足。",
+      "noCreditsAt": "你的模型账户余额不足。请在此充值：{address}",
+      "keyRefusedMac": "模型密钥被拒绝。请从菜单栏打开“权限与密钥…”，粘贴新的密钥",
+      "keyRefused": "模型密钥被拒绝。请从托盘图标打开“设置与密钥…”，粘贴新的密钥",
+      "busy": "模型现在繁忙，请稍后重试。",
+      "contextFull": "任务的对话超出了模型一次能读取的长度。请新建任务完成剩余部分，或在“设置 → 模型”中选择上下文窗口更大的模型。",
+      "notAvailable": "该模型不可用。请在“设置 → 模型”中选择其他模型。",
+      "notAvailableSaid": "该模型不可用。请在“设置 → 模型”中选择其他模型。服务商的说明：{said}",
+      "notOffered": "服务商不提供该模型，或地址有误（404）。请在“设置 → 模型”中检查这两项。",
+      "notOfferedSaid": "服务商不提供该模型，或地址有误（404）。请在“设置 → 模型”中检查这两项。服务商的说明：{said}",
+      "reasoningRefused": "openSkydive 会删减旧截图，因此模型拒绝了它之前的推理内容。请在“设置 → 模型”中按完整名称选择模型，例如 claude-sonnet-5-5。",
+      "thinkingRefused": "Anthropic 拒绝了 openSkydive 的思考设置（beta thinking-binding-controls-2026-08-01），openSkydive 需要更新。在此之前，请在“设置 → 模型”中选择其他服务商。",
+      "tooLarge": "发送给模型的请求过大（HTTP 413）。请新建任务完成剩余步骤，或在“设置 → 模型”中选择支持更大请求的服务商。",
+      "modelRefused": "模型拒绝了请求：{said}",
+      "brainCapped": "实时模型已达到消费上限（${cap}），任务到此停止。",
+      "gaveUp": "已停止：模型给出的操作无法执行。",
+      "noGeminiKey": "边听边执行模式需要 Gemini API 密钥。请在“设置 → 模型”中添加，或在那里选择其他模式。",
+      "noRegion": "请将 DASHSCOPE_REGION 设为有价格信息的地域",
+      "noDashscopeKey": "缺少 DashScope 凭证",
+      "unknownAgent": "{variable}={value} 不是可用的助手：设为 {classic} 使用经典助手，设为 {standard}、'default' 或留空使用默认助手",
+      "unknownBrain": "{variable}={value} 不是可用的实时模型：请设为 {known}，或不设置",
+      "unknownProvider": "未知的服务商 {provider}。请选择其中之一：{known}。",
+      "setKey": "要使用服务商 {provider}，请设置 {variable}。",
+      "noAddress": "请在“设置 → 模型”中填写服务器地址，或设置 {variable}。",
+      "badAddress": "{variable} 必须是 {secure}:// 地址，或这台电脑上的 {plain}:// 地址，且不含用户名、查询（?）或片段（#）。端口必须是 0 到 65535 之间的数字。",
+      "badKeyCharacter": "{variable} 含有密钥中不能出现的字符。",
+      "gatewayUnsure": "openSkydive 无法识别已安装的 openJiuwen 连接模型的方式，密钥可能会绕过你的网关。请取消设置 OPENSKYDIVE_GATEWAY_URL，或重新运行安装。",
+      "localOnly": "{variable} 必须是这台电脑上模型服务器的地址，例如 http://127.0.0.1:18094/v1：使用此选项时，图片和窗口文字都留在这台电脑上。",
+      "localNoModel": "请将 {variable} 设为本地服务器上的模型名称（mlx-vlm：权重文件夹）。",
+      "localNotRunning": "{place} 没有模型服务器响应。请启动服务器，等模型加载完成后重试；或更正 {variable}。",
+      "localRefused": "本地模型服务器拒绝了请求（{status}）。",
+      "localRefusedSaid": "本地模型服务器拒绝了请求（{status}）。{said}",
+      "localStopped": "本地模型服务器在回答完成前停止了。",
+      "localStoppedSaid": "本地模型服务器在回答完成前停止了。{said}",
+      "unpatched": "这里安装的 computer-use 驱动缺少 openSkydive 的补丁 {names}，或补丁版本过旧。驱动需要兼容的清理功能。请在 Windows 上运行 scripts\\setup-agent.ps1，或在 macOS 和 Linux 上运行 scripts/setup-agent.sh。",
+      "unpatchedElsewhere": "OPENSKYDIVE_DRIVER_PYTHON 指定的 Python 中，computer-use 驱动缺少 openSkydive 的补丁 {names}，或补丁版本过旧。openSkydive 的安装程序不会改动该 Python：请在其中安装带有 scripts/computer-use-patches 补丁的驱动，或取消设置 OPENSKYDIVE_DRIVER_PYTHON。",
+      "driverUnreadable": "无法查询 OPENSKYDIVE_DRIVER_PYTHON 指定的 Python 中的驱动：{why}",
+      "instantUnsure": "发送输入后超时；该操作可能已执行，也可能没有。",
+      "instantFailed": "快捷桌面操作失败。",
+      "wechatEmpty": "微信消息框仍为空，请检查联系人和草稿。",
+      "wechatNotSent": "微信提示发送失败，请先核对会话。",
+      "noSdk": "项目尚未创建，请先选择 SDK。",
+      "blockedSave": "已阻止未要求的保存，请核对编辑内容。",
+      "blockedSubmit": "已阻止未要求的提交，请核对编辑内容。",
+      "blockedSend": "已阻止未要求的发送，请核对编辑内容。",
+      "blockedOverwrite": "已阻止未要求的覆盖，请核对编辑内容。",
+      "sumUnchecked": "未能核实计算器中的算式和结果。",
+      "formUnchecked": "未能核实所有字段和选项都已按要求设置。",
+      "saveDenied": "没有权限保存到指定位置。请提供一个可写的文件夹。",
+      "savePlace": "无法确认文件已保存到指定位置。请检查文件夹、文件名和扩展名。",
+      "saveText": "无法核实正文与要求完全一致，请检查大小写和内容。"
+    },
+    "after": {
+      "nothingChanged": "没有任何改动",
+      "mayHaveChanged": "可能已有改动，请检查应用"
+    },
+    "voiceLink": {
+      "failed": "语音连接失败。{why}",
+      "checkSettings": "请检查语音设置。",
+      "badKey": "{provider} 拒绝了密钥。请粘贴新的密钥，或确认该密钥可以使用此语音。",
+      "noAccess": "{provider} 拒绝了访问。请检查工作空间 ID，并确认你的密钥可以使用此语音。",
+      "noCredit": "你的 {provider} 账户没有余额了。",
+      "limited": "{provider} 暂时限制了请求次数。请等一分钟再试。",
+      "refused": "{provider} 拒绝了连接。",
+      "refusedCode": "{provider} 拒绝了连接（{code}）。",
+      "late": "{provider} 未能及时响应。请检查网络后重试。",
+      "lateProxy": "{provider} 未能及时响应。请检查这台电脑使用的代理和网络后重试。",
+      "unreached": "无法连接到 {provider}。请检查网络。",
+      "unreachedProxy": "无法连接到 {provider}。请检查这台电脑使用的代理和网络。",
+      "unreachedRegion": "无法连接到 {provider}。请检查网络、地域和工作空间 ID。",
+      "unreachedRegionProxy": "无法连接到 {provider}。请检查这台电脑使用的代理、网络、地域和工作空间 ID。",
+      "openaiNoCredit": "你的 OpenAI 账户没有余额了，或已达到消费上限。请在 platform.openai.com 查看 Billing。",
+      "openrouterNoCredit": "你的 OpenRouter 账户没有余额了。请在 openrouter.ai/settings/credits 充值。",
+      "qwenNoCredit": "你的阿里云账户已欠费。请在“费用与成本”中付清，等几分钟再试。",
+      "openaiLimited": "OpenAI 暂时限制了请求次数。请等一分钟再说一遍。",
+      "openrouterLimited": "OpenRouter 暂时限制了请求次数。请等一分钟再说一遍。",
+      "qwenLimited": "阿里云暂时限制了请求次数。请等一分钟再说一遍。",
+      "geminiLimited": "你的 Gemini 密钥已达到配额。请等一分钟，或在 Google AI Studio 查看配额和账单。",
+      "chatServer": "你的对话服务器没有给出可用的回答（{why}）",
+      "slow": "网络较慢：你的话还在发送中。",
+      "connecting": "正在连接 GPT-Live…",
+      "restLost": "已暂停：你请求的后半部分没有传到任务。"
+    },
+    "voiceOff": {
+      "private": "隐私模式下云端语音已关闭",
+      "taskRuns": "请在任务开始前开启云端语音，任务运行时不能开启",
+      "notSetUp": "云端语音需要已设置的服务商，且不能在演示模式下使用。",
+      "notSetUpFor": "尚未为 {provider} 设置云端语音",
+      "switchFirst": "请先关闭云端语音，再切换服务商",
+      "noSpeechModel": "云端语音需要在这台电脑上安装 Silero 语音模型（docs/live-voice.md）",
+      "noCommandModel": "云端语音需要在这台电脑上安装本地指令模型（docs/live-voice.md）",
+      "capped": "云端语音已关闭：最近一小时的费用达到 ${cap}",
+      "inputStopped": "语音输入已停止，请重试。",
+      "noMicrophone": "云端语音已停止。请在“系统设置 → 隐私与安全性”中允许使用麦克风，检查音频设备，然后重新开启云端语音。",
+      "noMicrophoneWindows": "云端语音已停止。请在“设置 → 隐私和安全性 → 麦克风”中开启“允许桌面应用访问你的麦克风”，检查音频设备，然后重新开启云端语音。",
+      "deviceFailed": "云端语音已停止：{why}。请检查音频设备，然后重新开启云端语音。",
+      "gptLiveAsks": "GPT-Live 需要你允许持续传输麦克风声音。",
+      "gptLiveKey": "GPT-Live 需要 OPENAI_API_KEY，且不能在演示模式下使用。",
+      "gptLiveExtra": "要使用 GPT-Live 预览版，请用 scripts/start.sh --gpt-live 启动（bridge[gpt-live]）。",
+      "gptLiveOnly": "只有明确选择 GPT-Live 才能持续传输麦克风声音。",
+      "gptLiveOver": "GPT-Live 预览已结束。如需继续，请重新开启。",
+      "gptLiveClosed": "GPT-Live 连接已结束。",
+      "gptLiveRefused": "OpenAI 拒绝了 Live 会话（HTTP {status}）",
+      "gptLiveUnreached": "无法连接到 GPT-Live。"
+    },
+    "voiceSaid": {
+      "allowed": "已允许",
+      "denied": "已拒绝",
+      "queued": "已排队：当前任务结束后开始",
+      "waitsForNext": "等你把现在的话说完",
+      "waitsForRest": "等你说完请求的后半部分",
+      "halfDropped": "未开始：只听到了前半句",
+      "stoppedAfter": "未开始：你随后说了停止",
+      "notStarted": "未开始：前一个任务没有完成",
+      "alreadyStarting": "相同指令正在启动，未重复排队",
+      "duplicatePaused": "任务已暂停，重复指令未再次排队。请点击“继续”。",
+      "queuedPaused": "当前任务已暂停。新指令正在排队，请展开面板选择。",
+      "justFinished": "上一条任务已完成，未重复执行。如需重做，请再说一次。",
+      "notTaken": "未被接受：请重说指令，或点击“继续”",
+      "noTask": "没有任务在运行",
+      "noTaskToChange": "没有任务在运行：请作为新任务说出来",
+      "nothingToPause": "没有可暂停的任务",
+      "nothingRuns": "现在没有任务在运行，没有可暂停的",
+      "cannotResume": "任务已手动暂停，请点击“继续”",
+      "stopIsPause": "已暂停。说“继续”，或说“退出”结束任务",
+      "wordPaused": "你说了“停”或“等”，任务已暂停。说“继续”，或点击“继续”",
+      "changeTaken": "已收到修改。{why}",
+      "heldNotCaught": "没听清，任务先暂停。说“继续”，或点击“继续”",
+      "nextHeld": "上一个任务刚刚结束，下一个任务先暂停。说“继续”，或点击“继续”",
+      "which": "你指的是哪一个？说说它的名字、颜色或位置。",
+      "askedWhich": "已询问你指的是哪一个，任务已暂停。请说明是哪一个，再说“继续”",
+      "readBack": "我听到的是 {numbers}，对吗？",
+      "numberWaits": "没有发送。请点按钮，或重说数字",
+      "heardNumbers": "听到的是 {numbers}",
+      "numbersDiffer": "数字不一致，未执行。请重新说出完整指令。",
+      "notSent": "没有发送：“{words}”。",
+      "notSentPaused": "没有发送：“{words}”。任务已暂停：说“继续”，或点击“继续”",
+      "notSentLost": "没有发送：“{words}”。{lost}",
+      "notCaught": "没听清",
+      "sayAgain": "没听清，请再说一遍",
+      "sayAgainWords": "已听到“{words}”，指令未执行。请重说或输入完整指令。",
+      "undelivered": "没听清，任务已暂停，请再说一遍",
+      "undeliveredWords": "已听到“{words}”，指令未执行。任务已暂停，请重说改动或手动继续。",
+      "keepsPlan": "上一条指令未送达。请重说该指令，或点击“继续”沿用原计划。",
+      "tooQuiet": "声音太小，请靠近麦克风再说一遍",
+      "quietPaused": "声音太小，任务已暂停。请靠近麦克风再说一遍，或点击“继续”",
+      "tooLong": "这段话太长，没有执行。请分成几段再说。",
+      "startMissed": "没听到开头，请再说一遍",
+      "unfinished": "可能没听全。请再说一遍",
+      "lost": "没有转交：你说话时任务结束了。请再说一遍",
+      "lostAtQuestion": "你刚才的话没有收到，请再说一遍，或点按钮",
+      "allAgain": "前面说的没收到，请全部再说一遍",
+      "noReply": "没有收到回复，指令未执行",
+      "notConfirmed": "Qwen 未确认收到语音，未执行。重连后请重说。",
+      "disconnected": "Qwen 在确认收到语音前断开了连接，未执行。重连后请重说。",
+      "linkLost": "已识别，但连接中断，未执行。请核对或重说。",
+      "timedOut": "已识别，但指令解析超时，未执行。请核对或重说。",
+      "goOn": "请接着说",
+      "sayAll": "没听到后半句，未开始。请完整地再说一遍",
+      "languageRefused": "云端语音无法使用“我的语言”设置：在重新开启之前，它会自行判断你的语言",
+      "yesOrNo": "请说“确认”或“不要”：问题仍在等待回答",
+      "yesOrNoClick": "请说“确认”或“不要”，或在屏幕上点击",
+      "noQuestion": "没有等待回答的问题",
+      "questionChanged": "问题已更新：请回答屏幕上的问题",
+      "answerOnScreen": "请在屏幕上回答",
+      "andPaused": "{why}任务已暂停。",
+      "quoting": "{note}：“{words}”"
+    },
+    "ask": {
+      "question": "{step}？",
+      "goOn": "要继续吗？",
+      "takeOver": "接管你的鼠标和键盘来执行以下操作：{step}？",
+      "takeOverPlain": "接管你的鼠标和键盘？",
+      "keysGoTo": "{question}按键会发送到 {app}，即当前最前面的应用。",
+      "run": "在 {where} 中运行：{what}",
+      "runThen": "{before}；然后在 {where} 中运行：{what}",
+      "then": "{before}，然后 {what}",
+      "also": "{before}，{what}",
+      "hidden": "运行前无法显示的文字",
+      "someApp": "可能把它当作命令运行的应用",
+      "press": "在 {where} 中按下 {key}",
+      "pressPaste": "在 {where} 中按下 {key}，并粘贴此处未显示的文字",
+      "andClick": "{step}，以及点击或拖放在那里运行的内容（此处未显示）",
+      "codeDecides": "{step}（是否运行、运行几次由代码决定）",
+      "codeDecidesWhich": "{step}（运行其中哪些、运行几次、按什么顺序由代码决定）",
+      "lineByLine": "{step}（有些程序会立即逐行运行，中途无法停止）",
+      "inApp": "{step}（在 {where} 中，该应用可以运行命令；此处未显示将运行的内容）",
+      "inSomeApp": "{step}（在可能把它当作命令运行的应用中；此处未显示将运行的内容）",
+      "stepRuns": "{step}：{question}",
+      "overwrite": "覆盖已有内容",
+      "overwriteAt": "覆盖已有内容 {place}",
+      "named": "{action}（{step}）",
+      "both": "{first}并{second}",
+      "clickSame": "在 {app} 的 ({x}, {y}) 处点击 {target}（画面中该处显示{shown}），{seconds} 秒内最多 {most} 次。这是本地模型给出的最佳候选（即使目标不存在，它也会给出一个）。它只点击此位置的这个控件，控件变化或你使用鼠标或键盘时停止",
+      "shownText": "文字 {text}",
+      "shownNone": "没有文字",
+      "area": "在 {app} 中反复点击{block}，只要它出现在该区域内：{place}（画面中已标出）；{seconds} 秒内最多点击 {most} 次。{text}区域周围的窗口变化、有东西遮住区域、区域中出现新文字、其他应用来到最前面，或你使用鼠标或键盘时，它会停止。{aim}{gap}{stop}",
+      "thisWindow": "此窗口",
+      "block": "一个约 {width}x{height} 像素、颜色为 {colour} 的色块",
+      "textLine": "区域内有文字（1 行不只是数字，已与窗口文字一起显示在下方）；不会点击它。",
+      "textLines": "区域内有文字（{count} 行不只是数字，已与窗口文字一起显示在下方）；不会点击它们。",
+      "noText": "区域内没有文字。",
+      "aim": "每次点击都落在此区域内。是否点中你想要的东西，只能靠颜色、大小和没有文字来判断：区域内外观相同的其他东西可能会被点击，区域内的小弹窗也可能不会被发现。",
+      "gap": "从它查看画面到点击约有半秒，期间区域内发生的事情不会被看到。",
+      "stop": "停止方法：按 Esc，或移动鼠标。",
+      "place": "窗口 {width}x{height} 像素画面中 x {left} 到 {right}、y {top} 到 {bottom}：窗口的{where}，约占 {share}"
+    },
+    "where": {
+      "topLeft": "左上方",
+      "topMiddle": "上方中间",
+      "topRight": "右上方",
+      "middleLeft": "左侧中间",
+      "middle": "中间",
+      "middleRight": "右侧中间",
+      "bottomLeft": "左下方",
+      "bottomMiddle": "下方中间",
+      "bottomRight": "右下方"
+    },
+    "allow": {
+      "allow": "允许",
+      "takeOver": "接管",
+      "run": "运行",
+      "press": "按下",
+      "click": "点击",
+      "overwrite": "覆盖",
+      "save": "保存",
+      "send": "发送",
+      "delete": "删除",
+      "pay": "付款",
+      "submit": "提交",
+      "purchase": "购买",
+      "buy": "买下",
+      "enter": "输入",
+      "type": "键入",
+      "empty": "清空",
+      "remove": "移除",
+      "post": "发布",
+      "publish": "公开发布",
+      "transfer": "转移",
+      "confirm": "确认"
+    },
+    "step": {
+      "working": "正在操作",
+      "onOtherScreen": "{title}（在另一块屏幕上）",
+      "demoRead": "读取窗口",
+      "demoMenu": "打开“文件”菜单",
+      "demoExport": "点击“导出”",
+      "demoCheck": "检查已保存的文件",
+      "listApps": "列出正在运行的应用",
+      "look": "查看窗口",
+      "wait": "等待应用",
+      "nextTab": "切换到下一个标签页",
+      "previousTab": "切换到上一个标签页",
+      "zoomIn": "放大页面",
+      "zoomOut": "缩小页面",
+      "zoomReset": "恢复默认大小"
+    },
+    "done": {
+      "done": "已完成",
+      "allSteps": "已完成全部 {total} 步",
+      "someSteps": "已完成 {made} 步，共 {total} 步",
+      "nextTab": "已切换到下一个标签页。",
+      "previousTab": "已切换到上一个标签页。",
+      "zoomIn": "已放大。",
+      "zoomOut": "已缩小。",
+      "zoomReset": "已恢复默认大小。",
+      "shortcutSent": "已发送快捷键。",
+      "dryRun": "预览完成：{title}（未执行）。",
+      "skipped": "已跳过：{title}。",
+      "windowUnread": "未执行：发送快捷键前无法确认目标窗口。",
+      "windowChanged": "未执行：发送快捷键前目标窗口已改变。",
+      "titleChanged": "未执行：发送快捷键前目标窗口的标题已改变。",
+      "windowsChanged": "未执行：发送快捷键前浏览器窗口已改变。",
+      "otherApp": "未执行：隐私模式共享的不是目标窗口所在的应用。",
+      "incomplete": "未执行：窗口列表不完整，未能安全确认目标窗口。",
+      "missing": "未执行：目标浏览器窗口已不存在。",
+      "notInFront": "未执行：浏览器已不在前台，已停止发送快捷键。",
+      "ambiguous": "未执行：检测到多个匹配窗口，无法唯一确定目标窗口。",
+      "unsure": "未执行：未能确认目标浏览器窗口。",
+      "and": "{summary}\n\n{note}",
+      "notCleared": "openSkydive 无法确认 computer-use 驱动已结束此任务的代码留下的运行内容。如果电脑执行了你没有要求的操作，请按停止，或退出并重新启动 openSkydive。",
+      "withheld": "openSkydive 无法继续：computer-use 辅助程序没有确认已重新启动，因此这次运行的某一步可能已经点击。请重新开始任务。如果再次出现此消息，请退出并重新启动 openSkydive。",
+      "privateNow": "未执行：发送快捷键前隐私模式已开启。",
+      "lateCheck": "未执行：发送快捷键前确认目标窗口超时。"
+    },
+    "setup": {
+      "unreached": "无法连接 {address}：{why}",
+      "noChatAnswer": "{address} 没有返回对话回复：{answer}",
+      "helperUnusable": "助手的本机程序无法使用：{why}",
+      "noVoiceModel": "已设置 {variable}，但该路径下没有语音模型。",
+      "noVoicePackages": "未安装 Python 包：{names}。请参阅 docs/live-voice.md。",
+      "notTheFile": "GitHub 返回的文件与预期不符，因此未保留。请重试。",
+      "downloading": "语音模型正在下载。"
+    },
+    "local": {
+      "switchedOff": "已通过 {variable} 关闭",
+      "badChoice": "{variable}={value}：请使用 auto、mlx 或 torch",
+      "noBackend": "没有可用的本地模型后端：{why}",
+      "both": "{first}；{second}",
+      "mlxElsewhere": "MLX 需要 Apple 芯片，当前为 {system}",
+      "mlxMissing": "未安装 MLX（缺少 {names}）",
+      "torchMissing": "未安装 PyTorch（缺少 {names}）；安装方法：{guide}",
+      "torchMissingNoGpu": "未安装 PyTorch（缺少 {names}），也未找到可用的 GPU（{why}）；安装方法：{guide}",
+      "cpuByName": "没有 nvidia-smi；在 CPU 上每帧约需 1.9 秒，因此仅在设置 {setting} 时使用",
+      "noGpu": "PyTorch 未找到 GPU（{why}）",
+      "transformers": "PyTorch 后端需要 transformers {low} 或更高、低于 {high} 的版本（已安装 {version}）",
+      "noTransformers": "PyTorch 后端需要 transformers {low} 或更高、低于 {high} 的版本（尚未安装）",
+      "noFiles": "本机没有模型文件（{folder} 中缺少 {names}）；请按 docs/local-model.md 下载（约 4.5 GB）：{guide}",
+      "wrongFiles": "{folder} 中的 {names} 不是 {model} 的指定版本 {revision}",
+      "backgroundInput": "连续点击需要全局鼠标输入，后台输入已将其关闭",
+      "noText": "驱动程序在此无法识别文字",
+      "noTextNoOcr": "驱动程序在此无法识别文字，并且未安装 RapidOCR（{error}）；请运行 {command} 安装",
+      "noOcr": "未安装 RapidOCR（{error}）；请运行 {command} 安装",
+      "driversOcr": "此处使用驱动程序自带的文字识别",
+      "onCpu": "在 CPU 上，模型给出结果时画面已过去约 2 秒",
+      "noIdle": "此处无法读取桌面的空闲时间",
+      "classic": "已选择经典助手（{setting}）；只有默认助手 {agent} 使用本地模型",
+      "areaOff": "区域模式（region）无法运行：{why}",
+      "areaSlow": "区域模式每次循环都重新读取窗口，速度较慢：{why}",
+      "streamElsewhere": "屏幕流仅支持 macOS、X11 下的 Linux 和 Windows",
+      "streamX11": "屏幕流仅支持 X11，当前为{why}",
+      "wayland": " Wayland 会话：在此无法读取哪个应用位于前台",
+      "noDisplay": "没有 X11 显示器的环境（未设置 DISPLAY）",
+      "helperMissing": "缺少应用的屏幕流辅助程序（{path}）",
+      "helperNotBuilt": "屏幕流辅助程序尚未构建（{path}）；请运行 {command}",
+      "helperInUse": "无法使用 {path} 处的屏幕流辅助程序：有其他程序正从该位置运行；它退出后会被替换",
+      "helperBad": "无法使用复制到 {path} 的屏幕流辅助程序：{why}",
+      "helperChanged": "复制后内容发生了变化",
+      "notVerified": "其签名与 {name} 不符：{error}",
+      "notCopied": "无法将屏幕流辅助程序复制到 {path}：{error}"
+    }
+  },
+  "core": {
+    "setup": {
+      "accessibility": {
+        "on": "辅助功能：已对助手程序 {helper} 开启",
+        "off": "辅助功能：未对助手程序 {helper} 开启"
+      },
+      "screen": {
+        "on": "录屏：已对助手程序 {helper} 开启",
+        "off": "录屏：未对助手程序 {helper} 开启"
+      },
+      "permissionFix": "请打开 系统设置 → 隐私与安全性 → {pane}，开启 {helper}。菜单栏的“{item}”可直接打开该页面。如果已经开启，它可能属于另一份 {helper}：请运行 `{command}`，然后重新开启。",
+      "pane": {
+        "accessibility": "辅助功能",
+        "screen": "录屏与系统录音"
+      },
+      "permissions": "系统权限：{error}",
+      "session": {
+        "x11": "桌面会话：X11",
+        "wayland": "桌面会话：Wayland，助手在此无法截图、点击或输入",
+        "waylandFix": "请注销，并在登录界面选择 X11 会话（“GNOME on Xorg”或“Plasma (X11)”）。",
+        "noDisplay": "桌面会话：此终端中未找到显示器"
+      },
+      "model": {
+        "set": "模型：{model}",
+        "problem": "模型：{model}：{problem}",
+        "fix": "请到 设置 → 模型 选择模型。"
+      },
+      "key": {
+        "notNeeded": "模型密钥：{provider} 无需密钥",
+        "inEnvironment": "模型密钥：已在环境变量中找到 {variable}",
+        "inKeychain": "模型密钥：已在钥匙串中找到 {variable}",
+        "optional": "模型密钥：此服务器未设置 {variable}，{provider} 无需密钥也可使用",
+        "missing": "模型密钥：钥匙串和环境变量中均未找到 {variable}",
+        "fixMenuBar": "请在菜单栏的“{item}”中粘贴密钥，或设置环境变量 {variable}。",
+        "fixTray": "请在托盘菜单的“{item}”中粘贴密钥，或设置环境变量 {variable}。"
+      },
+      "runtime": {
+        "ready": "助手运行环境：已就绪",
+        "problem": "助手运行环境：{problem}",
+        "notWorking": "在 {path} 未找到或无法运行",
+        "fixWindows": "请在 PowerShell 中运行 scripts/setup-agent.ps1 来配置助手。",
+        "fixCheckout": "请运行一次 scripts/start.sh 来配置助手。",
+        "fixInstalled": "请用最新版本重新安装 openSkydive。"
+      },
+      "reply": {
+        "demo": "模型回复：未测试，演示模式不运行模型",
+        "noRuntime": "模型回复：未测试，助手运行环境未能启动",
+        "notReady": "模型回复：未测试，请先设置模型及其密钥",
+        "answered": "模型回复：{model} 已回复",
+        "failed": "模型回复：{reason}"
+      },
+      "localModel": {
+        "noRuntime": "快速本地模型：未检查，助手运行环境未能启动",
+        "notUsed": "快速本地模型：未使用：{reason}。",
+        "on": "快速本地模型：已开启（locate 和 watch_and_click；首次使用时加载模型）。",
+        "onWith": "快速本地模型：已开启（locate 和 watch_and_click；首次使用时加载模型）；{effect}。",
+        "locateOnly": "快速本地模型：locate 已开启，watch_and_click 未开启：{reason}。",
+        "off": "快速本地模型：未开启：{reason}。",
+        "noReason": "未说明原因",
+        "fix": "如需开启快速本地模型，请参阅 {guide}",
+        "fixInstalled": "上述命令适用于源码目录。已安装的应用请参阅 {guide}"
+      },
+      "realtime": "任务模型（{id}）：{message}",
+      "realtimeKeys": "请在模型页设置 {variables}。",
+      "realtimeUnavailable": "此系统不支持，请选择其他任务模型。",
+      "connection": {
+        "notTested": "已配置，未测试连接。",
+        "ok": "连接成功，已断开。",
+        "untestable": "此语音不支持连接测试。"
+      },
+      "voice": {
+        "row": "语音（{id}）：{message}",
+        "off": "演示模式和隐私模式下，云端语音关闭。",
+        "dictation": "已选择系统听写，无需云端语音。",
+        "keys": "请在语音页检查 {variables}。"
+      },
+      "speechModels": {
+        "installed": "本地语音模型已安装。",
+        "missing": "请在语音页下载缺少的语音模型。",
+        "unknown": "无法检查本地语音模型，请查看语音页。"
+      }
+    },
+    "microphone": {
+      "granted": "已获得麦克风权限。",
+      "notAsked": "尚未检查麦克风权限。请点击麦克风以请求权限。",
+      "look": "请在系统设置中检查麦克风权限。",
+      "off": "openSkydive 的麦克风权限未开启。请到 系统设置 → 隐私与安全性 → 麦克风 开启，也可以直接打字。",
+      "offOnWindows": "桌面应用的麦克风权限未开启。请到 设置 → 隐私和安全性 → 麦克风 开启“允许桌面应用访问麦克风”，也可以直接打字。"
+    },
+    "checks": {
+      "reopenSettings": "请重新打开设置，再检查当前配置。",
+      "reopenSetup": "请重新打开引导，再检查已保存的模型。",
+      "busy": "测试连接前，请先停止语音和任务，并退出演示模式和隐私模式。",
+      "failed": "配置检查失败，请重试。",
+      "modelFailed": "模型检查失败，请重试。"
+    },
+    "permissions": {
+      "notSetUp": "无法检查系统权限：请运行一次 scripts/start.sh 来配置助手。",
+      "unreadable": "无法读取权限检查结果。",
+      "noSettings": "无法打开系统设置。",
+      "noReset": "无法运行 tccutil：{error}"
+    },
+    "apps": {
+      "notSetUp": "无法列出运行中的应用：请运行一次 {script} 来配置助手。",
+      "unreadable": "无法读取运行中的应用列表。"
+    },
+    "open": {
+      "noKeyPage": "没有 {provider} 的密钥页面。",
+      "failed": "无法打开 {url}：{error}",
+      "gitHub": "无法打开 GitHub：{error}"
+    },
+    "keys": {
+      "addressFirst": "请先填写服务器地址，再填写密钥。",
+      "unknown": "openSkydive 不使用 {variable} 这个密钥",
+      "empty": "密钥为空"
+    },
+    "notes": {
+      "noApp": "请填写备注对应的应用。",
+      "noNote": "请先填写备注。",
+      "tooLong": "备注最多 {most} 个字符，当前为 {length} 个。",
+      "full": "{app} 已有 {most} 条备注，达到单个应用的上限。请先移除一条再添加。",
+      "tooManyApps": "最多可为 {most} 个应用保存备注。请先移除某个应用的备注再添加。",
+      "gone": "这条备注已不存在。",
+      "broken": "应用备注不符合规则：{reason}",
+      "unreadable": "无法读取应用备注：{error}",
+      "unsaved": "无法保存应用备注：{error}"
+    },
+    "settings": {
+      "workspaceId": "请按阿里云百炼显示的内容填写工作空间 ID：仅含小写字母、数字和短横线。",
+      "anotherVoice": "已保存的是另一种语音。请在语音页重新选择此语音。",
+      "privateMode": "隐私模式下无法使用 {model}。",
+      "notOnLinux": "{model} 暂不支持 Linux。",
+      "qwenNeeds": "通义千问 Omni 需要在终端环境中设置 {variables}。",
+      "streamingNeeds": "“边听边执行”需要 Gemini API 密钥。"
+    },
+    "unread": {
+      "place": "第 {line} 行第 {column} 列",
+      "file": "settings.json 无法完整读取（{place}）。",
+      "replaced": "{unread}你的上一次更改已替换该文件，被替换的文件保留为 {copy}。请在设置中检查你的选择。如需恢复被替换的文件，请修复该副本，改回 settings.json，然后打开面板。",
+      "goesOn": "openSkydive 继续使用之前的设置。",
+      "careful": "openSkydive 已以隐私模式启动，在 设置 → 隐私与安全 中更改之前不会开始任务。请同时检查模型和其他选择。",
+      "copied": "{used}{unread}副本保留为 {copy}，保存更改时会替换原文件。如果你修复了该文件，下次打开面板时 openSkydive 会使用它。",
+      "blocked": "{used}目前无法保存更改：openSkydive 无法读取和替换 settings.json（{error}）。请为你的账户授予该文件及其文件夹的访问权限，然后重新启动 openSkydive。也可以移走该文件，再到设置中重新选择，这会生成新文件。如果在此之前重新启动 openSkydive，它会使用默认设置：隐私模式关闭，“每次点击或按键前询问”关闭，任务历史开启。"
+    },
+    "dictation": {
+      "off": "这台 Mac 的听写未开启。请到 系统设置 → 键盘 → 听写 开启，然后重新打开 openSkydive，也可以直接打字。",
+      "noPermission": "openSkydive 的语音识别权限未开启。请到 系统设置 → 隐私与安全性 → 语音识别 开启，也可以直接打字。",
+      "noLanguage": "macOS 不支持 {locale} 的语音识别，请直接打字。",
+      "notOnThisMac": "这台 Mac 无法在本机识别 {locale} 语音，openSkydive 也不会将你的语音发送给 Apple。请到 系统设置 → 键盘 → 听写 添加该语言，也可以直接打字。",
+      "noListener": "openSkydive 在此系统上还没有内置听写。",
+      "stopped": "语音识别已中断：{description}。",
+      "notNow": "语音识别暂时不可用。",
+      "noAudio": "无法为语音识别设置音频。",
+      "noMicrophone": "未找到麦克风。",
+      "micNotStarted": "麦克风未能启动：{error}。"
+    },
+    "voice": {
+      "noAnswer": "助手运行环境没有响应。请重新安装 openSkydive，或在源码目录中运行 scripts/start.sh。",
+      "setUpFirst": "请先配置此语音。",
+      "downloading": "语音模型正在下载。",
+      "notStarted": "无法开始下载：{error}",
+      "cutShort": "下载在完成前中断，请重试。",
+      "failed": "无法下载模型：{error}",
+      "noAnswerOnWindows": "助手运行环境没有响应。请重新安装 openSkydive，或在 PowerShell 中运行 scripts/setup-agent.ps1。"
+    },
+    "update": {
+      "noRelease": "尚未发布任何版本",
+      "status": "GitHub 返回 {status}",
+      "unreachable": "无法连接 GitHub：{detail}",
+      "unreadable": "无法读取 GitHub 的响应：{detail}",
+      "noVersion": "标签 {tag} 不是版本号",
+      "otherLink": "链接 {url} 不在 GitHub 上",
+      "noStatus": "curl 未返回状态码",
+      "noWindowsFolder": "找不到 Windows 系统文件夹。",
+      "notRunning": "更新检查未在运行",
+      "taskRuns": "请先完成或停止当前任务，再安装。",
+      "othersOpen": "仍有程序在使用 openSkydive 的文件。请关闭另一个 openSkydive 或使用它的智能体，或等待语音模型下载完成，再安装。",
+      "newer": "{version} 已发布。请点击“立即检查”，再安装。",
+      "notHere": "此处无法安装更新。",
+      "otherVersion": "该版本的更新文件属于其他版本",
+      "tooLarge": "文件过大",
+      "noPrograms": "无法列出运行中的程序",
+      "noAddress": "{address} 不是有效地址：{error}",
+      "notReopened": "更新已安装，但 openSkydive 无法启动：{error}。请退出后重新打开。",
+      "none": "没有可用更新。"
+    },
+    "task": {
+      "seesLess": "你更改了助手可以查看的内容，因此此任务已结束。",
+      "callerLeft": "发起此任务的智能体已离开或放弃任务，因此任务已结束。",
+      "updating": "openSkydive 正在安装更新",
+      "notStarted": "无法启动助手：{error}",
+      "notReached": "无法连接助手：{error}",
+      "stuck": "无法恢复 openSkydive 的点击：{message}。如果一直如此，请重新启动。",
+      "stuckClicks": "面板可能无法点击（{error}）",
+      "stuckEsc": "Esc 键可能仍被占用（{error}）",
+      "stuckBoth": "{first}；{second}"
+    },
+    "device": {
+      "overflow": "麦克风发送音频的速度超过了传送速度。",
+      "stopped": "音频设备已停止（可能已拔出或被其他应用占用）。",
+      "unusable": "无法使用音频设备：{error}",
+      "noEcho": "回声消除不可用",
+      "echoNotStarted": "回声消除无法启动。{why}",
+      "noFormat": "没有可用的语音播放格式",
+      "none": "音频不可用",
+      "changed": "默认音频设备已更改。",
+      "notFound": "{what}：未找到设备。",
+      "gone": "{what}：设备已断开（可能已拔出）。",
+      "inUse": "{what}：其他应用正在独占该设备。",
+      "failed": "{what}：{error}（{code}）。",
+      "notActive": "{what}：默认设备未启用。",
+      "micStart": "麦克风未能启动",
+      "micStopped": "麦克风已停止",
+      "speakerStart": "扬声器未能启动",
+      "speakerStopped": "扬声器已停止",
+      "audioStart": "音频无法启动",
+      "noSpeaker": "没有扬声器",
+      "noMicrophone": "没有麦克风",
+      "echoStart": "回声消除无法启动",
+      "settingsUnread": "无法读取语音采集设置"
     }
   }
 }

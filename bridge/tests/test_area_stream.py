@@ -183,12 +183,12 @@ def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_
     # its own pixels; the area in screen points, for the windows over it
     assert module.started == [{"region": None, "window_id": 1, "scale": 1.0, "front_own": own,
                                "cover_area": (110, 70, 200, 200), "cover_own": own,
-                               "cover_pass": ("openSkydive ring", "openSkydive ink")}]
+                               "cover_pass": ("openSkydive ring", "openSkydive ink", "openSkydive names")}]
     module = Module([window()])
     open_window_stream(caption, "Board", (600, 500), module=module, mode="region")
     assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1, "scale": 1.0, "front_own": own,
                                "cover_area": (10.0, 20.0, 600.0, 500.0), "cover_own": own,
-                               "cover_pass": ("openSkydive ring", "openSkydive ink")}]  # no area: the window
+                               "cover_pass": ("openSkydive ring", "openSkydive ink", "openSkydive names")}]  # no area: the window
     assert open_window_stream(caption, "Board", (600, 500), module=Module([], offered="not macOS")) == "not macOS"
     assert "no on-screen window" in open_window_stream(caption, "Board", (600, 500), module=Module([]))
     assert "does not name its app" in open_window_stream("Window 0", "Board", (600, 500), module=Module([window()]))
@@ -249,7 +249,7 @@ def test_with_a_stale_cover_read_the_system_is_asked_with_cover_wait(monkeypatch
                                 module=module, system="darwin")
     assert opened.cover()[:2] == (True, None)  # the stand-in stream publishes nothing: the system is asked
     assert asked == [(1, (110, 70, 200, 200), "dev.thinkflowlab.openskydive", COVER_WAIT,
-                      ("openSkydive ring", "openSkydive ink"))]
+                      ("openSkydive ring", "openSkydive ink", "openSkydive names"))]
 
 
 def test_what_is_over_the_area_comes_from_the_helper_only_while_its_read_is_current():
@@ -312,7 +312,7 @@ def test_what_is_over_the_area_comes_from_the_helper_only_while_its_read_is_curr
 
 
 def test_only_openSkydives_click_through_overlays_are_left_out_and_they_are_the_apps_own():
-    """The titles left out are titles app.rs gives its windows (the ring's strips, the ink), so a renamed window
+    """The titles left out are titles app.rs gives its windows (the ring's strips, the ink, the names of the bar's buttons), so a renamed window
     fails here; the bar and the questions take clicks, the mascot does while the agent rests, and Settings and setup
     have a title in each interface language (src/i18n): none of those is among them.
     That the ring and the ink are click-through is the app's (shown through show_click_through on every system) and

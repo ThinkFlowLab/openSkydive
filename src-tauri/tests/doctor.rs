@@ -6,6 +6,7 @@ use openskydive_lib::doctor::*;
 use openskydive_lib::keys::KeySource;
 use openskydive_lib::model_ref::ModelRef;
 use openskydive_lib::permissions::Permissions;
+use openskydive_lib::said::Said;
 
 fn words(words: &[&str]) -> Vec<OsString> {
     words.iter().map(OsString::from).collect()
@@ -49,11 +50,11 @@ fn facts() -> Facts {
 }
 
 fn statuses(facts: &Facts) -> Vec<(Status, String)> {
-    lines(facts).into_iter().map(|l| (l.status, l.text)).collect()
+    lines(facts).into_iter().map(|l| (l.status, l.text.to_string())).collect()
 }
 
 fn fixes(facts: &Facts) -> Vec<String> {
-    lines(facts).into_iter().filter_map(|l| l.fix).collect()
+    lines(facts).into_iter().filter_map(|l| l.fix).map(|fix| fix.to_string()).collect()
 }
 
 #[test]
@@ -150,8 +151,8 @@ fn the_json_report_is_one_object_with_the_same_checks_and_fixes_as_the_text() {
     assert_eq!(reported.len(), checks.len());
     for (reported, check) in reported.iter().zip(&checks) {
         assert_eq!(reported["name"], check.name);
-        assert_eq!(reported["text"], check.text);
-        assert_eq!(reported["fix"], serde_json::json!(check.fix));
+        assert_eq!(reported["text"], check.text.english());
+        assert_eq!(reported["fix"], serde_json::json!(check.fix.as_ref().map(|fix| fix.english())));
     }
     let names: Vec<&str> = reported.iter().map(|check| check["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["desktop_session", "model", "model_key", "agent_runtime", "local_model"]);
@@ -344,7 +345,7 @@ fn a_ping_reports_the_answer_or_the_plain_reason_it_failed() {
         probe: Ok(Probe {
             ping: Some(Ping {
                 ok: true,
-                reason: String::new(),
+                reason: "".into(),
             }),
             ..clean()
         }),
@@ -394,7 +395,7 @@ fn the_probe_line_is_found_among_other_output() {
         Some(Probe {
             ping: Some(Ping {
                 ok: true,
-                reason: String::new()
+                reason: "".into()
             }),
             local_model: None,
             ..clean()
@@ -548,7 +549,7 @@ fn the_local_model_on_is_ok_says_it_loads_at_first_use_and_what_the_area_mode_do
     let line = with_local_model(Some(on()), false);
     assert_eq!((line.name, line.status), ("local_model", Status::Ok));
     assert_eq!(
-        line.text,
+        line.text.english(),
         "Fast local model: on (locate and watch_and_click; the model loads at its first use)."
     );
     let without_stream = with_local_model(
@@ -558,7 +559,7 @@ fn the_local_model_on_is_ok_says_it_loads_at_first_use_and_what_the_area_mode_do
         }),
         false,
     );
-    assert!(without_stream.text.ends_with("first use); the area mode (region) does not run: no X11."));
+    assert!(without_stream.text.english().ends_with("first use); the area mode (region) does not run: no X11."));
 }
 
 #[test]
@@ -571,10 +572,10 @@ fn the_local_model_off_is_a_warning_with_its_reason_and_the_guide_for_this_insta
     };
     let installed = with_local_model(Some(off.clone()), false);
     assert_eq!(installed.status, Status::Warn);
-    assert_eq!(installed.text, "Fast local model: off: no local model backend: PyTorch is not installed (torch missing).");
-    assert!(installed.fix.unwrap().ends_with("docs/local-model.md#with-the-installed-app"));
+    assert_eq!(installed.text.english(), "Fast local model: off: no local model backend: PyTorch is not installed (torch missing).");
+    assert!(installed.fix.unwrap().english().ends_with("docs/local-model.md#with-the-installed-app"));
     let checkout = with_local_model(Some(off), true);
-    assert!(checkout.fix.unwrap().ends_with("#1-install-a-backend-into-the-bridges-environment-in-a-checkout"));
+    assert!(checkout.fix.unwrap().english().ends_with("#1-install-a-backend-into-the-bridges-environment-in-a-checkout"));
 }
 
 #[test]
@@ -590,10 +591,10 @@ fn a_checkout_command_in_the_reason_is_said_to_be_for_a_checkout_in_an_installed
     };
     let installed = with_local_model(Some(no_ocr.clone()), false);
     assert_eq!(installed.status, Status::Warn);
-    assert!(installed.text.starts_with("Fast local model: locate is on; watch_and_click is off: the driver has no text"));
-    assert!(installed.fix.unwrap().starts_with("The command above is for a checkout. For the installed app, see "));
+    assert!(installed.text.english().starts_with("Fast local model: locate is on; watch_and_click is off: the driver has no text"));
+    assert!(installed.fix.unwrap().english().starts_with("The command above is for a checkout. For the installed app, see "));
     let checkout = with_local_model(Some(no_ocr), true);
-    assert!(checkout.fix.unwrap().starts_with("To turn on the fast local model, see "));
+    assert!(checkout.fix.unwrap().english().starts_with("To turn on the fast local model, see "));
 }
 
 #[test]
@@ -612,7 +613,7 @@ fn the_classic_agent_is_a_warning_first_even_with_both_tools_there() {
     );
     assert_eq!(line.status, Status::Warn);
     assert_eq!(
-        line.text,
+        line.text.english(),
         "Fast local model: not used: the classic agent is chosen (OPENSKYDIVE_AGENT=classic); only the default \
          agent, jiuwen, uses the local model."
     );
@@ -623,7 +624,7 @@ fn the_classic_agent_is_a_warning_first_even_with_both_tools_there() {
 fn the_local_model_unknown_is_a_warning_never_missing_so_the_setup_stays_healthy() {
     let line = with_local_model(None, false);
     assert_eq!(line.status, Status::Warn);
-    assert_eq!(line.text, "Fast local model: not checked, the agent runtime did not start");
+    assert_eq!(line.text.english(), "Fast local model: not checked, the agent runtime did not start");
     let facts = Facts {
         probe: Ok(Probe {
             local_model: None,
@@ -638,4 +639,111 @@ fn the_local_model_unknown_is_a_warning_never_missing_so_the_setup_stays_healthy
 fn an_older_bridge_without_the_local_model_still_parses() {
     let probe = parse_probe(r#"{"runtime": null, "model": null, "ping": null}"#).unwrap();
     assert_eq!(probe.local_model, None);
+}
+
+/// One setup for each thing a check can find.
+fn every_setup() -> Vec<Facts> {
+    let probed = |change: fn(&mut Probe)| {
+        let mut probe = clean();
+        change(&mut probe);
+        Facts { probe: Ok(probe), ping_asked: true, ..facts() }
+    };
+    let on_linux = |session| Facts { desktop: Desktop::Linux(session), ..facts() };
+    let with_key = |provider, key| Facts { model: model(provider), key, ..facts() };
+    let without_runtime = |desktop, checkout| Facts { desktop, checkout, probe: Err("not found".into()), ping_asked: true, ..facts() };
+    let off = Permissions { accessibility: false, screen: false };
+    vec![
+        facts(),
+        Facts { desktop: Desktop::MacOs(Ok(off)), ..facts() },
+        Facts { desktop: Desktop::MacOs(Err("Couldn't check.".into())), ..facts() },
+        on_linux(LinuxSession::X11),
+        on_linux(LinuxSession::Wayland),
+        on_linux(LinuxSession::NoDisplay),
+        with_key("openrouter", Some(("OPENROUTER_API_KEY", Some(KeySource::Environment)))),
+        with_key("openrouter", Some(("OPENROUTER_API_KEY", None))),
+        with_key("custom", Some(("OPENSKYDIVE_API_KEY", None))),
+        with_key("ollama", None),
+        without_runtime(Desktop::Windows, true),
+        without_runtime(Desktop::Linux(LinuxSession::X11), true),
+        without_runtime(Desktop::Windows, false),
+        Facts { model: ModelRef::demo(), key: None, ..probed(|_| {}) },
+        probed(|probe| probe.model = Some("Pick {model} again.".into())),
+        probed(|probe| probe.ping = Some(Ping { ok: true, reason: "".into() })),
+        probed(|probe| probe.ping = Some(Ping { ok: false, reason: "HTTP 401".into() })),
+        probed(|probe| probe.local_model = Some(LocalModel { stream: Some("no area mode".into()), ..on() })),
+        probed(|probe| probe.local_model = Some(LocalModel { watch_and_click: false, reason: Some("run scripts/x".into()), ..on() })),
+        probed(|probe| probe.local_model = Some(LocalModel { locate: false, reason: None, ..on() })),
+        probed(|probe| probe.local_model = Some(LocalModel { agent: false, reason: Some("classic".into()), ..on() })),
+    ]
+}
+
+#[test]
+fn the_text_and_json_reports_print_exactly_this() {
+    let place = if cfg!(target_os = "macos") { "menu bar's Permissions and key…" } else { "tray menu's Setup and keys…" };
+    let printed: String = every_setup()
+        .iter()
+        .map(|facts| {
+            let checks = lines(facts);
+            format!("{}{}\n", report(&checks, facts.ping_asked).0, json_report(&checks).0)
+        })
+        .collect();
+    let printed = printed.replace(&format!("Paste a key in the {place}"), "Paste a key in the <setup item>");
+    assert_eq!(printed, include_str!("doctor_reports.txt").replace("\r\n", "\n"));
+}
+
+#[test]
+fn each_check_goes_to_the_page_with_the_codes_of_its_sentences() {
+    let codes = |said: &Said, prefix: &str| said.code().is_some_and(|code| code.starts_with(prefix));
+    for facts in every_setup() {
+        for check in lines(&facts) {
+            assert!(codes(&check.text, "core.setup."), "{check:?}");
+            let bridge_said_it = check.name == "model_reply";
+            assert!(bridge_said_it || check.fix.iter().all(|fix| codes(fix, "core.setup.")), "{check:?}");
+        }
+    }
+    let no_key = Facts { key: Some(("OPENROUTER_API_KEY", None)), ..facts() };
+    let sent = serde_json::json!(lines(&no_key)[3]);
+    assert_eq!(sent["text"]["say"], serde_json::json!({ "code": "core.setup.key.missing", "values": { "variable": "OPENROUTER_API_KEY" } }));
+    let item = &sent["fix"]["say"]["values"]["item"]["say"]["code"];
+    assert_eq!(item, if cfg!(target_os = "macos") { "native.menu.permissions" } else { "native.menu.setup" });
+}
+
+#[test]
+fn a_check_says_whether_it_was_made_whatever_its_status() {
+    let reply = |facts: &Facts| lines(facts).pop().map(|line| (line.status, line.tested)).unwrap();
+    let demo = Facts { model: ModelRef::demo(), key: None, ping_asked: true, ..facts() };
+    assert_eq!(reply(&demo), (Status::Ok, false));
+    assert_eq!(reply(&Facts { ping_asked: true, ..facts() }), (Status::Warn, false));
+    let no_runtime = Facts { probe: Err("not found".into()), ping_asked: true, ..facts() };
+    assert_eq!(reply(&no_runtime), (Status::Warn, false));
+    let answered = |ok| {
+        let ping = Some(Ping { ok, reason: "HTTP 401".into() });
+        Facts { probe: Ok(Probe { ping, ..clean() }), ping_asked: true, ..facts() }
+    };
+    assert_eq!((reply(&answered(true)), reply(&answered(false))), ((Status::Ok, true), (Status::Missing, true)));
+}
+
+#[test]
+fn the_codes_of_the_bridge_go_on_to_the_page_and_change_nothing_that_is_printed() {
+    let say = |code: &str| serde_json::json!({ "code": code, "values": {} });
+    let plain = serde_json::json!({
+        "runtime": "r", "model": "m", "ping": { "ok": false, "reason": "p" },
+        "local_model": { "agent": true, "locate": true, "watch_and_click": false, "reason": "l", "stream": null },
+    });
+    let mut coded = plain.clone();
+    coded["say"] = serde_json::json!({ "runtime": say("failed.unpatched"), "model": say("failed.setKey") });
+    coded["ping"]["say"] = serde_json::json!({ "reason": say("failed.notAvailable") });
+    coded["local_model"]["say"] = serde_json::json!({ "reason": say("setup.onCpu") });
+    let checks = |line: &serde_json::Value| lines(&Facts { probe: Ok(parse_probe(&format!("noise\n{line}\n")).unwrap()), ping_asked: true, ..facts() });
+    let (old, new) = (checks(&plain), checks(&coded));
+    assert_eq!((report(&old, true), json_report(&old)), (report(&new, true), json_report(&new)));
+    let codes = |name: &str, value: &str| {
+        let row = serde_json::json!(new.iter().find(|line| line.name == name).unwrap());
+        row["text"]["say"]["values"][value]["say"]["code"].clone()
+    };
+    assert_eq!(codes("agent_runtime", "problem"), "failed.unpatched");
+    assert_eq!(codes("model", "problem"), "failed.setKey");
+    assert_eq!(codes("model_reply", "reason"), "failed.notAvailable");
+    assert_eq!(codes("local_model", "reason"), "setup.onCpu");
+    assert_eq!(new.last().unwrap().fix.as_ref().and_then(Said::code), Some("failed.notAvailable"));
 }

@@ -84,6 +84,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .messages import Message
+
 # Shared-memory layout; must match bridge/native/screen-stream/Sources/openskydive-screen-stream/main.swift.
 MAGIC = 0x5353534F  # "OSSS"
 VERSION = 2
@@ -248,7 +250,7 @@ def _verify(bundle: Path) -> str | None:
         capture_output=True, text=True, timeout=30,
     )
     if check.returncode:
-        return f"its signature does not verify as {IDENTIFIER}: {check.stderr.strip()[:200]}"
+        return Message("local.notVerified", name=IDENTIFIER, error=check.stderr.strip()[:200])
     return None
 
 
@@ -276,15 +278,14 @@ def install_helper(source: Path, target: Path, running=_running, verify=_verify,
         if dst.exists() and _same_tree(src, dst):
             return None
         if dst.exists() and running(target):
-            return (f"the screen stream helper at {dst} cannot be used: a program that is not this app's helper "
-                    "runs from there; it is replaced once it has exited")
+            return Message("local.helperInUse", path=str(dst))
         parent.mkdir(parents=True, exist_ok=True)
         copy(src, tmp)
         why = verify(tmp)
         if why:
-            return f"the screen stream helper copied to {dst} cannot be used: {why}"
+            return Message("local.helperBad", path=str(dst), why=why)
         if not _same_tree(src, tmp):  # changed after the copy: the signature check alone would let it through
-            return f"the screen stream helper copied to {dst} cannot be used: it changed after it was copied"
+            return Message("local.helperBad", path=str(dst), why=Message("local.helperChanged"))
         try:
             os.rename(dst, old)
         except FileNotFoundError:  # none yet, or another start moved it aside meanwhile
@@ -300,7 +301,7 @@ def install_helper(source: Path, target: Path, running=_running, verify=_verify,
             if not (dst.exists() and _same_tree(src, dst)):  # not another start that copied the same at once
                 raise
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        return f"could not copy the screen stream helper to {dst}: {error}"
+        return Message("local.notCopied", path=str(dst), error=str(error))
     finally:
         for leftover in (tmp, old):
             if leftover.is_symlink() or leftover.is_file():
@@ -319,23 +320,23 @@ def offered(system: str | None = None, helper: Path | None = None, env=None) -> 
     """
     system = system or sys.platform
     if system not in _BUILD:
-        return "the screen stream is offered on macOS, on Linux under X11 and on Windows only"
+        return Message("local.streamElsewhere")
     if system == "linux":
         from .x11 import session_problem
 
         problem = session_problem(env)
         if problem is not None:
-            return f"the screen stream is offered on X11 only, and this is {problem}"
+            return Message("local.streamX11", why=problem)
     path = helper or helper_path(system)
     bundled = bundled_helper() if system == "darwin" else None
     if helper is None and not os.environ.get(ENV) and bundled is not None:
         if not os.access(bundled, os.X_OK):
-            return f"the app's screen stream helper is missing ({bundled})"
+            return Message("local.helperMissing", path=str(bundled))
         why = install_helper(bundled, path)
         if why:
             return why
     if not os.access(path, os.X_OK):
-        return f"the screen stream helper is not built ({path}); run {_BUILD[system]}"
+        return Message("local.helperNotBuilt", path=str(path), command=_BUILD[system])
     return None
 
 

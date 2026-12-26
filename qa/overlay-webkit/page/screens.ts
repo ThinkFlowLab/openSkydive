@@ -1,8 +1,7 @@
 // Every screen of tests/screens.ts, drawn with the real stylesheet in one language. The driver asks what does not fit.
 import "../../../src/styles/glass.css";
-import { isRunning, type Phase } from "../../../src/core/overlayState";
 import { LOCALES, textIn } from "../../../src/i18n";
-import { SCREENS, type Tag } from "../../../tests/screens";
+import { farthest, overruns, SCREENS, stopGone, wordBoxes, type Tag } from "../../../tests/screens";
 
 // WebKit runs the timers of a page that is not on screen once a second. The screens only wait for what is next.
 const soon = new MessageChannel();
@@ -49,13 +48,16 @@ const tag: Tag = LOCALES.find(([listed]) => listed === language)?.[0] ?? "en";
 
 const wordsOf = (node: Element): string => [...node.childNodes].map((child) => (child instanceof Text ? child.data : "")).join("").trim();
 const hides = (overflow: string): boolean => overflow === "hidden" || overflow === "clip";
-/** Where the node's own words are, line by line. */
+/** Where the node's own words are, line by line; word by word where spaces are kept, since a space at the end of a line hangs out of its box. */
 function lines(node: Element): DOMRect[] {
-  return [...node.childNodes].filter((child) => child instanceof Text && child.data.trim() !== "").flatMap((text) => {
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    return [...range.getClientRects()];
-  });
+  const piece = getComputedStyle(node).whiteSpace === "pre-wrap" ? /\S+/g : /[^]+/g;
+  return [...node.childNodes].filter((child): child is Text => child instanceof Text && child.data.trim() !== "").flatMap((text) =>
+    [...text.data.matchAll(piece)].flatMap(({ 0: words, index }) => {
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + words.length);
+      return [...range.getClientRects()];
+    }));
 }
 const besides = (line: DOMRect, box: DOMRect): boolean => line.left < box.left - 1 || line.right > box.right + 1;
 const beyond = (line: DOMRect, box: DOMRect): boolean => line.top < box.top - 3 || line.bottom > box.bottom + 3;
@@ -78,8 +80,9 @@ function toldOnHover(node: HTMLElement): boolean {
 /** Whether the node's words run over what is beside it, or a box hides part of them. */
 function cut(node: HTMLElement): boolean {
   if (!forEyes(node) || toldOnHover(node)) return false;
-  const words = lines(node);
-  return words.some((line) => besides(line, node.getBoundingClientRect())) || hidden(words, node);
+  const words = wordBoxes(node);
+  if (overruns(words, node.getBoundingClientRect(), node)) return true;
+  return hidden(words, node);
 }
 /** The bar's window is as large as the bar itself (src/ui/barRoom.ts); the other windows are as wide as the page. */
 const windowBox = (): DOMRect => (part === "bar" ? root.getBoundingClientRect() : new DOMRect(0, 0, document.documentElement.clientWidth, Infinity));
@@ -99,7 +102,8 @@ const forEyes = (node: HTMLElement): boolean => getComputedStyle(node).clipPath 
 /** Whether a control or words cannot be seen. The input of a switch or a choice is drawn by its label. */
 function unseen(node: HTMLElement): boolean {
   if (!forEyes(node) || node.matches("label input") || !(isControl(node) || wordsOf(node) !== "")) return false;
-  return getComputedStyle(node).visibility !== "visible" || opacity(node) < 0.2 || small(node.getBoundingClientRect()) || lines(node).some(small);
+  const words = lines(node); // an older WebKit counts the break of a wrapped line as a line without width
+  return getComputedStyle(node).visibility !== "visible" || opacity(node) < 0.2 || small(node.getBoundingClientRect()) || (words.length > 0 && words.every(small));
 }
 /** Whether something else would get a click on the middle of this control. Only the part of the page in the window can be asked. */
 function covered(node: HTMLElement): boolean {
@@ -108,11 +112,6 @@ function covered(node: HTMLElement): boolean {
   const hit = document.elementFromPoint(left + width / 2, top + height / 2);
   return hit !== null && !node.contains(hit) && hit.closest("label")?.contains(node) !== true;
 }
-/** The screen on which clicks go through the bar: only the stop key ends the task there. */
-const NO_STOP = "clicks go through";
-/** Whether a task runs with no Stop on the screen. */
-const stopGone = (name: string, drawn: HTMLElement[]): boolean =>
-  name !== NO_STOP && isRunning(root.dataset["phase"] as Phase) && !drawn.some((node) => node.matches("button") && node.querySelector(".btn-label")?.textContent === textIn(tag).bar.buttons.stop.label);
 const crossing = (a: DOMRect, b: DOMRect): boolean =>
   Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4;
 /** What is left of an area inside every box around it that hides or scrolls the rest. */
@@ -163,7 +162,7 @@ const screens = {
       ["hint cut", hintCut], ["two lines", wraps], ["no picture", missing],
       ["not visible", unseen], ["covered", covered],
     ];
-    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, drawn) ? ["no Stop"] : []), ...errors];
+    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw === "cut" ? `cut (${farthest(wordBoxes(node), node.getBoundingClientRect())} px past its box)` : flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...errors];
   },
   /** The part of the page that has something on it. */
   extent(): number[] {

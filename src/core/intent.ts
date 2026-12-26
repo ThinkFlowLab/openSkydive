@@ -2,7 +2,7 @@ import type { AskPart, Chosen, Drawer } from "./overlayState";
 import type { Mode, OverlayMode, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
-export type Pane = "models" | "voice" | "privacy";
+export type Pane = "models" | "voice" | "shortcuts" | "privacy";
 
 /** What the panel, or a finished task's pill, offers. */
 export type PanelIntent =
@@ -16,8 +16,6 @@ export type PanelIntent =
   | { type: "toggleVoiceSound" }
   /** The next request starts a task of its own, not a follow-up of the last one. */
   | { type: "newTask" }
-  /** Shows a stopped task's notice again, with its Follow up. */
-  | { type: "unfold" }
   /** The microphone of a finished task's pill, with dictation: listens for what is next there, or stops. */
   | { type: "listen" }
   /** Dictation heard words that wait to be run by hand. */
@@ -33,7 +31,7 @@ export type PanelIntent =
 export type Intent =
   /**
    * `remote`: another agent's request opens the bar, which turns no cloud voice on. `followUp`: the next request goes on
-   * from the task just stopped.
+   * from the task that ended.
    */
   | { type: "open"; remote?: true; followUp?: true }
   | { type: "close" }
@@ -47,7 +45,6 @@ export type Intent =
   | { type: "pause" }
   /** `byKey`: with the shortcut that also pauses. */
   | { type: "resume"; byKey?: true }
-  | { type: "toggleContinuous" }
   | { type: "toggleMic" }
   /**
    * Turns cloud voice on or off. Only the person can give consent to continuous audio and to each screen scope.
@@ -55,6 +52,8 @@ export type Intent =
   | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
   /** Drops the request cloud voice has queued to start when the task ends. */
   | { type: "cancelVoiceQueue" }
+  /** Answers the number that cloud voice read back, if `id` is still the one on screen. */
+  | { type: "answerNumber"; id: string; yes: boolean }
   | { type: "replacePaused"; task: string; text: string }
   | { type: "setMode"; mode: OverlayMode }
   /** Another agent's request to set the person's mode, answered under `request`. It lasts until the app closes. */

@@ -27,10 +27,11 @@ export const isVoiceEar = (provider: unknown): provider is VoiceEar => VOICE_EAR
 /** How the person talks. Mirrors `VoiceSource` in src-tauri/src/settings.rs. */
 export type VoiceSource = "dictation" | VoiceProvider;
 
-/** Which of the bridge's own sentences a text is (bridge/openskydive_bridge/messages.json), and what stands in it. */
+/** Which sentence of the bridge (bridge/openskydive_bridge/messages.json) or of the core (src/i18n/en.json) a text is, and what stands in it. */
 export interface Say {
   code: string;
-  values: Record<string, string | number>;
+  /** A value that is itself a sentence has its own code: the bridge's alone, the core's beside the English. */
+  values: Readonly<Record<string, string | number | Say | { text: string; say: Say }>>;
 }
 
 /** `say` names, by field, the texts that a page can show in the interface's language. The field itself is in English. */
@@ -86,7 +87,6 @@ type EventBody =
    * bar could not be made clickable again.
    */
   | { type: "hands"; task: string; state: HandsState; agreement: string; until_ms?: number; notice?: string }
-  | { type: "undone"; task: string; summary: string }
   | { type: "done"; task: string; summary: string; steps: number }
   | { type: "failed"; task: string; reason: string; detail: string }
   | { type: "stopped"; task: string }
@@ -133,6 +133,11 @@ type EventBody =
   | { type: "voice_answer"; task: string; id: string; allow: boolean }
   /** A request said while a task ran, waiting to start when it ends by itself: the next one, and how many wait ("" and 0: none). */
   | { type: "voice_queue"; text: string; count: number }
+  /**
+   * A number that was heard once waits for the person's yes: the question, and what to do after an answer that was none
+   * ("" at first). `id` "": none waits. Sent only to a page that says `voice_number` in `ui`.
+   */
+  | { type: "voice_number"; id: string; question: string; note: string }
   /** Voice could not pass on something the person said; the bar shows it for a few seconds. */
   | { type: "voice_alert"; text: string }
   /** The bridge ends, since a run that was ended did not let go. What waited for it does not run by itself. */
@@ -145,7 +150,7 @@ export type SteerState = "taken" | "read" | "not_taken";
 const STEER_STATES: readonly SteerState[] = ["taken", "read", "not_taken"];
 
 /** What this overlay can show, sent with every request: it shows a confirm's picture, and allows none without it. */
-export type UiFeature = "confirm_picture";
+export type UiFeature = "confirm_picture" | "voice_number";
 export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 
 /**
@@ -184,6 +189,8 @@ export type AgentCommand =
   | { type: "get_ready" }
   /** On: the queued request that came now waits, as the person still goes through a guide. Off: they are through. */
   | { type: "voice_queue_wait"; on: boolean }
+  /** The person's click on the answer to a number read back. */
+  | { type: "voice_number_answer"; id: string; yes: boolean }
   /** The speaker button: off, Cloud voice still listens and says things on screen only. */
   | { type: "voice_sound"; on: boolean }
   | ({
@@ -197,6 +204,7 @@ export type AgentCommand =
       voice_answers?: boolean;
       /** Dictation could not vouch for quiet before this: a sentence may be under way. */
       voice_unheard?: true;
+      ui?: UiFeature[];
       /** The speaker button is off; without it the sound is on. */
       voice_sound?: false;
     } & (
@@ -229,7 +237,6 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   keys: { task: "string", active: "boolean" },
   pointer: { task: "string", active: "boolean" },
   hands: { task: "string", state: "string", agreement: "string" },
-  undone: { task: "string", summary: "string" },
   done: { task: "string", summary: "string", steps: "number" },
   failed: { task: "string", reason: "string", detail: "string" },
   stopped: { task: "string" },
@@ -246,6 +253,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_steer: { task: "string", text: "string" },
   voice_answer: { task: "string", id: "string", allow: "boolean" },
   voice_queue: { text: "string", count: "number" },
+  voice_number: { id: "string", question: "string", note: "string" },
   voice_alert: { text: "string" },
   helper_ended: { reason: "string" },
 };
@@ -303,7 +311,7 @@ const KNOWN_STATES: Partial<Record<string, readonly unknown[]>> = { steer: STEER
 
 const isSay = (value: unknown): value is Say =>
   isRecord(value) && typeof value["code"] === "string" && isRecord(value["values"]) &&
-  Object.values(value["values"]).every((each) => typeof each === "string" || typeof each === "number");
+  Object.values(value["values"]).every((each) => typeof each === "string" || typeof each === "number" || isSay(each) || (isRecord(each) && typeof each["text"] === "string" && isSay(each["say"])));
 
 /** Keeps the codes of the texts this event has, where they are as they should be. */
 function keepSays(sent: unknown, event: Record<string, unknown>): void {

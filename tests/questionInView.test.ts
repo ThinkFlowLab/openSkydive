@@ -268,14 +268,14 @@ describe("a failure under a long answer in the panel", () => {
 describe("the buttons in the panel", () => {
   it.each<[string, string, OverlayInput]>([["a question", "Skip", question], ["a failure", "Retry", failure]])("of %s are outside what scrolls, so they stay in view and nothing passes behind them", (_name, label, input) => {
     handle(...working, { type: "ui/open" }, input);
-    const button = [...root.querySelectorAll("button")].find((each) => each.textContent === label) as HTMLButtonElement;
+    const button = [...root.querySelectorAll("button")].find((each) => (each.getAttribute("aria-label") ?? each.textContent) === label) as HTMLButtonElement;
     expect(body().contains(button)).toBe(false);
     expect(button.closest("[hidden]")).toBeNull();
   });
 
   it("Pause and Stop are outside it too while the task runs; the request, time and tags go back to the steps after it", () => {
     const head = (): HTMLElement => part("[data-part=now-head]");
-    const stop = (): HTMLButtonElement | undefined => [...head().querySelectorAll("button")].find((each) => each.textContent === "Stop");
+    const stop = (): HTMLButtonElement | undefined => [...head().querySelectorAll("button")].find((each) => each.getAttribute("aria-label") === "Stop");
     handle(...working, { type: "ui/open" });
     for (const input of [question, { type: "paused", task: "t1", reason: "Paused", resumable: true }] as OverlayInput[]) {
       handle(input);
@@ -448,7 +448,7 @@ describe("a spoken yes to a question in the panel", () => {
     block = { top: 0, height: 120 };
     ask({ preview: "data:image/png;base64,iVBORw0KGgo=" });
     controller.handle({ type: "close" });
-    expect([...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Expand", "Skip", "Stop"]);
+    expect([...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Review", "Skip", "Stop", "Expand"]);
     yes();
     expect([answers(), root.querySelector("[data-part=panel]") === null, current.voiceAlert]).toEqual([[], false, TOO_EARLY]);
     controller.handle({ type: "answer", allow: false });
@@ -472,14 +472,14 @@ describe("a spoken yes to a question in the panel", () => {
 });
 
 describe("a question that comes back when the page is loaded again", () => {
-  const load = (defaultView: "pill" | "panel"): void => {
-    current = initialState({ defaultView });
-    handle({ type: "ui/pickUp", task: "t1", text: "Send the totals", at: 0, fromAgent: false, mode: "act" }, question);
+  const load = (): void => {
+    current = initialState();
+    handle({ type: "ui/pickUp", task: "t1", text: "Send the totals", at: 0, fromAgent: false, mode: "act" }, { type: "ui/open" }, question);
   };
 
   it("must be in view in the panel before it can be allowed", () => {
     block = { top: 800, height: 120 };
-    load("panel");
+    load();
     expect(allowKey()).toBeNull();
     pass(0);
     expect(body().scrollTop).toBe(620);
@@ -505,12 +505,13 @@ describe("a question too long for the pill", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("opens the panel, which allows it once all of it was in view, and goes back to the pill once answered", async () => {
+  it("waits in the pill for the panel, which allows it once all of it was in view, and goes back once answered", async () => {
     height(162);
     handle(...working, question);
     await nothing();
-    expect(current.view).toBe("panel");
-    expect(allowKey()).toBeNull();
+    expect([current.view, allowKey(), names()]).toEqual(["pill", null, ["Review", "Skip", "Stop", "Expand"]]);
+    handle({ type: "ui/open" });
+    expect([current.view, allowKey()]).toEqual(["panel", null]);
     handle({ type: "ui/answer", allow: false });
     expect(current.view).toBe("pill");
   });
@@ -520,7 +521,7 @@ describe("a question too long for the pill", () => {
     handle(...working, question);
     await nothing();
     height(20);
-    handle({ ...question, id: "c2" } as OverlayInput);
+    handle({ type: "ui/open" }, { ...question, id: "c2" } as OverlayInput);
     expect(current.view).toBe("panel");
     handle({ type: "ui/answer", allow: false });
     expect(current.view).toBe("pill");
@@ -534,7 +535,7 @@ describe("a question too long for the pill", () => {
     await nothing();
     expect(current.view).toBe("pill");
     expect(allowKey()).toBeNull();
-    expect(names()).toEqual(["Expand", "Skip", "Stop"]);
+    expect(names()).toEqual(["Review", "Skip", "Stop", "Expand"]);
     handle({ type: "ui/open" }, { type: "ui/close" });
     await nothing();
     expect([current.view, allowKey()]).toEqual(["pill", null]);
@@ -564,7 +565,7 @@ describe("an answer button whose label is a whole sentence", () => {
     handle(...working, { ...question, allow: label } as OverlayInput);
     const allow = part("[data-part=pill] .btn.primary");
     expect([allow.textContent, allow.title]).toEqual([label, label]);
-    expect([...part("[data-part=pill] .actions").children].slice(1).map((each) => each.textContent)).toEqual(["Skip", "Stop"]);
+    expect([...part("[data-part=pill] .actions").children].slice(1).map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Skip", "Stop", "Expand"]);
   });
 });
 

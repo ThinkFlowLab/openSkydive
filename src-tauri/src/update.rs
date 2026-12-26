@@ -6,6 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
+use crate::said::Said;
+
 pub const LATEST_RELEASE: &str = "https://api.github.com/repos/ThinkFlowLab/openSkydive/releases/latest";
 /// How often a check is due, and how often the watcher wakes to see whether one is.
 #[derive(Debug, Clone, Copy)]
@@ -100,17 +102,24 @@ impl Update {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckError {
-    #[error("no release is published yet")]
     NoRelease,
-    #[error("GitHub answered {0}")]
     Status(u16),
     /// `code` is curl's exit code, when curl ran.
-    #[error("could not reach GitHub: {detail}")]
-    Network { code: Option<i32>, detail: String },
-    #[error("could not read GitHub's answer: {0}")]
-    BadReply(String),
+    Network { code: Option<i32>, detail: Said },
+    BadReply(Said),
+}
+
+impl CheckError {
+    pub fn said(&self) -> Said {
+        match self {
+            CheckError::NoRelease => said!("core.update.noRelease"),
+            CheckError::Status(status) => said!("core.update.status", status = usize::from(*status)),
+            CheckError::Network { detail, .. } => said!("core.update.unreachable", detail = detail.clone()),
+            CheckError::BadReply(detail) => said!("core.update.unreadable", detail = detail.clone()),
+        }
+    }
 }
 
 /// Remembers the last failure, so a check that keeps failing the same way is logged once.
@@ -156,7 +165,7 @@ pub fn due(last: Option<SystemTime>, now: SystemTime, every: Duration) -> bool {
 /// The newer release for this system, or `None` when this version is the latest.
 pub fn newer(current: Version, release: &Release, os: Os) -> Result<Option<Update>, CheckError> {
     let latest = Version::parse(&release.tag_name)
-        .ok_or_else(|| CheckError::BadReply(format!("the tag {:?} is not a version", release.tag_name)))?;
+        .ok_or_else(|| CheckError::BadReply(said!("core.update.noVersion", tag = format!("{:?}", release.tag_name))))?;
     if latest <= current {
         return Ok(None);
     }
@@ -166,7 +175,7 @@ pub fn newer(current: Version, release: &Release, os: Os) -> Result<Option<Updat
         .find(|asset| asset.name == os.asset_name())
         .map_or(&release.html_url, |asset| &asset.browser_download_url);
     if !url.starts_with(LINK_PREFIX) {
-        return Err(CheckError::BadReply(format!("the link {url:?} is not on GitHub")));
+        return Err(CheckError::BadReply(said!("core.update.otherLink", url = format!("{url:?}"))));
     }
     Ok(Some(Update {
         version: release.tag_name.clone(),
@@ -182,7 +191,7 @@ pub trait Fetch {
 
 pub fn check(fetch: &dyn Fetch, current: Version, os: Os) -> Result<Option<Update>, CheckError> {
     let release: Release = match fetch.get(LATEST_RELEASE)? {
-        (200, body) => serde_json::from_str(&body).map_err(|e| CheckError::BadReply(e.to_string()))?,
+        (200, body) => serde_json::from_str(&body).map_err(|e| CheckError::BadReply(e.to_string().into()))?,
         (404, _) => return Err(CheckError::NoRelease),
         (status, _) => return Err(CheckError::Status(status)),
     };
@@ -195,14 +204,14 @@ pub fn check(fetch: &dyn Fetch, current: Version, os: Os) -> Result<Option<Updat
 pub enum LastCheck {
     NotYet,
     Done,
-    Failed(String),
+    Failed(Said),
 }
 
 impl From<&Result<Option<Update>, CheckError>> for LastCheck {
     fn from(result: &Result<Option<Update>, CheckError>) -> LastCheck {
         match result {
             Ok(_) => LastCheck::Done,
-            Err(error) => LastCheck::Failed(error.to_string()),
+            Err(error) => LastCheck::Failed(error.said()),
         }
     }
 }
@@ -317,11 +326,11 @@ impl Woken {
 }
 
 /// Has the watcher check now and waits until it has. An error means the watcher has stopped.
-pub fn check_now(wake: &Sender<Wake>) -> Result<(), String> {
-    const STOPPED: &str = "the update check is not running";
+pub fn check_now(wake: &Sender<Wake>) -> Result<(), Said> {
+    let stopped = || said!("core.update.notRunning");
     let (done, over) = mpsc::channel();
-    wake.send(Wake::CheckNow(done)).map_err(|_| STOPPED)?;
-    over.recv().map_err(|_| STOPPED.to_string())
+    wake.send(Wake::CheckNow(done)).map_err(|_| stopped())?;
+    over.recv().map_err(|_| stopped())
 }
 
 /// Wakes the watcher when the switch changed. An error means the watcher has stopped.
@@ -341,7 +350,7 @@ impl Fetch for Curl {
         let mut command = {
             let root = std::env::var_os("SystemRoot").ok_or_else(|| CheckError::Network {
                 code: None,
-                detail: "Cannot locate the Windows system folder.".into(),
+                detail: said!("core.update.noWindowsFolder"),
             })?;
             Command::new(std::path::PathBuf::from(root).join(r"System32\curl.exe"))
         };
@@ -356,16 +365,16 @@ impl Fetch for Curl {
         hide_console(&mut command);
         let output = command.output().map_err(|e| CheckError::Network {
             code: None,
-            detail: format!("curl: {e}"),
+            detail: format!("curl: {e}").into(),
         })?;
         if !output.status.success() {
             return Err(CheckError::Network {
                 code: output.status.code(),
-                detail: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+                detail: String::from_utf8_lossy(&output.stderr).trim().into(),
             });
         }
         split_status(&String::from_utf8_lossy(&output.stdout))
-            .ok_or_else(|| CheckError::BadReply("curl printed no status".into()))
+            .ok_or_else(|| CheckError::BadReply(said!("core.update.noStatus")))
     }
 }
 

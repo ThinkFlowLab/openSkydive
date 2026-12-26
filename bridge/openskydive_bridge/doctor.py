@@ -16,6 +16,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from openskydive_bridge import driver_patches
 from openskydive_bridge.failure import reason_for
+from openskydive_bridge.messages import Message, sentence_of, with_says
 from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env, for_provider, on_this_computer
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
@@ -109,11 +110,11 @@ def runtime_problem(load: Importer) -> str | None:
         try:
             driver_patches.require()
         except AgentFailed as error:
-            return str(error)
+            return sentence_of(error)
         reason = driver_patches.helper_problem(python)
     else:
         reason = load("computer_use.paths").installed_backend_unavailable_reason()
-    return f"The agent's native helper is not usable: {reason}" if reason else None
+    return Message("setup.helperUnusable", why=reason) if reason else None
 
 
 def _check_gemini_base(load: Importer, failures: dict[str, str]) -> None:
@@ -203,12 +204,15 @@ def _ping(settings: ModelSettings, env: Mapping[str, str], send: Sender) -> Ping
     try:
         answer = send(request, PING_TIMEOUT)
     except OSError as error:
-        return Ping(ok=False, reason=f"Couldn't reach {settings.api_base}: {reason_for(error)}")
+        return Ping(ok=False, reason=Message("setup.unreached", address=settings.api_base, why=reason_for(error)))
     except PingError as error:
         return Ping(ok=False, reason=reason_for(error))
     if not _is_chat_answer(answer, settings.client_provider == ANTHROPIC_CLIENT):
-        unexpected = PingError(f"{settings.api_base} did not send a chat answer: {answer[:200].decode(errors='replace')}")
-        return Ping(ok=False, reason=reason_for(unexpected))
+        said = answer[:200].decode(errors="replace")
+        unexpected = Message("setup.noChatAnswer", address=settings.api_base, answer=said)
+        reason = reason_for(PingError(str(unexpected)))
+        # An answer that names no known failure is told in its first line.
+        return Ping(ok=False, reason=reason if isinstance(reason, Message) else Message(unexpected.code, address=settings.api_base, answer=said.split("\n")[0].strip()).worded(reason))
     return Ping(ok=True, reason="")
 
 
@@ -243,10 +247,10 @@ def probe(ping: bool, env: Mapping[str, str], load: Importer, send: Sender) -> P
         settings = from_env(env)
     except MissingKey as error:
         # A missing key is the app's own check; a custom endpoint's address belongs to the model settings.
-        model = str(error) if error.variable == CUSTOM_BASE_VARIABLE else None
+        model = sentence_of(error) if error.variable == CUSTOM_BASE_VARIABLE else None
         return Probe(runtime=runtime, model=model, ping=None, local_model=found)
     except ConfigError as error:
-        return Probe(runtime=runtime, model=str(error), ping=None, local_model=found)
+        return Probe(runtime=runtime, model=sentence_of(error), ping=None, local_model=found)
     return Probe(runtime=runtime, model=None, ping=_ping(settings, env, send) if ping else None, local_model=found)
 
 
@@ -282,7 +286,8 @@ def _json(text: str) -> object:
 
 
 def report(result: Probe, redactor: Redactor) -> None:
-    print(json.dumps(scrub_tree(asdict(result), redactor.scrub)))
+    fields = {name: with_says(field, redactor.scrub) if isinstance(field, dict) else field for name, field in asdict(result).items()}
+    print(json.dumps(scrub_tree(with_says(fields, redactor.scrub), redactor.scrub)))
 
 
 def main() -> None:

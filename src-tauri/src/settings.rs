@@ -13,26 +13,7 @@ use crate::brain::Brain;
 use crate::language::{language_or_auto, Language};
 use crate::model_ref::ModelRef;
 use crate::providers::{self, ADDRESS_VARIABLE, SERVER_VARIABLE};
-
-/// Where the bar opens: the top of the screen, or under the tray icon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum Appearance {
-    /// A file with the old mascot style reads as this.
-    #[default]
-    #[serde(alias = "mascot")]
-    Pill,
-    Popover,
-}
-
-/// Where a task goes once it is sent: the steady pill, or the full panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum View {
-    #[default]
-    Pill,
-    Panel,
-}
+use crate::said::Said;
 
 /// How the overlay runs a task. Background is Act that leaves the app where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -128,10 +109,10 @@ pub struct QwenWorkspace {
 
 impl QwenWorkspace {
     /// The id becomes part of a host name, so it takes what the bridge takes there (`live_qwen.endpoint`).
-    pub fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), Said> {
         let inner = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
         let valid = (2..=63).contains(&self.id.len()) && self.id.bytes().all(inner) && !self.id.starts_with('-') && !self.id.ends_with('-');
-        valid.then_some(()).ok_or_else(|| "Enter the workspace ID as Model Studio shows it: small letters, digits and dashes.".into())
+        valid.then_some(()).ok_or_else(|| said!("core.settings.workspaceId"))
     }
 }
 
@@ -195,15 +176,13 @@ pub struct Settings {
     /// Off (`Configured`) until the person picks a brain here; never in effect in Private mode (`brain`).
     #[serde(deserialize_with = "known_or_default")]
     pub task_model: TaskModel,
-    #[serde(deserialize_with = "known_or_default")]
-    pub appearance: Appearance,
     pub show_mascot: bool,
-    #[serde(deserialize_with = "known_or_default")]
-    pub default_view: View,
     /// The mode the person last picked in the overlay, which starts in it.
     #[serde(deserialize_with = "known_or_default")]
     pub mode: OverlayMode,
     pub mic_on: bool,
+    /// Dictation listens again after each task of the person's.
+    pub keep_listening: bool,
     pub confirm_risky: bool,
     /// Ask before every step that clicks or types, not only the ones that look risky.
     pub confirm_all: bool,
@@ -304,26 +283,19 @@ struct Known {
     /// Whether the file was wrong since the last save.
     was_wrong: bool,
     /// Where the file was wrong, until the person is told.
-    untold: Option<String>,
+    untold: Option<Said>,
 }
 
 enum Parsed {
     Whole(Settings),
     /// `readable`: what is left of the file, and careful choices for the rest.
-    Damaged { readable: Settings, place: String },
+    Damaged { readable: Settings, place: Said },
 }
 
 impl FileStore {
     pub fn new(path: PathBuf) -> Self {
         Self { path, known: Mutex::default() }
     }
-}
-
-/// What a change of settings does to the windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LookChange {
-    pub moves_bar: bool,
-    pub mascot: bool,
 }
 
 impl Default for Settings {
@@ -339,11 +311,10 @@ impl Default for Settings {
             server_addresses: BTreeMap::new(),
             qwen_workspace: None,
             task_model: TaskModel::default(),
-            appearance: Appearance::default(),
             show_mascot: true,
-            default_view: View::default(),
             mode: OverlayMode::default(),
             mic_on: true,
+            keep_listening: false,
             confirm_risky: true,
             confirm_all: false,
             pause_on_input: true,
@@ -412,7 +383,7 @@ impl Settings {
     }
 
     /// Why these settings cannot be saved over `before`, in words for the person.
-    pub fn check_since(&self, before: &Settings) -> Result<(), String> {
+    pub fn check_since(&self, before: &Settings) -> Result<(), Said> {
         match &self.qwen_workspace {
             Some(workspace) if self.qwen_workspace != before.qwen_workspace => workspace.check(),
             _ => Ok(()),
@@ -492,19 +463,15 @@ impl Settings {
 
     /// Cloud voice as the person left its switch: on with `source`, or off. A voice that is not the saved one is
     /// refused: another one would start with the bar.
-    pub fn with_voice_on(self, source: Option<VoiceSource>) -> Result<Self, String> {
+    pub fn with_voice_on(self, source: Option<VoiceSource>) -> Result<Self, Said> {
         if source.is_some_and(|on| on != self.cloud_voice()) {
-            return Err("another voice is saved. Pick this one again under Voice.".into());
+            return Err(said!("core.settings.anotherVoice"));
         }
         Ok(Settings { voice_on: Some(source.is_some()), ..self })
     }
 
-    /// What changes on screen when going to `after`. Only what changed is touched.
-    pub fn look_change(&self, after: &Settings) -> LookChange {
-        LookChange {
-            moves_bar: self.appearance != after.appearance,
-            mascot: self.show_mascot != after.show_mascot,
-        }
+    pub fn switches_mascot(&self, after: &Settings) -> bool {
+        self.show_mascot != after.show_mascot
     }
 
     /// Whether an agent that was started with this shared app, or with none and so all of them, sees no more than these
@@ -573,7 +540,7 @@ fn json_in(bytes: &[u8]) -> &[u8] {
 fn parse(bytes: &[u8]) -> Parsed {
     let json = json_in(bytes);
     // Only the place: the parser's own words can quote the file.
-    let place = |error: serde_json::Error| format!("line {}, column {}", error.line(), error.column());
+    let place = |error: serde_json::Error| said!("core.unread.place", line = error.line(), column = error.column());
     let fields = match serde_json::from_slice::<Fields>(json) {
         Ok(fields) => fields,
         Err(error) => return Parsed::Damaged { readable: Settings::careful(), place: place(error) },
@@ -679,41 +646,26 @@ fn write_in_place(target: &Path, bytes: &[u8]) -> io::Result<()> {
 
 impl FileStore {
     /// Where the file is wrong, while the person was not told.
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Said> {
         self.known.lock().unwrap().untold.clone()
     }
 
     /// What to tell the person about the file, once for each time it goes wrong, true as it is asked for.
-    pub fn untold_problem(&self) -> Option<String> {
+    pub fn untold_problem(&self) -> Option<Said> {
         self.load();
         let mut known = self.known.lock().unwrap();
         let place = known.untold.take()?;
-        let unread = format!("settings.json could not be read in full ({place}).");
+        let unread = said!("core.unread.file", place = place);
         if known.instead.is_none() {
-            return Some(format!(
-                "{unread} Your last change replaced it, and the replaced file is kept as {UNREADABLE_COPY}. \
-                 Check your choices in Settings. To use the replaced file again, repair that copy, put it back as \
-                 settings.json, then open the bar."
-            ));
+            return Some(said!("core.unread.replaced", unread = unread, copy = UNREADABLE_COPY));
         }
         let used = match known.good {
-            Some(_) => "openSkydive goes on with the choices it had before.",
-            None => {
-                "openSkydive started with Private mode on, and no task starts until you change that in Settings → \
-                 Privacy and safety. Check your model and other choices too."
-            }
+            Some(_) => said!("core.unread.goesOn"),
+            None => said!("core.unread.careful"),
         };
         Some(match fs::read(&self.path).and_then(|bytes| self.keep_copy(&bytes)) {
-            Ok(()) => format!(
-                "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it. \
-                 If you repair the file, openSkydive uses it the next time you open the bar."
-            ),
-            Err(why) => format!(
-                "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({why}). Give your \
-                 account access to the file and its folder, then start openSkydive again. Or move the file away and \
-                 choose again in Settings, which makes a new file. If you start openSkydive again before that, it uses \
-                 its defaults: Private mode off, “Ask before every click” off and History on."
-            ),
+            Ok(()) => said!("core.unread.copied", used = used, unread = unread, copy = UNREADABLE_COPY),
+            Err(why) => said!("core.unread.blocked", used = used, error = why.to_string()),
         })
     }
 
@@ -802,7 +754,7 @@ impl SettingsStore for FileStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return known.instead.as_ref().unwrap_or(known.good.get_or_insert_default()).clone();
             }
-            Err(error) => (Settings::careful(), error.to_string()),
+            Err(error) => (Settings::careful(), error.to_string().into()),
         };
         if known.instead.is_none() {
             known.untold = Some(place);
@@ -866,13 +818,11 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_the_top_pill_with_the_mic_on_and_confirmations_on() {
+    fn defaults_have_the_mic_on_and_confirmations_on() {
         let settings = Settings::default();
-        assert_eq!(settings.appearance, Appearance::Pill);
         assert!(settings.mic_on && settings.confirm_risky && settings.keep_history);
         assert!(!settings.mcp_enabled && !settings.private_mode);
         assert!(!settings.confirm_all);
-        assert_eq!(settings.default_view, View::Pill);
         assert!(settings.pause_on_input);
     }
 
@@ -902,8 +852,8 @@ mod tests {
         store.save(&Settings::default()).unwrap();
         for (before, after) in [
             (
-                serde_json::json!({"appearance":"popover","workInBackground":true,"fromNewerVersion":1}),
-                serde_json::json!({"appearance":"popover","mode":"background","fromNewerVersion":1}),
+                serde_json::json!({"keepHistory":false,"workInBackground":true,"fromNewerVersion":1}),
+                serde_json::json!({"keepHistory":false,"mode":"background","fromNewerVersion":1}),
             ),
             (serde_json::json!({"keepHistory":false,"workInBackground":false}), serde_json::json!({"keepHistory":false})),
             (serde_json::json!({"mode":"dry","workInBackground":true}), serde_json::json!({"mode":"dry"})),
@@ -929,16 +879,6 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_can_be_chosen_and_is_stored_in_lowercase() {
-        let settings = Settings {
-            default_view: View::Panel,
-            ..Settings::default()
-        };
-        let json = serde_json::to_value(&settings).unwrap();
-        assert_eq!(json["defaultView"], "panel");
-    }
-
-    #[test]
     fn a_missing_file_loads_defaults() {
         let (_dir, store) = store();
         assert_eq!(store.load(), Settings::default());
@@ -948,7 +888,6 @@ mod tests {
     fn what_is_saved_is_loaded_back() {
         let (_dir, store) = store();
         let mut settings = Settings {
-            appearance: Appearance::Popover,
             show_mascot: false,
             ..Settings::default()
         };
@@ -958,33 +897,41 @@ mod tests {
     }
 
     #[test]
-    fn a_file_with_the_mascot_style_keeps_its_other_settings_and_shows_the_bar_and_the_mascot() {
+    fn keep_listening_is_saved_and_off_in_a_file_from_before_it() {
         let (_dir, store) = store();
-        store.save(&Settings::default()).unwrap();
-        fs::write(&store.path, r#"{"appearance":"mascot","defaultView":"panel","privateMode":true}"#).unwrap();
-        let loaded = store.load();
-        assert_eq!((loaded.appearance, loaded.show_mascot), (Appearance::Pill, true));
-        assert_eq!((loaded.default_view, loaded.private_mode), (View::Panel, true));
+        let on = Settings { keep_listening: true, ..Settings::default() };
+        store.save(&on).unwrap();
+        assert_eq!(store.load(), on);
+        assert_eq!(serde_json::to_value(&on).unwrap()["keepListening"], true);
+        fs::write(&store.path, r#"{"micOn":true}"#).unwrap();
+        assert!(!store.load().keep_listening && !Settings::default().keep_listening);
     }
 
     #[test]
-    fn a_file_from_before_the_mascot_switch_shows_the_mascot() {
-        let (_dir, store) = store();
-        store.save(&Settings::default()).unwrap();
-        fs::write(&store.path, r#"{"appearance":"popover"}"#).unwrap();
-        let loaded = store.load();
-        assert_eq!((loaded.appearance, loaded.show_mascot), (Appearance::Popover, true));
-    }
-
-    #[test]
-    fn the_bar_and_the_mascot_change_apart_from_each_other() {
+    fn only_its_own_switch_shows_or_hides_the_mascot() {
         let before = Settings::default();
-        let moved = Settings { appearance: Appearance::Popover, ..before.clone() };
-        let alone = Settings { show_mascot: false, ..before.clone() };
-        assert_eq!(before.look_change(&before), LookChange { moves_bar: false, mascot: false });
-        assert_eq!(before.look_change(&moved), LookChange { moves_bar: true, mascot: false });
-        assert_eq!(before.look_change(&alone), LookChange { moves_bar: false, mascot: true });
-        assert_eq!(alone.look_change(&before), LookChange { moves_bar: false, mascot: true });
+        let hidden = Settings { show_mascot: false, ..before.clone() };
+        assert!(before.switches_mascot(&hidden) && hidden.switches_mascot(&before));
+        assert!(!before.switches_mascot(&Settings { mic_on: false, ..before.clone() }));
+    }
+
+    /// The bar has one place and one size to start a task in: a file that still names another is a whole file.
+    #[test]
+    fn a_file_with_a_place_or_a_view_for_the_bar_loads_whole_and_the_next_save_drops_both() {
+        let (_dir, store) = store();
+        for (appearance, view) in [("\"mascot\"", "\"panel\""), ("\"popover\"", "\"pill\""), ("\"island\"", "7"), ("null", "null")] {
+            let file = format!(r#"{{"appearance":{appearance},"defaultView":{view},"privateMode":true}}"#);
+            let Parsed::Whole(loaded) = parse(file.as_bytes()) else { panic!("{file} was read as damaged") };
+            let expected = Settings { private_mode: true, ..Settings::default() };
+            assert_eq!(loaded, expected);
+            assert!(loaded.show_mascot, "a file from before the mascot's switch shows it");
+            written(&store);
+            fs::write(&store.path, file).unwrap();
+            store.save(&store.load()).unwrap();
+            let kept = fs::read_to_string(&store.path).unwrap();
+            assert!(!kept.contains("appearance") && !kept.contains("defaultView"));
+            assert_eq!(store.load(), expected);
+        }
     }
 
     fn custom(address: Option<&str>) -> Settings {
@@ -1106,7 +1053,7 @@ mod tests {
         fn get(&self, variable: &str) -> Option<String> {
             self.0.lock().unwrap().get(variable).cloned()
         }
-        fn set(&self, variable: &str, key: &str) -> Result<(), String> {
+        fn set(&self, variable: &str, key: &str) -> Result<(), Said> {
             self.0.lock().unwrap().insert(variable.into(), key.into());
             Ok(())
         }
@@ -1404,20 +1351,6 @@ mod tests {
     }
 
     #[test]
-    fn a_look_only_a_newer_version_knows_resets_nothing_else() {
-        let (_dir, store) = store();
-        let good = written(&store);
-        for (from, to) in [
-            (r#""appearance": "pill""#, r#""appearance": "island""#),
-            (r#""defaultView": "pill""#, r#""defaultView": "sidebar""#),
-        ] {
-            assert!(good.contains(from));
-            fs::write(&store.path, good.replace(from, to)).unwrap();
-            assert_eq!(store.load(), guarded(), "{to}");
-        }
-    }
-
-    #[test]
     fn a_file_saved_with_a_byte_order_mark_reads_as_written() {
         let (_dir, store) = store();
         let good = written(&store);
@@ -1464,7 +1397,8 @@ mod tests {
         for _ in 0..2 {
             fs::write(&store.path, good.replace(r#""micOn": false"#, r#""micOn": "sk-secret""#)).unwrap();
             let told = store.untold_problem().unwrap();
-            assert!(told.contains("line ") && !told.contains("sk-secret"), "{told}");
+            let sent = serde_json::to_string(&told).unwrap();
+            assert!(sent.contains("line ") && !sent.contains("sk-secret"), "{sent}");
             assert_eq!(store.untold_problem(), None);
             store.save(&guarded()).unwrap();
             assert_eq!(store.untold_problem(), None);
@@ -1478,8 +1412,8 @@ mod tests {
         store.save(&mine).unwrap();
         fs::write(&store.path, "{").unwrap();
         assert_eq!(store.load(), mine, "the core, the bar and an open Settings window go on with the same choices");
-        assert!(store.problem().is_some_and(|place| place.contains("line 1")));
-        let told = store.untold_problem().unwrap();
+        assert!(store.problem().is_some_and(|place| place.english().contains("line 1")));
+        let told = store.untold_problem().unwrap().to_string();
         assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
         assert!(told.contains("If you repair the file, openSkydive uses it the next time you open the bar."), "{told}");
         store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
@@ -1504,7 +1438,7 @@ mod tests {
             fs::write(&store.path, "{").unwrap();
             let store = if broke_at_the_start { restarted(&store) } else { store };
             store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
-            let told = store.untold_problem().unwrap();
+            let told = store.untold_problem().unwrap().to_string();
             assert!(told.contains("Your last change replaced it"), "{told}");
             assert!(!told.contains("If you repair the file"), "openSkydive never reads the copy: {told}");
             assert!(told.contains("repair that copy, put it back as settings.json, then open the bar"), "{told}");
@@ -1524,7 +1458,7 @@ mod tests {
         written(&store);
         fs::write(&store.path, "{").unwrap();
         let store = restarted(&store);
-        let told = store.untold_problem().unwrap();
+        let told = store.untold_problem().unwrap().to_string();
         assert!(told.contains("started with Private mode on") && told.contains("saving a change replaces it"), "{told}");
         assert_eq!(fs::read_to_string(store.path.with_file_name(UNREADABLE_COPY)).unwrap(), "{");
         store.save(&guarded()).unwrap();
@@ -1547,7 +1481,7 @@ mod tests {
                 fs::write(&store.path, if text == "good" { &good } else { text }).unwrap();
                 mode(&store.path, access);
                 let store = restarted(&store);
-                let told = store.untold_problem().unwrap();
+                let told = store.untold_problem().unwrap().to_string();
                 assert!(told.contains("No change can be saved yet") && !told.contains("saving a change"), "{told}");
                 assert!(told.contains("Give your account access") && told.contains("move the file away"), "{told}");
                 assert!(told.contains("Private mode off, “Ask before every click” off and History on"), "{told}");
@@ -1560,7 +1494,7 @@ mod tests {
                     let store = restarted(&store);
                     let named = store.untold_problem();
                     assert_eq!(named.is_none(), text == "good");
-                    if let Some(told) = named {
+                    if let Some(told) = named.as_ref().map(Said::english) {
                         assert!(told.contains("If you repair the file, openSkydive uses it the next time you open the bar."), "{told}");
                         fs::write(&store.path, &good).unwrap();
                         assert_eq!(store.load(), guarded(), "as the bar opens");
@@ -1589,13 +1523,13 @@ mod tests {
         fs::write(&store.path, "{").unwrap();
         mode(&dir.path().join("nested"), 0o500);
         let stuck = restarted(&store);
-        let told = stuck.untold_problem().unwrap();
+        let told = stuck.untold_problem().unwrap().to_string();
         let refused = stuck.save(&guarded());
         mode(&dir.path().join("nested"), 0o700);
         assert!(told.contains("access to the file and its folder"), "{told}");
         assert!(refused.is_err() && fs::read_to_string(&store.path).unwrap() == "{");
         let again = restarted(&store);
-        assert!(again.untold_problem().unwrap().contains("saving a change replaces it"));
+        assert!(again.untold_problem().unwrap().english().contains("saving a change replaces it"));
         again.save(&guarded()).unwrap();
         assert_eq!(restarted(&store).load(), guarded());
     }
@@ -1641,7 +1575,7 @@ mod tests {
         fs::create_dir_all(store.path.parent().unwrap()).unwrap();
         fs::write(&store.path, "{").unwrap();
         assert_eq!(store.load(), Settings::default());
-        let told = store.untold_problem().unwrap();
+        let told = store.untold_problem().unwrap().to_string();
         assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
     }
 
@@ -1855,9 +1789,7 @@ mod tests {
         let expected = Settings {
             model: ModelRef::parse("ollama/qwen3-vl").unwrap(),
             custom_address: Some("http://127.0.0.1:9/v1".into()),
-            appearance: Appearance::Popover,
             show_mascot: false,
-            default_view: View::Panel,
             mic_on: false,
             confirm_risky: false,
             confirm_all: true,
@@ -1882,9 +1814,9 @@ mod tests {
     fn a_file_from_an_older_version_keeps_what_it_has_and_fills_the_rest() {
         let (_dir, store) = store();
         store.save(&Settings::default()).unwrap();
-        fs::write(&store.path, r#"{"appearance":"popover","someRemovedField":1}"#).unwrap();
+        fs::write(&store.path, r#"{"keepHistory":false,"someRemovedField":1}"#).unwrap();
         let loaded = store.load();
-        assert_eq!(loaded.appearance, Appearance::Popover);
+        assert!(!loaded.keep_history);
         assert_eq!(loaded.model, Settings::default().model);
     }
 

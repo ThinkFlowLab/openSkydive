@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 
 use crate::remote::reply_id;
+use crate::said::Said;
 
 #[derive(Debug, Default)]
 pub struct TaskTracker {
@@ -11,7 +12,7 @@ pub struct TaskTracker {
     /// The task the core ended itself: what its bridge still says of it comes too late.
     gone: Option<String>,
     /// Why the bridge said it ends itself: the reason for the task that is lost with it.
-    last_words: Option<String>,
+    last_words: Option<Said>,
 }
 
 const STARTS: [&str; 3] = ["start", "follow_up", "drive"];
@@ -35,9 +36,9 @@ fn steers(line: &str) -> bool {
     serde_json::from_str::<Value>(line).is_ok_and(|value| value.get("steer").and_then(Value::as_bool) == Some(true))
 }
 
-fn last_words(line: &str) -> Option<String> {
+fn last_words(line: &str) -> Option<Said> {
     let value: Value = serde_json::from_str(line).ok()?;
-    (value.get("type")? == "helper_ended").then_some(value.get("reason")?.as_str()?.to_string())
+    (value.get("type")? == "helper_ended").then(|| Said::field(&value, "reason")).flatten()
 }
 
 impl TaskTracker {
@@ -49,7 +50,7 @@ impl TaskTracker {
     /// The `failed` event for the live task as its bridge ends, if there is one: with the bridge's reason, when it gave one.
     pub fn bridge_ended(&mut self) -> Option<String> {
         let said = self.last_words.take();
-        self.failure(said.as_deref().unwrap_or("The agent stopped unexpectedly"))
+        self.failure(said.unwrap_or_else(|| said!("failed.agentStopped")))
     }
 
     /// Call with every command line handed to the bridge.
@@ -81,7 +82,7 @@ impl TaskTracker {
     }
 
     /// Ends the live task from here, if there is one: the `stop` for its bridge and the `failed` event for the overlay.
-    pub fn end(&mut self, reason: &str) -> Option<(String, String)> {
+    pub fn end(&mut self, reason: impl Into<Said>) -> Option<(String, String)> {
         let task = self.live.clone()?;
         let stop = json!({ "dir": "command", "type": "stop", "task": task });
         self.gone = Some(task);
@@ -89,15 +90,11 @@ impl TaskTracker {
     }
 
     /// The `failed` event for the live task, if there is one. The task is then over.
-    pub fn failure(&mut self, reason: &str) -> Option<String> {
+    pub fn failure(&mut self, reason: impl Into<Said>) -> Option<String> {
         let task = self.live.take()?;
-        let event = json!({
-            "dir": "event",
-            "type": "failed",
-            "task": task,
-            "reason": reason,
-            "detail": "something may have changed; check the app",
-        });
+        let mut event = json!({ "dir": "event", "type": "failed", "task": task });
+        reason.into().put(&mut event, "reason");
+        said!("after.mayHaveChanged").put(&mut event, "detail");
         Some(event.to_string())
     }
 }
@@ -127,6 +124,7 @@ mod tests {
         assert_eq!(event["task"], "t1");
         assert_eq!(event["reason"], "Agent stopped unexpectedly");
         assert_eq!(event["detail"], "something may have changed; check the app");
+        assert_eq!(event["say"], json!({ "detail": { "code": "after.mayHaveChanged", "values": {} } }));
     }
 
     #[test]
@@ -228,6 +226,23 @@ mod tests {
         assert_eq!(tracker.bridge_ended(), None);
         tracker.sent(START);
         assert_eq!(failure(&tracker.bridge_ended().unwrap())["reason"], "The agent stopped unexpectedly");
+    }
+
+    #[test]
+    fn a_task_lost_with_its_bridge_fails_with_the_code_of_the_reason_when_the_bridge_gave_one() {
+        let say = json!({ "code": "failed.helperEnded", "values": {} });
+        let ended = json!({ "dir": "event", "type": "helper_ended", "reason": "why", "say": { "reason": say } }).to_string();
+        for (line, reason, code) in [
+            (ended.as_str(), "why", say.clone()),
+            (r#"{"dir":"event","type":"helper_ended","reason":"why"}"#, "why", Value::Null),
+            ("", "The agent stopped unexpectedly", json!({ "code": "failed.agentStopped", "values": {} })),
+        ] {
+            let mut tracker = TaskTracker::default();
+            tracker.sent(START);
+            tracker.received(line);
+            let event = failure(&tracker.bridge_ended().unwrap());
+            assert_eq!((&event["reason"], &event["say"]["reason"]), (&json!(reason), &code));
+        }
     }
 
     #[test]

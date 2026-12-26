@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "macos/zh-CN.lproj": "zh-CN.lproj"
+    }
+  }
+}

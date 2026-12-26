@@ -19,8 +19,8 @@ from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
-from .id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ, WINDOW_FOR_KEYS,
-                        IdLedger, one_app, plan_app, shows_window)
+from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ,
+                        WINDOW_FOR_KEYS, IdLedger, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -34,6 +34,7 @@ from .model_config import (
     on_this_computer,
 )
 from . import driver_patches
+from .messages import Message
 from .driver_warm import CONNECT_AND_LIST, CONNECT_ONLY, CONNECT_TITLE, Warmth
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
 from .first_look import exchange, look_code, named_apps, running_apps
@@ -44,7 +45,7 @@ from .screenshot_budget import ScreenshotBudget
 GATED_TOOL = "computer_use"
 RESET_TOOL = "computer_use_reset"  # the driver's own tool: kills the worker running code
 KEYLESS = "not-needed"
-NOT_INSTALLED = "The computer-use agent is not installed"
+NOT_INSTALLED = Message("failed.notInstalled")
 # With no outputs of its own, openJiuwen's records reach only the root logger and the scrubbed stderr.
 OPENJIUWEN_LOGS = {"output": [], "interface_output": [], "performance_output": []}
 NO_RUN = "Not run: no task is running."
@@ -123,6 +124,7 @@ class RealAgent:
         # connection replaced or restarted, or one that resets by itself after a cancelled call, counts too
         # (``_driver_renewed``).
         self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
+        self._conversation: str | None = None  # the last run's
         self._bindings = Bindings()  # the app handles earlier calls left in the worker (app_bindings.py)
         self._takes_agreed: bool | None = None  # whether the driver has patch 0047
         self._baseline: bool | None = None  # whether the driver keeps what the model saw of each element (patch 0009)
@@ -142,6 +144,9 @@ class RealAgent:
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
             self._look, self._opened_only = None, None
+            if conversation_id != self._conversation:
+                self._conversation = conversation_id
+                self.ledger.new_conversation()
             try:
                 await self._warmth.ready(lambda event, **fields: self._mark(event, **fields))
                 if self._refresher is not None and self._gives_apps():
@@ -155,7 +160,9 @@ class RealAgent:
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     if self._offers_look:
                         self._look = await self._take_first_look(listing, hint, named)
-                    query = with_apps(query, listing)
+                    query = with_apps(query, listing, self._refresher.default_browser())
+                    if sys.platform == "win32" and self._look is None and self.ledger.only_old_numbers():
+                        query = OLD_NUMBERS_NOTE + query
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
                         and self._clock() - carried[1] <= open_first.CARRY_S):
@@ -477,12 +484,13 @@ class RealAgent:
             return None
         self._driver_renewed()  # a reset still to come makes the call's numbers stale before any read is spent on them
         known, saw_element, saw, _, before_dispatch = parts
+        around = getattr(authorize, "element_around", None) if sys.platform == "win32" else None
         judged = (lambda code: self._bridge_look(code, judged=True)) if self._marks() else None
         return ElementCheck(self._bridge_look, known, saw_element=saw_element, saw=saw,
                             given_back=lambda: before_dispatch(cancelled=True), mark=self._mark,
                             stale=self._outdated, names=lambda: self._bindings.names(self.session),
                             judged_look=judged, stale_note=self._outdated_note,
-                            admitted=getattr(authorize, "admitted", not_held))
+                            admitted=getattr(authorize, "admitted", not_held), around=around)
 
     async def _bridge_look(self, code: str, *, judged: bool = False, given: bool = False):
         """A read of the bridge's own on the driver connection, not a step: asked only of ``_may_look``. ``judged``:
@@ -721,8 +729,7 @@ def _keep_to_the_gateway(client, here: bool) -> None:
     names = ("_build_async_anthropic_client", "_build_async_openai_client")
     name = next((name for name in names if hasattr(client, name)), None)
     if name is None:
-        raise AgentFailed("The installed openJiuwen makes its model connection in a way openSkydive does not know, so "
-                          "the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.")
+        raise AgentFailed(Message("failed.gatewayUnsure"))
     build = getattr(client, name)
 
     def built(*args, **kwargs):

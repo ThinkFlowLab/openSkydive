@@ -1,8 +1,9 @@
 // The Voice page: which voice the person talks through, what it needs, when it listens and which pictures it gets.
 import type { VoiceEar, VoiceProvider } from "../core/protocol";
+import { reasonOf } from "../core/said";
 import type { VoiceKeeper } from "../ui/controller";
 import { el, setShown, setText } from "../ui/dom";
-import { CLOUD_SOURCES, pictureHints, reasonOf, speechGoes, VoiceChecklist, voiceName, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
+import { CLOUD_SOURCES, pictureHints, speechGoes, VoiceChecklist, voiceName, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
 import { fill, textIn, type UiLocale, type UiText } from "../i18n";
 import type { Settings } from "./api";
 
@@ -51,7 +52,7 @@ class ConnectionTest {
   /** The test that runs, by what `forget` makes stale; null when none does. */
   private running: object | null = null;
 
-  constructor(private readonly check: VoiceSetupApi["check"], private readonly source: () => VoiceSource, private readonly changed: () => void, private readonly text: VoiceText) {
+  constructor(private readonly check: VoiceSetupApi["check"], private readonly source: () => VoiceSource, private readonly changed: () => void, private readonly text: VoiceText, private readonly locale: UiLocale) {
     this.button.textContent = text.test;
     this.node = el("div", { "data-part": "voice-check" }, [this.button, this.said, el("p", { class: "hint" }, [text.aboutTest])]);
     this.button.addEventListener("click", () => void this.run());
@@ -71,7 +72,7 @@ class ConnectionTest {
     const mine = (this.running = {});
     this.say("hint", this.text.connecting);
     this.changed();
-    const problem = await this.check(this.source()).then(() => null, reasonOf);
+    const problem = await this.check(this.source()).then(() => null, (error: unknown) => reasonOf(error, this.locale));
     if (this.running !== mine) return;
     this.running = null;
     if (problem === null) this.say("ok", this.text.connected);
@@ -120,7 +121,7 @@ export class VoicePane {
       this.test.forget();
       this.redraw();
     }, deps.locale);
-    this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw(), this.text);
+    this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw(), this.text, deps.locale);
     this.cloud = el("div", { "data-part": "voice-cloud" }, [
       this.checklist.node, this.test.node, this.listens.row, el("h3", {}, [this.text.pictures]), this.task.row, this.idle.row,
     ]);
@@ -208,7 +209,7 @@ export class VoicePane {
     try {
       await save();
     } catch (error) {
-      setText(this.unsaved, fill(textIn(this.deps.locale).settings.unsaved, { reason: reasonOf(error) }));
+      setText(this.unsaved, fill(textIn(this.deps.locale).settings.unsaved, { reason: reasonOf(error, this.deps.locale) }));
       this.redraw();
     }
   }

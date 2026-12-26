@@ -1,6 +1,8 @@
+import messages from "../bridge/openskydive_bridge/messages.json";
 import { fill, LOCALES, textIn } from "../src/i18n";
-import { initialState, reduce, type OverlayInput, type OverlayState, type Preferences } from "../src/core/overlayState";
-import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
+import { initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Phase, type Preferences } from "../src/core/overlayState";
+import type { Say, VoiceProvider, VoiceSource } from "../src/core/protocol";
+import { readable, wordsOf, type Said } from "../src/core/said";
 import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
@@ -9,6 +11,7 @@ import { createView, type Seeing } from "../src/ui/view";
 import type { VoiceInfo } from "../src/ui/voice";
 import { createWelcomeView } from "../src/welcome/welcomeView";
 import { asBridge } from "./asBridge";
+import { asCore, sentencesOf } from "./asCore";
 import { FakeSettingsApi } from "./fakeSettingsApi";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import { FakeWelcomeApi } from "./fakeWelcomeApi";
@@ -20,7 +23,36 @@ export type Screen = (root: HTMLElement, tag: Tag) => Promise<void> | void;
 /** Noon where the computer is, so that the days of the history are the same in every time zone. */
 export const NOW = new Date(2026, 2, 20, 12).getTime();
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-const ATTRIBUTES = ["placeholder", "title", "aria-label", "alt", "data-dry"]; // the stylesheet writes data-dry
+
+/** The screen on which clicks go through the bar: only the stop key ends the task there. */
+const NO_STOP = "clicks go through";
+/** Whether a task runs on this screen with no Stop among the controls drawn. */
+export const stopGone = (name: string, root: HTMLElement, drawn: HTMLElement[], tag: Tag): boolean =>
+  name !== NO_STOP && isRunning(root.dataset["phase"] as Phase) && !drawn.some((node) => node.matches("button") && node.getAttribute("aria-label") === textIn(tag).bar.buttons.stop.label);
+
+/** Where each word of the node is, for a page with a layout: without the space a line that wraps may end in, which hangs over the edge. */
+export const wordBoxes = (node: Element): DOMRect[] =>
+  [...node.childNodes].filter((child) => child instanceof Text).flatMap((text) =>
+    [...text.data.matchAll(/\S+/g)].flatMap(({ index, 0: word }) => {
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + word.length);
+      return [...range.getClientRects()];
+    }));
+
+type Edges = Pick<DOMRect, "left" | "right">;
+
+/** Whether words leave their box sideways. WebKit may count the space a wrapped line ends in to a word: scrollWidth leaves it out. */
+export function overruns(words: Edges[], box: Edges, { clientWidth, scrollWidth }: Pick<Element, "clientWidth" | "scrollWidth">): boolean {
+  const fits = clientWidth > 0 && scrollWidth <= clientWidth; // text in a line has no width of its own here
+  return words.some(({ left, right }) => left < box.left - 1 || (right > box.right + 1 && !fits));
+}
+
+/** How many pixels the words reach past their box, for the report. */
+export const farthest = (words: Edges[], box: Edges): number =>
+  Math.round(Math.max(0, ...words.flatMap(({ left, right }) => [box.left - left, right - box.right])));
+
+const ATTRIBUTES = ["placeholder", "title", "aria-label", "data-chip", "alt", "data-dry"]; // the stylesheet writes data-dry
 
 /** What a person can see or hear of a page: each text, tooltip and accessible name, in order. Hidden parts are left out. */
 export function visible(root: Element): string[] {
@@ -41,6 +73,31 @@ export function visible(root: Element): string[] {
   return said;
 }
 
+/** Values for the core's sentences, by the name of their place. */
+const VALUES: Record<string, Said> = {
+  helper: "Jiuwen CUA", item: asCore("native.menu.permissions"), pane: asCore("core.setup.pane.screen"), command: "ollama pull m1", guide: "docs/local-model.md",
+  model: "maker/m1", provider: "m1", id: "m1", path: "x/python3", variable: "OPENAI_API_KEY", variables: "OPENAI_API_KEY", error: "HTTP 401", problem: "HTTP 401",
+  most: "5", length: "240", app: "Notes", script: "scripts/setup-agent.ps1", url: "https://a.test/v1", line: "12", column: "7",
+  place: asCore("core.unread.place", { line: "12", column: "7" }), copy: "settings-unreadable.json", reason: "HTTP 401", locale: "de-DE", what: asCore("core.device.speakerStart"), why: asCore("core.dictation.noMicrophone"), code: "0x80040154", description: "HTTP 401", status: "404", detail: "HTTP 401", tag: "x/y", version: "9.9.9", address: "x/y", effect: "hm", message: asCore("core.setup.connection.ok"),
+};
+/** The core's sentence with a value in each of its places. */
+const sample = ([code, text]: [string, string]): Said => asCore(code, Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name!, VALUES[name!]!])));
+/** Each sentence the core has in these groups. */
+const everyOne = (...groups: string[]): Said[] => groups.flatMap(sentencesOf).map(sample);
+/** The field of an event with a sentence of the core, whose code goes beside it. */
+const saidIn = (field: string, said: Said): object => (typeof said === "string" ? { [field]: said } : { [field]: said.text, say: { [field]: said.say } });
+const refuses = (code: string) => (): Promise<never> => readable(Promise.reject(sample(sentencesOf(code)[0]!)));
+
+/** What the bar says about a settings file it could not read, by what became of the file. */
+const UNREAD: Record<string, Said> = (() => {
+  const [unread, copy] = [asCore("core.unread.file", { place: VALUES["place"]! }), VALUES["copy"]!];
+  return {
+    replaced: asCore("core.unread.replaced", { unread, copy }),
+    copied: asCore("core.unread.copied", { used: asCore("core.unread.goesOn"), unread, copy }),
+    blocked: asCore("core.unread.blocked", { used: asCore("core.unread.careful"), error: "Permission denied (os error 13)" }),
+  };
+})();
+
 // ---- the bar ------------------------------------------------------------------------------------
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -50,7 +107,7 @@ const HISTORY: HistoryItem[] = [
   { atMs: NOW - 400 * 86_400_000, request: "open the notes", mode: "guide", outcome: "stopped", summary: "", steps: 0, durationMs: 3_700_000 },
 ] as HistoryItem[];
 
-const KEYS = { ...NO_KEY_LABELS, toggle: "K1", mic: "K2" };
+const KEYS = { ...NO_KEY_LABELS, toggle: "K1", mic: "K2", run: "Enter" };
 
 interface Bar {
   past?: HistoryItem[];
@@ -91,10 +148,29 @@ const activity = (state: "listening" | "hearing" | "thinking" | "speaking", text
   ({ type: "voice_activity", state, text, resumes });
 const cloud: OverlayInput[] = [link("qwen"), listening];
 const pictures = (provider: VoiceProvider): OverlayInput =>
-  ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task: true, idle: true } } } });
+  ({ type: "ui/setPreferences", chosen: { sharing: { kind: "all" }, voicePictures: { [provider]: { task: true, idle: true } } } });
+const alert = (say: Say): OverlayInput => ({ type: "voice_alert", text: "R1", say: { text: say } });
+const SENTENCE = "open the report from last week and copy the total of every month into the table that I sent to Anna";
+const readBack = (numbers: string, waits = false): OverlayInput => ({
+  type: "voice_number", id: "n1", question: "R1", note: waits ? "N1" : "",
+  say: { question: { code: "voiceSaid.readBack", values: { numbers } }, ...(waits ? { note: { code: "voiceSaid.numberWaits", values: {} } } : {}) },
+});
 const steer: OverlayInput = { type: "ui/steer", text: "as a pdf" };
 const steered = (state: "taken" | "read" | "not_taken"): OverlayInput => ({ type: "steer", task: "t1", state });
 const FAILED_LINK = "Voice connection failed.";
+
+/** Every sentence of the bridge in this group, by its code, with a word for each value. */
+const told = (group: keyof typeof messages): [string, Say][] =>
+  Object.entries(messages[group]).map(([key, text]) => [`${group}.${key}`, { code: `${group}.${key}`, values: Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name, "E1"])) }]);
+
+const one = (code: string, values: Say["values"] = {}): Say => ({ code, values });
+/** The two longest questions, as the bridge puts them together. */
+const AREA = one("ask.takeOver", { step: one("ask.area", {
+  app: "Mail", block: one("ask.block", { width: 32, height: 32, colour: "E1" }), most: 20, seconds: 30, text: one("ask.textLines", { count: 2 }),
+  place: one("ask.place", { left: 1, right: 2, top: 3, bottom: 4, width: 5, height: 6, where: one("where.middle"), share: "9%" }),
+  aim: one("ask.aim"), gap: one("ask.gap"), stop: one("ask.stop"),
+}) });
+const COMMAND = one("ask.keysGoTo", { app: "Mail", question: one("ask.takeOver", { step: one("ask.stepRuns", { step: "step 1", question: one("ask.codeDecides", { step: one("ask.run", { where: one("ask.someApp"), what: "E1" }) }) }) }) });
 
 /** A page whose question is further down than can be seen. */
 const BELOW: Seeing = {
@@ -104,7 +180,7 @@ const BELOW: Seeing = {
   after: () => {},
 };
 const picturesOf = (provider: VoiceProvider, task: boolean, idle: boolean): OverlayInput =>
-  ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
+  ({ type: "ui/setPreferences", chosen: { sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
 
 const pillAndPanel = (name: string, one: Bar): [string, Screen][] => [
   [`${name}, pill`, bar(one)],
@@ -117,14 +193,29 @@ const BAR: [string, Screen][] = [
   ["empty box, no voice here", bar({ inputs: [open], voice: { available: false, reason: null } })],
   ["empty box, not listening", bar({ inputs: [open], more: { invited: false, micAtOpen: false, focused: false } })],
   ["empty box, not listening, keyboard on it", bar({ inputs: [open], more: { invited: false, micAtOpen: false, focused: true } })],
+  ...(["act", "background", "dry", "guide"] as const).map((mode): [string, Screen] => [`words to run, ${mode}`, bar({ inputs: [open, { type: "ui/setMode", mode }, { type: "ui/typed", text: "sort it" }] })]),
+  ...([["", {}], [", not listening", { more: { invited: false } }], [", cloud voice", { inputs: [open, ...cloud, activity("listening")] }]] as [string, Bar][]).map(([name, more]): [string, Screen] => [`empty box after a first task${name}`, (root, tag) => {
+    localStorage.setItem("openskydive.taskDone", "true");
+    return bar({ inputs: [open], ...more })(root, tag);
+  }]),
   ["typed words", bar({ inputs: [open, { type: "ui/typed", text: "sort it" }] })],
+  ...(["core.dictation.off", "core.dictation.notOnThisMac", "core.microphone.off"].map((code): [string, Screen] => [`dictation is off, ${code}`, (root, tag) =>
+    bar({ inputs: [open], voice: { available: false, reason: wordsOf(sample(sentencesOf(code)[0]!), tag) } })(root, tag)])),
+  ["dictation stopped", (root, tag) =>
+    bar({ inputs: [open], voice: { available: true, stopped: wordsOf(asCore("dictation.tryAgain", { reason: asCore("core.dictation.stopped", { description: "HTTP 401" }) }), tag) } })(root, tag)],
   ["dictation by name", bar({ inputs: [open], voice: { available: true, name: "D1" } })],
+  ["cloud voice hears words over typed ones", bar({ inputs: [open, ...cloud, { type: "ui/typed", text: "sort it" }, activity("hearing", "open the notes")] })],
+  ["the mic is off over typed words", bar({ inputs: [open, { type: "ui/toggleMic" }, { type: "ui/typed", text: "sort it" }] })],
   ["cloud voice picked", bar({ inputs: [open], more: talk("qwen") })],
   ["cloud voice picked, not set up", bar({ inputs: [open], more: talk("qwen", false) })],
   ["GPT-Live asks", bar({ inputs: [open, pictures("gpt-live")], more: { ...talk("gpt-live"), asksGptLive: true } })],
   ["GPT-Live asks, no pictures", bar({ inputs: [open], more: { ...talk("gpt-live"), asksGptLive: true } })],
   ...(["dry", "guide", "background"] as const).map((mode): [string, Screen] => [`mode ${mode}`, bar({ inputs: [open, { type: "ui/setMode", mode }] })]),
   ["setup gaps", bar({ inputs: [open], start: { setupGaps: { model: true, accessibility: true, screen: true } } })],
+  ["open key lost", bar({ inputs: [open], start: { keyTrouble: { open: { keys: "K8", instead: "K9" }, stop: false } } })],
+  ["both open keys lost", bar({ inputs: [open], start: { keyTrouble: { open: { keys: "K8", instead: null }, stop: false } } })],
+  ["Esc lost, pill", bar({ inputs: working, start: { keyTrouble: { open: null, stop: true } } })],
+  ["Esc lost, panel", bar({ inputs: [...working, open], start: { keyTrouble: { open: null, stop: true } } })],
   ["model gap", bar({ inputs: [open], start: { setupGaps: { model: true, accessibility: false, screen: false } } })],
   ["permission gap", bar({ inputs: [open], start: { setupGaps: { model: false, accessibility: true, screen: false } } })],
   ["demo", bar({ inputs: [open], start: { demo: true } })],
@@ -140,7 +231,7 @@ const BAR: [string, Screen][] = [
     after: (root) => root.querySelectorAll<HTMLElement>(".past-body").forEach((body) => (body.hidden = false)),
   })],
   ["question out of sight", bar({ inputs: [...working, ask()], more: { view: "panel" }, seeing: BELOW })],
-  ["picture question out of sight", bar({ inputs: [...working, ask({ preview: PNG, allow: "" }), { type: "ui/pictureShown", id: "c1" }], seeing: BELOW })],
+  ["picture question out of sight", bar({ inputs: [...working, ask({ preview: PNG, allow: "" }), open, { type: "ui/pictureShown", id: "c1" }], seeing: BELOW })],
   ["question, all steps", bar({ inputs: [...working, ask()], more: { view: "panel" }, after: (root) => root.querySelector<HTMLElement>("[data-part=steps-more]")?.click() })],
   ["one step more than the last", bar({ inputs: [...working, ask()], more: { view: "panel", steps: [{ n: 1, title: "step 1", dry: false }, { n: 2, title: "step 2", dry: false }] } })],
   ["paused where the mouse pauses nothing", bar({ start: { pauseOnInput: false }, inputs: [...working, paused("Paused")], more: { view: "pill" } })],
@@ -156,12 +247,23 @@ const BAR: [string, Screen][] = [
   ["cloud voice, task window", bar({ inputs: [open, picturesOf("qwen", true, false), ...cloud] })],
   ["cloud voice, whole screen", bar({ inputs: [open, picturesOf("qwen", false, true), ...cloud] })],
   ["local voice on", bar({ inputs: [open, link("asr-chat"), listening] })],
-  ["voice lost with the agent", bar({ inputs: [open, link("qwen", false, "Voice stopped with the agent. Turn Cloud voice on again.", false)] })],
+  ["voice lost with the agent", bar({ inputs: [open, { ...link("qwen", false, "", false), ...saidIn("reason", asCore("bar.said.voiceLost")) } as OverlayInput] })],
+  ...["seesLess", "callerLeft", "updating", "notStarted", "notReached"].flatMap((why) =>
+    pillAndPanel(`the core ended the task, ${why}`, { inputs: [...working, { ...failed(""), ...saidIn("reason", sample(sentencesOf(`core.task.${why}`)[0]!)) } as OverlayInput] })),
+  ["the bar stays unclickable", bar({ inputs: [...working, { type: "hands", task: "t1", state: "free", agreement: "a1", ...saidIn("notice", asCore("core.task.stuck", {
+    message: asCore("core.task.stuckBoth", { first: asCore("core.task.stuckClicks", { error: "HTTP 401" }), second: asCore("core.task.stuckEsc", { error: "HTTP 401" }) }),
+  })) } as OverlayInput] })],
+  ...["echoNotStarted", "failed", "stopped"].map((how): [string, Screen] => {
+    const why = sample(sentencesOf(`core.device.${how}`)[0]!) as Exclude<Said, string>;
+    return [`the audio device stopped voice, ${how}`, bar({ inputs: [open, { ...link("qwen", false, `Cloud voice stopped: ${why.text}`, false), say: { reason: { code: "voiceOff.deviceFailed", values: { why: why.say } } } } as OverlayInput] })];
+  }),
   ["history, empty", bar({ inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], past: [] })],
-  ["the recognizer missed a change", bar({ inputs: [...working, ...cloud, paused("Paused"), { type: "voice_alert", text: "没听清，任务已暂停，请再说一遍：“改成蓝色”" }], more: { view: "pill" } })],
-  ["the recognizer missed a request", bar({ inputs: [...working, ...cloud, { type: "voice_alert", text: "没听清，请再说一遍：“改成蓝色”" }], more: { view: "pill" } })],
+  ["the recognizer missed a change", bar({ inputs: [...working, ...cloud, paused("Paused"), alert({ code: "voiceSaid.undeliveredWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],
+  ["the recognizer missed a request", bar({ inputs: [...working, ...cloud, alert({ code: "voiceSaid.sayAgainWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],
   ["private mode, no app", bar({ start: { sharing: { kind: "unpicked" } }, inputs: sent, more: { view: "panel" } })],
   ["settings unread", bar({ inputs: [open, { type: "ui/settingsUnread" } as OverlayInput], more: { view: "panel" } })],
+  ...["replaced", "copied", "blocked"].flatMap((how) => (["pill", "panel"] as const).map((view): [string, Screen] => [`settings unread, ${how}, ${view}`, (root, tag) =>
+    bar({ inputs: [open, { type: "ui/settingsUnread", detail: wordsOf(UNREAD[how]!, tag) }], more: { view } })(root, tag)])),
   ...pillAndPanel("thinking", { inputs: sent }),
   ...pillAndPanel("working", { inputs: working }),
   ...pillAndPanel("working without a step", { inputs: sent, more: { phase: "working" } }),
@@ -176,11 +278,10 @@ const BAR: [string, Screen][] = [
   ["guide with a request waiting", bar({ inputs: [...sent, ...cloud, guide(1, 1), done, { type: "voice_queue", text: "next one", count: 1 }], more: { view: "pill" } })],
   ["guide finished", bar({ inputs: [...sent, guide(1, 1), { ...done, summary: "" } as OverlayInput, { type: "ui/guideNext" }], more: { view: "panel" } })],
   ...pillAndPanel("paused", { inputs: [...working, paused("Paused")] }),
-  ...pillAndPanel("undone", { inputs: [...working, { type: "undone", task: "t1", summary: "put back" }] }),
   ...pillAndPanel("question", { inputs: [...working, ask()] }),
   ["question collapsed", bar({ inputs: [...working, ask({ whole: true })], more: { view: "pill" } })],
-  ["question with a picture", bar({ inputs: [...working, ask({ preview: PNG, screen_text: ["row"], target: "the row" })] })],
-  ["question whose picture is missing", bar({ inputs: [...working, ask({ preview: "" })] })],
+  ["question with a picture", bar({ inputs: [...working, ask({ preview: PNG, screen_text: ["row"], target: "the row" }), open] })],
+  ["question whose picture is missing", bar({ inputs: [...working, ask({ preview: "" }), open] })],
   ["a yes too early", bar({ inputs: [...working, ...cloud, ask({ whole: true }), { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["a yes to a missing picture", bar({ inputs: [...working, ...cloud, ask({ preview: "" }), { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["clicks go through", bar({ inputs: [...working, { type: "hands", task: "t1", state: "busy", agreement: "a1" }] })],
@@ -191,6 +292,11 @@ const BAR: [string, Screen][] = [
   ["stopped, folded", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/settle" }] })],
   ["a request that was changed", bar({ inputs: [...working, steer, steered("read"), { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],
   ["follow up", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],
+  ["stopped, a plan run for real", bar({ inputs: [...sent, { type: "ui/stop" }], more: { mode: "dry" } })],
+  ["stopped, opened", bar({ inputs: [...working, { type: "ui/stop" }, open] })],
+  ["done, opened", bar({ inputs: [...working, done, open] })],
+  ["done, new task", bar({ inputs: [...working, done, open, { type: "ui/newTask" }] })],
+  ["failed, new task", bar({ inputs: [...working, failed("no answer"), open, { type: "ui/newTask" }] })],
   ...pillAndPanel("failed", { inputs: [...working, failed("E1", "why")] }),
   ["failed on the model", bar({ inputs: [...sent, failed("HTTP 404")], more: { view: "panel" } })],
   ["failed on voice", bar({ inputs: [...sent, failed("microphone")], more: { view: "panel" } })],
@@ -224,12 +330,18 @@ const BAR: [string, Screen][] = [
   ]),
   ["voice cancelled the next", bar({ inputs: [open, ...cloud, { type: "voice_intent", intent: "cancel_next", text: "", heard: "", done: true, note: "" }] })],
   ["a change that was lost", bar({
-    inputs: [...working, ...cloud, paused("Paused by voice"), { type: "voice_alert", text: "Didn't catch that: paused. Repeat the instruction or press Resume.: “as a pdf”" },
-      { type: "voice_intent", intent: "pause", text: "", heard: "as a pdf", done: true, note: "Didn't catch that: paused. Repeat the instruction or press Resume." }],
+    inputs: [...working, ...cloud, paused("Paused by voice"), alert({ code: "voiceSaid.undeliveredWords", values: { words: "as a pdf" } }),
+      { type: "voice_intent", intent: "pause", text: "", heard: "as a pdf", done: true, note: "N1", say: { note: { code: "voiceSaid.undelivered", values: {} } } }],
     more: { view: "panel" },
   })],
   ...pillAndPanel("request waiting", { inputs: [...working, ...cloud, { type: "voice_queue", text: "next one", count: 3 }] }),
   ...pillAndPanel("request waiting, paused", { inputs: [...working, ...cloud, paused("Paused"), { type: "voice_queue", text: "next one", count: 1 }] }),
+  ...pillAndPanel("number read back", { inputs: [...working, ...cloud, paused("Paused by voice"), readBack("1500")] }),
+  ...pillAndPanel("number read back, no answer yet", { inputs: [...working, ...cloud, paused("Paused by voice"), readBack("129312, 1231", true)] }),
+  ["number read back, no task", bar({ inputs: [open, ...cloud, readBack("1500", true)] })],
+  ["number read back after a task, in many words", bar({ inputs: [...working, done, ...cloud, readBack(`“${SENTENCE}”`, true)], more: { view: "pill" } })],
+  ...pillAndPanel("number read back, from right to left", { inputs: [...working, ...cloud, paused("Paused by voice"), readBack("“حوّل ألفًا وخمسمئة إلى آنا”")] }),
+  ["number read back under a question", bar({ inputs: [...working, ...cloud, readBack("1500"), ask()], more: { view: "panel" } })],
   ["paused by voice", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening")], more: { view: "pill" } })],
   ["paused by voice, may go on", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening", "", true)], more: { view: "pill" } })],
   ...(["held", "cut", "erased", "deaf", "paused", "doubt", "stopped", "waits"] as const).map((why): [string, Screen] => [`dictation, ${why}`, (root, tag) =>
@@ -238,8 +350,8 @@ const BAR: [string, Screen][] = [
   ["star prompt", async (root, tag) => {
     localStorage.setItem("openskydive.starPrompt", "2");
     const show = createView(root, () => {}, () => KEYS, true, async () => HISTORY, undefined, async () => {});
-    let state = initialState({ uiLocale: tag, defaultView: "panel" });
-    for (const input of [...working, { type: "task_model", task: "t1", model: "maker/m1", brain: false }, done] as OverlayInput[]) show((state = reduce(state, input)));
+    let state = initialState({ uiLocale: tag });
+    for (const input of [...working, { type: "task_model", task: "t1", model: "maker/m1", brain: false }, done] as OverlayInput[]) show((state = { ...reduce(state, input), view: "panel" }));
   }],
   ...([["idle", []], ["thinking", sent], ["working", [...sent]], ["guiding", [...sent, guide(1, 1)]], ["guiding, nothing named", sent]] as [string, OverlayInput[]][]).map(([name, inputs]): [string, Screen] => [
     `mascot ${name}`, (root, tag) => {
@@ -247,6 +359,20 @@ const BAR: [string, Screen][] = [
       createMascotView(root, { invoke: async () => undefined }, () => () => {})(name === "working" ? { ...state, phase: "working" } : name.endsWith("named") ? { ...state, phase: "guiding" } : state);
     },
   ]),
+  ...(["panel", "pill"] as const).flatMap((view) => told("failed").map(([code, reason]): [string, Screen] => [
+    `${code}, ${view}`, bar({ inputs: [...working, { ...failed("R1"), say: { reason, detail: { code: "after.mayHaveChanged", values: {} } } } as OverlayInput], more: { view } })])),
+  ["nothing changed", bar({ inputs: [...sent, { ...failed("E1", "D1"), say: { detail: { code: "after.nothingChanged", values: {} } } } as OverlayInput], more: { view: "panel" } })],
+  ...told("voiceOff").map(([code, reason]): [string, Screen] => [code, bar({ inputs: [open, { ...link("qwen", false, "R1", false), say: { reason } } as OverlayInput] })]),
+  ...told("voiceLink").map(([code, reason]): [string, Screen] => [code, bar({ inputs: [open, ...cloud, { ...link("qwen", false, "R1"), say: { reason } } as OverlayInput] })]),
+  ...told("voiceSaid").map(([code, say]): [string, Screen] => [code, bar({ inputs: [...working, ...cloud, alert(say)], more: { view: "pill" } })]),
+  ["voice did not do it, in the bridge's words", bar({ inputs: [open, ...cloud, { type: "voice_intent", intent: "start_task", text: "", heard: "sort it", done: false, note: "N1", say: { note: { code: "voiceSaid.queued", values: {} } } }] })],
+  ...(["panel", "pill"] as const).flatMap((view) => [...told("ask"), ...told("where")].map(([code, question]): [string, Screen] =>
+    [`${code}, ${view}`, bar({ inputs: [...working, ask({ say: { question } })], more: { view } })])),
+  ...told("allow").map(([code, allow]): [string, Screen] => [code, bar({ inputs: [...working, ask({ say: { allow } })], more: { view: "pill" } })]),
+  ["question about an area", bar({ inputs: [...working, ask({ preview: PNG, screen_text: ["row"], target: "the row", say: { question: AREA, allow: { code: "allow.takeOver", values: {} } } }), { type: "ui/pictureShown", id: "c1" }] })],
+  ["question about a command", bar({ inputs: [...working, ask({ whole: true, say: { question: COMMAND, allow: { code: "allow.takeOver", values: {} } } })] })],
+  ...told("step").map(([code, title]): [string, Screen] => [code, bar({ inputs: [...sent, { ...step(1), say: { title } } as OverlayInput], more: { view: "pill" } })]),
+  ...told("done").map(([code, summary]): [string, Screen] => [code, bar({ inputs: [...working, { ...done, say: { summary } } as OverlayInput], more: { view: "panel" } })]),
   ["mascot prompt", (root, tag) => createMascotView(root, { invoke: async () => undefined }, () => () => {})(reduce(initialState({ uiLocale: tag }), open))],
 ];
 
@@ -281,7 +407,7 @@ const page = ({ pane, set, voice = true, onDevice = false, after }: Page): Scree
 const unset = (api: FakeSettingsApi): void => void (api.brains = {
   "qwen-omni": { available: false, missing: ["DASHSCOPE_API_KEY"], capUsd: 3 }, "gemini-live": { available: false, missing: ["GEMINI_API_KEY"], capUsd: 3 },
 });
-const row = (name: string, status: LocalModelStatus["status"], text: string): LocalModelStatus => ({ name, status, text, fix: null });
+const row = (name: string, status: LocalModelStatus["status"], text: Said): LocalModelStatus => ({ name, status, text, fix: null, tested: true });
 
 type Named = (text: ReturnType<typeof textIn>) => string;
 /** What a button is called in any language; as it is drawn, so also in the made-up one of hardcoded.test.ts. */
@@ -357,6 +483,21 @@ const SETTINGS: [string, Screen][] = [
     set: (api) => (api.setupRows = [row("model_reply", "missing", "HTTP 401"), row("realtime", "missing", "HTTP 404"), row("model_key", "missing", "402"), row("model_reply", "missing", "timed out"), row("a", "ok", "fine"), row("b", "warn", "hm")]),
     after: pressNamed(CHECK),
   })],
+  ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup", "core.microphone").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
+  ["models, every other sentence of the core", page({
+    pane: "models",
+    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings", "core.dictation", "core.voice", "core.update", "core.device").concat([...told("setup"), ...told("local")].map(([, say]) => ({ text: "R1", say }))).map((said) => row("a", "warn", said))),
+    after: pressNamed(CHECK),
+  })],
+  ["models, a check with its fix", page({
+    pane: "models",
+    set: (api) => {
+      const fix = asCore("core.setup.localModel.fix", { guide: "docs/local-model.md" });
+      api.setupRows = [{ ...row("model", "missing", asCore("core.setup.model.problem", { model: "maker/m1", problem: "HTTP 404" })), fix: asCore("core.setup.model.fix") }];
+      api.localModel = { ...row("local_model", "warn", asCore("core.setup.localModel.off", { reason: asCore("core.setup.localModel.noReason") })), fix };
+    },
+    after: pressNamed(CHECK),
+  })],
   ["voice, cannot dictate", page({ pane: "voice", voice: false })],
   ...(["gemini", "openai", "openrouter", "qwen", "gpt-live", "asr-chat"] as const).flatMap((source): [string, Screen][] => [
     [`voice, ${source}`, page({ pane: "voice", set: (api) => { api.settings.voiceSource = source; api.voiceSetup.source = source; api.voiceSetup.keys["asr-chat"] = { state: "found", variables: [], demo: false }; api.voiceSetup.keys["gpt-live"] = { state: "found", variables: ["OPENAI_API_KEY"], demo: false }; } })],
@@ -404,6 +545,7 @@ const SETTINGS: [string, Screen][] = [
   ["privacy, no apps", page({ pane: "privacy", set: (api) => { api.settings.privateMode = true; api.appsError = new Error("E1"); } })],
   ["shortcuts, one changed", page({ pane: "shortcuts", set: (api) => (api.settings.shortcuts = { pause: "Cmd+J" }) })],
   ["shortcuts, a key taken", page({ pane: "shortcuts", set: (api) => (api.bindings = async () => ({ ...defaultBindings("mac"), pause: "" })) })],
+  ["shortcuts, open key lost", page({ pane: "shortcuts", set: (api) => (api.trouble = { open: { keys: "K8", instead: "K9" }, stop: false }) })],
   ["shortcuts, recording", page({ pane: "shortcuts", after: (root) => recorder(root, "pause").click() })],
   ["shortcuts, key in use", page({ pane: "shortcuts", after: (root) => record(root, "pause", { key: "d", code: "KeyD", metaKey: true }) })],
   ...(["mac", "windows"] as const).map((os): [string, Screen] => [
@@ -419,16 +561,20 @@ const SETTINGS: [string, Screen][] = [
     refused.click();
   } })],
   ["notes, some", page({ pane: "notes", set: (api) => (api.notes = { neverSend: false, apps: [{ app: "Mail", notes: ["n1"] }] }) })],
+  ["notes, one refused", page({ pane: "notes", set: (api) => (api.addAppNote = refuses("core.notes.full")), after: pressNamed((text) => text.settings.notes.add) })],
   ["notes, unread", page({ pane: "notes", set: (api) => (api.unreadableNotes = "E1") })],
   ["history, some", page({ pane: "history", set: (api) => (api.entries = HISTORY), after: (root) => root.querySelectorAll(".when").forEach((when) => (when.textContent = "a time")) })], // in the computer's own time zone
   ["updates, found", page({ pane: "updates", set: (api) => (api.update = { ...api.update, available: { version: "9.9.9", url: "u" } }) })],
   ["updates, found, can install", page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" } }) })],
   ["updates, not yet", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: "notYet" }) })],
   ["updates, checking", page({ pane: "updates", set: (api) => (api.checkForUpdate = () => new Promise(() => {})), after: pressNamed((text) => text.settings.updates.checkNow) })],
+  ["updates, GitHub not reached", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: { failed: asCore("core.update.unreachable", { detail: "timed out" }) } }) })],
+  ["updates, downloaded, others open", page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install: { state: "ready", why: asCore("core.update.othersOpen") } }) })],
   ["updates, check failed", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: { failed: "E1" } }) })],
   ...([{ state: "downloading", percent: 40 }, { state: "downloading", percent: null }, { state: "ready", why: "W1" }, { state: "installing" }, { state: "failed", why: "W2" }] as const).map((install): [string, Screen] => [
     `updates, ${install.state}${"percent" in install && install.percent === null ? ", just begun" : ""}`, page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install }) }),
   ]),
+  ["a change refused by the core", page({ pane: "privacy", set: (api) => (api.save = refuses("core.settings.anotherVoice")), after: (root) => root.querySelector<HTMLInputElement>("input[type=checkbox]")?.click() })],
   ["a change refused", page({ pane: "appearance", after: (root, api) => { api.rejectWith = "E1"; root.querySelector<HTMLInputElement>("input[type=checkbox]")?.click(); } })],
 ];
 
@@ -506,6 +652,7 @@ const WIZARD: [string, Screen][] = [
   ["permissions, both granted", wizard((api) => { api.keyFound = true; grantLater = api; }, async (_, waits) => { granted(grantLater); waits.tick(); })],
   ["permissions, still waiting", wizard((api) => (api.keyFound = true), async (_, waits) => waits.pass())],
   ["permissions, reset", wizard((api) => (api.keyFound = true), async (root, waits) => { waits.pass(); await go(".stale button")(root); })],
+  ["permissions, not set up", wizard((api) => (api.permissions = refuses("core.permissions.notSetUp")))],
   ["permissions unread", wizard((api) => (api.failCheck = true))],
   ["what runs the tasks", wizard(granted)],
   ["Demo refused", wizard((api) => { granted(api); api.failSave = true; }, go(DEMO))],

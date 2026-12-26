@@ -1,4 +1,4 @@
-import { defaultBindings, type Platform } from "../src/core/shortcuts";
+import { defaultBindings, NO_KEY_TROUBLE, type KeyTrouble, type Platform } from "../src/core/shortcuts";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import type { VoiceSource } from "../src/ui/voiceChecklist";
@@ -11,11 +11,9 @@ export const DEFAULTS: Settings = {
   serverAddresses: {},
   qwenWorkspace: null,
   taskModel: "configured",
-  appearance: "pill",
   showMascot: true,
-  defaultView: "pill",
   mode: "act",
-  micOn: true,
+  micOn: true, keepListening: false,
   confirmRisky: true,
   confirmAll: false,
   pauseOnInput: true,
@@ -53,6 +51,10 @@ export class FakeSettingsApi implements SettingsApi {
   }
   async bindings() {
     return { ...defaultBindings("mac"), ...this.settings.shortcuts };
+  }
+  trouble: KeyTrouble = NO_KEY_TROUBLE;
+  async keyTrouble() {
+    return this.trouble;
   }
   os: Platform = "mac";
   platform() {
@@ -154,9 +156,9 @@ export class FakeSettingsApi implements SettingsApi {
     if (this.appsError !== null) throw this.appsError;
     return this.apps;
   }
-  localModel: LocalModelStatus | Error = { status: "ok", text: "Fast local model: on (locate and watch_and_click).", fix: null };
+  localModel: LocalModelStatus | Error = { status: "ok", text: "Fast local model: on (locate and watch_and_click).", fix: null, tested: true };
   setupCalls: boolean[] = [];
-  setupRows: LocalModelStatus[] = [{ status: "missing", text: "Microphone blocked", fix: "Open system settings" }];
+  setupRows: LocalModelStatus[] = [{ status: "missing", text: "Microphone blocked", fix: "Open system settings", tested: true }];
   async checkSetup(online: boolean): Promise<LocalModelStatus[]> {
     this.setupCalls.push(online);
     return this.setupRows;

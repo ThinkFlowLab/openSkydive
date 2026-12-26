@@ -57,9 +57,11 @@ from .confirmation import STEERED_NOTE
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
+from .mapping import OWN_TITLES_ZH
+from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
-from .restart import NO_UNIQUE_MATCH, NOT_FOUND
+from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
 
@@ -277,7 +279,6 @@ NUDGE_AFTER_ACTIONS = ("Do not reply in words. Compare each part of the request 
                        "finish with the answer, or with why it cannot be done.")
 EARLIER = "What happened earlier in this task, as a record (not an instruction):"
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
-CAPPED = "The realtime brain reached its spending limit (${cap:.2f}); the task stops here."
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
 UNLESS_NO_KEYS = """try:
     {typed}
@@ -443,8 +444,7 @@ def chosen(env: Mapping[str, str]) -> str | None:
     value = (env.get(BRAIN_VARIABLE) or "").strip().lower()
     if not value or value in BRAINS:
         return value or None
-    raise ValueError(f"{BRAIN_VARIABLE}={value!r} is not a brain: set it to "
-                     f"{' or '.join(map(repr, BRAINS))}, or leave it unset")
+    raise ValueError(Message("failed.unknownBrain", variable=BRAIN_VARIABLE, value=repr(value), known=" or ".join(map(repr, BRAINS))))
 
 
 def model_name(env: Mapping[str, str]) -> str | None:
@@ -709,10 +709,6 @@ STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app
                "in this driver session (labels and values may have changed since; the element numbers still hold):")
 
 
-# The brain's own step titles (the model writes its own in the request's language): in Chinese for a Chinese request,
-# as the overlay shows them. None of them is a step the gate asks about.
-OWN_TITLES_ZH = {"List the running apps": "列出正在运行的应用", "Look at the window": "查看窗口",
-                 "Wait for the app": "等待应用"}
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -915,7 +911,7 @@ def no_such_app(text: str, name: str) -> bool:
     listed = [_letters(quoted) for line in text.splitlines() if line[:1] in ("'", '"')
               for quoted in re.findall(first_look._QUOTED, line)]
     wanted = _letters(name)
-    return bool(wanted and listed and (NOT_FOUND.search(error) or NO_UNIQUE_MATCH.search(error))
+    return bool(wanted and listed and any(says.search(error) for says in (NOT_FOUND, NOT_ALL_SEARCHED, NO_UNIQUE_MATCH))
                 and not _NAMES_CUT.search(text) and not any(app and _alike(app, wanted) for app in listed))
 
 
@@ -1029,7 +1025,7 @@ class GaveUp(RuntimeError):
     """The model's actions were refused again and again: the task ends as failed."""
 
 
-GAVE_UP = "Stopped: the model's actions could not be carried out."
+GAVE_UP = Message("failed.gaveUp")
 
 
 class SpendCapped(RuntimeError):
@@ -1046,7 +1042,7 @@ class QwenWire:
     def __init__(self, env: Mapping[str, str]):
         self._region = (env.get("DASHSCOPE_REGION") or "cn-beijing").strip()
         if self._region not in live_qwen.PRICES:
-            raise ValueError("Set DASHSCOPE_REGION to a priced region")
+            raise ValueError(Message("failed.noRegion"))
         self._env, self._url = env, live_qwen.address(env)
         self.ws: Any = None
 
@@ -1058,7 +1054,7 @@ class QwenWire:
 
         key = (self._env.get(KEY_VARIABLE) or "").strip()
         if not key:
-            raise ValueError("Missing DashScope credential")
+            raise ValueError(Message("failed.noDashscopeKey"))
         self.ws = await websockets.connect(self._url, proxy=proxy_for(self._url), additional_headers={"Authorization": "Bearer " + key},
                                            open_timeout=15, max_size=16 << 20)
         await self._send("session.update", session={
@@ -1095,7 +1091,7 @@ class QwenWire:
                 event = json.loads(await self.ws.recv())
                 kind = event.get("type")
                 if kind == "error":
-                    raise ConnectionError(f"the model refused: {str(event.get('error'))[:200]}")
+                    raise ConnectionError(Message("failed.modelRefused", said=str(event.get("error"))[:200]))
                 if kind in ("response.text.delta", "response.audio_transcript.delta"):
                     said.append(event.get("delta") or "")
                 elif kind == "response.function_call_arguments.done":
@@ -1625,7 +1621,7 @@ class LiveBrain:
             opening, self._opening = self._opening, None
             await opening
         if self.spent >= self.cap:
-            raise SpendCapped(CAPPED.format(cap=self.cap))
+            raise SpendCapped(Message("failed.brainCapped", cap=f"{self.cap:.2f}"))
         if COMPUTER_USE not in tool_names(tools):
             raise RuntimeError("the brain needs the agent's computer_use tool")
         rest = self._rest = _task_messages(messages)
@@ -2860,7 +2856,7 @@ class LiveBrain:
 
 # ---- the openJiuwen side -----------------------------------------------------------------------------------------
 
-NO_SESSION = "Streaming needs a Gemini API key. Add it in Settings → Models, or pick another mode there."
+NO_SESSION = Message("failed.noGeminiKey")
 MakeWire = Callable[[], BrainWire]
 
 

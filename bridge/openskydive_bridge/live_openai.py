@@ -5,6 +5,7 @@ from time import monotonic
 from uuid import uuid4
 
 from .live_port import LiveEvent
+from .messages import Message
 from .voice_overlap import CONTINUATION_MS
 
 MODEL = "gpt-live-1.2"
@@ -31,7 +32,7 @@ class SessionRefused(ConnectionError):
 
     def __init__(self, status):
         self.status = status
-        super().__init__(f"OpenAI Live session refused (HTTP {status})")
+        super().__init__(Message("voiceOff.gptLiveRefused", status=status))
 
 
 def installed():

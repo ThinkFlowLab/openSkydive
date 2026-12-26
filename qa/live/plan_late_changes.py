@@ -1,10 +1,10 @@
-"""Does run_plan press the wrong thing when the app changes late, after a click whose picture is taken early?
+"""Does run_plan press the wrong thing when the app changes late, after a click with no picture?
 
-The companion of plan_quick_clicks.py (OPENSKYDIVE_PLAN_QUICK_CLICKS, driver patch 0013) for what Calculator never does.
+The companion of plan_quick_clicks.py (OPENSKYDIVE_PLAN_QUICK_CLICKS, driver patch 0027) for what Calculator never does.
 Windows only, no model and no key. Real clicks on a local page in a browser window of its own: a plan clicks Alpha, then
-Bravo, with no check. The click on Alpha changes a text of the page at once: that is a change the window reports, so the
-early picture is taken. Some time after the click on Alpha the page renames Bravo, swaps it with another button, or opens
-a dialog of the page over it. The page itself reports what each click hit. Every case runs with and without the setting.
+Bravo, with no check. The click on Alpha changes a text of the page at once. Some time after the click on Alpha the page
+renames Bravo, swaps it with another button, or opens a dialog of the page over it. The page itself reports what each
+click hit. Every case runs with and without the setting.
 What a second click may turn out to be:
   right   Bravo, still named Bravo, after the change (or in the control, which changes nothing)
   caught  not made: the plan saw the change and stopped
@@ -99,7 +99,7 @@ def judge(rows: list[dict]) -> tuple[int, str]:
     control = [r for r in rows if r["kind"] == "none"]
     if count(rows, "broken") or not control or any(r["result"] != "right" for r in control):
         return 2, f"no result: {count(rows, 'broken')} trials did not work, or the page that never changes went wrong"
-    # The early pictures are counted as the plan asked for it; only the time shows that the driver took them.
+    # The clicks with no picture are counted as the plan asked for them; only the time shows that none was taken.
     on, off = (statistics.median(r["ms"] for r in control if r["quick"] is quick) for quick in (True, False))
     if on >= off:
         return 2, "no result: the second click came no sooner with the setting, so it may have had no effect"
@@ -137,7 +137,7 @@ async def trial(desktop, page: Page, app: int, number: int, kind: str, delay: in
     outcome = await PlanRun(desktop)({"app": app, "steps": steps})
     await asyncio.sleep(0.5)  # the page's last report
     clicks = [click for click in page.clicks if click["n"] == number]
-    return {"trial": number, "quick": desktop.quick_clicks, "kind": kind, "delay": delay,
+    return {"trial": number, "quick": bool(desktop.quick_clicks), "kind": kind, "delay": delay,
             "result": result(kind, clicks, outcome.complete, outcome.text),
             "early_picture": any(r.get("quick") for r in outcome.records),
             "ms": clicks[1]["ms"] if len(clicks) > 1 else None, "clicks": clicks,

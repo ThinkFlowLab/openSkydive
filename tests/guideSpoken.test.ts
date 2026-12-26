@@ -126,11 +126,11 @@ it("the pill says that a request waits and that Done starts it, once the guide i
   };
   deliver({ type: "voice_queue", text: NEXT, count: 1 });
   deliver({ ...MARK, n: 1, title: "Click Export" });
-  expect(meta()).toBe("Guide · step 1");
+  expect(meta()).toBe("Guide · Step 1");
   deliver({ type: "done", task: "t1", summary: "That's how you export", steps: 1 });
   expect(meta()).toBe("Request waits for Done");
   deliver({ type: "voice_queue", text: "", count: 0 });
-  expect(meta()).toBe("Guide · step 1");
+  expect(meta()).toBe("Guide · Step 1");
 });
 
 it("ending a guide tells the bridge nothing when no request waits", () => {
@@ -171,7 +171,7 @@ it("a request for another guide puts the first in History at once, and the secon
 
 it.each<[string, () => void]>([
   ["Cloud voice is off", () => deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" })],
-  ["Private mode is on", () => bar.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } })],
+  ["Private mode is on", () => bar.handle({ type: "setPreferences", chosen: { sharing: { kind: "app", app: "Mail" } } })],
 ])("a late request leaves the guide as it is once %s", (_, change) => {
   explained();
   change();

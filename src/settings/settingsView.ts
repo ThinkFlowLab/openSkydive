@@ -1,12 +1,14 @@
 import { historyDate, historyMeta, outcomeText, shownRequest } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
+import { reasonOf, wordsIfAny, wordsOf, type Said } from "../core/said";
+import { openKeyLost } from "../core/keyTrouble";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { fill, listed, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import { modelCheckHint, classifyModelConnection, type Appearance, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
+import { modelCheckHint, classifyModelConnection, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
 import { changed, createModelPicker, whileLocked } from "./modelPicker";
@@ -112,21 +114,6 @@ class Refusals {
   }
 }
 
-/** One choice out of a few, side by side in one row. */
-function segments<K extends "appearance" | "defaultView">(name: K, { label, help }: Named, options: [Settings[K], string][], { follow, save }: Saving): HTMLElement {
-  const buttons = options.map(([value, text]) => {
-    const input = el("input", { type: "radio", name, value });
-    follow((stored) => (input.checked = value === stored[name]));
-    input.addEventListener("change", () => input.checked && void save(() => ({ [name]: value }), input));
-    return el("label", {}, [input, el("span", {}, [text])]);
-  });
-  return el("div", { class: "field-row" }, [
-    el("span", { class: "label" }, [label]),
-    el("div", { class: "segments", role: "radiogroup", "aria-label": label, "aria-describedby": `${name}-hint` }, buttons),
-    el("span", { class: "hint", id: `${name}-hint` }, [help]),
-  ]);
-}
-
 /** What saving a model did: nothing for the next task while a realtime model runs the tasks. Empty once another model was saved elsewhere. */
 function savedLine(model: ModelRef, now: Settings): string {
   const name = formatModelRef(model);
@@ -184,27 +171,29 @@ const fold = (title: string, open: boolean, content: HTMLElement[]): HTMLDetails
   el("details", { class: "model-form", ...(open ? { open: "" } : {}) }, [el("summary", {}, [el("h3", {}, [title])]), ...content]);
 
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
-function checkResult({ available, lastCheck }: UpdateStatus, text: SettingsText["updates"]): HTMLElement[] {
+function checkResult({ available, lastCheck }: UpdateStatus, locale: UiLocale): HTMLElement[] {
+  const text = textIn(locale).settings.updates;
   const lines: HTMLElement[] = [];
-  if (typeof lastCheck === "object") lines.push(el("p", { class: "warn" }, [fill(text.failed, { reason: lastCheck.failed })]));
+  if (typeof lastCheck === "object") lines.push(el("p", { class: "warn" }, [fill(text.failed, { reason: wordsOf(lastCheck.failed, locale) })]));
   if (available !== null) lines.push(el("p", { class: "ok" }, [fill(text.available, { version: available.version })]));
   if (lines.length > 0) return lines;
   return [el("p", { class: "hint" }, [lastCheck === "notYet" ? text.notYet : text.latest])];
 }
 
 /** Where an install stands, in words; nothing when none was asked for. */
-function installResult(install: Install, text: SettingsText["updates"]): HTMLElement[] {
+function installResult(install: Install, locale: UiLocale): HTMLElement[] {
+  const text = textIn(locale).settings.updates;
   switch (install.state) {
     case "idle":
       return [];
     case "downloading":
       return [el("p", { class: "hint" }, [install.percent === null ? text.downloading : fill(text.downloadingPercent, { percent: install.percent })])];
     case "ready":
-      return [el("p", { class: "warn" }, [fill(text.ready, { why: install.why })])];
+      return [el("p", { class: "warn" }, [fill(text.ready, { why: wordsOf(install.why, locale) })])];
     case "installing":
       return [el("p", { class: "hint" }, [text.installing])];
     case "failed":
-      return [el("p", { class: "warn" }, [fill(text.notInstalled, { why: install.why })])];
+      return [el("p", { class: "warn" }, [fill(text.notInstalled, { why: wordsOf(install.why, locale) })])];
   }
 }
 
@@ -212,7 +201,8 @@ type UpdateCalls = Pick<SettingsApi, "checkForUpdate" | "installUpdate" | "cance
 
 /** The running version, what the last check and an install say, and the buttons that go with it. While a check is
  * `running`, `api.checkForUpdate` returns that one. Give `moved` each step of an install. */
-function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, text: SettingsText): { line: HTMLElement; moved: (install: Install) => void } {
+function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, locale: UiLocale): { line: HTMLElement; moved: (install: Install) => void } {
+  const text = textIn(locale).settings;
   let status = first;
   const line = el("div", { "data-part": "update" });
   const result = el("div", { role: "status" });
@@ -227,12 +217,12 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, tex
   const install = press(updates.install, "btn primary", () => {
     if (status.available === null) return;
     if (status.install.state !== "ready") moved({ state: "downloading", percent: null });
-    api.installUpdate(status.available.version).catch((error: unknown) => moved({ state: "failed", why: messageOf(error) }));
+    api.installUpdate(status.available.version).catch((error: unknown) => moved({ state: "failed", why: reasonOf(error, locale) }));
   });
   const download = (kind: string): HTMLButtonElement =>
     press(updates.download, kind, () => {
       line.querySelector("[role=alert]")?.remove();
-      api.openUpdate().catch((error: unknown) => line.append(alert(messageOf(error))));
+      api.openUpdate().catch((error: unknown) => line.append(alert(reasonOf(error, locale))));
     });
   const buttons = (): HTMLButtonElement[] => {
     if (status.install.state === "downloading") return [cancel];
@@ -241,7 +231,7 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, tex
     return status.canInstall ? [install, download("btn"), checkNow] : [download("btn primary"), checkNow];
   };
   const show = (): void => {
-    result.replaceChildren(...checkResult(status, updates), ...installResult(status.install, updates));
+    result.replaceChildren(...checkResult(status, locale), ...installResult(status.install, locale));
     line.replaceChildren(el("p", {}, [`openSkydive ${status.current}`]), result, el("div", { class: "actions" }, buttons()));
   };
   const moved = (now: Install): void => {
@@ -253,7 +243,7 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, tex
     result.replaceChildren(el("p", { class: "hint" }, [text.checking]));
     void api
       .checkForUpdate()
-      .catch((error: unknown): UpdateStatus => ({ ...status, lastCheck: { failed: messageOf(error) } }))
+      .catch((error: unknown): UpdateStatus => ({ ...status, lastCheck: { failed: reasonOf(error, locale) } }))
       .then((found) => {
         status = found;
         show();
@@ -331,14 +321,13 @@ function shortcutRow(
   return el("div", { class: "field-row shortcut-row" }, parts);
 }
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
 interface PrivateModeDeps extends Saving {
   running: () => Promise<string[]>;
 }
 
 /** The Private mode switch and, while it is on, the app it shares. */
-function privateModeRows({ follow, save, running }: PrivateModeDeps, text: SettingsText["privacy"]): HTMLElement[] {
+function privateModeRows({ follow, save, running }: PrivateModeDeps, locale: UiLocale): HTMLElement[] {
+  const text = textIn(locale).settings.privacy;
   const input = el("input", { type: "checkbox" });
   const row = field(text.private, input);
   const shared = el("div", { "data-part": "shared-app" });
@@ -350,14 +339,15 @@ function privateModeRows({ follow, save, running }: PrivateModeDeps, text: Setti
   follow((stored) => {
     input.checked = stored.privateMode;
     if (!stored.privateMode) shared.replaceChildren();
-    else if (!shared.hasChildNodes()) drawShared = addSharedApp(shared, stored, running(), save, text);
+    else if (!shared.hasChildNodes()) drawShared = addSharedApp(shared, stored, running(), save, locale);
     drawShared(stored);
   });
   return [row, shared];
 }
 
 /** Adds the choice of the running app to share, with the app picked earlier on top when it is not running now. */
-function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<string[]>, save: Saving["save"], text: SettingsText["privacy"]): Draw {
+function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<string[]>, save: Saving["save"], locale: UiLocale): Draw {
+  const text = textIn(locale).settings.privacy;
   const select = el("select");
   const row = field(text.shared, select);
   let stored = initial;
@@ -374,7 +364,7 @@ function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<str
       apps = found;
       draw(stored);
     },
-    (error: unknown) => row.after(alert(messageOf(error))),
+    (error: unknown) => row.after(alert(reasonOf(error, locale))),
   );
   select.addEventListener("change", () => {
     const privateApp = select.value === "" ? null : select.value;
@@ -389,7 +379,7 @@ function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<str
  * `voice` says whether speech recognition exists here; without it the mic switch is greyed out and the mic shortcut says why
  * (`voiceWhy`, when known). `onDevice`: speech becomes text on this computer only.
  */
-export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string | null, onDevice?: boolean): Promise<SettingsView> {
+export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy: Said | null = null, onDevice?: boolean): Promise<SettingsView> {
   const stored = new StoredSettings(await api.load(), (next) => api.save(next));
   const follow = (draw: Draw): void => stored.follow(draw);
   const locale = (): UiLocale => resolveUiLocale(stored.now.uiLanguage);
@@ -411,7 +401,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       await stored.change(change);
       return true;
     } catch (error) {
-      refusals.say(messageOf(error), control);
+      refusals.say(reasonOf(error, locale()), control);
       return false;
     }
   };
@@ -432,7 +422,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   let installMoved: (install: Install) => void = () => {};
   api.onInstall((install) => installMoved(install));
 
-  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "keepListening" | "showShortcutHints" | "checkUpdates";
   const toggle = (named: Named, key: Switch) => {
     const input = el("input", { type: "checkbox" });
     follow((now) => (input.checked = now[key]));
@@ -443,13 +433,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return field(named, input);
   };
 
+  const dictationToggle = (named: Named, key: Switch) => (voice ? toggle(named, key) : unavailableToggle(named.label, voiceUnavailable()));
+
   /** A switch shown off and greyed out, which saves nothing. */
   const unavailableToggle = (label: string, why: string) => {
     const input = el("input", { type: "checkbox" });
     input.disabled = true;
     return field({ label, help: why }, input);
   };
-  const voiceUnavailable = (): string => voiceWhy ?? settingsText().appearance.noVoice;
+  const voiceUnavailable = (): string => wordsIfAny(voiceWhy, locale()) ?? settingsText().appearance.noVoice;
 
   const setupCheck = (): HTMLElement => {
     const text = settingsText().models;
@@ -497,12 +489,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             const label = status === "ok" ? copy.localCheckOk : status === "missing" ? copy.localCheckActionNeeded : copy.localCheckWarn;
             const hint = modelCheckHint(row, locale());
             return el("p", { class: status === "ok" ? "ok" : "warn", ...(name === undefined ? {} : { "data-row": name }) }, [
-              label + " · " + found + hint,
+              label + " · " + wordsOf(found, locale()) + hint,
             ]);
           }),
         );
       } catch (error) {
-        if (revision === current) results.textContent = messageOf(error);
+        if (revision === current) results.textContent = reasonOf(error, locale());
       } finally {
         run.disabled = online.checked = false;
         online.disabled = localOnly;
@@ -520,11 +512,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     const line = el("div", { "data-part": "local-model" }, [el("p", { class: "hint" }, [settingsText().checking])]);
     api.localModelStatus().then(
       (found) => {
-        const parts = [el("p", { class: found.status === "ok" ? "ok" : "warn" }, [found.text])];
-        if (found.fix !== null) parts.push(el("p", { class: "hint" }, [found.fix]));
+        const parts = [el("p", { class: found.status === "ok" ? "ok" : "warn" }, [wordsOf(found.text, locale())])];
+        if (found.fix !== null) parts.push(el("p", { class: "hint" }, [wordsOf(found.fix, locale())]));
         line.replaceChildren(...parts);
       },
-      (error: unknown) => line.replaceChildren(el("p", { class: "warn" }, [fill(settingsText().models.localUnchecked, { reason: messageOf(error) })])),
+      (error: unknown) => line.replaceChildren(el("p", { class: "warn" }, [fill(settingsText().models.localUnchecked, { reason: reasonOf(error, locale()) })])),
     );
     return line;
   };
@@ -539,7 +531,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       try {
         on = await api.startAtLogin();
       } catch (error) {
-        row.replaceChildren(unavailableToggle(text.login.label, fill(text.loginUnread, { reason: messageOf(error) })));
+        row.replaceChildren(unavailableToggle(text.login.label, fill(text.loginUnread, { reason: reasonOf(error, locale()) })));
         return null;
       }
       const input = el("input", { type: "checkbox" });
@@ -553,7 +545,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           await api.setStartAtLogin(asked);
         } catch (error) {
           await redraw();
-          refusals.say(messageOf(error), row);
+          refusals.say(reasonOf(error, locale()), row);
           return;
         }
         // The system can accept a change and keep the item as it was, for example one it cannot remove.
@@ -571,7 +563,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
 
   // Cloud voice does not start with the bar on Linux (`voiceOnOpen` in main.ts).
   const makeVoicePane = () => new VoicePane({ locale: locale(), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
-    dictation: dictationNote({ available: voice, reason: voiceWhy, onDevice }, textIn(locale()).dictation) });
+    dictation: dictationNote({ available: voice, reason: wordsIfAny(voiceWhy, locale()), onDevice }, textIn(locale()).dictation) });
 
   let voicePane = makeVoicePane();
   let displayed = locale();
@@ -653,18 +645,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async voice(into) {
       into.append(voicePane.node);
+      into.append(dictationToggle(settingsText().keepListening, "keepListening"));
       follow((now) => voicePane.draw(now));
       voicePane.open();
     },
     async appearance(into) {
       const text = settingsText().appearance;
-      const platform = api.platform();
       into.append(
         toggle(text.mascot, "showMascot"),
-        segments("appearance", platform === "linux" ? { ...text.place, help: text.placeOnLinux } : text.place,
-          [["pill", text.top], ["popover", platform === "mac" ? text.menuBar : text.tray]], { follow, save }),
-        segments("defaultView", text.view, [["pill", text.currentStep], ["panel", text.allSteps]], { follow, save }),
-        voice ? toggle(text.mic, "micOn") : unavailableToggle(text.mic.label, voiceUnavailable()),
+        dictationToggle(text.mic, "micOn"),
       );
       into.append(await startAtLoginRow());
       const language = el("select", { name: "language" });
@@ -681,6 +670,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const text = settingsText();
       const bindings = (await api.bindings()) as Bindings;
       const platform = api.platform();
+      const { open } = await api.keyTrouble();
       const recorderOf = (action: Action): HTMLElement => into.querySelector(`[data-action="${action}"]`) as HTMLElement;
       const store = async (action: Action, change: (shortcuts: Record<string, string>) => Record<string, string>): Promise<void> => {
         if (await save((now) => ({ shortcuts: change(now.shortcuts) }), recorderOf(action))) await show("shortcuts");
@@ -697,7 +687,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           action,
           bindings[action] === "" ? text.shortcuts.notSet : keysLabel(bindings[action], platform),
           action in stored.now.shortcuts,
-          action === "mic" && !voice ? voiceUnavailable() : null,
+          action === "toggle" && open !== null ? openKeyLost(open, platform, locale()) : action === "mic" && !voice ? voiceUnavailable() : null,
           record,
           reset,
           text,
@@ -720,12 +710,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle(text.pause, "pauseOnInput"),
         toggle(text.byVoice, "voiceApprovals"),
         ...(api.platform() === "windows" ? [toggle(text.direct, "backgroundInput")] : []),
-        ...privateModeRows({ follow, save, running: () => api.runningApps() }, text),
+        ...privateModeRows({ follow, save, running: () => api.runningApps() }, displayed),
         toggle(text.history, "keepHistory"),
         toggle(text.mcp, "mcpEnabled"),
       );
     },
-    notes: (into) => notesPane(into, api, settingsText().notes),
+    notes: (into) => notesPane(into, api, displayed),
     async history(into) {
       const text = settingsText().history;
       const list = el("ul", { "data-part": "history", class: "history" });
@@ -752,7 +742,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async updates(into) {
       const text = settingsText();
-      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls, text);
+      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls, displayed);
       installMoved = update.moved;
       into.append(
         update.line,

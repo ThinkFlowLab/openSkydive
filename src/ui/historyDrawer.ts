@@ -1,4 +1,5 @@
 import { historyMeta, historyWhen, outcomeText, shownRequest } from "../core/format";
+import { reasonOf } from "../core/said";
 import type { HistoryItem } from "../settings/api";
 import { el, setAttr, setShown } from "./dom";
 import { fill, textIn, type UiLocale } from "../i18n";
@@ -50,7 +51,7 @@ export class HistoryDrawer {
     try {
       this.fill(await this.read());
     } catch (error) {
-      this.say(fill(textIn(this.locale).history.unread, { reason: error instanceof Error ? error.message : String(error) }));
+      this.say(fill(textIn(this.locale).history.unread, { reason: reasonOf(error, this.locale) }));
     }
   }
 
