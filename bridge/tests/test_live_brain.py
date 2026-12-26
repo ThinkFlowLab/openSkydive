@@ -4118,6 +4118,15 @@ def test_the_picture_of_an_opened_window_too_large_to_list_can_be_pointed_in():
     assert click["id"] == "c2" and b._sizes[67] == (100, 100) and "window=3" in click["args"]["code"]
 
 
+def test_a_button_listed_before_its_app_opened_a_window_too_large_to_list_is_still_asked_about():
+    b, history = _open_then([act(2, "click", app=67, title="Click Confirm", at=[500, 500])], [act(3, "apps")],
+                            said='Window 3, App: "gnome-terminal-server"\n' + NO_TREE, listing=FOUND)
+    b._keep_tree(67, "Tree: full\n0 window Shop\n\t7 button Confirm")
+    b._labels.saw("Tree: full\n0 window Shop\n\t7 button Confirm")
+    clicked = ask(b, history).calls[0]["args"]
+    assert clicked["title"] == "Click Confirm (may submit)" and ".element(" not in clicked["code"]
+
+
 def test_the_picture_of_an_opened_app_that_names_no_window_and_lists_nothing_is_not_pointed_in():
     said = 'App: "gnome-terminal-server"\n' + NO_TREE.split("Image 2.1")[0]
     b, history = _open_then([act(2, "apps")], said=said, listing=FOUND)
@@ -4311,7 +4320,7 @@ def test_how_much_of_a_list_was_read_stays():
 UNREAD = "Children: 0/31 read; partial: later"
 
 
-@pytest.mark.parametrize("role", ["list", "list box", "table", "tree", "tree table", "outline", "grid", "browser", "list (focusable)"])
+@pytest.mark.parametrize("role", ["list", "list box", "table", "tree", "tree table", "outline", "grid", "browser", "list (focusable)", "(*) list", "[x] table"])
 def test_a_named_list_whose_rows_were_not_read_does_not_look_empty(role):
     assert _slimmed(f"\t5 {role} Messages", "\t\t" + UNREAD, "\t6 button Go") == [
         f"\t5 {role} Messages", "\t\tChildren: 0/31 read", "\t6 button Go"]
@@ -4325,6 +4334,12 @@ def test_rows_not_read_are_said_only_of_a_named_list(line):
 def test_an_empty_list_and_a_note_on_another_element_say_nothing_of_rows():
     assert _slimmed("\t5 list Messages", "\t\t" + UNREAD.replace("31", "0"), "\t\tElement 6: " + UNREAD) == ["\t5 list Messages"]
     assert _slimmed("\t5 list Messages", "\t\tElement 5: " + UNREAD) == ["\t5 list Messages", "\t\tElement 5: Children: 0/31 read"]
+
+
+def test_rows_not_read_of_a_list_beside_another_element_are_said_too():
+    line = "\t4 button Go | 5 list Messages"
+    assert _slimmed(line, "\t\tElement 5: " + UNREAD) == [line, "\t\tElement 5: Children: 0/31 read"]
+    assert _slimmed(line, "\t\tElement 4: " + UNREAD) == [line]
 
 
 def test_rows_not_read_of_the_element_below_a_list_are_not_the_list_s():
@@ -4760,8 +4775,10 @@ def _ends_after(said, *group, answer="Done", more=()):
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{CLOSED}\n{WHOLE}", (OK, THEN), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{CLOSED}\n{ENDED}", (OK, THEN), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{READ_FAILED}", (OK, THEN), False),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\nComputerUseError: inspect [native request]: target process exited or changed", (OK, THEN), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\nComputerUseError: the observed application lifetime expired\nEffect: none", (OK, THEN), False),
     (f"{DONE_IN_2}\n{ENDED}", (OK,), False),
+    (f"{DONE_IN_2}\nComputerUseError: click [Element 9]: element 9 is gone\nEffect: none", (OK,), False),
     ("Stopped after 15 s: a computer_use call may not run longer.", (OK, THEN), True),
     ("Stopped after 15 s: a computer_use call may not run longer.", (OK, OK), True),
     ("Stopped after 15 s: a computer_use call may not run longer.", (OK,), False),
@@ -4841,6 +4858,31 @@ def _done_after_typing(said, looks, **typed):
     ({"text": "Анна", "enter": True}, "Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.\nAction [dispatched]: #2 Window 0 / Element 4 / key. Sent.", False, False)])
 def test_text_that_may_not_be_in_and_an_enter_not_pressed_are_not_taken_for_done(on_linux, looks, typed, said, unlooked, looked):
     assert _done_after_typing(said, looks, **typed) is (looked if looks else unlooked)
+
+
+PASTED = "Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent."
+NO_ENTER = "ComputerUseError: pressKey [Window 0]: the key was not sent\nEffect: none"
+LEFT_EMPTY = f"{_line(4, 'replace')}\nComputerUseError: paste [Window 0 / Element 4]: the paste was not started.\nEffect: none"
+CUT_TYPING = "ComputerUseError: typeText [Window 0 / Element 4]: the typing stopped\nEffect: possible"
+
+
+@pytest.mark.parametrize("looks", [0, 1])
+@pytest.mark.parametrize("typed, said, unlooked, looked", [
+    ({"text": "Bob", "enter": True}, f"{_line(4, 'typeText')}\n{NO_ENTER}", True, True), ({"text": "Анна", "enter": True}, f"{PASTED}\n{NO_ENTER}", True, True),
+    ({"text": "Анна", "replace": True}, LEFT_EMPTY, True, True), ({"text": "Bob"}, CUT_TYPING, True, False), ({"text": "Bob"}, f"{_line(4, 'typeText')}\n{READ_FAILED}", False, False)])
+def test_a_text_that_was_put_in_only_in_part_is_not_taken_for_done(on_linux, looks, typed, said, unlooked, looked):
+    assert _done_after_typing(said, looks, **typed) is (looked if looks else unlooked)
+
+
+@pytest.mark.parametrize("name, app, said, seen", [
+    ("look", 1, WHOLE, True), ("wait", 1, WHOLE, True), ("look", 2, WHOLE, False), ("apps", 1, WHOLE, False), ("look", 1, READ_FAILED, False),
+    ("look", 1, "Not run: the user said no.", False), ("wait", 1, "Stopped after 15 s.", False)])
+def test_only_a_look_at_the_same_app_that_went_through_shows_the_text(name, app, said, seen):
+    b = brain([])
+    b._names, b._args = {"c1": "type", "c2": name}, {"c1": {"app": 1, "text": "Анна", "element": 4}}
+    b._acting = {"c1": 1, "c2": app}
+    b._rest = result("c1", NOT_TAKEN) + result("c2", said)
+    assert b._last_stopped_early() is not seen
 
 
 @pytest.mark.parametrize("kept", [False, True])

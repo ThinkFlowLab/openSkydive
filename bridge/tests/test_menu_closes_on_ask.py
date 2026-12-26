@@ -154,6 +154,14 @@ async def test_a_right_click_that_the_driver_refused_opened_no_menu(said, later,
     assert await authorizer("Delete the note", POINT) == (MENU_MAY_CLOSE if opened else None) and len(questions) == (not opened)
 
 
+async def test_a_right_click_that_the_driver_refused_leaves_an_open_menu_open():
+    authorizer, _, questions = authorizer_for(confirm=True)
+    for said in (OPENED, GONE):
+        assert await authorizer("Open the menu", RIGHT) is None
+        authorizer.step_ended("tool_result", {"result": said})
+    assert await authorizer("Delete the note", POINT) == MENU_MAY_CLOSE and questions == []
+
+
 async def test_text_that_speaks_of_a_right_click_opens_no_menu():
     authorizer, _, questions = authorizer_for(confirm=True)
     typed = 'app = computer.app("Notes")\napp.type_text("button=\\"right\\"")'

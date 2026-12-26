@@ -300,6 +300,7 @@ _NOT_TAKEN = re.compile(rf"^ComputerUseError: [^\n]*{NOT_CONFIRMED}", re.M)
 _FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
 _FAILED_AT = re.compile(r"^ComputerUseError: [^\n\[]*\[[^\]\n]*?Element (\d+)", re.M)
 _TYPING = {"typeText", "replace"}
+_INPUTS = _TYPING | {"insert", "paste", "key", "pressKey", "click", "scroll", "drag", "focus", "action", "openMenu"}
 _MAYBE = re.compile(r"^Effect: (?!none\b|possible \(preparation)", re.M)
 REPLACE_WHERE = ("Not run: replace needs element, the number of the field whose text it replaces. If the list has no number for "
                  "it, select its text first, then type without replace.")
@@ -457,7 +458,7 @@ _ALIKE = re.compile(r"^(\t*)(?:(?:Elements|Items) \[.*\]:$|(Outline|(?:Visual |V
 _READ_NOTES = re.compile(r"^[+~ ]?\t*(?:Element \d+: )?(?:Children: (?:total unknown|0/\d+ read); partial: |Inspect subtree: app\.element\(|"
                          r"Reading order: starting at display line |Child coverage remains incomplete )")
 _UNREAD_ROWS = re.compile(r"^([+~ ]?\t*(?:Element (\d+): )?Children: 0/[1-9]\d* read); partial: ")
-_HOLDS_ROWS = re.compile(r"^(?:[A-Za-z ]+: )?(\d+) (?:browser|grid|list(?: box)?|outline|table|tree(?: table)?) (?!item\b|Minimum:|Selected children:|\([^()\n]*(?:hidden\b|\)$))\S")
+_HOLDS_ROWS = re.compile(r"^(?:[A-Za-z ]+: )?(\d+) (?:\([* ]\) |\[[x -]\] )?(?:browser|grid|list(?: box)?|outline|table|tree(?: table)?) (?!item\b|Minimum:|Selected children:|\([^()\n]*(?:hidden\b|\)$))\S")
 _CROP = re.compile(r"magnified crop|Point preview", re.I)
 # The driver's own advice in a result is for a model that writes code; this one does not.
 _DRIVER_ADVICE = re.compile(r"(?m)^(?:Image point for window|Preview this point|App click|Global click|"
@@ -710,12 +711,12 @@ def _slimmed(text: str) -> str:
 
 
 def _without_notes(lines: list[str]) -> list[str]:
-    out, owner = [], None
+    out, above = [], ""
     for line in lines:
         numbered = _NUMBERED.match(line)
-        owner = _HOLDS_ROWS.match(numbered[3]) if numbered else owner
+        above = numbered[3] if numbered else above
         unread = _UNREAD_ROWS.match(line)
-        if unread and owner and unread[2] in (None, owner[1]):
+        if unread and any(unread[2] in (None, held[1]) for held in map(_HOLDS_ROWS.match, _parted(above, _ELEMENTS)) if held):
             out.append(unread[1])
         elif not _READ_NOTES.match(line):
             out.append(line)
@@ -1018,8 +1019,6 @@ def went_through(text: str) -> bool:
     head = text.lstrip()[:200]
     return (("Action [dispatched]" in text or "Action [verified]" in text) and "ComputerUseError" not in text
             and not head.startswith(("Not run", "Stopped", "Error")))
-
-
 
 
 def _letters(name: str) -> str:
@@ -1931,13 +1930,14 @@ class LiveBrain:
             self._opened[call_id] = name, "", []
             whole = _TREE_WHOLE.search(said) is not None
             window = _shown_window(said)
+            unlisted = _NO_TREE.search(said) is not None
             known = whole or window is not None and self._windows.get(same[0]) == window
             lists = self._trees, self._newest, self._trees_given, self._newest_given
-            for kept in (self._sizes, self._looks, self._chosen, *(() if known else lists)):
+            for kept in (self._sizes, self._looks, self._chosen, *(() if known or unlisted else lists)):
                 kept.pop(same[0], None)
             self._note_window("open", same[0], said)
             self._keep_tree(same[0], said)
-            size = picture_size(pictures[-1]) if pictures and (known or window is not None and _NO_TREE.search(said)) else None
+            size = picture_size(pictures[-1]) if pictures and (known or window is not None and unlisted) else None
             if size is not None:
                 self._sizes[same[0]] = size
                 self._looks[same[0]] = hashlib.sha256(pictures[-1].encode()).hexdigest()
@@ -2285,17 +2285,23 @@ class LiveBrain:
         typed = [self._args.get(n, {}) for n in steps if self._names.get(n) == "type"]
         if any(_enter_waits(args) for args in typed):
             return True
-        if _paste_unsure(text) and (any(args.get("enter") for args in typed) or not self._looked_after(call_id)):
+        unseen = any(args.get("enter") for args in typed) or not self._looked_after(call_id)
+        if _paste_unsure(text) and unseen:
             return True
-        if call_id not in self._fused or _HAS_CLOSED.search(text) or "ComputerUseError" not in text:
+        if _HAS_CLOSED.search(text) or "ComputerUseError" not in text:
             return False
         failed = _FAILED_STEP.search(text)
-        return _WINDOW_GONE.search(text) is not None or failed is not None and failed[1] != "read" or self._ran(text, steps) < len(steps)
+        undone = failed is not None and failed[1] in _INPUTS
+        if call_id not in self._fused:
+            return bool(typed) and undone and (unseen or not _MAYBE.search(text))
+        return _WINDOW_GONE.search(text) is not None or undone or self._ran(text, steps) < len(steps)
 
     def _looked_after(self, call_id: str) -> bool:
         since = itertools.takewhile(lambda m: m.get("tool_call_id") != call_id, reversed(self._rest))
-        ids = [str(m.get("tool_call_id")) for m in since if m.get("role") == "tool"]
-        return any(self._names.get(n) == "look" and not self._is_kept(n) for n in ids)
+        seen = {str(m.get("tool_call_id")): text_of(parts_of(m.get("content"))) for m in since if m.get("role") == "tool"}
+        app = self._acting.get(self._groups.get(call_id, [call_id])[-1])
+        return any(self._names.get(n) in ("look", "wait") and self._acting.get(n) == app and not self._is_kept(n) and "ComputerUseError" not in said
+                   and not said.lstrip().startswith(("Not run", "Stopped", "Error")) for n, said in seen.items())
 
     def _ran(self, text: str, call_ids: list[str]) -> int:
         sent = [(line[1], line[2]) for line in _SENT_TO.finditer(text)]

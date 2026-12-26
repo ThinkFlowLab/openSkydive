@@ -467,7 +467,7 @@ class Authorizer:
         self.asked_for = ""
         self.app_request = self.app_blocker = ""
         self._menu_in: set = set()
-        self._menu_opens = False
+        self._menu_before: set | None = None
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -651,8 +651,8 @@ class Authorizer:
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         if is_input(code):
-            self._menu_opens = _ends_with_a_right_click(code)
-            self._menu_in = apps_of(code) if self._menu_opens else set()
+            opens = _ends_with_a_right_click(code)
+            self._menu_before, self._menu_in = (self._menu_in, apps_of(code)) if opens else (None, set())
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         if reading is not None:
@@ -968,9 +968,9 @@ class Authorizer:
         code, self._step = self._step, None
         if code is not None:
             self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
-        if self._menu_opens and kind == "tool_result" and did_nothing(result_text(data.get("result"))):
-            self._menu_in = set()
-        self._menu_opens = False
+        if self._menu_before is not None and kind == "tool_result" and did_nothing(result_text(data.get("result"))):
+            self._menu_in = self._menu_before
+        self._menu_before = None
         if kind == "tool_result":
             self.saw(data.get("result"), added=data.get("added") is True)
             if self._listing:
