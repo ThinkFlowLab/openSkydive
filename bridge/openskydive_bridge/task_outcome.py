@@ -39,6 +39,7 @@ _NAMES_A_BUTTON = re.compile(
     r"(?:button\s+|按钮\s*)?[^\w\s]*(?P<name>(?:save|submit|send|overwrite|replace)(?: (?:as|all|now|anyway))?(?: (?:and|&) \w+)?"
     r"|保存|另存为|存储|提交|发送|覆盖|替换|取代)(?P<rest>并\w+)?[^\w\s]*"
     r"(?:\s+(?:the\s+)?(?:button|file|document|changes|message|form))?(?:\s*(?:按钮|文件|文档|消息))?[^\w\s]*\s*", re.I)
+_ADDED = re.compile(r"(?:\s*\((?:may submit|“.*”)\))+\s*$", re.S)
 _VERB = "(?:" + "|".join(_ACTIONS.values()) + ")"
 _CLICK = r'\s*(?:点击?|按下|click)?\s*[“"]?'
 # A single negation can govern several actions: "不要提交或发送", "don't save or submit".
@@ -609,7 +610,7 @@ class TaskOutcome:
                     arg = str(node.args[0].value)
                     actions.update(self.actions.get(arg) or _actions(arg, self.save_requested))
                 elif node.func.attr == "click" and not _right(node) and any(word.arg == "at" for word in node.keywords):
-                    named = _NAMES_A_BUTTON.fullmatch(title)
+                    named = _NAMES_A_BUTTON.fullmatch(title) or _NAMES_A_BUTTON.fullmatch(_ADDED.sub("", title))
                     actions.update(_actions(named["name"], self.save_requested) if named else ())
                 elif node.func.attr == "press_key":
                     key = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "key"), None)

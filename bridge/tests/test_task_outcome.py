@@ -1082,6 +1082,14 @@ def test_a_title_that_names_the_button_to_save_is_judged_as_that_button(title):
     assert "did not request save" in outcome.refusal(AT_A_POINT, "", title) and outcome.failure() is not None
 
 
+@pytest.mark.parametrize("title, refused", [
+    ("Click Submit (“Submit”)", True), ("Click Send (may submit)", True), ("Click Send (may submit) (“Send”)", True), ("Click Send (“Send (“now”)”)", True),
+    ("Click (“Submit”)", True), ("Click Cancel (“Send”)", False), ("Click the point (may submit)", False)])
+def test_what_is_added_to_a_title_does_not_change_the_button_it_names(title, refused):
+    outcome = TaskOutcome("Fill in the form, don't send or submit it")
+    assert (outcome.refusal(AT_A_POINT, "", title) is not None) is refused
+
+
 @pytest.mark.parametrize("title", [
     "Save dialog: click Cancel", "Save question: choose Don't Save", "Choose Don't Save", "Click Save as type", "Click the save location list", "点击保存类型", "选择保存位置", "不保存",
     "Send to back", "Click Saved searches", "Close without saving"])
