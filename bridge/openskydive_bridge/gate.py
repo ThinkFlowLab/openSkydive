@@ -127,19 +127,25 @@ _RISKY_CJK = re.compile(
     "|退订|退訂|解約|退会|登録を?解除|サブスクリプションを?(?:キャンセル|解除)|購読(?!中|者|リスト|一覧)|구독(?!자|중|\\s*(?:목록|관리|설정|항목))"
     "|清空(?!搜索框|搜尋框|输入框|輸入框)|移除|卸载|卸載|解除安裝|傳送|空にする|消去|アンインストール|비우기"
 )
-# Overwriting a file and closing without saving, read in the title, the code and a label. Replacing counts only with what is
-# replaced after it ("Replace the file in the destination"): "Replace", "Replace All" and 全部替换 alone are the buttons of
-# find and replace, which an editor can undo. The save sheet of macOS has such a button too: task_outcome.py asks about it.
-# Not 覆盖率 or 覆盖范围 (coverage).
+# Overwriting a file and closing without saving, read in the title, the code and a label. Replacing counts only with a
+# file or something existing after it ("Replace the file in the destination"): "Replace", "Replace All" and 全部替换 alone
+# are the buttons of find and replace, which an editor can undo, and so is replacing a file's name or the text in it. The
+# save sheet of macOS has such a button too: task_outcome.py asks about it.
 _OVERWRITES = re.compile(
-    r"\boverwrit(?:e|es|ing)\b|\breplac(?:e|es|ing)\s+(?:(?:the|this|these|that|an?|all|your|\d+)\s+)*"
-    r"(?:existing|files?|folders?|documents?)\b|\b(?:don['’]?t|do\s+not)\s+save\b"
-    "|覆盖(?!率|范围|面积|物|层)|覆蓋(?!率|範圍|面積|物|層)|覆寫"
-    "|替换(?:掉)?(?:目标|现有|已有|原有|原来|这个|该|此)?(?:位置|文件夹)?中?的?(?:同名)?(?:文件|文档|现有|已有|目标)"
-    "|(?:取代|替換)(?:掉)?(?:目的地|目標|現有|已有|原有|這個|該|此)?(?:資料夾)?中?的?(?:同名)?(?:檔案|文件|現有|已有|目標)"
-    "|不保存|不儲存|不存檔",
+    r"\boverwrit(?:e|es|ing)\b|\breplac(?:e|es|ing)\s+(?:(?:the|this|these|that|an?|all|your|existing|\d+)\s+)*"
+    r"(?:(?:files?|folders?|documents?)\b(?!['’]|\s+(?:names?|titles?|text|contents?|extensions?|types?)\b)"
+    r"|(?<=existing\s)(?:one|ones|items?|cop(?:y|ies)|versions?)\b|existing(?=\s*(?:$|[^\w\s])))"
+    r"|\b(?:don\\?['’]?t|do\s+not)\s+save\b|\bwithout\s+saving\b"
+    "|(?:替换|取代|替換)(?:掉)?(?:目标|现有|已有|原有|原来|这个|该|此|目的地|目標|現有|這個|該)?(?:位置|文件夹|資料夾)?中?的?(?:同名)?的?"
+    "(?:(?:文件|檔案)(?![名夹夾类類中里裡內内])|文档(?![名中里内标]))"
+    "|覆寫|不保存|不存储|不儲存|不存檔",
     re.IGNORECASE,
 )
+# 覆盖 also means to cover ("覆盖三个城市"): in a title and the code it counts with something kept after it, or last.
+_COVERS = re.compile("覆[盖蓋](?!率|范围|範圍|面积|面積|物|层|層)")
+_COVERS_A_FILE = re.compile(
+    "覆[盖蓋](?:掉|了)?(?=(?:[^，。,.;；\"'\\n]{0,8}?(?:文件|文档|檔案|已有|现有|現有|原有|原来|原來|同名|旧|舊|内容|內容|版本|保存|存档))"
+    "|它|吗|嗎|\\s*(?:$|[^\\w\\s]))", re.MULTILINE)
 # Confirm commits on a button ("Confirm", "确定", "확인", every dialog's OK in some languages), but a title
 # or typed text says it to mean "check" ("Confirm the display shows 84", "結果を確認する", "输入确认码"):
 # these are read only in an element's label.
@@ -263,7 +269,8 @@ def _may_be_risky(label: str) -> bool:
     runs of letters (the role, the states and what follows a comma are cut at characters that are not
     letters), so one of them is a risky word, or starts a phrase of _CHECKOUT or a Hindi phrase or
     compound (जमा करें, भेज दो: no single word of theirs is risky), or a CJK word is in it."""
-    return bool(_RISKY_CJK.search(label) or _OVERWRITES.search(label) or _CONFIRM_CJK.search(label) or _PRICE.search(label)) or any(
+    return bool(_RISKY_CJK.search(label) or _OVERWRITES.search(label) or _COVERS.search(label)
+                or _CONFIRM_CJK.search(label) or _PRICE.search(label)) or any(
         _risky_label_word(w) or w in _HINDI_PHRASE_STARTS or w.casefold() in _CHECKOUT_STARTS
         for w in _LETTERS.findall(label))
 
@@ -300,7 +307,9 @@ def risky_element(label: str) -> bool:
         if role not in _LISTED and _PRICE.search(_TAIL.sub("", line)):
             return True
         words = _LETTERS.findall(name)
-        if (found := _OVERWRITES.search(name)) and (len(words) <= 6 or not name[:found.start()].strip()):
+        # A row or a cell only lists a thing that is named so ("Overwrite policy.docx").
+        if (role == "link" or role not in _LISTED) and (found := _OVERWRITES.search(name) or _COVERS.search(name)) and (
+                len(words) <= 6 or not name[:found.start()].strip()):
             return True
         if words and (_risky_label_word(words[0]) or _starts_a_phrase(name)
                       or _RISKY_HINDI_PHRASE.match(" ".join(words))
@@ -314,7 +323,7 @@ def risky_element(label: str) -> bool:
     return False
 
 
-_IN_TEXT = (_RISKY, _RISKY_ELSEWHERE, _CHECKOUT, _OVERWRITES, _PASSWORD_ELSEWHERE, _RISKY_CJK, _RISKY_HINDI, _RISKY_HINDI_PHRASE,
+_IN_TEXT = (_RISKY, _RISKY_ELSEWHERE, _CHECKOUT, _OVERWRITES, _COVERS_A_FILE, _PASSWORD_ELSEWHERE, _RISKY_CJK, _RISKY_HINDI, _RISKY_HINDI_PHRASE,
             _RISKY_HINDI_COMPOUND, _PASSWORD_HINDI)
 
 
