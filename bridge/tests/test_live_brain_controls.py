@@ -9,7 +9,7 @@ import pytest
 from openskydive_bridge import live_brain, restart
 from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
 
-from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
+from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent, unanswered
 
 MAIL = "Mock Mail"
 TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
@@ -221,7 +221,7 @@ def test_done_right_after_a_click_that_changed_nothing_is_sent_back_once():
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]
     history += result(ask(b, history).calls[0]["id"], "Tree: full\n1 button Other", same)
     history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.\nTree: unchanged", same)
-    assert ask(b, history).text == "It was done before"
+    assert unanswered(b, history, same).text == "It was done before"
     assert ("output", "c3", MISSED) in sent()
 
 
