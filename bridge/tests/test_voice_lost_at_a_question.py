@@ -121,6 +121,22 @@ async def test_a_correction_that_only_the_cloud_heard_whole_is_lost_when_the_lin
     await app.session.close()
 
 
+@pytest.mark.parametrize("cloud, here", [
+    ("Yes, please go ahead and send it.", "YES PLEASE GO AHEAD AND SEND"), ("Yes, please go ahead and send it.", ""),
+    ("可以发送吧", "可以发送"),
+])
+async def test_a_yes_that_was_lost_counts_when_it_is_said_again_and_heard_the_same_way(cloud, here):
+    app = await at_a_question()
+    app.live._spotter.words = here
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=cloud), LiveEvent("closed", reason="ConnectionClosedError"))
+    app.live._spotter.words = here
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=cloud), ear(True, cloud), LiveEvent("turn_done"))
+    assert allowed(app)
+    await app.session.close()
+
+
 async def test_speech_too_faint_to_count_is_nothing_lost():
     app = await at_a_question()
     app.live._spotter.words = CHANGE

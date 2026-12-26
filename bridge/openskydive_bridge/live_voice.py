@@ -4080,8 +4080,10 @@ class LiveVoice:
         """A sentence with words was lost while the agent asks to allow a step: the user is told, and it may have been a
         change to that step (``_lost_before``). One that was asked "which one?" about is not lost."""
         asked = self._hands.question()
-        if asked is None or turn.asked or turn.faint or not self._longer_hearing(turn).strip() or self._only_echo(turn):
+        if asked is None or turn.asked or turn.faint or self._only_echo(turn):
             return
+        if not turn.local_words.strip() and self._a_word_or_two(turn):
+            return  # no change to the step: a "yes" that only the cloud heard
         lost = self._lost_at[1] if self._lost_at[0] == asked[0] else []
         self._lost_at = asked[0], self._with_lost(lost, turn)
         if not turn.loss_told:
@@ -4101,7 +4103,7 @@ class LiveVoice:
         if question != turn.question:
             return ""
         self._lost_at = question, [t for t in lost if not self._a_word_or_two(t)]
-        return next((full.strip() for full in map(self._longer_hearing, lost) if not vd.whole(turn.local_words, full)), "")
+        return next((self._longer_hearing(t).strip() for t in lost if not self._says_again(turn, t)), "")
 
     def _settle_cut_off(self, turn: "_Turn") -> None:
         """A change taken after a sentence that was cut off settles it, and so do its own words said again and taken."""
@@ -4120,7 +4122,11 @@ class LiveVoice:
             return True
         asked = [i for i in turn.intents if i in TAKES_TEXT and i not in turn.done]
         heard = turn.called and not asked and (turn.intent or {}).get("kind") != "unclear"
-        return heard and vd.whole(turn.local_words, self._longer_hearing(lost))
+        return heard and self._says_again(turn, lost)
+
+    def _says_again(self, turn: "_Turn", lost: "_Turn") -> bool:
+        """Whether one of the two hearings has the whole of a lost sentence."""
+        return any(vd.whole(words, self._longer_hearing(lost)) for words in (" ".join(turn.heard), turn.local_words))
 
     def _voice_can_resume(self) -> bool:
         """Whether the task is in a pause that a spoken "continue" can end: a spoken one, or your hands'."""
