@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.live_port import INTENT_TOOL, LiveEvent
+from openskydive_bridge.live_port import INTENT_TOOL, KINDS, LiveEvent
 from openskydive_bridge.live_voice import INSTEAD_EN, INSTEAD_ZH
 
 from .test_live_voice import SLOW, App, Steerable, _Answers, _ended_while_speaking, ear
@@ -189,12 +189,27 @@ async def test_an_answer_begun_before_the_task_ended_still_goes_with_the_questio
     await app.session.close()
 
 
-async def test_a_correction_of_a_number_read_back_stays_a_correction():
+async def number_read_back():
     app = await after_a_task()
     await app.speak("给安娜转账1500。")
     app.live._pending[-1].one_hearing = True  # noqa: SLF001
     await app.backend.says(ear("request", "给安娜转账1500。", grave=True), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    assert app.live._unchecked is not None  # noqa: SLF001
+    return app
+
+
+async def test_a_correction_of_a_number_read_back_stays_a_correction():
+    app = await number_read_back()
     await says(app, "不是1500，是1600。", "change", needs_instead=True)
     assert app.of("voice_request") == [] and app.live._unchecked is not None  # noqa: SLF001
     assert "1500" in app.live._unchecked.words and "1600" in app.live._unchecked.words  # noqa: SLF001
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words", ["不要用微信。", NO_PYTHON])
+@pytest.mark.parametrize("kind", [kind for kind in KINDS if kind != "answer"])
+async def test_a_rejection_after_a_number_read_back_starts_nothing(kind, words):
+    app = await number_read_back()
+    await says(app, words, kind, needs_instead=True)
+    assert app.of("voice_request") == []
     await app.session.close()

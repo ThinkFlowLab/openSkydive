@@ -3195,13 +3195,16 @@ class LiveVoice:
         if not args.get("needs_instead"):
             return args
         plain = {**args, "needs_instead": False}
-        if (turn is None or self._hands.running() or self._answers_check(turn)  # it may correct the number read back
-                or args.get("kind") not in ("request", "change", "chat", "unclear")):
+        if turn is None or self._hands.running() or not self._may_only_reject(turn, args.get("kind")):
             return plain
         if not self._nothing_acts():
             return {**plain, "kind": "unclear"}  # it may be about the request on its way: the user says it again
         about_it = self._just_done() and not self._echo(turn)
         return {**args, "kind": "request", "complete": True} if about_it else {**plain, "kind": "chat"}
+
+    def _may_only_reject(self, turn: _Turn, kind: object) -> bool:
+        """Whether a call of this kind can be one that only says what not to use. A change may correct a number read back."""
+        return kind in ("request", "chat", "unclear") or kind == "change" and not self._answers_check(turn)
 
     def _just_done(self) -> bool:
         """Whether the last task ended by itself, with its answer, a short time ago."""
