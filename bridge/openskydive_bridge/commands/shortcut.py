@@ -1,0 +1,33 @@
+"""What one instant command is: the words that ask for it, the keys that do it, and what the person reads."""
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+
+def sentence(*ways: str) -> re.Pattern[str]:
+    """A pattern for the whole sentence, said in any of these ways. Half a match is no match."""
+    return re.compile("|".join(f"(?:{way})" for way in ways))
+
+
+@dataclass(frozen=True)
+class Shortcut:
+    """A command that is a key press in the browser in front. ``step`` and ``done`` are codes in messages.json."""
+
+    action: str
+    words: re.Pattern[str]  # of the sentence in lower case, without please and the like
+    keys: Mapping[str, str]  # by system: "darwin", "win32"
+    step: str
+    step_zh: str
+    done: str
+    done_zh: str
+    retitles: bool = False  # it shows another page, so a new window title is the proof that it worked
+
+
+def ctrl_or_cmd(key: str) -> dict[str, str]:
+    """The same key with each system's own modifier."""
+    return {"darwin": f"cmd+{key}", "win32": f"ctrl+{key}"}
+
+
+def everywhere(keys: str) -> dict[str, str]:
+    return {"darwin": keys, "win32": keys}
