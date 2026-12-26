@@ -20,6 +20,7 @@ from .element_labels import MAX_LABEL, identity, own_words
 from .gate import _PASSWORD_ELSEWHERE, _PASSWORD_HINDI, input_taken, takes_over_input
 from .plan_steps import _SECRET, MAX_TYPE_CHARS, app_handle, type_length
 from .quoted_text import unquoted
+from .typed_text import as_typed
 
 MAX_FIELDS = 50  # of each kind of entry, for one request
 MAX_READ = 4096  # characters of a field that are read; a longer text is not kept
@@ -109,6 +110,7 @@ class UndoLog:
 
 def typed_fields(code: str, names: Mapping[str, object]) -> tuple[list[tuple[int | str, int]], bool]:
     """The fields of one app this code types a written text into, as (app, number), and whether it sends other input."""
+    code = as_typed(code)
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError, RecursionError, MemoryError):  # as element_numbers
