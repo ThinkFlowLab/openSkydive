@@ -4730,10 +4730,17 @@ data-chip: Expand · K1
 + title: Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
 + Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
 
-## voiceSaid.answerOnly
+## voiceSaid.answerSlow
 (as before, but)
 - title: Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
 - Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
++ title: Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
++ Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
+
+## voiceSaid.answerOnly
+(as before, but)
+- title: Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
+- Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
 + title: Not taken as your answer. Say only “yes” or “no”, or use the buttons
 + Not taken as your answer. Say only “yes” or “no”, or use the buttons
 

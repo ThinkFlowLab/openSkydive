@@ -352,7 +352,7 @@ answers without a gap can still confuse playback.
      voice may answer it, so one yes is enough once you saw it. The panel does not take the keyboard, and closes after your answer.
      If you make the bar small, it stays small. A no also counts while the task is paused, and the pause stays.
      When a yes does not count, the bar says why at once. Saying the whole question back is no change to it: the question stays
-     open, and the bar asks for a plain yes or no.
+     open, and the bar asks for a plain yes or no. A yes said slowly does not count, however often: say it at your usual pace.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
    The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Waiting
    for** the provider or **Speaking**. While Gemini, GPT Realtime, OpenRouter or Qwen is not connected, it says

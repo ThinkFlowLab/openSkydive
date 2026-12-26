@@ -183,6 +183,7 @@
     "yesOrNo": "say yes or no: the question is still open",
     "answerEcho": "Not taken as your answer: the same words were just read out. Say it again now, or use the buttons",
     "answerOverVoice": "Not taken as your answer: the question was still being read out. Say it again now, or use the buttons",
+    "answerSlow": "Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons",
     "answerOnly": "Not taken as your answer. Say only “yes” or “no”, or use the buttons",
     "yesOrNoClick": "say yes or no, or click on the screen",
     "noQuestion": "no question is open",

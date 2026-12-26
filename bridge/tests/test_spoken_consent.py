@@ -4,7 +4,8 @@
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import (ANSWER_ECHO_ZH, ANSWER_ONLY_EN, ANSWER_ONLY_ZH, ANSWER_OVER_VOICE_ZH, TOO_QUIET_ZH,
+from openskydive_bridge.live_voice import (ANSWER_ECHO_ZH, ANSWER_ONLY_EN, ANSWER_ONLY_ZH, ANSWER_OVER_VOICE_ZH, ANSWER_SLOW_EN,
+                                           ANSWER_SLOW_ZH, TOO_QUIET_ZH,
                                            UNFINISHED_ZH, _Turn)
 from openskydive_bridge.voice_decide import restates
 
@@ -161,11 +162,11 @@ async def test_a_change_to_what_is_asked_still_goes_to_the_task_or_holds_it(word
         assert asked.app.of("voice_steer") or asked.app.session._arbiter.paused
 
 
-async def test_the_same_words_not_heard_out_twice_get_other_advice():
+async def test_a_yes_alone_is_never_told_to_say_only_yes():
     async with Asked() as asked:
         await asked.says("好。", at=LATER, local="")
         await asked.says("好。", at=LATER + 4, local="")
-        assert asked.allowed == [] and asked.alerts == [UNFINISHED_ZH, ANSWER_ONLY_ZH]
+        assert asked.allowed == [] and asked.alerts == [UNFINISHED_ZH, UNFINISHED_ZH]
 
 
 @pytest.mark.parametrize("lost, again", [("同意", "允许。"), ("确认允许", "确认允许。")])
@@ -179,9 +180,35 @@ async def test_a_yes_that_was_lost_may_have_gone_on_and_holds_back_one_other_yes
         assert asked.allowed == [True]
 
 
+@pytest.mark.parametrize("words, seconds, told", [
+    ("同意。", 1.0, ANSWER_SLOW_ZH), ("确认。", 1.0, ANSWER_SLOW_ZH), ("Yes.", 1.0, ANSWER_SLOW_EN), ("确认执行。", 1.8, ANSWER_SLOW_ZH),
+    ("Yes, please go ahead with it.", 6.0, ANSWER_SLOW_EN)])
+async def test_a_slow_yes_never_counts_and_is_told_to_be_said_at_the_usual_pace(words, seconds, told):
+    async with Asked() as asked:
+        for again in range(3):
+            await asked.says(words, at=LATER + 8 * again, seconds=seconds)
+            assert asked.allowed == [] and asked.why == ["unfinished"] * (again + 1) and asked.alerts == [told] * (again + 1)
+        await asked.says(words, at=LATER + 24, seconds=0.6)
+        assert asked.allowed == [True] and len(asked.alerts) == 3
+
+
+@pytest.mark.parametrize("more, why", [
+    ({"local": ""}, "unfinished"), ({"local": "同意先别发"}, "local_differs"), ({"local": "", "seconds": 0.5}, "unfinished")])
+async def test_a_yes_refused_for_another_reason_is_not_called_slow(more, why):
+    async with Asked() as asked:
+        await asked.says("同意。", at=LATER, **{"seconds": 1.0, **more})
+        assert asked.allowed == [] and asked.why == [why] and asked.alerts == [UNFINISHED_ZH]
+
+
+async def test_a_slow_yes_over_the_read_out_is_told_of_the_read_out():
+    async with Asked() as asked:
+        await asked.says("确认。", at=WHILE_READ, seconds=1.0)
+        assert asked.allowed == [] and asked.alerts == [ANSWER_ECHO_ZH]
+
+
 async def test_a_long_yes_not_heard_out_is_told_to_say_only_yes():
     async with Asked() as asked:
-        await asked.says("Yes, please go ahead with it.", at=LATER, seconds=6.0, local="YES PLEASE GO AHEAD WITH IT")
+        await asked.says("Yes, please go ahead with it.", at=LATER, seconds=6.0, local="")
         assert asked.allowed == [] and asked.alerts == [ANSWER_ONLY_EN]
 
 

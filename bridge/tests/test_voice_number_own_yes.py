@@ -4,7 +4,7 @@ the words say nothing else."""
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import NO_YES_WORD, TOO_QUIET_ZH
+from openskydive_bridge.live_voice import ANSWER_SLOW_ZH, NO_YES_WORD, TOO_QUIET_ZH
 from openskydive_bridge.voice_numbers import is_own_yes, is_yes
 
 from .test_live_voice import App, ear
@@ -84,7 +84,7 @@ async def test_a_faint_one_and_one_not_heard_whole_count_the_second_time():
         app.backend.transcript_in_pieces = True  # as Gemini: only then may the end of a sentence be missing
         await says_yes(app, "确认执行", **more)
         assert sent(agent) == 0 and is_open(app)
-        assert (alert(app) == TOO_QUIET_ZH) == ("loud" in more)
+        assert (alert(app) == TOO_QUIET_ZH) == ("loud" in more) and (alert(app) == ANSWER_SLOW_ZH) == ("seconds" in more)
         await says_yes(app, "确认执行")
         assert sent(agent) == 1
         await app.session.close()

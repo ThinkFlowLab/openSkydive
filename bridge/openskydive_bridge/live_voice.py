@@ -275,6 +275,8 @@ ANSWER_ECHO_EN = Message("voiceSaid.answerEcho")
 ANSWER_ECHO_ZH = ANSWER_ECHO_EN.worded("没有算作回答：刚才正好念到同样的词。请现在再说一次，或点按钮")
 ANSWER_OVER_VOICE_EN = Message("voiceSaid.answerOverVoice")
 ANSWER_OVER_VOICE_ZH = ANSWER_OVER_VOICE_EN.worded("没有算作回答：刚才还在念问题。请现在再说一次，或点按钮")
+ANSWER_SLOW_EN = Message("voiceSaid.answerSlow")
+ANSWER_SLOW_ZH = ANSWER_SLOW_EN.worded("没有算作回答：这句说得太久，可能没听全。请用平常的语速再说一次，或点按钮")
 ANSWER_ONLY_EN = Message("voiceSaid.answerOnly")
 ANSWER_ONLY_ZH = ANSWER_ONLY_EN.worded("没有算作回答。请只说“同意”或“不要”，或点按钮")
 # A yes to the question on screen, after a sentence that was lost while it was open (``_lost_at``).
@@ -3441,6 +3443,9 @@ class LiveVoice:
         elif doubt == vd.QUIET:
             note = TOO_QUIET_ZH if self._in_chinese(heard) else TOO_QUIET_EN
             self._alert(note)
+        elif self.shows_number and doubt == vd.UNFINISHED and not turn.loss_told and self._only_slow(turn, heard):
+            note = ANSWER_SLOW_ZH if self._in_chinese(heard) else ANSWER_SLOW_EN
+            self._alert(note)
         else:
             note = self._not_heard_out(heard)
         turn.loss_told = True
@@ -3622,9 +3627,13 @@ class LiveVoice:
         if self._only_read_out(turn, heard):
             return ANSWER_AGAIN
         zh = self._in_chinese(heard)
-        if reason in (vd.UNFINISHED, vd.LOCAL_DIFFERS):
-            # The same words again, when they are long or were refused already, would be refused again.
-            again = self._not_heard_at == turn.question or vd.syllables(heard) >= vd.HOLD_MAX_SYLLABLES
+        if reason == vd.UNFINISHED and self._only_slow(turn, heard):
+            note = ANSWER_SLOW_ZH if zh else ANSWER_SLOW_EN
+        elif reason in (vd.UNFINISHED, vd.LOCAL_DIFFERS):
+            # The same words again, when they are long or were refused already, would be refused again. Who said only yes or
+            # no is not asked to say only that.
+            again = not (only_agrees(heard) or is_no(heard)) and (
+                self._not_heard_at == turn.question or vd.syllables(heard) >= vd.HOLD_MAX_SYLLABLES)
             self._not_heard_at = turn.question
             if not again:
                 return self._not_heard_out(heard)
@@ -3645,6 +3654,10 @@ class LiveVoice:
             self._stop_question()
         self._alert(note)
         return note
+
+    def _only_slow(self, turn: _Turn, heard: str) -> bool:
+        """Whether how long the sentence took is the one reason why it may lack words: this computer heard them too."""
+        return self._state(turn).unfinished and bool(turn.local_words.strip()) and not vd.accounts_for(heard, turn.speech_s)
 
     def _stop_question(self) -> None:
         """The user answered over the read-out of the question: the rest of it is not said, so that the next answer is not
