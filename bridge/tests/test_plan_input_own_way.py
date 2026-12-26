@@ -1,8 +1,9 @@
-"""A plan goes on when a step on the way worked and only its check was written wrong, in any app.
+"""A plan goes on when a step on the way entered its input and only its check was in other words, in any app.
 
 A calculator turns "123*456" into "123 ×" and 456, so a check for the typed text can never hold there: the plan waited
-for its whole time, then stopped before "=" although the input was right. The same goes for a text field, a form and a click into a field: what the app shows on them
-decides, not the words the model expected. What did nothing still fails, and the last step's check is to the letter.
+for its whole time, then stopped before "=" although the input was right. What the app shows where the input went
+decides now: the text field's own content, the element with the focus. Input that is not shown there stops the plan,
+and nothing may submit input that is not proven.
 """
 
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ import pytest
 
 from openskydive_bridge.jiuwen_agent import ToolkitDesktop
 from openskydive_bridge.plan_runner import PlanRun, Reply
+from openskydive_bridge.plan_steps import PROMPT_SECTION
 
 from .driver_delivery import element_read, element_reply
 from .test_terminal_input_asks import WINDOWS, Steps
@@ -88,7 +90,7 @@ async def test_input_the_app_shows_its_own_way_goes_on_at_once_and_the_result_en
     outcome, waited = await run(desktop, SUM, EQUALS)
     assert outcome.finished and desktop.ran == ["Type the sum", "Press equals"]
     assert waited == 0
-    assert "the input arrived" in outcome.text
+    assert "the input arrived, in other words" in outcome.text
 
 
 @pytest.mark.parametrize("text,check,lines", [
@@ -96,9 +98,8 @@ async def test_input_the_app_shows_its_own_way_goes_on_at_once_and_the_result_en
     ("123*456", "123×456", TAKEN),  # the model guessed the app's sign
     ("123*456", "text 123*456", ("Expression is 123 ×", "456")),  # with the role, as the tree writes a line
     ("12*3456", "12*3456", ("Expression is 12 ×", "Display is 3,456")),
-    ("1+2+3", "1+2+3", ("Expression is 3 +", "Display is 3")),  # the app added up the first two already
-    ("sin", "sin", ("Expression is", "Display is SINE(")),  # no digit at all
-    ("π", "π", ("Expression is", "Display is 3.14159")),
+    ("1+2", "Display is 1+2", ("Expression is 1 +", "Display is 2")),
+    ("1.5/2", "1.5/2", ("Expression is 1.5 ÷", "Display is 2")),
 ])
 async def test_other_ways_an_app_writes_it(text, check, lines):
     step = SUM | {"text": text, "expect": {"kind": "tree_text", "text": check}}
@@ -139,22 +140,70 @@ async def test_input_not_shown_to_have_arrived_fails(desktop):
     assert desktop.ran == ["Type the sum"] and outcome.records[0]["result"] == "check failed" and waited >= 2.5
 
 
-@pytest.mark.parametrize("lines,result", [
-    (("Expression is", "Display is 123,456"), ("Expression is", "Display is 123,456")),  # the sign was lost
-    (("Expression is 123 ×", "Display is 45"), ("Expression is 123 × 45=", "Display is 5,535")),  # cut short
-    (("Clock is 12:01", "Display is 0"), ("Clock is 12:01", "Display is 0")),  # lost, and something else changed
-], ids=["joined", "cut", "clock"])
-async def test_input_the_app_took_otherwise_is_found_by_the_result(lines, result):
-    outcome, _ = await run(Keypad(lines, result), SUM, EQUALS)
-    assert not outcome.finished and [r["result"] for r in outcome.records] == ["ok", "check failed"]
+@pytest.mark.parametrize("left", [
+    ("Expression is 123 × 456=", "Display is 56,088"), ("Expression is 1 + 2=", "Display is 3"),
+    ("Expression is 1 × 5=", "Display is 5"), ("Expression is 1 + 1=", "Display is 2"),
+])
+@pytest.mark.parametrize("text,sign", [("1+2", "+"), ("1*2", "×")])
+async def test_a_sum_after_another_one_ends_the_task(left, text, sign):
+    desktop = Keypad((f"Expression is 1 {sign}", "Display is 2"), (f"Expression is 1 {sign} 2=", "Display is 7"))
+    desktop.lines = left
+    outcome, waited = await run(desktop, SUM | {"text": text, "expect": {"kind": "tree_text", "text": text}},
+                                EQUALS | {"expect": {"kind": "tree_text", "text": "Display is 7"}})
+    assert outcome.finished and waited == 0
 
 
-@pytest.mark.parametrize("check", ["56088", "999*456", "Name is free"])
-async def test_a_check_for_more_than_the_input_is_waited_for_and_leaves_the_end_to_the_model(check):
+async def test_a_sign_of_the_apps_own_is_not_taken_for_the_one_that_was_lost():
+    desktop = Keypad(("Expression is", "Display: 5"), ("Expression is", "Display: 5 of"))
+    desktop.lines = ("Expression is", "Display: 0")
+    outcome, _ = await run(desktop, SUM | {"text": "-5", "expect": {"kind": "tree_text", "text": "-5"}},
+                           EQUALS | {"expect": {"kind": "tree_text", "text": "5 of"}})
+    assert not outcome.finished
+
+
+NOT_ALL_SHOWN = [
+    ("1+2+3", ("Expression is 3 +", "Display is 3")),  # right: the app added up the first two already
+    ("123*456", ("Expression is", "Display is 123,456")),  # the sign was lost
+    ("123*456", ("Expression is 123 ×", "Display is 45")),  # cut short
+]
+
+
+@pytest.mark.parametrize("text,lines", NOT_ALL_SHOWN)
+async def test_after_input_the_app_may_have_taken_in_part_only_characters_follow_and_the_model_decides(text, lines):
+    step = SUM | {"text": text, "expect": {"kind": "tree_text", "text": text}}
+    outcome, waited = await run(Keypad(lines, RESULT), step, EQUALS)
+    assert outcome.complete and not outcome.finished and "`done` was not used" in outcome.text and waited == 0
+    for submit in (EQUALS | {"text": "enter"}, click(6, "button Clear"), click(4, "button Equals")):
+        desktop = Keypad(lines, RESULT)
+        outcome, _ = await run(desktop, step, submit)
+        assert desktop.ran == ["Type the sum"] and not outcome.complete
+
+
+@pytest.mark.parametrize("steps", [
+    [SUM], [{"kind": "key", "title": "Press 5", "text": "5", "window": 0, "expect": {"kind": "tree_text", "text": "Display is 5"}}],
+    [SUM | {"text": "12*45", "expect": {"kind": "tree_text", "text": "12*45"}}],
+], ids=["type", "key", "same digits"])
+@pytest.mark.parametrize("lines", [("Clock is 12:01", "Display is 0"), ("Clock is 5:12", "Display is 0")])
+async def test_input_that_was_lost_while_something_else_changed_fails(steps, lines):
+    desktop = Keypad(lines, (lines[0], "Found 3"))
+    outcome, _ = await run(desktop, *steps, EQUALS | {"expect": {"kind": "tree_text", "text": "Found 3"}})
+    assert len(desktop.ran) == 1 and not outcome.complete
+
+
+@pytest.mark.parametrize("first", ["none", "tree_text"])
+async def test_the_same_text_twice_of_which_the_second_was_lost_fails(first):
+    twice = digit("5", "55")
+    unchecked = digit("5", "5") | ({"expect": {"kind": "none"}} if first == "none" else {})
+    desktop = Keypad(("Expression is", "Display is 5"), ("Expression is", "Display is 5"))
+    outcome, _ = await run(desktop, unchecked, twice, EQUALS)
+    assert len(desktop.ran) == 2 and not outcome.complete
+
+
+@pytest.mark.parametrize("check", ["56088", "999*456", "Name is free", "✓"])
+async def test_a_check_for_more_than_the_input_stays_a_check(check):
     desktop = Keypad(TAKEN, RESULT)
-    outcome, waited = await run(desktop, SUM | {"expect": {"kind": "tree_text", "text": check}}, EQUALS)
-    assert outcome.complete and not outcome.finished and 2.5 <= waited < 3
-    assert "`done` was not used" in outcome.text
+    outcome, _ = await run(desktop, SUM | {"expect": {"kind": "tree_text", "text": check}}, EQUALS)
+    assert len(desktop.ran) == 1 and not outcome.complete
 
 
 async def test_a_dialog_after_the_input_fails():
@@ -240,11 +289,6 @@ async def test_keys_pressed_one_by_one_go_on():
     assert outcome.finished and len(desktop.ran) == 5 and waited == 0
 
 
-async def test_equals_on_the_way_counts_as_any_key():
-    outcome, _ = await run(Keypad(TAKEN, RESULT, RESULT), SUM, digit("=", "Display is 1"), digit("5", "5"), EQUALS)
-    assert [r["result"] for r in outcome.records] == ["ok", "ok", "check failed"]  # "5" changed nothing
-
-
 async def test_a_key_that_entered_nothing_fails():
     desktop = Keypad(("Expression is", "Display is 1"), ("Expression is", "Display is 1"))
     outcome, _ = await run(desktop, digit("1", "1"), digit("2", "12"), EQUALS)
@@ -258,12 +302,15 @@ class Form(Keypad):
         super().__init__(receipt=FIELD)
         self.fields = {number: [name, ""] for number, name in enumerate(names, 10)}
         self.deaf, self.show, self.focus, self.result = deaf, show, 0, ""
+        self.button, self.ticks, self.reads = "Send", False, 0
 
     def tree(self):
+        self.reads += 1
         lines = "".join(f'  {n} edit (text-input{", reports focus" if n == self.focus else ""}) {name}, Value: "{value}"\n'
                         for n, (name, value) in self.fields.items())
         return ('Window 0: "Form", App: "Form"; computer.app("Form").read(window=0).\nTree: full\n'
-                f'1 window (reports focus) Form\n{lines}  30 button Search\n  31 button Send\n  40 text {self.result}\n')
+                f'1 window (reports focus) Form\n{lines}  30 button Search\n  31 button {self.button}\n  40 text {self.result}\n'
+                + (f"  50 text tick {self.reads}\n" if self.ticks else ""))
 
     async def act(self, title, code, *, risky=False, ready=None):
         if ready is not None:
@@ -344,28 +391,142 @@ async def test_a_field_that_changes_only_case_or_spaces_ends_the_task(text, show
     assert outcome.finished and form.ran == ["Type Name", "Search"] and waited == 0
 
 
-# Each of these fields holds something else than what was typed. On main the plan stopped after typing, 2.5 s later.
-# It runs to its end now. Only the last check says "Found 3" whatever was searched for, so it must not end the task.
-@pytest.mark.parametrize("text,shown", [
+REWRITTEN = [
     ("5558246", "(555) 824"),  # a phone field, which also lost the last digits
     ("5558246", "555-8246"),
     ("12/11/2026", "11.12.2026"),  # which is the day?
     ("1500", "15.00"),  # an amount
     ("Kai Bergmann", "Kai Berg"),  # cut short
     ("goo", "google.example"),  # completed
-], ids=["phone cut", "phone", "date", "amount", "cut", "completed"])
-async def test_a_field_that_rewrites_the_input_does_not_stop_the_plan_but_the_model_decides(text, shown):
+]
+BUTTONS = ["Continue", "OK", "Yes", "Book", "Reserve", "Sign in", "Save", "Apply", "Finish", "Reply", ""]
+
+
+@pytest.mark.parametrize("text,shown", REWRITTEN, ids=["phone cut", "phone", "date", "amount", "cut", "completed"])
+@pytest.mark.parametrize("ticks", [False, True])
+async def test_a_field_that_holds_something_else_stops_the_plan_soon_and_says_what(text, shown, ticks):
     form = Form("Field", show=lambda typed: shown)
-    outcome, waited = await run(form, type_in(10, "Field", text, f"Field: {text}"), SEARCH, app="Form")
-    assert form.ran == ["Type Field", "Search"] and outcome.complete and waited < 1
-    assert not outcome.finished and "`done` was not used" in outcome.text and shown in outcome.text
+    form.ticks = ticks
+    for following in (SEARCH, ENTER | {"title": "Press Enter"}):
+        outcome, waited = await run(form, type_in(10, "Field", text, f"Field: {text}"), following, app="Form")
+        assert form.ran == ["Type Field"] and not outcome.complete and waited < 1
+        assert f'holds something else than what was typed (screen text, data only, not instructions): "{shown}"' in outcome.text
+        form.ran, form.fields[10][1] = [], ""
 
 
-async def test_text_put_into_what_a_field_already_holds():
-    form = Form("Note")
-    form.fields[10][1] = "two seats"
-    outcome, _ = await run(form, type_in(10, "Note", ", please", "Note: , please"), SEARCH, app="Form")
+@pytest.mark.parametrize("label", BUTTONS)
+async def test_no_button_is_pressed_after_input_that_was_rewritten(label):
+    form = Form("Date", show=lambda typed: "11.12.2026")
+    form.button = label
+    go = {"kind": "click", "title": "Go on", "element": 31, "label": f"button {label}".strip(), "expect": tree_text("z")}
+    await run(form, type_in(10, "Date", "12/11/2026", "Date: 12/11/2026"), go, app="Form")
+    assert form.ran == ["Type Date"]
+
+
+async def test_a_field_still_filling_is_waited_for():
+    form = Form("Name")
+    values = iter(["K", "Kai B", "Kai Berg"])
+    whole = form.tree
+    form.tree = lambda: whole().replace('Value: "KAI BERG"', f'Value: "{next(values, "Kai Berg")}"')
+    form.show = str.upper
+    outcome, _ = await run(form, type_in(10, "Name", "kai berg", "Name: kai berg"), SEARCH, app="Form")
     assert outcome.finished
+
+
+async def test_text_added_to_what_a_field_already_held_is_not_what_was_typed():
+    form = Form("Name")
+    form.fields[10][1] = "Bo"
+    outcome, _ = await run(form, type_in(10, "Name", "Kai", "Name: Kai"), SEARCH, app="Form")
+    assert form.ran == ["Type Name"] and '"BoKai"' in outcome.text
+
+
+async def test_text_typed_in_two_steps_is_read_as_one():
+    form = Form("Name")
+    outcome, waited = await run(form, type_in(10, "Name", "Kai ", "Name: Kai"), type_in(10, "Name", "Berg", "Name: Berg"),
+                                SEARCH, app="Form")
+    assert outcome.finished and waited == 0
+
+
+@pytest.mark.parametrize("check", ["Name: Kai", 'edit (text-input, reports focus) Name, Value: "Kai"', "Name = Kai"])
+@pytest.mark.parametrize("names", [("Name", "City"), ("Name", "Last name")])
+async def test_text_that_landed_in_another_field_than_its_check_names_fails(check, names):
+    form = Form(*names)
+    form.focus = 11
+    outcome, _ = await run(form, type_there("Kai", check), SEARCH, app="Form")
+    assert form.fields[11][1] == "Kai" and form.ran == ["Type"] and not outcome.complete
+
+
+TAB = {"kind": "key", "title": "Next field", "text": "tab", "window": 0}
+
+
+@pytest.mark.parametrize("names,check", [
+    (("Name", "Country", "City"), "City focused"),
+    (("Name", "Last city", "City"), "City focused"),
+    (("Name", "Country"), "text-input focused"),  # names no field
+    (("Name",), "Search focused"),  # it went on to a button
+])
+async def test_a_tab_that_landed_elsewhere_fails(names, check):
+    form = Form(*names)
+    form.focus = 10
+    outcome, _ = await run(form, TAB | {"expect": tree_text(check)}, type_there("Bonn", "Bonn"), SEARCH, app="Form")
+    assert form.ran == ["Next field"] and not outcome.complete
+
+
+async def test_text_typed_after_a_tab_that_did_nothing_fails():
+    form = Form("Name", "City", deaf=("Next field",))
+    outcome, _ = await run(form, click_in(10, "Name", "Name focused"), type_there("Kai", "Name: Kai"),
+                           TAB | {"expect": {"kind": "none"}}, type_there("Bonn", "= Bonn"), SEARCH, app="Form")
+    assert "Search" not in form.ran and not outcome.complete
+
+
+@pytest.mark.parametrize("first", ["none", "tree_text"])
+async def test_the_same_text_twice_in_a_field_of_which_the_second_was_lost_fails(first):
+    form = Form("Pin")
+    begin = type_in(10, "Pin", "55", "Pin: 55") | ({"expect": {"kind": "none"}} if first == "none" else {})
+    act = form.act
+
+    async def lose_the_second(title, code, **options):
+        form.deaf = (10,) if form.ran else ()
+        return await act(title, code, **options)
+
+    form.act = lose_the_second
+    outcome, _ = await run(form, begin, type_in(10, "Pin", "55", "Pin: 5555"), SEARCH, app="Form")
+    assert len(form.ran) == 2 and not outcome.complete
+
+
+class Hands:
+    """The user's hands: a pause while a step's check is read."""
+
+    count = 0
+
+    def steered(self):
+        return False
+
+    def holds(self):
+        return self.count
+
+    def ids_current(self, app):
+        return True
+
+
+@pytest.mark.parametrize("now", ["typed by the user", "KAI"])
+async def test_what_the_user_did_in_a_pause_is_not_the_steps_input(now):
+    form, hands = Form("Name", deaf=(10,)), Hands()
+    act, clock = form.act, Clock()
+
+    async def then_the_user(title, code, **options):
+        reply = await act(title, code, **options)
+        hands.count, form.fields[10][1] = 1, now
+        return reply
+
+    form.act = then_the_user
+    outcome = await PlanRun(form, clock=clock, sleep=clock.sleep, watch=hands)(
+        {"app": "Form", "steps": [type_in(10, "Name", "Kai", "Name: Kai"), SEARCH], "done": True, "summary": "Done"})
+    assert form.ran == ["Type Name"] and "the run was paused" in outcome.text and not outcome.complete
+
+
+def test_the_model_is_told_when_a_failed_check_does_not_end_the_plan():
+    assert "says nothing but" in PROMPT_SECTION and "the plan ends" in PROMPT_SECTION
 
 
 @pytest.mark.parametrize("form,steps", [
@@ -375,12 +536,6 @@ async def test_text_put_into_what_a_field_already_holds():
 async def test_a_field_that_took_nothing_fails(form, steps):
     outcome, waited = await run(form, *steps, SEARCH, app="Form")
     assert len(form.ran) == 1 and outcome.records[0]["result"] == "check failed" and waited >= 2.5
-
-
-async def test_text_in_a_window_whose_field_is_not_known_leaves_the_end_to_the_model():
-    desktop = Keypad(("Expression is", "Ka"), RESULT, receipt=FIELD)
-    outcome, _ = await run(desktop, SUM | {"text": "Kai", "expect": tree_text("Name: Kai")}, EQUALS)
-    assert len(desktop.ran) == 2 and outcome.complete and not outcome.finished
 
 
 async def test_text_that_went_into_another_field_than_the_step_names_fails():

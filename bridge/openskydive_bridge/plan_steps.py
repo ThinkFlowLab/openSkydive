@@ -140,7 +140,10 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   group the digits (`1,368`, not `1368`). A failed check says what the app shows there instead.
 - A step that may change nothing (Clear on a display that may be at 0, a tab that may be open) gets
   `none` and stays in one plan with the steps after it: its check would fail and end the plan.
-- A step whose check fails ends the plan; you get the tree and what ran. So does a dialog of the app
+- A step whose check fails ends the plan; you get the tree and what ran. Only a check that says nothing but
+  the step's own input (typing, a click into a text field, Tab to a field) may be in other words than the app's:
+  the plan goes on when the app shows that the input arrived there. If the field holds something else than
+  what was typed (a date in another order, a text cut short), the plan ends. So does a dialog of the app
   coming to block its window, or its current window changing, after a step whose `expect` is not
   `screen_change`. Nothing runs while the app's window is minimized, on another desktop space or
   blocked by one of its dialogs.
@@ -257,6 +260,7 @@ class Plan:
     cut: str  # why the steps after these were dropped, or ""
     done: bool
     summary: str
+    unchecked: bool = False  # a step whose check was left out runs with none: what it did is not known at the end
 
 
 def normalize_chord(chord: str) -> str:
@@ -609,24 +613,242 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
 
 
-def _entry(steps) -> str:
-    """What the last steps entered one after another, as one string: 1, 2, + is "12+". "=" ends an entry: what shows
-    after it is a result."""
-    entry = ""
+# ---- whether a step's input arrived --------------------------------------------------------------------
+#
+# The check of a step that enters input often only repeats that input, in words the app does not use: a calculator
+# shows 123*456 as "123 ×" and 456. Such a check says nothing the app itself does not say better, so what the app
+# shows where the input went decides. A check that says more than that is a real check, and stays one.
+
+
+@dataclass(frozen=True)
+class Arrival:
+    """What the app shows where a step's input went.
+
+    ``held``: all of it is there. ``other``: the text field holds something else, this. Neither: the app took the
+    input, and it cannot be told from what it shows whether it took all of it (1+2+3, of which a calculator shows 3)."""
+
+    held: bool = False
+    other: str | None = None
+
+
+def input_arrived(step: Step, steps, first: str, before: str, after: str, fresh: bool, interpreted: bool) -> Arrival | None:
+    """Whether a step's input arrived where it had to, or None: it did not, it cannot be told, or the check says more
+    than the input. ``steps`` ran so far, this one last; ``first`` is the tree from before the entry it belongs to
+    (``begins_entry``), ``before`` the last read before it, and ``fresh`` says that no other step ran since that read.
+
+    A click on a text field: that field has the focus. Tab: the text field its check names got it. Typing, or a key of
+    one character: ``_in_field`` when it went to a text field, else ``_in_window``. Any other step does something else
+    than enter input, and only its check says whether it did."""
+    text = step.expect.text if step.expect.kind == "tree_text" else None
+    if step.kind in ("click", "double_click") and step.element is not None:
+        there = step.element in focused(after) and _is_text_field(element_label(after, step.element))
+        return Arrival(True) if there and (text is None or _says_only(text, "", step.element, after, True)) else None
+    if text is None:
+        return None
+    if moves_the_focus(step):
+        field = _focused_field(after)
+        there = field is not None and field not in focused(before) and _says_only(text, "", field, after, False)
+        return Arrival(True) if there and _names(text, "") & _field_name(element_label(after, field)) else None
+    if not _entered(step):
+        return None
+    field = step.element if step.element is not None else _focused_field(after)
+    if field is not None and _is_text_field(element_label(after, field)):
+        return _in_field(step, steps, field, before, after, fresh)
+    if step.element is not None or any(_is_text_field(element_label(tree, n)) for tree in (before, after) for n in focused(tree)):
+        return None
+    return _in_window(step, steps, first, before, after, fresh, interpreted)
+
+
+def _in_field(step: Step, steps, field: int, before: str, after: str, fresh: bool) -> Arrival | None:
+    """The field holds what the plan entered into it, but for case and spaces, or something else."""
+    typed = _typed_into(steps, field, fresh)
+    was, now = _field_value(before, field), _field_value(after, field)
+    if (typed is None or now is None or now == was or is_secret_field(after, field)
+            or step.element is None and fresh and _focused_field(before) not in (None, field)
+            or not _says_only(step.expect.text, typed, field, after, step.element is not None)):
+        return None
+    return Arrival(True) if _same_text(now, typed) else Arrival(other=now)
+
+
+def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bool, interpreted: bool) -> Arrival | None:
+    """A window without a text field, whose app interprets the input itself, as a calculator does.
+
+    Only the element with the focus is known to show the input, so a clock that ticks proves nothing. All of the entry
+    is there when that element ends in it, or in its last part while one other element ends in the part before
+    ("123 ×" and 456), or in all of it after a sign ("12 +"): the same words (runs of letters or digits) in the same
+    order, and a sign, whichever the app writes, for each sign. When the element with the focus changed and shows
+    something else, the app took something, and nobody can tell what."""
+    shows = _innermost_focus(after)
+    if shows is None or shows != _innermost_focus(before) or (step.kind == "type" and not interpreted):
+        return None
+    entry = _entry(steps)
+    base, old, new = (
+        {number: _tokens(_spoken(words)) for number, words in tree_words(tree).items()} for tree in (first, before, after))
+    names, typed = _names(step.expect.text, entry, step.text or ""), _tokens(entry)
+
+    def ends_in(number: int, part: list[str]) -> bool:
+        return not part or _ends_in(base.get(number, []), new[number], part)
+
+    def named(*numbers: int) -> bool:
+        return names <= {token for number in numbers for token in new[number]}
+
+    if old.get(shows) != new[shows] and ends_in(shows, typed) and named(shows):
+        return Arrival(True)
+    for other in new:
+        if other == shows or other not in base or base[other] == new[other] or (
+                old.get(other) == new[other] and old.get(shows) == new[shows]):
+            continue
+        if named(shows, other) and any(
+                ends_in(other, typed[:cut]) and ends_in(shows, typed[cut:])
+                for cut in range(1, len(typed) + 1) if not typed[cut - 1].isalnum()):
+            return Arrival(True)
+    if old.get(shows) == new[shows] or not fresh or _entered(step).isalpha() or not named(shows):
+        return None
+    return Arrival()
+
+
+def _tokens(text: str) -> list[str]:
+    """Runs of letters or digits, and each sign, without the quotes the driver puts around a text."""
+    return re.findall(r"[^\W_]+|[^\w\s\"]|_", _ungrouped(visible(text)).casefold())
+
+
+def _ends_in(before: list[str], shown: list[str], typed: list[str]) -> bool:
+    """Whether an element's text ends in what was typed. Another sign than the typed one ("×" for "*") counts only where
+    the element's text is new, so that the colon of "Display: 5" is not taken for a minus."""
+    same = next((n for n, (a, b) in enumerate(zip(before, shown)) if a != b), min(len(before), len(shown)))
+    if same == len(shown):
+        same = 0  # a longer text before: it was written anew
+    start = len(shown) - len(typed)
+    return start >= 0 and all(
+        a == b or not a[0].isalnum() and not b[0].isalnum() and start + n >= same
+        for n, (a, b) in enumerate(zip(typed, shown[start:])))
+
+
+def begins_entry(steps) -> bool:
+    """Whether the last of these steps begins an entry: what it and the ones after it put in is read as one."""
+    return bool(steps) and len(_entry_steps(steps)) <= 1
+
+
+def is_entry(step: Step) -> bool:
+    """Whether a step only puts characters in: typing, or a key of one character. Return and a button may submit."""
+    return step.kind == "wait" or bool(_entered(step))
+
+
+def _entered(step: Step) -> str:
+    return (step.text or "") if step.kind == "type" else _pressed(step) if step.kind == "key" else ""
+
+
+def _entry_steps(steps) -> list[Step]:
+    """The last steps that entered characters one after another. "=" pressed ends an entry: what shows then is a
+    result."""
+    entry: list[Step] = []
     for step in reversed(steps):
-        text = (step.text or "") if step.kind == "type" else _pressed(step)
-        if step.kind != "wait" and (not text or step.kind != "type" and text == "="):
+        if step.kind == "wait":
+            continue
+        if not _entered(step) or step.kind == "key" and _entered(step) == "=" and entry:
             break
-        entry = text + entry
+        entry.insert(0, step)
     return entry
+
+
+def _entry(steps) -> str:
+    return "".join(map(_entered, _entry_steps(steps)))
+
+
+def _typed_into(steps, field: int, fresh: bool) -> str | None:
+    """What the plan entered into this field, or None when its steps do not say. Typing without an element goes where
+    the last click put the focus; with no such click, or after a Tab, to the field the app gives the focus to."""
+    typed: str | None = ""
+    at: int | None = None  # where the focus is, as far as the steps say
+    left: int | None = None  # the field the last Tab left
+    for step in steps:
+        if step.kind in ("click", "double_click"):
+            if step.element == field and typed:
+                typed = None  # an address bar selects what it holds, another field does not
+            at, left = step.element, None
+            if at is None:
+                typed = None
+        elif moves_the_focus(step):
+            typed, at, left = (typed if at is not None or not typed else None), None, at
+        elif selects_all(step):
+            typed = "" if (step.element or at or field) == field else typed
+        elif _entered(step):
+            at = step.element if step.element is not None else at
+            if at in (None, field):
+                typed = None if typed is None else typed + _entered(step)
+        elif step.kind == "key":
+            typed = None  # Return may empty the field, Backspace shortens it
+    if steps[-1].element is None and (at not in (None, field) or left == field):
+        return None  # the click or the Tab did not put the focus where it was to go
+    if typed is None and fresh:
+        return _entered(steps[-1])  # compared with what the field held just before
+    return typed
+
+
+def _says_only(text: str, typed: str, field: int, tree: str, named: bool) -> bool:
+    """Whether a check says nothing but the input and which field it is in, and that is this field. ``named``: the step
+    names the field itself, so a name that fits two fields ("Name" beside "Last name") may be this one's."""
+    names, label = _names(text, typed), element_label(tree, field)
+    if not names <= set(_words(_VALUE.sub("Value", label))):
+        return False
+    fields = {n: _field_name(words) for n, words in tree_words(tree).items() if _is_text_field(words)}
+    names &= frozenset().union(*fields.values())
+    rivals = [name for n, name in fields.items() if n != field and names <= name]
+    if not names or not rivals:
+        return True
+    return names not in rivals and (named or names == fields[field])
+
+
+def _names(text: str, *typed: str) -> frozenset[str]:
+    """The words of a check besides what was entered and the word for the focus; what is no word at all counts too."""
+    whole = visible(text).casefold().strip()
+    rest = whole.replace(_FOCUS_MARK, " ")
+    for entry in typed:
+        rest = rest.replace(visible(entry).strip().casefold() or " ", " ")
+    names = {w for w in _words(rest) if not w.startswith("focus")} - {w for entry in typed for w in _words(entry)}
+    if not _words(text) and not any(whole in visible(entry).casefold() for entry in typed):
+        names.add(whole)
+    return frozenset(names)
+
+
+def _field_name(words: str) -> frozenset[str]:
+    name = _name(words)
+    role = max((role for role in _ROLES[0] if name.startswith(role)), key=len, default=name.split(" ", 1)[0])
+    return frozenset(_words(name[len(role):]))
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", _ungrouped(visible(text)).casefold())
+
+
+def tree_words(tree: str) -> dict[int, str]:
+    """Every element's number and words, in the tree's order."""
+    return {element.number: element.words for line in tree.splitlines() for element in elements_on(line)}
+
+
+def _spoken(words: str) -> str:
+    """What an element says itself: without the driver's states and attributes."""
+    states = _ROLE_STATES.match(words)
+    if states is not None:
+        words = states[1] + words[states.end():]
+    return re.split(r", (?=[A-Z][A-Za-z ]*: )", words, maxsplit=1)[0]
 
 
 def focused(tree: str) -> frozenset[int]:
     """The elements a tree says have the keyboard focus: a window and the field in it may both say so."""
-    marked = {element.number for line in tree.splitlines() if _FOCUS_MARK in line for element in elements_on(line)
-              if without_focus(element.words) != element.words}
+    marked = {number for number, words in tree_words(tree).items() if without_focus(words) != words}
     said = reported_focus(tree)
     return frozenset(marked if said is None else marked | {said})
+
+
+def _innermost_focus(tree: str) -> int | None:
+    having = focused(tree)
+    return next((number for number in reversed(tree_words(tree)) if number in having), None)
+
+
+def _focused_field(tree: str) -> int | None:
+    fields = [number for number in focused(tree) if _is_text_field(element_label(tree, number))]
+    return fields[0] if len(fields) == 1 else None
 
 
 def _is_text_field(words: str) -> bool:
@@ -635,85 +857,23 @@ def _is_text_field(words: str) -> bool:
             or any(_plain(words).startswith(role) for role in _ROLES[0]))
 
 
-def _shown(tree: str) -> list[str]:
-    """The words of every element, without where the focus is and without the driver's own numbers."""
-    return [_ICON.sub("", without_focus(element.words)) for line in tree.splitlines() for element in elements_on(line)]
-
-
-_ICON = re.compile(r", Visual label: \d+")  # the number of another element, as the driver writes it
 _VALUE = re.compile(r'\bValue: ("(?:[^"\\]|\\.)*"|[^,\n]*)')
 
 
-def _field_value(tree: str, number: int) -> str:
-    """What a field holds, but for case and spaces, which many fields change themselves."""
+def _field_value(tree: str, number: int) -> str | None:
+    """What a field holds, or None when the tree does not say."""
     value = _VALUE.search(visible(element_label(tree, number)))
-    return "".join(value[1].strip('"').split()).casefold() if value else ""
-
-
-def _holds(text: str, before: str, after: str) -> bool:
-    """Whether a field's value is now the typed text, or its old value with that text put in, and nothing else."""
-    typed = "".join(visible(text).split()).casefold()
-    return bool(typed) and (after == typed or typed in after and len(after) == len(before) + len(typed))
-
-
-AS_ENTERED, OTHERWISE = "as entered", "otherwise"
-
-
-def input_effect(step: Step, steps, before: str, after: str, interpreted: bool) -> str | None:
-    """What the app itself shows of an input step, whatever its check names: None when nothing shows that it arrived.
-
-    Typing, or a key or button of one character: the text field it went to (the step's element, or the one with the
-    focus) changed; with no such field known, something in the window did. What the text looks like plays no part. A
-    click on a text field: the field has the focus. Tab: the focus moved. Any other step does something else than enter
-    input, and only its check says whether it did: a click on a button, Return, Escape.
-
-    AS_ENTERED: as far as can be told, the app has what was entered: its field holds it, or there is no field and the
-    app interprets it itself (``interpreted``, the driver's receipt; or one character, which arrives or does not).
-    OTHERWISE: the field changed but holds something else: a date in another order, a text cut short."""
-    if step.kind in ("click", "double_click") and _is_text_field(element_label(after, step.element or 0)):
-        return AS_ENTERED if step.element in focused(after) else None
-    if moves_the_focus(step):
-        old, new = focused(before), focused(after)
-        return AS_ENTERED if old and new and old != new else None
-    text = step.text if step.kind == "type" else _pressed(step)
-    if not text:
+    if value is None:
         return None
-    if step.kind not in ("type", "key") and not repeats_input(step, steps, after):
-        return None  # a button of one character may do anything ("×"): it enters it only where the check says so
-    if step.kind not in ("type", "key"):
-        fields = []
-    elif step.element is not None:
-        fields = [step.element]
-    else:
-        fields = [n for n in focused(after) if _is_text_field(element_label(after, n))]
-    if not fields:
-        if _shown(before) == _shown(after):
-            return None
-        return AS_ENTERED if interpreted or step.kind != "type" else OTHERWISE
-    changed = [n for n in fields if without_focus(element_label(before, n)) != without_focus(element_label(after, n))]
-    if not changed:
+    try:
+        return json.loads(value[1]) if value[1].startswith('"') else value[1]
+    except ValueError:
         return None
-    return AS_ENTERED if any(_holds(text, _field_value(before, n), _field_value(after, n)) for n in changed) else OTHERWISE
 
 
-def _bare(text: str) -> str:
-    return "".join(c for c in visible(text).casefold() if c.isalnum())
-
-
-def repeats_input(step: Step, steps, after: str) -> bool:
-    """Whether a check asks only for the step's own input again, in whatever spelling (only letters and digits are
-    compared). Such a check proves nothing about the step, held or not, and nothing more will come to wait for. For a
-    step that moves the focus: whether it names what the element with the focus shows."""
-    if step.expect.kind != "tree_text":
-        return True
-    text = step.expect.text or ""
-    check, entry = _bare(text), _bare(_entry(steps))
-    if step.kind == "type" or _pressed(step):
-        parts = visible(text).split(None, 1)  # its first word may be a role ("text 123*456")
-        own = visible((step.text or "") if step.kind == "type" else _entry(steps)).strip()
-        return (bool(check) and check in entry or len(parts) == 2 and bool(_bare(parts[1])) and _bare(parts[1]) in entry
-                or bool(own) and count_shown(own, text) > 0)
-    return bool(check) and any(check in _bare(element_label(after, number)) for number in focused(after))
+def _same_text(one: str, other: str) -> bool:
+    """But for case and spaces, which many fields change themselves."""
+    return "".join(visible(one).split()).casefold() == "".join(visible(other).split()).casefold()
 
 
 def may_do_harm(step: Step, tree: str) -> bool:
@@ -1297,7 +1457,9 @@ def read_plan(data: object, tree: str | None) -> Plan:
                     _expect(None)
                 except InvalidStep as error:
                     unsaid.append((number, error))
-                item = item | {"expect": {"kind": "none"}}
+                own = item.get("text") if item.get("kind") == "type" else None
+                item = item | {"expect": {"kind": "tree_text", "text": own} if isinstance(own, str) and own.strip()
+                               else {"kind": "none"}}
             step = read_step(item, tree)
             if unchecked_then_focus(steps, step):
                 raise InvalidStep(
@@ -1308,14 +1470,16 @@ def read_plan(data: object, tree: str | None) -> Plan:
             cut = f"step {number} was invalid ({error}); it and the steps after it were not run"
             break
     for number, error in unsaid:
-        # A check left out is none, as the model may write itself; but not where it or a step after it may do harm.
+        # Typing is checked for its own text then, and any other step not at all, as the model may write itself; but
+        # not where it or a step after it may do harm.
         if number <= len(steps) and any(may_do_harm(step, tree or "") for step in steps[number - 1:]):
             cut = f"step {number} was invalid ({error}); it and the steps after it were not run"
             del steps[number - 1:]
             break
     if not steps:
         raise InvalidStep(cut.replace(" it and the steps after it were not run", " nothing was run"))
-    return Plan(app, tuple(steps), cut, done and not cut, summary.strip())
+    unchecked = any(steps[number - 1].expect.kind == "none" and steps[number - 1].kind != "wait" for number, _ in unsaid)
+    return Plan(app, tuple(steps), cut, done and not cut, summary.strip(), unchecked)
 
 
 # ---- the code each step runs ---------------------------------------------------------------------
