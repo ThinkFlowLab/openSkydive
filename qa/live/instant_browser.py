@@ -19,7 +19,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
 from PIL import ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
-from instant_commands import STEPS  # noqa: E402
+from instant_commands import STEPS, WARM_UP  # noqa: E402
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all  # noqa: E402
 from instant_pages import Browser  # noqa: E402
 from openskydive_bridge.run_log import VARIABLE  # noqa: E402
@@ -30,15 +30,17 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
     model = ScriptedModel([])
     os.environ.update(model.env | {VARIABLE: str(out / "logs")})  # the bridge's own account of each command
     clock = Clock(time.monotonic, time.sleep)
-    browser, bridge = Browser(chrome_flags, clock), Bridge(out, TASK)
-    film = Film(ImageGrab.grab, FILM_EVERY_S)
+    film, opened = Film(ImageGrab.grab, FILM_EVERY_S), [model]
     film.start()
     try:
+        opened.append(browser := Browser(chrome_flags, clock))
+        opened.append(bridge := Bridge(out, TASK))
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:
             session = Session(bridge, browser, model, clock, log.write)
+            print(f"warm-up: {session.say(WARM_UP)['said']}", flush=True)
             failed = say_all(session, STEPS, film, ImageGrab.grab, out)
     finally:
-        for each in (bridge, model, browser):
+        for each in reversed(opened):
             each.close()
         film.save(out / "film.gif")
     print(f"{len(STEPS) - failed} of {len(STEPS)} commands did what they say")

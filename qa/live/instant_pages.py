@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
+from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
 from instant_bench import _activate_pid_macos, _find_chrome
@@ -85,7 +86,7 @@ class DevTools:
             try:
                 look = json.loads(self.ask(target, "Runtime.evaluate", {"expression": LOOK})["result"]["value"])
                 found.append({**look, "id": target["id"], "window": self.ask(target, "Browser.getWindowForTarget", {})["windowId"]})
-            except (OSError, KeyError, ValueError):
+            except (OSError, KeyError, ValueError, WebSocketException):
                 continue
         return found
 

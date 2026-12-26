@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 SLACK = 3  # px a page's width may differ at the same zoom
+ONE_ZOOM = 1.2  # Chrome's steps near 100 % change the width by less than this
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,7 @@ def tabs(more: int, name: str) -> Change:
 def zooms(way: Literal["in", "out", "base"]) -> Change:
     def change(first: Window, before: Window, now: Window) -> str:
         width, was = now.front.width, before.front.width
-        right = {"in": width < was - SLACK, "out": width > was + SLACK, "base": abs(width - first.front.width) <= SLACK}[way]
+        right = {"in": width < was - SLACK and was < width * ONE_ZOOM, "out": width > was + SLACK and width < was * ONE_ZOOM, "base": abs(width - first.front.width) <= SLACK}[way]
         return _said(right, f"the zoom is wrong: {was} px wide before, {width} now") or _same(
             now.front, before.front, but=("width", "scroll", "bottom"))
     return change
@@ -124,6 +125,7 @@ class Step:
 
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
+WARM_UP = Step("reset zoom", nothing)  # not judged: it starts the driver, which takes a slow Mac longer than the bridge waits
 STEPS = (
     Step("next tab", shows("Two")),
     Step("next tab", shows("Three")),

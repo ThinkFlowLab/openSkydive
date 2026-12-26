@@ -68,6 +68,9 @@ def port():
         if line.request.path == "/gone":
             line.send(json.dumps({"id": asked["id"], "error": {"message": "no such page"}}))
             return
+        if line.request.path == "/closing":
+            line.close()
+            return
         results = {"Runtime.evaluate": {"result": {"value": json.dumps(LOOK)}}, "Browser.getWindowForTarget": {"windowId": 7}}
         line.send(json.dumps({"id": asked["id"], "result": results.get(asked["method"], {"got": asked["params"]})}))
 
@@ -76,7 +79,7 @@ def port():
             return None
         at = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
         body = json.dumps([{"type": kind, "id": kind[0] + path, "title": path, "webSocketDebuggerUrl": f"{at}/{path}"}
-                           for kind, path in (("page", "one"), ("page", "gone"), ("worker", "w"))]).encode()
+                           for kind, path in (("page", "one"), ("page", "gone"), ("page", "closing"), ("worker", "w"))]).encode()
         return Response(http.HTTPStatus.OK, "OK", Headers({"Content-Length": str(len(body))}), body)
 
     server = serve(answer, "127.0.0.1", 0, process_request=listed)
@@ -87,7 +90,7 @@ def port():
 
 def test_chrome_is_asked_over_its_port(port):
     chrome = DevTools(port)
-    assert [target["title"] for target in chrome.targets()] == ["one", "gone"]
+    assert [target["title"] for target in chrome.targets()] == ["one", "gone", "closing"]
     assert chrome.ask(chrome.targets()[0], "Page.navigate", {"url": "x"}) == {"got": {"url": "x"}}
     assert chrome.looks() == [{**LOOK, "id": "pone", "window": 7}]
 
@@ -206,6 +209,10 @@ class Parts:
             def save(self, path: Path) -> None:
                 parts.done.append(f"film saved as {path.name}")
 
+            def say(self, step: object) -> dict:
+                parts.done.append(f"said {step.words}")
+                return {"said": "Zoomed."}
+
             def close(self) -> None:
                 parts.done.append(f"{name} closed")
 
@@ -222,8 +229,23 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     out = tmp_path / "a" / "b"
     monkeypatch.setattr(instant_browser.sys, "argv", ["x", "--out", str(out), "--chrome-flag=--no-sandbox"])
     assert instant_browser.main() == code
-    assert parts.done == ["model", "browser ('--no-sandbox',)", "bridge", "film", "film starts", "session",
-                          "bridge closed", "model closed", "browser closed", "film saved as film.gif"]
+    assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", "session", "said reset zoom",
+                          "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
     assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
-    assert capsys.readouterr().out == f"{49 - failed} of 49 commands did what they say\n"
+    assert capsys.readouterr().out == f"warm-up: Zoomed.\n{49 - failed} of 49 commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
+
+
+def test_a_bridge_that_does_not_start_leaves_nothing_open(monkeypatch, tmp_path):
+    parts = Parts()
+    for name, part in (("Browser", "browser"), ("ScriptedModel", "model"), ("Film", "film")):
+        monkeypatch.setattr(instant_browser, name, parts.part(part))
+
+    def no_bridge(*given: object) -> None:
+        raise OSError("no such program")
+
+    monkeypatch.setattr(instant_browser, "Bridge", no_bridge)
+    monkeypatch.setattr(instant_browser.os, "environ", {})
+    with pytest.raises(OSError):
+        instant_browser.run(tmp_path, ())
+    assert parts.done[-3:] == ["browser closed", "model closed", "film saved as film.gif"]
