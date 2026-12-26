@@ -142,15 +142,51 @@ def test_a_translated_name_is_read_whatever_encoding_the_file_says_it_has(tmp_pa
     assert "终端机" in bundle(path).names
 
 
-@pytest.mark.parametrize("raw", (CUT_OFF, NO_DATE, b"", b"\xff\xfe", b"\x00\xd8", b"bplist00"))
-@pytest.mark.parametrize("place", ("Info.plist", "Resources/InfoPlist.loctable", "Resources/de.lproj/InfoPlist.strings"))
-def test_one_app_with_a_broken_file_leaves_the_others_known(mac, place, raw):
+NO_ENCODING = b'<?xml version="1.0" encoding="no-such"?><plist version="1.0"><dict></plist>'
+KEY_ALONE = b'<plist version="1.0"><key>CFBundleName</key></plist>'  # IndexError
+A_LIST = b'<plist version="1.0"><array/></plist>'
+
+
+def nested() -> bytes:
+    """A binary list in a list and so on, deeper than Python goes: RecursionError."""
+    count = 20_000
+    objects = [b"\xa1" + (n + 1).to_bytes(2, "big") for n in range(count)] + [b"\xa0"]
+    places, at = b"", 8
+    for one in objects:
+        places, at = places + at.to_bytes(4, "big"), at + len(one)
+    return (b"bplist00" + b"".join(objects) + places + bytes(6) + b"\x04\x02" + len(objects).to_bytes(8, "big") + bytes(8)
+            + at.to_bytes(8, "big"))
+
+
+BROKEN = (CUT_OFF, NO_DATE, NO_ENCODING, KEY_ALONE, A_LIST, nested(), b"\xff\xfe", b"\x00\xd8", b"bplist00")
+
+
+@pytest.mark.parametrize("raw", BROKEN, ids=lambda raw: str(raw[:12] + raw[-20:]))
+def test_an_app_whose_own_file_cannot_be_read_may_be_a_shell_and_the_others_stay_known(mac, raw):
+    folder, paths = mac
+    broken = app(folder, "Broken", "com.example.broken")
+    Path(broken, "Contents/Info.plist").write_bytes(raw)
+    apps = reader(folder, [broken], broken)()
+    assert {"terminal", "broken"} <= apps.commands and "notes" in apps.others
+    assert apps.front is Kind.COMMANDS
+
+
+@pytest.mark.parametrize("raw", BROKEN, ids=lambda raw: str(raw[:12] + raw[-20:]))
+@pytest.mark.parametrize("place", ("InfoPlist.loctable", "de.lproj/InfoPlist.strings"))
+def test_a_broken_file_of_names_only_leaves_out_its_names(mac, place, raw):
     folder, paths = mac
     broken = app(folder, "Broken", "com.example.broken")
     strings_of(broken)
-    Path(broken, "Contents", place).write_bytes(raw)
-    apps = reader(folder, [paths["terminal"], broken], broken)()
-    assert "terminal" in apps.commands and {"broken", "notes"} <= apps.others
+    Path(broken, "Contents/Resources", place).write_bytes(raw)
+    apps = reader(folder, [broken], broken)()
+    assert "terminal" in apps.commands and {"broken", "com.example.broken", "notes"} <= apps.others
+
+
+@pytest.mark.parametrize("types", (7, "public.unix-executable", [1, "public.unix-executable"], None))
+def test_file_types_of_another_kind_do_not_stop_the_reading(tmp_path, types):
+    kind = {"CFBundleTypeRole": "Shell", **({} if types is None else {"LSItemContentTypes": types})}
+    path = app(tmp_path, "Term", "com.example.term", CFBundleDocumentTypes=[kind])
+    assert bundle(path).shell is ("unix" in str(types))
 
 
 def test_a_shell_whose_own_file_is_mislabelled_is_still_a_shell(tmp_path):

@@ -31,7 +31,8 @@ _PATH = re.compile(r'bundle path="([^"]+)"|"LSBundlePath"\s*=\s*"([^"]+)"')
 
 _XML_LINE = re.compile(r"\A\s*<\?xml[^>]*\?>")
 _OLDER_FORM = re.compile(r'"?CFBundle(?:Display)?Name"?\s*=\s*"([^"]+)"')
-_UNREADABLE = (ValueError, AttributeError, ExpatError)  # what plistlib raises for a broken file
+# What plistlib raises for broken files: a wrong value or date, an encoding or a place that is not there, endless nesting.
+_UNREADABLE = (ValueError, AttributeError, TypeError, LookupError, RecursionError, ExpatError)
 
 
 @dataclass(frozen=True)
@@ -41,16 +42,19 @@ class Bundle:
     names: frozenset[str] = field(default_factory=frozenset)
     shell: bool = False  # tells macOS that it runs executables
     developer: bool = False  # tells macOS that it is a developer tool
+    unread: bool = False  # what it tells macOS cannot be read, so it may be a shell
 
     @property
     def runs_input(self) -> bool:
-        return self.shell or self.id.casefold() in MAC_RUNS_SCRIPTS
+        return self.shell or self.unread or self.id.casefold() in MAC_RUNS_SCRIPTS
 
 
 def bundle(path: str) -> Bundle:
     """An app's names, in every language it has one, and what it says it is."""
     contents = Path(path, "Contents")
-    info = _table(_bytes(contents / "Info.plist"))
+    raw = _bytes(contents / "Info.plist")
+    table = _table(raw)
+    info = table or {}
     shown = [info.get(key) for key in ("CFBundleName", "CFBundleDisplayName", "CFBundleIdentifier")]
     shown += _translated(contents / "Resources")
     types = info.get("CFBundleDocumentTypes")
@@ -58,11 +62,12 @@ def bundle(path: str) -> Bundle:
                 and _executables(kind) for kind in (types if isinstance(types, list) else []))
     return Bundle(path, str(info.get("CFBundleIdentifier") or ""),
                   names([path, Path(path).name], [n for n in shown if isinstance(n, str)]), shell,
-                  info.get("LSApplicationCategoryType") == "public.app-category.developer-tools")
+                  info.get("LSApplicationCategoryType") == "public.app-category.developer-tools", bool(raw) and table is None)
 
 
 def _executables(kind: dict) -> bool:
-    types, endings = kind.get("LSItemContentTypes") or [], kind.get("CFBundleTypeExtensions") or []
+    types, endings = ([str(one) for one in value] if isinstance(value := kind.get(key), list) else [str(value)]
+                      for key in ("LSItemContentTypes", "CFBundleTypeExtensions"))
     return "public.unix-executable" in types or "command" in endings or "tool" in endings
 
 
@@ -77,20 +82,21 @@ def _text(raw: bytes) -> str:
     return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", errors="replace")
 
 
-def _table(raw: bytes) -> dict:
-    """A property list's table, empty when it cannot be read: these are other people's files."""
+def _table(raw: bytes) -> dict | None:
+    """A property list's table, or None when it cannot be read: these are other people's files."""
     try:
         table = plistlib.loads(raw)
     except _UNREADABLE:
         try:  # XML whose first line names another encoding than it has, as iTerm's UTF-16 file that says UTF-8
             table = plistlib.loads(_XML_LINE.sub("", _text(raw)).encode(), fmt=plistlib.FMT_XML)
         except _UNREADABLE:
-            return {}
-    return table if isinstance(table, dict) else {}
+            return None
+    return table if isinstance(table, dict) else None
 
 
 def _translated(resources: Path) -> list:
-    tables = [one for one in _table(_bytes(resources / "InfoPlist.loctable")).values() if isinstance(one, dict)]
+    languages = _table(_bytes(resources / "InfoPlist.loctable")) or {}
+    tables = [one for one in languages.values() if isinstance(one, dict)]
     found = []
     try:
         folders = list(resources.glob("*.lproj/InfoPlist.strings"))
@@ -98,7 +104,7 @@ def _translated(resources: Path) -> list:
         folders = []
     for strings in folders:
         raw = _bytes(strings)
-        tables.append(_table(raw))
+        tables.append(_table(raw) or {})
         found += _OLDER_FORM.findall(_text(raw))
     return found + [one.get(key) for one in tables for key in ("CFBundleName", "CFBundleDisplayName")]
 
