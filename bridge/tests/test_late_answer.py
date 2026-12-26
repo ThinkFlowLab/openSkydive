@@ -52,6 +52,6 @@ def window(*boxes: tuple[int, int, int, int], size=(200, 100)) -> str:
 
 @pytest.mark.parametrize("after, part", [
     (window(), 0.0), (window((50, 50, 51, 70)), 0.0),  # a caret
-    (window((0, 0, 40, 20)), 0.04), (window((0, 0, 10, 10), (190, 90, 200, 100)), 1.0), (window(size=(200, 101)), 1.0), ("AAAA", 1.0)])
+    (window((50, 30, 90, 50)), 0.04), (window((0, 0, 10, 10), (190, 90, 200, 100)), 1.0), (window(size=(200, 101)), 1.0), ("AAAA", 1.0)])
 def test_how_much_of_a_picture_changed(after, part):
     assert changed_part(window(), after) == pytest.approx(part)
