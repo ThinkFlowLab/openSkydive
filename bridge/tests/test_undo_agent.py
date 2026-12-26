@@ -357,7 +357,7 @@ async def test_a_text_that_the_app_shows_late_counts(monkeypatch):
 async def test_what_was_not_kept_is_told_with_its_reason_and_sends_nothing(why, says):
     async with bar(shop(Box("Name", "Ada")), not_kept=[(NAME, why)]) as said:
         ended = await said.says()
-    assert (ended.type, words(ended), said.desktop.calls) == ("failed", says, [])
+        assert (ended.type, words(ended), said.desktop.calls, said.desktop.resets) == ("failed", says, [], 0)
 
 
 async def test_every_part_is_told_and_the_other_steps_are_named():
@@ -384,6 +384,46 @@ async def test_what_was_told_once_is_not_told_again():
         await said.says()
         box.text = "Ada"
         assert words(await said.says()) == 'Put back the text in "Name".'
+
+
+@pytest.mark.parametrize("now, ending", [("Ada", "done"), ("Bob", "failed")])
+async def test_nothing_that_it_read_stays_in_the_driver(now, ending):
+    """A task that another agent drives next would be shown only what changed since, in windows that it never saw."""
+    async with bar(shop(Box("Name", now)), [kept()]) as said:
+        assert (await said.says()).type == ending
+        assert said.desktop.resets == 1 and not said.desktop.names
+
+
+async def test_a_change_made_during_a_pause_before_the_typing_is_told_as_one():
+    box = Box("Name", "Ada")
+    desktop = shop(box)
+    async with bar(desktop, [kept()]) as said:
+        paused = []
+
+        async def pause(title, code):
+            if "type_text" in code and not paused:
+                paused.append(title)
+                desktop.begins_anew()
+                await said.session.handle(command("pause", task="t1"))
+                box.text = "by hand"
+                asyncio.get_running_loop().call_later(0.02, lambda: asyncio.ensure_future(said.session.handle(command("resume", task="t1"))))
+
+        desktop.before_call = pause
+        ended = await said.says()
+    assert words(ended) == 'Left alone, because the text I wrote is no longer there: "Name".'
+    assert box.text == "by hand" and desktop.typed == []
+
+
+async def test_a_driver_that_began_anew_before_the_typing_is_not_said_to_have_typed():
+    desktop = shop(Box("Name", "Ada"))
+    async with bar(desktop, [kept()]) as said:
+        async def dies(title, code):
+            if "type_text" in code:
+                desktop.begins_anew()
+
+        desktop.before_call = dies
+        ended = await said.says()
+    assert words(ended).startswith("Could not be read") and desktop.typed == []
 
 
 async def test_a_second_undo_says_that_nothing_is_left():

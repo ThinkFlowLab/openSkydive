@@ -34,6 +34,7 @@ AGAIN, AGAIN_S = 5, 0.15  # reads of a field after the typing, as an app may sho
 MAX_WINDOWS = 5  # windows of an app that are looked through
 MAX_NAMES, MAX_NAME = 3, 60  # fields or steps named in one sentence, and characters of each
 
+_NEW_WORKER = "name 'osd_undo' is not defined"  # Python's own words where ``_only_at`` finds no mark
 _TYPED = "OSD_UNDO_TYPED"  # printed once the field had the agent's text and was typed into
 _T = TypeVar("_T")
 _OTHER_WINDOW = re.compile(r"^Window (\d+): .*; window=\1$", re.MULTILINE)
@@ -120,6 +121,7 @@ class UndoAgent:
                 ended = await self._put_back(steps)
             except _NotDone:  # the list of the running apps: without it a read could start an app
                 ended[Ending.UNREAD] = [_shown(field.identities[0]) for field in reversed(self.undo.fields)]
+            await self.driving.worker.clear()  # else another agent's next task is shown only what changed since these reads
         for left in self.undo.not_kept:
             ended.setdefault(_NOT_KEPT.get(left.why, "notKept"), []).append(_shown(left.identity))
         said = _said(ended, self.undo)
@@ -188,6 +190,8 @@ class _Steps:
         ran = await self._type(field, fits[0], mark)
         if ran.outcome == "not_run":
             raise _NotDone(Ending.LEFT)
+        if ran.is_error and _NEW_WORKER in _text(ran):
+            raise _NotDone
         if not ran.is_error and _TYPED not in _text(ran).splitlines():
             return Ending.CHANGED
         self._typed = True
