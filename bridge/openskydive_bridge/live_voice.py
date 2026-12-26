@@ -350,12 +350,18 @@ def whole(first: str, rest: str) -> str:
     return f"{first}{rest}" if _UNSPACED.search(first + rest) else f"{first} {rest}"
 
 
+def now_said(words: str) -> str:
+    """The words without the task that ``follows`` put before them."""
+    for form in (FOLLOWS_ZH, FOLLOWS_EN):  # only the last task, never a chain of them
+        prefix, end = form.removesuffix("{now}").split("{before}")
+        if words.startswith(prefix):
+            words = words.split(end, 1)[-1]
+    return words
+
+
 def follows(before: str, now: str) -> str:
     """A sentence said while a task ran, once it has ended, as a new task: the ended task's words go with it."""
-    for prefix in (FOLLOWS_ZH.split("{")[0], FOLLOWS_EN.split("{")[0]):  # only the last task, never a chain of them
-        if before.startswith(prefix):
-            before = before.split("）：" if prefix == FOLLOWS_ZH.split("{")[0] else '"): ', 1)[-1]
-    before = before.strip().rstrip("。.!！?？，,;；")
+    before = now_said(before).strip().rstrip("。.!！?？，,;；")
     if not before:
         return now
     zh = bool(_SYLLABLE.search(now))  # in the language of what the user says now

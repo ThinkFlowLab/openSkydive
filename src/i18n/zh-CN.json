@@ -1236,6 +1236,26 @@
       "privateNow": "未执行：发送快捷键前隐私模式已开启。",
       "lateCheck": "未执行：发送快捷键前确认目标窗口超时。"
     },
+    "undo": {
+      "putBack": "已恢复 {fields} 中原来的文字。",
+      "already": "本来就是原样：{fields}。",
+      "changed": "没有改动，因为我写的文字已经不在了：{fields}。",
+      "several": "没有改动，因为有多个输入框符合：{fields}。",
+      "missing": "找不到：{fields}。它的窗口可能已关闭或有变化。",
+      "earlier": "更早的文字没有恢复，因为输入框在此期间有变化：{fields}。",
+      "unread": "无法读取：{fields}。它的窗口可能已关闭。",
+      "left": "保持不变：{fields}。",
+      "unsure": "不确定原来的文字是否已恢复：{fields}。请看一下。",
+      "password": "我不保留密码框里的任何内容：{fields}。",
+      "cut": "没有改动，因为我的输入中途被打断：{fields}。",
+      "notKept": "没有保留原来的文字：{fields}。我只保留能读到的一行短文字。",
+      "others": "没有撤销：{steps}。",
+      "dropped": "内容超出了我能保留的数量，有一部分没有撤销。",
+      "more": "{names} 等另外 {count} 项",
+      "nothing": "没有更多可以恢复的内容。",
+      "title": "恢复 {field} 中原来的文字",
+      "question": "恢复窗口“{window}”里 {field} 中原来的文字"
+    },
     "setup": {
       "unreached": "无法连接 {address}：{why}",
       "noChatAnswer": "{address} 没有返回对话回复：{answer}",
