@@ -1419,6 +1419,30 @@ async def test_retrying_a_failed_command_repeats_no_recap(first, before):
 
 
 @pytest.mark.asyncio
+async def test_a_task_resumed_twice_after_a_stop_is_recapped_each_time():
+    """Each Resume after a Stop is a new task for the bridge, and brings the same recap."""
+    events: list[Event] = []
+    started = asyncio.Event()
+
+    class Planner(RecordingPlanner):
+        async def run(self, query, *args):
+            self.queries.append(query)
+            started.set()
+            await asyncio.Event().wait()
+
+    planner = Planner()
+    session = _chrome_session(planner, FakeDesktop(), events)
+    earlier = {"previous_request": "book flights to Paris", "previous_summary": "Stopped."}
+    for task in ("t2", "t3"):
+        started.clear()
+        await session.handle(Command("follow_up", {"task": task, "text": "Go on", "mode": "act", **earlier}))
+        await asyncio.wait_for(started.wait(), 5)
+        await session.handle(Command("stop", {"task": task}))
+    assert [query.count("Paris") for query in planner.queries] == [1, 1]
+    await session.close()
+
+
+@pytest.mark.asyncio
 async def test_the_model_hears_of_a_limited_number_of_commands_the_newest_ones():
     events: list[Event] = []
     planner = RecordingPlanner()
