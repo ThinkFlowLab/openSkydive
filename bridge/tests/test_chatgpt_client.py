@@ -22,6 +22,7 @@ from openskydive_bridge.failure import _KNOWN, reason_for  # noqa: E402
 from openskydive_bridge.jiuwen_agent import JiuwenAgent  # noqa: E402
 from openskydive_bridge.messages import _SENTENCES  # noqa: E402
 from openskydive_bridge.plan_access import PlanAccess  # noqa: E402
+from openskydive_bridge.plan_steps import TOOL_SCHEMA, InvalidStep, read_plan  # noqa: E402
 from openskydive_bridge.protocol import Command, Event  # noqa: E402
 from openskydive_bridge.real_agent import RealAgent  # noqa: E402
 
@@ -137,7 +138,24 @@ async def failure(model: Model, stream: bool = False) -> str:
     return reason_for(failed.value)
 
 
+def logged(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.name == chatgpt_client.__name__]
+
+
 BOTH = pytest.mark.parametrize("stream", [False, True], ids=["invoke", "stream"])
+
+
+async def test_a_tool_keeps_its_optional_fields_optional(plan):
+    """Without a word on it OpenAI makes every field required, and a plan with every field in it is refused."""
+    run_plan = {"type": "function", "function": {"name": "run_plan", "description": "Runs steps.", "parameters": TOOL_SCHEMA}}
+    model, openai, _ = plan(answered(DONE))
+    await model.invoke([UserMessage(content="Go")], tools=[*TOOLS, run_plan])
+    sent = openai.sent[0]["tools"]
+    assert [tool["strict"] for tool in sent] == [False, False] and sent[1]["parameters"] == TOOL_SCHEMA
+    step = {"kind": "key", "title": "Select all", "text": "cmd+a", "expect": {"kind": "none"}}
+    assert read_plan({"app": "Notes", "steps": [step]}, "").steps
+    with pytest.raises(InvalidStep):
+        read_plan({"app": "Notes", "steps": [{"element": 0, "label": "", "at": [0, 0], "direction": "down", "pages": 1, "seconds": 1, **step}]}, "")
 
 
 @pytest.mark.parametrize("agent", [RealAgent, JiuwenAgent])
@@ -221,9 +239,40 @@ async def test_a_connection_that_takes_too_long_is_made_again(plan):
     assert len(openai.sent) == 2
 
 
-async def test_a_server_error_in_the_middle_of_a_reply_keeps_openais_words_alone(plan):
-    model, _, _ = plan(broken_off("error", "server_error"))
-    assert await failure(model) == "OpenAI's own words"
+TEMPORARY = [{"code": "server_is_overloaded"}, {"code": "slow_down"}, {"code": "server_error"},
+             {"code": "a_new_code", "type": "service_unavailable_error"}, {"code": None, "type": "server_error"}]
+
+
+@pytest.mark.parametrize("error", TEMPORARY, ids=str)
+async def test_a_reply_that_an_overloaded_server_ends_is_asked_for_again(plan, error):
+    ended = answered(text_event("Half"), {"type": "response.failed", "response": {"error": {"message": "Our servers are overloaded.", **error}}})
+    model, openai, _ = plan(ended, answered(text_event("Whole"), DONE))
+    assert (await ask(model)).content == "Whole" and openai.sent[0] == openai.sent[1]
+    model, openai, _ = plan(*[ended] * 3)
+    assert (await failure(model)).code == "chatgpt.unavailable" and len(openai.sent) == 3
+
+
+@BOTH
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+async def test_a_server_that_fails_before_the_reply_is_asked_again(plan, status, stream):
+    model, openai, _ = plan(refused(status, "a_new_code"), httpx.Response(status, text="<html>"), answered(text_event("Whole"), DONE))
+    assert (await ask(model, stream=stream)).content == "Whole" and len(openai.sent) == 3
+
+
+async def test_an_unknown_code_is_not_asked_again_and_is_in_the_log(plan, caplog):
+    model, openai, _ = plan(broken_off("error", "a_new_code"))
+    assert await failure(model) == "OpenAI's own words" and len(openai.sent) == 1
+    assert logged(caplog) == ["OpenAI refused a call on the ChatGPT plan: HTTP 200, code a_new_code"]
+
+
+@pytest.mark.parametrize("code", ["sk-proj 0001 as a code", "x" * 81, None])
+async def test_the_log_has_no_code_that_is_not_shaped_like_one(plan, caplog, code):
+    model, _, _ = plan(refused(400, code))
+    await failure(model)
+    assert logged(caplog) == ["OpenAI refused a call on the ChatGPT plan: HTTP 400, code none"]
+
+
+async def test_a_reply_that_failed_without_a_reason_says_so(plan):
     model, _, _ = plan(answered({"type": "response.failed", "response": {"error": None}}))
     assert (await failure(model)).code == "chatgpt.unavailable"
 
