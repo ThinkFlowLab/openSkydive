@@ -6,7 +6,7 @@ import struct
 import pytest
 
 from openskydive_bridge.runs_commands import Kind, chord
-from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps, shortcut, subsystem
+from openskydive_bridge.runs_commands_windows import Field, Process, Window, WindowsApps, shortcut, subsystem
 
 PANE = r'"\\?\C:\Windows\system32\conhost.exe" --headless --width 80 --height 30 --signal 0x5a4 --server 0x5a0'
 HELPER = r"\??\C:\Windows\system32\conhost.exe 0x4"
@@ -34,6 +34,7 @@ class Fake:
     def __init__(self, folder, processes, windows, front=None, lines=None, kinds=None, about=None,
                  open_lines=()):
         self._folder, self._processes, self._windows, self._front = folder, processes, windows, front
+        self.naming = []  # those with a file's name open for typing
         self._open_lines = open_lines  # Explorer's windows with a field open for a line
         self._lines, self._kinds = lines or {}, kinds or {}
         self._about = {"Code.exe": ("Visual Studio Code",), **(about or {})}
@@ -55,8 +56,8 @@ class Fake:
         path.write_bytes(header(kind))
         return str(path)
 
-    def takes_a_line(self, window):
-        return window in self._open_lines
+    def field(self, window):
+        return Field.LINE if window in self._open_lines else Field.NAME if window in self.naming else None
 
     def command_line(self, pid):
         return self._lines.get(pid)

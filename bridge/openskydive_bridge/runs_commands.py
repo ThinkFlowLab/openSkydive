@@ -71,7 +71,8 @@ class Apps:
     commands: frozenset[str] = frozenset()  # apps that run their input as commands, open or not
     launchers: frozenset[str] = frozenset()
     hosts: frozenset[str] = frozenset()  # developer tools with no command line open now
-    files: frozenset[str] = frozenset()  # file managers (Windows), whose delete keys take a file away
+    files: frozenset[str] = frozenset()  # file managers (Windows), where a key may take a file away or open one
+    naming: bool = False  # a file's name is open for typing there: Enter ends that, and opens nothing
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
     open: bool = False  # an app in ``commands`` is open
     front: Kind | None = None  # what the app in front is
@@ -100,9 +101,14 @@ _WINDOW = re.compile(r'''^Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: ("(?:[^"\\]|\
                      r'''computer\.app\((['"])((?:instance|application):[^'"\s]+)\2\)\.read\(window=\d+\)\.$''', re.M)
 # Shortcuts that open no place for a command: they work on the text where it is, or name a new folder or a file. Any
 # other may open something: a pane, a palette, an address bar.
-_OPENS_NOTHING = frozenset(chord(f"{one}+{key}") for one in ("cmd", "ctrl") for key in "acsvxz") | {
-    chord("ctrl+shift+n"), chord("f2")}
-_DELETES = frozenset(chord(key) for key in ("delete", "del", "shift+delete", "shift+del", "ctrl+d"))
+_NAMES_A_FILE = frozenset({chord("ctrl+shift+n"), chord("f2")})
+_OPENS_NOTHING = frozenset(chord(f"{one}+{key}") for one in ("cmd", "ctrl") for key in "acsvxz") | _NAMES_A_FILE
+# Keys that only move, select or name something in a file manager, as a letter does. Any other may take files away (a
+# delete key, or one that opens a menu with that in it) or start one (Enter).
+_IN_FILES = _OPENS_NOTHING | {chord(key) for key in (
+    "escape", "esc", "tab", "shift+tab", "space", "backspace", "f5", "ctrl+n", "ctrl+t",
+    *(before + key for before in ("", "shift+", "ctrl+") for key in ("left", "right", "up", "down", "home", "end",
+                                                                     "pageup", "pagedown", "page_up", "page_down")))}
 # For the model, in place of a question: what is unclear here is how the call is written, which only it can change.
 MAY_HAVE_MOVED = ("Not run: a click or a shortcut in this call may move the keyboard to a place that runs what is typed as "
                   "a command, so openSkydive cannot tell where the text would go. Send the click or shortcut in a call of "
@@ -192,8 +198,10 @@ class CommandInput:
         opens = [site for site in reading.sites if _opens_a_command_line(site, apps)]
         sites = [site for site in reading.sites if self._runs(site, reading, apps)
                  or opens and site.method in TYPES and site not in opens]
-        if not sites:
-            return next((why for site in reading.sites if (why := self._unclear(site, reading, apps))), None)
+        # Before any question: what it says would leave out where the unclear input goes.
+        why = next((why for site in reading.sites if not opens and (why := self._unclear(site, reading, apps))), None)
+        if why or not sites:
+            return why
         if self._typed is not None and self._typed[1] == moment and self._only_enter(reading, sites, self._typed[0]):
             return None
         found = self._question(sites, reading, apps)
@@ -242,18 +250,27 @@ class CommandInput:
         kinds = {self._kind(app, apps) for app in self._targets(site, reading)}
         if Kind.COMMANDS in kinds:
             return site.method != "click" or not self._only_focus(site)
-        return site.method in TYPES and Kind.LAUNCHER in kinds or self._deletes(site, reading, apps)
+        return site.method in TYPES and Kind.LAUNCHER in kinds or self._acts_on_files(site, reading, apps)
 
-    def _deletes(self, site: Site, reading: Reading, apps: Apps) -> bool:
-        """A key that takes files away in a file manager, or one the code does not show."""
-        if site.method != "press_key" or site.text is not None and chord(site.text) not in _DELETES:
+    def _acts_on_files(self, site: Site, reading: Reading, apps: Apps) -> bool:
+        """Input that may take files away in a file manager or start one, or that the code does not show."""
+        if site.method not in TYPES:
             return False
+        if site.text is not None:
+            key = site.method == "press_key"
+            enters = chord(site.text) <= _ENTER if key else "\n" in site.text or "\r" in site.text
+            if enters and (apps.naming or _straight(reading.code) and any(
+                    other.method == "press_key" and other.text is not None and chord(other.text) in _NAMES_A_FILE
+                    for other in _before(site, reading))):
+                return False
+            if not enters and (not key or len(site.text) == 1 or chord(site.text) in _IN_FILES):
+                return False
         targets = self._targets(site, reading)
         return any(isinstance(app, App) and plain(app.selector) in apps.files for app in targets) or (
             FRONT in targets and plain(apps.front_name) in apps.files)
 
     def _unclear(self, site: Site, reading: Reading, apps: Apps) -> str | None:
-        """Why this call does not tell whether an app would run this input. ``_runs`` found none that surely would."""
+        """Why this call does not tell whether an app would run this input."""
         if site.method in HARMLESS or site.method == "click" and self._only_focus(site):
             return None
         targets = self._targets(site, reading)

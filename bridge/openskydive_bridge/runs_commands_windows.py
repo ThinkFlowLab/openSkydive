@@ -34,6 +34,7 @@ import re
 import struct
 import time
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
@@ -63,6 +64,13 @@ class Window:
     pid: int
     kind: str  # its class
     title: str = ""
+
+
+class Field(Enum):
+    """What one of Explorer's windows has open for typing."""
+
+    LINE = "what is typed may start something"
+    NAME = "a file's name, in the file list"
 
 
 def stem(program: str) -> str:
@@ -145,7 +153,8 @@ class WindowsApps:
         paths = {pid: system.path(pid) for pid in processes}
         kinds = {pid: self._file(subsystem, path) for pid, path in paths.items()}
         explorers = {pid for pid, process in processes.items() if stem(process.program) in WINDOWS_EXPLORER}
-        lines = {window for window in windows if window.pid in explorers and system.takes_a_line(window)}
+        fields = {window: system.field(window) for window in windows if window.pid in explorers}
+        lines = {window for window, field in fields.items() if field is Field.LINE}
         typed_into = {window.pid for window in lines}
         launchers = typed_into | {pid for pid, process in processes.items() if stem(process.program) in WINDOWS_LAUNCHERS}
         hosted = launchers | explorers  # what is started from these is none of their own
@@ -192,6 +201,7 @@ class WindowsApps:
             launchers=names(WINDOWS_LAUNCHER_NAMES, WINDOWS_EXPLORER if typed_into else (), _titles(w for w in others if w.pid in launchers),
                             *map(named, launchers)),
             hosts=hosts,
+            naming=Field.NAME in fields.values(),
             files=names(WINDOWS_EXPLORER, _titles(w for w in windows if w.pid in explorers and w.kind != WINDOWS_DIALOG),
                         *map(named, explorers)),
             others=names(menu[False], _titles(w for w in others if w.pid not in launchers),
@@ -390,12 +400,15 @@ class System:
         handle = self._user.GetForegroundWindow()
         return self._window(handle) if handle else None
 
-    def takes_a_line(self, window: Window) -> bool:
-        """Whether one of Explorer's windows has a field open that starts what is typed into it: the Run dialog's, or a
-        folder's address bar, whose field is hidden until a click or a key opens it. A name being changed in the file
-        list has a field in that list, and the search box has none of this kind. (Seen on Windows 10, 12-26, in a file
+    def field(self, window: Window) -> Field | None:
+        """What one of Explorer's windows has open for typing. While a menu is open a letter chooses in it. Else only two
+        fields start what they are given: the Run dialog's and that of a folder's address bar, which is hidden until a
+        click or a key opens it. A name being changed has a field in the file list; the search box has none of this kind. (Seen on Windows 10, 12-26, in a file
         dialog, which has the same parts.) Windows 11 draws its address bar without such a field: there only the focus
         in the file list says that it is not open."""
+        about = self._focus(window.handle)
+        if about is None or about.flags & 0x4:  # GUI_INMENUMODE
+            return Field.LINE
         parts: list[int] = []
 
         def each(handle, _):
@@ -404,13 +417,14 @@ class System:
 
         self._user.EnumChildWindows(window.handle, self._Each(each), 0)
         kinds = {handle: self._kind(handle) for handle in parts}
-        if any(kind == "Edit" and self._user.IsWindowVisible(handle) and not self._in_files(handle)
-               for handle, kind in kinds.items()):
-            return True
-        if window.kind not in ("CabinetWClass", "ExploreWClass") or "Address Band Root" in kinds.values():
-            return False
-        focus = self._focus(window.handle)
-        return not focus or not self._in_files(focus)
+        fields = [self._in_files(handle) for handle, kind in kinds.items()
+                  if kind == "Edit" and self._user.IsWindowVisible(handle)]
+        if not all(fields):
+            return Field.LINE
+        folder = window.kind in ("CabinetWClass", "ExploreWClass")
+        if folder and "Address Band Root" not in kinds.values() and not self._in_files(about.focus):
+            return Field.LINE
+        return Field.NAME if fields else None
 
     def _in_files(self, handle: int | None) -> bool:
         while handle:
@@ -419,10 +433,10 @@ class System:
             handle = self._user.GetParent(handle)
         return False
 
-    def _focus(self, handle: int) -> int | None:
+    def _focus(self, handle: int) -> ctypes.Structure | None:
         about = self._Focus(size=ctypes.sizeof(self._Focus))
         thread = self._user.GetWindowThreadProcessId(handle, None)
-        return about.focus if self._user.GetGUIThreadInfo(thread, ctypes.byref(about)) else None
+        return about if self._user.GetGUIThreadInfo(thread, ctypes.byref(about)) else None
 
     def _kind(self, handle: int) -> str:
         kind = ctypes.create_unicode_buffer(257)

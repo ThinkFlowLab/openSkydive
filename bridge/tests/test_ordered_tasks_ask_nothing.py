@@ -73,14 +73,18 @@ def computer(folder, terminal, open_lines=()):
     return WindowsApps(fake, [])
 
 
-async def go(run, code, title="Go on"):
-    note = await run.step(title, code)
-    assert note is None, note
-    run.step.step_ended("tool_result", {"result": ""})
+async def go(run, code, title="Go on", **options):
+    note = await run.step(title, code, **options)
+    if note is None:
+        run.step.step_ended("tool_result", {"result": ""})
+        if '"ctrl+shift+n"' in code:
+            run.computer._system.naming.append(FOLDER)  # noqa: SLF001 - Explorer opens the new folder's name
+    return note
 
 
 async def task(folder, terminal, listed=True):
-    run = Run(computer(folder, terminal))
+    run = Run(apps := computer(folder, terminal))
+    run.computer = apps
     assert run.step._commands.apps().open is terminal  # noqa: SLF001
     if listed:
         await run.step("List the apps", LIST)
@@ -93,7 +97,7 @@ async def task(folder, terminal, listed=True):
 async def test_in_the_models_own_code(tmp_path, name, terminal):
     run = await task(tmp_path, terminal)
     for code in TASKS[name][0]:
-        await go(run, code, name)
+        assert await go(run, code, name) is None
     assert run.questions == []
 
 
@@ -113,12 +117,11 @@ class Desktop:
         self.run, self.tree, self.acted = run, TREES[app], 0
 
     async def act(self, title, code, *, risky=False, ready=None):
-        note = await self.run.step(title, code, risky=risky)
+        note = await go(self.run, code, title, risky=risky)
         if note is not None:
             return note
         if ready is not None:
             await ready()
-        self.run.step.step_ended("tool_result", {"result": ""})
         self.acted += 1
         return Reply(True, "ok")
 
@@ -157,7 +160,14 @@ async def test_what_may_open_the_address_bar_and_typing_into_it_do_not_run_as_on
     assert note.startswith("Not run: a click or a shortcut") and run.questions == []
 
 
-@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d"])
-async def test_a_delete_key_in_a_folder_is_asked_about(tmp_path, key):
+@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "ctrl+l", "enter"])
+async def test_a_key_in_a_folder_that_may_delete_open_a_menu_or_start_a_file_is_asked_about(tmp_path, key):
     run = await task(tmp_path, False)
     assert await run.asked(f'computer.app(1).press_key("{key}", window=1)') == 1
+
+
+async def test_the_whole_folder_in_one_step_asks_nothing_and_a_line_with_no_name_open_does(tmp_path):
+    run = await task(tmp_path, False)
+    assert await run.asked('app = computer.app(1)\napp.press_key("ctrl+shift+n", window=1)\n'
+                           'app.type_text("ABC\\n", window=1)') == 0
+    assert await run.asked('computer.app(1).type_text("setup\\n", window=1)') == 1
