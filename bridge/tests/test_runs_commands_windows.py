@@ -31,8 +31,10 @@ def link(target: str) -> bytes:
 
 
 class Fake:
-    def __init__(self, folder, processes, windows, front=None, lines=None, kinds=None, about=None):
+    def __init__(self, folder, processes, windows, front=None, lines=None, kinds=None, about=None,
+                 open_lines=()):
         self._folder, self._processes, self._windows, self._front = folder, processes, windows, front
+        self._open_lines = open_lines  # Explorer's windows with a field open for a line
         self._lines, self._kinds = lines or {}, kinds or {}
         self._about = {"Code.exe": ("Visual Studio Code",), **(about or {})}
 
@@ -52,6 +54,9 @@ class Fake:
             return ""
         path.write_bytes(header(kind))
         return str(path)
+
+    def takes_a_line(self, window):
+        return window in self._open_lines
 
     def command_line(self, pid):
         return self._lines.get(pid)
@@ -200,9 +205,28 @@ def test_an_app_without_a_window_still_counts_by_its_pane(read):
 @pytest.mark.parametrize("title", ["Run", "运行", "Ausführen"])
 def test_the_run_dialog(read, title):
     dialog = Window(600, 10, "#32770", title)
-    apps = read([], [dialog], dialog)
+    apps = read([], [dialog], dialog, open_lines=[dialog])
     assert title.casefold() in apps.commands and "explorer" in apps.launchers - apps.commands
     assert (apps.open, apps.front, apps.front_name) == (True, Kind.COMMANDS, title)
+
+
+def test_a_dialog_of_explorer_without_a_field_is_not_the_run_dialog(read):
+    """"Replace or skip files", say."""
+    dialog = Window(600, 10, "#32770", "Properties")
+    apps = read([], [dialog], dialog)
+    assert (apps.open, apps.front) == (False, Kind.HOST) and "properties" not in apps.commands
+
+
+FOLDER = Window(650, 10, "CabinetWClass", "Downloads")
+
+
+def test_a_folder_takes_a_command_only_while_its_address_bar_is_open(read):
+    closed = read([], [FOLDER], FOLDER)
+    assert {"explorer", "文件资源管理器", "downloads"} <= closed.hosts - closed.launchers and closed.front is Kind.HOST
+    opened = read([], [FOLDER], FOLDER, open_lines=[FOLDER])
+    assert {"explorer", "文件资源管理器", "downloads"} <= opened.launchers - opened.hosts
+    assert opened.front is Kind.LAUNCHER and not opened.open
+    assert {"explorer", "downloads"} <= opened.files & closed.files
 
 
 def test_a_dialog_of_another_app_is_not_the_run_dialog(read):
@@ -213,7 +237,7 @@ def test_a_dialog_of_another_app_is_not_the_run_dialog(read):
 def test_launchers(read):
     search = Window(700, 70, "Windows.UI.Core.CoreWindow", "搜索")
     apps = read([Process(70, 1, "SearchHost.exe"), Process(71, 10, "PowerToys.PowerLauncher.exe")], [search], search)
-    assert {"searchhost", "搜索", "file explorer", "文件资源管理器", "program manager"} <= apps.launchers
+    assert {"searchhost", "搜索"} <= apps.launchers and "explorer" not in apps.launchers
     assert (apps.open, apps.front) == (False, Kind.LAUNCHER)
     assert chord("alt+space") in apps.run_keys and chord("win+alt+space") not in apps.run_keys
 

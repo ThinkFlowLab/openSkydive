@@ -42,6 +42,7 @@ class Kind(Enum):
     COMMANDS = "runs what is typed or clicked in it as commands"
     LAUNCHER = "may run a line typed into it"
     HOST = "may open a command line in itself"  # a developer tool: its terminal pane, a command palette
+    UNLISTED = "is in no list"  # not open, or open under a name the system does not list
 
 
 _MODIFIERS = {"cmd": "super", "command": "super", "win": "super", "windows": "super", "meta": "super",
@@ -70,6 +71,7 @@ class Apps:
     commands: frozenset[str] = frozenset()  # apps that run their input as commands, open or not
     launchers: frozenset[str] = frozenset()
     hosts: frozenset[str] = frozenset()  # developer tools with no command line open now
+    files: frozenset[str] = frozenset()  # file managers (Windows), whose delete keys take a file away
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
     open: bool = False  # an app in ``commands`` is open
     front: Kind | None = None  # what the app in front is
@@ -81,7 +83,7 @@ class Apps:
     switch_keys: frozenset[frozenset[str]] = frozenset()  # the system's shortcuts that put another app in front
 
 
-# What a reader that failed stands for: any app may be one. (A name in none of the sets is always asked about.)
+# What a reader that failed stands for: any app may be one. (Every name is asked about then.)
 UNREAD = Apps(open=True, front_known=False)
 
 Reader = Callable[[], Apps]
@@ -96,8 +98,20 @@ _PASTES = frozenset({frozenset({"super", "v"}), frozenset({"ctrl", "v"}), frozen
 # which code may bind it by ("instance:…", "application:…"). A title is a JSON text too, so it cannot start a line.
 _WINDOW = re.compile(r'''^Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: ("(?:[^"\\]|\\.)*")(?: \(window scope\))?; '''
                      r'''computer\.app\((['"])((?:instance|application):[^'"\s]+)\2\)\.read\(window=\d+\)\.$''', re.M)
-# Shortcuts that work on the text where it is. Any other may open something: a pane, a palette, a dialog.
-_EDITING = frozenset(chord(f"{one}+{key}") for one in ("cmd", "ctrl") for key in "acsvxz")
+# Shortcuts that open no place for a command: they work on the text where it is, or name a new folder or a file. Any
+# other may open something: a pane, a palette, an address bar.
+_OPENS_NOTHING = frozenset(chord(f"{one}+{key}") for one in ("cmd", "ctrl") for key in "acsvxz") | {
+    chord("ctrl+shift+n"), chord("f2")}
+_DELETES = frozenset(chord(key) for key in ("delete", "del", "shift+delete", "shift+del", "ctrl+d"))
+# For the model, in place of a question: what is unclear here is how the call is written, which only it can change.
+MAY_HAVE_MOVED = ("Not run: a click or a shortcut in this call may move the keyboard to a place that runs what is typed as "
+                  "a command, so openSkydive cannot tell where the text would go. Send the click or shortcut in a call of "
+                  "its own, then type in the next call.")
+NOT_NAMED = ("Not run: this call does not show which app gets its input, and that may be one that runs it as a command. "
+             "Write the app in this call, as in computer.app(\"its name\").type_text(...), and a place as a point or an "
+             "element of that app.")
+NOT_OPEN = ("Not run: openSkydive finds no open app with this name, so it cannot tell what the app does with input. Open it "
+            "in a call of its own, or take its name from computer.list_apps(), then send the input in the next call.")
 SOME_APP = Message("ask.someApp")
 # Roles of an element that a click only puts the focus or the cursor in; any other (a button, a menu item) may act.
 _CLICK_IS_FOCUS = ("text area", "text field", "edit", "text entry", "text", "static text", "document", "scroll area",
@@ -128,6 +142,7 @@ class CommandInput:
         self._words_of = words_of  # the labels an element number had
         self._apps = CodeApps()
         self._ids: dict[str, str | None] = {}  # the driver's id of an open app: its name, None when two were given
+        self._shown: set[str] = set()  # names of apps the driver showed a window of
         self._open: set[str] = set()  # names of apps the driver showed a window of while no command app was open
         self._keys_app: str | None = None
         self._front_told = True
@@ -153,6 +168,7 @@ class CommandInput:
             self._ids[selector] = name if self._ids.get(selector, name) == name else None
             if name:
                 self._open.add(plain(name))
+                self._shown.add(plain(name))
 
     def apps(self) -> Apps:
         """The computer's apps now; ``UNREAD`` when they cannot be read. Blocks."""
@@ -166,8 +182,9 @@ class CommandInput:
     def sends(reading: Reading) -> bool:
         return any(site.method not in HARMLESS for site in reading.sites)
 
-    def found(self, reading: Reading, apps: Apps, moment: object, keys_app: str | None = None) -> Found | None:
-        """What this step would run as a command, or None. ``moment`` changes when the run is held or steered.
+    def found(self, reading: Reading, apps: Apps, moment: object, keys_app: str | None = None) -> Found | str | None:
+        """What this step would run as a command, or None. A text says why the way the call is written does not tell:
+        the step is not run then. ``moment`` changes when the run is held or steered.
         ``keys_app``: the app the Authorizer will put in front before keys sent through ``computer``."""
         self._keys_app, self._front_told = keys_app, apps.front_known
         if apps.open:
@@ -176,7 +193,7 @@ class CommandInput:
         sites = [site for site in reading.sites if self._runs(site, reading, apps)
                  or opens and site.method in TYPES and site not in opens]
         if not sites:
-            return None
+            return next((why for site in reading.sites if (why := self._unclear(site, reading, apps))), None)
         if self._typed is not None and self._typed[1] == moment and self._only_enter(reading, sites, self._typed[0]):
             return None
         found = self._question(sites, reading, apps)
@@ -225,12 +242,31 @@ class CommandInput:
         kinds = {self._kind(app, apps) for app in self._targets(site, reading)}
         if Kind.COMMANDS in kinds:
             return site.method != "click" or not self._only_focus(site)
-        if site.method not in TYPES:
+        return site.method in TYPES and Kind.LAUNCHER in kinds or self._deletes(site, reading, apps)
+
+    def _deletes(self, site: Site, reading: Reading, apps: Apps) -> bool:
+        """A key that takes files away in a file manager, or one the code does not show."""
+        if site.method != "press_key" or site.text is not None and chord(site.text) not in _DELETES:
             return False
-        if Kind.LAUNCHER in kinds or FRONT in site.apps and any(
-                self._switches(other, apps) for other in _before(site, reading)):
-            return True
-        return Kind.HOST in kinds and any(map(self._may_open, _before(site, reading)))
+        targets = self._targets(site, reading)
+        return any(isinstance(app, App) and plain(app.selector) in apps.files for app in targets) or (
+            FRONT in targets and plain(apps.front_name) in apps.files)
+
+    def _unclear(self, site: Site, reading: Reading, apps: Apps) -> str | None:
+        """Why this call does not tell whether an app would run this input. ``_runs`` found none that surely would."""
+        if site.method in HARMLESS or site.method == "click" and self._only_focus(site):
+            return None
+        targets = self._targets(site, reading)
+        if UNNAMED in targets or apps.open and (UNKNOWN in targets or FRONT in targets and not apps.front_known):
+            return NOT_NAMED
+        if any(self._kind(app, apps) is Kind.UNLISTED for app in targets):
+            return NOT_OPEN
+        if site.method not in TYPES:
+            return None
+        before = _before(site, reading)
+        moved = (FRONT in site.apps and any(self._switches(other, apps) for other in before)
+                 or any(self._kind(app, apps) is Kind.HOST for app in targets) and any(map(self._may_open, before)))
+        return MAY_HAVE_MOVED if moved else None
 
     def _switches(self, site: Site, apps: Apps) -> bool:
         """Another app may be in front after it: a shortcut for that, a key the code does not show, or a click on a
@@ -244,15 +280,19 @@ class CommandInput:
         if site.method == "press_key":
             keys = chord(site.text) if site.text is not None else frozenset({"?", "ctrl"})
             shortcut = len(keys - {"shift"}) > 1 or any(re.fullmatch(r"f\d+", key) for key in keys)
-            return shortcut and keys not in _EDITING
+            return shortcut and keys not in _OPENS_NOTHING
         return site.method in POINTS and not (site.method == "click" and self._only_focus(site))
 
     def _kind(self, app: object, apps: Apps) -> Kind | None:
         """An open app under a name the system does not list (Chrome for Testing on Linux) is none that runs commands
-        while no such app is open. Any other name in no list may be a closed terminal, which ``computer.app`` opens."""
-        if isinstance(app, App) and not apps.open:
-            apps = replace(apps, others=apps.others | self._open - apps.commands - apps.launchers - apps.hosts)
-        return _kind(app, apps)
+        while no such app is open; beside one it may be that app. A name in no list that no window was shown of is of
+        an app not open: ``_unclear``."""
+        kind = _kind(app, apps)
+        if kind is not Kind.UNLISTED:
+            return kind
+        if apps == UNREAD or self._ids.get(app.selector, "") is None or apps.open and plain(app.selector) in self._shown:
+            return Kind.COMMANDS
+        return None if plain(app.selector) in self._open else kind
 
     def _only_focus(self, site: Site) -> bool:
         """A plain click on an element whose every label seen says it only takes the focus."""
@@ -335,7 +375,7 @@ class CommandInput:
     def _where(self, sites: list[Site], reading: Reading, apps: Apps) -> str:
         named = [app for site in sites for app in self._targets(site, reading)]
         for app in sorted((a for a in named if isinstance(a, App)), key=lambda a: a.selector):
-            if self._kind(app, apps) is not None and plain(app.selector) in apps.commands | apps.launchers | apps.hosts:
+            if self._kind(app, apps) not in (None, Kind.UNLISTED) and plain(app.selector) in apps.commands | apps.launchers | apps.hosts:
                 return self._fit(app.selector)
         if FRONT in named and apps.front is not None and apps.front_name:
             return self._fit(apps.front_name)
@@ -348,13 +388,11 @@ class CommandInput:
 
 
 def _kind(app: object, apps: Apps) -> Kind | None:
-    """What an app does with input; an app that cannot be told counts as one that runs it."""
+    """What an app does with input, if that can be told; ``CommandInput._unclear`` sees to the rest."""
     if app == FRONT:
-        return apps.front if apps.front_known else Kind.COMMANDS if apps.open else None
-    if app == UNNAMED:
-        return Kind.COMMANDS
-    if app == UNKNOWN:
-        return Kind.COMMANDS if apps.open else None
+        return apps.front if apps.front_known else Kind.COMMANDS if apps == UNREAD else None
+    if app in (UNNAMED, UNKNOWN):
+        return Kind.COMMANDS if apps == UNREAD else None
     name = plain(app.selector)
     for one in (name, name.replace("\\", "/").rsplit("/", 1)[-1]):  # a path also counts by its file's name
         if one in apps.commands:
@@ -363,7 +401,7 @@ def _kind(app: object, apps: Apps) -> Kind | None:
             return Kind.LAUNCHER
         if one in apps.hosts:
             return Kind.HOST
-    return None if name in apps.others else Kind.COMMANDS
+    return None if name in apps.others else Kind.UNLISTED
 
 
 @dataclass(frozen=True)

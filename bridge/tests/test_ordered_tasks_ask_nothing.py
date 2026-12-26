@@ -1,0 +1,163 @@
+"""Eight harmless tasks a person gave on Windows (12-25), step by step: none may open a question.
+
+They opened eight then. Each runs three ways: in the model's own code, through ``run_plan``, and with a real terminal
+open elsewhere. The apps are read by the reader the product uses, from made-up processes and windows.
+"""
+
+import pytest
+
+from openskydive_bridge.plan_runner import PlanRun, Reply
+from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
+
+from .test_harmless_asks import Run
+from .test_runs_commands_windows import CONSOLE, DESKTOP, EXPLORER, NOTE, NOTEPAD, Fake
+
+FOLDER = Window(650, 10, "CabinetWClass", "此电脑")
+CALCULATOR = [Process(80, 1, "ApplicationFrameHost.exe"), Process(81, 1, "CalculatorApp.exe")]
+SUM = Window(800, 80, "ApplicationFrameWindow", "计算器")
+TERMINAL = [Process(40, 10, "WindowsTerminal.exe"), Process(41, 40, "powershell.exe")]
+SHELL = Window(400, 40, "CASCADIA_HOSTING_WINDOW_CLASS", "Build")
+
+EVERY = ("[app=1 'explorer' (running) · 2 windows '此电脑', 'Program Manager',\n"
+         " app=3 'notepad' (running) · 1 window '无标题 - 记事本',\n"
+         " app=11 '计算器' (running) · 1 window '计算器']")
+LIST = "print(computer.list_apps())"
+TREES = {
+    "计算器": 'Window 0: "计算器", App: "计算器"; window=0\nTree: full\n\t3 text 显示为 0\n\t5 button 等于\n',
+    "notepad": 'Window 0: "无标题 - 记事本", App: "notepad"; window=0\nTree: full\n\t3 document 文本编辑器\n',
+    "explorer": ('Window 1: "此电脑", App: "explorer"; window=1\nTree: full\n\t3 list 项目视图\n'
+                 "\t5 list item 本地磁盘 (C:)\n\t6 list item 此电脑\n"),
+}
+
+
+def step(kind, title, **more):
+    return {"kind": kind, "title": title, "expect": {"kind": "none"}, **more}
+
+
+# The task: the model's own steps, then the app and the steps of a plan for it (None: no step kind does it).
+TASKS = {
+    "work out 1+100": (
+        ['app = computer.app(11)\nr = app.type_text("1+100=", window=0)'],
+        ("计算器", [step("type", "输入 1+100=", text="1+100=", window=0)])),
+    "work out 135×565 instead": (
+        ['app = computer.app(11)\napp.press_key("Escape", window=0)\nr = app.type_text("135*565=", window=0)'],
+        ("计算器", [step("type", "输入 135*565=", text="135*565=", window=0)])),
+    "open Notepad": (['print(computer.app("notepad").read())'], None),
+    "write 123": (
+        ['app = computer.app(3)\nprint(app.type_text("123", window=0).status)'],
+        ("notepad", [step("type", "输入 123", text="123", window=0)])),
+    "open This PC": (
+        ["app = computer.app(1)\np = app.point((40, 40), window=0)\n"
+         "r = app.click(at=p, options=ClickOption(count=2), window=0)"],
+        ("explorer", [step("double_click", "打开此电脑", element=6, label="此电脑")])),
+    "go into drive C": (
+        ["app = computer.app(1)\np = app.point((705, 512), window=1)\n"
+         "r = app.click(at=p, options=ClickOption(count=2), window=1)"],
+        ("explorer", [step("double_click", "打开 C 盘", element=5, label="本地磁盘 (C:)")])),
+    "close Calculator": (['computer.app(11).close_window(window=0)'], None),
+    "make a folder and name it ABC": (
+        ["app = computer.app(1)\np = app.point((800, 1000), window=1)\nprint(app.click(at=p, window=1).status)",
+         'app = computer.app(1)\nprint(app.press_key("ctrl+shift+n", window=1).status)',
+         'app = computer.app(1)\nprint(app.type_text("ABC", window=1).status)\n'
+         'print(app.press_key("enter", window=1).status)'],
+        ("explorer", [step("key", "新建文件夹", text="ctrl+shift+n", window=1),
+                      step("type", "命名为 ABC", text="ABC", window=1),
+                      step("key", "确认名称", text="enter", window=1)])),
+}
+
+
+def computer(folder, terminal, open_lines=()):
+    fake = Fake(folder, [EXPLORER, NOTEPAD, *CALCULATOR, *(TERMINAL if terminal else [])],
+                [DESKTOP, FOLDER, NOTE, SUM, *([SHELL] if terminal else [])], FOLDER,
+                kinds={"powershell.exe": CONSOLE}, open_lines=open_lines)
+    return WindowsApps(fake, [])
+
+
+async def go(run, code, title="Go on"):
+    note = await run.step(title, code)
+    assert note is None, note
+    run.step.step_ended("tool_result", {"result": ""})
+
+
+async def task(folder, terminal, listed=True):
+    run = Run(computer(folder, terminal))
+    assert run.step._commands.apps().open is terminal  # noqa: SLF001
+    if listed:
+        await run.step("List the apps", LIST)
+        run.step.step_ended("tool_result", {"result": EVERY})
+    return run
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+@pytest.mark.parametrize("name", TASKS)
+async def test_in_the_models_own_code(tmp_path, name, terminal):
+    run = await task(tmp_path, terminal)
+    for code in TASKS[name][0]:
+        await go(run, code, name)
+    assert run.questions == []
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+@pytest.mark.parametrize("name", TASKS)
+async def test_with_the_numbers_of_the_task_before_the_model_is_told_and_not_the_person(tmp_path, name, terminal):
+    run = await task(tmp_path, terminal, listed=False)
+    for code in TASKS[name][0]:
+        await run.step(name, code)
+    assert run.questions == []
+
+
+class Desktop:
+    """The plan's steps through the Authorizer, as ToolkitDesktop sends them."""
+
+    def __init__(self, run, app):
+        self.run, self.tree, self.acted = run, TREES[app], 0
+
+    async def act(self, title, code, *, risky=False, ready=None):
+        note = await self.run.step(title, code, risky=risky)
+        if note is not None:
+            return note
+        if ready is not None:
+            await ready()
+        self.run.step.step_ended("tool_result", {"result": ""})
+        self.acted += 1
+        return Reply(True, "ok")
+
+    async def read(self, code):
+        self.run.step.saw(self.tree)
+        return Reply(True, self.tree)
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+@pytest.mark.parametrize("name", [name for name, (_, plan) in TASKS.items() if plan])
+async def test_through_run_plan(tmp_path, name, terminal):
+    run = await task(tmp_path, terminal)
+    app, steps = TASKS[name][1]
+    desktop = Desktop(run, app)
+    outcome = await PlanRun(desktop)({"app": app, "steps": steps, "done": False, "summary": ""})
+    assert run.questions == []
+    assert desktop.acted == len(steps), outcome.text
+
+
+# --- what the same places still ask about -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("code", [
+    'computer.app(1).type_text("cmd", window=1)', 'computer.app(1).press_key("enter", window=1)'])
+async def test_a_line_typed_while_the_address_bar_is_open_is_asked_about(tmp_path, code):
+    run = Run(computer(tmp_path, False, open_lines=[FOLDER]), confirm=False)
+    await run.step("List the apps", LIST)
+    run.step.step_ended("tool_result", {"result": EVERY})
+    assert await run.asked(code) == 1
+
+
+@pytest.mark.parametrize("opens", ['app.press_key("ctrl+l", window=1)', 'app.press_key("alt+d", window=1)',
+                                   'app.press_key("f4", window=1)', "app.click(at=app.point((300, 20), window=1), window=1)"])
+async def test_what_may_open_the_address_bar_and_typing_into_it_do_not_run_as_one_step(tmp_path, opens):
+    run = await task(tmp_path, False)
+    note = await run.step("Go on", f'app = computer.app(1)\n{opens}\napp.type_text("cmd\\n", window=1)')
+    assert note.startswith("Not run: a click or a shortcut") and run.questions == []
+
+
+@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d"])
+async def test_a_delete_key_in_a_folder_is_asked_about(tmp_path, key):
+    run = await task(tmp_path, False)
+    assert await run.asked(f'computer.app(1).press_key("{key}", window=1)') == 1

@@ -151,7 +151,7 @@ def test_ordinary_apps_are_known_by_every_name(linux):
                  "nautilus", "Firefox", "firefox-bin", "org.mozilla.firefox", "tool", "Werkzeug"):
         assert _kind(App(name), apps) is None, name
     assert not {"editor", "new window", "flatpak", "env", "other"} & apps.others
-    assert _kind(App("something else"), apps) is Kind.COMMANDS
+    assert _kind(App("something else"), apps) is Kind.UNLISTED
 
 
 def test_an_app_opened_in_a_terminal_counts(linux):

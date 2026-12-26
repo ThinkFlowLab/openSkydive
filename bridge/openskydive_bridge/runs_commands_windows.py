@@ -40,7 +40,7 @@ from typing import Callable, Iterable, Iterator
 from .foreground import OWN_PROGRAM, PROCESS_QUERY_LIMITED_INFORMATION
 from .runs_commands import Apps, Kind, names, plain
 from .runs_commands_fixed import (
-    WINDOWS_ALWAYS, WINDOWS_CONSOLE_HOSTS, WINDOWS_DIALOG, WINDOWS_HOSTS, WINDOWS_LAUNCHER_KEYS,
+    WINDOWS_ALWAYS, WINDOWS_CONSOLE_HOSTS, WINDOWS_DIALOG, WINDOWS_EXPLORER, WINDOWS_HOSTS, WINDOWS_LAUNCHER_KEYS,
     WINDOWS_LAUNCHER_NAMES, WINDOWS_LAUNCHERS, WINDOWS_RUN_KEYS, WINDOWS_SWITCH_KEYS, WINDOWS_TERMINAL_WINDOWS)
 
 CONSOLE_PROGRAM = 3  # IMAGE_SUBSYSTEM_WINDOWS_CUI
@@ -144,20 +144,23 @@ class WindowsApps:
             raise OSError("Windows listed no process or no window")
         paths = {pid: system.path(pid) for pid in processes}
         kinds = {pid: self._file(subsystem, path) for pid, path in paths.items()}
-        launchers = {pid for pid, process in processes.items() if stem(process.program) in WINDOWS_LAUNCHERS}
+        explorers = {pid for pid, process in processes.items() if stem(process.program) in WINDOWS_EXPLORER}
+        lines = {window for window in windows if window.pid in explorers and system.takes_a_line(window)}
+        typed_into = {window.pid for window in lines}
+        launchers = typed_into | {pid for pid, process in processes.items() if stem(process.program) in WINDOWS_LAUNCHERS}
+        hosted = launchers | explorers  # what is started from these is none of their own
         shown = {window.pid for window in windows}
-        commands = {window.pid for window in windows if window.pid not in launchers
+        commands = {window.pid for window in windows if window.pid not in hosted
                     and (window.kind.casefold() in WINDOWS_TERMINAL_WINDOWS
                          or kinds.get(window.pid) == CONSOLE_PROGRAM
                          or window.pid in processes
                          and self._known(processes[window.pid].program, paths[window.pid]))}
-        sessions = self._sessions(processes, kinds, shown, launchers)
+        sessions = self._sessions(processes, kinds, shown, hosted)
         commands |= sessions
 
         def runs(window: Window) -> bool:
             return (window.pid in commands or window.kind.casefold() in WINDOWS_TERMINAL_WINDOWS
-                    or window.kind == WINDOWS_DIALOG and window.pid in processes
-                    and stem(processes[window.pid].program) == "explorer")
+                    or window.kind == WINDOWS_DIALOG and window in lines)
 
         def named(pid: int) -> frozenset[str]:
             if pid not in processes:
@@ -181,13 +184,16 @@ class WindowsApps:
                  and (pid in shown or kinds[pid] not in (None, CONSOLE_PROGRAM))}
         running = names(WINDOWS_ALWAYS, menu[True], _titles(run_now), *map(named, commands))
         # A developer tool's window titles name it too: they are what the driver may show it by.
-        developer = {pid for pid in quiet if named(pid) & WINDOWS_HOSTS}
-        hosts = names(WINDOWS_HOSTS, *map(named, developer), _titles(w for w in others if w.pid in developer)) - running
+        # Explorer is one too: a key or a click may open its address bar.
+        developer = {pid for pid in quiet if pid in explorers or named(pid) & WINDOWS_HOSTS}
+        hosts = names(WINDOWS_HOSTS, () if typed_into else WINDOWS_EXPLORER, *map(named, developer), _titles(w for w in others if w.pid in developer)) - running
         return Apps(
             commands=running,
-            launchers=names(WINDOWS_LAUNCHER_NAMES, _titles(w for w in others if w.pid in launchers),
+            launchers=names(WINDOWS_LAUNCHER_NAMES, WINDOWS_EXPLORER if typed_into else (), _titles(w for w in others if w.pid in launchers),
                             *map(named, launchers)),
             hosts=hosts,
+            files=names(WINDOWS_EXPLORER, _titles(w for w in windows if w.pid in explorers and w.kind != WINDOWS_DIALOG),
+                        *map(named, explorers)),
             others=names(menu[False], _titles(w for w in others if w.pid not in launchers),
                          *map(named, quiet)) - hosts,
             open=bool(sessions or [window for window in run_now if window.pid not in own_windows]),
@@ -310,11 +316,18 @@ class System:
                         ("module", w.DWORD), ("threads", w.DWORD), ("parent", w.DWORD), ("priority", w.LONG),
                         ("flags", w.DWORD), ("program", w.WCHAR * 260)]
 
-        self._Entry = Entry
+        class Focus(ctypes.Structure):  # GUITHREADINFO
+            _fields_ = [("size", w.DWORD), ("flags", w.DWORD), *((name, w.HWND) for name in (
+                "active", "focus", "capture", "menu", "moved", "caret")), ("place", w.RECT)]
+
+        self._Entry, self._Focus = Entry, Focus
         self._Each = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
         size, buffer = ctypes.POINTER(w.DWORD), ctypes.c_void_p
         for library, call, result, *arguments in (
             (self._user, "EnumWindows", w.BOOL, self._Each, w.LPARAM),
+            (self._user, "EnumChildWindows", w.BOOL, w.HWND, self._Each, w.LPARAM),
+            (self._user, "GetParent", w.HWND, w.HWND),
+            (self._user, "GetGUIThreadInfo", w.BOOL, w.DWORD, ctypes.POINTER(Focus)),
             (self._user, "GetForegroundWindow", w.HWND),
             (self._user, "IsWindowVisible", w.BOOL, w.HWND),
             (self._user, "GetClassNameW", ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int),
@@ -377,13 +390,51 @@ class System:
         handle = self._user.GetForegroundWindow()
         return self._window(handle) if handle else None
 
-    def _window(self, handle: int) -> Window:
-        pid, kind, title = ctypes.c_ulong(0), ctypes.create_unicode_buffer(257), ctypes.create_unicode_buffer(1024)
-        self._user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+    def takes_a_line(self, window: Window) -> bool:
+        """Whether one of Explorer's windows has a field open that starts what is typed into it: the Run dialog's, or a
+        folder's address bar, whose field is hidden until a click or a key opens it. A name being changed in the file
+        list has a field in that list, and the search box has none of this kind. (Seen on Windows 10, 12-26, in a file
+        dialog, which has the same parts.) Windows 11 draws its address bar without such a field: there only the focus
+        in the file list says that it is not open."""
+        parts: list[int] = []
+
+        def each(handle, _):
+            parts.append(handle)
+            return True
+
+        self._user.EnumChildWindows(window.handle, self._Each(each), 0)
+        kinds = {handle: self._kind(handle) for handle in parts}
+        if any(kind == "Edit" and self._user.IsWindowVisible(handle) and not self._in_files(handle)
+               for handle, kind in kinds.items()):
+            return True
+        if window.kind not in ("CabinetWClass", "ExploreWClass") or "Address Band Root" in kinds.values():
+            return False
+        focus = self._focus(window.handle)
+        return not focus or not self._in_files(focus)
+
+    def _in_files(self, handle: int | None) -> bool:
+        while handle:
+            if self._kind(handle) == "SHELLDLL_DefView":
+                return True
+            handle = self._user.GetParent(handle)
+        return False
+
+    def _focus(self, handle: int) -> int | None:
+        about = self._Focus(size=ctypes.sizeof(self._Focus))
+        thread = self._user.GetWindowThreadProcessId(handle, None)
+        return about.focus if self._user.GetGUIThreadInfo(thread, ctypes.byref(about)) else None
+
+    def _kind(self, handle: int) -> str:
+        kind = ctypes.create_unicode_buffer(257)
         self._user.GetClassNameW(handle, kind, len(kind))
+        return kind.value
+
+    def _window(self, handle: int) -> Window:
+        pid, title = ctypes.c_ulong(0), ctypes.create_unicode_buffer(1024)
+        self._user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
         # For another program's window this reads what the system keeps and sends no message, so it cannot hang.
         self._user.GetWindowTextW(handle, title, len(title))
-        return Window(handle, pid.value, kind.value, title.value)
+        return Window(handle, pid.value, self._kind(handle), title.value)
 
     def _ask(self, pid: int, question: Callable[[int], object]):
         process = self._kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
