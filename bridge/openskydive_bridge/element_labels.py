@@ -331,6 +331,9 @@ class ElementLabels:
         found = [*task.risky.get(number, []), *earlier.risky.get(number, []), *task.of(number), *earlier.of(number)]
         return list(dict.fromkeys(found))
 
+    def latest(self, number: int) -> str:
+        return "" if number in self._task.risky else next(iter(self._task.words.get(number, [])), "")
+
     def around(self, number: int) -> int | None:
         """The button last seen with ``number`` as the text inside it, in whichever app."""
         latest = chain.from_iterable(chain(((n, words[-1]) for n, words in reversed(seen.risky.items())),

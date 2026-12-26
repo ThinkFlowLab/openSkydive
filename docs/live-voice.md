@@ -519,6 +519,13 @@ desktop agent still uses its own model and sharing settings.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
   ("go online", "discontinue" are not), and no word that says no (不, 别, don't, not, stop, wait…): "不要继续" keeps the
   task paused.
+- **A "continue" in another language goes by the cloud.** This computer's recognizer knows Chinese and English and writes
+  noise for the rest. A "continue" counts as another language when it begins in, and is mostly in, another script
+  ("Продолжай", "続けて"; "Continue with Отчёт" is English) or is all in `bridge/openskydive_bridge/spoken_go_on.json`
+  ("Weiter"). A no, a stop word, a word of the cloud's transcript or clearly more words heard here still keep the task
+  paused. If the cloud loses a "не" and this computer writes no readable no, the task goes on. Anything else needs both
+  hearings to agree: other phrases in Latin letters, Chinese characters alone, and in every language an answer to a step,
+  an exit and a take-back.
 - **Speaking holds the hands** at once, on this machine's own speech detection (`speech_detect.py`), before any model
   hears a word. The hold is soft (2026-12-21): no next step starts, but the step under way finishes (within its own
   limit) and nothing is reset or read again, so a "嗯" costs only the wait for the ear's answer. It becomes a full pause, which cuts the step
