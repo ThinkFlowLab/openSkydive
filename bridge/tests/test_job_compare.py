@@ -184,3 +184,32 @@ def test_a_folder_without_a_run_says_so(tmp_path, capsys):
     (tmp_path / "empty").mkdir()
     assert job_compare.main([str(tmp_path / "empty"), str(tmp_path / "empty")]) == NOT_COMPARABLE
     assert "no record.json" in capsys.readouterr().out
+
+@pytest.mark.parametrize("line", [{"n": 2}, {"turn": 2}])
+def test_misnumbered_job_or_turn_is_not_comparable(compare, line):
+    assert compare({"a": (True, 1)}, {"a": (True, 1, {"line": line})})[0] == NOT_COMPARABLE
+
+
+def test_duplicate_job_cannot_overwrite_another(compare):
+    jobs = {"a": (True, 1), "b": (True, 1, {"record": {"task": "a"}})}
+    assert compare(jobs, jobs)[0] == NOT_COMPARABLE
+
+
+def test_model_comparison_requires_explicit_opt_in(tmp_path):
+    folders = []
+    for model in ("before", "after"):
+        folder = _run(tmp_path / model, {"a": (True, 1)})
+        (folder / "meta.json").write_text(json.dumps({"agent": "one", "model": model}))
+        folders.append(str(folder))
+    assert job_compare.main(folders) == NOT_COMPARABLE
+    assert job_compare.main(["--compare-models", *folders]) == SAME
+
+
+def test_model_comparison_cannot_mix_agents_or_pool_different_models(tmp_path):
+    before = _run(tmp_path / "before", {"a": (True, 1)})
+    after = _run(tmp_path / "after" / "one", {"a": (True, 1)}, agent="one")
+    args = ["--compare-models", str(before), str(after.parent)]
+    assert job_compare.main(args) == NOT_COMPARABLE
+    (after / "meta.json").write_text(json.dumps({"agent": "cloud", "model": "other"}))
+    _run(after.parent / "two", {"a": (True, 1)})
+    assert job_compare.main(args) == NOT_COMPARABLE

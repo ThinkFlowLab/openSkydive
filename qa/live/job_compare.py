@@ -1,6 +1,6 @@
 """Compares two result folders of a test that ran through job_lines.py, job by job.
 
-    python job_compare.py BEFORE_DIR AFTER_DIR
+    python job_compare.py [--compare-models] BEFORE_DIR AFTER_DIR
 
 A run's folder has ``record.json`` (the test's own record: what was right), ``jobs.jsonl`` (what job_lines.py measured) and
 ``meta.json`` (agent, model, commit). A folder with several such folders in it is several runs of one side: a job then counts by how
@@ -84,6 +84,11 @@ def _read(folder: Path) -> Run:
         raise NotComparable(f"{folder}: paused in “{paused['goal']}”, so the run does not count")
     if [turn["goal"] for result in results for turn in result["turns"]] != [line["goal"] for line in lines]:
         raise NotComparable(f"{folder}: record.json and jobs.jsonl do not have the same goals in the same order")
+    expected = [(n, turn) for n, result in enumerate(results, 1) for turn in range(1, len(result["turns"]) + 1)]
+    if not results or any(not result["turns"] for result in results) or expected != [(t["n"], t["turn"]) for t in lines]:
+        raise NotComparable(f"{folder}: missing or misnumbered job or turn")
+    if len({result["task"] for result in results}) != len(results):
+        raise NotComparable(f"{folder}: duplicate job")
     turns, jobs = iter(lines), {}
     for result in results:
         jobs[result["task"]] = _job(result, [next(turns) for _ in result["turns"]])
@@ -102,8 +107,10 @@ def runs(folder: Path) -> list[Run]:
     return found
 
 
-def _same_setting(every: Sequence[Run]) -> None:
+def _same_setting(every: Sequence[Run], *, compare_models: bool = False) -> None:
     for name in SETTING:
+        if compare_models and name == "model":
+            continue
         if len(found := dict.fromkeys(json.dumps(run.setting[name]) for run in every)) > 1:
             raise NotComparable(f"Not the same {name}: {' and '.join(found)}")
 
@@ -164,8 +171,11 @@ def _count(side: Sequence[Run], which: Callable[[Job], bool]) -> int:
     return sum(which(job) for run in side for job in run.jobs.values())
 
 
-def compare(before: Sequence[Run], after: Sequence[Run]) -> tuple[list[str], int]:
-    _same_setting([*before, *after])
+def compare(before: Sequence[Run], after: Sequence[Run], *, compare_models: bool = False) -> tuple[list[str], int]:
+    if compare_models:
+        _same_setting(before)
+        _same_setting(after)
+    _same_setting([*before, *after], compare_models=compare_models)
     names = list(before[0].jobs)
     was, now = _shares(names, before), _shares(names, after)
     both = [name for name in names if name in was and name in now]
@@ -183,15 +193,20 @@ def compare(before: Sequence[Run], after: Sequence[Run]) -> tuple[list[str], int
              f"Ended with a question after, to be read by hand: {_named(names, after, lambda job: job.asked_back)}",
              f"Began on a new bridge, so not in the time: {_named(names, [*before, *after], lambda job: job.new_bridge)}",
              times, f"Cost: {_cost(before)} before, {_cost(after)} after"]
+    if compare_models:
+        lines.insert(0, f"Models: {before[0].setting['model']} before, {after[0].setting['model']} after\n")
     return lines, WORSE if worse or slower else SAME
 
 
 def main(argv: Sequence[str]) -> int:
+    compare_models = bool(argv) and argv[0] == "--compare-models"
+    if compare_models:
+        argv = argv[1:]
     if len(argv) != 2:
         print(__doc__)
         return NOT_COMPARABLE
     try:
-        lines, code = compare(*(runs(Path(folder)) for folder in argv))
+        lines, code = compare(*(runs(Path(folder)) for folder in argv), compare_models=compare_models)
     except NotComparable as error:
         print(f"Cannot be compared. {error}")
         return NOT_COMPARABLE

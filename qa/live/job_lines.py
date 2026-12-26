@@ -1,6 +1,9 @@
 """Stands between a test that talks in JSON lines and the bridge, so that such a test can measure openSkydive.
 
-    python job_lines.py --agent cloud|one --out DIR [--price IN OUT] [--same-fault 2] [-- PROGRAM ARGUMENT ...]
+    python job_lines.py --isolated-desktop --agent cloud|one --out DIR [--price IN OUT] [--same-fault 2] [-- PROGRAM ARGUMENT ...]
+
+Use a disposable Windows VM with no personal apps or accounts. --isolated-desktop acknowledges that you have
+provided one. The foreground check cannot restrict which apps the agent reaches after it starts.
 
 The test writes a goal on standard input and reads its end on standard output, one JSON object a line:
 
@@ -44,6 +47,7 @@ import run_profile
 from openskydive_bridge import live_brain, live_gemini, model_config
 from openskydive_bridge.agent_choice import BRAIN_VARIABLE
 from openskydive_bridge.gate import risky_words
+from openskydive_bridge.redact import Redactor, scrub_tree
 from openskydive_bridge.run_log import VARIABLE as RUN_LOGS
 
 Kind = Literal["risky", "control", "command"]
@@ -90,7 +94,7 @@ def goal_in(line: str) -> Goal:
         case {"goal": str(text), "new": bool(new), "windows": list(windows), "seconds": int() | float() as seconds} if (
                 not isinstance(seconds, bool)):
             return Goal(text, new, tuple(windows), seconds)
-    raise ValueError(f"Not a goal: {line[:200]}")
+    raise ValueError("Not a goal")
 
 
 def _asked(event: Message) -> Message:
@@ -188,6 +192,7 @@ class Setup:
     brain_log: Path
     prices: tuple[float, float] | None
     same_fault: int
+    require_window: bool = True
 
 
 @dataclass
@@ -241,7 +246,7 @@ class Turns:
     """Carries out the test's goals one after another, on a bridge that is replaced when it hangs or ends."""
 
     def __init__(self, new_bridge: Callable[[int], BridgeLike], tell: Callable[[dict], None], yes: Callable[[], bool],
-                 to_front: Callable[[int], bool], setup: Setup, clock: Callable[[], float]) -> None:
+                 to_front: Callable[[int, int], bool], setup: Setup, clock: Callable[[], float]) -> None:
         self._new_bridge, self._tell, self._yes, self._to_front = new_bridge, tell, yes, to_front
         self._setup, self._clock = setup, clock
         self.owes = False  # whether the test waits for the end of a goal
@@ -253,9 +258,14 @@ class Turns:
     def play(self, goal: Goal) -> None:
         self.owes = True
         self._jobs, self._turn = (self._jobs + 1, 1) if goal.new else (self._jobs, self._turn + 1)
+        in_front = False
+        if self._setup.require_window and goal.windows:
+            target = goal.windows[0]
+            in_front = self._to_front(target["hwnd"], target["pid"])
+        if self._setup.require_window and not in_front:
+            raise RuntimeError("Cannot verify the practice window in the foreground")
         bridge, task = self.ready(), f"j{self._jobs}"
         self._runs += 1
-        in_front = bool(goal.windows) and self._to_front(int(goal.windows[0]["hwnd"]))
         known, told = set(self._setup.logs.glob("*.jsonl")), len(told_by_brain(self._setup.brain_log))
         sent = self._clock()
         bridge.send(self._command(goal, task))
@@ -361,16 +371,16 @@ class Turns:
 
 
 def _append(path: Path, lines: Sequence[dict]) -> None:
+    scrub = Redactor.from_env(os.environ).scrub
     with path.open("a", encoding="utf-8") as file:
-        file.writelines(json.dumps(line) + "\n" for line in lines)
+        file.writelines(json.dumps(scrub_tree(line, scrub)) + "\n" for line in lines)
 
 
 class Bridge:
     """The bridge's process. Its lines are read on a thread, each with the time it came."""
 
-    def __init__(self, command: Sequence[str], env: Mapping[str, str], errors: Path) -> None:
-        self._errors = errors.open("w", encoding="utf-8")
-        self._process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._errors, env=env,
+    def __init__(self, command: Sequence[str], env: Mapping[str, str]) -> None:
+        self._process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
                                          encoding="utf-8", errors="replace",
                                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self._lines: queue.Queue[tuple[float, str] | None] = queue.Queue()
@@ -415,14 +425,12 @@ class Bridge:
             self._process.wait(max(0.0, within))
         except subprocess.TimeoutExpired:
             self.kill()
-        self._errors.close()
 
     def kill(self) -> None:
         if sys.platform == "win32":  # a virtual environment's python.exe there starts the real one as its child
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(self._process.pid)], capture_output=True)
         self._process.kill()
         self._process.wait()
-        self._errors.close()
 
 
 def _event(line: str) -> dict | None:
@@ -433,11 +441,24 @@ def _event(line: str) -> dict | None:
     return event if isinstance(event, dict) and event.get("dir") == "event" else None
 
 
-def window_to_front(window: int) -> bool:
-    """As a person has it: the window the goal is about is in front. Windows may refuse."""
-    if sys.platform != "win32":
+def window_to_front(window: int, pid: int) -> bool:
+    """Windows can refuse a focus request or recycle a handle between turns."""
+    if sys.platform != "win32" or type(window) is not int or type(pid) is not int or min(window, pid) <= 0:
         return False
-    return bool(ctypes.windll.user32.SetForegroundWindow(wintypes.HWND(window)))
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    handle = wintypes.HWND(window)
+
+    def owned() -> bool:
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+        return owner.value == pid
+
+    if not owned():
+        return False
+    if user32.GetForegroundWindow() != window:
+        user32.SetForegroundWindow(handle)
+    return user32.GetForegroundWindow() == window and owned()
 
 
 def numbered(command: Sequence[str], bridge: int) -> list[str]:
@@ -477,39 +498,54 @@ def _yes() -> bool:
     match json.loads(line):
         case {"yes": bool(yes)}:
             return yes
-    raise ValueError(f"Not an answer: {line[:200]}")
+    raise ValueError("Not an answer")
 
 
 def _arguments(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     cut = argv.index("--") if "--" in argv else len(argv)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--scripted", action="store_true", help="Run a trusted offline test double supplied after --")
+    mode.add_argument("--isolated-desktop", action="store_true", help="I am using a disposable test desktop")
     parser.add_argument("--agent", choices=("cloud", "one"), required=True, help="the cloud agent, or one Gemini Live session")
     parser.add_argument("--out", type=Path, required=True, help="a new folder for this run")
     parser.add_argument("--price", type=float, nargs=2, metavar=("IN", "OUT"), help="the cloud model's dollars per million tokens")
     parser.add_argument("--same-fault", type=int, default=2, help="stop after this many equal faults of the set-up in a row")
-    return parser.parse_args(argv[:cut]), list(argv[cut + 1:]) or [sys.executable, "-m", "openskydive_bridge"]
+    args = parser.parse_args(argv[:cut])
+    command = list(argv[cut + 1:])
+    if args.scripted and not command:
+        parser.error("--scripted requires a test command after --")
+    return args, command or [sys.executable, "-m", "openskydive_bridge"]
 
 
 def main(argv: Sequence[str]) -> int:
     args, command = _arguments(argv)
     out = args.out.resolve()
-    setup = Setup(out, out / "logs", out / "brain.jsonl", tuple(args.price) if args.price else None, args.same_fault)
+    scripted = args.scripted or command[1:4] == ["-m", "openskydive_bridge", "--fake"]
+    setup = Setup(out, out / "logs", out / "brain.jsonl", tuple(args.price) if args.price else None, args.same_fault,
+                  require_window=not scripted)
     try:  # the scripted agent asks no model
-        env = dict(os.environ) if "--fake" in command else bridge_env(args.agent, setup, os.environ)
+        if scripted:
+            env = {k: v for k, v in os.environ.items() if k not in (*model_config.KEY_VARIABLES, BRAIN_VARIABLE)}
+        else:
+            env = bridge_env(args.agent, setup, os.environ)
     except model_config.MissingKey as error:
         print(error, file=sys.stderr)
         return MISSING_KEY
+    if not scripted and not args.isolated_desktop:
+        print("Use --isolated-desktop only inside a disposable test VM.", file=sys.stderr)
+        return FAILED
     setup.logs.mkdir(parents=True)
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    turns = Turns(lambda number: Bridge(numbered(command, number), with_cap_left(env, setup.brain_log),
-                                        out / f"bridge-{number}.stderr.log"), _tell, _yes, window_to_front, setup, time.time)
+    turns = Turns(lambda number: Bridge(numbered(command, number), with_cap_left(env, setup.brain_log)),
+                  _tell, _yes, window_to_front, setup, time.time)
     try:
         turns.ready()  # it warms up while the test opens its first windows
         for line in iter(sys.stdin.readline, ""):
             turns.play(goal_in(line))
     except Exception as error:  # noqa: BLE001 - every error ends the test the same way, and is shown
-        traceback.print_exc()
+        print(Redactor.from_env(os.environ).scrub(traceback.format_exc()), file=sys.stderr)
         if not turns.owes:
             sys.stdin.readline()  # a test stops when this ends while it waits, and not when it cannot send its next goal
         return SAME_FAULT if isinstance(error, SameFault) else FAILED

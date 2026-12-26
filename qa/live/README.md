@@ -229,10 +229,19 @@ of 48 everyday jobs in practice windows on Windows. The jobs, the windows, the s
 No part of that benchmark is in this repository: run it from its own checkout. Its authors have not checked or endorsed this adapter or any result made
 with it.
 
+**Use a disposable Windows VM with no personal accounts, apps or files.** The agent can switch to other windows, change system
+settings and send desktop content to the selected model. `--isolated-desktop` acknowledges that you have provided isolation.
+It does not create it. Before each live goal the adapter checks that the first window belongs to the supplied process and is
+in front. It stops if it cannot verify either. This check does not confine later steps.
+
 ```sh
-bridge/.venv/bin/python qa/live/job_lines.py --agent one --out DIR                       # one Gemini Live session
-bridge/.venv/bin/python qa/live/job_lines.py --agent cloud --out DIR --price 0.06 0.36   # the cloud agent
+bridge/.venv/bin/python qa/live/job_lines.py --isolated-desktop --agent one --out DIR                       # one Gemini Live session
+bridge/.venv/bin/python qa/live/job_lines.py --isolated-desktop --agent cloud --out DIR --price 0.06 0.36   # the cloud agent
 ```
+
+For an offline test double use `--scripted -- PROGRAM ARGUMENT ...` instead of `--isolated-desktop`.
+Only supply trusted scripts that take no real actions. The adapter strips the configured model keys from that child and skips
+window activation. The built-in `-- python -m openskydive_bridge --fake` also uses this path.
 
 `DIR` must be new. It gets `jobs.jsonl`, with time, model calls, tokens, cost and questions for each goal, and each goal's events and
 [profile](../../docs/benchmarks.md#run-profiles). `null` as a cost means that it is not known. The bridge asks before steps in a window whose
@@ -249,6 +258,9 @@ twice in a row. The offline checks are in `bridge/tests/test_job_lines.py`.
 `bridge/.venv/bin/python qa/live/job_compare.py BEFORE_DIR AFTER_DIR`. Each folder needs the
 test's own record as `record.json`, this adapter's `jobs.jsonl`, and a `meta.json` with `agent` and `model`. It exits with 1 when a job was right less
 often or the jobs are more than 30 % slower, and with 2 when the two cannot be compared.
+By default the model must match. Use `job_compare.py --compare-models BEFORE_DIR AFTER_DIR` to compare two models
+with the same agent, machine, test and jobs. Each side must still use a single model. Verify each benchmark record with
+the benchmark's own checker first.
 
 ## With a local model
 

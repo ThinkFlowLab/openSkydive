@@ -260,6 +260,14 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   `qa/demo/cassettes/`. These replies may quote screen text. Review them before sharing.
   Replay uses a local server and does not call a model service.
 
+### Optional benchmark runs
+
+The developer tool [job_lines.py](../qa/live/job_lines.py) writes to the new folder passed as `--out`.
+It saves goals, window titles, answers, confirmation questions, timings and usage in `jobs.jsonl`, events in
+`*.events.jsonl`, profiles in `*.profile.svg`, bridge logs under `logs/` and live model usage in `brain.jsonl`.
+Keep these files private. A live run can send screen content and task text to the configured provider and can interact
+with other apps. Use a disposable VM. The comparison tool reads local files and prints its results.
+
 ## Reading the screen on your computer
 
 - **Text recognition on Linux** (`watch_and_click`, `locate`'s check and the check of a click at a point, with the `local-ocr` extra) runs on your

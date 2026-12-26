@@ -72,7 +72,7 @@ class Desk:
         self.bridges = [FakeBridge(self.now, *turns) for turns in bridges]
         answers, new = iter(yes), iter(self.bridges)
         self.turns = Turns(lambda number: next(new, FakeBridge(self.now)), self.told.append, lambda: next(answers),
-                           lambda window: self.raised.append(window) or True,
+                           lambda window, pid: self.raised.append(window) or True,
                            Setup(out=out, logs=out / "logs", brain_log=out / "brain.jsonl", prices=None, same_fault=2),
                            lambda: self.now[0])
 
@@ -202,7 +202,7 @@ def test_after_a_stop_the_bridge_ends_before_the_test_goes_on(tmp_path, early):
     send = first.send
     first.send = lambda message: (send(message), message["type"] == "stop" and first.waiting.append({"type": "stopped", "task": "j1"}))
     desk.turns._tell = lambda line: told.append((line["end"], first.closed, first.killed))
-    desk.turns.play(Goal("Book it.", True, (), 150))
+    desk.turns.play(Goal("Book it.", True, (DESK_PLAN,), 150))
     assert told == [("fail", True, False)]
     assert first.within == (148.5 if early else 6.5)  # of 150 s, 1.5 are kept for the answer
 
@@ -265,7 +265,7 @@ def test_whether_the_test_still_waits_is_known(tmp_path):
     waits = []
     assert desk.turns.owes is False
     desk.turns._tell = lambda line: waits.append(desk.turns.owes)
-    desk.turns.play(Goal("Book it.", True, (), 150))
+    desk.turns.play(Goal("Book it.", True, (DESK_PLAN,), 150))
     assert (waits, desk.turns.owes) == ([True], False)
 
 
@@ -411,7 +411,8 @@ def _run(monkeypatch, capsys, tmp_path, lines, *command, **env):
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO("".join(f"{line}\n" for line in lines).encode())))
-    code = job_lines.main(["--agent", "cloud", "--out", str(tmp_path / "out"), *command])
+    mode = ["--scripted"] if command else []
+    code = job_lines.main(["--agent", "cloud", "--out", str(tmp_path / "out"), *mode, *command])
     return code, capsys.readouterr()
 
 
@@ -456,7 +457,7 @@ def test_an_error_after_the_answer_ends_the_adapter_only_when_the_test_waits_aga
 
 
 def _adapter(out, *command):
-    return [sys.executable, str(LIVE / "job_lines.py"), "--agent", "cloud", "--out", str(out), "--", sys.executable, *command]
+    return [sys.executable, str(LIVE / "job_lines.py"), "--agent", "cloud", "--out", str(out), "--scripted", "--", sys.executable, *command]
 
 
 ADAPTER_ENV = {**os.environ, "OPENROUTER_API_KEY": "test", "PYTHONPATH": str(LIVE.parents[1] / "bridge")}
@@ -543,8 +544,8 @@ def test_only_events_count_as_events(line):
 
 
 @pytest.fixture
-def silent(tmp_path):
-    bridge = job_lines.Bridge([sys.executable, "-c", "import time; time.sleep(60)"], {}, tmp_path / "errors.log")
+def silent():
+    bridge = job_lines.Bridge([sys.executable, "-c", "import time; time.sleep(60)"], {})
     yield bridge
     bridge._process.kill()
 
@@ -570,12 +571,26 @@ def test_on_windows_the_whole_process_tree_ends_and_says_nothing_to_the_test(sil
 
 
 def test_only_windows_brings_a_window_forward(monkeypatch):
-    user32 = SimpleNamespace(SetForegroundWindow=lambda window: window.value == 7)
+    front = [0]
+
+    def foreground():
+        return front[0]
+
+    def owner(window, pid):
+        pid._obj.value = 42
+
+    user32 = SimpleNamespace(SetForegroundWindow=lambda window: front.__setitem__(0, window.value),
+                             GetForegroundWindow=foreground, GetWindowThreadProcessId=owner)
     monkeypatch.setattr(job_lines.ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
     monkeypatch.setattr(job_lines.sys, "platform", "linux")
-    assert job_lines.window_to_front(7) is False
+    assert job_lines.window_to_front(7, 42) is False
     monkeypatch.setattr(job_lines.sys, "platform", "win32")
-    assert job_lines.window_to_front(7) is True
+    assert not job_lines.window_to_front(7, 99)
+    assert front == [0]
+    assert job_lines.window_to_front(7, 42) is True
+    user32.SetForegroundWindow = lambda window: True
+    assert not job_lines.window_to_front(8, 42)
+    assert job_lines.window_to_front(7, 42)
 
 
 @pytest.mark.parametrize("argv", [["--agent", "one"], ["--out", "x"]])
@@ -590,3 +605,50 @@ def test_a_missing_key_stops_before_the_first_goal(monkeypatch, capsys, tmp_path
     code, said = _run(monkeypatch, capsys, tmp_path, ["not read"])
     assert (code, said.out) == (2, "")
     assert "OPENROUTER_API_KEY" in said.err
+
+@pytest.mark.parametrize("new", [True, False])
+def test_unconfirmed_window_never_receives_a_goal(tmp_path, new):
+    desk = Desk(tmp_path, [[DONE], [DONE]])
+    if not new:
+        desk.play()
+    desk.turns._to_front = lambda window, pid: False
+    before = list(desk.bridges[0].sent)
+    with pytest.raises(RuntimeError, match="foreground"):
+        desk.play(new=new)
+    assert desk.bridges[0].sent == before
+
+
+def test_a_missing_target_never_starts_a_job(tmp_path):
+    desk = Desk(tmp_path, [[DONE]])
+    with pytest.raises(RuntimeError, match="foreground"):
+        desk.turns.play(Goal("Book it.", True, (), 150))
+    assert not desk.bridges[0].sent
+
+
+def test_default_bridge_requires_an_isolated_desktop(tmp_path, monkeypatch):
+    monkeypatch.setattr(job_lines.Turns, "ready", lambda self: pytest.fail("started a bridge"))
+    monkeypatch.setattr(job_lines, "bridge_env", lambda *args: {})
+    assert job_lines.main(["--agent", "one", "--out", str(tmp_path / "out")]) == 1
+    assert not (tmp_path / "out").exists()
+
+
+def test_scripted_batch_keeps_all_48_jobs_and_followups_in_order(monkeypatch, capsys, tmp_path):
+    turns = [(n, turn) for n in range(1, 49) for turn in range(1, 3 if n % 9 == 0 else 2)]
+    goals = [_goal(f"Task {n}, part {turn}", new=turn == 1) for n, turn in turns]
+    code, said = _run(monkeypatch, capsys, tmp_path, goals, "--", sys.executable, str(SCRIPTED))
+    assert code == 0
+    assert [json.loads(line)["end"] for line in said.out.splitlines()] == ["done"] * 53
+    rows = (tmp_path / "out" / "jobs.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [(r["n"], r["turn"]) for r in map(json.loads, rows)] == turns
+
+
+def test_scripted_mode_requires_a_test_double(tmp_path):
+    with pytest.raises(SystemExit):
+        job_lines.main(["--agent", "one", "--out", str(tmp_path / "out"), "--scripted"])
+
+
+def test_job_log_scrubs_text_before_writing(tmp_path, monkeypatch):
+    monkeypatch.setattr(job_lines.Redactor, "from_env", lambda env: SimpleNamespace(scrub=lambda s: s.replace("Ada", "***")))
+    desk = Desk(tmp_path, [[DONE]])
+    desk.play("Book for Ada")
+    assert desk.lines()[0]["goal"] == "Book for ***"
