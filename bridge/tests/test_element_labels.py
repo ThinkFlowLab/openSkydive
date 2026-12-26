@@ -7,6 +7,7 @@ group_leaf_headers, render/geometric.rs's inline blocks); not read from a runnin
 import random
 import re
 import time
+import tracemalloc
 from collections import OrderedDict
 
 import pytest
@@ -283,6 +284,21 @@ def test_a_large_tree_is_read_quickly():
     started = time.thread_time()
     ElementLabels().saw(tree)
     assert time.thread_time() - started < 2.0
+
+
+@pytest.mark.parametrize("line", ("Elements 1–5000 [button]", "Elements [button]: 1–5000"))
+def test_a_page_of_short_lines_that_name_thousands_of_elements_takes_no_more_memory_than_one(line):
+    """A page can hold any text. Each line's numbers are let go before the next line is read."""
+    def peak(lines):
+        tracemalloc.start()
+        try:
+            ElementLabels().saw(f'Window 0, App: "Mail"\nTree: full\n{line}\nMenu for window=0:\n' + f"{line}\n" * lines)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    peak(1)  # what the first use builds and keeps
+    assert peak(60) < peak(2) + 1_000_000  # kept to the end, 58 more lines took 17 MB and more
 
 
 def test_each_line_is_read_once_and_each_label_judged_once(monkeypatch):

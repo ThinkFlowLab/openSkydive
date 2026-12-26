@@ -23,7 +23,8 @@ MAX_RISKY numbers, twice MAX_ELEMENTS, ordered like the ordinary ones by when th
 or without a risky label; one is enough for the gate to ask. So a number the ordinary table still holds keeps
 its risky label (at most MAX_ELEMENTS - 1 numbers were seen since), and one it let go may still keep it. The
 verdict on each label is remembered (up to MAX_VERDICTS labels), since a tree repeats its labels. Each line of a tree is
-read once, for the labels and for the items of menus alike (``_Line``). The table is built in one pass over them and holds at most MAX_ELEMENTS ordinary numbers, each label cut to MAX_LABEL characters: it runs on the event loop, which
+read once, for the labels and for the items of menus alike, and let go before the next one (``_Line``): a short line can name
+thousands of elements. The table is built in one pass over them and holds at most MAX_ELEMENTS ordinary numbers, each label cut to MAX_LABEL characters: it runs on the event loop, which
 must stay free to pause or stop. Nothing here makes a step run that would otherwise be asked about.
 
 A step may name an element by its text too (``.element("Confirm")``, or a path of roles and names): the gate is handed
@@ -142,40 +143,39 @@ class _Line:
         self.elements = elements_on(line)
 
 
-def _lines_of(tree: str) -> list[_Line]:
-    return [_Line(line) for line in tree.splitlines()]
+class _Reading:
+    """The labels of the lines given to it so far, in the order of a tree."""
 
+    def __init__(self):
+        self.found: dict[int, _Labels] = {}
+        self._headings: list[tuple[int, str]] = []  # (indent, role) of the headings on lines of their own around here
+        self._shared: dict[int, str] = {}
+        self._records: list[tuple[int, Columns]] = []  # (indent, columns) of the last heading of records
 
-def _tree_labels(lines: Iterable[_Line]) -> dict[int, _Labels]:
-    found: dict[int, _Labels] = {}
-    headings: list[tuple[int, str]] = []  # (indent, role) of the headings on lines of their own around here
-    shared: dict[int, str] = {}
-    records: list[tuple[int, Columns]] = []  # (indent, columns) of the last heading of records
-    for line in lines:
+    def take(self, line: _Line) -> None:
         if not line.words:
-            continue
-        indent = line.indent
+            return
+        found, headings, indent = self.found, self._headings, line.indent
         while headings and headings[-1][0] >= indent:
             headings.pop()
         if line.alone is not None:
             headings.append((indent, line.alone))
-            continue
-        if records:
-            records = [above for above in records if above[0] < indent]
+            return
+        if self._records:
+            self._records = [above for above in self._records if above[0] < indent]
         if line.columns is not None:
-            records = [(indent, line.columns)]
-            continue
+            self._records = [(indent, line.columns)]
+            return
         if line.shared:
-            shared.update(line.shared)
+            self._shared.update(line.shared)
         above = next((r for _, r in reversed(headings) if r), "") if headings else ""
-        for number, words in _labels_on(line, above, shared):
+        for number, words in _labels_on(line, above, self._shared):
             labels = found.get(number)
             if labels is None:
                 labels = found[number] = _Labels()
             labels.add(words[:MAX_LABEL])
-        for number, words in _cells_on(line, records) if records else ():
+        for number, words in _cells_on(line, self._records) if self._records else ():
             found[number].add(words[:MAX_LABEL])  # an element of this line: it has its labels already
-    return found
 
 
 def _labels_on(line: _Line, above: str, shared: dict[int, str]) -> Iterator[tuple[int, str]]:
@@ -200,7 +200,10 @@ _VISUAL_LABEL = re.compile(r", Visual label: (\d{1,8})(?=,|[ \t]*$)")
 
 def tree_labels(tree: str) -> dict[int, list[str]]:
     """Each element number the tree shows and its words (role first), every time it shows it: one pass."""
-    return {number: labels.all() for number, labels in _tree_labels(_lines_of(tree)).items()}
+    reading = _Reading()
+    for line in filter(None, tree.splitlines()):
+        reading.take(_Line(line))
+    return {number: labels.all() for number, labels in reading.found.items()}
 
 
 def text_inside(words: str) -> int | None:
@@ -293,22 +296,26 @@ class ElementLabels:
         if "Tree:" not in text or len(text) > MAX_TEXT:
             return
         lines = text.splitlines()
-        read_lines = [_Line(line) for line in lines]
+        reading, menus = _Reading(), _Menus()
+        for line, whole in zip(lines, _outside_element_reads(lines)):
+            if line.strip(" \t"):  # an empty line says nothing
+                read_line = _Line(line)
+                reading.take(read_line)
+                if whole and not element:  # where a menu can be seen whole
+                    menus.take(line, read_line)
         if element and (read := _ELEMENT_READ.match(text)):  # what it is now, not what an earlier task saw
             for table in (self._earlier.words, self._earlier.risky):
                 table.pop(int(read[1]), None)
         apps = {name.casefold() for name in _APP_READ.findall(text)}
         self._apps |= apps
-        for number, labels in _tree_labels(read_lines).items():
+        for number, labels in reading.found.items():
             self.highest = max(self.highest, number)
             if self._current is not None:
                 self._current.add(number)
             self._task.add(number, labels.ordinary[::-1], labels.risky)
             if labels.risky and len(apps) == 1:
                 self._app[number] = next(iter(apps))
-        # Where a menu can be seen whole.
-        windows = [] if element else [each for each, whole in zip(zip(lines, read_lines), _outside_element_reads(lines)) if whole]
-        for number, in_menu in (_menu_items(windows) if any("Tree:" in line for line, _ in windows) else {}).items():
+        for number, in_menu in menus.found().items():
             self._menu.pop(number, None)
             if in_menu:
                 self._menu[number] = None
@@ -564,32 +571,39 @@ def _numbers_in(node: ast.AST) -> Iterator[int]:
             yield from range(first, min(end, first + MAX_ELEMENTS))
 
 
-def _menu_items(lines: list[tuple[str, _Line]]) -> dict[int, bool]:
-    """Each element number on the lines of a tree, and whether it is under a menu or popup heading that belongs to a window."""
-    found: dict[int, bool] = {}
-    part: list[_Line] = []
-    hosted, in_header = False, True
+class _Menus:
+    """Each element number on the lines given to it so far, and whether it is under a menu or popup heading that belongs to a
+    window."""
 
-    def close():
-        if not hosted:  # none of them is an item of such a menu, whatever its words
-            found.update((element.number, False) for line in part for element in line.elements)
-            return
-        for number, labels in _tree_labels(part).items():
-            found[number] = any(_MENU_ITEM.search(words) for words in labels.all())
+    def __init__(self):
+        self._found: dict[int, bool] = {}
+        self._menu: _Reading | None = None  # the menu or popup of a window that the lines are in now
+        self._in_header, self._tree = True, False
 
-    for line, read in lines:
+    def take(self, line: str, read: _Line) -> None:
+        self._tree = self._tree or "Tree:" in line
         if _TREE_LINE.match(line):
-            in_header = False
+            self._in_header = False
         elif _HEADER_START.match(line):
-            in_header = True
-        listed = _LISTED_ONLY.search(line) or (in_header and _SUPPLEMENT.search(line))
+            self._in_header = True
+        listed = _LISTED_ONLY.search(line) or (self._in_header and _SUPPLEMENT.search(line))
         if _PART.match(line) and not listed:
-            close()
-            part, hosted = [], bool(_HOSTED_MENU.match(line))
-        else:
-            part.append(read)
-    close()
-    return found
+            self._close()
+            self._menu = _Reading() if _HOSTED_MENU.match(line) else None
+        elif self._menu is not None:
+            self._menu.take(read)
+        else:  # not an item of such a menu, whatever its words
+            for element in read.elements:
+                self._found[element.number] = False
+
+    def _close(self) -> None:
+        for number, labels in self._menu.found.items() if self._menu else ():
+            self._found[number] = any(_MENU_ITEM.search(words) for words in labels.all())
+        self._menu = None
+
+    def found(self) -> dict[int, bool]:
+        self._close()
+        return self._found if self._tree else {}
 
 
 _ELEMENT_READ = re.compile(r"\s*Element (\d+)[ \t]*:")
@@ -612,7 +626,9 @@ def _outside_element_reads(lines: list[str]) -> Iterator[bool]:
     """Whether each line is one that ``without_element_reads`` leaves."""
     inside = False
     for index, line in enumerate(lines):
-        if _ELEMENT_HEAD.match(line) and index + 1 < len(lines) and _TREE_LINE.match(lines[index + 1]):
+        if not line:
+            pass
+        elif _ELEMENT_HEAD.match(line) and index + 1 < len(lines) and _TREE_LINE.match(lines[index + 1]):
             inside = True
         elif _HEADER_START.match(line) or _PART.match(line):
             inside = False
