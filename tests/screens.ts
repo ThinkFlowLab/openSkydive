@@ -48,6 +48,10 @@ export function overruns(words: Edges[], box: Edges, { clientWidth, scrollWidth 
   return words.some(({ left, right }) => left < box.left - 1 || (right > box.right + 1 && !fits));
 }
 
+/** Whether an icon of this width has a line that looks bold beside the bar's words: over 1.8 px. A stroke grows with its icon, drawn on a 12 px grid, unless the stylesheet keeps it from that. */
+export const tooThick = ({ strokeWidth, vectorEffect }: Pick<CSSStyleDeclaration, "strokeWidth" | "vectorEffect">, width: number): boolean =>
+  parseFloat(strokeWidth) * (vectorEffect === "non-scaling-stroke" ? 1 : width / 12) > 1.8;
+
 /** How many pixels the words reach past their box, for the report. */
 export const farthest = (words: Edges[], box: Edges): number =>
   Math.round(Math.max(0, ...words.flatMap(({ left, right }) => [box.left - left, right - box.right])));
@@ -375,6 +379,7 @@ const BAR: [string, Screen][] = [
   ["question about a command", bar({ inputs: [...working, ask({ whole: true, say: { question: COMMAND, allow: { code: "allow.takeOver", values: {} } } })] })],
   ...told("step").map(([code, title]): [string, Screen] => [code, bar({ inputs: [...sent, { ...step(1), say: { title } } as OverlayInput], more: { view: "pill" } })]),
   ...told("done").map(([code, summary]): [string, Screen] => [code, bar({ inputs: [...working, { ...done, say: { summary } } as OverlayInput], more: { view: "panel" } })]),
+  ...told("undo").map(([code, summary]): [string, Screen] => [code, bar({ inputs: [...working, { ...done, say: { summary } } as OverlayInput], more: { view: "panel" } })]),
   ["mascot prompt", (root, tag) => createMascotView(root, { invoke: async () => undefined }, () => () => {})(reduce(initialState({ uiLocale: tag }), open))],
 ];
 
