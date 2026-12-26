@@ -57,8 +57,8 @@ from .confirmation import STEERED_NOTE
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
-from .mapping import OWN_TITLES_ZH
 from .late_answer import ANSWER_S, lists_news
+from .mapping import OWN_TITLES_ZH
 from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
@@ -2425,7 +2425,10 @@ class LiveBrain:
             if _picture_message(m):
                 if self._quiet_last(new, m):
                     continue  # the picture after a group's earlier action
-                later += [("picture", (b64, app, not _CROP.search(text))) for b64 in self._pictures_to_send(new, m)]
+                # Of several, only the last shows what came of the action: one before it was taken right after the input.
+                *before, last = self._pictures_to_send(new, m) or [None]
+                later += [("picture", (b64, app, False)) for b64 in before]
+                later += [("picture", (last, app, not _CROP.search(text)))] if last else []
                 continue
             if text:
                 later.append(("text", request_of(text)))
@@ -2514,13 +2517,11 @@ class LiveBrain:
                 and text.lstrip().startswith(("ComputerUseError", "Not run")))
 
     def _pictures_to_send(self, new: list[dict], message: dict) -> list[str]:
-        """Of a picture message: the last after an action, whose own picture its read's follows, and none of a look that is
-        kept back."""
-        prior = self._prior_result(new, message)
-        if prior in self._kept_ids:
+        """Of a picture message: the last of a fused group's, and none of a look that is kept back."""
+        if self._prior_result(new, message) in self._kept_ids:
             return []
         pictures = pictures_of(parts_of(message.get("content")))
-        return pictures[-1:] if self._fused_last(new, message) or self._names.get(prior) in ACTIONS else pictures
+        return pictures[-1:] if self._fused_last(new, message) else pictures
 
     def run_over(self) -> None:
         """The agent's run ended. What the brain read and the model was not yet told of stays here: the next run in this

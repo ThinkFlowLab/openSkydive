@@ -8,6 +8,7 @@ on:
     paths:
       - .github/workflows/slow-click.yml
       - bridge/openskydive_bridge/live_brain.py
+      - bridge/openskydive_bridge/late_answer.py
       - bridge/openskydive_bridge/chat_wire.py
       - qa/live/slow_click.*
       - scripts/computer-use*

@@ -47,6 +47,7 @@ CLICKS_MOST = 4
 LATE_S = 0.7
 TRIAL_S = 60.0
 OPENS_WITHIN_S = 30.0
+COMES_FORWARD_S = 1.0
 FLAGS = ("--window-position=80,60", "--window-size=640,520", "--no-first-run", "--no-default-browser-check", "--lang=en-US",
          "--disable-features=Translate,TranslateUI", "--disable-search-engine-choice-screen", "--disable-background-timer-throttling",
          "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
@@ -257,7 +258,7 @@ def run(out: Path, repeats: int) -> list[dict]:
         try:
             shop.begin(0, True, 0.0)
             _activate_pid_macos(browser.pid)
-            time.sleep(1)
+            time.sleep(COMES_FORWARD_S)
             for row in trials(bridge, shop, shopper, repeats, log):
                 rows.append(row)
                 print(json.dumps(row), flush=True)

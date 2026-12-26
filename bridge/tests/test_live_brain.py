@@ -1379,7 +1379,21 @@ def test_two_pictures_after_one_click_are_not_taken_for_the_persons_words():
     history += [*result("c2", DONE), {"role": "user", "content": [
         {"type": "text", "text": "Images loaded by tool results:\n1. Image 2.1\n2. Image 2.2"}, *shown]}]
     ask(b, history)
-    assert not any("Images loaded" in said[-1] for said in sent()) and sent()[-2:] == [("picture", png(10, 12)), ("reply",)]
+    assert not any("Images loaded" in said[-1] for said in sent())
+    assert sent()[-3:] == [("picture", png(10, 11)), ("picture", png(10, 12)), ("reply",)]
+
+
+def test_a_picture_from_right_after_a_click_is_not_judged():
+    """The page answered between the click's own picture, which is the old one, and its read's."""
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", at=[300, 500])], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", "w", png(10, 10))
+    ask(b, history)
+    shown = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + png(10, high)}} for high in (10, 11)]
+    history += [*result("c2", DONE), {"role": "user", "content": [{"type": "text", "text": "Images loaded by tool results:"}, *shown]}]
+    assert ask(b, history).calls[0]["id"] == "c3"
+    assert not any(live_brain.NO_EFFECT in said[-1] for said in sent())
 
 
 def test_a_click_that_changes_nothing_is_told_where_earlier_clicks_worked():

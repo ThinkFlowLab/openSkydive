@@ -208,13 +208,15 @@ def test_the_first_look_ends_when_the_model_is_asked_next_after_the_click():
 class Played:
     """The browser and the bridge: each task clicks once, or again when the first click was lost, and asks the model once."""
 
-    def __init__(self, page: Shop, shopper: Shopper, ends_with: str = "done") -> None:
-        self.page, self.shopper, self.ends_with = page, shopper, ends_with
+    def __init__(self, page: Shop, shopper: Shopper, more: list[bool]) -> None:
+        self.page, self.shopper, self.ends_with = page, shopper, "done"
+        self.more = more  # further clicks on the button, each with whether the page counts it
         self.q: queue.Queue = queue.Queue()
         self.sent: list[dict] = []
         self.states: list[dict] = []
         self.over = threading.Event()
-        threading.Thread(target=self._open, daemon=True).start()
+        self.browser = threading.Thread(target=self._open, daemon=True)
+        self.browser.start()
 
     def _post(self, **op) -> None:
         urllib.request.urlopen(urllib.request.Request(self.page.url + "act", json.dumps(op).encode(), method="POST"))
@@ -230,11 +232,11 @@ class Played:
         self.sent.append(message)
         if message["type"] == "start":
             state = self.states[-1]
-            for counted in [True] if state["counts"] else [False, True]:
+            for counted in [*([True] if state["counts"] else [False, True]), *self.more]:
                 self._post(op="click", n=state["n"], counted=counted, ms=0)
             self.shopper.asked.append(time.monotonic() + 0.3)
             other = {"type": "failed", "task": "another"}
-            for event in (other, {"type": "keys", "active": True}, {"type": "confirm", "id": 7}, {"type": self.ends_with}):
+            for event in (other, {"type": "keys", "active": True}, {"type": "confirm", "id": 7, "preview": "a picture"}, {"type": self.ends_with}):
                 self.q.put((0.0, json.dumps({"task": message["task"], **event})))
 
 
@@ -242,8 +244,9 @@ class Played:
 def played():
     page, shopper = Shop(), Shopper()
     page.start()
-    yield (one := Played(page, shopper))
+    yield (one := Played(page, shopper, more=[]))
     one.over.set()
+    one.browser.join()
     page.close()
     shopper.close()
 
@@ -281,3 +284,49 @@ def test_a_page_that_does_not_open_ends_the_run(monkeypatch):
     monkeypatch.setattr(slow_click, "OPENS_WITHIN_S", 0.05)
     with pytest.raises(SystemExit, match="trial 3"):
         Shop().begin(3, True, 0.0)
+
+
+@pytest.mark.parametrize("more, code", [([], 0), ([True], 1)])
+def test_the_whole_run_is_written_down_and_everything_it_opened_is_closed(more, code, tmp_path, monkeypatch, capsys):
+    closed, began = [], []
+
+    class Opened(Played):
+        pid = 7
+
+        def __init__(self, url: str) -> None:
+            page = next(shop for shop in shops if shop.url == url)
+            super().__init__(page, shoppers[0], more=more)
+
+        kill = wait = close = lambda self: closed.append(self) or self.over.set()
+
+    shops, shoppers = [], []
+    monkeypatch.setattr(slow_click, "Shop", lambda: shops.append(Shop()) or shops[-1])
+    monkeypatch.setattr(slow_click, "Shopper", lambda: shoppers.append(Shopper()) or shoppers[-1])
+    monkeypatch.setattr(slow_click, "open_page", lambda url, profile: began.append(Opened(url)) or began[-1])
+    monkeypatch.setattr(slow_click, "Bridge", lambda out, label: began[-1])
+    monkeypatch.setattr(slow_click, "_activate_pid_macos", lambda pid: began.append(pid))
+    monkeypatch.setattr(slow_click, "COMES_FORWARD_S", 0.0)
+    monkeypatch.setattr(slow_click.os, "environ", {})
+    monkeypatch.setattr("sys.argv", ["slow_click.py", "--out", str(tmp_path / "a" / "b"), "--repeats", "1"])
+    assert slow_click.main() == code
+    rows = json.loads((tmp_path / "a" / "b" / "trials.json").read_text())
+    assert len(rows) == 6 and began[-1] == 7 and len(closed) == 3
+    assert slow_click.os.environ["OPENSKYDIVE_BRAIN"] == "qwen4-local" and slow_click.os.environ["OPENSKYDIVE_LOCATE"] == "off"
+    printed = capsys.readouterr().out.splitlines()
+    assert [json.loads(line)["trial"] for line in printed[:6]] == [1, 2, 3, 4, 5, 6] and printed[6:] == table(rows).splitlines()
+    events = [json.loads(line) for line in (tmp_path / "a" / "b" / "events.jsonl").read_text().splitlines()]
+    assert len(events) == 24 and not any("preview" in event for event in events)
+
+
+@pytest.mark.parametrize("system, shows, flag", [("darwin", ["--new-window", "http://x/"], None), ("win32", ["--app=http://x/"], None),
+                                                  ("linux", ["--app=http://x/"], "--force-renderer-accessibility")])
+def test_the_page_opens_in_a_window_of_its_own_on_each_system(system, shows, flag, monkeypatch):
+    opened = []
+    monkeypatch.setattr(slow_click.sys, "platform", system)
+    monkeypatch.setattr(slow_click, "_find_chrome", lambda: "chrome")
+    monkeypatch.setattr(slow_click.demo_platform, "browser", lambda: ("linux-chrome", "Google Chrome"))
+    monkeypatch.setattr(slow_click.subprocess, "Popen", lambda command, **options: opened.append(command))
+    slow_click.open_page("http://x/", "/tmp/profile")
+    (command,) = opened
+    assert command[:2] == ["linux-chrome" if system == "linux" else "chrome", "--user-data-dir=/tmp/profile"]
+    assert command[-len(shows):] == shows and ("--force-renderer-accessibility" in command) is (flag is not None)
