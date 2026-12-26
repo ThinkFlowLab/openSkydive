@@ -61,10 +61,10 @@ _TYPE_WHOLE = (
 )
 # File Explorer hides a file's ending, so a file named deme.txt there became deme.txt.txt.
 _TEXT_FILE = (
-    "Unless the request says how, create a plain text file in Notepad, not in File Explorer: press ctrl+n for a new tab, "
-    "so that text already open there stays as it is, type the text, press ctrl+s, and in the dialog that opens type the "
-    "full path with its ending, such as D:\\notes.txt, as the file name and click Save. "
-    "If the dialog asks to replace a file, ask the user first. "
+    "Unless the request says how, create a plain text file in Notepad, not in File Explorer: press ctrl+n for a new tab. "
+    "If Notepad then asks whether to save text that was already open, choose Cancel and ask the user what to do with it. "
+    "In the new tab type the text, press ctrl+s, and in the dialog that opens type the full path with its ending, "
+    "such as D:\\notes.txt, as the file name and click Save. If the dialog asks to replace a file, ask the user first. "
 )
 _WINDOWS_BATCH = _TYPE_WHOLE + _BATCH + _TEXT_FILE + (
     "Include predictable type and key steps for the same target in that plan. "

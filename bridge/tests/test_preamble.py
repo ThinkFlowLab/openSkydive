@@ -116,6 +116,8 @@ def test_on_windows_the_model_is_told_to_save_a_new_text_file_from_notepad(monke
     assert ("full path" in prompt) is told
     if told:  # a new tab, so that text the user left open there is not typed over
         assert prompt.index("ctrl+n") < prompt.index("ctrl+s") < prompt.index("full path")
+        # Notepad on Windows 10 has no tabs: ctrl+n there closes the open text, after a question about saving it
+        assert prompt.index("ctrl+n") < prompt.index("asks whether to save") < prompt.index("type the text")
     for mode in ("dry", "guide"):
         assert "Notepad" not in mode_preamble(mode)
 
