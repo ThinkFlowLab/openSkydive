@@ -79,7 +79,8 @@
     "ollamaPull": "To download the model, run this where Ollama runs, then try again: {command}",
     "readyTitle": "You're set",
     "firstTaskTitle": "A first task to try",
-    "firstTaskBody": "In the panel, pick “{task}”. Calculator should show 84.",
+    "firstTask": "Open Calculator, calculate 12 × 7, and leave the result on screen",
+    "firstTaskBody": "In the bar, type “{task}”. Calculator should show 84.",
     "almostSetTitle": "Almost set",
     "missingNames": {
       "accessibility": "Accessibility",
@@ -138,22 +139,13 @@
     "keySaveFailed": "Could not confirm that {variable} was saved. Check your system keychain and try again.",
     "keyCheckRetry": "Could not check the API key. Try again.",
     "starterLabel": "Try",
-    "starters": [
-      "Open Calculator, calculate 12 × 7, and leave the result on screen",
-      "List my open windows",
-      "Summarize what is on my screen"
-    ],
     "demoStarter": "Play the 4-step demo",
-    "screenPrivacyNote": "Note: cloud models may receive screen content when summarizing or acting.",
     "demoSavedBanner": "Demo mode · Plays a scripted walkthrough without clicking.",
     "demoForcedBanner": "Demo mode (--demo) · Restart without --demo or unset OPENSKYDIVE_FAKE to run a real model.",
     "switchRealModel": "Switch to real model",
     "setupNeededModel": "Missing a task model or API key for real tasks.",
     "setupNeededPermissions": "Missing macOS permission: {names}.",
     "setupNeededBoth": "Missing a task model and macOS permission ({permissions}).",
-    "quickTipsBase": "Enter to run · Esc Esc to stop",
-    "quickTipsActPause": "Move mouse or type to pause",
-    "quickTipsBgPause": "Input pauses during input steps",
     "openModels": "Open Models",
     "openVoice": "Open Voice",
     "openPermissions": "Open Permissions",
@@ -161,7 +153,6 @@
     "recoveryModelsHint": "Check your provider, model ID, server address, or API key in Settings → Models.",
     "recoveryVoiceHint": "Check your microphone access or voice setup in Settings → Voice.",
     "recoveryPermissionsHint": "Grant Accessibility and Screen Recording in the setup wizard.",
-    "recoveryPrivacyHint": "Pick the app to share in Settings → Privacy and safety.",
     "stepOf": "Step {current} of {total}",
     "addressSet": "{variable} is set",
     "demoReady": "Demo is on: it plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed. Press {key}, then say or type anything to play it. Pick a real model in Settings → Models when you have a key.",
@@ -173,13 +164,11 @@
   },
   "bar": {
     "status": {
-      "prompt": "Ready",
       "thinking": "Thinking",
       "working": "Working",
       "guiding": "Guide",
       "paused": "Paused",
       "confirm": "Waiting for you",
-      "undone": "Undone",
       "done": "Done",
       "failed": "Failed",
       "stopped": "Stopped"
@@ -187,15 +176,11 @@
     "buttons": {
       "expand": {
         "label": "Expand",
-        "help": "Shows the result, and takes what you ask next."
+        "help": "Opens the bar: the steps, the result, and a box for what you ask next."
       },
-      "showSteps": {
-        "label": "Show steps",
-        "help": "What was done so far, and a box to change the task."
-      },
-      "unfold": {
-        "label": "Show Follow up",
-        "help": "Lets you go on from the stopped task."
+      "review": {
+        "label": "Review",
+        "help": "Shows the whole question. You can allow it there."
       },
       "pause": {
         "label": "Pause",
@@ -211,7 +196,8 @@
       },
       "resume": {
         "label": "Resume",
-        "help": "Goes on from where it paused."
+        "help": "Goes on from where it was.",
+        "inMode": "Resume in {mode}"
       },
       "dismiss": {
         "label": "Dismiss",
@@ -224,14 +210,6 @@
       "runForReal": {
         "label": "Run it for real",
         "help": "Does the same request in Act mode."
-      },
-      "followUp": {
-        "label": "Follow up",
-        "help": "Ask for more. It remembers this task."
-      },
-      "followUpStopped": {
-        "label": "Follow up",
-        "help": "Go on from the stopped task."
       }
     },
     "panel": {
@@ -245,11 +223,7 @@
       },
       "collapse": {
         "label": "Collapse",
-        "help": "Puts the panel away. The same keys open it again."
-      },
-      "keep": {
-        "label": "Keep listening",
-        "help": "Listens again after each task, and runs what you say."
+        "help": "Puts the bar away. A task that runs stays on screen as the small bar."
       },
       "change": {
         "label": "Change",
@@ -284,14 +258,11 @@
     "microphone": "Microphone",
     "mic": {
       "on": "Stop listening",
+      "off": "Talk",
       "onNamed": "Stop listening ({name})",
-      "off": "Say what’s next",
       "start": "Start listening",
       "listens": "Listening",
-      "waits": "Dictation waits until the task ends",
-      "talk": "Talk. {goes}",
-      "beforeTask": "Voice is turned on before a task, not while one runs",
-      "notSetUp": "{voice} is not set up yet"
+      "talk": "Talk. {goes}"
     },
     "said": {
       "stopped": "Stopped",
@@ -310,7 +281,6 @@
       "working": "Working",
       "dryRun": "Dry run",
       "paused": "Paused",
-      "undone": "Undone",
       "sharing": "Sharing: {app}",
       "pausedMayGoOn": "Paused. Say “continue” or press Resume",
       "pausedByVoice": "Paused. Repeat your change, or Resume",
@@ -321,13 +291,13 @@
       "next": "Next",
       "last": "Done",
       "help": "You did this one: go on.",
-      "of": "Guide · {n} of {total}",
-      "step": "Guide · step {n}"
+      "of": "{n} of {total}",
+      "step": "Step {n}"
     },
     "ask": {
       "skip": "Skip",
       "allow": "Allow",
-      "openToReview": "Open the panel to review",
+      "openToReview": "Needs your OK",
       "pictureAlt": "The area the clicks are limited to",
       "pictureMissing": "No picture of the area could be shown, so this cannot be allowed.",
       "from": "openSkydive",
@@ -359,33 +329,38 @@
       "realtime": "{model}: a realtime model decides each step"
     },
     "placeholder": {
+      "first": {
+        "listening": "Listening… try “list my windows”",
+        "speak": "Speak or type, like “list my windows”",
+        "type": "Type a task, like “list my windows”"
+      },
       "change": "Change course: type and press Enter",
-      "working": "Working…",
       "followUp": "Follow up",
       "followUpListening": "Listening… say or type a follow-up",
       "cloud": "Type what to do, or click the mic to talk",
       "noVoice": "Type what to do (voice is not available here)",
-      "micOff": "Type what to do (mic is off, click the mic to turn it on)",
       "listening": "Listening… say or type what to do",
       "typing": "Type what to do",
       "waitsForGptLive": "Wait for GPT-Live to connect or type",
       "waitsForMic": "Wait for the microphone or type",
       "gptLive": "Talk to GPT-Live. Type to control the desktop.",
       "gptLiveConnecting": "Wait for GPT-Live to connect",
+      "speakToRetry": "Type, or speak to try the voice again",
       "speak": "Speak or type. Speaking interrupts.",
       "speakMuted": "Speak or type. Replies are muted."
     },
+    "goOn": "Go on from where you stopped. Look at the screen first, and do not repeat what is done.",
+    "saying": "You are saying: “{words}”",
     "notListening": {
       "short": "Not listening",
       "why": "Not listening while this task runs. Show the steps to type a change.",
-      "micOff": "Not listening. The mic is off.",
       "typed": "Not listening while the box has text you typed.",
       "click": "Not listening. Click the mic to talk.",
       "clickOrPress": "Not listening. Click the mic or press {key} to talk.",
       "running": "Not listening while the task runs."
     },
     "change": {
-      "notTaken": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.",
+      "notTaken": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, open the bar, press Follow up and run them, or send them once it ends.",
       "notTakenAgent": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.",
       "ended": "The task ended before your change reached it. Press Enter to send it as a follow-up.",
       "sending": "Sending your change…",
@@ -396,9 +371,14 @@
       "lost": "Change not delivered. Review the draft before sending."
     },
     "following": {
-      "on": "Following up on: {request}",
+      "followUp": "Follow up",
+      "followUpHelp": "Goes on from this task. It remembers what was asked.",
       "newTask": "New task",
       "newTaskHelp": "Starts fresh. The last task is not passed on."
+    },
+    "number": {
+      "yes": "Yes, that is right",
+      "no": "No, that is wrong"
     },
     "queue": {
       "paused": "Paused. Queued: {request}",
@@ -436,6 +416,13 @@
       "hide": "Hide"
     },
     "tooltip": "{name}: {help}",
+    "keyTrouble": {
+      "open": "{keys} does not open the bar. Another app may be using it.",
+      "openInstead": "{keys} does not open the bar. Another app may be using it. Press {instead} instead.",
+      "stop": "Esc Esc cannot stop this task. Another app may be using Esc. Use the Stop button.",
+      "stopShort": "Esc Esc is off",
+      "change": "Change shortcut"
+    },
     "changedWhile": "Changed while it ran: {request}",
     "dryStep": "· dry run"
   },
@@ -473,11 +460,9 @@
     "speaking": "Speaking",
     "waitingFor": "Waiting for {voice}…",
     "waiting": "Waiting for a reply…",
-    "inFull": "Cloud voice: {words}",
     "opening": "Starting cloud voice with {maker}.",
     "waitsForQuiet": "It takes over once it is quiet. Until then dictation listens.",
     "waitsForAccess": "Please wait for microphone access. Allow it in System Settings if prompted.",
-    "micOn": "Cloud voice on: your microphone is on.",
     "review": "Review the text before pressing Run.",
     "checkSetup": "Settings → Models → Check setup.",
     "retry": "Mic on. Speak to retry.",
@@ -610,7 +595,7 @@
       "network": "Dictation could not reach its speech service. Check the internet connection.",
       "audio-capture": "Dictation could not open a microphone. Check that one is connected. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone."
     },
-    "windowsUnavailable": "Windows dictation service unavailable. Type or choose Cloud Voice in Settings.",
+    "connecting": "Not listening yet: connecting to the speech service…",
     "label": "Dictation"
   },
   "settings": {
@@ -640,7 +625,7 @@
       "modeBackground": "Background mode",
       "allow": "Allow a confirmation",
       "skip": "Skip a confirmation",
-      "rerun": "Run again",
+      "rerun": "Run a failed task again",
       "history": "History",
       "settings": "Settings"
     },
@@ -726,25 +711,15 @@
       "connecting": "Connecting…",
       "connected": "Connected. The connection is closed again."
     },
+    "keepListening": {
+      "label": "Keep listening",
+      "help": "Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar."
+    },
     "appearance": {
       "mascot": {
         "label": "Show mascot",
         "help": "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner."
       },
-      "place": {
-        "label": "Bar position",
-        "help": "Where the bar opens."
-      },
-      "placeOnLinux": "On Linux the bar opens at the top of the screen either way.",
-      "top": "Top of screen",
-      "menuBar": "Under the menu bar icon",
-      "tray": "By the tray icon",
-      "view": {
-        "label": "While a task runs",
-        "help": "Applies to the next task you send. The open shortcut switches a running task to all steps."
-      },
-      "currentStep": "Current step",
-      "allSteps": "All steps",
       "mic": {
         "label": "Microphone on when the bar opens",
         "help": "Turning it off also ends Cloud voice. You can always type instead."
@@ -770,8 +745,8 @@
       "panel": "In the panel",
       "about": "These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys.",
       "hints": {
-        "label": "Show shortcuts on buttons",
-        "help": "Each button in the overlay shows its key."
+        "label": "Show shortcuts when you point at a button",
+        "help": "The name of a button in the overlay comes with its key."
       },
       "reset": "Reset",
       "notSet": "Not set (its key is taken)",
@@ -895,6 +870,228 @@
       "ollama": "No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.",
       "lmstudio": "No key needed. Start the LM Studio server and load the model first. Use https:// for a server on another computer.",
       "custom": "Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer."
+    }
+  },
+  "core": {
+    "setup": {
+      "accessibility": {
+        "on": "Accessibility: on for the agent's helper, {helper}",
+        "off": "Accessibility: off for the agent's helper, {helper}"
+      },
+      "screen": {
+        "on": "Screen Recording: on for the agent's helper, {helper}",
+        "off": "Screen Recording: off for the agent's helper, {helper}"
+      },
+      "permissionFix": "Open System Settings → Privacy & Security → {pane} and turn on {helper}. The menu bar's {item} opens it for you. If it is already on, it may belong to another copy of {helper}: run `{command}`, then turn it on again.",
+      "pane": {
+        "accessibility": "Accessibility",
+        "screen": "Screen & System Audio Recording"
+      },
+      "permissions": "Permissions: {error}",
+      "session": {
+        "x11": "Desktop session: X11",
+        "wayland": "Desktop session: Wayland, where the agent can't take screenshots, click or type",
+        "waylandFix": "Log out and pick an X11 session (\"GNOME on Xorg\" or \"Plasma (X11)\") at the login screen.",
+        "noDisplay": "Desktop session: no display found in this terminal"
+      },
+      "model": {
+        "set": "Model: {model}",
+        "problem": "Model: {model}: {problem}",
+        "fix": "Pick a model in Settings → Models."
+      },
+      "key": {
+        "notNeeded": "Model key: {provider} needs none",
+        "inEnvironment": "Model key: {variable} found in the environment",
+        "inKeychain": "Model key: {variable} found in the keychain",
+        "optional": "Model key: {variable} not set for this server, and {provider} works without one",
+        "missing": "Model key: {variable} not found in the keychain or the environment",
+        "fixMenuBar": "Paste a key in the menu bar's {item}, or set the {variable} environment variable.",
+        "fixTray": "Paste a key in the tray menu's {item}, or set the {variable} environment variable."
+      },
+      "runtime": {
+        "ready": "Agent runtime: ready",
+        "problem": "Agent runtime: {problem}",
+        "notWorking": "not found or not working at {path}",
+        "fixWindows": "Run scripts/setup-agent.ps1 in PowerShell to set up the agent.",
+        "fixCheckout": "Run scripts/start.sh once to set up the agent.",
+        "fixInstalled": "Reinstall openSkydive from the latest release."
+      },
+      "reply": {
+        "demo": "Model reply: not tried; Demo runs no model",
+        "noRuntime": "Model reply: not tried, the agent runtime did not start",
+        "notReady": "Model reply: not tried until the model and its key are set",
+        "answered": "Model reply: {model} answered",
+        "failed": "Model reply: {reason}"
+      },
+      "localModel": {
+        "noRuntime": "Fast local model: not checked, the agent runtime did not start",
+        "notUsed": "Fast local model: not used: {reason}.",
+        "on": "Fast local model: on (locate and watch_and_click; the model loads at its first use).",
+        "onWith": "Fast local model: on (locate and watch_and_click; the model loads at its first use); {effect}.",
+        "locateOnly": "Fast local model: locate is on; watch_and_click is off: {reason}.",
+        "off": "Fast local model: off: {reason}.",
+        "noReason": "no reason given",
+        "fix": "To turn on the fast local model, see {guide}",
+        "fixInstalled": "The command above is for a checkout. For the installed app, see {guide}"
+      },
+      "realtime": "Task model ({id}): {message}",
+      "realtimeKeys": "Set {variables} under Models.",
+      "realtimeUnavailable": "Unavailable on this system. Choose another task model.",
+      "connection": {
+        "notTested": "Configured. Connection not tested.",
+        "ok": "Connected and closed.",
+        "untestable": "Connection test unavailable for this voice."
+      },
+      "voice": {
+        "row": "Voice ({id}): {message}",
+        "off": "Cloud voice is off in Demo or Private mode.",
+        "dictation": "Dictation selected. No cloud voice needed.",
+        "keys": "Check {variables} under Voice."
+      },
+      "speechModels": {
+        "installed": "Local speech models installed.",
+        "missing": "Download the missing speech models under Voice.",
+        "unknown": "Could not check the local speech models. See Voice."
+      }
+    },
+    "microphone": {
+      "granted": "Microphone permission granted.",
+      "notAsked": "Microphone permission not checked yet. Click the microphone to request access.",
+      "look": "Check microphone access in system settings.",
+      "off": "The microphone is off for openSkydive. Turn it on in System Settings → Privacy & Security → Microphone, or type instead.",
+      "offOnWindows": "The microphone is off for desktop apps. Turn on \"Let desktop apps access your microphone\" in Settings → Privacy & security → Microphone, or type instead."
+    },
+    "checks": {
+      "reopenSettings": "Reopen Settings to check the current setup.",
+      "reopenSetup": "Reopen setup to check the saved model.",
+      "busy": "Stop voice and tasks, and leave Demo and Private mode before testing connections.",
+      "failed": "Setup check failed. Try again.",
+      "modelFailed": "Model check failed. Try again."
+    },
+    "permissions": {
+      "notSetUp": "Couldn't check permissions: run scripts/start.sh once to set up the agent.",
+      "unreadable": "Couldn't read the permission check.",
+      "noSettings": "Couldn't open System Settings.",
+      "noReset": "Couldn't run tccutil: {error}"
+    },
+    "apps": {
+      "notSetUp": "Couldn't list the running apps: run {script} once to set up the agent.",
+      "unreadable": "Couldn't read the list of running apps."
+    },
+    "open": {
+      "noKeyPage": "No key page is listed for {provider}.",
+      "failed": "Could not open {url}: {error}",
+      "gitHub": "Could not open GitHub: {error}"
+    },
+    "keys": {
+      "addressFirst": "Enter the server's address before its key.",
+      "unknown": "{variable} is not a key openSkydive uses",
+      "empty": "The key is empty"
+    },
+    "notes": {
+      "noApp": "Name the app the note is for.",
+      "noNote": "Write the note first.",
+      "tooLong": "A note can be {most} characters long. This one has {length}.",
+      "full": "{app} has {most} notes, the most one app can have. Remove one to add another.",
+      "tooManyApps": "You can keep notes for {most} apps. Remove an app's notes to add another app.",
+      "gone": "That note is already gone.",
+      "broken": "Your app notes break a rule: {reason}",
+      "unreadable": "Your app notes could not be read: {error}",
+      "unsaved": "Your app notes could not be saved: {error}"
+    },
+    "settings": {
+      "workspaceId": "Enter the workspace ID as Model Studio shows it: small letters, digits and dashes.",
+      "anotherVoice": "another voice is saved. Pick this one again under Voice.",
+      "privateMode": "{model} is off in Private mode.",
+      "notOnLinux": "{model} is not available on Linux yet.",
+      "qwenNeeds": "Qwen Omni needs {variables} set in your shell.",
+      "streamingNeeds": "Streaming needs a Gemini API key."
+    },
+    "unread": {
+      "place": "line {line}, column {column}",
+      "file": "settings.json could not be read in full ({place}).",
+      "replaced": "{unread} Your last change replaced it, and the replaced file is kept as {copy}. Check your choices in Settings. To use the replaced file again, repair that copy, put it back as settings.json, then open the bar.",
+      "goesOn": "openSkydive goes on with the choices it had before.",
+      "careful": "openSkydive started with Private mode on, and no task starts until you change that in Settings → Privacy and safety. Check your model and other choices too.",
+      "copied": "{used} {unread} A copy of it is kept as {copy}, and saving a change replaces it. If you repair the file, openSkydive uses it the next time you open the bar.",
+      "blocked": "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({error}). Give your account access to the file and its folder, then start openSkydive again. Or move the file away and choose again in Settings, which makes a new file. If you start openSkydive again before that, it uses its defaults: Private mode off, “Ask before every click” off and History on."
+    },
+    "dictation": {
+      "off": "Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.",
+      "noPermission": "Speech Recognition is off for openSkydive. Turn it on in System Settings → Privacy & Security → Speech Recognition, or type instead.",
+      "noLanguage": "macOS has no speech recognition for {locale}. Type instead.",
+      "notOnThisMac": "Speech recognition for {locale} does not run on this Mac, and openSkydive does not send your voice to Apple. Add the language under System Settings → Keyboard → Dictation, or type instead.",
+      "noListener": "This system has no built-in listener in openSkydive yet.",
+      "stopped": "Speech recognition stopped: {description}.",
+      "notNow": "Speech recognition is not available right now.",
+      "noAudio": "Could not set up audio for speech recognition.",
+      "noMicrophone": "No microphone was found.",
+      "micNotStarted": "The microphone did not start: {error}."
+    },
+    "voice": {
+      "noAnswer": "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.",
+      "setUpFirst": "Set this voice up first.",
+      "downloading": "The speech models are already downloading.",
+      "notStarted": "Couldn't start the download: {error}",
+      "cutShort": "The download stopped before it finished. Try again.",
+      "failed": "Couldn't download the models: {error}",
+      "noAnswerOnWindows": "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/setup-agent.ps1 in PowerShell."
+    },
+    "update": {
+      "noRelease": "no release is published yet",
+      "status": "GitHub answered {status}",
+      "unreachable": "could not reach GitHub: {detail}",
+      "unreadable": "could not read GitHub's answer: {detail}",
+      "noVersion": "the tag {tag} is not a version",
+      "otherLink": "the link {url} is not on GitHub",
+      "noStatus": "curl printed no status",
+      "noWindowsFolder": "Cannot locate the Windows system folder.",
+      "notRunning": "the update check is not running",
+      "taskRuns": "Finish or stop the running task, then install.",
+      "othersOpen": "Something still uses openSkydive's files. Close the other openSkydive or the agent that uses it, or let a speech model finish downloading, then install.",
+      "newer": "{version} is out now. Click Check now, then install it.",
+      "notHere": "No update can be installed here.",
+      "otherVersion": "the release's update file is for another version",
+      "tooLarge": "the file is too large",
+      "noPrograms": "could not list the running programs",
+      "noAddress": "{address} is not an address: {error}",
+      "notReopened": "The update is installed, but openSkydive could not start it: {error}. Quit and open it again.",
+      "none": "No update is available."
+    },
+    "task": {
+      "seesLess": "You changed what the agent may see, so this task was ended.",
+      "callerLeft": "The agent that asked for this task left or gave it up, so it was ended.",
+      "updating": "openSkydive is installing an update",
+      "notStarted": "Couldn't start the agent: {error}",
+      "notReached": "Couldn't reach the agent: {error}",
+      "stuck": "openSkydive could not be made clickable again: {message}. Restart it if it stays so.",
+      "stuckClicks": "the bar may not take clicks ({error})",
+      "stuckEsc": "Esc may still be held ({error})",
+      "stuckBoth": "{first}; {second}"
+    },
+    "device": {
+      "overflow": "The microphone sent audio faster than it could be passed on.",
+      "stopped": "The audio device stopped (it may have been unplugged or taken by another app).",
+      "unusable": "The audio device could not be used: {error}",
+      "noEcho": "Echo cancellation unavailable",
+      "echoNotStarted": "Echo cancellation could not start. {why}",
+      "noFormat": "No voice playback format",
+      "none": "Audio unavailable",
+      "changed": "The default audio device changed.",
+      "notFound": "{what}: no device was found.",
+      "gone": "{what}: the device went away (it may have been unplugged).",
+      "inUse": "{what}: another app is using the device exclusively.",
+      "failed": "{what}: {error} ({code}).",
+      "notActive": "{what}: the default device is not active.",
+      "micStart": "The microphone did not start",
+      "micStopped": "The microphone stopped",
+      "speakerStart": "The speaker did not start",
+      "speakerStopped": "The speaker stopped",
+      "audioStart": "Audio could not start",
+      "noSpeaker": "No speaker",
+      "noMicrophone": "No microphone",
+      "echoStart": "Echo cancellation could not start",
+      "settingsUnread": "The voice capture settings could not be read"
     }
   }
 }

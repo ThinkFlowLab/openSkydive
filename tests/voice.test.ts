@@ -1,9 +1,9 @@
-import { textIn } from "../src/i18n";
-import { alertText } from "../src/core/format";
+import { textIn, type UiLocale } from "../src/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { initialState, reduce, takesDictation, type OverlayInput, type OverlayState, type Chosen } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { Controller } from "../src/ui/controller";
+import { asCore } from "./asCore";
 import { NativeSpeechSource, speechLocale, tooShortToRun, VoiceLink, type SpeechSource, type VoiceShell } from "../src/ui/voice";
 
 class FakeSpeech implements SpeechSource {
@@ -69,21 +69,6 @@ describe("VoiceLink", () => {
     expect(source.listening).toBe(false);
     voice.update(prompt);
     expect(source.listening).toBe(true);
-  });
-
-  it("does not keep retrying a missing WebView2 speech service", async () => {
-    const { WebSpeechSource } = await import("../src/ui/voice");
-    class Missing {
-      onerror?: (e: { error: string }) => void;
-      onend?: () => void;
-      start() { this.onerror?.({ error: "network" }); this.onend?.(); }
-      stop() {}
-    }
-    const source = new WebSpeechSource({ webkitSpeechRecognition: Missing }, "en-US", true);
-    const reasons: string[] = [];
-    source.start(() => {}, (why) => reasons.push(why));
-    expect(source.available).toBe(false);
-    expect(reasons).toEqual(["Windows dictation service unavailable. Type or choose Cloud Voice in Settings."]);
   });
 
   it("stops local dictation before GPT-Live acknowledges the request and ignores late transcripts", () => {
@@ -178,8 +163,11 @@ describe("VoiceLink", () => {
   const ended = { done: { type: "done", task: "t1", summary: "Saved", steps: 1 }, failed: { type: "failed", task: "t1", reason: "No", detail: "" } } as const;
   const running: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "export this", at: 0 }];
 
+  const keeps = (keepListening: boolean): OverlayInput => ({ type: "ui/setPreferences", chosen: { sharing: { kind: "all" }, keepListening } });
+  const keep: OverlayInput[] = [keeps(true), { type: "ui/open" }];
+
   it("only reopens dictation on success with a session invitation", () => {
-    const start: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/toggleContinuous" }, ...running.slice(1)];
+    const start: OverlayInput[] = [...keep, ...running.slice(1)];
     const next = state([...start, ended.done]);
     expect(next.invited).toBe(true);
     expect(next.focused).toBe(false);
@@ -190,10 +178,9 @@ describe("VoiceLink", () => {
     source.say("open the calculator", true);
     expect(submitted).toEqual(["open the calculator"]);
     expect(next.view).toBe("pill");
-    expect(state([...start, { type: "ui/micStopped" }, { type: "ui/micBack" }, ended.done]).invited).toBe(false);
+    expect(takesDictation(state([...start, { type: "ui/micStopped" }, ended.done]))).toBe(false);
   });
 
-  const keep: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/toggleContinuous" }];
   const task = (n: number): OverlayInput => ({ type: "ui/submit", task: `t${n}`, text: "export this", at: 0 });
   const listens = (inputs: OverlayInput[]): boolean => {
     const { source, voice } = link();
@@ -204,7 +191,6 @@ describe("VoiceLink", () => {
   it.each<[string, OverlayInput[]]>([
     ["a task that failed", [...keep, task(1), ended.failed]],
     ["a task the person typed", [...keep, { type: "ui/typed", text: "export this" }, task(1), ended.done]],
-    ["the panel was closed over the result", [...keep, task(1), ended.done, { type: "ui/open" }, { type: "ui/close" }]],
     ["a stop and a task after it", [...keep, task(1), { type: "ui/stop" }, { type: "ui/open" }, task(1), ended.done]],
   ])("keeps listening after %s, once told to", (_, inputs) => {
     expect(listens(inputs)).toBe(true);
@@ -212,43 +198,19 @@ describe("VoiceLink", () => {
   });
 
   it.each<[string, OverlayInput[]]>([
-    ["it is turned off", [...keep, { type: "ui/toggleContinuous" }, task(1), ended.done]],
+    ["it is turned off", [...keep, keeps(false), task(1), ended.done]],
     ["the mic is turned off", [...keep, { type: "ui/toggleMic" }, task(1), ended.done]],
     ["the bar is closed", [...keep, task(1), ended.done, { type: "ui/dismiss" }]],
     ["another agent's task ends", [...keep, { type: "ui/submit", task: "t1", text: "export", at: 0, fromAgent: true }, ended.done]],
     ["a task runs", [...keep, task(1)]],
   ])("does not listen when %s", (_, inputs) => expect(listens(inputs)).toBe(false));
 
-  describe("Keep listening", () => {
-    const on = state(keep);
-    const chosen = { sharing: { kind: "all" }, defaultView: "pill" } as unknown as Chosen;
-    const kept = (from: OverlayState, action: OverlayInput): boolean => reduce(from, action).continuous;
-
-    it("stays on when other settings change, and goes off with the microphone's switch", () => {
-      expect(kept(on, { type: "ui/setPreferences", chosen })).toBe(true);
-      expect(reduce({ ...on, micTaken: true }, { type: "ui/setPreferences", chosen: { ...chosen, micOn: false } })).toMatchObject({ continuous: false, micTaken: false });
-      const muted = state([{ type: "ui/open" }, { type: "ui/setPreferences", chosen: { ...chosen, micOn: false } }]);
-      expect(reduce(muted, { type: "ui/setPreferences", chosen: { ...chosen, micOn: true } })).toMatchObject({ micOn: true, continuous: false, invited: false });
-    });
-
-    it("stays on when the same voice is read again, and goes off with another", () => {
-      const talk = { source: "dictation", ready: true, startsWithBar: false } as const;
-      expect(kept(on, { type: "ui/talk", talk })).toBe(true);
-      expect(kept(on, { type: "ui/talk", talk: { ...talk, source: "qwen" } })).toBe(false);
-      expect(kept(state([{ type: "ui/open" }]), { type: "ui/talk", talk })).toBe(false);
-    });
-
-    it("can be turned on only in a panel where dictation listens, and off wherever it shows", () => {
-      const open = state([{ type: "ui/open" }]);
-      expect(kept(open, { type: "ui/toggleContinuous" })).toBe(true);
-      const qwen = { source: "qwen", ready: true, startsWithBar: true } as const;
-      for (const not of [{ view: "pill" }, { micAtOpen: false }, { micOn: false }, { talk: qwen }] as Partial<OverlayState>[]) {
-        expect(kept({ ...open, ...not }, { type: "ui/toggleContinuous" })).toBe(false);
-      }
-      expect(kept({ ...on, view: "pill", micOn: false }, { type: "ui/toggleContinuous" })).toBe(false);
-      const runs = state([...keep, task(1)]);
-      expect(kept(runs, { type: "ui/toggleContinuous" })).toBe(true);
-    });
+  it("keeps Keep listening through other settings, and listens for none of it while a cloud voice is picked", () => {
+    const other = reduce(state(keep), { type: "ui/setPreferences", chosen: { sharing: { kind: "all" }, pauseOnInput: false } });
+    expect(other.keepListening).toBe(true);
+    const talk = { source: "qwen", ready: true, startsWithBar: true } as const;
+    const after = [task(1), ended.done].reduce(reduce, { ...state(keep), talk });
+    expect([after.keepListening, after.invited]).toEqual([true, false]);
   });
 
   it("does not begin to listen when the panel is collapsed over what nobody asked it to listen to", () => {
@@ -257,29 +219,21 @@ describe("VoiceLink", () => {
     const unpicked = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "export", at: 0 }, { type: "ui/open" }].reduce(
       (from, input) => reduce(from, input as OverlayInput), { ...state(keep), sharing: { kind: "unpicked" } } as OverlayState);
     for (const over of [{ ...theirs, view: "panel" }, unread, unpicked] as OverlayState[]) {
-      expect(over.continuous).toBe(true);
+      expect(over.keepListening).toBe(true);
       expect(takesDictation(reduce({ ...over, view: "panel", focused: true }, { type: "ui/close" }))).toBe(false);
     }
   });
 
   it("goes off with the microphone when a past request is put back", () => {
     const over = { ...state([...keep, task(1), ended.done]), micTaken: true };
-    expect(reduce(over, { type: "ui/reuse", text: "export that" })).toMatchObject({ micOn: false, continuous: false, micTaken: false });
+    expect(reduce(over, { type: "ui/reuse", text: "export that" })).toMatchObject({ micOn: false, micTaken: true });
   });
 
   it("leaves no half a sentence unseen when the microphone goes off on the pill, and keeps it in the panel's box", () => {
     const half = reduce(reduce(state([...running, ended.done]), { type: "ui/listen" }), { type: "heard", task: "", text: "now em", final: false });
-    const off = reduce({ ...half, micTaken: true, midSentence: true, continuous: true }, { type: "ui/toggleMic" });
-    expect(off).toMatchObject({ micOn: false, draft: "", micTaken: false, midSentence: false, continuous: false });
+    const off = reduce({ ...half, micTaken: true, midSentence: true, keepListening: true }, { type: "ui/toggleMic" });
+    expect(off).toMatchObject({ micOn: false, draft: "", micTaken: false, midSentence: false });
     expect(reduce({ ...half, view: "panel" }, { type: "ui/toggleMic" })).toMatchObject({ micOn: false, draft: "now em" });
-  });
-
-  it("drops Keep listening when leaving Private mode brings another voice back", () => {
-    const talk = { source: "qwen", ready: true, startsWithBar: true } as const;
-    const chosen = { sharing: { kind: "all" }, defaultView: "pill" } as unknown as Chosen;
-    const mail = { ...state([{ type: "ui/open" }]), talk, sharing: { kind: "app", app: "Mail" } } as OverlayState;
-    const on = reduce(mail, { type: "ui/toggleContinuous" });
-    expect([on.continuous, reduce(on, { type: "ui/setPreferences", chosen }).continuous]).toEqual([true, false]);
   });
 
   it("keeps words in the box that are not half a sentence of dictation when it is put away", () => {
@@ -303,9 +257,9 @@ describe("VoiceLink", () => {
     expect([source.listening, listening.view]).toEqual([true, "pill"]);
     source.say("now email it", true);
     expect(submitted).toEqual(["now email it"]);
-    const half = reduce({ ...listening, continuous: true }, { type: "heard", task: "", text: "now em", final: false });
+    const half = reduce({ ...listening, keepListening: true }, { type: "heard", task: "", text: "now em", final: false });
     const off = reduce(half, { type: "ui/listen" });
-    expect(off).toMatchObject({ invited: false, continuous: false, micOn: false, draft: "", heard: "" });
+    expect(off).toMatchObject({ invited: false, micOn: false, draft: "", heard: "" });
     expect(takesDictation(reduce(off, { type: "ui/open" }))).toBe(false);
     expect(takesDictation(reduce(off, { type: "ui/listen" }))).toBe(true);
     const runs = state(running);
@@ -315,12 +269,6 @@ describe("VoiceLink", () => {
   it("opens the panel on words that wait to be run, without taking the keyboard", () => {
     const listening = reduce(state([...running, ended.done]), { type: "ui/listen" });
     expect(reduce(listening, { type: "ui/heldWords" })).toMatchObject({ view: "panel", focused: false, invited: true });
-  });
-
-  it("distinguishes captured but unapplied words from missing audio", () => {
-    expect(alertText("没听清，请再说一遍: “改成汇编”")).toContain("已听到“改成汇编”");
-    expect(alertText("没听清，任务已暂停，请再说一遍: “改成汇编”")).toContain("任务已暂停");
-    expect(alertText("没听清，请再说一遍")).toBe("没听清，请再说一遍");
   });
 
   it.each(["done", "failed"] as const)("listens for a follow-up once the person opens the panel of a %s task", (how) => {
@@ -335,7 +283,7 @@ describe("VoiceLink", () => {
 
   it("does not listen on its own when a task ends in a panel nobody opened", () => {
     const { source, voice } = link();
-    voice.update([...running, ended.done].reduce(reduce, initialState({ defaultView: "panel" })));
+    voice.update({ ...state([...running, ended.done]), view: "panel" });
     expect(source.listening).toBe(false);
   });
 
@@ -691,37 +639,55 @@ describe("speechSourceFor", () => {
     const { speechSourceFor, NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
     shell.status = { available: false, reason: "Speech recognition for xx does not run on this Mac." };
-    const source = await speechSourceFor("mac", shell, "xx", () => textIn("en").dictation);
+    const source = await speechSourceFor("mac", shell, "xx", () => "en");
     expect(source).toBeInstanceOf(NativeSpeechSource);
     expect(source.available).toBe(false);
     expect(source.reason).toBe("Speech recognition for xx does not run on this Mac.");
     expect(shell.calls).toEqual([["voice_status", { locale: "xx" }]]);
   });
 
+  it("says why it is off or stopped in the interface's language, also after that changed", async () => {
+    const { speechSourceFor } = await import("../src/ui/voice");
+    const shell = new FakeShell();
+    let locale: UiLocale = "zh-CN";
+    shell.status = { available: false, reason: asCore("core.dictation.off") };
+    const off = await speechSourceFor("mac", shell, "en-US", () => locale);
+    expect(off.reason).toBe("这台 Mac 的听写未开启。请到 系统设置 → 键盘 → 听写 开启，然后重新打开 openSkydive，也可以直接打字。");
+    shell.status = { available: true, reason: null };
+    const source = await speechSourceFor("mac", shell, "en-US", () => locale);
+    const ended: string[] = [];
+    source.start(() => {}, (reason) => ended.push(reason));
+    shell.emit("voice-ended", { reason: asCore("dictation.tryAgain", { reason: asCore("core.dictation.noMicrophone") }), kind: "passing" });
+    expect(ended).toEqual(["未找到麦克风。请关闭再开启麦克风，或重新打开面板重试，也可以直接打字。"]);
+    expect([source.stopped, source.available]).toEqual([ended[0], true]);
+    locale = "en";
+    expect(source.stopped).toBe("No microphone was found. Turn the mic off and on, or reopen the bar, to try again. You can type instead.");
+  });
+
   it("says that dictation is off when macOS does not answer", async () => {
     const { speechSourceFor } = await import("../src/ui/voice");
     const silent: VoiceShell = { invoke: async () => { throw new Error("no answer"); }, listen: () => () => {} };
-    const source = await speechSourceFor("mac", silent, "en-US", () => textIn("en").dictation);
+    const source = await speechSourceFor("mac", silent, "en-US", () => "en");
     expect([source.available, source.reason]).toEqual([false, "Error: no answer"]);
   });
 
-  it.each([["windows", false], ["linux", true]])("offers dictation again after a network error, but not in WebView2 (%s)", async (platform, offers) => {
+  it.each(["windows", "linux"])("offers dictation again after a network error (%s)", async (platform) => {
     const { speechSourceFor } = await import("../src/ui/voice");
     let made: { onerror?: (event: { error: string }) => void } = {};
     vi.stubGlobal("window", { webkitSpeechRecognition: class { onerror?: (event: { error: string }) => void; constructor() { made = this; } start(): void {} stop(): void {} } });
-    const source = await speechSourceFor(platform, new FakeShell(), "en-US", () => textIn("en").dictation);
+    const source = await speechSourceFor(platform, new FakeShell(), "en-US", () => "en");
     source.start(() => {}, () => {});
     made.onerror?.({ error: "network" });
     source.stop();
     vi.unstubAllGlobals();
-    expect(source.available).toBe(offers);
+    expect(source.available).toBe(true);
   });
 
   it("keeps the webview's recognition on Windows and Linux", async () => {
     const { speechSourceFor, WebSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
-    expect(await speechSourceFor("windows", shell, "en-US", () => textIn("en").dictation)).toBeInstanceOf(WebSpeechSource);
-    expect(await speechSourceFor("linux", shell, "en-US", () => textIn("en").dictation)).toBeInstanceOf(WebSpeechSource);
+    expect(await speechSourceFor("windows", shell, "en-US", () => "en")).toBeInstanceOf(WebSpeechSource);
+    expect(await speechSourceFor("linux", shell, "en-US", () => "en")).toBeInstanceOf(WebSpeechSource);
     expect(shell.calls).toEqual([]);
   });
 });
@@ -732,12 +698,12 @@ it("offers an unapplied spoken edit for review without resuming or replacing typ
     { type: "ui/open" }, { type: "ui/submit", task: "t1", text: "写一段程序", at: 0 },
     { type: "paused", task: "t1", reason: "Holding…", resumable: true },
   ]);
-  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note: "没听清，任务已暂停，请再说一遍" } as const;
-  const notified = reduce(paused, { type: "voice_alert", text: `${lost.note}: “${lost.heard}”` });
+  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note: "in English", say: { note: { code: "voiceSaid.undelivered", values: {} } } } as const;
+  const notified = reduce(paused, { type: "voice_alert", text: "in English", say: { text: { code: "voiceSaid.undeliveredWords", values: { words: lost.heard } } } });
   expect(reduce(paused, lost).draft).toBe("");
   expect(reduce(notified, lost)).toMatchObject({ phase: "paused", draft: "改成汇编", typed: true });
   expect(reduce({ ...notified, draft: "改成 Java", typed: true }, lost).draft).toBe("改成 Java");
-  expect(reduce(paused, { ...lost, note: "" }).draft).toBe("");
+  expect(reduce(notified, { ...lost, say: { note: { code: "voiceSaid.stopIsPause", values: {} } } }).draft).toBe("");
   expect(reduce({ ...notified, phase: "done" }, lost).draft).toBe("");
   expect(reduce({ ...notified, fromAgent: true }, lost).draft).toBe("");
   expect(reduce({ ...notified, steering: { text: "pending", state: "sending", after: null } }, lost).draft).toBe("");
@@ -745,18 +711,16 @@ it("offers an unapplied spoken edit for review without resuming or replacing typ
 });
 
 it.each([
-  "已识别，但连接中断，未执行。请核对或重说。",
-  "已识别，但指令解析超时，未执行。请核对或重说。",
-  "Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.",
-  "Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.",
-])("uses the existing pause draft once for Qwen recovery (%s)", (note) => {
+  "voiceSaid.linkLost", "voiceSaid.timedOut",
+])("uses the existing pause draft once for Qwen recovery (%s)", (code) => {
+  const why = { code, values: {} };
   const paused = state([
     { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "" },
     { type: "ui/open" }, { type: "ui/submit", task: "t1", text: "写一段程序", at: 0 },
     { type: "paused", task: "t1", reason: "Holding…", resumable: true },
-    { type: "voice_alert", text: `${note}: “改成汇编”` },
+    { type: "voice_alert", text: "in English", say: { text: { code: "voiceSaid.quoting", values: { note: why, words: "改成汇编" } } } },
   ]);
-  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note } as const;
+  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note: "in English", say: { note: why } } as const;
   expect(reduce(reduce(paused, lost), lost)).toMatchObject({ phase: "paused", draft: "改成汇编", typed: true });
   expect(reduce({ ...paused, draft: "已有文字", typed: true }, lost).draft).toBe("已有文字");
   expect(reduce(paused, { ...lost, heard: "另一条指令" }).draft).toBe("");

@@ -24,32 +24,35 @@ use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
 use crate::doctor::Options;
+use crate::said::Said;
 use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, ServerVault, SystemVault};
 use crate::layout::{
     area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
-    moved_to, popover_origin, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
+    chip_placement, moved_to, spot_of, spot_origin, Area, Chip, Drag, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
 use crate::native_text::{native_text, NativeText};
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::one_copy::{self, Ask, Asks, Running, Start};
+use crate::overlay_window;
 use crate::permissions::{self, Permissions};
 use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, UiLanguage, VoicePictures, VoiceSource};
-use crate::shortcuts::{self, Platform};
+use crate::settings::{FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, UiLanguage, VoicePictures, VoiceSource};
+use crate::shortcuts::{self, KeyTrouble, Platform};
 use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
 use crate::voice_setup;
 
 const BAR: &str = "bar";
 const INK: &str = "ink";
+const CHIP: &str = "chip";
 const SETTINGS: &str = "settings";
 const MASCOT: &str = "mascot";
 const HIDE_MASCOT: &str = "hide-mascot";
@@ -81,6 +84,7 @@ struct Core {
     esc: Mutex<EscEsc>,
     /// Shortcut id to action name.
     bound: Mutex<HashMap<u32, String>>,
+    key_trouble: Mutex<KeyTrouble>,
     /// Present while other agents may connect (Settings → Privacy and safety).
     remote: Mutex<Option<RemoteHub>>,
     /// The client whose run_task or begin is waiting for the overlay to start it.
@@ -419,15 +423,6 @@ fn with_app_notes(core: &Core, line: String) -> String {
     }
 }
 
-/// Where the person dragged the bar. The popover hangs from the tray icon, so a spot dragged in another style does not
-/// apply to it.
-fn bar_spot(core: &Core) -> Option<Spot> {
-    match core.store.load().appearance {
-        Appearance::Popover => None,
-        _ => *core.spot.lock().unwrap(),
-    }
-}
-
 /// The work area the bar goes to.
 fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
     spot.and_then(|spot| area_of(spot, &work_areas(bar)))
@@ -438,7 +433,7 @@ fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
 fn tell_room(app: &AppHandle) {
     let Some(bar) = window(app, BAR) else { return };
     let core = app.state::<Core>();
-    let Some(room) = bar_area(&bar, bar_spot(&core)).map(bar_room) else {
+    let Some(room) = bar_area(&bar, *core.spot.lock().unwrap()).map(bar_room) else {
         return;
     };
     let news = core.told_room.lock().unwrap().news(room);
@@ -452,29 +447,43 @@ fn tell_room(app: &AppHandle) {
 fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
     let bar = window(&app, BAR)?;
     let core = app.state::<Core>();
-    let appearance = core.store.load().appearance;
-    let spot = bar_spot(&core);
-    let tray = (appearance == Appearance::Popover).then(|| tray_icon_area(&app, &bar)).flatten();
-    let area = tray.map(|(_, work)| work).or_else(|| bar_area(&bar, spot))?;
+    let spot = *core.spot.lock().unwrap();
+    let area = bar_area(&bar, spot)?;
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
-    let (x, y) = match (appearance, spot) {
-        (Appearance::Popover, _) => match tray {
-            Some((icon, _)) => popover_origin(icon, area, w, h),
-            None => bar_origin(area, w),
-        },
-        (_, Some(spot)) => spot_origin(spot, area, w, h),
-        (_, None) => bar_origin(area, w),
-    };
+    let (x, y) = spot.map_or_else(|| bar_origin(area, w), |spot| spot_origin(spot, area, w, h));
     move_bar(&bar, &core, (x, y, w, h), area);
     let room = bar_room(area);
     core.told_room.lock().unwrap().news(room); // the page reads it from this answer
     Some(room)
 }
 
+/// Names the button under the pointer in a small window beside the bar, whose own window ends at its edge.
+#[tauri::command]
+fn show_chip(app: AppHandle, chip: Chip) -> Result<(), String> {
+    let (Some(bar), Some(window)) = (window(&app, BAR), app.get_window(CHIP)) else { return Ok(()) };
+    let core = app.state::<Core>();
+    let placed = *core.placed.lock().unwrap();
+    let area = bar_area(&bar, *core.spot.lock().unwrap());
+    let (Some((at, _)), Some(area)) = (placed, area) else { return Ok(()) };
+    let (x, y, w, h) = chip_placement(at, &chip, area);
+    app.emit_to(CHIP, "chip", chip.text).map_err(|e| e.to_string())?;
+    window.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    window.set_position(desktop_position(area, x, y)).map_err(|e| e.to_string())?;
+    overlay_window::show_passing_clicks(&window).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn hide_chip(app: AppHandle) {
+    if let Some(chip) = app.get_window(CHIP) {
+        let _ = chip.hide();
+    }
+}
+
 fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement, area: Area) {
     let mut last = core.placed.lock().unwrap();
     let Some(moved) = moved_to(*last, next, area) else { return };
     *last = Some(moved);
+    hide_chip(bar.app_handle().clone()); // it names a button that is elsewhere now
     let (x, y, w, h) = next;
     if std::env::var_os("OPENSKYDIVE_TRACE_LAYOUT").is_some() {
         eprintln!("openSkydive layout: place_bar {w}x{h} at {x},{y}");
@@ -515,10 +524,6 @@ fn begin_bar_drag(app: AppHandle, core: tauri::State<'_, Core>) {
 fn drag_bar(app: AppHandle, dx: f64, dy: f64) {
     let Some(bar) = window(&app, BAR) else { return };
     let core = app.state::<Core>();
-    // The style can switch to the popover mid-drag; the popover stays under the tray icon.
-    if core.store.load().appearance == Appearance::Popover {
-        return;
-    }
     let drag = *core.drag_from.lock().unwrap();
     let placed = *core.placed.lock().unwrap();
     let (Some(drag), Some(((_, _, w, h), _))) = (drag, placed) else {
@@ -573,23 +578,11 @@ fn saved_spot(file: &SpotFile) -> Option<Spot> {
     })
 }
 
-/// Only take_focus should activate the bar. A passive update must leave typing in the user's app.
-fn show_passively(win: &WebviewWindow) {
-    #[cfg(windows)]
-    if let Ok(hwnd) = win.hwnd() {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_SHOWNOACTIVATE};
-        // SAFETY: this is the live Tauri window handle. A closed window makes the call fail.
-        unsafe { ShowWindowAsync(hwnd.0 as _, SW_SHOWNOACTIVATE) };
-        return;
-    }
-    let _ = win.show();
-}
-
 #[tauri::command]
 fn show_bar(app: AppHandle) {
     tell_room(&app); // the screens may have changed while it was hidden
     if let Some(bar) = window(&app, BAR) {
-        show_passively(&bar);
+        let _ = overlay_window::show(&bar.as_ref().window());
     }
 }
 
@@ -674,7 +667,7 @@ fn show_bar_for_held_request(app: &AppHandle) {
     }
     match window(app, BAR) {
         Some(bar) => {
-            if let Err(error) = bar.show() {
+            if let Err(error) = overlay_window::show(&bar.as_ref().window()) {
                 eprintln!("openSkydive: could not show the bar for a request: {error}");
             }
         }
@@ -687,6 +680,7 @@ fn hide_bar(app: AppHandle) {
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.hide();
     }
+    hide_chip(app);
 }
 
 #[tauri::command]
@@ -694,8 +688,7 @@ fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
     catch_up(&app, &core);
     core.focus.lock().unwrap().remember();
     if let Some(bar) = window(&app, BAR) {
-        let _ = bar.show();
-        let _ = bar.set_focus();
+        let _ = overlay_window::show_with_keyboard(&bar.as_ref().window());
     }
 }
 
@@ -746,6 +739,7 @@ impl hands::Host for HandsHost<'_> {
         if !registry.is_registered(shortcut) {
             registry.register(shortcut).map_err(|e| e.to_string())?;
         }
+        note_key_trouble(self.0, |trouble| trouble.stop = false); // it may stay held for the task afterwards
         core.bound.lock().unwrap().insert(shortcut.id(), "escape".into());
         core.hands_esc.store(true, Ordering::SeqCst);
         Ok(())
@@ -782,7 +776,7 @@ impl hands::Host for HandsHost<'_> {
     // ponytail: on Linux tao makes the change a moment after this returns, and leaves a corner pixel that takes clicks.
     fn step_through(&mut self, on: bool) -> Result<(), String> {
         let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
-        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())
+        overlay_window::pass_clicks(&bar.as_ref().window(), on).map_err(|e| e.to_string())
     }
 
     fn send(&mut self, line: &str) {
@@ -864,12 +858,33 @@ fn register_escape(app: &AppHandle) {
     let Ok(shortcut) = ESCAPE.parse::<Shortcut>() else {
         return;
     };
-    let _ = app.global_shortcut().register(shortcut);
+    let registry = app.global_shortcut();
+    let refused = !registry.is_registered(shortcut)
+        && registry.register(shortcut).inspect_err(|error| eprintln!("openSkydive: could not bind {ESCAPE}: {error}")).is_err();
     app.state::<Core>()
         .bound
         .lock()
         .unwrap()
         .insert(shortcut.id(), "escape".into());
+    note_key_trouble(app, |trouble| trouble.stop = refused);
+}
+
+/// Tells the pages when what the system refuses changes.
+fn note_key_trouble(app: &AppHandle, change: impl FnOnce(&mut KeyTrouble)) {
+    let core = app.state::<Core>();
+    let mut trouble = core.key_trouble.lock().unwrap();
+    let before = trouble.clone();
+    change(&mut trouble);
+    let now = trouble.clone();
+    drop(trouble);
+    if now != before {
+        let _ = app.emit("key-trouble", now);
+    }
+}
+
+#[tauri::command]
+fn key_trouble(core: tauri::State<'_, Core>) -> KeyTrouble {
+    core.key_trouble.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -978,28 +993,28 @@ fn judge_on_main(app: &AppHandle) -> Option<String> {
 
 /// What the bar has yet to say about a settings file that could not be read; asked when the bar can show it.
 #[tauri::command]
-fn unread_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Option<String> {
+fn unread_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Option<Said> {
     catch_up(&app, &core);
     core.store.untold_problem().inspect(|problem| eprintln!("openSkydive: {problem}"))
 }
 
 #[tauri::command]
-fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
+fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), Said> {
     let settings = settings.from_window(&core.store.load());
     keep_settings(app, core, settings)
 }
 
 /// Saves the settings and puts what changed into effect.
-fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
+fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), Said> {
     let clashes = shortcuts::find_clashes(&shortcuts::resolve(Platform::current(), &settings.shortcuts));
     if let Some(clash) = clashes.first() {
-        return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
+        return Err(said!("settings.shortcuts.usedBy", keys = clash.keys.as_str(), actions = clash.actions.join(" and ")));
     }
     let before = core.store.load();
     settings.check_since(&before)?;
     let settings = settings.with_voice_consent_since(&before).with_unnamed_key_kept(&before).with_model_listed(&before, |each| own_model_is_ready(each, &login_env::lookup, &SystemVault));
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
-    core.store.save(&settings).map_err(|e| e.to_string())?;
+    core.store.save(&settings).map_err(|e| Said::from(e.to_string()))?;
     put_into_effect(&app, &core, &settings);
     Ok(())
 }
@@ -1050,7 +1065,7 @@ fn update_status(app: AppHandle) -> serde_json::Value {
 
 /// A click on Install and restart beside `version`. The page follows it through `update-install` events.
 #[tauri::command]
-fn install_update(app: AppHandle, version: String) -> Result<(), String> {
+fn install_update(app: AppHandle, version: String) -> Result<(), Said> {
     let core = app.state::<Core>();
     let found = core.update.lock().unwrap().clone();
     let update = install::chosen(found, &version, install::here())?;
@@ -1079,8 +1094,8 @@ fn install_test_update(app: &AppHandle) {
 const AGENT_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Installs the update `manifest` names, on a thread of its own.
-fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<(), String> {
-    let manifest = manifest.parse().map_err(|error| format!("{manifest:?} is not an address: {error}"))?;
+fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<(), Said> {
+    let manifest = manifest.parse().map_err(|error| said!("core.update.noAddress", address = format!("{manifest:?}"), error = format!("{error}")))?;
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let core = app.state::<Core>();
     let folder = install::app_folder(&exe);
@@ -1110,8 +1125,8 @@ impl install::Host for InstallHost {
     type Package = install::Package;
 
     fn show(&self, state: Install) {
-        if let Install::Ready { .. } | Install::Failed { .. } = state {
-            eprintln!("openSkydive: update: {state:?}");
+        if let Install::Ready { why } | Install::Failed { why } = &state {
+            eprintln!("openSkydive: update: {why}");
         }
         self.app.state::<Core>().installer.set(state.clone());
         let _ = self.app.emit("update-install", state);
@@ -1124,7 +1139,7 @@ impl install::Host for InstallHost {
         install::download(&self.app, self.manifest.clone(), install::UPDATE_KEY, &self.version, installer, progress)
     }
 
-    fn copy_open(&self) -> Result<bool, String> {
+    fn copy_open(&self) -> Result<bool, Said> {
         crate::programs::runs_from(&self.exe)
     }
 
@@ -1142,15 +1157,15 @@ impl install::Host for InstallHost {
     }
 
     /// The agent's own programs may take a moment to end after it is closed.
-    fn others_open(&self) -> Result<bool, String> {
+    fn others_open(&self) -> Result<bool, Said> {
         crate::programs::stays(AGENT_ENDS_WITHIN, || crate::programs::runs_from(&self.folder))
     }
 
     /// On Windows the installer ends this app and starts the new one.
-    fn install(&self, package: &install::Package) -> Result<(), String> {
+    fn install(&self, package: &install::Package) -> Result<(), Said> {
         package.install()?;
         install::reopen_after_exit(&self.folder, |code| self.app.exit(code)).map_err(|error| {
-            format!("The update is installed, but openSkydive could not start it: {error}. Quit and open it again.")
+            said!("core.update.notReopened", error = error.to_string())
         })
     }
 
@@ -1161,7 +1176,7 @@ impl install::Host for InstallHost {
 
 /// Checks now, also with the daily check off, and returns what the check found.
 #[tauri::command]
-async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
+async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, Said> {
     let wake = app.state::<Core>().update_nudge.clone();
     let checked = tauri::async_runtime::spawn_blocking(move || update::check_now(&wake)).await;
     checked.map_err(|error| error.to_string())??;
@@ -1174,21 +1189,21 @@ fn is_forced_demo() -> bool {
 }
 
 #[tauri::command]
-fn open_key_page(provider: String) -> Result<(), String> {
-    let url = crate::providers::key_page_url(&provider).ok_or_else(|| format!("No key page is listed for {provider}."))?;
-    update::open_link(&url).map_err(|e| format!("Could not open {url}: {e}"))
+fn open_key_page(provider: String) -> Result<(), Said> {
+    let url = crate::providers::key_page_url(&provider).ok_or_else(|| said!("core.open.noKeyPage", provider = provider))?;
+    update::open_link(&url).map_err(|e| said!("core.open.failed", url = url.as_str(), error = e.to_string()))
 }
 
 #[tauri::command]
-fn open_repository() -> Result<(), String> {
-    update::open_link(update::LINK_PREFIX).map_err(|e| format!("Could not open GitHub: {e}"))
+fn open_repository() -> Result<(), Said> {
+    update::open_link(update::LINK_PREFIX).map_err(|e| said!("core.open.gitHub", error = e.to_string()))
 }
 
 #[tauri::command]
-fn open_update(core: tauri::State<'_, Core>) -> Result<(), String> {
+fn open_update(core: tauri::State<'_, Core>) -> Result<(), Said> {
     let found = core.update.lock().unwrap().clone();
-    let update = found.ok_or("No update is available.")?;
-    update::open_link(&update.url).map_err(|e| format!("could not open {}: {e}", update.url))
+    let update = found.ok_or_else(|| said!("core.update.none"))?;
+    update::open_link(&update.url).map_err(|e| said!("core.open.failed", url = update.url.as_str(), error = e.to_string()))
 }
 
 #[tauri::command]
@@ -1228,22 +1243,22 @@ fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
 }
 
 #[tauri::command]
-fn get_app_notes(core: tauri::State<'_, Core>) -> Result<AppNotes, String> {
+fn get_app_notes(core: tauri::State<'_, Core>) -> Result<AppNotes, Said> {
     core.notes.load()
 }
 
 #[tauri::command]
-fn add_app_note(core: tauri::State<'_, Core>, app: String, note: String) -> Result<AppNotes, String> {
+fn add_app_note(core: tauri::State<'_, Core>, app: String, note: String) -> Result<AppNotes, Said> {
     core.notes.change(|notes| notes.add(&app, &note))
 }
 
 #[tauri::command]
-fn remove_app_note(core: tauri::State<'_, Core>, app: String, index: usize) -> Result<AppNotes, String> {
+fn remove_app_note(core: tauri::State<'_, Core>, app: String, index: usize) -> Result<AppNotes, Said> {
     core.notes.change(|notes| notes.remove(&app, index))
 }
 
 #[tauri::command]
-fn set_never_send_notes(core: tauri::State<'_, Core>, on: bool) -> Result<AppNotes, String> {
+fn set_never_send_notes(core: tauri::State<'_, Core>, on: bool) -> Result<AppNotes, Said> {
     core.notes.change(|notes| {
         notes.never_send = on;
         Ok(())
@@ -1320,7 +1335,7 @@ async fn brain_status(app: AppHandle) -> BTreeMap<&'static str, crate::brain::St
 }
 
 #[tauri::command]
-fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String, server: Option<String>) -> Result<(), String> {
+fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String, server: Option<String>) -> Result<(), Said> {
     let settings = core.store.load();
     keys::store_key(&server_vault(&settings, server.as_deref()), &variable, &key)?;
     core.agent.restart();
@@ -1345,7 +1360,7 @@ async fn voice_in_use(app: AppHandle) -> VoiceSource {
 
 /// The cloud voice to turn on as the person opens the bar, if any. It may start the bridge's Python (`voice_models`).
 #[tauri::command]
-async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
+async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, Said> {
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
         let settings = || app.state::<Core>().store.load();
@@ -1356,7 +1371,7 @@ async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
 }
 
 /// Saves one change on top of the settings stored now.
-fn change_settings(app: AppHandle, core: tauri::State<'_, Core>, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+fn change_settings(app: AppHandle, core: tauri::State<'_, Core>, change: impl FnOnce(&mut Settings)) -> Result<(), Said> {
     let mut settings = core.store.load();
     change(&mut settings);
     keep_settings(app, core, settings)
@@ -1364,7 +1379,7 @@ fn change_settings(app: AppHandle, core: tauri::State<'_, Core>, change: impl Fn
 
 /// Keeps the voice the person picked, and with it the consent to use its key.
 #[tauri::command]
-fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), String> {
+fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), Said> {
     change_settings(app, core, |settings| settings.voice_source = Some(source))
 }
 
@@ -1385,14 +1400,14 @@ fn may_check_model_setup_window(label: &str) -> bool {
 
 /// Only Settings may ask for full setup and voice network probes. A check never opens the microphone or reads a window.
 #[tauri::command]
-async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
+async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, Said> {
     let core = app.state::<Core>();
     let settings = core.store.load();
     if window.label() != SETTINGS || core.in_force.is_behind(&settings) {
-        return Err("Reopen Settings to check the current setup.".into());
+        return Err(said!("core.checks.reopenSettings"));
     }
     if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
-        return Err("Stop voice and tasks, and leave Demo and Private mode before testing connections.".into());
+        return Err(said!("core.checks.busy"));
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1403,19 +1418,19 @@ async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Res
         })
     })
     .await
-    .map_err(|_| "Setup check failed. Try again.".to_string())
+    .map_err(|_| said!("core.checks.failed"))
 }
 
 /// Welcome (and Settings) check scoped strictly to the saved configured task model: never contacts voice or realtime brain providers.
 #[tauri::command]
-async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
+async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, Said> {
     let core = app.state::<Core>();
     let settings = core.store.load();
     if !may_check_model_setup_window(window.label()) || core.in_force.is_behind(&settings) {
-        return Err("Reopen setup to check the saved model.".into());
+        return Err(said!("core.checks.reopenSetup"));
     }
     if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
-        return Err("Stop voice and tasks, and leave Demo and Private mode before testing connections.".into());
+        return Err(said!("core.checks.busy"));
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1425,7 +1440,7 @@ async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) 
         })
     })
     .await
-    .map_err(|_| "Model check failed. Try again.".to_string())
+    .map_err(|_| said!("core.checks.modelFailed"))
 }
 
 fn model_setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
@@ -1451,7 +1466,7 @@ fn model_setup_lines_with(
 }
 
 fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
-    use crate::doctor::{line, Status};
+    use crate::doctor::{line, untested, Status};
     let lookup = key_lookup(&login_env::lookup, &SystemVault);
     let demo = settings.model.is_demo() || demo_from_env();
     let brain = settings.brain().filter(|_| !demo);
@@ -1470,62 +1485,70 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
     if let Some(brain) = brain {
         rows.retain(|row| !matches!(row.name, "model" | "model_key"));
         let status = crate::brain::status(brain, settings, cfg!(target_os = "linux"), &lookup);
-        let (level, message) = if !status.missing.is_empty() {
-            (Status::Missing, format!("Set {} under Models.", status.missing.join(", ")))
+        let id = brain.id();
+        let about = |message: Said| said!("core.setup.realtime", id = id, message = message);
+        rows.push(if !status.missing.is_empty() {
+            let keys = said!("core.setup.realtimeKeys", variables = status.missing.join(", "));
+            line("realtime", Status::Missing, about(keys), None)
         } else if !status.available {
-            (Status::Missing, "Unavailable on this system. Choose another task model.".to_string())
-        } else if online() {
-            let provider = if brain == crate::brain::Brain::GeminiLive { "gemini" } else { "qwen-omni" };
-            connection_result(voice_setup::check_session(dir, provider, crate::brain::credentials(settings, &lookup)))
+            line("realtime", Status::Missing, about(said!("core.setup.realtimeUnavailable")), None)
         } else {
-            (Status::Ok, "Configured. Connection not tested.".to_string())
-        };
-        rows.push(line("realtime", level, format!("Task model ({}): {message}", brain.id()), None));
+            let provider = if brain == crate::brain::Brain::GeminiLive { "gemini" } else { "qwen-omni" };
+            let opened = online().then(|| voice_setup::check_session(dir, provider, crate::brain::credentials(settings, &lookup)));
+            session_line("realtime", about, opened)
+        });
     }
     #[cfg(target_os = "macos")]
     rows.push(crate::voice::microphone_check());
     #[cfg(not(target_os = "macos"))]
-    rows.push(line("microphone", Status::Warn, "Check microphone access in system settings.".into(), None));
+    rows.push(untested("microphone", Status::Warn, said!("core.microphone.look"), None));
     if demo || settings.private_mode {
-        rows.push(line("voice", Status::Warn, "Cloud voice is off in Demo or Private mode.".into(), None));
+        rows.push(untested("voice", Status::Warn, said!("core.setup.voice.off"), None));
         return rows;
     }
     let source = voice_setup::in_use(settings, &login_env::lookup, &SystemVault);
     if source == VoiceSource::Dictation {
-        rows.push(line("voice", Status::Ok, "Dictation selected. No cloud voice needed.".into(), None));
+        rows.push(line("voice", Status::Ok, said!("core.setup.voice.dictation"), None));
         return rows;
     }
-    let models = voice_setup::models(dir);
-    let (level, text) = match models {
-        Ok(m) if m.problem.is_none() && m.missing_bytes == 0 => (Status::Ok, "Local speech models installed."),
-        Ok(m) if m.missing_bytes > 0 => (Status::Missing, "Download the missing speech models under Voice."),
-        _ => (Status::Warn, "Could not check the local speech models. See Voice."),
-    };
-    rows.push(line("speech_models", level, text.into(), None));
+    rows.push(speech_models_line(voice_setup::models(dir).ok()));
     let key = voice_setup::key(source, settings, &login_env::lookup, &SystemVault);
-    let (level, message) = if key.state != voice_setup::KeyState::Ready {
-        (Status::Missing, format!("Check {} under Voice.", key.variables.join(", ")))
+    let id = source.id();
+    let about = |message: Said| said!("core.setup.voice.row", id = id, message = message);
+    rows.push(if key.state != voice_setup::KeyState::Ready {
+        let keys = said!("core.setup.voice.keys", variables = key.variables.join(", "));
+        line("voice", Status::Missing, about(keys), None)
     } else if matches!(source, VoiceSource::GptLive | VoiceSource::AsrChat) {
-        (Status::Warn, "Connection test unavailable for this voice.".to_string())
-    } else if online() {
-        connection_result(voice_setup::check_connection(dir, source, settings, &login_env::lookup, &SystemVault))
+        untested("voice", Status::Warn, about(said!("core.setup.connection.untestable")), None)
     } else {
-        (Status::Ok, "Configured. Connection not tested.".to_string())
-    };
-    rows.push(line("voice", level, format!("Voice ({}): {message}", source.id()), None));
+        let opened = online().then(|| voice_setup::check_connection(dir, source, settings, &login_env::lookup, &SystemVault));
+        session_line("voice", about, opened)
+    });
     rows
 }
 
-fn connection_result(result: Result<(), String>) -> (crate::doctor::Status, String) {
-    match result {
-        Ok(()) => (crate::doctor::Status::Ok, "Connected and closed.".into()),
-        Err(reason) => (crate::doctor::Status::Missing, reason),
+fn speech_models_line(found: Option<voice_setup::Models>) -> crate::doctor::Line {
+    use crate::doctor::{line, untested, Status};
+    match found {
+        Some(models) if models.missing_bytes > 0 => line("speech_models", Status::Missing, said!("core.setup.speechModels.missing"), None),
+        Some(models) if models.problem.is_none() => line("speech_models", Status::Ok, said!("core.setup.speechModels.installed"), None),
+        _ => untested("speech_models", Status::Warn, said!("core.setup.speechModels.unknown"), None),
+    }
+}
+
+/// The line about one session that was `opened` and closed, or that nobody asked to open. `about` names what it is with.
+fn session_line(name: &'static str, about: impl Fn(Said) -> Said, opened: Option<Result<(), impl Into<Said>>>) -> crate::doctor::Line {
+    use crate::doctor::{line, untested, Status};
+    match opened {
+        None => untested(name, Status::Ok, about(said!("core.setup.connection.notTested")), None),
+        Some(Ok(())) => line(name, Status::Ok, about(said!("core.setup.connection.ok")), None),
+        Some(Err(reason)) => line(name, Status::Missing, about(reason.into()), None),
     }
 }
 
 /// Opens one session with the voice in use and closes it. Rejects with why none opened.
 #[tauri::command]
-async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), String> {
+async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), Said> {
     let settings = app.state::<Core>().store.load();
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1537,7 +1560,7 @@ async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), String> 
 
 /// Keeps the workspace Qwen is reached in, for its voice and for tasks.
 #[tauri::command]
-fn save_qwen_workspace(app: AppHandle, core: tauri::State<'_, Core>, workspace: QwenWorkspace) -> Result<(), String> {
+fn save_qwen_workspace(app: AppHandle, core: tauri::State<'_, Core>, workspace: QwenWorkspace) -> Result<(), Said> {
     workspace.check()?;
     change_settings(app, core, |settings| settings.qwen_workspace = Some(workspace))
 }
@@ -1556,14 +1579,14 @@ fn voice_busy(core: tauri::State<'_, Core>) -> bool {
 
 /// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
 #[tauri::command]
-fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), String> {
+fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), Said> {
     let settings = core.store.load().with_voice_on(source)?;
     keep_settings(app, core, settings)
 }
 
 /// Keeps the mode the person picked in the overlay, for the next start.
 #[tauri::command]
-fn keep_mode(app: AppHandle, core: tauri::State<'_, Core>, mode: OverlayMode) -> Result<(), String> {
+fn keep_mode(app: AppHandle, core: tauri::State<'_, Core>, mode: OverlayMode) -> Result<(), Said> {
     change_settings(app, core, |settings| settings.mode = mode)
 }
 
@@ -1574,7 +1597,7 @@ fn keep_voice_pictures(
     core: tauri::State<'_, Core>,
     source: VoiceSource,
     pictures: VoicePictures,
-) -> Result<(), String> {
+) -> Result<(), Said> {
     change_settings(app, core, |settings| {
         settings.voice_pictures.insert(source, pictures);
     })
@@ -1582,7 +1605,7 @@ fn keep_voice_pictures(
 
 /// Which speech models are missing. It starts the bridge's Python, so it runs off the async threads.
 #[tauri::command]
-async fn voice_models(app: AppHandle) -> Result<voice_setup::Models, String> {
+async fn voice_models(app: AppHandle) -> Result<voice_setup::Models, Said> {
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || voice_setup::models(&dir))
         .await
@@ -1592,9 +1615,9 @@ async fn voice_models(app: AppHandle) -> Result<voice_setup::Models, String> {
 /// Fetches the missing speech models, telling every window how far it is, and `null` when it ends. The bridge looks for
 /// them once, when it starts, so it starts again after.
 #[tauri::command]
-async fn download_voice_models(app: AppHandle) -> Result<(), String> {
+async fn download_voice_models(app: AppHandle) -> Result<(), Said> {
     static ONE_AT_A_TIME: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
-    let _busy = ONE_AT_A_TIME.try_lock().map_err(|_| "The speech models are already downloading.")?;
+    let _busy = ONE_AT_A_TIME.try_lock().map_err(|_| said!("core.voice.downloading"))?;
     let dir = bridge_dir(app.path().resource_dir().ok());
     let teller = app.clone();
     let ended = tauri::async_runtime::spawn_blocking(move || {
@@ -1622,7 +1645,7 @@ static LOCAL_MODEL_LAST: tauri::async_runtime::Mutex<Option<LocalModelAnswer>> =
 struct LocalModelAnswer {
     when: std::time::Instant,
     background: bool,
-    answer: serde_json::Value,
+    answer: crate::doctor::Line,
 }
 
 impl LocalModelAnswer {
@@ -1635,7 +1658,7 @@ impl LocalModelAnswer {
 /// own checks. Answered to this window only: MCP clients never get it. The probe starts the bridge's Python and
 /// takes several seconds, so it runs off the async threads, one at a time, and its answer is kept for a minute.
 #[tauri::command]
-async fn local_model_status(app: AppHandle) -> serde_json::Value {
+async fn local_model_status(app: AppHandle) -> crate::doctor::Line {
     let mut last = LOCAL_MODEL_LAST.lock().await;
     let settings = app.state::<Core>().store.load();
     let background = cfg!(windows) && background_input(&settings, demo_from_env());
@@ -1649,8 +1672,7 @@ async fn local_model_status(app: AppHandle) -> serde_json::Value {
     })
     .await;
     match line {
-        Ok(line) => {
-            let answer = serde_json::json!({ "status": line.status.name(), "text": line.text, "fix": line.fix });
+        Ok(answer) => {
             *last = Some(LocalModelAnswer {
                 when: std::time::Instant::now(),
                 background,
@@ -1659,7 +1681,8 @@ async fn local_model_status(app: AppHandle) -> serde_json::Value {
             answer
         }
         Err(error) => {
-            serde_json::json!({ "status": "warn", "text": format!("Fast local model: not checked ({error})"), "fix": null })
+            let text = said!("settings.models.localUnchecked", reason = error.to_string());
+            crate::doctor::untested("local_model", crate::doctor::Status::Warn, text, None)
         }
     }
 }
@@ -1682,23 +1705,23 @@ fn set_start_at_login(app: AppHandle, on: bool) -> Result<(), String> {
 
 /// Async: listing starts the helper, which takes a moment.
 #[tauri::command]
-async fn list_running_apps(app: AppHandle) -> Result<Vec<String>, String> {
+async fn list_running_apps(app: AppHandle) -> Result<Vec<String>, Said> {
     running_apps::list(&bridge_dir(app.path().resource_dir().ok()))
 }
 
 /// Async: the check starts the helper, which takes a moment.
 #[tauri::command]
-async fn permission_status(app: AppHandle) -> Result<Permissions, String> {
+async fn permission_status(app: AppHandle) -> Result<Permissions, Said> {
     permissions::check(&bridge_dir(app.path().resource_dir().ok()))
 }
 
 #[tauri::command]
-async fn open_permission_guide(app: AppHandle) -> Result<(), String> {
+async fn open_permission_guide(app: AppHandle) -> Result<(), Said> {
     permissions::request(&bridge_dir(app.path().resource_dir().ok()))
 }
 
 #[tauri::command]
-async fn reset_permission(permission: permissions::Permission) -> Result<(), String> {
+async fn reset_permission(permission: permissions::Permission) -> Result<(), Said> {
     permissions::reset(permission)
 }
 
@@ -1822,7 +1845,7 @@ async fn setup_gaps(app: AppHandle) -> SetupGaps {
 
 /// Switches the saved model to Demo from the overlay panel so a person who skipped setup can try it safely.
 #[tauri::command]
-fn use_demo_model(app: AppHandle, core: tauri::State<'_, Core>) -> Result<(), String> {
+fn use_demo_model(app: AppHandle, core: tauri::State<'_, Core>) -> Result<(), Said> {
     change_settings(app, core, |settings| settings.model = crate::model_ref::ModelRef::demo())
 }
 
@@ -1917,6 +1940,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     let bar = bar.resizable(true);
     let bar = bar.build()?;
     round_corners(&bar);
+    follow_pointer(&bar);
     let told = app.clone();
     bar.on_window_event(move |event| {
         use tauri::WindowEvent::{Moved, ScaleFactorChanged};
@@ -1924,8 +1948,8 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
             tell_room(&told);
         }
     });
-    let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
-        .title("openSkydive ink")
+    // Windows that only show something: they never take a click or the keyboard.
+    let passive = |label: &str, page: &str| WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .transparent(true)
         .decorations(false)
         .always_on_top(true)
@@ -1935,10 +1959,13 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .focusable(false)
         .visible_on_all_workspaces(true)
-        // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
-        .content_protected(hidden_from_capture())
         .visible(false)
-        .build()?;
+        // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
+        .content_protected(hidden_from_capture());
+    let ink = passive(INK, "index.html?view=ink").title("openSkydive ink").build()?;
+    // On Linux the bar's buttons have the system's tooltips.
+    #[cfg(not(target_os = "linux"))]
+    above_the_dock(&passive(CHIP, "index.html?view=chip").title("openSkydive names").build()?.as_ref().window());
     WebviewWindowBuilder::new(app, MASCOT, WebviewUrl::App("index.html?view=mascot".into()))
         .title("openSkydive mascot")
         .transparent(true)
@@ -1959,7 +1986,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     build_mascot_menu(app)?;
     let ink = ink.as_ref().window();
     above_the_dock(&ink);
-    keep_click_through(&ink);
+    overlay_window::keep_passing_clicks(&ink);
     follow_compositor(&ink);
     for side in ring::SIDES {
         let strip = tauri::window::WindowBuilder::new(app, side)
@@ -1981,10 +2008,33 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         let strip = strip.inner_size(ring::BUILT_PX, ring::BUILT_PX).resizable(true);
         let strip = strip.build()?;
         above_the_dock(&strip);
-        keep_click_through(&strip);
+        overlay_window::keep_passing_clicks(&strip);
     }
     Ok(())
 }
+
+/// Tells the bar's page where the pointer is: the small bar never has the keyboard.
+#[cfg(target_os = "macos")]
+fn follow_pointer(bar: &WebviewWindow) {
+    let app = bar.app_handle().clone();
+    let asked = bar.with_webview(move |webview| {
+        let view = webview.inner().cast::<objc2::runtime::AnyObject>();
+        if view.is_null() {
+            return;
+        }
+        let tell = move |at: Option<(f64, f64)>| {
+            let _ = app.emit_to(BAR, "bar-pointer", at);
+        };
+        // SAFETY: the window's live web view, and Tauri runs this on the main thread.
+        unsafe { crate::pointer::follow(view, Box::new(tell)) };
+    });
+    if let Err(error) = asked {
+        eprintln!("openSkydive: the bar cannot follow the pointer: {error}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn follow_pointer(_bar: &WebviewWindow) {}
 
 /// Shows the four edge strips in the ring's colour, or hides them. A strip is a plain window with no web view.
 fn show_ring(app: &AppHandle, next: Ring) {
@@ -2003,91 +2053,20 @@ fn show_ring(app: &AppHandle, next: Ring) {
     for (strip, rect) in strips.iter().zip(rects) {
         let _ = strip.set_background_color(Some(color.into()));
         if !strip.is_visible().unwrap_or(false) {
-            let _ = show_click_through(strip);
+            let _ = overlay_window::show_passing_clicks(strip);
         }
         // Placed once it is up: at this level, showing it moves it off the top of the screen.
         let _ = strip.set_position(PhysicalPosition::new(rect.x, rect.y));
         let _ = strip.set_size(PhysicalSize::new(rect.w, rect.h));
-        opaque_layer(strip);
-    }
-}
-
-/// Windows: click-through makes a window layered (WS_EX_LAYERED), and a layered window that was never given its
-/// layer's opacity is not drawn at all: the strips were there, took no clicks, and showed nothing. They are solid.
-#[cfg(windows)]
-fn opaque_layer(win: &Window) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA};
-    if let Ok(hwnd) = win.hwnd() {
-        // SAFETY: the handle is this live window's; the call only sets its layer's opacity.
-        unsafe { SetLayeredWindowAttributes(hwnd.0 as _, 0, 255, LWA_ALPHA) };
-    }
-}
-
-#[cfg(not(windows))]
-fn opaque_layer(_win: &Window) {}
-
-/// Shows a window that never takes the mouse.
-fn show_click_through(win: &Window) -> tauri::Result<()> {
-    #[cfg(not(target_os = "linux"))]
-    win.set_ignore_cursor_events(true)?;
-    win.show()?;
-    // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
-    #[cfg(target_os = "linux")]
-    {
-        win.set_ignore_cursor_events(true)?;
-        pass_every_click(win);
-    }
-    Ok(())
-}
-
-/// On top of tao's click-through, which is set first and stays if this fails: an empty input shape, so the X server
-/// sends the window no click at all. tao's leaves the top-left pixel taking clicks (its "empty" shape is 1 by 1 px);
-/// an empty one is also what the screen stream's helper looks for before it lets an edge strip lie over the window
-/// it streams (`--own-pid` in bridge/native/screen-stream-linux). Should this not apply, the helper counts the strip
-/// as over the window, as before.
-#[cfg(target_os = "linux")]
-fn pass_every_click(win: &Window) {
-    let again = win.clone();
-    let queued = win.run_on_main_thread(move || {
-        // At idle priority: after the show and tao's click-through, queued before this on the main loop, so that
-        // neither runs after it (tao's would put its 1 by 1 px shape back).
-        gtk::glib::idle_add_local_once(move || {
-            use gtk::prelude::WidgetExt;
-            match again.gtk_window().ok().and_then(|gtk| gtk.window()) {
-                Some(window) => window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0),
-                None => eprintln!("openSkydive: {} has no X window to give an empty input shape", again.label()),
-            }
-        });
-    });
-    if let Err(error) = queued {
-        eprintln!("openSkydive: could not give {} an empty input shape: {error}", win.label());
     }
 }
 
 fn show_ink(ink: &Window) -> tauri::Result<()> {
-    show_click_through(ink)?;
+    overlay_window::show_passing_clicks(ink)?;
     // Placed once it is up: at this level, showing it moves it off the top of the screen.
     cover_screen(ink);
     Ok(())
 }
-
-/// Openbox reads a click-through shape only when it changes after the window manager takes the window, which is
-/// after `show` returns, so its frame would catch every click: set the shape again on the resize that follows.
-#[cfg(target_os = "linux")]
-fn keep_click_through(win: &Window) {
-    let again = win.clone();
-    win.on_window_event(move |event| {
-        if let tauri::WindowEvent::Resized(_) = event {
-            if again.is_visible().unwrap_or(false) {
-                let _ = again.set_ignore_cursor_events(true);
-                pass_every_click(&again);
-            }
-        }
-    });
-}
-
-#[cfg(not(target_os = "linux"))]
-fn keep_click_through(_win: &Window) {}
 
 /// Without a compositor, X draws the see-through ink as a black screen over everything, so it stays hidden there.
 #[cfg(target_os = "linux")]
@@ -2193,13 +2172,9 @@ fn round_corners(_window: &WebviewWindow) {}
 /// As `.mascot` in glass.css: the picture and its shadow, no larger, since the window takes clicks everywhere it covers.
 const MASCOT_PX: f64 = 136.0;
 
-/// Moves the bar and shows or hides the mascot, each only when its own setting changed.
+/// Shows or hides the mascot, only when its own setting changed.
 fn apply_look(app: &AppHandle, before: &Settings, after: &Settings) {
-    let change = before.look_change(after);
-    if change.moves_bar {
-        place_again(app);
-    }
-    if change.mascot {
+    if before.switches_mascot(after) {
         app.state::<Core>().mascot_away.lock().unwrap().switched();
         place_mascot(app);
     }
@@ -2227,7 +2202,7 @@ fn place_mascot(app: &AppHandle) {
     let away = *core.mascot_away.lock().unwrap();
     if mascot_shows(core.store.load().show_mascot, can_draw, away) {
         move_mascot(&mascot, &core);
-        show_passively(&mascot);
+        let _ = overlay_window::show(&mascot.as_ref().window());
         // Queued after the show, which Linux needs (tao#1409); asked here, a window just shown may still say hidden.
         let ring = core.marks.lock().unwrap().ring;
         let_clicks_past(&mascot, ring.agent_clicks());
@@ -2245,29 +2220,9 @@ fn let_agent_click_past_mascot(app: &AppHandle, ring: Ring) {
 }
 
 fn let_clicks_past(mascot: &WebviewWindow, on: bool) {
-    if let Err(error) = mascot.set_ignore_cursor_events(on) {
+    if let Err(error) = overlay_window::pass_clicks(&mascot.as_ref().window(), on) {
         eprintln!("openSkydive: could not change whether the mascot takes clicks: {error}");
     }
-    opaque_layer(&mascot.as_ref().window());
-}
-
-/// Where the tray icon is now, read from the system; none where it does not say (Linux).
-fn tray_icon_area(app: &AppHandle, bar: &WebviewWindow) -> Option<(Area, Area)> {
-    let rect = app.tray_by_id(TRAY)?.rect().ok().flatten()?;
-    let (work, scale) = if cfg!(windows) {
-        let pos = rect.position.to_physical::<f64>(bar.scale_factor().ok()?);
-        let monitor = bar.monitor_from_point(pos.x, pos.y).ok().flatten()?;
-        (logical_work_area(&monitor), monitor.scale_factor())
-    } else {
-        work_area(bar)?
-    };
-    let position = rect.position.to_logical::<f64>(scale);
-    let size = rect.size.to_logical::<f64>(scale);
-    if size.width <= 0.0 || size.height <= 0.0 {
-        return None;
-    }
-    let icon = Area { x: position.x, y: position.y, w: size.width, h: size.height, scale };
-    Some((icon, work))
 }
 
 /// The menu bar glyph: one colour, drawn as a template so macOS tints it for light and dark menu bars.
@@ -2394,7 +2349,7 @@ impl update::Host for UpdateHost {
         *self.0.state::<Core>().last_check.lock().unwrap() = outcome;
     }
     fn log(&self, error: &CheckError) {
-        eprintln!("openSkydive: update check: {error}");
+        eprintln!("openSkydive: update check: {}", error.said());
     }
 }
 
@@ -2500,16 +2455,21 @@ fn bind_shortcuts(app: &AppHandle, settings: &Settings) {
     bound.clear();
     let resolved = shortcuts::resolve(Platform::current(), &settings.shortcuts);
     let second = shortcuts::second_open_key(Platform::current(), &resolved);
-    let second = second.map(|keys| ("toggle".to_string(), keys.to_string()));
-    for (action, keys) in shortcuts::global_bindings(&resolved).into_iter().chain(second) {
+    let both = second.map(|keys| ("toggle".to_string(), keys.to_string()));
+    let mut refused = vec![];
+    for (action, keys) in shortcuts::global_bindings(&resolved).into_iter().chain(both) {
         match keys.parse::<Shortcut>() {
             Ok(shortcut) if registry.register(shortcut).is_ok() => {
                 bound.insert(shortcut.id(), action);
             }
-            _ => eprintln!("openSkydive: could not bind {keys} for {action}"),
+            _ => {
+                eprintln!("openSkydive: could not bind {keys} for {action}");
+                refused.push(keys);
+            }
         }
     }
     drop(bound);
+    note_key_trouble(app, |trouble| trouble.open = shortcuts::open_key_lost(&resolved, second, &refused));
     if esc_wanted(&core) {
         register_escape(app);
     }
@@ -2737,6 +2697,7 @@ pub fn run() {
                 focus: Mutex::new(system_focus()),
                 esc: Mutex::new(EscEsc::new()),
                 bound: Mutex::new(HashMap::new()),
+                key_trouble: Mutex::default(),
                 remote: Mutex::new(None),
                 pending_remote: remote::Waiting::default(),
                 pending_mode: remote::Waiting::default(),
@@ -2790,6 +2751,8 @@ pub fn run() {
             remote_declined,
             remote_mode_answered,
             place_bar,
+            show_chip,
+            hide_chip,
             begin_bar_drag,
             drag_bar,
             end_bar_drag,
@@ -2820,6 +2783,7 @@ pub fn run() {
             keep_mode,
             save_settings,
             get_bindings,
+            key_trouble,
             platform,
             record_history,
             list_history,
@@ -2883,12 +2847,27 @@ mod tests {
     }
 
     #[test]
-    fn setup_reports_a_failed_session_as_a_missing_requirement() {
-        let (status, text) = connection_result(Err("Check your key.".into()));
-        let row = crate::doctor::line("voice", status, text, None);
-        let value = serde_json::to_value(row).unwrap();
-        assert_eq!(value["status"], "missing");
-        assert_eq!(value["text"], "Check your key.");
+    fn setup_says_whether_a_session_was_opened_and_reports_a_failed_one_as_a_missing_requirement() {
+        let row = |opened: Option<Result<(), &str>>| {
+            let about = |message: Said| said!("core.setup.voice.row", id = "openai", message = message);
+            serde_json::to_value(session_line("voice", about, opened)).unwrap()
+        };
+        let read = |row: &serde_json::Value| (row["status"].clone(), row["tested"].clone(), row["text"]["text"].clone());
+        let said = |status: &str, tested: bool, text: &str| (status.into(), tested.into(), text.into());
+        assert_eq!(read(&row(None)), said("ok", false, "Voice (openai): Configured. Connection not tested."));
+        assert_eq!(read(&row(Some(Ok(())))), said("ok", true, "Voice (openai): Connected and closed."));
+        let failed = row(Some(Err("Check your key.")));
+        assert_eq!(read(&failed), said("missing", true, "Voice (openai): Check your key."));
+        assert_eq!(failed["text"]["say"]["values"]["message"], "Check your key.");
+    }
+
+    #[test]
+    fn setup_counts_the_speech_models_as_missing_only_when_a_download_would_help() {
+        let row = |missing_bytes, problem: Option<&str>| {
+            speech_models_line(Some(voice_setup::Models { missing_bytes, problem: problem.map(Said::from) })).text
+        };
+        assert_eq!([row(0, None), row(1, None), row(1, Some("p"))].map(|text| text.code().unwrap().rsplit('.').next().unwrap().to_string()), ["installed", "missing", "missing"]);
+        assert_eq!([row(0, Some("p")), speech_models_line(None).text].map(|text| text.code().map(String::from)), [Some("core.setup.speechModels.unknown".into()), Some("core.setup.speechModels.unknown".into())]);
     }
 
     #[test]
@@ -2982,7 +2961,7 @@ mod tests {
         let old = LocalModelAnswer {
             when: std::time::Instant::now(),
             background: false,
-            answer: serde_json::Value::Null,
+            answer: crate::doctor::line("local_model", crate::doctor::Status::Ok, "on".into(), None),
         };
         assert!(old.fresh_for(false));
         assert!(!old.fresh_for(true));
@@ -3076,7 +3055,7 @@ mod tests {
         fn get(&self, variable: &str) -> Option<String> {
             (variable == self.0).then(|| "test-key".into())
         }
-        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+        fn set(&self, _: &str, _: &str) -> Result<(), Said> {
             Err("not in this test".into())
         }
     }

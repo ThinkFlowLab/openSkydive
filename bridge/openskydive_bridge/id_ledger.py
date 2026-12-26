@@ -31,6 +31,11 @@ RENUMBERED_SAID = ("Discard all element numbers from before the reset. If this r
                    "new full tree, use its numbers directly. Otherwise read it with app.read(full=True). "
                    "Plan only the remaining steps from the current state.")
 
+# Before a request whose conversation has element numbers of an ended driver session, and none of this one: a task's end resets
+# the driver, and the model wrote the next task's first plan with the last one's numbers (4 of 8 refused, 12-25).
+OLD_NUMBERS_NOTE = ("Element numbers from earlier in this conversation are no longer current: use none of them. If a step must "
+                    "name an element, read its window first with app.read(full=True).\n\n")
+
 # After STALE_IDS when openSkydive read the window for the model (real_agent): nothing of the refused call was run.
 READ_FOR_YOU = ("\n(openSkydive made that read for you now, and ran nothing of the call. Only the numbers below are "
                 "current; those of every earlier read, of any app, are not. Check in it what was done already, then "
@@ -134,6 +139,7 @@ class IdLedger:
     _notice_due: bool = False
     _reread: bool = False  # a new read was due, for a refused call of this reply
     _superseded: bool = False  # and was begun: the reply's other calls were written before it
+    _outdated: bool = False  # the conversation was given numbers in a session that ended
     _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
 
     def know_apps(self, apps) -> None:
@@ -150,6 +156,7 @@ class IdLedger:
         """A new driver session: its worker reset, or its connection replaced or restarted. ``notice``: the next result
         says so; not for a worker that no task used (driver_warm.py)."""
         self.session += 1
+        self._outdated = self._outdated or bool(self._read)
         self._read, self._names = set(), {}  # app numbers are the session's too
         self._notice_due = self._notice_due or notice
 
@@ -174,6 +181,14 @@ class IdLedger:
         """The last task may have ended in a reply that was held back; this one's first look is before its first
         reply."""
         self._superseded = False
+
+    def new_conversation(self) -> None:
+        """The model is given none of the earlier tasks: it has no old numbers to be told of."""
+        self._outdated = False
+
+    def only_old_numbers(self) -> bool:
+        """Whether every element number the conversation has is of a driver session that ended."""
+        return self._outdated and not self._read
 
     def superseded(self) -> bool:
         return self._superseded

@@ -13,8 +13,9 @@ use crate::keys::{key_variable, KeySource, ServerVault};
 use crate::login_env;
 use crate::mcp_mode::after_flag;
 use crate::model_ref::ModelRef;
-use crate::permissions::{self, tcc_services, Permission, Permissions, HELPER_BUNDLE, SETUP_ITEM};
+use crate::permissions::{self, tcc_services, Permission, Permissions, HELPER_BUNDLE};
 use crate::providers::required_variable;
+use crate::said::{self, Said};
 
 const FLAG: &str = "--doctor";
 const PING: &str = "--ping";
@@ -83,7 +84,7 @@ pub fn linux_session(session_type: Option<&str>, wayland_display: Option<&str>, 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Desktop {
-    MacOs(Result<Permissions, String>),
+    MacOs(Result<Permissions, Said>),
     Linux(LinuxSession),
     Windows,
 }
@@ -91,7 +92,7 @@ pub enum Desktop {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Ping {
     pub ok: bool,
-    pub reason: String,
+    pub reason: Said,
 }
 
 /// Whether the agent would offer the local model's tools here (the bridge's `local_status`), with no user's
@@ -104,16 +105,16 @@ pub struct LocalModel {
     pub locate: bool,
     pub watch_and_click: bool,
     /// Why the first tool missing is not offered.
-    pub reason: Option<String>,
+    pub reason: Option<Said>,
     /// What the area mode does without the screen stream, and why there is none.
-    pub stream: Option<String>,
+    pub stream: Option<Said>,
 }
 
 /// What the bridge's Python found: each field is a problem in plain words, or none.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Probe {
-    pub runtime: Option<String>,
-    pub model: Option<String>,
+    pub runtime: Option<Said>,
+    pub model: Option<Said>,
     pub ping: Option<Ping>,
     /// None from a bridge that does not report it, or when its code did not load.
     #[serde(default)]
@@ -127,7 +128,7 @@ pub struct Facts {
     /// The variable the provider's key lives in, and where it was found.
     pub key: Option<(&'static str, Option<KeySource>)>,
     /// The probe's answer, or why it could not run.
-    pub probe: Result<Probe, String>,
+    pub probe: Result<Probe, Said>,
     pub ping_asked: bool,
     /// A checkout sets the runtime up with `scripts/start.sh`; an installed app brings its own.
     pub checkout: bool,
@@ -156,191 +157,169 @@ pub struct Line {
     /// A stable name scripts can match on, whatever the wording of `text` becomes.
     pub name: &'static str,
     pub status: Status,
-    pub text: String,
-    pub fix: Option<String>,
+    pub text: Said,
+    pub fix: Option<Said>,
+    /// Whether the check was made. Its status alone does not say so: a model that nothing asked for a reply is no fault.
+    pub tested: bool,
 }
 
-pub(crate) fn line(name: &'static str, status: Status, text: String, fix: Option<String>) -> Line {
-    Line { name, status, text, fix }
+pub(crate) fn line(name: &'static str, status: Status, text: Said, fix: Option<Said>) -> Line {
+    Line { name, status, text, fix, tested: true }
 }
 
-fn permission(name: &'static str, label: &str, granted: bool, pane: &str, which: Permission) -> Line {
+/// A line for a check that was not made; `text` says why.
+pub(crate) fn untested(name: &'static str, status: Status, text: Said, fix: Option<Said>) -> Line {
+    Line { tested: false, ..line(name, status, text, fix) }
+}
+
+/// The menu's item that opens the setup window, as the menu names it.
+fn setup_item() -> Said {
+    if cfg!(target_os = "macos") {
+        said!("native.menu.permissions")
+    } else {
+        said!("native.menu.setup")
+    }
+}
+
+fn permission(which: Permission, granted: bool) -> Line {
+    let (name, on, off, pane) = match which {
+        Permission::Accessibility => (
+            "accessibility_permission",
+            said!("core.setup.accessibility.on", helper = HELPER_APP),
+            said!("core.setup.accessibility.off", helper = HELPER_APP),
+            said!("core.setup.pane.accessibility"),
+        ),
+        Permission::Screen => (
+            "screen_recording_permission",
+            said!("core.setup.screen.on", helper = HELPER_APP),
+            said!("core.setup.screen.off", helper = HELPER_APP),
+            said!("core.setup.pane.screen"),
+        ),
+    };
     if granted {
-        return line(name, Status::Ok, format!("{label}: on for the agent's helper, {HELPER_APP}"), None);
+        return line(name, Status::Ok, on, None);
     }
     let reset: Vec<String> = tcc_services(which)
         .iter()
         .map(|service| format!("tccutil reset {service} {HELPER_BUNDLE}"))
         .collect();
-    let fix = format!(
-        "Open System Settings → Privacy & Security → {pane} and turn on {HELPER_APP}. \
-         The menu bar's Permissions and key… opens it for you. If it is already on, it may belong to \
-         another copy of {HELPER_APP}: run `{}`, then turn it on again.",
-        reset.join(" && ")
-    );
-    line(name, Status::Missing, format!("{label}: off for the agent's helper, {HELPER_APP}"), Some(fix))
+    let item = said!("native.menu.permissions");
+    let fix = said!("core.setup.permissionFix", pane = pane, helper = HELPER_APP, item = item, command = reset.join(" && "));
+    line(name, Status::Missing, off, Some(fix))
 }
 
 fn desktop_lines(desktop: &Desktop) -> Vec<Line> {
+    let session = |status, text, fix| vec![line("desktop_session", status, text, fix)];
     match desktop {
         Desktop::MacOs(Ok(granted)) => vec![
-            permission(
-                "accessibility_permission",
-                "Accessibility",
-                granted.accessibility,
-                "Accessibility",
-                Permission::Accessibility,
-            ),
-            permission(
-                "screen_recording_permission",
-                "Screen Recording",
-                granted.screen,
-                "Screen & System Audio Recording",
-                Permission::Screen,
-            ),
+            permission(Permission::Accessibility, granted.accessibility),
+            permission(Permission::Screen, granted.screen),
         ],
-        Desktop::MacOs(Err(error)) => vec![line("permissions", Status::Warn, format!("Permissions: {error}"), None)],
-        Desktop::Linux(LinuxSession::X11) => {
-            vec![line("desktop_session", Status::Ok, "Desktop session: X11".into(), None)]
+        Desktop::MacOs(Err(error)) => {
+            vec![untested("permissions", Status::Warn, said!("core.setup.permissions", error = error.clone()), None)]
         }
-        Desktop::Linux(LinuxSession::Wayland) => vec![line(
-            "desktop_session",
-            Status::Missing,
-            "Desktop session: Wayland, where the agent can't take screenshots, click or type".into(),
-            Some("Log out and pick an X11 session (\"GNOME on Xorg\" or \"Plasma (X11)\") at the login screen.".into()),
-        )],
-        Desktop::Linux(LinuxSession::NoDisplay) => {
-            vec![line(
-                "desktop_session",
-                Status::Warn,
-                "Desktop session: no display found in this terminal".into(),
-                None,
-            )]
+        Desktop::Linux(LinuxSession::X11) => session(Status::Ok, said!("core.setup.session.x11"), None),
+        Desktop::Linux(LinuxSession::Wayland) => {
+            session(Status::Missing, said!("core.setup.session.wayland"), Some(said!("core.setup.session.waylandFix")))
         }
+        Desktop::Linux(LinuxSession::NoDisplay) => session(Status::Warn, said!("core.setup.session.noDisplay"), None),
         Desktop::Windows => vec![],
     }
 }
 
-fn model_line(model: &ModelRef, probe: &Result<Probe, String>) -> Line {
-    match probe.as_ref().ok().and_then(|p| p.model.as_ref()) {
+fn model_line(model: &ModelRef, probe: &Result<Probe, Said>) -> Line {
+    let model = model.to_string();
+    match probe.as_ref().ok().and_then(|p| p.model.clone()) {
         Some(problem) => line(
             "model",
             Status::Missing,
-            format!("Model: {model}: {problem}"),
-            Some("Pick a model in Settings → Models.".into()),
+            said!("core.setup.model.problem", model = model, problem = problem),
+            Some(said!("core.setup.model.fix")),
         ),
-        None => line("model", Status::Ok, format!("Model: {model}"), None),
+        None => line("model", Status::Ok, said!("core.setup.model.set", model = model), None),
     }
 }
 
 fn key_line(provider: &str, key: Option<(&str, Option<KeySource>)>) -> Line {
+    let found = |text| line("model_key", Status::Ok, text, None);
     match key {
-        None => line("model_key", Status::Ok, format!("Model key: {provider} needs none"), None),
-        Some((variable, Some(KeySource::Environment))) => {
-            line("model_key", Status::Ok, format!("Model key: {variable} found in the environment"), None)
-        }
-        Some((variable, Some(KeySource::Keychain))) => {
-            line("model_key", Status::Ok, format!("Model key: {variable} found in the keychain"), None)
-        }
+        None => found(said!("core.setup.key.notNeeded", provider = provider)),
+        Some((variable, Some(KeySource::Environment))) => found(said!("core.setup.key.inEnvironment", variable = variable)),
+        Some((variable, Some(KeySource::Keychain))) => found(said!("core.setup.key.inKeychain", variable = variable)),
         Some((variable, None)) if required_variable(provider) != Some(variable) => {
-            line("model_key", Status::Ok, format!("Model key: {variable} not set for this server, and {provider} works without one"), None)
+            found(said!("core.setup.key.optional", variable = variable, provider = provider))
         }
-        Some((variable, None)) => line(
-            "model_key",
-            Status::Missing,
-            format!("Model key: {variable} not found in the keychain or the environment"),
-            Some(format!(
-                "Paste a key in the {} {SETUP_ITEM}, or set the {variable} environment variable.",
-                if cfg!(target_os = "macos") { "menu bar's" } else { "tray menu's" }
-            )),
-        ),
+        Some((variable, None)) => {
+            let fix = if cfg!(target_os = "macos") {
+                said!("core.setup.key.fixMenuBar", item = setup_item(), variable = variable)
+            } else {
+                said!("core.setup.key.fixTray", item = setup_item(), variable = variable)
+            };
+            line("model_key", Status::Missing, said!("core.setup.key.missing", variable = variable), Some(fix))
+        }
     }
 }
 
-fn runtime_line(probe: &Result<Probe, String>, checkout: bool, desktop: &Desktop) -> Line {
+fn runtime_line(probe: &Result<Probe, Said>, checkout: bool, desktop: &Desktop) -> Line {
     let problem = match probe {
         Err(error) => Some(error.clone()),
         Ok(found) => found.runtime.clone(),
     };
-    let fix = if checkout && matches!(desktop, Desktop::Windows) {
-        "Run scripts/setup-agent.ps1 in PowerShell to set up the agent."
-    } else if checkout {
-        "Run scripts/start.sh once to set up the agent."
-    } else {
-        "Reinstall openSkydive from the latest release."
+    let Some(problem) = problem else {
+        return line("agent_runtime", Status::Ok, said!("core.setup.runtime.ready"), None);
     };
-    match problem {
-        Some(problem) => line("agent_runtime", Status::Missing, format!("Agent runtime: {problem}"), Some(fix.into())),
-        None => line("agent_runtime", Status::Ok, "Agent runtime: ready".into(), None),
-    }
+    let fix = if checkout && matches!(desktop, Desktop::Windows) {
+        said!("core.setup.runtime.fixWindows")
+    } else if checkout {
+        said!("core.setup.runtime.fixCheckout")
+    } else {
+        said!("core.setup.runtime.fixInstalled")
+    };
+    line("agent_runtime", Status::Missing, said!("core.setup.runtime.problem", problem = problem), Some(fix))
 }
 
-fn ping_line(model: &ModelRef, probe: &Result<Probe, String>) -> Line {
+fn ping_line(model: &ModelRef, probe: &Result<Probe, Said>) -> Line {
     if model.is_demo() {
-        return line("model_reply", Status::Ok, "Model reply: not tried; Demo runs no model".into(), None);
+        return untested("model_reply", Status::Ok, said!("core.setup.reply.demo"), None);
     }
     match probe.as_ref().map(|p| p.ping.as_ref()) {
-        Err(_) => line(
-            "model_reply",
-            Status::Warn,
-            "Model reply: not tried, the agent runtime did not start".into(),
-            None,
-        ),
-        Ok(None) => line(
-            "model_reply",
-            Status::Warn,
-            "Model reply: not tried until the model and its key are set".into(),
-            None,
-        ),
-        Ok(Some(ping)) if ping.ok => line("model_reply", Status::Ok, format!("Model reply: {model} answered"), None),
-        Ok(Some(ping)) => line(
-            "model_reply",
-            Status::Missing,
-            format!("Model reply: {}", ping.reason),
-            Some(ping.reason.clone()),
-        ),
+        Err(_) => untested("model_reply", Status::Warn, said!("core.setup.reply.noRuntime"), None),
+        Ok(None) => untested("model_reply", Status::Warn, said!("core.setup.reply.notReady"), None),
+        Ok(Some(ping)) if ping.ok => {
+            line("model_reply", Status::Ok, said!("core.setup.reply.answered", model = model.to_string()), None)
+        }
+        Ok(Some(ping)) => {
+            let reason = ping.reason.clone();
+            line("model_reply", Status::Missing, said!("core.setup.reply.failed", reason = reason.clone()), Some(reason))
+        }
     }
 }
 
 /// The local model: optional, so it is never "missing"; off is a warning with the way to turn it on.
-pub fn local_model_line(probe: &Result<Probe, String>, checkout: bool) -> Line {
+pub fn local_model_line(probe: &Result<Probe, Said>, checkout: bool) -> Line {
+    const NAME: &str = "local_model";
     let Some(found) = probe.as_ref().ok().and_then(|p| p.local_model.as_ref()) else {
-        return line(
-            "local_model",
-            Status::Warn,
-            "Fast local model: not checked, the agent runtime did not start".into(),
-            None,
-        );
+        return untested(NAME, Status::Warn, said!("core.setup.localModel.noRuntime"), None);
     };
-    let reason = found.reason.as_deref().unwrap_or("no reason given");
+    let given = found.reason.as_ref().map(Said::english);
+    let reason = found.reason.clone().unwrap_or_else(|| said!("core.setup.localModel.noReason"));
     // The bridge's reasons name a checkout's commands (bridge/.venv, scripts/…), which an installed app has not.
-    let checkout_only = !checkout && (reason.contains("bridge/.venv") || reason.contains("scripts/"));
-    let guide = if checkout { LOCAL_MODEL_CHECKOUT } else { LOCAL_MODEL_INSTALLED };
-    let fix = Some(if checkout_only {
-        format!("The command above is for a checkout. For the installed app, see {guide}")
+    let names_checkout = given.is_some_and(|reason| reason.contains("bridge/.venv") || reason.contains("scripts/"));
+    let fix = Some(if checkout {
+        said!("core.setup.localModel.fix", guide = LOCAL_MODEL_CHECKOUT)
+    } else if names_checkout {
+        said!("core.setup.localModel.fixInstalled", guide = LOCAL_MODEL_INSTALLED)
     } else {
-        format!("To turn on the fast local model, see {guide}")
+        said!("core.setup.localModel.fix", guide = LOCAL_MODEL_INSTALLED)
     });
     if !found.agent {
-        return line("local_model", Status::Warn, format!("Fast local model: not used: {reason}."), fix);
+        return line(NAME, Status::Warn, said!("core.setup.localModel.notUsed", reason = reason), fix);
     }
-    match (found.locate, found.watch_and_click) {
-        (true, true) => {
-            let stream = found.stream.as_deref().map(|effect| format!("; {effect}")).unwrap_or_default();
-            line(
-                "local_model",
-                Status::Ok,
-                format!("Fast local model: on (locate and watch_and_click; the model loads at its first use){stream}."),
-                None,
-            )
-        }
-        (true, false) => line(
-            "local_model",
-            Status::Warn,
-            format!("Fast local model: locate is on; watch_and_click is off: {reason}."),
-            fix,
-        ),
-        _ => line("local_model", Status::Warn, format!("Fast local model: off: {reason}."), fix),
+    match (found.locate, found.watch_and_click, found.stream.clone()) {
+        (true, true, None) => line(NAME, Status::Ok, said!("core.setup.localModel.on"), None),
+        (true, true, Some(effect)) => line(NAME, Status::Ok, said!("core.setup.localModel.onWith", effect = effect), None),
+        (true, false, _) => line(NAME, Status::Warn, said!("core.setup.localModel.locateOnly", reason = reason), fix),
+        _ => line(NAME, Status::Warn, said!("core.setup.localModel.off", reason = reason), fix),
     }
 }
 
@@ -363,7 +342,7 @@ pub fn report(lines: &[Line], ping_asked: bool) -> (String, bool) {
     for check in lines {
         let _ = writeln!(text, "{:<8} {}", check.status.name(), check.text);
     }
-    let fixes: Vec<&String> = lines.iter().filter_map(|check| check.fix.as_ref()).collect();
+    let fixes: Vec<&Said> = lines.iter().filter_map(|check| check.fix.as_ref()).collect();
     if fixes.is_empty() {
         text.push_str("\nEverything openSkydive needs is in place.\n");
     } else {
@@ -391,8 +370,8 @@ pub fn json_report(lines: &[Line]) -> (String, bool) {
             serde_json::json!({
                 "name": check.name,
                 "status": check.status.name(),
-                "text": check.text,
-                "fix": check.fix,
+                "text": check.text.english(),
+                "fix": check.fix.as_ref().map(Said::english),
             })
         })
         .collect();
@@ -404,7 +383,7 @@ pub fn json_report(lines: &[Line]) -> (String, bool) {
 
 /// The probe's JSON line, among whatever else the runtime printed.
 pub fn parse_probe(output: &str) -> Option<Probe> {
-    output.lines().rev().find_map(|line| serde_json::from_str(line).ok())
+    output.lines().rev().find_map(said::read)
 }
 
 fn desktop(bridge_dir: &Path) -> Desktop {
@@ -434,10 +413,10 @@ pub fn probe(
     given: Vec<(String, String)>,
     asked: Options,
     background: bool,
-) -> Result<Probe, String> {
+) -> Result<Probe, Said> {
     let mut invocation = probe_invocation(bridge_dir, model, asked.ping, cfg!(windows), background);
     invocation.env.extend(given);
-    let missing = || format!("not found or not working at {}", invocation.program.display());
+    let missing = || said!("core.setup.runtime.notWorking", path = invocation.program.display().to_string());
     let output = login_env::output_within(invocation.command(), PROBE_TIMEOUT).ok_or_else(missing)?;
     parse_probe(&output).ok_or_else(missing)
 }

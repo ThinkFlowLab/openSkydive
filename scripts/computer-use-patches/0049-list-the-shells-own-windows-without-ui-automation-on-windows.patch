@@ -1,0 +1,548 @@
+What: on Windows, listing the apps no longer asks UI Automation for the desktop's windows. That list was there for the
+  windows that EnumWindows leaves out: those of the Shell's own layers, such as the Start menu, Search and
+  notifications. On some computers UI Automation needs 1.1 to 1.6 s to find that no window follows the last one,
+  although every window answers within milliseconds. The driver gave it 1.2 s in a process of its own, and stopped that
+  process when the time was over, so the next listing began again. Such a listing also was marked incomplete, and
+  callers refuse to go on with an incomplete one, for example to confirm that an app has started.
+  FindWindowEx walks over all top-level windows, those included, in under 1 ms. UI Automation's entries were used only
+  when they had the handle of a top-level window, so the walk has every window that list could add. The separate process
+  is gone. The walk breaks when the window in hand closes; it is then begun again, and after five broken walks
+  the listing is marked incomplete. It still is when EnumWindows fails.
+  Measured on one such computer (Windows 10, a new driver each time, 10 each): a driver's first listing took 1546 to
+  1579 ms before and 358 to 430 ms after, a later one 1212 to 1222 ms before and 7 to 17 ms after, with the same
+  windows. What is left of the first is starting the reader and the process that looks up application names.
+  A visible window of the Shell that EnumWindows left out was in both the walk and UI Automation's list.
+Default behaviour changed: no for ordinary windows, which come from EnumWindows as before. A window of the Shell's own
+  layers is listed at once, also where UI Automation was too slow. The Shell's input helpers without any area, which UI
+  Automation leaves out too, are not listed.
+Systems: Windows (native C#).
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it leaves out 0025 and 0046, next to whose
+  tests this patch adds its own).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0048)
+Upstream: TODO
+Remove when: the pinned commit no longer waits for UI Automation's list of the desktop's windows.
+Test: tests/native/windows/WindowWalkTests.cs
+
+diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
+index 46b0897..7ad4739 100644
+--- a/os_adapter/windows/Sources/Objects/NativeStore.cs
++++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
+@@ -357,7 +357,7 @@ namespace ComputerUse.Windows
+             int primaryCount;
+             bool primaryComplete;
+             var current = NativeWindowDiscovery.Collect(r, notes, out primaryCount, out primaryComplete,
+-                                                        accessibility, captureDeadline);
++                                                        accessibility);
+             // Absence from the visible directory does not end a window's life.
+             // Preserve its selector through hide/show and discovery failures;
+             // retire only when the native identity actually becomes invalid.
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 2f7b515..764dd78 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -43,7 +43,7 @@ namespace ComputerUse.Windows
+         internal bool NeedsRestart
+         {
+             get {
+-                return rootProbe.Blocked || NativeWindowDiscovery.RequiresRestart || events.NeedsRestart;
++                return rootProbe.Blocked || events.NeedsRestart;
+             }
+         }
+ 
+@@ -216,7 +216,6 @@ namespace ComputerUse.Windows
+             nativeValuesByObject.Clear();
+             rangeNodes.Clear();
+             store.Release();
+-            NativeWindowDiscovery.Release();
+         }
+ 
+         public void Dispose()
+@@ -227,14 +226,7 @@ namespace ComputerUse.Windows
+             }
+             finally
+             {
+-                try
+-                {
+-                    store.CloseApplicationNames();
+-                }
+-                finally
+-                {
+-                    NativeWindowDiscovery.Close();
+-                }
++                store.CloseApplicationNames();
+             }
+         }
+ 
+diff --git a/os_adapter/windows/Sources/Runtime/Program.cs b/os_adapter/windows/Sources/Runtime/Program.cs
+index 81770aa..5e2deee 100644
+--- a/os_adapter/windows/Sources/Runtime/Program.cs
++++ b/os_adapter/windows/Sources/Runtime/Program.cs
+@@ -45,8 +45,6 @@ namespace ComputerUse.Windows
+         {
+             Console.InputEncoding = new UTF8Encoding(false);
+             Console.OutputEncoding = new UTF8Encoding(false);
+-            if (args.Length == 1 && args[0] == "--window-directory-worker")
+-                return NativeWindowDiscovery.RunWorker();
+             if (args.Length == 1 && args[0] == "--application-name-worker")
+                 return NativeApplicationNames.RunWorker();
+             try
+diff --git a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
+index bc726a0..cafc6c8 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
+@@ -2,42 +2,23 @@
+ 
+ using System;
+ using System.Collections.Generic;
+-using System.Windows.Automation;
++using System.Runtime.InteropServices;
+ 
+ namespace ComputerUse.Windows
+ {
+     // Discovery returns native handles, not UIA objects or input permission.
+-    // Optional desktop UIA metadata has its own windowless MTA process. Its
+-    // timeout must not retire the process holding a selected window's objects.
+-    // Only scalars cross this boundary; their native lifetimes are rechecked.
+     internal static class NativeWindowDiscovery
+     {
+-        internal sealed class Candidate
+-        {
+-            internal IntPtr Handle;
+-            internal uint Pid;
+-            internal long Generation;
+-        }
+-
+-        internal sealed class Snapshot
+-        {
+-            internal readonly List<Candidate> Windows = new List<Candidate>();
+-            internal readonly List<string> Notes = new List<string>();
+-        }
+-
+-        static readonly object gate = new object ();
+-        const int SupplementMs = 1200, CapturePublicationMs = 200;
+-        static INativeWorkerProcess supplement;
+-        static long sequence;
+-        static bool unavailableForLease;
+-        internal static bool RequiresRestart { get; private set; }
++        [DllImport("user32.dll")]
++        static extern IntPtr GetDesktopWindow();
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+ 
+         internal static bool NeedsDesktopSupplement(string kind, string rootWindow, bool accessibility)
+         {
+             // A surfaces query already names its application. EnumWindows plus
+             // foreground discovery supplies HWNDs; NativeRootProbe enriches the
+-            // selected app's roots independently. Unrelated desktop providers
+-            // cannot improve those roots and must not consume their budget.
++            // selected app's roots independently.
+             return kind == "applications" && accessibility && rootWindow == null;
+         }
+ 
+@@ -56,211 +37,24 @@ namespace ComputerUse.Windows
+             return Native.DwmGetWindowAttribute(handle, 14, out cloaked, 4) != 0 || cloaked == 0;
+         }
+ 
+-        static Snapshot Uia()
+-        {
+-            var result = new Snapshot();
+-            try
+-            {
+-                var desktop = UiaElement.RootElement;
+-                var cache = UiaClient.Cache(new[] { AutomationElement.NativeWindowHandleProperty.Id, AutomationElement.ProcessIdProperty.Id }, true);
+-                {
+-                    var children = desktop.Snapshot(cache).CachedChildren;
+-                    if (children.Length > 512)
+-                        result.Notes.Add("UIA desktop directory limited to 512 entries.");
+-                    for (int n = 0; n < Math.Min(children.Length, 512); n++)
+-                    {
+-                        try
+-                        {
+-                            var cached = children[n];
+-                            var h = new IntPtr(Convert.ToInt64(cached.GetCachedPropertyValue(AutomationElement.NativeWindowHandleProperty)));
+-                            if (h == IntPtr.Zero)
+-                            {
+-                                NativeReadStore.Note(result.Notes, "A UIA desktop entry has no native window handle; it cannot yet be selected as a working window.");
+-                                continue;
+-                            }
+-
+-                            if (!Visible(h))
+-                                continue;
+-                            // Do not map an unrelated provider to its host by a
+-                            // name/rectangle heuristic. HWND + live PID agree.
+-                            uint pid = Native.PID(h);
+-                            var reportedPid = Convert.ToInt32(cached.GetCachedPropertyValue(AutomationElement.ProcessIdProperty));
+-                            if (pid == 0 || reportedPid <= 0 || pid != (uint)reportedPid)
+-                            {
+-                                NativeReadStore.Note(result.Notes, "A UIA desktop entry has conflicting native process identity.");
+-                                continue;
+-                            }
+-
+-                            if (Native.GetAncestor(h, 2) != h)
+-                                continue;
+-                            result.Windows.Add(new Candidate { Handle = h, Pid = pid, Generation = Native.Generation(h) });
+-                        }
+-                        catch (Exception error)
+-                        {
+-                            NativeReadStore.Note(result.Notes, "UIA desktop entry unavailable: " + error.Message);
+-                        }
+-                    }
+-                }
+-            }
+-            catch (Exception error)
+-            {
+-                NativeReadStore.Note(result.Notes, "UIA desktop enumeration unavailable: " + error.Message);
+-            }
+-
+-            return result;
+-        }
+-
+-        internal static long WorkerRequest(string line)
+-        {
+-            var frame = Wire.Object(Wire.Serializer().DeserializeObject(line));
+-            Wire.Keys(frame, "id");
+-            return (long)Wire.Num(frame, "id", 1, 9007199254740991, true);
+-        }
+-
+-        internal static Snapshot WorkerReply(string line, long expected, Dictionary<IntPtr, long> before)
+-        {
+-            var frame = Wire.Object(Wire.Serializer().DeserializeObject(line));
+-            Wire.Keys(frame, "id,windows,notes");
+-            if ((long)Wire.Num(frame, "id", 1, 9007199254740991, true) != expected)
+-                throw new InvalidOperationException("directory worker response identity mismatch");
+-            var rows = Wire.Array(frame["windows"]);
+-            var messages = Wire.Array(frame["notes"]);
+-            if (rows.Length > 512 || messages.Length > 128)
+-                throw new InvalidOperationException("directory worker response exceeded its metadata budget");
+-            var result = new Snapshot();
+-            foreach (var row in rows)
+-            {
+-                var item = Wire.Object(row);
+-                Wire.Keys(item, "handle,pid");
+-                var h = new IntPtr((long)Wire.Num(item, "handle", -9007199254740991, 9007199254740991, true));
+-                if (h == IntPtr.Zero)
+-                    throw new InvalidOperationException("directory worker returned no native handle");
+-                uint pid = (uint)Wire.Num(item, "pid", 1, UInt32.MaxValue, true);
+-                long generation;
+-                before.TryGetValue(h, out generation);
+-                result.Windows.Add(new Candidate { Handle = h, Pid = pid, Generation = generation });
+-            }
+-
+-            foreach (var message in messages)
+-            {
+-                var text = message as string;
+-                if (text == null || text.Length > 4096)
+-                    throw new InvalidOperationException("directory worker returned an invalid note");
+-                result.Notes.Add(text);
+-            }
+-
+-            return result;
+-        }
+-
+-        internal static int RunWorker()
+-        {
+-            // Program's MTA entry point reaches this before window/event/input
+-            // initialization. This private protocol has no action command.
+-            string line;
+-            while ((line = Console.ReadLine()) != null)
+-            {
+-                long id = WorkerRequest(line);
+-                var value = Uia();
+-                Console.WriteLine(Wire.Json(Wire.Obj("id", id, "windows", value.Windows.ConvertAll(item => Wire.Obj("handle", item.Handle.ToInt64(), "pid", item.Pid)).ToArray(), "notes", value.Notes)));
+-                Console.Out.Flush();
+-            }
+-
+-            return 0;
+-        }
+-
+-        static bool StopSupplement()
++        // The visible windows that EnumWindows leaves out. UIA's desktop list has
++        // them as well, but some computers need more than a second to end it.
++        static List<IntPtr> Supplement(List<string> notes)
+         {
+-            if (supplement == null)
+-                return true;
+-            if (!supplement.Stop())
+-            {
+-                RequiresRestart = true;
+-                return false;
+-            }
+-
+-            supplement.Dispose();
+-            supplement = null;
+-            return true;
+-        }
+-
+-        internal static void Release()
+-        {
+-            lock (gate)
+-            {
+-                unavailableForLease = false;
+-            }
+-        }
+-
+-        internal static void Close()
+-        {
+-            lock (gate)
+-            {
+-                if (!StopSupplement())
+-                    throw new Failure("observation_unavailable", "directory worker cleanup could not be confirmed");
+-            }
+-        }
+-
+-        internal static Snapshot Supplement(Request request, List<string> notes, double? captureDeadline = null,
+-                                            Func<INativeWorkerProcess> createWorker = null)
+-        {
+-            lock (gate)
+-            {
+-                if (RequiresRestart || unavailableForLease)
+-                {
+-                    NativeReadStore.Note(notes, "UIA desktop metadata supplement is unavailable in this read lease; using native window discovery without repeating it.");
+-                    return null;
+-                }
+-
+-                try
+-                {
+-                    request.Check();
+-                    double until = Math.Min(request.Deadline, Wire.Now + SupplementMs);
+-                    if (captureDeadline.HasValue)
+-                    {
+-                        // Leave time for confirmed helper exit, Win32 rows, and delivery of the pixels.
+-                        until = Math.Min(until, captureDeadline.Value - NativeChildProcess.StopConfirmationMs - CapturePublicationMs);
+-                        if (until <= Wire.Now)
+-                        {
+-                            NativeReadStore.Note(notes, "UIA desktop metadata supplement skipped to preserve the captured pixels and native window catalogue.");
+-                            return null;
+-                        }
+-                    }
+-
+-                    var before = Native.GenerationSnapshot();
+-                    if (supplement == null)
+-                        supplement = createWorker == null ? new NativeChildProcess("--window-directory-worker") : createWorker();
+-                    long id = ++sequence;
+-                    supplement.Send(Wire.Obj("id", id));
+-                    while (Wire.Now < until)
+-                    {
+-                        request.Check();
+-                        int wait = (int)Math.Ceiling(Math.Max(0, Math.Min(20, until - Wire.Now)));
+-                        string line = supplement.Poll(wait);
+-                        if (line != null)
+-                        {
+-                            request.Check();
+-                            return WorkerReply(line, id, before);
+-                        }
+-                    }
+-
+-                    throw new NativeFieldUnavailable("timeout", captureDeadline.HasValue
+-                        ? "UIA desktop enumeration exceeded its capture metadata budget"
+-                        : "UIA desktop enumeration exceeded its isolated 1200 ms budget");
+-                }
+-                catch (Exception error)
+-                {
+-                    unavailableForLease = true;
+-                    StopSupplement();
+-                    request.Check();
+-                    NativeReadStore.Note(notes, "UIA desktop enumeration unavailable: " + error.Message + "; native window identities and independent target root collection remain available.");
+-                    return null;
+-                }
+-            }
++            IntPtr desktop = GetDesktopWindow();
++            bool complete;
++            var all = NativeWindowWalk.Run(after => FindWindowEx(desktop, after, null, null),
++                handle => Native.IsWindow(handle) && Native.GetAncestor(handle, 2) == handle, out complete);
++            if (!complete)
++                NativeReadStore.Note(notes, "The walk over the Shell's own windows did not reach its end; directory coverage is incomplete.");
++            // The Shell keeps input helpers without any area, which show nothing.
++            Native.RECT box;
++            return all.FindAll(handle => Visible(handle) && Native.GetWindowRect(handle, out box) &&
++                                         box.Right > box.Left && box.Bottom > box.Top);
+         }
+ 
+         internal static List<IntPtr> Collect(Request request, List<string> notes, out int primaryCount,
+-                                             out bool primaryComplete, bool accessibility = true,
+-                                             double? captureDeadline = null)
++                                             out bool primaryComplete, bool supplement = true)
+         {
+             request.Check();
+             var handles = new List<IntPtr>();
+@@ -280,23 +74,11 @@ namespace ComputerUse.Windows
+             if (Visible(root) && seen.Add(root))
+                 handles.Insert(0, root);
+             primaryCount = handles.Count;
+-            var extra = accessibility ? Supplement(request, notes, captureDeadline) : null;
+-            if (extra != null)
++            if (supplement)
+             {
+-                foreach (string note in extra.Notes)
+-                    NativeReadStore.Note(notes, note);
+-                foreach (var item in extra.Windows)
+-                {
+-                    request.Check();
+-                    if (Native.Generation(item.Handle) != item.Generation || Native.PID(item.Handle) != item.Pid || !Visible(item.Handle) || Native.GetAncestor(item.Handle, 2) != item.Handle)
+-                    {
+-                        NativeReadStore.Note(notes, "A UIA-discovered window changed before directory assembly.");
+-                        continue;
+-                    }
+-
+-                    if (seen.Add(item.Handle))
+-                        handles.Add(item.Handle);
+-                }
++                foreach (var handle in Supplement(notes))
++                    if (seen.Add(handle))
++                        handles.Add(handle);
+             }
+ 
+             return handles;
+diff --git a/os_adapter/windows/Sources/Windowing/NativeWindowWalk.cs b/os_adapter/windows/Sources/Windowing/NativeWindowWalk.cs
+new file mode 100644
+index 0000000..128fdad
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeWindowWalk.cs
+@@ -0,0 +1,49 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++
++namespace ComputerUse.Windows
++{
++    // EnumWindows leaves out the windows of the Shell's own layers, such as
++    // the Start menu, Search and notifications. FindWindowEx walks over them
++    // too, each from the one before it, so a window that closes meanwhile
++    // breaks the walk. A broken walk is begun again, never taken for the end.
++    internal static class NativeWindowWalk
++    {
++        internal const int Attempts = 5, MaxWindows = 65536;
++
++        // "next" gives the window after this one, and zero after the last or
++        // for a handle that is no longer in the walk; "listed" tells which.
++        internal static List<IntPtr> Run(Func<IntPtr, IntPtr> next, Func<IntPtr, bool> listed, out bool complete)
++        {
++            var found = new List<IntPtr>();
++            var seen = new HashSet<IntPtr>();
++            complete = false;
++            for (int attempt = 0; attempt < Attempts && !complete; attempt++)
++            {
++                var walked = new HashSet<IntPtr>();
++                IntPtr last = IntPtr.Zero;
++                while (walked.Count < MaxWindows)
++                {
++                    IntPtr window = next(last);
++                    if (window == IntPtr.Zero)
++                    {
++                        // A desktop without any window is no credible answer.
++                        complete = last != IntPtr.Zero && listed(last);
++                        break;
++                    }
++
++                    // A window that moved in the order can lead back to an earlier one.
++                    if (!walked.Add(window))
++                        break;
++                    if (seen.Add(window))
++                        found.Add(window);
++                    last = window;
++                }
++            }
++
++            return found;
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index e39faca..2ec7c9a 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1583,6 +1583,7 @@ namespace ComputerUse.Windows
+             HeldDragTests.Run();
+             AppHeldDragTests.Run();
+             ShellWindowTests.Run();
++            WindowWalkTests.Run();
+             GeometryRecoveryTests.Run();
+             WindowLifetimeTests.Run();
+             PreviewHandoff.Check(false);
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index 42673aa..1d622e5 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -11,6 +11,7 @@
+     <Compile Include="$(NativeSources)/Objects/NativeObservationScope.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeProcessLifetime.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
+diff --git a/tests/native/windows/WindowWalkTests.cs b/tests/native/windows/WindowWalkTests.cs
+new file mode 100644
+index 0000000..c121436
+--- /dev/null
++++ b/tests/native/windows/WindowWalkTests.cs
+@@ -0,0 +1,68 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    internal static class WindowWalkTests
++    {
++        static readonly List<int> desktop = new List<int>();
++
++        // As FindWindowEx: the window after this one, and zero after the last or for one that is gone.
++        static IntPtr Next(IntPtr after)
++        {
++            int at = after == IntPtr.Zero ? 0 : desktop.IndexOf(after.ToInt32()) + 1;
++            return (after != IntPtr.Zero && at == 0) || at >= desktop.Count ? IntPtr.Zero : new IntPtr(desktop[at]);
++        }
++
++        static bool Listed(IntPtr window) { return desktop.Contains(window.ToInt32()); }
++
++        static string Walk(Func<IntPtr, IntPtr> next, out bool complete)
++        {
++            return String.Join(" ", NativeWindowWalk.Run(next, Listed, out complete).Select(h => h.ToInt32()));
++        }
++
++        static void Show(params int[] windows) { desktop.Clear(); desktop.AddRange(windows); }
++
++        internal static void Run()
++        {
++            bool complete;
++            Show(1, 2, 3);
++            Require(Walk(Next, out complete) == "1 2 3" && complete, "every window is listed in order");
++
++            // The window in hand closes: the walk must not end there and miss the ones behind it.
++            bool closed = false;
++            Require(Walk(after => {
++                if (after.ToInt32() == 2 && !closed) { closed = true; desktop.Remove(2); }
++                return Next(after);
++            }, out complete) == "1 2 3" && complete, "a walk that a closing window broke is begun again");
++
++            // A window comes to the front during the walk, so the order leads to it twice.
++            Show(1, 2, 3);
++            int calls = 0;
++            Require(Walk(after => ++calls == 4 ? new IntPtr(1) : Next(after), out complete) == "1 2 3" && complete,
++                    "a walk that comes back to a window is begun again, and lists each window once");
++
++            // It never gets to an end: what was found is given, and not called complete.
++            Show(1, 2, 3);
++            int next = 10;
++            Require(Walk(after => {
++                if (after.ToInt32() == 2) { desktop[1] = next++; return IntPtr.Zero; }
++                if (after.ToInt32() >= 10) { desktop[1] = next++; return IntPtr.Zero; }
++                return Next(after);
++            }, out complete).StartsWith("1 2") && !complete, "a walk that is broken each time is not complete");
++            Show(1, 2);
++            Require(Walk(after => new IntPtr(after.ToInt32() == 1 ? 2 : 1), out complete) == "1 2" && !complete,
++                    "a walk in a circle ends and is not complete");
++            Show();
++            Require(Walk(Next, out complete) == "" && !complete, "no window at all is not a complete answer");
++        }
++
++        static void Require(bool value, string message)
++        {
++            if (!value) throw new Exception(message);
++        }
++    }
++}

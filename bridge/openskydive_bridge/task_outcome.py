@@ -8,10 +8,12 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Iterator
+from functools import reduce
 from typing import NamedTuple
 
 from .element_labels import MAX_TEXT, result_text, without_element_reads
 from .gate import input_taken, is_input
+from .messages import Message
 from .plan_steps import caption_fields
 from .quoted_text import closed_quotes
 from .voice_numbers import han_digits, joined_signs
@@ -215,14 +217,14 @@ def app_blocker(request: str, result) -> str:
             boxes = re.findall(r"(?im)^\s*\d+ (?:textbox|edit|编辑|文本输入区) (?:\([^\n)]*\) )?"
                                r"(?:Message|消息|输入消息), Value:([^\n]*)", tree)
             if len(boxes) == 1 and boxes[0].strip() in ("", '""'):
-                return "微信消息框仍为空，请检查联系人和草稿。" if "微信" in request else "The WeChat message box is empty. Check the recipient and draft."
+                return Message("failed.wechatEmpty")
         elif re.search(r"发送|发.{0,80}消息|\bsend\b", request, re.I) and re.search(
                 r"(?im)^\s*\d+ (?:alert|警告) (?:发送失败|Message not sent|Send failed)\b", tree):
-            return "微信提示发送失败，请先核对会话。" if "微信" in request else "WeChat reported a failed send. Check the conversation."
+            return Message("failed.wechatNotSent")
     if project and app.startswith("intellij idea"):
         if re.search(r"(?i)No (?:SDK|JDK) selected|未选择 ?(?:SDK|JDK)", tree) and re.search(
                 r"(?im)^\s*\d+ (?:button|按钮) (?:\((?:reported )?disabled\) (?:Create|创建)|(?:Create|创建), (?:disabled|不可用))", tree):
-            return "项目尚未创建，请先选择 SDK。" if "项目" in request else "Select an SDK before creating the project."
+            return Message("failed.noSdk")
     return ""
 
 
@@ -548,11 +550,14 @@ class TaskOutcome:
             return None
         if "overwrite" in self.asking:
             place = path or self.shared_app or ""
-            return f"覆盖已有内容 {place}".strip() if self.chinese else f"Overwrite existing content {place}".strip()
+            asked = Message("ask.overwriteAt", place=place) if place else Message("ask.overwrite")
+            return asked.worded(f"覆盖已有内容 {place}".strip()) if self.chinese else asked
         if all(re.search(_ACTIONS[action], title, re.I) for action in self.asking):
             return title
-        actions = "和".join(_NAMES[a] for a in self.asking) if self.chinese else " and ".join(self.asking).capitalize()
-        return f"{actions} （{title}）" if self.chinese else f"{actions} ({title})"
+        actions = reduce(lambda first, second: Message("ask.both", first=first, second=second),
+                         (Message(f"allow.{action}") for action in self.asking))
+        asked = Message("ask.named", action=actions, step=title)
+        return asked.worded(f"{'和'.join(_NAMES[a] for a in self.asking)} （{title}）") if self.chinese else asked
 
     def refusal(self, code: str, labels: str, title: str = "") -> str | None:
         self.asking = []
@@ -617,12 +622,11 @@ class TaskOutcome:
                         'use .perform_action("AXPress") on that checkbox, then read the full tree to verify.')
         return None
 
-    def failure(self) -> str | None:
+    def failure(self) -> Message | None:
         if self.blocked_action:
-            return (f"已阻止未要求的{_NAMES[self.blocked_action]}，请核对编辑内容。" if self.chinese else
-                    f"An unrequested {self.blocked_action} was blocked. Check the edited text.")
+            return Message(f"failed.blocked{self.blocked_action.capitalize()}")
         if (self.calc or self.sum_display) and not self.targets.get("calculation"):
-            return "未能核实计算器中的算式和结果。"
+            return Message("failed.sumUnchecked")
         if not all(self.targets.values()):
-            return "未能核实所有字段和选项都已按要求设置。"
+            return Message("failed.formUnchecked")
         return None

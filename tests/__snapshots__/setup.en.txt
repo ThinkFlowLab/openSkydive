@@ -44,10 +44,13 @@ Not now
 - Already on? That switch may belong to another copy of Jiuwen CUA. Reset it, then turn it on again.
 + Reset. Drag Jiuwen CUA from the guide into the list, then turn it on.
 
-## permissions unread
+## permissions, not set up
 Finish setting up
 Couldn't check permissions: run scripts/start.sh once to set up the agent.
 Close
+
+## permissions unread
+(as before, but)
 
 ## what runs the tasks
 openSkydive
@@ -281,7 +284,7 @@ Step 1 of 1 · Ready
 You're set
 openrouter/anthropic/claude-haiku-5.5 saved. Connection not tested.
 A first task to try
-In the panel, pick “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
+In the bar, type “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
 Press
 ⌥Space
 , then say or type what to do.
@@ -344,7 +347,7 @@ Step 1 of 1 · Ready
 You're set
 openrouter/anthropic/claude-haiku-5.5 saved. Connection not tested.
 A first task to try
-In the panel, pick “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
+In the bar, type “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
 Press
 ⌥Space
 , then say or type what to do.
@@ -364,7 +367,7 @@ Step 3 of 3 · Ready
 You're set
 Connection verified. ollama/m1 replied.
 A first task to try
-In the panel, pick “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
+In the bar, type “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
 Press
 Alt+Space
 , then say or type what to do.

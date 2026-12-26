@@ -43,8 +43,8 @@ describe("the bar that is open while the language changes", () => {
       localStorage.setItem("openskydive.starPrompt", "2");
       const root = page();
       const show = createView(root, () => {}, () => NO_KEY_LABELS, true, async () => [], undefined, async () => {});
-      let state: OverlayState = initialState({ uiLocale: locales[0]!, defaultView: "panel" });
-      for (const input of inputs) show((state = reduce(state, input)));
+      let state: OverlayState = initialState({ uiLocale: locales[0]! });
+      for (const input of inputs) show((state = { ...reduce(state, input), view: "panel" }));
       for (const uiLocale of locales) show({ ...state, uiLocale });
       await flush();
       expect(root.lang).toBe(locales.at(-1));
@@ -128,7 +128,7 @@ describe("the setup window that is open while the language changes", () => {
     await press(root, CARD.cloud);
     await press(root, "form button[type=submit]");
     await change(api);
-    answer([{ name: "model_reply", status: "ok", text: "fine", fix: null }]);
+    answer([{ name: "model_reply", status: "ok", text: "fine", fix: null, tested: true }]);
     await flush();
     expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Connection verified");
   });
@@ -171,7 +171,7 @@ describe("dictation", () => {
     stop(): void {}
   }
   const listening = (locale: UiLocale): { link: VoiceLink; source: WebSpeechSource } => {
-    const source = new WebSpeechSource({ SpeechRecognition: Recognition }, "en-US", false, () => textIn(locale).dictation);
+    const source = new WebSpeechSource({ SpeechRecognition: Recognition }, "en-US", false, () => locale);
     const link = new VoiceLink(source, { heard: () => {}, submit: () => {} });
     link.update(reduce(initialState({ uiLocale: locale }), { type: "ui/open" }));
     return { link, source };
@@ -187,14 +187,13 @@ describe("dictation", () => {
     }
   });
 
-  it("says in the new language why Windows has no dictation", () => {
-    let locale: UiLocale = "en";
-    const source = new WebSpeechSource({ SpeechRecognition: Recognition }, "en-US", true, () => textIn(locale).dictation);
+  it.each(LOCALES)("says in the interface's language that Windows is not connected yet (%s)", (locale) => {
+    const source = new WebSpeechSource({ SpeechRecognition: Recognition }, "en-US", true, () => locale);
     source.start(() => {});
     Recognition.last.onerror!({ error: "network" });
-    expect(source.reason).toBe(textIn("en").dictation.windowsUnavailable);
-    locale = "zh-CN";
-    expect(source.reason).toBe(textIn("zh-CN").dictation.windowsUnavailable);
+    Recognition.last.onend!();
+    expect(source.stopped).toBe(textIn(locale).dictation.connecting);
+    source.stop();
   });
 
   it.each(LOCALES)("says why a short sentence did not run in the interface's language (%s)", (locale) => {

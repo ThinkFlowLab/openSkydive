@@ -20,6 +20,7 @@ from .instant import (
     InstantTiming,
     abort_message,
 )
+from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 from .run_log import RunLog
 
@@ -30,7 +31,7 @@ def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
 
 
 def _error_text(content: tuple[Mapping[str, Any], ...]) -> str:
-    return _joined_text(content).replace("\n", " ") or "The instant desktop action failed."
+    return _joined_text(content).replace("\n", " ") or Message("failed.instantFailed")
 
 
 def _parse_outcome(content: tuple[Mapping[str, Any], ...]) -> tuple[str, str]:
@@ -241,7 +242,7 @@ class InstantAgent:
                 outcome = "uncertain"
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                raise AgentFailed(execution.note or "Timed out after sending input; the action may or may not have run.")
+                raise AgentFailed(Message("failed.instantUnsure"))  # its note is for a model
 
             if execution.is_error:
                 outcome = "error"

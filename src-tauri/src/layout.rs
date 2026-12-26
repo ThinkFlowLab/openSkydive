@@ -80,22 +80,6 @@ pub fn corner_origin(work_area: Area, size: f64) -> (f64, f64) {
     (work_area.x + work_area.w - inset, work_area.y + work_area.h - inset)
 }
 
-pub const POPOVER_GAP: f64 = 6.0;
-
-/// Where a popover goes for a tray icon: below it when the icon is in the top half, above it otherwise,
-/// centred on the icon but kept inside the work area.
-pub fn popover_origin(icon: Area, work_area: Area, width: f64, height: f64) -> (f64, f64) {
-    let centred = icon.x + icon.w / 2.0 - width / 2.0;
-    let x = centred.min(work_area.x + work_area.w - width).max(work_area.x);
-    let icon_at_top = icon.y + icon.h / 2.0 < work_area.y + work_area.h / 2.0;
-    let y = if icon_at_top {
-        (icon.y + icon.h + POPOVER_GAP).max(work_area.y)
-    } else {
-        icon.y - height - POPOVER_GAP
-    };
-    (x, y.max(work_area.y))
-}
-
 /// The most room the bar has on the given work area: its page lays out within it.
 pub fn bar_room(work_area: Area) -> (f64, f64) {
     (work_area.w, work_area.h - GAP_BELOW_MENU_BAR)
@@ -182,6 +166,33 @@ fn clamp_spot(spot: Spot, area: Area, width: f64, height: f64) -> Spot {
 pub fn spot_origin(spot: Spot, area: Area, width: f64, height: f64) -> (f64, f64) {
     let kept = clamp_spot(spot.seen_from(area), area, width, height);
     (kept.centre_x - width / 2.0, kept.top)
+}
+
+/// Room around the chip for its shadow: `CHIP_MARGIN` in src/ui/chips.ts.
+pub const CHIP_MARGIN: f64 = 14.0;
+/// Between the bar and a chip that goes above it.
+const CHIP_GAP: f64 = 6.0;
+
+/// The name of the button under the pointer, in pixels from the bar's top left corner.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Chip {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Where the chip's window goes: on the bar's screen, below its button, and above the bar where there is no room under it.
+/// A chip meant for beside the bar goes above it at the screen's edge, or it would lie on the button it names.
+pub fn chip_placement(bar: Placement, chip: &Chip, area: Area) -> Placement {
+    let right = area.x + area.w - chip.width;
+    let x = (bar.0 + chip.x).min(right).max(area.x);
+    let above = bar.1 - CHIP_GAP - chip.height;
+    let squeezed = chip.x >= bar.2 && bar.0 + chip.x > right;
+    let below = bar.1 + if squeezed { bar.3 + CHIP_GAP } else { chip.y };
+    let y = if below + chip.height > area.y + area.h || (squeezed && above >= area.y) { above } else { below };
+    (x - CHIP_MARGIN, y - CHIP_MARGIN, chip.width + 2.0 * CHIP_MARGIN, chip.height + 2.0 * CHIP_MARGIN)
 }
 
 pub fn spot_of((x, y, w, _): Placement, scale: f64) -> Spot {
@@ -330,55 +341,33 @@ mod tests {
         assert_eq!(bar_origin(SCREEN, 2000.0).0, 0.0);
     }
 
-    const MAC_ICON: Area = Area {
-        x: 1200.0,
-        y: 0.0,
-        w: 24.0,
-        h: 24.0,
-        scale: 1.0,
-    };
-    const WINDOWS_ICON: Area = Area {
-        x: 1700.0,
-        y: 1050.0,
-        w: 24.0,
-        h: 30.0,
-        scale: 1.0,
-    };
-    const FULL_HD: Area = Area {
-        x: 0.0,
-        y: 0.0,
-        w: 1920.0,
-        h: 1040.0,
-        scale: 1.0,
-    };
 
     #[test]
-    fn a_tall_popover_never_starts_above_the_monitor() {
-        let icon = Area { x: 16.0, y: 920.0, w: 20.0, h: 20.0, scale: 1.25 };
-        let work = Area { x: 0.0, y: 100.0, w: 1200.0, h: 820.0, scale: 1.25 };
-        assert_eq!(popover_origin(icon, work, 680.0, 820.0).1, work.y);
+    fn a_chip_goes_under_its_button_and_stays_on_the_bars_screen() {
+        let chip = |x, y| Chip { text: "Stop".into(), x, y, width: 90.0, height: 24.0 };
+        let right = SCREEN.x + SCREEN.w;
+        let bottom = SCREEN.y + SCREEN.h;
+        let size = (90.0 + 2.0 * CHIP_MARGIN, 24.0 + 2.0 * CHIP_MARGIN);
+        let at = |x: f64, y: f64| (x - CHIP_MARGIN, y - CHIP_MARGIN, size.0, size.1);
+        assert_eq!(chip_placement((400.0, 100.0, 400.0, 48.0), &chip(300.0, 46.0), SCREEN), at(700.0, 146.0));
+        assert_eq!(chip_placement((right - 400.0, 100.0, 400.0, 48.0), &chip(350.0, 46.0), SCREEN), at(right - 90.0, 146.0));
+        assert_eq!(chip_placement((SCREEN.x, 100.0, 400.0, 48.0), &chip(-20.0, 46.0), SCREEN), at(SCREEN.x, 146.0));
+        assert_eq!(chip_placement((400.0, bottom - 70.0, 400.0, 48.0), &chip(300.0, 46.0), SCREEN), at(700.0, bottom - 24.0));
+        assert_eq!(chip_placement((400.0, bottom - 48.0, 400.0, 48.0), &chip(300.0, 46.0), SCREEN), at(700.0, bottom - 78.0));
     }
 
     #[test]
-    fn a_popover_hangs_below_an_icon_at_the_top() {
-        assert_eq!(popover_origin(MAC_ICON, SCREEN, 400.0, 100.0), (1012.0, 30.0));
-    }
-
-    #[test]
-    fn a_popover_sits_above_an_icon_at_the_bottom() {
-        assert_eq!(popover_origin(WINDOWS_ICON, FULL_HD, 400.0, 100.0), (1512.0, 944.0));
-    }
-
-    #[test]
-    fn a_popover_stays_on_screen_at_the_right_edge() {
-        let corner = Area {
-            x: 1430.0,
-            y: 0.0,
-            w: 24.0,
-            h: 24.0,
-            scale: 1.0,
+    fn a_chip_beside_the_bar_leaves_it_at_the_screens_edge_and_never_covers_its_button() {
+        let (right, bottom) = (SCREEN.x + SCREEN.w, SCREEN.y + SCREEN.h);
+        let beside = |from_right: f64, top: f64, tall: f64| {
+            let (x, y, ..) = chip_placement((right - 400.0 - from_right, top, 400.0, tall), &Chip { text: "Expand".into(), x: 400.0, y: 13.0, width: 90.0, height: 24.0 }, SCREEN);
+            (x + CHIP_MARGIN, y + CHIP_MARGIN)
         };
-        assert_eq!(popover_origin(corner, SCREEN, 400.0, 100.0).0, 1040.0);
+        assert_eq!(beside(90.0, 100.0, 200.0), (right - 90.0, 113.0), "just room beside it");
+        assert_eq!(beside(89.0, 100.0, 200.0), (right - 90.0, 70.0), "above it");
+        assert_eq!(beside(0.0, SCREEN.y + 30.0, 200.0), (right - 90.0, SCREEN.y), "just room above it");
+        assert_eq!(beside(0.0, SCREEN.y + 29.0, 200.0), (right - 90.0, SCREEN.y + 235.0), "below all of it");
+        assert_eq!(beside(0.0, bottom - 60.0, 60.0), (right - 90.0, bottom - 90.0));
     }
 
     #[test]
@@ -431,30 +420,6 @@ mod tests {
     fn a_corner_square_keeps_its_gap_on_each_screen() {
         assert_eq!(corner_origin(SCREEN, 120.0), (1304.0, 764.0));
         assert_eq!(corner_origin(RIGHT_SCREEN, 120.0), (3224.0, 944.0));
-    }
-
-    #[test]
-    fn a_popover_stays_on_screen_when_the_menu_bar_has_slid_away() {
-        let slid_up = Area {
-            x: 700.0,
-            y: -49.0,
-            w: 24.0,
-            h: 24.0,
-            scale: 1.0,
-        };
-        assert_eq!(popover_origin(slid_up, SCREEN, 400.0, 100.0).1, SCREEN.y);
-    }
-
-    #[test]
-    fn a_popover_stays_on_screen_at_the_left_edge() {
-        let corner = Area {
-            x: 0.0,
-            y: 0.0,
-            w: 24.0,
-            h: 24.0,
-            scale: 1.0,
-        };
-        assert_eq!(popover_origin(corner, SCREEN, 400.0, 100.0).0, 0.0);
     }
 
     #[test]

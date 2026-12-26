@@ -12,8 +12,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address: they go there then.
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
-  names and its number of open windows, not their window titles), and, when the request names one app, that app's
-  accessibility text, read before the model asks for it. When a step names an app that is not found, the names of the
+  names and its number of open windows, not their window titles), on Windows the name of your default browser (so that
+  "the browser" opens that one; only the name, which openSkydive asks Windows for at each task's start and writes to no log itself), and, when the request names one app, that app's
+  accessibility text, read before the model asks for it. When a step names an app that is not found (on Windows also when not every installed app could be checked for that name), the names of the
   running and installed apps go to the model with the error, so that it can use the right one. On Windows openSkydive reads
   the installed apps' names from the Start menu's list of apps for that error: names, not paths, at most about
   6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name
@@ -33,6 +34,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   computer: on Windows when a spoken request names an app that has no open window, on Linux each time it lists the apps, in every task and also with
   `OPENSKYDIVE_OPEN_FIRST=0`. On Linux it also reads their environment, and keeps only the variable that names the menu
   entry a process was started from. The paths and that variable are not sent or logged.
+  For a Store app that Windows keeps in memory, it also reads whether Windows has suspended the process and the
+  application IDs of the windows on your virtual desktops, for this check only. They are not sent or logged.
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
   When the app is started with `OPENSKYDIVE_GATEWAY_URL` set (your shell profile alone does not count,
   [models](models.md)), a provider with a key is reached at that address instead:
@@ -303,7 +306,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 - **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
   cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
-  recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
+  recognition, which may send your audio to Microsoft; type instead to keep it local. While that service is
+  not connected, openSkydive also measures how loud the microphone is, on this computer, to know if you spoke too early.
+  On Linux, voice works
   only where WebKitGTK has speech recognition.
 
 ## Cloud voice
@@ -420,7 +425,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     The connection stays open as GPT Realtime's does and is replaced after 25 minutes (OpenRouter ends one at 30).
   - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word kept on your computer: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
-    sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
+    sentence), and nothing between sentences. A sound under 0.6 s that you make over the app's voice, such as a hum, a
+    cough or "no", also goes while a task runs or a request waits, without a picture. It stays on your computer when
+    nothing runs or waits. Short status lines (a task is running, paused) and the answers to the model's own calls.
     When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
     your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
     ("停一下", "暂停", "wait") are recognised on your Mac and are not sent, unless you had already paused the task, or nothing runs, starts or waits and you

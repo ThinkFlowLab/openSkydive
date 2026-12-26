@@ -1,5 +1,6 @@
 import type { OverlayState, Phase } from "./overlayState";
-import { adoptedRequest, isRunning, isTyping, taskMode } from "./overlayState";
+import { bridgeWords } from "./bridgeWords";
+import { adoptedRequest, isRunning, isTyping, sayOf, taskMode } from "./overlayState";
 import type { OverlayMode } from "./protocol";
 
 export interface HistoryRecord {
@@ -25,14 +26,16 @@ export type WindowEffect =
 function outcomeOf(prev: OverlayState, next: OverlayState): HistoryRecord["outcome"] | null {
   if (!isRunning(prev.phase)) return null;
   if (next.phase === "done" || next.phase === "failed") return next.phase;
-  if (next.phase === "stopped" || next.phase === "idle") return "stopped";
+  // "prompt": another request takes its place at once.
+  if (next.phase === "stopped" || next.phase === "idle" || next.phase === "prompt") return "stopped";
   return null;
 }
 
 function record(prev: OverlayState, next: OverlayState): WindowEffect[] {
   const outcome = outcomeOf(prev, next);
   if (outcome === null || prev.task === null) return [];
-  const summary = outcome === "stopped" ? "" : next.message;
+  const say = sayOf(next, "message");
+  const summary = outcome === "stopped" ? "" : (say && bridgeWords(say, next.uiLocale)) ?? next.message;
   // The running state holds the elapsed time: stopping a task forgets it in the next state.
   const entry = { task: prev.task, request: adoptedRequest(prev), mode: taskMode(prev), outcome, summary, steps: prev.steps.length, durationMs: Math.max(0, Math.round(prev.elapsedMs)) };
   return [{ type: "record", entry }];

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultBindings } from "../src/core/shortcuts";
+import { defaultBindings, NO_KEY_TROUBLE } from "../src/core/shortcuts";
 import type { HistoryItem, KeyStatus, Settings, SettingsApi } from "../src/settings/api";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
@@ -8,7 +8,7 @@ import { createSettingsView, type SettingsView } from "../src/settings/settingsV
 const KEY = "fake-key-for-a-test";
 const STORED: Settings = {
   model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" }, savedModels: [], customAddress: null, serverAddresses: {}, qwenWorkspace: null, taskModel: "configured",
-  appearance: "pill", showMascot: true, defaultView: "pill", mode: "act", micOn: true, confirmRisky: true, confirmAll: false,
+  showMascot: true, mode: "act", micOn: true, keepListening: false, confirmRisky: true, confirmAll: false,
   pauseOnInput: true, voiceApprovals: true, voiceSource: "dictation", voiceOn: null, voicePictures: {},
   language: "auto", backgroundInput: false, privateMode: false, privateApp: null, keepHistory: true, mcpEnabled: false,
   shortcuts: {}, showShortcutHints: true, checkUpdates: true, setupSeen: true,
@@ -32,6 +32,7 @@ const api: SettingsApi = {
     settings = structuredClone(next);
   },
   bindings: async () => defaultBindings("mac"),
+  keyTrouble: async () => NO_KEY_TROUBLE,
   platform: () => "mac",
   history: async () => entries,
   clearHistory: async () => {},
@@ -60,7 +61,7 @@ const api: SettingsApi = {
   voiceInUse: async () => "dictation",
   runningApps: async () => [],
   checkSetup: async () => [],
-  localModelStatus: async () => ({ status: "ok", text: localModel, fix: null }),
+  localModelStatus: async () => ({ status: "ok", text: localModel, fix: null, tested: true }),
   startAtLogin: async () => false,
   setStartAtLogin: async () => {},
 };

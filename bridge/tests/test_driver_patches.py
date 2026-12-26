@@ -13,6 +13,7 @@ import pytest
 
 from openskydive_bridge import doctor, driver_options, driver_patches
 from openskydive_bridge.failure import reason_for
+from openskydive_bridge.messages import Message
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 
 pytestmark = pytest.mark.driver_patches
@@ -206,7 +207,7 @@ def test_the_user_is_told_which_setting_names_the_python_that_cannot_be_asked(mo
     for ask in (driver_patches.require, driver_patches.driver_source, driver_patches.offers_element_baseline):
         with pytest.raises(AgentFailed) as failed:
             ask()
-        assert reason_for(failed.value) == driver_patches.UNREADABLE.format(why=why)
+        assert reason_for(failed.value) == Message("failed.driverUnreadable", why=why)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")

@@ -38,11 +38,11 @@ from .hands_off import POINTER_EVERY, HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .pointer import Box
-from .run import CALL_ENDED, Run
+from .run import CALL_ENDED, NOTHING_CHANGED, Run
 from .runs_commands import Reader
 
 TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
-BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
+BRAIN_PRIVATE = Message("failed.privateMode")
 
 log = logging.getLogger(__name__)
 
@@ -53,9 +53,9 @@ APP_INPUT_TAKES_OVER = sys.platform.startswith("linux")
 DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
 PAUSED_BY_USER = Message("paused.byButton")
-DRIVING_OFF = "This bridge cannot be driven by another agent"
-NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
-RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
+DRIVING_OFF = Message("failed.notDriven")
+NO_LIVE_VOICE = Message("voiceOff.notSetUp")
+RUNNING_REFUSAL = Message("voiceOff.taskRuns")
 # The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
 # is the conversation preview and is none of them.
 # The ones that may answer a question on screen: their transcript is checked against this computer's own recognizer,
@@ -108,11 +108,9 @@ def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
 
 
 
-DEVICE_FAILED = ("Cloud voice stopped. Allow Microphone in System Settings → Privacy & Security, check audio devices, "
-                 "then turn Cloud voice on again.")
+DEVICE_FAILED = Message("voiceOff.noMicrophone")
 # Windows asks desktop apps no question: the switch for all of them in Settings decides.
-DEVICE_FAILED_WINDOWS = ("Cloud voice stopped. Turn on \"Let desktop apps access your microphone\" in Settings → Privacy & "
-                         "security → Microphone, check audio devices, then turn Cloud voice on again.")
+DEVICE_FAILED_WINDOWS = Message("voiceOff.noMicrophoneWindows")
 PLATFORM = sys.platform
 
 
@@ -123,7 +121,8 @@ def device_failure(reason: object, denied: object) -> str:
     if denied is True or not isinstance(reason, str) or not reason.strip():
         return DEVICE_FAILED_WINDOWS if PLATFORM == "win32" else DEVICE_FAILED
     text = " ".join(reason.split())[:240].rstrip(" .")
-    return f"Cloud voice stopped: {text}. Check audio devices, then turn Cloud voice on again."
+    text = reason.worded(text) if isinstance(reason, Message) else text
+    return Message("voiceOff.deviceFailed", why=text)
 
 
 @dataclass
@@ -228,6 +227,7 @@ class Session:
             "get_ready": self._get_ready,
             "voice_queue_wait": self._voice_queue_wait,
             "voice_sound": self._voice_sound,
+            "voice_number_answer": self._voice_number_answer,
             "private_mode": self._private_mode,
         }
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
@@ -448,17 +448,17 @@ class Session:
 
         async def recheck() -> str | None:
             if self._private:
-                return "Not run: Private mode turned on before the shortcut was sent."
+                return Message("done.privateNow")
             if self._instant_target is None:
                 return "Not run: the target window could not be verified before sending the shortcut."
             try:
                 current = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
             except TimeoutError:
-                return "Not run: timed out verifying the target window before sending the shortcut."
+                return Message("done.lateCheck")
             except Exception:  # noqa: BLE001 - target lookup errors fail closed
                 return "Not run: the target window could not be verified before sending the shortcut."
             if self._private:
-                return "Not run: Private mode turned on before the shortcut was sent."
+                return Message("done.privateNow")
             return instant_mod.target_matches(step.target, current, self._scope)
 
         def save_binding(app_id: int, window_ref: int) -> None:
@@ -581,7 +581,7 @@ class Session:
         """Start a task whose steps come from another agent, one step command at a time."""
         self._clear_instant_cache()
         if self._driving is None:
-            self._emit(Event("failed", {"task": command.task, "reason": DRIVING_OFF, "detail": "nothing changed"}))
+            self._emit(Event("failed", {"task": command.task, "reason": DRIVING_OFF, "detail": NOTHING_CHANGED}))
             return
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
@@ -614,7 +614,7 @@ class Session:
         if "task" in command.fields and self._running() and self._run.task != command.task:
             return
         self._clear_instant_cache()
-        reason = command.fields.get("reason")
+        reason = command.said("reason")
         await self._end_run(Run.stopped if reason is None else lambda run: run.incomplete(reason))
         # With no task going too: what an earlier task's code left running in the driver's worker ends.
         clear = getattr(self._agent, "clear", None)
@@ -674,6 +674,12 @@ class Session:
         if self.live is not None:
             self.live.wait_for_guide(command.on)
 
+    async def _voice_number_answer(self, command: Command) -> None:
+        if self._hands_off is not None:
+            self._hands_off.started()
+        if self.live is not None:
+            self.live.answer_number(command.id, command.yes)
+
     async def _voice_sound(self, command: Command) -> None:
         if self.live is not None:
             self.live.set_sound(command.on)
@@ -684,7 +690,7 @@ class Session:
 
     async def _device_failed(self, command: Command) -> None:
         if self.live is not None and self.live.on:
-            await self.live.turn_off(device_failure(command.fields.get("reason"), command.fields.get("denied")))
+            await self.live.turn_off(device_failure(command.said("reason"), command.fields.get("denied")))
 
     async def _private_mode(self, command: Command) -> None:
         """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once,
@@ -712,13 +718,13 @@ class Session:
         provider = command.fields.get("voice_provider", "gemini")
         if provider == "gpt-live":
             if command.fields.get("voice_continuous") is not True:
-                return "GPT-Live needs your permission to stream the microphone continuously."
+                return Message("voiceOff.gptLiveAsks")
             if self.live is None or provider not in self.live.providers:
-                return "GPT-Live needs OPENAI_API_KEY outside Demo mode."
+                return Message("voiceOff.gptLiveKey")
             if not live_openai.installed():
-                return "For the GPT-Live preview, start with scripts/start.sh --gpt-live (bridge[gpt-live])."
+                return Message("voiceOff.gptLiveExtra")
         elif "voice_continuous" in command.fields:
-            return "Continuous microphone streaming requires an explicit GPT-Live selection."
+            return Message("voiceOff.gptLiveOnly")
         if self.live is None:
             return NO_LIVE_VOICE
         return self.live.select_provider(provider) or self.live.missing_local()
@@ -747,6 +753,7 @@ class Session:
         self._voice_answers = self.live.provider in ANSWERING_EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
         self.live.set_sound(command.fields.get("voice_sound") is not False)
+        self.live.shows_number = "voice_number" in command.fields.get("ui", ())
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
         self.live.language = picked_language(command.fields.get("language"))
         self.live.turn_on(unheard=command.fields.get("voice_unheard") is True)
@@ -1024,7 +1031,7 @@ class Session:
         if self._nobody_sees_it:
             return  # nobody would see the run: it does not begin
         if self._brain_stopped and not isinstance(agent, Driver):
-            self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
+            self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": NOTHING_CHANGED}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
         self._instant_agent = agent if isinstance(agent, InstantAgent) else None

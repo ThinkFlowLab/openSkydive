@@ -13,7 +13,8 @@ from openskydive_bridge import live_gemini, live_voice
 from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import INTENTS, TOOLS, LiveEvent, SetupRefused
-from openskydive_bridge.live_voice import CAPPED, DROPPED_NOT_SPOKEN, PRIVATE_REFUSAL, LiveVoice
+from openskydive_bridge.live_voice import DROPPED_NOT_SPOKEN, PRIVATE_REFUSAL, LiveVoice, capped
+from openskydive_bridge.messages import Message
 from openskydive_bridge.protocol import Event, parse_command
 from openskydive_bridge.redact import Redactor
 from openskydive_bridge.run_log import RunLog
@@ -355,7 +356,7 @@ async def test_the_hourly_cap_turns_voice_off_and_closes_the_connection():
     assert app.live.on
     await app.backend.says(LiveEvent("usage", usd=0.006))
     assert app.live.on is False and app.backend.closed
-    assert app.of("live_voice")[-1].fields["reason"] == CAPPED.format(cap=0.01)
+    assert app.of("live_voice")[-1].fields["reason"] == capped(0.01)
 
 
 async def test_an_idle_connection_closes_and_the_next_one_gets_the_summary():
@@ -2465,7 +2466,7 @@ async def test_turning_off_always_logs_what_did_it():
     await app.voice_on()
     await app.live.turn_off(why="overlay_closed")
     await app.voice_on()
-    await app.live.turn_off("Voice input stopped. Try again.")
+    await app.live.turn_off(Message("voiceOff.inputStopped"))
     await app.voice_on()
     await app.live.turn_off()
     whys = [f["why"] for event, f in app.marks if event == "live_turned_off"]
@@ -2701,7 +2702,7 @@ async def test_turning_off_always_logs_what_did_it():
     await app.voice_on()
     await app.live.turn_off(why="overlay_closed")
     await app.voice_on()
-    await app.live.turn_off("Voice input stopped. Try again.")
+    await app.live.turn_off(Message("voiceOff.inputStopped"))
     await app.voice_on()
     await app.live.turn_off()
     whys = [f["why"] for event, f in app.marks if event == "live_turned_off"]

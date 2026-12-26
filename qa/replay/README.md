@@ -87,3 +87,14 @@ The same script plays through the Rust voice device, the overlay's controller an
 With `OPENSKYDIVE_QA_LONG_REPLY_S=12` it plays the long answer at its own speed and fails if a packet is missing.
 
 Neither run measures speech recognition, a real model or echo.
+
+## Language rules: `language_rules.py`
+
+Counts, for each language, the risky steps "asks first" misses and the harmless ones it asks about. The steps are in
+`bridge/tests/language_cases.jsonl`. A step with `"gap": true` is one the word lists get wrong today; the test suite
+fails when such a step comes right and still has its mark.
+
+```sh
+bridge/.venv/bin/python qa/replay/language_rules.py          # one line a language
+bridge/.venv/bin/python qa/replay/language_rules.py --json
+```

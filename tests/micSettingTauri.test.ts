@@ -5,7 +5,7 @@ type Handler = (message: { payload: unknown }) => void;
 it("the desktop bar takes a changed microphone switch from Settings without a restart", async () => {
   document.body.innerHTML = '<div id="root"></div>';
   Object.assign(globalThis, { ResizeObserver: class { observe(): void {} } });
-  const settings = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill", language: "auto" };
+  const settings = { micOn: true, privateMode: false, privateApp: null, language: "auto" };
   const answers: Record<string, unknown> = {
     platform: "mac", get_bindings: {}, voice_status: { available: true, reason: null }, voice_in_use: "dictation", get_settings: settings, voice_on_open: "gemini",
   };
@@ -22,6 +22,6 @@ it("the desktop bar takes a changed microphone switch from Settings without a re
   await expect.poll(() => listeners.has("shortcut")).toBe(true);
   listeners.get("settings-changed")?.({ payload: { ...settings, micOn: false } });
   listeners.get("shortcut")?.({ payload: "toggle" });
-  await expect.poll(() => document.body.textContent).toContain("The mic is off");
+  await expect.poll(() => document.querySelector("textarea")?.placeholder).toBe("Type what to do, or click the mic to talk");
   expect(called.filter((what) => what === "voice_start" || what.includes("set_live_voice"))).toEqual([]);
 });

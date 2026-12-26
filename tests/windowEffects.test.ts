@@ -8,12 +8,12 @@ const prompt = after(idle, [{ type: "ui/open" }]);
 const thinking = after(prompt, [{ type: "ui/submit", task: "t1", text: "Export this report", at: 0 }]);
 const working = after(thinking, [{ type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }]);
 const done = after(working, [{ type: "done", task: "t1", summary: "Saved it", steps: 3 }]);
-/** A task shown in the panel, as chosen in Settings, while the keyboard stays with the app you were in. */
-const panelWorking = after(initialState({ defaultView: "panel" }), [
+/** A task shown in the panel while the keyboard stays with the app you were in. */
+const panelWorking: OverlayState = { ...after(initialState(), [
   { type: "ui/open" },
   { type: "ui/submit", task: "t1", text: "Export this report", at: 0 },
   { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false },
-]);
+]), view: "panel" };
 const types = (prev: OverlayState, next: OverlayState): string[] => windowEffects(prev, next).map((e) => e.type);
 
 describe("windowEffects", () => {
