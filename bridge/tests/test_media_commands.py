@@ -134,6 +134,20 @@ def test_a_player_that_does_not_follow_is_not_called_paused_and_one_without_a_ne
     assert not LinuxMedia().ask("next") and players.told == []
 
 
+def test_a_player_may_take_a_moment(monkeypatch):
+    players, reads = Players({"a": "Playing"}, stuck=True), []
+
+    def late(*command: str) -> str:
+        reads.append(command[-1])
+        if reads.count("string:PlaybackStatus") == 4:
+            players.states["a"] = "Paused"
+        return players(*command)
+    monkeypatch.setattr(computer_media, "asked", late)
+    monkeypatch.setattr(computer_media, "TAKES_WITHIN_S", 5.0)
+    assert LinuxMedia().ask("pause")
+    assert players.told == [("a", "Pause")]
+
+
 @pytest.mark.parametrize("answer, done", (("yes", True), ("no", False), ("none", False), ("", False)))
 def test_windows_asks_the_systems_media_controls(monkeypatch, answer, done):
     commands: list[tuple[str, ...]] = []

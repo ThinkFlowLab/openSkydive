@@ -72,7 +72,7 @@ _PRODUCTS = r"(?!(?:maps?|mail|docs|sheets|slides|drive|calendar|translate|photo
 
 
 def _named(names: list[str]) -> str:
-    return "|".join(re.escape(name).replace(r"\ ", " ?") for name in sorted(names, key=len, reverse=True))
+    return "|".join(re.escape(name).replace(r"\ ", " ?") for name in names)
 
 
 _SITE = _named([name for site in SITES for name in site.names])

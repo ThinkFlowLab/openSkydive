@@ -1,14 +1,17 @@
 """Lock, dark mode, screenshot and battery: the sentences, the answers, and what each system is asked for."""
 
+import ctypes
+import sys
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageGrab
 from tests.test_local_commands import FakeSound, computer, run
 
-from openskydive_bridge import computer_system
+from openskydive_bridge import computer_system, system_tool
 from openskydive_bridge.commands.local import CannotDo, System
 from openskydive_bridge.instant import match_local
 
@@ -115,6 +118,14 @@ def test_linux_locks_its_own_session_and_reads_it_back(monkeypatch, linux_tools)
         computer_system.computer_system("linux", GNOME).lock()
 
 
+def test_a_desktop_may_take_a_moment_to_lock(monkeypatch, linux_tools):
+    answers = iter(("", "no", "no", "yes"))
+    monkeypatch.setattr(computer_system, "LOCKS_WITHIN_S", 5.0)
+    monkeypatch.setattr(computer_system, "asked", lambda *command: next(answers))
+    computer_system.computer_system("linux", GNOME).lock()
+    assert next(answers, None) is None
+
+
 @pytest.mark.parametrize("dark, scheme", ((True, "prefer-dark"), (False, "default")))
 def test_gnome_gets_the_colour_scheme(monkeypatch, linux_tools, dark, scheme):
     tool = Tool(get=f"'{scheme}'")
@@ -178,10 +189,12 @@ def test_the_battery_on_linux_is_the_computers_and_not_the_mouses(tmp_path):
 def test_a_picture_is_saved_in_a_new_file_only(monkeypatch, tmp_path):
     monkeypatch.setattr(computer_system, "_screen", lambda: Image.new("RGB", (4, 3)))
     name = f"Screenshot {datetime(2026, 12, 6):%Y}.png"
-    saved = computer_system.save_screen(tmp_path / "Screenshots", name)
-    assert saved == tmp_path / "Screenshots" / name and Image.open(saved).size == (4, 3)
+    folder = tmp_path / "Pictures" / "Screenshots"
+    saved = computer_system.save_screen(folder, name)
+    assert saved == folder / name and Image.open(saved).size == (4, 3)
     with pytest.raises(OSError):
-        computer_system.save_screen(tmp_path / "Screenshots", name)
+        computer_system.save_screen(folder, name)
+    assert computer_system.save_screen(folder, "second.png").exists()
 
 
 def test_pictures_go_to_the_persons_own_folder(monkeypatch):
@@ -192,3 +205,77 @@ def test_pictures_go_to_the_persons_own_folder(monkeypatch):
         raise CannotDo("xdg-user-dir: FileNotFoundError")
     monkeypatch.setattr(computer_system, "asked", missing)
     assert computer_system.linux_screenshots() == Path.home() / "Pictures" / "Screenshots"
+
+
+def test_the_picture_has_every_screen(monkeypatch):
+    monkeypatch.setattr(ImageGrab, "grab", lambda all_screens: all_screens)
+    assert computer_system._screen() is True
+
+
+class Windows:
+    """Stands in for the functions of Windows that the commands call."""
+
+    def __init__(self, works: bool = True, flags: int = 0, percent: int = 0) -> None:
+        self.works, self.flags, self.percent, self.told = works, flags, percent, []
+        self.folder = ctypes.create_unicode_buffer("C:/Users/ada/Pictures/Screenshots")
+        self.user32 = SimpleNamespace(LockWorkStation=lambda: int(works), SendMessageTimeoutW=lambda *words: self.told.append(words[3].value))
+        self.kernel32 = SimpleNamespace(GetSystemPowerStatus=self._power)
+        self.shell32 = SimpleNamespace(SHGetKnownFolderPath=self._folder)
+        self.ole32 = SimpleNamespace(CoTaskMemFree=lambda place: self.told.append("freed"))
+
+    def _power(self, power) -> int:
+        power._obj.flags, power._obj.percent = self.flags, self.percent
+        return int(self.works)
+
+    def _folder(self, which, make, user, found) -> int:
+        found._obj.value = ctypes.addressof(self.folder)
+        return 0 if self.works else -1
+
+
+@pytest.mark.parametrize("windows, level", ((Windows(percent=63), 63), (Windows(flags=8, percent=63), 63), (Windows(flags=128, percent=0), None), (Windows(percent=255), None)))
+def test_the_battery_on_windows(monkeypatch, windows, level):
+    monkeypatch.setattr(ctypes, "windll", windows, raising=False)
+    assert computer_system.computer_system("win32", {}).battery() == level
+
+
+def test_windows_locks_and_knows_its_folder_for_screenshots(monkeypatch):
+    windows = Windows()
+    monkeypatch.setattr(ctypes, "windll", windows, raising=False)
+    computer_system.computer_system("win32", {}).lock()
+    assert computer_system.windows_screenshots() == Path("C:/Users/ada/Pictures/Screenshots") and windows.told == ["freed"]
+
+
+def test_a_refusal_of_windows_is_no_success(monkeypatch):
+    monkeypatch.setattr(ctypes, "windll", Windows(works=False), raising=False)
+    system = computer_system.computer_system("win32", {})
+    for refused in (system.lock, system.battery, computer_system.windows_screenshots):
+        with pytest.raises(CannotDo):
+            refused()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there it would change this computer")
+@pytest.mark.parametrize("dark, light", ((True, 0), (False, 1)))
+def test_windows_sets_both_colours_and_tells_the_windows(monkeypatch, dark, light):
+    class Key:
+        def __enter__(self) -> "Key":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return
+
+    values: dict[str, int] = {}
+    registry = SimpleNamespace(HKEY_CURRENT_USER=1, KEY_READ=1, KEY_WRITE=2, REG_DWORD=4, CreateKeyEx=lambda *_, access: Key(),
+                               SetValueEx=lambda key, name, reserved, kind, value: values.update({name: value}))
+    windows = Windows()
+    monkeypatch.setitem(sys.modules, "winreg", registry)
+    monkeypatch.setattr(ctypes, "windll", windows, raising=False)
+    computer_system.computer_system("win32", {}).set_dark(dark)
+    assert values == {"AppsUseLightTheme": light, "SystemUsesLightTheme": light} and windows.told == ["ImmersiveColorSet"]
+
+
+def test_a_systems_tool_gives_what_it_printed_or_is_no_success():
+    assert system_tool.asked(sys.executable, "-c", "print(' 音量 42 ')") == "音量 42" or sys.platform == "win32"
+    with pytest.raises(CannotDo):
+        system_tool.asked(sys.executable, "-c", "print('42'); raise SystemExit(3)")
+    with pytest.raises(CannotDo):
+        system_tool.asked(sys.executable, "-c", "import time; time.sleep(9)", within_s=0.2)

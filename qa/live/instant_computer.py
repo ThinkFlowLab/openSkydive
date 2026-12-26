@@ -31,10 +31,9 @@ from instant_commands import Step, nothing  # noqa: E402
 from instant_player import Player  # noqa: E402
 from openskydive_bridge.commands.local import CannotDo  # noqa: E402
 from openskydive_bridge.computer_sound import WindowsSound  # noqa: E402
-from openskydive_bridge.foreground import desktop_foreground  # noqa: E402
-from openskydive_bridge.instant import desktop_target_reader  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
+TOOL_WITHIN_S = 60.0  # the first swift script of a Mac is slow
 SHOWS_WITHIN_S = 20.0  # a browser that starts and loads a page from the network
 AGENT_ONLY = {"darwin": frozenset({"media", "dark", "screenshot", "lock"}), "win32": frozenset(), "linux": frozenset({"lock"})}
 State = str | int | bool | tuple[int, bool] | None
@@ -53,7 +52,7 @@ class Check:
 
 
 def output(*command: str) -> str:
-    return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20).stdout.strip()
+    return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TOOL_WITHIN_S).stdout.strip()
 
 
 def sound() -> tuple[int, bool]:
@@ -78,12 +77,10 @@ def sound() -> tuple[int, bool]:
 
 
 def pages() -> str:
-    """The titles of the windows, on macOS of the one in front."""
+    """The titles of the windows."""
     match sys.platform:
         case "darwin":
-            read = desktop_target_reader(foreground=desktop_foreground())
-            front = read() if read else None
-            return f"{front.app}: {front.title}" if front else ""
+            return output("swift", str(HERE / "window_titles.swift"))
         case "win32":
             return output("powershell", "-NoProfile", "-Command",
                           "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Process | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle")
@@ -157,7 +154,7 @@ def checks(player: Player) -> tuple[Check, ...]:
         Check("dark", "turn on dark mode", dark, becomes(True)),
         Check("dark", "dark mode off", dark, becomes(False)),
         Check("web", "open example.com", pages, shows("Example Domain")),
-        Check("web", "search Wikipedia for salt & pepper", pages, shows("salt & pepper")),
+        Check("web", "search Bing for salt & pepper", pages, shows("salt & pepper")),
         Check("web", "打开 GitHub", pages, shows("GitHub")),
         Check("screenshot", "take a screenshot", screenshots, more_by(1)),
         Check("lock", "lock the screen", locked, becomes(True)),

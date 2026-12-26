@@ -117,13 +117,15 @@ def test_a_computer_without_a_browser_opens_nothing_and_says_so():
 @pytest.mark.parametrize("script, took", (("exit 0", True), ("exit 3", False), ("exec sleep 5", True)))
 def test_linux_does_not_say_that_a_page_opens_when_nothing_took_it(monkeypatch, tmp_path, script, took):
     tool = tmp_path / "xdg-open"
-    tool.write_text(f'#!/bin/sh\necho "$@" > {tmp_path}/asked\n{script}\n')
+    tool.write_text(f'#!/bin/sh\necho "$@" $(ps -o pgid= -p $$) $$ > {tmp_path}/asked\n{script}\n')
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
     monkeypatch.setattr(computer_browser, "FAILS_WITHIN_S", 1.0)
     monkeypatch.setattr(webbrowser, "open", lambda address: pytest.fail("a real browser was asked"))
     assert computer_browser.page_opener("linux")("https://example.com/?q=%26") is took
-    assert (tmp_path / "asked").read_text() == "https://example.com/?q=%26\n"
+    address, group, process = (tmp_path / "asked").read_text().split()
+    assert address == "https://example.com/?q=%26"
+    assert group == process  # a browser started here outlives the bridge
 
 
 def test_other_systems_and_a_linux_without_the_tool_use_the_standard_library(monkeypatch):
