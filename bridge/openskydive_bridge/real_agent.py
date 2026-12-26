@@ -31,9 +31,8 @@ from .model_config import (
     reasoning_request,
     routing_request,
     from_env,
-    on_this_computer,
 )
-from . import driver_patches
+from . import driver_patches, model_proxy
 from .messages import Message
 from .driver_warm import CONNECT_AND_LIST, CONNECT_ONLY, CONNECT_TITLE, Warmth
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
@@ -742,6 +741,7 @@ class RealAgent:
 
     def _model(self, settings: ModelSettings):
         from computer_use_agent.resilience import install_stream_retry
+        from openjiuwen.core.common.security.url_utils import UrlUtils
         from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelRequestConfig
 
         from . import gemini_client  # noqa: F401 - registers GEMINI_CLIENT with openJiuwen before the model is made
@@ -765,8 +765,8 @@ class RealAgent:
         )
         if settings.provider == "openai":
             _ask_as_openai_takes(model._client, settings)
-        if settings.through_gateway:
-            _keep_to_the_gateway(model._client, on_this_computer(settings.api_base))
+        model_proxy.give_to(UrlUtils)
+        _reach(model._client, settings.api_base, settings.through_gateway)
         install_stream_retry(model)
         self._screenshots.install(model)
         return model
@@ -778,17 +778,21 @@ def _ask_as_openai_takes(client, settings: ModelSettings) -> None:
     client._build_request_params = lambda **asked: for_provider(settings, build(**asked))
 
 
-def _keep_to_the_gateway(client, here: bool) -> None:
+def _reach(client, address: str, gateway: bool) -> None:
+    """How the connections openJiuwen makes for this model go: past the proxy or through it, and no further than a gateway."""
     names = ("_build_async_anthropic_client", "_build_async_openai_client")
     name = next((name for name in names if hasattr(client, name)), None)
     if name is None:
-        raise AgentFailed(Message("failed.gatewayUnsure"))
+        if gateway:
+            raise AgentFailed(Message("failed.gatewayUnsure"))
+        return
     build = getattr(client, name)
 
     def built(*args, **kwargs):
         made = build(*args, **kwargs)
-        made._client.follow_redirects = False
-        if here:
+        if gateway:
+            made._client.follow_redirects = False
+        if model_proxy.direct(address):
             made._client._mounts.clear()
         return made
 
