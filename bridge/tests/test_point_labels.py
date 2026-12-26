@@ -251,6 +251,7 @@ PICTURE = SimpleNamespace(data={"mcp_result": {"content": Page("9").run(LOOK)}})
     ("computer.app(name).read(view='image')", PICTURE, False),  # it may be of this app
     (LOOK, SimpleNamespace(data={"mcp_result": {"content": [{"type": "image", "data": "?"}]}}), False),
     (LOOK, SimpleNamespace(data={"content": "text"}), True),
+    (LOOK.replace('"Counter"', "3"), SimpleNamespace(data={"mcp_result": {"content": superseded(SIZE, 0)}}), False),  # nor this
 ])
 def test_the_last_picture_the_model_was_given_of_an_app(later, output, kept):
     given = GivenPictures()
@@ -521,9 +522,9 @@ def test_the_picture_that_a_point_is_taken_in(pictures, window, chosen):
 class Popup(Page):
     """An app with a second window. A point that names no window is taken in the newest picture of the app, whoever read it."""
 
-    def __init__(self, fails=()):
+    def __init__(self, fails):
         super().__init__(size=SIZE)
-        self.newest, self.landed, self.looks, self.fails = None, [], [], list(fails)
+        self.newest, self.landed, self.looks, self.failing = None, [], [], fails
 
     def run(self, code):
         page, shown, out = self, [], io.StringIO()
@@ -539,7 +540,7 @@ class Popup(Page):
             def read(self, view="tree", visual="never", window=None, **_):
                 if visual == "always":
                     page.looks.append(window)
-                    if len(page.looks) in page.fails:
+                    if len(page.looks) in page.failing:
                         raise RuntimeError("the window cannot be read")
                 page.newest = window or 0
                 shown.append((page.newest, "" if window is None else f" (window={window})"))
@@ -558,7 +559,7 @@ BOTH = APP + 'app.read(view="image", window=2)\napp.read(view="image")'
     (BARE + IN_POPUP, [0, 2]), (IN_POPUP + BARE, [2, 0]), (IN_POPUP + IN_A_LOOP, [2, 0, 0]),
 ])
 async def test_a_check_of_two_windows_leaves_the_app_s_newest_picture_as_the_model_has_it(clicks, landed):
-    page = Popup()
+    page = Popup(fails=[])
     await until_asked(PageAgent(page, BOTH, APP + clicks))
     assert page.landed == landed and page.looks == [2, None]
 
@@ -567,7 +568,7 @@ async def test_the_step_does_not_run_when_the_model_s_newest_picture_could_not_b
     page = Popup(fails=[2])
     agent = PageAgent(page, BOTH, APP + BARE + IN_POPUP)
     await until_asked(agent)
-    assert page.landed == [] and agent.notes == [point_labels.MOVED]
+    assert page.landed == [] and page.looks == [2, None] and agent.notes == [point_labels.MOVED]
 
 
 async def test_the_step_does_not_run_when_the_time_ends_before_the_model_s_newest_picture_is_read_again(monkeypatch):
