@@ -38,8 +38,8 @@ use crate::login_item;
 use crate::native_text::{native_text, NativeText};
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::one_copy::{self, Ask, Asks, Running, Start};
+use crate::overlay_window;
 use crate::permissions::{self, Permissions};
-use crate::quiet_show;
 use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
@@ -469,9 +469,7 @@ fn show_chip(app: AppHandle, chip: Chip) -> Result<(), String> {
     app.emit_to(CHIP, "chip", chip.text).map_err(|e| e.to_string())?;
     window.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
     window.set_position(desktop_position(area, x, y)).map_err(|e| e.to_string())?;
-    show_click_through(&window).map_err(|e| e.to_string())?;
-    opaque_layer(&window);
-    Ok(())
+    overlay_window::show_passing_clicks(&window).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -580,16 +578,11 @@ fn saved_spot(file: &SpotFile) -> Option<Spot> {
     })
 }
 
-/// Only take_focus should activate the bar. A passive update must leave typing in the user's app.
-fn show_passively(win: &WebviewWindow) {
-    let _ = quiet_show::show(&win.as_ref().window());
-}
-
 #[tauri::command]
 fn show_bar(app: AppHandle) {
     tell_room(&app); // the screens may have changed while it was hidden
     if let Some(bar) = window(&app, BAR) {
-        show_passively(&bar);
+        let _ = overlay_window::show(&bar.as_ref().window());
     }
 }
 
@@ -674,7 +667,7 @@ fn show_bar_for_held_request(app: &AppHandle) {
     }
     match window(app, BAR) {
         Some(bar) => {
-            if let Err(error) = bar.show() {
+            if let Err(error) = overlay_window::show(&bar.as_ref().window()) {
                 eprintln!("openSkydive: could not show the bar for a request: {error}");
             }
         }
@@ -695,8 +688,7 @@ fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
     catch_up(&app, &core);
     core.focus.lock().unwrap().remember();
     if let Some(bar) = window(&app, BAR) {
-        let _ = bar.show();
-        let _ = bar.set_focus();
+        let _ = overlay_window::show_with_keyboard(&bar.as_ref().window());
     }
 }
 
@@ -784,7 +776,7 @@ impl hands::Host for HandsHost<'_> {
     // ponytail: on Linux tao makes the change a moment after this returns, and leaves a corner pixel that takes clicks.
     fn step_through(&mut self, on: bool) -> Result<(), String> {
         let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
-        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())
+        overlay_window::pass_clicks(&bar.as_ref().window(), on).map_err(|e| e.to_string())
     }
 
     fn send(&mut self, line: &str) {
@@ -1994,7 +1986,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     build_mascot_menu(app)?;
     let ink = ink.as_ref().window();
     above_the_dock(&ink);
-    keep_click_through(&ink);
+    overlay_window::keep_passing_clicks(&ink);
     follow_compositor(&ink);
     for side in ring::SIDES {
         let strip = tauri::window::WindowBuilder::new(app, side)
@@ -2016,7 +2008,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         let strip = strip.inner_size(ring::BUILT_PX, ring::BUILT_PX).resizable(true);
         let strip = strip.build()?;
         above_the_dock(&strip);
-        keep_click_through(&strip);
+        overlay_window::keep_passing_clicks(&strip);
     }
     Ok(())
 }
@@ -2061,91 +2053,20 @@ fn show_ring(app: &AppHandle, next: Ring) {
     for (strip, rect) in strips.iter().zip(rects) {
         let _ = strip.set_background_color(Some(color.into()));
         if !strip.is_visible().unwrap_or(false) {
-            let _ = show_click_through(strip);
+            let _ = overlay_window::show_passing_clicks(strip);
         }
         // Placed once it is up: at this level, showing it moves it off the top of the screen.
         let _ = strip.set_position(PhysicalPosition::new(rect.x, rect.y));
         let _ = strip.set_size(PhysicalSize::new(rect.w, rect.h));
-        opaque_layer(strip);
-    }
-}
-
-/// Windows: click-through makes a window layered (WS_EX_LAYERED), and a layered window that was never given its
-/// layer's opacity is not drawn at all: the strips were there, took no clicks, and showed nothing. They are solid.
-#[cfg(windows)]
-fn opaque_layer(win: &Window) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA};
-    if let Ok(hwnd) = win.hwnd() {
-        // SAFETY: the handle is this live window's; the call only sets its layer's opacity.
-        unsafe { SetLayeredWindowAttributes(hwnd.0 as _, 0, 255, LWA_ALPHA) };
-    }
-}
-
-#[cfg(not(windows))]
-fn opaque_layer(_win: &Window) {}
-
-/// Shows a window that never takes the mouse.
-fn show_click_through(win: &Window) -> tauri::Result<()> {
-    #[cfg(not(target_os = "linux"))]
-    win.set_ignore_cursor_events(true)?;
-    quiet_show::show(win)?;
-    // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
-    #[cfg(target_os = "linux")]
-    {
-        win.set_ignore_cursor_events(true)?;
-        pass_every_click(win);
-    }
-    Ok(())
-}
-
-/// On top of tao's click-through, which is set first and stays if this fails: an empty input shape, so the X server
-/// sends the window no click at all. tao's leaves the top-left pixel taking clicks (its "empty" shape is 1 by 1 px);
-/// an empty one is also what the screen stream's helper looks for before it lets an edge strip lie over the window
-/// it streams (`--own-pid` in bridge/native/screen-stream-linux). Should this not apply, the helper counts the strip
-/// as over the window, as before.
-#[cfg(target_os = "linux")]
-fn pass_every_click(win: &Window) {
-    let again = win.clone();
-    let queued = win.run_on_main_thread(move || {
-        // At idle priority: after the show and tao's click-through, queued before this on the main loop, so that
-        // neither runs after it (tao's would put its 1 by 1 px shape back).
-        gtk::glib::idle_add_local_once(move || {
-            use gtk::prelude::WidgetExt;
-            match again.gtk_window().ok().and_then(|gtk| gtk.window()) {
-                Some(window) => window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0),
-                None => eprintln!("openSkydive: {} has no X window to give an empty input shape", again.label()),
-            }
-        });
-    });
-    if let Err(error) = queued {
-        eprintln!("openSkydive: could not give {} an empty input shape: {error}", win.label());
     }
 }
 
 fn show_ink(ink: &Window) -> tauri::Result<()> {
-    show_click_through(ink)?;
+    overlay_window::show_passing_clicks(ink)?;
     // Placed once it is up: at this level, showing it moves it off the top of the screen.
     cover_screen(ink);
     Ok(())
 }
-
-/// Openbox reads a click-through shape only when it changes after the window manager takes the window, which is
-/// after `show` returns, so its frame would catch every click: set the shape again on the resize that follows.
-#[cfg(target_os = "linux")]
-fn keep_click_through(win: &Window) {
-    let again = win.clone();
-    win.on_window_event(move |event| {
-        if let tauri::WindowEvent::Resized(_) = event {
-            if again.is_visible().unwrap_or(false) {
-                let _ = again.set_ignore_cursor_events(true);
-                pass_every_click(&again);
-            }
-        }
-    });
-}
-
-#[cfg(not(target_os = "linux"))]
-fn keep_click_through(_win: &Window) {}
 
 /// Without a compositor, X draws the see-through ink as a black screen over everything, so it stays hidden there.
 #[cfg(target_os = "linux")]
@@ -2281,7 +2202,7 @@ fn place_mascot(app: &AppHandle) {
     let away = *core.mascot_away.lock().unwrap();
     if mascot_shows(core.store.load().show_mascot, can_draw, away) {
         move_mascot(&mascot, &core);
-        show_passively(&mascot);
+        let _ = overlay_window::show(&mascot.as_ref().window());
         // Queued after the show, which Linux needs (tao#1409); asked here, a window just shown may still say hidden.
         let ring = core.marks.lock().unwrap().ring;
         let_clicks_past(&mascot, ring.agent_clicks());
@@ -2299,10 +2220,9 @@ fn let_agent_click_past_mascot(app: &AppHandle, ring: Ring) {
 }
 
 fn let_clicks_past(mascot: &WebviewWindow, on: bool) {
-    if let Err(error) = mascot.set_ignore_cursor_events(on) {
+    if let Err(error) = overlay_window::pass_clicks(&mascot.as_ref().window(), on) {
         eprintln!("openSkydive: could not change whether the mascot takes clicks: {error}");
     }
-    opaque_layer(&mascot.as_ref().window());
 }
 
 /// The menu bar glyph: one colour, drawn as a template so macOS tints it for light and dark menu bars.
