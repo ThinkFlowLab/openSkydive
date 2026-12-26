@@ -206,6 +206,7 @@ class InstantTiming:
     input_includes_postwrite_observation: bool = False
     # True when a verified warm-worker (app_id, window_ref) binding was reused without pre-dispatch list_windows.
     window_cache_hit: bool = False
+    error_kind: str | None = None  # one of the fixed words of error_kind.py
 
     def as_log_fields(self) -> dict[str, str | float | bool | None]:
         """Return privacy-safe fields suitable for ``RunLog.mark``."""
@@ -221,23 +222,18 @@ class InstantTiming:
             "input_includes_postwrite_observation": self.input_includes_postwrite_observation,
             "window_cache_hit": self.window_cache_hit,
         }
-        if self.authorize_ms is not None:
-            fields["authorize_ms"] = self.authorize_ms
-        if self.recheck_ms is not None:
-            fields["recheck_ms"] = self.recheck_ms
-        if self.driver_call_ms is not None:
-            fields["driver_call_ms"] = self.driver_call_ms
-        if self.cua_window_lookup_ms is not None:
-            fields["cua_window_lookup_ms"] = self.cua_window_lookup_ms
-        if self.cua_input_ms is not None:
-            fields["cua_input_ms"] = self.cua_input_ms
-        if self.cua_verify_ms is not None:
-            fields["cua_verify_ms"] = self.cua_verify_ms
-        if self.driver_overhead_ms is not None:
-            fields["driver_overhead_ms"] = self.driver_overhead_ms
-        if self.abort_code is not None:
-            fields["abort_code"] = self.abort_code
-        return fields
+        optional: dict[str, str | float | None] = {
+            "authorize_ms": self.authorize_ms,
+            "recheck_ms": self.recheck_ms,
+            "driver_call_ms": self.driver_call_ms,
+            "cua_window_lookup_ms": self.cua_window_lookup_ms,
+            "cua_input_ms": self.cua_input_ms,
+            "cua_verify_ms": self.cua_verify_ms,
+            "driver_overhead_ms": self.driver_overhead_ms,
+            "abort_code": self.abort_code,
+            "error_kind": self.error_kind,
+        }
+        return fields | {name: value for name, value in optional.items() if value is not None}
 
 
 @dataclass(frozen=True)
@@ -314,6 +310,15 @@ class InstantStep:
     @property
     def used_window_cache(self) -> bool:
         return self.bound_app is not None
+
+    def shown_summary(self, mode: str) -> str:
+        """What a step says that was only shown."""
+        return self.guide_summary if mode == "guide" else self.dry_summary
+
+    @property
+    def command_title(self) -> str:
+        """What the person asked for, also while this step only looks at the window."""
+        return self.title if self.turn is None else self.turn.title
 
     def shown_summary(self, mode: str) -> str:
         """What a step says that was only shown."""
@@ -439,7 +444,7 @@ def _build_every_app_code(
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
-    app = "computer.app(row.app_id)"
+    app, known = "computer.app(row.app_id)", "[r for r in cat.windows if r.title != 'Window']"
     does = [_look(app, "row.window_ref")] if chord is None else _presses(app, chord, f", window=row.window_ref{obs_arg}", retry)
     lines = [
         "import time",
@@ -468,6 +473,8 @@ def _build_every_app_code(
         "        return False",
         "    row = None",
         "    abort = None",
+        # macOS puts a small window of its own, with this title, on a window whose picture was taken.
+        f"    own = {'list(cat.windows)' if surely else known}",
         "    if expected is not None:",
         "        rows = [r for r in cat.windows if matches_title(r.title, expected)]",
         "        if len(rows) == 0:",
@@ -476,17 +483,17 @@ def _build_every_app_code(
         "            abort = 'ambiguous'",
         "        else:",
         "            row = rows[0]",
-        "    elif len(cat.windows) == 0:",
+        "    elif len(own) == 0:",
         "        abort = 'missing'",
-        "    elif len(cat.windows) == 1:",
-        "        row = cat.windows[0]",
+        "    elif len(own) == 1:",
+        "        row = own[0]",
         "    else:",
-        "        candidates = [r for r in cat.windows if r.title] or list(cat.windows)",
-        f"        if len(candidates) == 1{' == len(cat.windows)' if surely else ''}:",
+        "        candidates = [r for r in own if r.title] or own",
+        f"        if len(candidates) == 1{' == len(own)' if surely else ''}:",
         "            row = candidates[0]",
         # On screen, a browser's window without a title counts too: Chrome has one while its address bar is in use.
         # What asks first can lose something, and does not go to a window that is only the likely one.
-        f"        elif expected_count in (len(candidates){'' if surely else ', len(cat.windows)'},):",
+        f"        elif expected_count in (len(candidates){'' if surely else ', len(own)'},):",
         "            if candidates[0].app_is_foreground is True:",
         "                row = candidates[0]",
         "            else:",
@@ -641,7 +648,7 @@ def _window_code(command: Shortcut, target: Target, title: str | None, platform:
                  skip_observe: bool) -> str:
     """The script for one window: the one an earlier command found, or else the one the driver lists."""
     chord, retry = chord_of(command.keys[platform]), platform != "win32"
-    if cached is not None and chord is not None:
+    if cached is not None:
         return _build_cached_every_app_code(
             target.listed_as,
             chord,
@@ -684,6 +691,21 @@ def turn_step(look: InstantStep, app_id: int, window_ref: int, picture: tuple[in
     return replace(look, title=turn.title, code=code, turn=None, look=look, bound_app=None if turn.shared_app is not None else app_id)
 
 
+def _looks_first(step: InstantStep, wheel: Wheel, shared_app: str | None) -> InstantStep:
+    """``step`` with its look at the window; ``turn_step`` makes the turn of the wheel from what that finds."""
+    look = Message("step.look")
+    return replace(step, title=look.worded("查看窗口") if step.cjk else look, turn=Turn(wheel, step.title, shared_app))
+
+
+def _only_to_the_app(code: str, scope: Scope) -> bool:
+    """Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check."""
+    return not (takes_over_input(code) or keys_to_front(code) or scope.refusal(code) is not None or code_check.check(code) is not None)
+
+
+def _leaves_out_the_read(asked: bool | None) -> bool:
+    return supports_press_key_observe_none() if asked is None else asked
+
+
 def build_step(
     intent: Intent,
     *,
@@ -715,22 +737,15 @@ def build_step(
     chord = chord_of(way)
     risky = chord is not None and normalize_chord(chord) in _RISKY_CHORDS
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
-    bound_app = None if cached_binding is None or chord is None or isinstance(scope, OneApp) else cached_binding[0]
-    skip_observe = False
-    if isinstance(scope, OneApp):
-        code = _build_one_app_code(app_name, chord, clean_title)
+    shared_app = app_name if isinstance(scope, OneApp) else None
+    cached = cached_binding if chord is not None and shared_app is None else None
+    skip_observe = chord is not None and shared_app is None and _leaves_out_the_read(skip_postwrite_observe)
+    if shared_app is not None:
+        code = _build_one_app_code(shared_app, chord, clean_title)
     else:
-        if chord is not None:
-            skip_observe = supports_press_key_observe_none() if skip_postwrite_observe is None else bool(skip_postwrite_observe)
-        code = _window_code(intent.command, target, clean_title, plat, cached_binding, surely=risky, skip_observe=skip_observe)
+        code = _window_code(intent.command, target, clean_title, plat, cached, surely=risky, skip_observe=skip_observe)
 
-    # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
-    if (
-        takes_over_input(code)
-        or keys_to_front(code)
-        or scope.refusal(code) is not None
-        or code_check.check(code) is not None
-    ):
+    if not _only_to_the_app(code, scope):
         return None
 
     zh = _use_zh(intent, language)
@@ -752,31 +767,44 @@ def build_step(
         visible_count=target.visible_count,
         program=target.program,
     )
-    guide_summary = _guide_summary(title, way, zh)
-    turn = None
-    if isinstance(way, Wheel):
-        turn, title = Turn(way, title, app_name if isinstance(scope, OneApp) else None), Message("step.look")
-        if zh:
-            title = title.worded("查看窗口")
-    return InstantStep(
+    step = InstantStep(
         action=intent.action,
         title=title,
         code=code,
         verified_summary=verified_summary,
         sent_summary=_sent_summary(way, zh),
         dry_summary=dry_summary,
-        guide_summary=guide_summary,
+        guide_summary=_guide_summary(title, way, zh),
         failed_summary=failed_summary,
         skipped_summary=skipped_summary,
         target=bound,
         cjk=zh,
         risky=risky,
         skip_postwrite_observe=skip_observe,
-        bound_app=bound_app,
+        bound_app=None if cached is None else cached[0],
         real_keys=_on_the_keyboard(chord, plat),
         needs_the_page=isinstance(way, PageKey),
-        turn=turn,
     )
+    return _looks_first(step, way, shared_app) if isinstance(way, Wheel) else step
+
+
+def _guide_summary(title: Message, way: Way, zh: bool) -> Message:
+    """What the person does to have it without openSkydive."""
+    chord = chord_of(way)
+    if chord is None:
+        message, chinese = Message("done.guideWheel", title=title), f"用鼠标滚轮或触控板可{title}。"
+    else:
+        keys = shown_keys(chord)
+        message, chinese = Message("done.guide", keys=keys, title=title), f"按 {keys} 可{title}。"
+    return message.worded(chinese) if zh else message
+
+
+def _sent_summary(way: Way, zh: bool) -> Message:
+    if isinstance(way, Wheel):
+        message, chinese = Message("done.scrollSent"), "已发送滚动指令。"
+    else:
+        message, chinese = Message("done.shortcutSent"), "已发送快捷键。"
+    return message.worded(chinese) if zh else message
 
 
 def _guide_summary(title: Message, way: Way, zh: bool) -> Message:

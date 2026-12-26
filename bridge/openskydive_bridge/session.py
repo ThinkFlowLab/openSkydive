@@ -492,6 +492,9 @@ class Session:
             return None
         return (step, lookup_ms, build_ms)
 
+    async def _keys_scroll(self) -> bool:
+        return self._instant_focus is not None and await keys_scroll_the_page(self._instant_focus)
+
     async def _run_instant(
         self,
         command: Command,
@@ -571,7 +574,7 @@ class Session:
             mode=self._mode,
             scope_kind="one_app" if isinstance(self._scope, OneApp) else "every_app",
             recheck_target=recheck,
-            keys_scroll_the_page=None if focus is None else lambda: keys_scroll_the_page(focus),
+            keys_scroll_the_page=self._keys_scroll,
             started_at=started_at,
             target_lookup_ms=target_lookup_ms,
             build_step_ms=build_step_ms,

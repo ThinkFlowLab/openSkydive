@@ -265,7 +265,7 @@ async def _run(args, redactor: Redactor) -> None:
         bar=os.environ.get(BAR_VARIABLE) == "1",
         instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
         instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
-        instant_focus=None if args.fake else desktop_focus_reader(),
+        instant_focus=desktop_focus_reader(),
         run_log_folder=None if args.fake else _run_log_folder(),
         plan_access=plan_access,
     )

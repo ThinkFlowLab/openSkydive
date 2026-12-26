@@ -267,7 +267,7 @@ fn plan_line(plan: &Result<(), Said>) -> Line {
     match plan {
         Ok(()) => line("model_key", Status::Ok, said!("core.setup.plan.ready"), None),
         Err(why) => {
-            let helps = matches!(why.code(), Some("core.chatgpt.signedOut" | "core.chatgpt.planOff" | "core.chatgpt.damaged" | "chatgpt.signInAgain"));
+            let helps = matches!(why.code(), Some("core.chatgpt.signedOut" | "core.chatgpt.planOff" | "core.chatgpt.damaged" | "core.chatgpt.notSaved" | "chatgpt.signInAgain"));
             let fix = if helps { said!("core.setup.plan.fix", item = setup_item()) } else { why.clone() };
             line("model_key", Status::Missing, said!("core.setup.plan.problem", why = why.clone()), Some(fix))
         }
@@ -493,6 +493,24 @@ pub(crate) fn inspect(
     lines(&facts)
 }
 
+/// The checks of a program that ends with them: a sign-in that they renewed is saved now, or the line about the plan says that it is lost.
+pub fn last_checks(
+    bridge_dir: &Path,
+    model: &ModelRef,
+    address: Option<(String, String)>,
+    vault: &ServerVault,
+    plan: &Plan,
+    asked: Options,
+    background: bool,
+) -> Vec<Line> {
+    let mut checks = inspect(bridge_dir, model, address, vault, plan, asked, background);
+    if let Err(why) = plan.settle(chatgpt::OTHERS_END_WITHIN) {
+        let lost = plan_line(&Err(why));
+        checks.iter_mut().filter(|line| line.name == lost.name).for_each(|line| *line = lost.clone());
+    }
+    checks
+}
+
 pub fn check(
     bridge_dir: &Path,
     model: &ModelRef,
@@ -502,7 +520,7 @@ pub fn check(
     asked: Options,
     background: bool,
 ) -> i32 {
-    let checks = inspect(bridge_dir, model, address, vault, plan, asked, background);
+    let checks = last_checks(bridge_dir, model, address, vault, plan, asked, background);
     let (text, healthy) = if asked.json { json_report(&checks) } else { report(&checks, asked.ping) };
     print!("{text}");
     if healthy {

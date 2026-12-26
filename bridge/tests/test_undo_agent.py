@@ -679,6 +679,20 @@ async def test_when_the_driver_breaks_the_task_ends_in_plain_words_and_its_worke
         assert (await said.says()).type == "done"
 
 
+@pytest.mark.parametrize("words_of_the_driver", ("ComputerUseError: 429 in window 4242", "402 more credits https://evil.example/a?token=zzz",
+                                                 "401 unauthorized in window 4242"))
+async def test_a_driver_that_does_not_start_is_told_in_plain_words(words_of_the_driver):
+    desktop = shop(Box("Name", "Ada"))
+
+    def no_turn():
+        raise RuntimeError(words_of_the_driver)
+
+    desktop.turn = no_turn
+    async with bar(desktop, [kept()]) as said:
+        ended = await said.says()
+    assert ended.type == "failed" and ended.fields["reason"].say == {"code": "failed.undoFailed", "values": {}}
+
+
 async def test_no_text_is_kept_past_its_time_after_an_undo_that_left_a_field(monkeypatch):
     monkeypatch.setattr("openskydive_bridge.session.KEEP_S", 0.1)
     async with bar(shop(Box("Name", "Bob")), [kept("old-text")]) as said:

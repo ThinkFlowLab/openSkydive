@@ -226,6 +226,9 @@ def listed(*titles: str | None, front: bool = True) -> SimpleNamespace:
     (listed(None, "One", "Other"), 4, None),
     (listed(None, "One", "Other"), None, None),
     (listed(None, "One", "Other", front=False), 3, None),
+    (listed("Window", "One", "Other"), 2, 2),  # macOS puts a small window of its own on one whose picture was taken
+    (listed(None, "Window", "One", "Other"), 3, 3),
+    (listed("Window", "One"), 1, 2),
 ))
 def test_a_mac_window_whose_title_is_not_known_is_the_first_one_with_a_title(catalogue, count, sent_to):
     step = plan("tab 2", target=Target("Google Chrome", 7, title=None, visible_count=count), scope=EveryApp(), platform="darwin")
@@ -304,7 +307,7 @@ async def test_after_the_model_took_over_a_command_the_turn_is_the_models():
     assert len(desktop.calls) == 1 and len(planner.queries) == 2
 
 
-@pytest.mark.parametrize("titles", ((None, "One", "Other"), (None, "One")))
+@pytest.mark.parametrize("titles", ((None, "One", "Other"), (None, "One"), ("Window", "One", None)))
 def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one(titles):
     windows = listed(*titles)
     step = plan("close this tab", target=Target("Google Chrome", 7, title=None, visible_count=len(titles)), scope=EveryApp(), platform="darwin")

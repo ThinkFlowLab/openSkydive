@@ -13,6 +13,8 @@ from .authorizer import INTERRUPTED, NOT_RUN
 from .code_loop import Worker, begin_run, reset_when_held
 from .confirmation import STEERED_NOTE
 from .driver import Desktop, log_words, plain_failure, run_step
+from .error_kind import error_kind
+from .failure import causes
 from .instant import (
     ABORT_PREFIX,
     BINDING_PREFIX,
@@ -139,12 +141,27 @@ def _not_sent(step: InstantStep, note: str) -> str:
     if note == NOT_RUN["act"]:
         return step.skipped_summary
     if note in (INTERRUPTED, STEERED_NOTE):
-        message, chinese = Message("done.interrupted"), "未执行：快捷键发送前任务被暂停或更改。"
-    else:
-        log_words("An instant command was not run", note)
-        title = step.title if step.turn is None else step.turn.title
-        message, chinese = Message("done.notSent", title=title), f"未执行：{title}。快捷键没有发送。"
+        return _worded(step, Message("done.interrupted"), "未执行：快捷键发送前任务被中断。")
+    log_words("An instant command was not run", note)
+    return _worded(step, Message("done.notSent", title=step.command_title), f"未执行：{step.command_title}。快捷键没有发送。")
+
+
+def _worded(step: InstantStep, message: Message, chinese: str) -> Message:
     return message.worded(chinese) if step.cjk else message
+
+
+def _unsure(step: InstantStep) -> Message:
+    return _worded(step, Message("failed.instantUnsure", title=step.command_title), f"此命令可能已执行，也可能没有：{step.command_title}。")
+
+
+def _kind(said: str) -> str | None:
+    """A fixed word for the run log; None for a refusal of which the outcome says as much."""
+    kind = error_kind({"error": said or "no words"})
+    return None if kind == "not_run" else kind
+
+
+def _chain(error: Exception) -> str:
+    return "\n".join(f"{type(cause).__name__}\n{cause}" for cause in causes(error))
 
 
 class InstantAgent:
@@ -213,6 +230,7 @@ class InstantAgent:
         step_timings: Mapping[str, float],
         script_timings: Mapping[str, float] | None = None,
         abort_code: str | None = None,
+        failed_with: str | None = None,
     ) -> None:
         total_ms = round((time.perf_counter() - started_at) * 1000.0, 1)
         driver_call_ms = step_timings.get("driver_call_ms")
@@ -241,6 +259,7 @@ class InstantAgent:
             cua_verify_ms=cua_verify,
             driver_overhead_ms=driver_overhead_ms,
             abort_code=abort_code,
+            error_kind=failed_with,
             driver_timing_combined=(driver_call_ms is not None and not has_script_parts),
             input_includes_postwrite_observation=(
                 cua_input is not None and not self._step.skip_postwrite_observe
@@ -313,6 +332,7 @@ class InstantAgent:
         script_timings: dict[str, float] = {}
         outcome = "error"
         abort_code: str | None = None
+        failed_with: str | None = None
 
         self._run_log.mark(
             "instant_started",
@@ -351,7 +371,7 @@ class InstantAgent:
                 self._worker.clear_soon()
                 raise
             except Exception as error:
-                outcome = "error"
+                outcome, failed_with = "error", _kind(_chain(error))
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
                 await self._worker.clear()
@@ -362,7 +382,7 @@ class InstantAgent:
             # Instant runs only our static script (no background threads or subprocesses; ``import time``
             # in EveryApp is read-only perf_counter timing), so clean completion keeps the desktop worker warm.
             if execution.outcome == "not_run":
-                outcome = "not_run"
+                outcome, failed_with = "not_run", _kind(execution.note)
                 if self._mode != "act":
                     return step.shown_summary(self._mode)
                 if self._on_invalidate_binding is not None:
@@ -375,10 +395,10 @@ class InstantAgent:
                 outcome = "uncertain"
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                raise AgentFailed(Message("failed.instantUnsure"))  # its note is for a model
+                raise AgentFailed(_unsure(step))  # its note is for a model
 
             if execution.is_error:
-                outcome = "error"
+                outcome, failed_with = "error", _kind(_joined_text(execution.content))
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
                 raise _failure(step, execution.content)
@@ -414,6 +434,7 @@ class InstantAgent:
                 step_timings=step_timings,
                 script_timings=script_timings,
                 abort_code=abort_code,
+                failed_with=failed_with,
             )
 
     async def close(self) -> None:
