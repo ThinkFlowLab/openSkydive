@@ -205,6 +205,13 @@ class InstantAgent:
         self._steer_agent = steer
         self._tell_agent_hold = hold_changed
         self._handed_over = False
+        self._seen = ""  # the summary of a shortcut that was sent: the person sees what it did
+
+    def aloud(self, answer: str, failure: str) -> str:
+        """Nothing after a shortcut that was sent. Once the agent has the request, its answer, as after any task."""
+        if self._handed_over:
+            return answer
+        return failure or ("" if answer == self._seen else answer)
 
     def steer(self, text: str) -> bool:
         """A new instruction goes to the agent once it has the request; the one shortcut takes none."""
@@ -380,11 +387,8 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 elif self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-            if kind == "verified":
-                outcome = "verified"
-                return self._worker.told(step.verified_summary)
-            outcome = "sent"
-            return self._worker.told(step.sent_summary)
+            outcome, self._seen = ("verified", step.verified_summary) if kind == "verified" else ("sent", step.sent_summary)
+            return self._worker.told(self._seen)
         finally:
             self._finish_timing(
                 started_at=started_at,
