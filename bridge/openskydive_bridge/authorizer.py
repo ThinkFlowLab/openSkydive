@@ -123,10 +123,11 @@ NOT_RUN = {
 # would then be pressed on a menu gone (v8.1 test 12-21: Notes' "删除", asked about twice, the note left).
 MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu closes when the user answers the "
                "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
-MENU_MAY_CLOSE = MENU_CLOSES + " If the menu is closed already, press Escape first."
+MENU_MAY_CLOSE = MENU_CLOSES + (" If the menu is closed already, press Escape first. If that would close a window "
+                                "that has opened since, click there by element number.")
 _RIGHT_CLICK = re.compile(r"ClickOption\([^()\n]*[\"']right[\"']")
 _ESCAPE = re.compile(r"['\"]esc(?:ape)?['\"]", re.I)
-_A_MENU = re.compile(r"^(?:Menu|Popup) for window\b", re.M)
+_A_MENU = re.compile(r"^(?:Menu|Popup) (?:for window\b|source \d+:)(?![^\n]*\(main\b)", re.M)
 _TREE_SHOWN = re.compile(r"^Tree: (?:full|diff|unchanged)", re.M)
 _AT_A_POINT = re.compile(r"\.click\([^\n]*\bat\s*=")
 WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (their numbers come from the screen's text "
@@ -982,10 +983,12 @@ class Authorizer:
         return self._arbiter.epoch
 
     def _note_menu(self, said: str) -> None:
-        if did_nothing(said):
+        last = said.rsplit("Action [", 1)[-1]
+        read = _TREE_SHOWN.search(last) is not None
+        shown = _A_MENU.search(last if read else said) is not None
+        if did_nothing(said) or shown and not self._menu_in:
             self._menu_in = self._menu_before
-        elif "ComputerUseError" not in said and (self._menu_closing == "escape" or self._menu_closing == "click"
-                                                 and _TREE_SHOWN.search(said) and not _A_MENU.search(said)):
+        elif "ComputerUseError" not in said and not shown and (self._menu_closing == "escape" or self._menu_closing == "click" and read):
             self._menu_in = set()
 
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:

@@ -156,6 +156,42 @@ async def test_the_same_step_closed_the_menu_only_by_escape_or_by_a_click_after_
     assert await authorizer("Delete the note", POINT) == (None if closed else MENU_MAY_CLOSE) and len(questions) == closed
 
 
+HEADING = 'Menu for window=0: "" (current)'
+SOURCE = 'Menu source 3: "" (current); window=3'
+TRAY = 'Popup for window=0: "Tray" (main, not expanded)'
+
+
+@pytest.mark.parametrize("code, said, closed", [
+    (RIGHT + CLICK, f"{SENT}\n{SOURCE}{WINDOW}", False), (RIGHT + CLICK, f"{SENT}\n{TRAY}{WINDOW}", True),
+    (RIGHT + CLICK + ESCAPE, f"{SENT}\n{HEADING}{WINDOW}", False), (RIGHT + ESCAPE, f"{HEADING}{WINDOW}{SENT}", False),
+    (RIGHT + "\nprint(app.read(window=0))" + CLICK, f"{SENT}\n{HEADING}{WINDOW}{SENT}{WINDOW}", True),
+    (RIGHT + "\nprint(app.read(window=0))" + CLICK, f"{SENT}{WINDOW}{SENT}\n{HEADING}{WINDOW}", False),
+    (RIGHT + "\nprint(app.read(window=0))" + CLICK, f"{SENT}{WINDOW}{SENT}", False)])
+async def test_a_menu_is_open_while_the_last_read_of_the_step_shows_one(code, said, closed):
+    authorizer, _, questions = authorizer_for(confirm=True)
+    assert await authorizer("Look at the menu", code) is None
+    authorizer.step_ended("tool_result", {"result": said})
+    assert await authorizer("Delete the note", POINT) == (None if closed else MENU_MAY_CLOSE) and len(questions) == closed
+
+
+@pytest.mark.parametrize("then", [CLICK, "\napp.scroll(0, 3)", ESCAPE])
+@pytest.mark.parametrize("said, closed", [(f"{SENT}\n{HEADING}{WINDOW}", False), (f"{SENT}\n{SOURCE}{WINDOW}", False),
+                                          (f"{SENT}\n{TRAY}{WINDOW}", True), (SENT + WINDOW, True)])
+async def test_a_menu_stays_open_after_a_later_step_that_still_shows_it(then, said, closed):
+    authorizer, _, questions = authorizer_for(confirm=True)
+    for code, told in ((RIGHT, SENT + WINDOW), (RIGHT.partition("\n")[0] + then, said)):
+        assert await authorizer("Look at the menu", code) is None
+        authorizer.step_ended("tool_result", {"result": told})
+    assert await authorizer("Delete the note", POINT) == (None if closed else MENU_MAY_CLOSE) and len(questions) == closed
+
+
+async def test_a_menu_in_the_tree_with_no_right_click_before_it_refuses_nothing():
+    authorizer, _, questions = authorizer_for(confirm=True)
+    assert await authorizer("Pin the note", POINT) is None
+    authorizer.step_ended("tool_result", {"result": f"{SENT}\n{HEADING}{WINDOW}"})
+    assert await authorizer("Delete the note", POINT) is None and len(questions) == 1
+
+
 async def test_the_menu_stays_open_when_the_step_after_it_did_nothing():
     authorizer, _, questions = authorizer_for(confirm=True)
     for code, said in ((RIGHT, SENT), (POINT, FAILED)):
