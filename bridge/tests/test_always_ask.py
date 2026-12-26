@@ -78,6 +78,8 @@ def authorizer_for(confirm=False, pictures=True, foreground=None, runs_commands=
         if event.type == "confirm":
             questions.append(event.fields["question"])
             confirmations.answer(event.fields["id"], True)
+        elif event.type == "keys" and event.fields["active"]:
+            run.keys.ready()  # as the app does; with no answer every key press waits keys.READY_TIMEOUT
 
     run = Run("t1", emit)
     arbiter = Arbiter(lambda: confirmations.waiting)
