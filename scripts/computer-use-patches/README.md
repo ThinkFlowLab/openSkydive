@@ -168,6 +168,9 @@ Each patch's note says what it does in full. In short:
 - `0066-refuse-a-shortcut-that-would-arrive-as-its-plain-key-on-windows.patch`: on Windows the driver cannot mark Ctrl in a
   window's queue while a key is held, a menu is open or another window of the same program is in front. A window would then
   take ctrl+tab as a plain Tab. The driver refuses such a shortcut before anything is sent, and its own Ctrl+A and Ctrl+V too.
+- `0067-send-a-browser-window-no-keys-that-another-takes-on-windows.patch`: on Windows Chrome and Edge drop keys for a window
+  of theirs while another one is in front, and Firefox gives them to its window that was used last. Keys, text and pastes for
+  such a window are refused before anything is sent.
 
 ## Adding a patch
 
