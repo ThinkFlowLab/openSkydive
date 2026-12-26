@@ -3492,9 +3492,19 @@ data-chip: Collapse · K1
 - The WeChat message box is empty. Check the recipient and draft.
 + WeChat reported a failed send. Check the conversation.
 
-## failed.noSdk, panel
+## failed.stepNotSent, panel
 (as before, but)
 - WeChat reported a failed send. Check the conversation.
++ This step was not done: E1. openSkydive could not tell what would happen to its input.
+
+## failed.stepNotSentPlain, panel
+(as before, but)
+- This step was not done: E1. openSkydive could not tell what would happen to its input.
++ A step was not done. openSkydive could not tell what would happen to its input.
+
+## failed.noSdk, panel
+(as before, but)
+- A step was not done. openSkydive could not tell what would happen to its input.
 + Select an SDK before creating the project.
 
 ## failed.blockedSave, panel
@@ -3886,10 +3896,24 @@ data-chip: Expand · K1
 + title: WeChat reported a failed send. Check the conversation.
 + WeChat reported a failed send. Check the conversation.
 
-## failed.noSdk, pill
+## failed.stepNotSent, pill
 (as before, but)
 - title: WeChat reported a failed send. Check the conversation.
 - WeChat reported a failed send. Check the conversation.
++ title: This step was not done: E1. openSkydive could not tell what would happen to its input.
++ This step was not done: E1. openSkydive could not tell what would happen to its input.
+
+## failed.stepNotSentPlain, pill
+(as before, but)
+- title: This step was not done: E1. openSkydive could not tell what would happen to its input.
+- This step was not done: E1. openSkydive could not tell what would happen to its input.
++ title: A step was not done. openSkydive could not tell what would happen to its input.
++ A step was not done. openSkydive could not tell what would happen to its input.
+
+## failed.noSdk, pill
+(as before, but)
+- title: A step was not done. openSkydive could not tell what would happen to its input.
+- A step was not done. openSkydive could not tell what would happen to its input.
 + title: Select an SDK before creating the project.
 + Select an SDK before creating the project.
 

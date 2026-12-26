@@ -198,7 +198,7 @@ class JiuwenAgent(RealAgent):
                 answer = await super().run(update, conversation_id, on_event, authorize)
             result = "answered"
             self._task_going = False
-            await self._worker.clear()  # the task ended: what its code left running ends with it
+            await self._task_ended()
             return self._worker.told(answer)
         except asyncio.CancelledError:
             result = "stopped"
@@ -210,6 +210,7 @@ class JiuwenAgent(RealAgent):
             self._runs -= 1
             self._model_run_over()
             self._task_going = False
+            self.ledger.ended()
             self._steering.ended()  # before clearing up: words sent from here on are not taken, and given back
             self._steering.on_read = lambda: None
             if result == "stopped":
@@ -264,6 +265,12 @@ class JiuwenAgent(RealAgent):
         brain = getattr(self, "_brain", None)
         return brain is None or brain.hands_over()
 
+    def _window_closed(self, text: str) -> bool:
+        return live_brain.window_closed(text)
+
+    def _said_whose(self, data):
+        return {**data, "added": True} if self._brain is not None and self._brain.looks_again() else data
+
     def _record_local(self, tool: str, record: dict) -> None:
         self._run_log.mark(tool, **record)
 
@@ -287,7 +294,7 @@ class JiuwenAgent(RealAgent):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
             self._model_run_over = brain.run_over
         config = self._config()
-        toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
+        toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, self._said_whose(data)))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
         self._refresh_apps(toolkit, lambda event, **fields: self._run_log.mark(event, **fields))
         card = AgentCard(name=NAME, description=DESCRIPTION)
@@ -343,7 +350,7 @@ class JiuwenAgent(RealAgent):
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
-        hints = HintRail(toolkit)
+        hints = HintRail(toolkit, self.history_shortened, short_keypads=getattr(self, "_brain", None) is None)
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
                 _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True,

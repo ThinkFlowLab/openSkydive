@@ -203,6 +203,7 @@ class LeftoverDriver:
 
     def __init__(self, blocks=False):
         self.clicks, self.resets, self.calls, self.blocks, self._thread = 0, 0, 0, blocks, None
+        self.forgot = []
 
     async def _click(self):
         while True:
@@ -217,6 +218,9 @@ class LeftoverDriver:
         return SimpleNamespace(success=True, data={"content": "started"}, error=None)
 
     async def connection_call(self, name, inputs):
+        if "_forget" in inputs:  # the driver looks for what was left running then too (its patches 0003, 0057)
+            self.forgot.append(inputs["_forget"])
+            return SimpleNamespace(isError=self._thread is not None and not self._thread.done())
         assert name == "computer_use_reset"
         self.resets += 1
         if self._thread is not None:
@@ -242,10 +246,11 @@ class ThinkingAgent(RealAgent):
         self.driver, self.code, self.go_on = driver, code, asyncio.Event()
         toolkit = SimpleNamespace(call=driver.call, connection=SimpleNamespace(call=driver.connection_call))
         self._refresh_apps(toolkit)
-        self.ledger.given('computer.app("Calculator").read(full=True)', "Tree: full")  # its element number stands for a tree it read in this driver session (STALE_IDS)
         self._agent = SimpleNamespace(invoke=lambda inputs: self._invoke(toolkit))
 
     async def _invoke(self, toolkit):
+        # Its element number stands for a tree it read in this conversation and driver session (STALE_IDS).
+        self.ledger.given('computer.app("Calculator").read(full=True)', "Tree: full")
         outcome = await screen({"title": "Click 9", "code": self.code}, self._authorize)
         call = toolkit.call("computer_use", outcome.arguments)
         if self.driver.blocks:
@@ -338,7 +343,7 @@ async def test_a_pause_during_a_call_resets_the_worker_once(leftover, monkeypatc
     agent.go_on.set()
 
 
-async def test_calls_keep_the_variables_and_the_end_of_the_task_resets_once(leftover, monkeypatch):
+async def test_calls_keep_the_variables_and_a_task_that_left_code_running_resets_once(leftover, monkeypatch):
     """The model's variables stay from call to call; what the task's code left running ends with the task (review
     12-18: it lived on until a later pause)."""
     tool_output(monkeypatch)
@@ -352,6 +357,20 @@ async def test_calls_keep_the_variables_and_the_end_of_the_task_resets_once(left
     await overlay.until("done")
     await _until(lambda: driver.resets == 1)
     assert driver.resets == 1
+
+
+async def test_a_task_that_left_nothing_running_keeps_the_worker_without_its_names(leftover, monkeypatch):
+    tool_output(monkeypatch)
+    driver = leftover()
+    agent = ThinkingAgent(driver)
+    overlay = Overlay(agent, confirm=False)
+    await overlay.start()
+    await _clicking(driver)
+    driver.close()
+    await asyncio.sleep(0)
+    agent.go_on.set()
+    await overlay.until("done")
+    assert driver.forgot == [["variables", "shown"]] and driver.resets == 0
 
 
 async def test_a_driven_run_paused_between_steps_resets_the_desktop():
@@ -667,6 +686,55 @@ def test_what_stays_refused_with_the_new_openings(code, said):
 def test_repro_what_reaches_attributes_or_files_past_the_written_syntax_is_refused(code, said):
     note = check(code, known={"random": "random", "io": "io"})
     assert note is not None and said in note, note
+
+
+def test_code_that_forgot_an_import_is_told_so_and_every_other_reason_with_it():
+    code = "buf = io.BytesIO()\nim.save(buf, 'PNG')\nbuf.seek(0)\nshot = Image.open(buf)"
+    unknown = {}
+    note = check(code, known=unknown)
+    assert unknown == {}
+    assert "line 1: `io` is not imported: add `import io` before it." in note
+    assert "line 4: `Image` is not imported: add `from PIL import Image` before it." in note
+    assert "line 4: `Image.open(...)` is not told which formats to read" in note and "not in memory" not in note
+    fixed = "import io\nfrom PIL import Image\n" + code.replace("open(buf)", "open(buf, formats=['PNG'])")
+    assert check(fixed) is None
+    known = {}
+    assert check("import io\nfrom PIL import Image", known=known) is None
+    assert "is not imported" not in check(code, known=known)
+
+
+@pytest.mark.parametrize("code, said, unsaid", [
+    ("buf = BytesIO()\nim.save(buf, 'PNG')", "add `from io import BytesIO` before it", "not in memory"),
+    ("im.save('/tmp/x.png')", "not in memory", "is not imported"),
+    ("im.save('/tmp/x.png')", "as buf = io.BytesIO(), with import io, before im.save(buf, ...)", "is not imported"),
+    ("im.save('/tmp/x.png')\nio.BytesIO()", "not in memory", "None"),
+    ("io = computer\nbuf = io.BytesIO()\nim.save(buf, 'PNG')", "not in memory", "is not imported"),
+    ("def f(io):\n    im.save(io.BytesIO(), 'PNG')", "not in memory", "is not imported"),
+    ("import os\nio.BytesIO()\nio.open('/tmp/x')", "`io.open` is not allowed", "None"),
+    ("import os\nio.BytesIO()\nio.open('/tmp/x')", "`import os` is not allowed", "None"),
+    ("io.BytesIO()\nim.save(io.BytesIO(), 'PNG')\nim.show()", "line 1: `io` is not imported", "line 2"),
+    ("io.click(3)\nim.save('/tmp/x.png')", "not in memory", "is not imported"),
+    ("Image.save('/tmp/x.png')", "not in memory", "is not imported"),
+    ("from PIL import Image\nImage.open('/tmp/x.png')", "is not told which formats to read", "is not imported"),
+    ("from PIL import Image\nImage.open('/tmp/x.png')", "not in memory", "is not imported")])
+def test_a_forgotten_import_hides_no_other_reason(code, said, unsaid):
+    note = check(code)
+    assert said in note and unsaid not in note
+
+
+def test_the_forgotten_import_is_said_first_and_is_not_cut():
+    note = check("im.show()\n" * 9 + "im.save(io.BytesIO(), 'PNG')")
+    assert "may not use here. line 10: `io` is not imported" in note and "(2 more like these.)" in note
+
+
+def test_the_reasons_of_one_line_keep_their_order():
+    note = check("from PIL import Image\nImage.open('/tmp/x.png')")
+    assert note.index("not in memory") < note.index("which formats to read")
+
+
+@pytest.mark.parametrize("code", ["print(io.BytesIO())", "Image.new('RGB', (1, 1))"])
+def test_a_forgotten_import_alone_is_left_to_python(code):
+    assert check(code) is None
 
 
 def test_every_listed_member_exists_here():
