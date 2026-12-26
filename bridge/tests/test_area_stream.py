@@ -75,7 +75,7 @@ def test_the_windows_helper_lists_each_windows_app_id_and_its_start_name():
     """The helper adds the window's own AppUserModelID (PKEY_AppUserModel_ID) and Start's name for it to the names."""
     from pathlib import Path
 
-    source = (Path(__file__).resolve().parents[1] / "native" / "screen-stream-win" / "ScreenStream.cs").read_text()
+    source = (Path(__file__).resolve().parents[1] / "native" / "screen-stream-win" / "ScreenStream.cs").read_text(encoding="utf-8")
     listing = source[source.index("static object ListWindows()"):source.index("static object ListDisplays()")]
     assert "n = WithAppId(n, h, startNames);" in listing
     assert '"9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"' in source and "Id = 5" in source  # PKEY_AppUserModel_ID
@@ -255,7 +255,8 @@ def test_the_area_is_watched_in_screen_points_at_the_drivers_scale():
 def test_with_a_stale_cover_read_the_system_is_asked_with_cover_wait(monkeypatch):
     from openskydive_bridge.area_stream import COVER_WAIT
 
-    monkeypatch.setattr(area_stream.sys, "platform", "darwin")  # the cover read is macOS's only
+    # The cover read is macOS's only. Not the whole process's ``sys``: the frames' clock is this system's own.
+    monkeypatch.setattr(area_stream, "sys", SimpleNamespace(platform="darwin"))
 
     asked = []
     module = Module([window()])
@@ -345,7 +346,7 @@ def test_only_openSkydives_click_through_overlays_are_left_out_and_they_are_the_
     from openskydive_bridge.area_stream import OVERLAY_TITLES
 
     root = Path(__file__).resolve().parents[2]
-    app = (root / "src-tauri" / "src" / "app.rs").read_text()
+    app = (root / "src-tauri" / "src" / "app.rs").read_text(encoding="utf-8")
     titles = set(re.findall(r'\.title\("([^"]+)"\)', app))
     assert set(OVERLAY_TITLES) <= set(titles), titles
     for title in ("openSkydive", "openSkydive mascot"):

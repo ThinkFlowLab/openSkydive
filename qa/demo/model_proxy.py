@@ -26,7 +26,7 @@ Headers (the key included) pass through and are never logged; request bodies are
 """
 from __future__ import annotations
 
-import contextlib, http.client, http.server, json, os, re, signal, socketserver, ssl, sys, threading, time
+import contextlib, http.client, http.server, json, os, re, signal, socketserver, ssl, subprocess, sys, threading, time
 
 UP = "openrouter.ai"
 TEST_UPSTREAM = os.environ.get("DEMO_PROXY_TEST_UPSTREAM")  # host:port of a plain-HTTP stand-in, self-test only
@@ -179,16 +179,28 @@ class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
+def start(*args: str, **options) -> subprocess.Popen:
+    """This proxy in a process of its own, that ``end`` can end."""
+    if sys.platform == "win32":  # the signal below goes to a process group
+        options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    return subprocess.Popen([sys.executable, __file__, *args], **options)
+
+
+def end(proxy: subprocess.Popen) -> None:
+    """Asks it to end, which logs the calls still open. On Windows SIGTERM would end it before it could."""
+    proxy.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGTERM)
+
+
 if __name__ == "__main__":
     port, log, want = int(sys.argv[1]), sys.argv[2], sys.argv[3]
     pin = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else None
     print(f"proxy on 127.0.0.1:{port} -> {TEST_UPSTREAM or UP} (model {want}, upstream {pin or 'any'})", flush=True)
     H = handler(want, pin, log)
 
-    def end(*_) -> None:
+    def log_open_calls(*_) -> None:
         for rec in list(H.unanswered.values()):
             write_line(log, failed_line(rec, "open"))
         os._exit(0)  # the calls' own threads would write a second line
 
-    signal.signal(signal.SIGTERM, end)
+    signal.signal(signal.SIGBREAK if sys.platform == "win32" else signal.SIGTERM, log_open_calls)
     S(("127.0.0.1", port), H).serve_forever()

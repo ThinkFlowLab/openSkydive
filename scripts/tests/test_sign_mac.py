@@ -109,7 +109,7 @@ class OneCertificate(unittest.TestCase):
         app = self.app("app", "/bin/ls")
         run("bash", SCRIPTS / "sign-mac.sh", app, **self.identity("one"))
         resources = app / RESOURCES
-        manifest = json.loads((resources / "manifest.json").read_text())
+        manifest = json.loads((resources / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest, {name: sha256(resources / name) for name in manifest})
 
     def test_another_certificate_is_another_app(self) -> None:

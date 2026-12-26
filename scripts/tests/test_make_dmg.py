@@ -39,7 +39,7 @@ class MakeDmg(unittest.TestCase):
             image = folder / "out" / "app.dmg"
             done = subprocess.run(["bash", str(SCRIPT), str(folder / "openSkydive.app"), str(image)], env=environment,
                                   capture_output=True, text=True)
-            return done, (folder / "calls").read_text().split(), image.exists()
+            return done, (folder / "calls").read_text(encoding="utf-8").split(), image.exists()
 
     def test_it_makes_the_image_in_two_steps(self) -> None:
         done, calls, made = self.make()

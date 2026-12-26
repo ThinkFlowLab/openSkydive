@@ -1,6 +1,8 @@
 """Why the fast local model, or a part of it, is not offered: the words the command line prints, and the code of each sentence."""
 
 import json
+import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -68,7 +70,10 @@ def said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str | Non
 
 
 def test_each_reason_reads_as_it_is_printed(said: dict[str, str | None], tmp_path: Path) -> None:
-    assert {name: str(reason).replace(str(tmp_path), "/F") for name, reason in said.items()} == json.loads(WORDS.read_text(encoding="utf-8"))
+    def printed(reason: object) -> str:  # a path in the test's folder is compared with "/", whatever this system writes
+        return re.sub(r"/F\S+", lambda path: path[0].replace(os.sep, "/"), str(reason).replace(str(tmp_path), "/F"))
+
+    assert {name: printed(reason) for name, reason in said.items()} == json.loads(WORDS.read_text(encoding="utf-8"))
 
 
 def test_each_reason_says_which_sentence_it_is(said: dict[str, str | None]) -> None:

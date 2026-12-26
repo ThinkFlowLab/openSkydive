@@ -62,7 +62,7 @@ class RepackDeb(unittest.TestCase):
         self.assertEqual(self.repack().returncode, 0)
         out = self.unpacked()
         self.assertEqual(
-            (out / "DEBIAN/md5sums").read_text().split()[1::2], [(BRIDGE / "runtime/bin/python3.12").as_posix()]
+            (out / "DEBIAN/md5sums").read_text(encoding="utf-8").split()[1::2], [(BRIDGE / "runtime/bin/python3.12").as_posix()]
         )
         subprocess.run(["md5sum", "-c", "--quiet", "DEBIAN/md5sums"], cwd=out, check=True)
         self.assertEqual(self.run_tool("dpkg-deb", "-f", str(self.deb), "Installed-Size").strip(), "6")

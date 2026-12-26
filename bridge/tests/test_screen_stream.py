@@ -94,13 +94,13 @@ def test_the_windows_installer_ships_the_helper_and_checks_the_bridge_runs_it():
     import json
 
     root = Path(__file__).resolve().parents[2]
-    build = (root / "scripts" / "build-exe.ps1").read_text()
-    conf = json.loads((root / "src-tauri" / "tauri.screen-stream-win.conf.json").read_text())
+    build = (root / "scripts" / "build-exe.ps1").read_text(encoding="utf-8")
+    conf = json.loads((root / "src-tauri" / "tauri.screen-stream-win.conf.json").read_text(encoding="utf-8"))
     assert "build-screen-stream-win.ps1" in build and "tauri.screen-stream-win.conf.json" in build
     assert "OPENSKYDIVE_CHECK_SCREEN_STREAM" in build
     resources = conf["bundle"]["resources"]
     assert resources == {"../build/native/screen-stream-win/" + ss.EXE_WINDOWS: "bridge/screen-stream-win/" + ss.EXE_WINDOWS}
-    check = (root / "scripts" / "check_runtime.py").read_text()
+    check = (root / "scripts" / "check_runtime.py").read_text(encoding="utf-8")
     assert "windows_app_helper" in check
 
 
@@ -130,21 +130,21 @@ def test_the_linux_package_ships_the_helper_needs_its_libraries_and_checks_the_b
     import re
 
     root = Path(__file__).resolve().parents[2]
-    build = (root / "scripts" / "build-linux.sh").read_text()
-    conf = json.loads((root / "src-tauri" / "tauri.screen-stream-linux.conf.json").read_text())
+    build = (root / "scripts" / "build-linux.sh").read_text(encoding="utf-8")
+    conf = json.loads((root / "src-tauri" / "tauri.screen-stream-linux.conf.json").read_text(encoding="utf-8"))
     assert "scripts/build-screen-stream.sh" in build and "tauri.screen-stream-linux.conf.json" in build
     assert build.index("build-screen-stream.sh") < build.index("npx tauri build")
     assert re.search(r"OPENSKYDIVE_CHECK_SCREEN_STREAM=1\s*\\?\s*\"\$bridge/runtime/bin/python3\"", build)
     assert conf["bundle"]["resources"] == {"../build/native/linux/" + ss.EXE: "bridge/screen-stream-linux/" + ss.EXE}
-    helper_build = (root / "scripts" / "build-screen-stream.sh").read_text()
+    helper_build = (root / "scripts" / "build-screen-stream.sh").read_text(encoding="utf-8")
     libs = re.search(r'LIBS="([^"]+)"', helper_build).group(1).split()
     runtime = {"x11": "libx11-6", "xext": "libxext6", "xcomposite": "libxcomposite1", "xdamage": "libxdamage1"}
     dev = {"x11": "libx11-dev", "xext": "libxext-dev", "xcomposite": "libxcomposite-dev", "xdamage": "libxdamage-dev"}
-    packages = (root / "scripts" / "linux-packages.txt").read_text().split()
+    packages = (root / "scripts" / "linux-packages.txt").read_text(encoding="utf-8").split()
     for lib in libs:
         assert runtime[lib] in build, lib  # the .deb's Depends
         assert dev[lib] in packages, lib  # what building it needs
-    assert "linux_app_helper" in (root / "scripts" / "check_runtime.py").read_text()
+    assert "linux_app_helper" in (root / "scripts" / "check_runtime.py").read_text(encoding="utf-8")
 
 
 def test_on_windows_times_are_query_performance_counter_nanoseconds(monkeypatch):
@@ -1081,9 +1081,9 @@ def test_every_helper_writes_the_layout_this_bridge_reads():
     import re
 
     native = Path(__file__).resolve().parents[1] / "native"
-    swift = (native / "screen-stream" / "Sources" / "openskydive-screen-stream" / "main.swift").read_text()
-    linux = (native / "screen-stream-linux" / "screen_stream.c").read_text()
-    windows = (native / "screen-stream-win" / "ScreenStream.cs").read_text()
+    swift = (native / "screen-stream" / "Sources" / "openskydive-screen-stream" / "main.swift").read_text(encoding="utf-8")
+    linux = (native / "screen-stream-linux" / "screen_stream.c").read_text(encoding="utf-8")
+    windows = (native / "screen-stream-win" / "ScreenStream.cs").read_text(encoding="utf-8")
     assert int(re.search(r"let kVersion: UInt32 = (\d+)", swift)[1]) == ss.VERSION
     assert int(re.search(r"let kSlotTable = (\d+)", swift)[1]) == ss.SLOT_TABLE
     assert int(re.search(r"^#define VERSION (\d+)u$", linux, re.M)[1]) == ss.VERSION
@@ -1095,7 +1095,7 @@ def test_every_helper_writes_the_layout_this_bridge_reads():
 def test_the_windows_helper_never_publishes_a_capture_time_after_arrival():
     """WGC's SystemRelativeTime was measured about 23 ms after the frame's arrival: a capture time later than arrival
     would make a frame look fresher than it is, so the helper keeps the earlier of the two."""
-    source = (Path(__file__).resolve().parents[1] / "native" / "screen-stream-win" / "ScreenStream.cs").read_text()
+    source = (Path(__file__).resolve().parents[1] / "native" / "screen-stream-win" / "ScreenStream.cs").read_text(encoding="utf-8")
     taken = source.index("long capture = frame.SystemRelativeTime.Ticks * 100;")
     published = source.index("slots.Publish(capture, arrival", taken)
     assert "capture = Math.Min(capture, arrival);" in source[taken:published]

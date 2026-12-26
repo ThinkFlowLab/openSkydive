@@ -118,7 +118,7 @@ class SetupFollowsTheRef(unittest.TestCase):
     def test_the_swift_patch_of_an_earlier_setup_does_not_keep_it_from_moving(self):
         subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
         unit = self.default_dir / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift"
-        unit.write_text(unit.read_text().replace("private var", "var"))  # what the Swift patch (and its sed before) does
+        unit.write_text(unit.read_text(encoding="utf-8").replace("private var", "var"))  # what the Swift patch (and its sed before) does
         r = self.setup()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v1)
@@ -130,7 +130,7 @@ class SetupFollowsTheRef(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("changes of its own", r.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
-        self.assertEqual((self.default_dir / "version.txt").read_text(), "mine\n")
+        self.assertEqual((self.default_dir / "version.txt").read_text(encoding="utf-8"), "mine\n")
 
     def test_a_checkout_named_by_hand_is_used_as_it_is(self):
         mine = self.tmp / "mine"
@@ -146,23 +146,23 @@ class SetupFollowsTheRef(unittest.TestCase):
     def test_a_hand_edit_beside_the_swift_patch_is_kept_and_the_checkout_not_moved(self):
         subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
         unit = self.default_dir / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift"
-        mine = unit.read_text().replace("private var", "var") + "// my own line\n"
+        mine = unit.read_text(encoding="utf-8").replace("private var", "var") + "// my own line\n"
         unit.write_text(mine)
         r = self.setup()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("changes of its own", r.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
-        self.assertEqual(unit.read_text(), mine)
+        self.assertEqual(unit.read_text(encoding="utf-8"), mine)
 
     def test_a_hand_edit_of_the_swift_file_alone_is_kept_and_the_checkout_not_moved(self):
         subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
         unit = self.default_dir / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift"
-        mine = unit.read_text() + "// my own line\n"
+        mine = unit.read_text(encoding="utf-8") + "// my own line\n"
         unit.write_text(mine)
         r = self.setup()
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
-        self.assertEqual(unit.read_text(), mine)
+        self.assertEqual(unit.read_text(encoding="utf-8"), mine)
 
     def test_a_git_worktree_named_by_hand_is_used_as_it_is(self):
         clone = self.tmp / "clone"
@@ -191,7 +191,7 @@ class SetupFollowsTheRef(unittest.TestCase):
         (self.root / "scripts" / "computer-use.ref").write_text(f"repo={self.upstream}\nref={commit}\n")
 
     def test_a_first_fetch_that_fails_leaves_nothing_that_stops_the_next_setup(self):
-        good = (self.root / "scripts" / "computer-use.ref").read_text()
+        good = (self.root / "scripts" / "computer-use.ref").read_text(encoding="utf-8")
         (self.root / "scripts" / "computer-use.ref").write_text(f"repo={self.tmp / 'nowhere'}\nref={self.v1}\n")
         self.assertNotEqual(self.setup().returncode, 0)
         (self.root / "scripts" / "computer-use.ref").write_text(good)
@@ -247,7 +247,7 @@ class SetupFollowsTheRef(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=work / "cu"), self.v1)
-        self.assertIn(f"-e {work.resolve() / 'cu'}[agent]", log.read_text())
+        self.assertIn(f"-e {work.resolve() / 'cu'}[agent]", log.read_text(encoding="utf-8"))
 
     def test_a_checkout_that_fails_after_writing_its_files_says_so_and_the_next_setup_goes_on(self):
         hooks = self.tmp / "hooks"
@@ -266,7 +266,7 @@ class SetupFollowsTheRef(unittest.TestCase):
     # The patches in scripts/computer-use-patches: applied by setup, known as setup's own when the checkout moves.
 
     def unit_text(self, checkout: Path) -> str:
-        return (checkout / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift").read_text()
+        return (checkout / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift").read_text(encoding="utf-8")
 
     def test_setup_applies_the_patches_and_a_second_setup_finds_them_applied(self):
         r = self.setup()
@@ -294,8 +294,8 @@ class SetupFollowsTheRef(unittest.TestCase):
         r = self.setup()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
-        self.assertEqual((self.default_dir / "version.txt").read_text(), "2 patched\n")
-        self.assertEqual((self.default_dir / "added.txt").read_text(), "new\n")
+        self.assertEqual((self.default_dir / "version.txt").read_text(encoding="utf-8"), "2 patched\n")
+        self.assertEqual((self.default_dir / "added.txt").read_text(encoding="utf-8"), "new\n")
         # And back: the file the patch added does not stop the move, and is gone after it.
         (self.root / "scripts" / "computer-use-patches" / "0002-version.patch").unlink()
         self.point_ref_at(self.v1)

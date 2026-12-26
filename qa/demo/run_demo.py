@@ -28,7 +28,6 @@ import os
 import queue
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -42,6 +41,7 @@ LIVE = REPO / "qa" / "live"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LIVE))
 
+import model_proxy  # noqa: E402
 import run_profile  # noqa: E402
 from server import DemoServer  # noqa: E402
 
@@ -1045,8 +1045,7 @@ def run_real(a, agents, items, out: Path) -> int:
     front = front_app()
 
     port = live_run.free_port()
-    proxy = subprocess.Popen([sys.executable, str(HERE / "model_proxy.py"), str(port), str(out / "proxy.jsonl"), a.model,
-                              a.pin or ""])
+    proxy = model_proxy.start(str(port), str(out / "proxy.jsonl"), a.model, a.pin or "")
     try:
         time.sleep(1.0)
         for agent in agents:
@@ -1066,7 +1065,7 @@ def run_real(a, agents, items, out: Path) -> int:
             if rc:
                 print(f"{agent}: worker exited {rc}", file=sys.stderr)
     finally:
-        proxy.send_signal(signal.SIGTERM)
+        model_proxy.end(proxy)
         proxy.wait()
         give_back(front)
         meta = json.loads(meta_path.read_text())

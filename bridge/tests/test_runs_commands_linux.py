@@ -1,6 +1,8 @@
 """Which Linux apps run their input as commands, from a made-up /proc and made-up desktop entries."""
 
 import os
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -102,7 +104,17 @@ def test_an_app_run_by_an_interpreter_is_its_script(linux):
     assert not {"python3", "python3.12"} & (apps.commands | apps.others)
 
 
-def test_an_app_found_by_its_own_folder_or_by_its_scope(linux, tmp_path):
+@pytest.fixture
+def linux_paths(monkeypatch):
+    """Paths as Linux writes them, when the tests run on Windows: no drive, "/" between folders."""
+    if sys.platform != "win32":
+        return
+    real = os.path.realpath
+    monkeypatch.setattr(os.path, "realpath", lambda path, **options: os.path.splitdrive(real(path, **options))[1].replace("\\", "/"))
+    monkeypatch.setattr(shutil, "which", lambda program: program if os.path.isfile(program) else None)
+
+
+def test_an_app_found_by_its_own_folder_or_by_its_scope(linux, linux_paths, tmp_path):
     program = tmp_path / "idea" / "bin" / "idea.sh"
     program.parent.mkdir(parents=True)
     program.touch(0o755)

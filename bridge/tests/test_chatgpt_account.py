@@ -273,12 +273,24 @@ def test_whether_plan_use_is_granted_is_told_only_when_openai_says_so(scope, pla
 
 
 def test_a_browser_that_leaves_before_the_page_comes_does_not_lose_the_sign_in(monkeypatch):
+    read, left, judge = threading.Event(), threading.Event(), chatgpt_account.accepted
+
+    def accepted(*brought):
+        read.set()
+        assert left.wait(5)  # the page is sent to a browser that has gone, every time
+        return judge(*brought)
+
     def leave(asked: dict[str, str]) -> None:
         back = urlsplit(allowed()(asked))
+        read.clear(), left.clear()
         with socket.create_connection(("127.0.0.1", back.port)) as gone:
             gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # closes with a reset
             gone.sendall(f"GET {back.path}?{back.query} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+            if sys.platform == "win32":  # Windows drops what a reset finds unread: no program can get it back
+                assert read.wait(5)
+        left.set()
 
+    monkeypatch.setattr(chatgpt_account, "accepted", accepted)
     monkeypatch.setattr(chatgpt_account, "SIGN_IN_S", 2.0)
     assert all("tokens" in sign_in(FIRST_SIGN_IN, FakeOpenAI(), leave)[0] for _ in range(10))
 
