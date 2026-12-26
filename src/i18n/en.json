@@ -992,6 +992,13 @@
       "failed": "Could not open {url}: {error}",
       "gitHub": "Could not open GitHub: {error}"
     },
+    "chatgpt": {
+      "signedOut": "You are not signed in to ChatGPT.",
+      "planOff": "You are signed in to ChatGPT, but plan use is off for openSkydive.",
+      "noAnswer": "The sign-in helper of openSkydive gave no answer. Try again.",
+      "notOpened": "openSkydive could not open your browser.",
+      "keychain": "The system keychain could not be used for your ChatGPT sign-in: {error}"
+    },
     "keys": {
       "addressFirst": "Enter the server's address before its key.",
       "unknown": "{variable} is not a key openSkydive uses",
