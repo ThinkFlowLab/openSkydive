@@ -184,6 +184,26 @@ impl Agent {
         true
     }
 
+    /// Lets the bridge end by itself as the app quits: its job would end it at once, with a key or button still held.
+    /// It returns after `within` also when a command is still on its way to the bridge, which then ends with the app.
+    #[cfg(windows)]
+    pub fn finish(&self, within: std::time::Duration) {
+        let until = std::time::Instant::now() + within;
+        let left = || until.saturating_duration_since(std::time::Instant::now());
+        self.closed.store(true, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.duplex.stop();
+        while !left().is_zero() {
+            if let Ok(mut running) = self.running.try_lock() {
+                if let Some(running) = running.take() {
+                    running.backend.finish(left());
+                }
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     /// Takes tasks again after `close`.
     pub fn open(&self) {
         self.closed.store(false, Ordering::SeqCst);
@@ -909,5 +929,44 @@ mod tests {
         let again = START.replace("t1", "t2");
         agent.send(&again);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), again);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod quit_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const WAIT: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn a_quit_lets_the_bridge_end_by_itself_and_waits_no_longer_than_it_may_for_a_command_on_its_way() {
+        let place = tempfile::tempdir().unwrap();
+        let ended = place.path().join("ended");
+        let script = format!("'up'; while ($null -ne [Console]::In.ReadLine()) {{}}; Set-Content '{}' x", ended.display());
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let bridge = move || Invocation {
+            program: "powershell.exe".into(),
+            args: vec!["-NoProfile".into(), "-Command".into(), script.clone()],
+            cwd: std::env::temp_dir(),
+            env: vec![],
+        };
+        let agent = Agent::new(bridge, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
+        agent.start(|_| true);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), "up");
+        agent.duplex.request();
+
+        let on_its_way = agent.running.lock().unwrap();
+        let started = Instant::now();
+        agent.finish(Duration::from_millis(200));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(!ended.exists());
+        assert!(!agent.duplex.stop(), "a click on the microphone still waits");
+        drop(on_its_way);
+
+        agent.finish(WAIT);
+        assert!(ended.is_file());
     }
 }

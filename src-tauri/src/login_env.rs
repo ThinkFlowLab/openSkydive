@@ -190,6 +190,9 @@ fn output_until(mut command: Command, timeout: Duration, end: Option<&str>) -> O
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // Without a job, only the program itself is ended when it is late.
+    #[cfg(windows)]
+    let job = crate::job::Job::of(&child, crate::job::Ends::WhenTold).ok();
     let mut printed = Printed::new(child.stdout.take()?);
     let deadline = Instant::now() + timeout;
     loop {
@@ -199,6 +202,10 @@ fn output_until(mut command: Command, timeout: Duration, end: Option<&str>) -> O
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 printed.let_go();
+                #[cfg(windows)]
+                if let Some(job) = &job {
+                    job.end();
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -317,6 +324,21 @@ mod tests {
         "#;
         let printed = run_with_timeout("powershell", &["-NoProfile", "-Command", script], Duration::from_secs(60));
         assert_eq!(printed.as_deref().map(str::trim), Some("window=0 programs=1"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_late_program_ends_with_what_it_started() {
+        let file = tempfile::tempdir().unwrap();
+        let id = file.path().join("id");
+        let script = format!(
+            "(Start-Process ping -ArgumentList '-n 90 127.0.0.1' -NoNewWindow -PassThru).Id | Set-Content -Encoding ascii '{}'; Start-Sleep 90",
+            id.display()
+        );
+        assert_eq!(run_with_timeout("powershell", &["-NoProfile", "-Command", &script], Duration::from_secs(20)), None);
+        let id = std::fs::read_to_string(id).expect("it started one before the limit").trim().parse().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(crate::programs::path_of(id), None);
     }
 
     #[test]
