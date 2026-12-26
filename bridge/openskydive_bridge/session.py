@@ -36,6 +36,9 @@ from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetRead
 from .instant_agent import InstantAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
+from .undo_agent import UndoAgent
+from .undo_log import KEEP_S, UndoLog
+from .undo_words import asks_undo
 from .scope import OneApp, Scope
 from .hands_off import POINTER_EVERY, HandsOff
 from .task_outcome import TaskOutcome
@@ -201,7 +204,7 @@ class Session:
         self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
-        self._instant_agent: InstantAgent | None = None
+        self._instant_agent: InstantAgent | UndoAgent | None = None  # the newest run, if it asks no model
         self._mode = DEFAULT_MODE
         # The overlay's Background mode: Act in every way (gate, questions), except that the app a task acts on is not
         # brought forward and your mouse and keyboard never pause it: you go on using the computer while it works. Steps
@@ -258,6 +261,8 @@ class Session:
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
+        self._undo = UndoLog()  # what the last request typed over
+        self._undo_until: asyncio.TimerHandle | None = None  # when that is forgotten, once the request has ended
         # The recaps of the turns that the planner has not seen, for each task whose last turn is one of them.
         self._unheard: dict[str, deque[str]] = {}
         self._came_with = ("", "")  # the last follow-up's task and the recap that came with it
@@ -344,6 +349,7 @@ class Session:
             await self._halt()
         except OSError as error:
             log.info("Stopped the task; the app could not be told (%s)", type(error).__name__)
+        self._forget_typing()
         if self.live is not None:
             try:
                 await self.live.turn_off(why="bridge_closing")
@@ -372,7 +378,9 @@ class Session:
             await self._ask(command, command.text)
 
     async def _without_model(self, command: Command) -> bool:
-        """Whether the request is an instant command, which then runs here."""
+        """Whether the request is an instant command or asks to undo the typing, which then runs here."""
+        if await self._undone(command):
+            return True
         if not self._instant or self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
         started_at = time.perf_counter()
@@ -381,6 +389,19 @@ class Session:
             return False
         step, lookup_ms, build_ms = planned
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
+        return True
+
+    async def _undone(self, command: Command) -> bool:
+        """Whether the request asks to undo what the last one typed, which then runs here."""
+        if self._driving is None or self._private or command.fields.get("early") is True:
+            return False
+        if self._mode != "act" or not self._undo.typed or not asks_undo(command.text):
+            return False
+        self._asked_for = command.text
+        self._clear_instant_cache()
+        self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
+        agent = UndoAgent(self._undo, self._driving, one_app=isinstance(self._scope, OneApp))
+        await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
         return True
 
     async def _ask(self, command: Command, text: str) -> None:
@@ -516,6 +537,7 @@ class Session:
             if self._mode == "act" and not self._background:
                 authorize.bring_forward_with(self._show)
             self._say_model()
+            authorize.undo = self._undo_for(self._agent)  # from here it is the agent's request
             return await self._agent.run(self._request(command, self._with_recaps(command)), conversation_id, on_event, authorize)
 
         run_log = (
@@ -746,6 +768,7 @@ class Session:
         and so does a realtime brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
         another bridge, without the brain, for the next task)."""
         self._clear_instant_cache()
+        self._forget_typing()
         self._private = command.on or any(ahead.command.type == "private_mode" for ahead in self._ahead)
         if command.on and self.live is not None and self.live.on:
             await self.live.turn_off(PRIVATE_REFUSAL)
@@ -1099,7 +1122,7 @@ class Session:
             self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": NOTHING_CHANGED}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
-        self._instant_agent = agent if isinstance(agent, InstantAgent) else None
+        self._instant_agent = agent if isinstance(agent, (InstantAgent, UndoAgent)) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout,
                   desktop=self._desktop_bounds)
         self._task_hands_off = self._hands_off
@@ -1134,6 +1157,7 @@ class Session:
         self._requests = [asked_for]
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
+        authorize.undo = self._undo_for(agent)
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
         if said_before == "stop":  # the user cancelled it before it began: it ends as it begins
@@ -1156,12 +1180,35 @@ class Session:
         if save is not None:
             request = save.guidance + "\n\n" + request
         run.say("thinking")
-        if self._driver is None and not isinstance(agent, InstantAgent):
+        if self._driver is None and self._instant_agent is None:
             self._say_model()
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
         self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
+
+    def _undo_for(self, agent: AgentPort) -> UndoLog | None:
+        """Where this run keeps what it types over: anew for each request that may act. A command without a model types
+        nothing, so what the request before it typed can still be put back. Nothing is kept of a driven task."""
+        if self._mode != "act":
+            return None
+        if isinstance(agent, UndoAgent):
+            return None
+        if not isinstance(agent, InstantAgent):
+            self._forget_typing()
+        return None if isinstance(agent, Driver) else self._undo
+
+    def _forget_typing_later(self) -> None:
+        if self._undo_until is None:  # else what is kept is an earlier request's, and goes at its own time
+            self._undo_until = asyncio.get_running_loop().call_later(KEEP_S, self._forget_typing)
+
+    def _forget_typing(self) -> None:
+        if self._undo_until is not None:
+            self._undo_until.cancel()
+        self._undo_until = None
+        self._undo = UndoLog()  # not emptied: a call still under way keeps its text in the old one, which goes with it
+        if self._authorize is not None:
+            self._authorize.undo = None
 
     def _hold_at_start(self, said_before: str | None) -> None:
         """The user said 停 to the task before it began: it begins held ("继续" lets it go). Or they are speaking now."""
@@ -1267,6 +1314,8 @@ class Session:
                 finished, result = True, summary
         finally:
             authorize.ended(stopped)
+            authorize.undo = None  # only the session has the record now, and forgets it in time
+            self._forget_typing_later()
             for watcher in watchers:
                 watcher.cancel()
             if self._pointer_watch is not None:

@@ -115,7 +115,7 @@ body {
 
 /* A task runs and voice does not listen. */
 .deaf { display: inline-flex; flex: none; color: var(--meta); }
-.deaf .glyph { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.deaf .glyph { width: 14px; height: 14px; }
 
 .dot {
   width: 9px;
@@ -218,7 +218,9 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .btn.primary { background: rgba(255, 255, 255, 0.92); color: #111827; border-color: transparent; }
 .btn.primary:hover { background: #fff; }
 .btn.icon { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-.btn .glyph, .segment .glyph { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* An icon's line is as thick at every size of icon. */
+.glyph { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3px; stroke-linecap: round; stroke-linejoin: round; }
+.glyph path { vector-effect: non-scaling-stroke; }
 
 /* Stop and Resume are filled shapes, as on any player. */
 .btn[data-at-once] .glyph { width: 13px; height: 13px; fill: currentColor; }
@@ -438,7 +440,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .pill .btn.fold { top: 7px; width: 32px; height: 32px; }
 .pill[data-full] .btn.fold { top: 8px; }
 :is(.pill, .panel) .btn.fold:hover { background: rgba(255, 255, 255, 0.26); }
-.fold .glyph { width: 21px; height: 21px; stroke-width: 1.7; }
+.fold .glyph { width: 21px; height: 21px; stroke-width: 1.7px; }
 .pill:has(.fold) .title { cursor: pointer; }
 
 /* What the button under the pointer is called, and its key. */
@@ -487,7 +489,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 }
 .segment:hover:not(:disabled):not([aria-pressed="true"]) { background: rgba(255, 255, 255, 0.1); color: var(--text); }
 .segment:disabled { cursor: default; }
-.segment .glyph { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.segment .glyph { width: 13px; height: 13px; }
 .segment span { overflow: hidden; text-overflow: ellipsis; }
 .segment:disabled:not([aria-pressed="true"]) { opacity: 0.45; }
 .segment[aria-pressed="true"] { background: rgba(255, 255, 255, 0.22); color: var(--text); }
