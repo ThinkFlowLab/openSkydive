@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -27,9 +27,9 @@ def chunk(data: bytes) -> bytes:
 
 
 @contextmanager
-def provider(answer: bytes, stays_open: bool) -> Iterator[str]:
-    """Takes one request, sends these bytes and hangs up, or keeps the line open."""
-    over = threading.Event()
+def provider(answer: bytes, stays_open: bool) -> Iterator[tuple[str, threading.Event]]:
+    """Takes one request, sends these bytes and hangs up, or keeps the line open. The event says that the request came."""
+    over, came = threading.Event(), threading.Event()
     with socket.create_server(("127.0.0.1", 0)) as server:
         def serve() -> None:
             line, _ = server.accept()
@@ -37,12 +37,13 @@ def provider(answer: bytes, stays_open: bool) -> Iterator[str]:
                 asked = b""
                 while not asked.endswith(b"}"):  # hanging up on unread bytes resets the line, another failure
                     asked += line.recv(65536) or b"}"
+                came.set()
                 line.sendall(answer)
                 if stays_open:
                     over.wait(20)
         threading.Thread(target=serve, daemon=True).start()
         try:
-            yield f"127.0.0.1:{server.getsockname()[1]}"
+            yield f"127.0.0.1:{server.getsockname()[1]}", came
         finally:
             over.set()
 
@@ -58,10 +59,15 @@ def ask(port: int) -> None:
         client.close()
 
 
-def logged(log: Path) -> dict:
-    deadline = time.monotonic() + 5
-    while not log.exists() and time.monotonic() < deadline:
+def wait_for(what: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 10
+    while not what():
+        assert time.monotonic() < deadline, "it did not happen within 10 s"
         time.sleep(0.02)
+
+
+def logged(log: Path) -> dict:
+    wait_for(lambda: log.exists() and log.read_text().endswith("\n"))  # the file is there before its line
     [line] = log.read_text().splitlines()
     return json.loads(line)
 
@@ -78,7 +84,7 @@ class Tape:
 
 def line_after(answer: bytes, tape: Tape | None, log: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     """What the proxy logs for one call that the provider answers with these bytes."""
-    with provider(answer, stays_open=False) as address:
+    with provider(answer, stays_open=False) as (address, _):
         monkeypatch.setattr(model_proxy, "TEST_UPSTREAM", address)
         with model_proxy.S(("127.0.0.1", 0), model_proxy.handler("m", None, str(log), tape=tape)) as proxy:
             proxy.handle_error = lambda *_: None  # it prints the traceback
@@ -127,22 +133,26 @@ def test_an_error_inside_a_stream_is_logged_by_its_code_alone(tmp_path):
     assert model_proxy.summarize(EVENT, "text/event-stream")["error"] is None
 
 
+def listens(port: int) -> bool:
+    with socket.socket() as knock:
+        return knock.connect_ex(("127.0.0.1", port)) == 0
+
+
 def test_a_call_still_open_when_the_proxy_is_ended_is_logged(tmp_path):
     log = tmp_path / "proxy.jsonl"
-    with provider(HEAD, stays_open=True) as address, socket.create_server(("127.0.0.1", 0)) as free:
+    with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]
-        free.close()
-        proxy = subprocess.Popen([sys.executable, model_proxy.__file__, str(port), str(log), "m"], stdout=subprocess.PIPE,
-                                 env={"DEMO_PROXY_TEST_UPSTREAM": address, "PYTHONUNBUFFERED": "1"})
+    with provider(HEAD, stays_open=True) as (address, came):
+        proxy = subprocess.Popen([sys.executable, model_proxy.__file__, str(port), str(log), "m"], stdout=subprocess.DEVNULL,
+                                 env={"DEMO_PROXY_TEST_UPSTREAM": address})
         try:
-            assert proxy.stdout.readline()
-            asking = threading.Thread(target=ask, args=(port,), daemon=True)
-            time.sleep(0.3)  # it prints its line just before it listens
-            asking.start()
-            time.sleep(0.7)
+            wait_for(lambda: listens(port))
+            threading.Thread(target=ask, args=(port,), daemon=True).start()
+            assert came.wait(10)
             proxy.terminate()
-            assert proxy.wait(5) == 0
+            assert proxy.wait(10) == 0
         finally:
             proxy.kill()
-            proxy.stdout.close()
-    assert (logged(log)["failed"], logged(log)["status"]) == ("open", None)
+            proxy.wait()
+    line = logged(log)
+    assert (line["failed"], line["status"]) == ("open", None)
