@@ -55,7 +55,9 @@ _BATCH = (
 _TYPE_WHOLE = (
     "When a window takes keyboard input, never click its on-screen keys one by one: type the whole entry at once, in one "
     "run_plan type step or one app.type_text, with every character of it, also the one that completes it, such as = "
-    "after a sum. Check the result it then shows. If an earlier entry must go first, clear it in the step before, with "
+    "after a sum. Check the result it then shows: beside it an app may show only the last part of a long sum, such as "
+    "30 + 5 = after 10+20+5=, which is right and no reason to enter it again. "
+    "If an earlier entry must go first, clear it in the step before, with "
     "expect screen_change. Click on-screen keys only for what no character types, or after a read showed that typed "
     "characters did not arrive. "
 )

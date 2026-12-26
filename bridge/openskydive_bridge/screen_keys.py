@@ -3,8 +3,8 @@
 The driver lists a keypad as some thirty numbered buttons, and a model that is given them clicks them one by one, which
 is slower than typing and presses wrong keys. Which buttons are a keypad is told by their shape alone: plain buttons
 side by side, among them all ten digits and no larger number, which a row of floors, seats or grades has. No app is
-named and no language is known. The line lists only names of one character: any other button beside them ("Pay now")
-stays as the driver wrote it.
+named and no language is known: a key named in words ("Seven", "Sieben") goes by the text drawn on it. The line lists only
+names of one character: any other button beside them ("Pay now") stays as the driver wrote it.
 
 The line has no element numbers, so they are kept from the model only while typing is the way in: a reply to anything
 but typing that arrived, once the window's keypad was on one line, lists it in full. Only what the model reads
@@ -23,11 +23,14 @@ from .plan_steps import TOOL as RUN_PLAN
 
 _WINDOW = re.compile(r"Window (\d+)[:,].*")
 _BUTTON = re.compile(r"\d+ button ([^|,(\"=][^|,(\"=]*|=)")  # a name only: a state or a value keeps the line whole
+# A key named in words ("button Seven, Visual label: 76"), and the text drawn on it, on the next line ("76 text 7").
+_NAMED_KEY = re.compile(r"\d+ button [^|,(\"=]+, Visual label: (\d+)")
+_DRAWN = re.compile(r"(\d+) text (?:\(read-only\) )?(\S+)")
 _DIGITS = frozenset("0123456789")
 _APP = re.compile(r"\('(application:\w+)'\)")
 _ACTION = re.compile(r"^Action \[.*", re.M)
 _TYPED = re.compile(r"""\btype_text\(\s*(?:text\s*=\s*)?(["'])((?:(?!\1)[^\\\n])*)\1""")
-_SHOWN = re.compile(r"(?:\btext\b|\bValue:)([^|\n]*)")
+_SHOWN = re.compile(r"(?:\btext\b(?: \([^()|\n]*\))?|\bValue:)([^|\n]*)")  # not the state, as "(heading level 1)"
 _NUMBER = r"\d+(?:[.,]\d+)*"
 _OPEN = re.compile(rf"[a-zA-Z]?{_NUMBER}\s*[^\w\s.,=][^=\n]*?({_NUMBER})\s*")  # also after a C; no =
 # A plan's line for a step: it ran, it did not run, or (neither group) that is not sure.
@@ -97,12 +100,14 @@ class ScreenKeys:
             header = _WINDOW.match(lines[at])
             if header:
                 window, number = header[0], header[1]
-            depth, end = _depth(lines[at]), at + 1
+            depth, entries = _depth(lines[at]), [_entry(lines, at)]
+            end = at + len(entries[0][0])
             while depth and end < len(lines) and _depth(lines[end]) == depth:
-                end += 1
+                entries.append(_entry(lines, end))
+                end += len(entries[-1][0])
             group = lines[at:end]
             if window is not None and depth and (typed or window not in self._on_one_line):
-                keypad = _keypad(group, depth, number)
+                keypad = _keypad(entries, depth, number)
                 if keypad is not None:
                     group = keypad
                     shown.add(window)
@@ -111,22 +116,45 @@ class ScreenKeys:
         return "\n".join(out)
 
 
-def _keypad(lines: list[str], depth: int, window: str) -> list[str] | None:
-    """Lines of one depth, side by side in the tree, with their one-character buttons on one line; None without a
+def _entry(lines: list[str], at: int) -> tuple[list[str], str | None]:
+    """The line at ``at``, with the line of the text drawn on it and that text when it is a key named in words."""
+    key = _NAMED_KEY.fullmatch(lines[at].strip())
+    if key and at + 1 < len(lines) and _depth(lines[at + 1]) == _depth(lines[at]) + 1:
+        drawn = _DRAWN.fullmatch(lines[at + 1].strip())
+        if drawn and drawn[1] == key[1]:
+            return lines[at:at + 2], drawn[2]
+    return lines[at:at + 1], None
+
+
+def _drawn_key(lines: list[str], drawn: str) -> tuple[list[str], list[str]]:
+    """The lines to keep of a key named in words, and the name it goes by, if any."""
+    # A letter may only stand for the name ("C" on Clear), and an icon font's symbol is on no keyboard.
+    if len(drawn) == 1 and (drawn.isalpha() or not drawn.isprintable()):
+        return lines, []
+    return lines if len(drawn) > 1 else [], [drawn]
+
+
+def _buttons(line: str, depth: int) -> tuple[list[str], list[str]]:
+    """What to keep of a line once its one-character buttons are taken out, and the names of its buttons."""
+    cells = [cell.strip() for cell in line.split("|")]  # the driver pads the cells of a grid, and leaves some empty
+    found = [_BUTTON.fullmatch(cell) for cell in cells if cell]
+    if not found or not all(found):
+        return [line], []
+    others = [match[0] for match in found if len(match[1]) > 1]
+    names = [match[1] for match in found]
+    if len(others) == len(found):
+        return [line], names
+    return ["\t" * depth + " | ".join(others)] if others else [], names
+
+
+def _keypad(entries: list[tuple[list[str], str | None]], depth: int, window: str) -> list[str] | None:
+    """Entries of one depth, side by side in the tree, with their one-character buttons on one line; None without a
     keypad."""
     rest, names = [], []
-    for line in lines:
-        cells = [cell.strip() for cell in line.split("|")]  # the driver pads the cells of a grid, and leaves some empty
-        found = [_BUTTON.fullmatch(cell) for cell in cells if cell]
-        if not found or not all(found):
-            rest.append(line)
-            continue
-        names += [match[1] for match in found]
-        others = [match[0] for match in found if len(match[1]) > 1]
-        if len(others) == len(found):
-            rest.append(line)
-        elif others:
-            rest.append("\t" * depth + " | ".join(others))
+    for lines, drawn in entries:
+        kept, named = _buttons(lines[0], depth) if drawn is None else _drawn_key(lines, drawn)
+        rest += kept
+        names += named
     keys = [name for name in names if len(name) == 1]
     if not _DIGITS <= set(keys) or any(len(name) > 1 and name.isdecimal() and int(name) for name in names):
         return None
