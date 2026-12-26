@@ -462,6 +462,28 @@ async def test_a_pause_at_any_moment_never_lets_an_old_number_reach_another_fiel
     assert {name for name, _ in desktop.typed} == {"Name"}
 
 
+@pytest.mark.parametrize("secret", [True, False], ids=["a password field", "another field"])
+@pytest.mark.parametrize("call", range(8))
+async def test_a_driver_that_begins_anew_by_itself_never_lets_an_old_number_reach_another_field(call, secret):
+    box, other = Box("Name", "Ada"), Box("Card holder", "Ada", secret=secret)
+    desktop = UndoDesktop({"Shop": [Window("Orders", [box]), Window("Pay", [other, Box("Name", "Eve")])]})
+    async with bar(desktop, [kept("Berlin")]) as said:
+        made = []
+
+        async def dies(title, code):
+            made.append(title)
+            if len(made) == call + 1:
+                desktop.begins_anew()
+
+        desktop.before_call = dies
+        ended = await said.says()
+        assert (other.text, desktop.secrets_read) == ("Ada", 0)
+        assert (ended.type == "done") == (call in (0, 1, 7)), "else it says that it could not"
+        if box.text == "Ada":
+            assert (await said.says()).type == "done"
+    assert (box.text, other.text, desktop.secrets_read) == ("Berlin", "Ada", 0)
+
+
 async def test_a_field_that_cannot_be_read_after_the_typing_is_not_sure():
     box = Box("Name", "Ada")
     desktop = shop(box)
@@ -542,7 +564,7 @@ async def test_a_reset_that_the_driver_does_not_confirm_is_told():
         await asyncio.sleep(0.02)
         await said.session.handle(command("resume", task="t1"))
         ended = await saying
-    assert ended.type == "failed" and "could not confirm" in words(ended) and desktop.typed == [], "its numbers may be anything"
+    assert ended.type == "done" and "could not confirm" in words(ended)
 
 
 async def test_when_the_driver_breaks_the_task_ends_and_its_worker_is_reset():

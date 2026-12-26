@@ -35,6 +35,7 @@ class UndoDesktop:
     keeps_text: bool = False  # typing is accepted and changes nothing
     resets: int = 0
     numbers: list = field(default_factory=list)  # each element read since the last reset: as the driver's, they begin at 0 again
+    names: dict = field(default_factory=dict)  # what the calls since then left
     secrets_read: int = 0
     root: str = "standard window {}"  # how the first element of a window is shown
     resets_fail: bool = False
@@ -51,7 +52,7 @@ class UndoDesktop:
         computer = SimpleNamespace(list_apps=self._list, app=lambda name: _App(self, name))
         with contextlib.redirect_stdout(out):
             try:
-                exec(code, {"computer": computer})  # noqa: S102 - the bridge's own code, on this stand-in
+                exec(code, self.names | {"computer": computer}, self.names)  # noqa: S102 - the bridge's own code, on this stand-in
             except Exception:  # noqa: BLE001 - as the driver: an error in the code is the call's answer
                 return {"content": [{"type": "text", "text": out.getvalue() + traceback.format_exc()}], "isError": True}
         if self.after_call is not None:
@@ -62,7 +63,11 @@ class UndoDesktop:
         if self.resets_fail:
             raise ConnectionError("no answer")
         self.resets += 1
-        self.numbers = []
+        self.begins_anew()
+
+    def begins_anew(self):
+        """Also without the bridge asking for it: when the driver's worker has died, the next call is run in another."""
+        self.numbers, self.names = [], {}
 
     async def close(self):
         pass

@@ -2,8 +2,10 @@
 
 It has a driver process of its own, where the element numbers of the agent's mean nothing. So it finds each field again by
 app, role, name and text, and types only while the field still says what the agent left there. That is compared in the same
-driver call as the typing: a change made while a question was open is seen. Each step goes through ``driver.run_step``, as
-an instant command's does.
+driver call as the typing: a change made while a question was open is seen. So is a driver that began anew since the field
+was found, after a pause or because its worker died: its numbers then stand for other elements. The search leaves a mark in
+the worker, and each later step of it runs only where that mark is. Each step goes through ``driver.run_step``, as an
+instant command's does.
 """
 
 import asyncio
@@ -13,6 +15,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from functools import reduce
 from typing import Awaitable, Callable, Iterable, TypeVar
+from uuid import uuid4
 
 from .agent_port import OnEvent
 from .authorizer import Authorizer
@@ -29,10 +32,8 @@ from .undo_log import MAX_READ, Field, UndoLog, Why, may_be_secret, own_lines, t
 
 AGAIN, AGAIN_S = 5, 0.15  # reads of a field after the typing, as an app may show the new text late, and the first time between
 MAX_WINDOWS = 5  # windows of an app that are looked through
-MAX_OLDS = 3  # times that new numbers without a pause make it look again
 MAX_NAMES, MAX_NAME = 3, 60  # fields or steps named in one sentence, and characters of each
 
-_OLD = "Not run: the driver gave new numbers since the window was read."
 _TYPED = "OSD_UNDO_TYPED"  # printed once the field had the agent's text and was typed into
 _T = TypeVar("_T")
 _OTHER_WINDOW = re.compile(r"^Window (\d+): .*; window=\1$", re.MULTILINE)
@@ -70,12 +71,11 @@ class _Found:
 
 
 class _NotDone(Exception):
-    """A step did not run to its end. ``ending``: what that says of the field, unless a pause was the reason. ``old``: it
-    was not sent, as its numbers were old ones."""
+    """A step did not run to its end. ``ending``: what that says of the field, unless a pause was the reason."""
 
-    def __init__(self, ending: Ending = Ending.UNREAD, old: bool = False):
+    def __init__(self, ending: Ending = Ending.UNREAD):
         super().__init__(ending)
-        self.ending, self.old = ending, old
+        self.ending = ending
 
 
 @dataclass
@@ -85,12 +85,12 @@ class UndoAgent:
     one_app: bool  # only one app is shared, and the driver may not list the others
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
-        worker, steps = self.driving.worker, _Steps(self.driving, on_event, authorize)
-        worker.set_reset(steps.reset if getattr(self.driving.desktop, "reset", None) is not None else None)
+        worker = self.driving.worker
+        worker.set_reset(getattr(self.driving.desktop, "reset", None))
         begin_run(authorize, worker)
         watching = asyncio.ensure_future(reset_when_held(authorize, worker))
         try:
-            right, said = await self._undo(steps)
+            right, said = await self._undo(_Steps(self.driving, on_event, authorize))
             said = worker.told(said)
             if not right:
                 raise AgentFailed(said)
@@ -156,17 +156,7 @@ class _Steps:
     driving: Driving
     on_event: OnEvent
     authorize: Authorizer
-    resets: int = 0
     _typed: bool = False  # into the field that is put back now, also before a pause
-
-    async def reset(self) -> object:
-        self.resets += 1
-        return await self.driving.desktop.reset()
-
-    @property
-    def _moment(self) -> tuple[int, int]:
-        """The same while the driver's numbers are: after a reset, as at each pause, it gives them to other elements."""
-        return self.resets, self.authorize.holds
 
     async def running(self) -> set[str]:
         """Every name of the running apps, as a read by name starts an app that is not."""
@@ -181,87 +171,87 @@ class _Steps:
             return Ending.UNSURE if self._typed else step.ending
 
     async def _again_after_a_pause(self, attempt: Callable[[], Awaitable[_T]]) -> _T:
-        olds = 0  # a driver that confirms no reset is reset before each call
         while True:
             holds = self.authorize.holds
             try:
                 return await attempt()
-            except _NotDone as step:
-                olds += step.old
-                if self.authorize.holds == holds and (not step.old or olds > MAX_OLDS):
+            except _NotDone:
+                if self.authorize.holds == holds:
                     raise
 
     async def _try(self, field: Field) -> Ending:
-        read_at = self._moment
-        found = await self._find(field, read_at)
+        mark = uuid4().hex
+        found = await self._find(field, mark)
         fits = [each for each in found if each.text == field.after]
         if len(fits) != 1:
             return _why_none(field, found, fits, self._typed)
-        ran = await self._type(field, fits[0], read_at)
+        ran = await self._type(field, fits[0], mark)
         if ran.outcome == "not_run":
             raise _NotDone(Ending.LEFT)
         if not ran.is_error and _TYPED not in _text(ran).splitlines():
             return Ending.CHANGED
         self._typed = True
-        return await self._after(field, fits[0].number, read_at)
+        return await self._after(field, fits[0].number, mark)
 
-    async def _find(self, field: Field, read_at: tuple[int, int]) -> list[_Found]:
+    async def _find(self, field: Field, mark: str) -> list[_Found]:
         """The app's fields with the role and name of this one, in its windows, and what each says."""
         app = app_handle(field.app)
-        first = await self._look(Message("step.look"), f'{app}.read(view="tree", full=True)', read_at)
+        first = await self._look(Message("step.look"), f'osd_undo = "{mark}"\n{app}.read(view="tree", full=True)')
         others = _OTHER_WINDOW.findall(first)
-        views = [first] + [await self._look(Message("step.look"), f'{app}.read(view="tree", full=True, window={ref})', read_at)
+        views = [first] + [await self._look(Message("step.look"), _only_at(mark) + f'{app}.read(view="tree", full=True, window={ref})')
                            for ref in others[:MAX_WINDOWS]]
         windows = {number: _title(view) if len(others) <= MAX_WINDOWS else None
                    for view in views for number, words in tree_labels(view).items()
                    if not may_be_secret(words) and {*map(identity, own_lines(words))} & {*field.identities}}
-        said = await self._texts(field.app, windows, read_at) if windows else {}
+        said = await self._texts(field.app, windows, mark) if windows else {}
         found = [_Found(number, windows[number], text) for number, text in said.items() if number in windows]
         if len(found) < len(windows) and field.after not in said.values():
             raise _NotDone
         return found
 
-    async def _type(self, field: Field, found: _Found, read_at: tuple[int, int]) -> StepExecution:
+    async def _type(self, field: Field, found: _Found, mark: str) -> StepExecution:
         name, element = _shown(field.identities[0]), f"{app_handle(field.app)}.element({found.number})"
-        code = (f"if (lambda page: page.next is None and page.text == {field.after!r})({element}.read_text(length={MAX_READ})):\n"
+        code = (_only_at(mark) +
+                f"if (lambda page: page.next is None and page.text == {field.after!r})({element}.read_text(length={MAX_READ})):\n"
                 f"    {element}.type_text({field.before!r}, replace=True)\n"
                 f'    print("\\n{_TYPED}")')
         same = found.window is not None and found.window == field.window
         title = Message("undo.title", field=name) if same or found.window is None else Message(
             "undo.question", field=name, window=_cut(found.window))
-        return await self._run(title, code, read_at, always_ask=not same)
+        return await self._run(title, code, always_ask=not same)
 
-    async def _after(self, field: Field, number: int, read_at: tuple[int, int]) -> Ending:
+    async def _after(self, field: Field, number: int, mark: str) -> Ending:
         """What the typing came to, by the field's own text."""
         for again in range(AGAIN):
             if again:
                 await asyncio.sleep(AGAIN_S * 2 ** (again - 1))
-            if (await self._texts(field.app, [number], read_at)).get(number) == field.before:
+            if (await self._texts(field.app, [number], mark)).get(number) == field.before:
                 return Ending.PUT_BACK
         return Ending.UNSURE
 
-    async def _texts(self, app: str, numbers: Iterable[int], read_at: tuple[int, int]) -> dict[int, str | None]:
+    async def _texts(self, app: str, numbers: Iterable[int], mark: str) -> dict[int, str | None]:
         """What each field says; None for a longer text. One that cannot be read is left out."""
-        return texts(await self._look(Message("step.look"), "\n".join(
+        return texts(await self._look(Message("step.look"), _only_at(mark) + "\n".join(
             "try:\n"
             f'    print("OSD_FIELD", {number}, (lambda page: repr(page.text) if page.next is None else "LONG")('
             f"{app_handle(app)}.element({number}).read_text(length={MAX_READ})))\n"
-            "except Exception:\n    pass" for number in numbers), read_at))
+            "except Exception:\n    pass" for number in numbers)))
 
-    async def _look(self, title: str, code: str, read_at: tuple[int, int] | None = None) -> str:
+    async def _look(self, title: str, code: str) -> str:
         """What a read printed."""
-        ran = await self._run(title, code, read_at)
+        ran = await self._run(title, code)
         if ran.outcome == "not_run" or ran.is_error:
             raise _NotDone
         return _text(ran)
 
-    async def _run(self, title: str, code: str, read_at: tuple[int, int] | None, always_ask: bool = False) -> StepExecution:
-        """One step. It is not sent if the numbers in it are from before ``read_at`` ended (checked after any question)."""
-        ran = await run_step(self.driving.desktop, self.driving.worker, title, code, self.on_event, self.authorize,
-                             always_ask=always_ask, recheck_target=lambda: _OLD if read_at not in (None, self._moment) else None)
-        if ran.note == _OLD:
-            raise _NotDone(old=True)
-        return ran
+    async def _run(self, title: str, code: str, always_ask: bool = False) -> StepExecution:
+        return await run_step(self.driving.desktop, self.driving.worker, title, code, self.on_event, self.authorize,
+                              always_ask=always_ask)
+
+
+def _only_at(mark: str) -> str:
+    """Code that ends the call unless it runs in the worker where the search began (a new one does not know the name)."""
+    return f'if osd_undo != "{mark}":\n    raise LookupError("the driver began anew")\n'
 
 
 def _said(ended: dict[str, list[str]], undo: UndoLog) -> str:
