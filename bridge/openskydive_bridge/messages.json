@@ -331,7 +331,8 @@
     "lock": "Lock the screen",
     "darkOn": "Turn dark mode on",
     "darkOff": "Turn dark mode off",
-    "screenshot": "Take a screenshot"
+    "screenshot": "Take a screenshot",
+    "mayControl": "Allow openSkydive to control {app} to {step} (macOS asks next)"
   },
   "done": {
     "done": "Done",
@@ -409,7 +410,8 @@
     "lock": "Locking the screen.",
     "darkOn": "Dark mode is on.",
     "darkOff": "Dark mode is off.",
-    "screenshot": "Saved {file} in {folder}."
+    "screenshot": "Saved {file} in {folder}.",
+    "mayNotControl": "macOS does not let openSkydive control {app}, so the agent took over. You can change that in System Settings → Privacy & Security → Automation."
   },
   "undo": {
     "putBack": "Put back the text in {fields}.",

@@ -35,7 +35,7 @@ class Desk:
         return Path("/home/ada/Pictures/Screenshots") / name
 
     def computer(self, sound: FakeSound):
-        system = System(lock=self.lock, set_dark=self.set_dark, screenshot=self.screenshot)
+        system = System(lock=self.lock, set_dark=self.set_dark, dark_needs=None, screenshot=self.screenshot)
         return replace(computer(sound), system=system)
 
 
@@ -67,7 +67,7 @@ async def test_a_dry_run_changes_nothing():
 @pytest.mark.parametrize("words", ("lock the screen", "dark mode on", "dark mode off", "take a screenshot"))
 async def test_what_a_system_cannot_do_is_for_the_agent(words):
     def bare(sound):
-        return replace(computer(sound), system=System(lock=None, set_dark=None, screenshot=None))
+        return replace(computer(sound), system=System(lock=None, set_dark=None, dark_needs=None, screenshot=None))
     _, asked = await run(words, FakeSound(), computer_=bare)
     assert len(asked) == 1
 
@@ -150,8 +150,9 @@ def test_linux_without_the_tools_offers_none_of_them(monkeypatch):
     assert system.lock is None and system.set_dark is None
 
 
-def test_macos_leaves_them_to_the_agent():
-    assert computer_system.computer_system("darwin", {}) == System(lock=None, set_dark=None, screenshot=None)
+def test_macos_leaves_the_lock_and_a_screenshot_to_the_agent():
+    system = computer_system.computer_system("darwin", {})
+    assert (system.lock, system.screenshot) == (None, None) and system.set_dark is not None
 
 
 def test_windows_offers_all():

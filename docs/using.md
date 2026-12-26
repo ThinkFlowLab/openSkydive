@@ -290,7 +290,8 @@ These commands need no window:
 - **Music**, on Windows and Linux: `play music`, `pause the music`, `next song`, `previous song`, `播放音乐`, `暂停音乐`, `下一首`, `上一首`, for
   whatever plays. With nothing to play it goes to the model. `pause` and `stop` alone are for openSkydive's own task.
 - **System**, on Windows: `dark mode on`, `dark mode off`, `take a screenshot`, `lock the screen`, `打开深色模式`, `关闭深色模式`, `截图`, `锁屏`. On
-  Linux dark mode needs GNOME, a screenshot needs X11, and the lock needs a desktop that listens to `loginctl`.
+  Linux dark mode needs GNOME, a screenshot needs X11, and the lock needs a desktop that listens to `loginctl`. On macOS dark mode works
+  too, once you let openSkydive control System Events.
 
 The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results.
 

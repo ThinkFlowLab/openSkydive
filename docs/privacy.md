@@ -151,6 +151,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   ([the screen stream](local-model.md#the-screen-stream-macos)).
 - **Microphone and Speech Recognition on macOS** go to openSkydive. Dictation needs both, and Cloud voice needs the
   microphone. macOS asks the first time you use them.
+- **Automation on macOS** goes to openSkydive, once for each app it controls. For “dark mode on” that is **System Events**,
+  the part of macOS that changes the appearance. openSkydive tells you why before macOS asks. If you say no, the request goes to the
+  model, and the answer says so. You can change it in **System Settings → Privacy & Security → Automation**.
 - **Windows and Linux** have no permission for openSkydive to request for reading the screen, clicking or typing. On
   Windows, voice depends on the microphone settings of the system.
 

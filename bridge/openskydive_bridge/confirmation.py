@@ -29,7 +29,7 @@ _INSTRUCTIONS = {
     "confirming": "Confirm",
 }
 # The verbs a button shows in the interface's language; any other is the model's word.
-_ON_BUTTONS = {*_INSTRUCTIONS.values(), "Run", "Press", "Click", "Overwrite", "Save"}
+_ON_BUTTONS = {*_INSTRUCTIONS.values(), "Run", "Press", "Click", "Overwrite", "Save", "Allow"}
 
 
 # These are written without spaces between words, or with the verb last: a title's first word need not be its verb.

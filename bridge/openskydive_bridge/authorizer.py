@@ -620,6 +620,8 @@ class Authorizer:
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
             decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
+        if always_ask and not code and decision is Decision.ALLOW:
+            decision = Decision.CONFIRM  # a local command (local_agent.py): it has no code for the gate to read
         match decision:
             case OutOfScope(note=note):
                 return note

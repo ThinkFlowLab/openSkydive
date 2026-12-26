@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum, auto
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -20,6 +21,22 @@ class Sound(Protocol):
     def set_muted(self, muted: bool) -> None: ...
 
 
+class Consent(Enum):
+    """What the person answered when the system asked whether openSkydive may control an app."""
+
+    YES = auto()
+    NO = auto()
+    NOT_ASKED = auto()
+    NOT_RUNNING = auto()  # the app does not run, so the system does not say
+
+
+class Permission(Protocol):
+    @property
+    def app(self) -> str: ...
+    def state(self) -> Consent: ...
+    def ask(self) -> bool: ...  # the system asks the person, who may take their time
+
+
 Wish = Literal["play", "pause", "next", "previous"]
 
 
@@ -29,10 +46,11 @@ class Media(Protocol):
 
 @dataclass(frozen=True)
 class System:
-    """``None``: this system has no way to do it."""
+    """``None``: this system has no way to do it, or for ``dark_needs`` no permission is needed."""
 
     lock: Callable[[], None] | None
     set_dark: Callable[[bool], None] | None
+    dark_needs: Permission | None
     screenshot: Callable[[str], Path] | None  # saves the screen under this name, where the system saves its own
 
 
@@ -62,6 +80,10 @@ def everywhere(computer: Computer) -> bool:
     return True
 
 
+def nothing_needed(computer: Computer) -> Permission | None:
+    return None
+
+
 @dataclass(frozen=True)
 class Local:
     action: str
@@ -70,3 +92,4 @@ class Local:
     do: Callable[[re.Match[str], Computer], Reply | None]  # None: these words are for the model after all
     acts: bool  # it changes or opens something: only in Act mode, and not where every step is asked about
     offered: Callable[[Computer], bool] = everywhere  # where not, the whole request is for the agent
+    needs: Callable[[Computer], Permission | None] = nothing_needed  # asked for once, and without it the agent gets the request

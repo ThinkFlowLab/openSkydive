@@ -1,4 +1,4 @@
-"""Lock, dark mode and screenshots, each through what the system documents for it. On macOS they need a permission: the agent does them."""
+"""Lock, dark mode and screenshots, each through what the system documents for it. On macOS the agent does what is missing here."""
 
 import ctypes
 import importlib.util
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .commands.local import CannotDo, System
+from .mac_automation import SystemEvents, set_mac_dark
 from .system_tool import asked, settled
 from .windows_shell import SCREENSHOTS, known_folder
 
@@ -67,6 +68,7 @@ def _linux(env: Mapping[str, str]) -> System:
     return System(
         lock=partial(_lock_linux, session) if locks else None,
         set_dark=_set_gnome_dark if gnome else None,
+        dark_needs=None,
         screenshot=(lambda name: save_screen(linux_screenshots(), name)) if x11 and _has_pillow() else None,
     )
 
@@ -96,9 +98,9 @@ def _set_windows_dark(dark: bool) -> None:
 def computer_system(platform: str, env: Mapping[str, str]) -> System:
     match platform:
         case "darwin":
-            return System(lock=None, set_dark=None, screenshot=None)
+            return System(lock=None, set_dark=set_mac_dark, dark_needs=SystemEvents(), screenshot=None)
         case "win32":
-            return System(lock=_lock_windows, set_dark=_set_windows_dark,
+            return System(lock=_lock_windows, set_dark=_set_windows_dark, dark_needs=None,
                           screenshot=(lambda name: save_screen(known_folder(SCREENSHOTS), name)) if _has_pillow() else None)
         case _:
             return _linux(env)

@@ -1211,7 +1211,8 @@
       "lock": "锁定屏幕",
       "darkOn": "打开深色模式",
       "darkOff": "关闭深色模式",
-      "screenshot": "截取屏幕"
+      "screenshot": "截取屏幕",
+      "mayControl": "允许 openSkydive 控制“{app}”，用于{step}（接下来 macOS 会询问）"
     },
     "done": {
       "done": "已完成",
@@ -1289,7 +1290,8 @@
       "lock": "正在锁定屏幕。",
       "darkOn": "深色模式已打开。",
       "darkOff": "深色模式已关闭。",
-      "screenshot": "已将 {file} 保存到 {folder}。"
+      "screenshot": "已将 {file} 保存到 {folder}。",
+      "mayNotControl": "macOS 不允许 openSkydive 控制“{app}”，所以这次由智能体完成。可在“系统设置 → 隐私与安全性 → 自动化”中更改。"
     },
     "undo": {
       "putBack": "已恢复 {fields} 中原来的文字。",

@@ -41,7 +41,7 @@ def computer(sound: FakeSound, pages: list[str] | None = None) -> Computer:
             pages.append(address)
         return pages is not None
     return Computer(sound=sound, now=lambda: datetime(2026, 12, 6, 16, 4), open_page=open_page, media=None,
-                    system=System(lock=None, set_dark=None, screenshot=None))
+                    system=System(lock=None, set_dark=None, dark_needs=None, screenshot=None))
 
 
 def said(words: str, sound: FakeSound | None = None) -> str | None:
