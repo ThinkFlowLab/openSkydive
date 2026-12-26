@@ -42,6 +42,11 @@ async def test_several_lines_are_shown_whole_and_the_question_says_they_may_run_
     assert text == LINES
 
 
+async def test_what_the_code_does_with_what_it_read_changes_neither_the_question_nor_the_text():
+    text, questions = await agreed(f"{paste(LINES)}\nprint([l for l in computer.app('Terminal').read().text.splitlines() if 'x' in l])")
+    assert (text, questions) == (LINES, [f'Run in Terminal: "cd /tmp⏎ls" {MIDWAY}?'])
+
+
 @pytest.mark.parametrize("text", ["ls", "ls\n"])
 async def test_one_line_is_asked_about_as_before(text):
     _, questions = await agreed(paste(text))
@@ -55,6 +60,9 @@ async def test_one_line_is_asked_about_as_before(text):
     f"for _ in range(3):\n    {paste(LINES)}",  # asked about once, pasted three times
     f"{paste(LINES)}\n{paste('rm x' + chr(10) + 'ls')}",  # two pastes in one step
     f"if True:\n    {paste(LINES)}",
+    f"[{paste(LINES)} for _ in range(3)]",
+    f"assert computer.app('Terminal').read().text, {paste(LINES)}",
+    f"try:\n    {paste(LINES)}\nexcept Exception as gone:\n    print(gone)",
     paste("export K=sk-ant-api03-" + "a" * 40 + "\nls"),  # the question hides the key
     paste(LINES, app="Text Editor"),  # no question at all
     paste("ls"),  # needs no word from the bridge
