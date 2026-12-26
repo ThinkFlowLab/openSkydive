@@ -529,6 +529,13 @@ async def test_a_live_click_at_the_point_of_a_box_that_is_ticked_already_is_refu
     assert await clicked_at_points("勾选“Verified”，勾选“Urgent”", title) == found
 
 
+@pytest.mark.parametrize("title, found", [("Click Save draft", ("refused", 0)), ("Click Save file", ("ran", 1))])
+async def test_a_new_task_judges_a_point_by_the_part_of_a_long_list_that_the_last_one_was_given(monkeypatch, title, found):
+    many = tuple(f"text Row number {n} with some more words in it to make it long" for n in range(1500))
+    monkeypatch.setattr(Listed, "rows", ("button Save draft", *many, "button Save draft", "button Save file"))
+    assert await clicked_at_points(UNSAVED, title, tasks=2) == found
+
+
 async def test_the_next_click_at_the_same_point_is_judged_by_its_own_title():
     assert (await clicked_at_points(UNSAVED, "Click Save", "Click the board"))[1] == 1
 
