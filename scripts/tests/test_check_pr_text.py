@@ -15,7 +15,7 @@ TITLE = "[Fix] Grey out the mic and say so when voice is not available"
 HEADINGS = re.findall(r"(?m)^## (.+)$", TEMPLATE)
 ANSWER = "It does one thing."
 AI_LINE = "- AI tools used: none"
-TESTS_LINE = "- [ ] `scripts/test.sh` passes on my machine."
+TESTS_BOX = "- [ ] `scripts/test.sh` passes on my machine."
 HOW = "## How I checked it"
 
 
@@ -56,17 +56,20 @@ class Checked(unittest.TestCase):
 
 
 class AFilledTemplate(Checked):
-    def test_passes_with_the_tests_box_left_open(self):
-        self.assertIn(TESTS_LINE, filled())
+    def test_passes_and_has_no_box_to_tick(self):
         self.assertIn(AI_LINE, filled())
+        self.assertNotRegex(filled(), r"\[[ xX]\]")
         self.passes(TITLE, filled())
 
     def test_passes_with_windows_line_endings(self):
         self.passes(TITLE, filled().replace("\n", "\r\n"))
 
-    def test_passes_without_the_tests_line_and_with_a_tool_named(self):
-        body = filled().replace(TESTS_LINE, "").replace("used: none", "used: Muse, for the test")
-        self.passes(TITLE, body)
+    def test_passes_with_a_tool_named(self):
+        self.passes(TITLE, filled().replace("used: none", "used: Muse, for the test"))
+
+    def test_passes_with_a_tests_box_open_or_ticked(self):
+        for box in (TESTS_BOX, TESTS_BOX.replace("[ ]", "[x]")):
+            self.passes(TITLE, filled().replace(AI_LINE, f"{box}\n{AI_LINE}"))
 
     def test_every_title_prefix_passes(self):
         for prefix in ("[Fix]", "[Feat]", "[Docs]", "[CI]", "[Chore]"):
@@ -132,13 +135,14 @@ class TheSections(Checked):
     def test_a_box_answer_with_the_checklist_s_words_inside_it_is_filled_in(self):
         self.passes(TITLE, with_how(f"{HOW}\n\n- [x] macOS 15: `scripts/test.sh` passes\n"))
 
-    def test_a_checklist_line_cut_short_is_not_the_last_heading_s_answer(self):
+    def test_a_tests_box_is_not_the_last_heading_s_answer(self):
         last = HEADINGS[-1]
-        body = filled().replace(f"## {last}\n\n{ANSWER}", f"## {last}").replace(TESTS_LINE, "- [ ] `scripts/test.sh` passes")
-        self.one_problem(TITLE, body, f'"{last}" is not filled in')
+        for box in (TESTS_BOX, TESTS_BOX.replace("[ ]", "[x]"), "- [ ] `scripts/test.sh` passes"):
+            body = filled().replace(f"## {last}\n\n{ANSWER}", f"## {last}").replace(AI_LINE, f"{box}\n{AI_LINE}")
+            self.one_problem(TITLE, body, f'"{last}" is not filled in')
 
     def test_the_checklist_moved_under_another_heading_is_not_its_answer(self):
-        body = with_how("").replace(TESTS_LINE, "").replace(AI_LINE, "") + f"\n{HOW}\n\n{TESTS_LINE}\n{AI_LINE}\n"
+        body = with_how("").replace(AI_LINE, "") + f"\n{HOW}\n\n{TESTS_BOX}\n{AI_LINE}\n"
         self.one_problem(TITLE, body, '"How I checked it" is not filled in')
 
     def test_no_description_at_all_is_reported_and_does_not_crash(self):
@@ -158,10 +162,6 @@ class TheAiToolsLine(Checked):
 
     def test_the_answer_is_on_the_same_line(self):
         self.one_problem(TITLE, filled().replace("used: none", "used:\n\nSome other words."), "AI tools used:")
-
-    def test_no_box_has_to_be_ticked(self):
-        self.assertNotIn("[x]", filled())
-        self.passes(TITLE, filled())
 
     def test_a_description_with_the_line_inside_a_box_passes(self):
         for mark in (" ", "x"):
