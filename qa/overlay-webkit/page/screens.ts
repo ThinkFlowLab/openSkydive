@@ -1,7 +1,7 @@
 // Every screen of tests/screens.ts, drawn with the real stylesheet in one language. The driver asks what does not fit.
 import "../../../src/styles/glass.css";
 import { LOCALES, textIn } from "../../../src/i18n";
-import { farthest, overruns, SCREENS, stopGone, wordBoxes, type Tag } from "../../../tests/screens";
+import { farthest, overruns, SCREENS, stopGone, tooThick, wordBoxes, type Tag } from "../../../tests/screens";
 
 // WebKit runs the timers of a page that is not on screen once a second. The screens only wait for what is next.
 const soon = new MessageChannel();
@@ -141,6 +141,9 @@ function hintCut(node: HTMLElement): boolean {
   return pen.measureText(node.placeholder).width > node.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) + 1;
 }
 
+/** Whether one of the node's icons is drawn bold. A hidden icon has no width and so no line. */
+const heavy = (node: HTMLElement): boolean => [...node.querySelectorAll(":scope > .glyph")].some((glyph) => tooThick(getComputedStyle(glyph.firstElementChild as Element), glyph.getBoundingClientRect().width));
+
 const named = (node: HTMLElement): string => wordsOf(node) || node.getAttribute("placeholder") || node.getAttribute("aria-label") || node.textContent?.trim() || node.tagName;
 let shown = "";
 const screens = {
@@ -160,7 +163,7 @@ const screens = {
     const flaws: [string, (node: HTMLElement) => boolean][] = [
       ["cut", (node) => wordsOf(node) !== "" && cut(node)], ["outside", (node) => (wordsOf(node) !== "" || isControl(node)) && outside(node)],
       ["hint cut", hintCut], ["two lines", wraps], ["no picture", missing],
-      ["not visible", unseen], ["covered", covered],
+      ["not visible", unseen], ["covered", covered], ["thick icon", heavy],
     ];
     return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw === "cut" ? `cut (${farthest(wordBoxes(node), node.getBoundingClientRect())} px past its box)` : flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...errors];
   },

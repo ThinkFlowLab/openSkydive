@@ -7,7 +7,7 @@
 | Mode | What happens |
 | --- | --- |
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
-| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
+| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. On Windows an [instant command](#instant-commands-no-model-call) uses the real keyboard without that question, because you gave the command yourself. |
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
 | Guide | The agent shows you each step to do yourself. It circles spots on your main screen. For a spot on another screen it draws no circle, and the step says so. |
 
@@ -247,6 +247,27 @@ or hears "click it" as another language. A picked language:
 The language's name goes to the model providers you already use, with your request or your speech. A task another
 agent starts through MCP goes without it.
 
+## Undo that
+
+Say or type `undo that` after a task, and openSkydive puts back the text that its last request typed over. It uses no model.
+`undo it`, `revert that`, `take that back`, `change it back`, `put it back how it was`, `撤销`, `还原` and `改回去` do the same. Only
+the whole sentence counts: `undo that and send it` goes to the agent.
+
+- **What it puts back:** the text of a field that was empty or had one short line. It types only while the field still says what the
+  agent left there, so what you wrote since then stays. If the window's title is another one now, or cannot be told,
+  it asks first.
+- **What it cannot put back:** clicks, keys, saved, sent or deleted things. It names those steps. It also says when it did not keep a
+  field's old text: from password fields it keeps nothing, and it does not keep long texts or several lines. A line with formatting
+  (bold, a link) comes back as plain text.
+- **How long:** until your next request that may act, and for at most 10 minutes. A field whose window was closed can still be put
+  back within that time: open the window again and repeat it.
+- **On Windows, a browser window that another window covers whole** (in Background, say) still reports the text from before. Undo then
+  says that it is not sure, and what the agent typed there may not have been kept. Uncover the window and look.
+- When the last request typed nothing, or in Dry run and Guide, the sentence goes to the agent. So does it after a task that another
+  agent drove.
+
+It goes through the same safety gate, Private mode, Pause and **Esc Esc** as every step.
+
 ## Instant commands (no model call)
 
 Finalized browser tab and zoom commands run locally on macOS and Windows without calling a model when the target window is a verified web browser:
@@ -256,4 +277,8 @@ Finalized browser tab and zoom commands run locally on macOS and Windows without
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.
 
-Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, nothing is sent and the request goes to the model. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model. Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, or the driver says that it did not send the shortcut, the request goes to the model, on macOS too. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model.
+
+On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window has come to the front, nothing is pressed and the request goes to the model. openSkydive allows exactly that shortcut for that one step, outside the step's code, so a step that a model writes cannot ask for it. In Private mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` these requests go to the model.
+
+Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.
