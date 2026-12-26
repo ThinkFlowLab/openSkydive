@@ -37,6 +37,19 @@ POINTS = frozenset(INPUT_METHODS) - TYPES - HARMLESS - MOVES
 # These leave the keys in another place than before, though they send nothing themselves.
 REFOCUS = frozenset({"focus", "reopen", "close", "close_window"})
 
+# The calls known to leave the keys where they are: they look, wait, or work on what the code has read. ``_Moves`` counts
+# every other one as one that may move them, however it is written.
+_STAYS = frozenset({
+    "read", "read_text", "read_value", "element", "point", "list_apps", "list_windows", "document", "scroll", "sleep",
+    "splitlines", "split", "rsplit", "partition", "rpartition", "strip", "lstrip", "rstrip", "join", "lower", "upper", "casefold",
+    "startswith", "endswith", "removeprefix", "removesuffix", "replace", "find", "rfind", "index", "count", "format", "encode",
+    "decode", "isdigit", "isdecimal", "get", "items", "keys", "values", "append", "extend", "copy", "fromkeys", "search",
+    "match", "fullmatch", "findall", "finditer", "group", "groups", "start", "end", "span", "dumps", "loads", "monotonic", "time"})
+_STAYS_NAMED = frozenset({
+    "print", "print_image", "sleep", "str", "len", "repr", "int", "float", "bool", "range", "enumerate", "zip", "list", "tuple", "set",
+    "dict", "sorted", "reversed", "min", "max", "sum", "any", "all", "abs", "round", "next", "type", "isinstance", "hasattr",
+    "ord", "chr", "ClickOption"})
+
 MAX_TEXTS = 50  # texts one expression may be; past it the text counts as unreadable
 
 
@@ -126,7 +139,9 @@ class Reading:
     holders: frozenset[str] = frozenset()  # names that may stand for a list or an object others hold too
     ordered: bool = False  # each input runs once at most, in the order of the sites, whatever else the code does
     whole: bool = False  # and none of them is in a branch: where the code runs to its end, each has run
-    refocus: tuple[tuple[int, int], ...] = ()  # where it may move the focus or close something
+    # Where it may move the focus, close or open something: the place of the last input before that, and the apps it only
+    # gets at (``computer.app`` leaves the keys in an app that has them).
+    refocus: tuple[tuple[tuple[int, int], Values], ...] = ()
 
 
 class CodeApps:
@@ -189,6 +204,7 @@ class _Reader:
         self.sites: dict[tuple[int, str], Site] = {}
         self.functions: list[ast.AST] = []
         self.seen: set[int] = set()  # the expressions read so far
+        self.opened: dict[int, Values] = {}  # what each call of ``computer.app`` gives
         self.in_play: Values = _NONE  # every app the code names, for a function's parameters
         self.module: dict[str, Values] | None = None  # inside a function: the names outside it
 
@@ -201,9 +217,10 @@ class _Reader:
         order = _Order(tree, {node for node, _ in self.sites}, self.left_out(tree))
         for (node, _), site in self.sites.items():
             site.path = order.paths.get(node, ())
+        refocus = tuple(order.after(_Moves(tree, self.opened, self.ever.keys())))
         return Reading(code, sorted(self.sites.values(), key=lambda s: s.place), self.env,
                        _both(self.env, self.ever), self.in_play, self.refocuses, frozenset(self.holders),
-                       order.known, order.known and not any(order.paths.values()), tuple(order.refocus))
+                       order.known, order.known and not any(order.paths.values()), refocus)
 
     def left_out(self, tree: ast.Module) -> bool:
         """Reads what was not come across so far (an annotation, a base of a class, what ``del`` is given), as it may hold
@@ -558,7 +575,9 @@ class _Reader:
         if _Input() in what and not isinstance(function, ast.Attribute):  # a kept method, or a function with input
             self.site(function, "type_text", _apps(what) | (what & {FRONT}) | _apps(given), None, None)
         if _MAKES_APP in what:
-            return self.app(node) | _apps(what)
+            apps = self.app(node) | _apps(what)
+            self.opened[id(node)] = self.opened.get(id(node), _NONE) | apps
+            return apps
         if _LISTS_WINDOWS in what or _LISTS_APPS in what:
             named = next((k.value for k in node.keywords if k.arg == "app_name"), None)
             if named is not None:
@@ -624,16 +643,29 @@ class _Order:
         self._block(tree.body, ())
         nodes = list(ast.walk(tree))
         methods = {id(node): node for node in nodes if isinstance(node, ast.Attribute) and node.attr in INPUT_METHODS}
-        self.refocus = [_place(node) for node in methods.values() if node.attr in REFOCUS]
         called = {id(node.func) for node in nodes if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
         inputs = sites | methods.keys()
         places = {id(node): _place(node) for node in nodes if id(node) in inputs}
         met = [places[one] for one in self.paths if one in inputs]
+        self._walked, self._places = list(self.paths), places
         self.paths = {one: path for one, path in self.paths.items() if one in inputs}
         self.known = (not unread and self.paths.keys() == inputs and met == sorted(met)
                       # A method that is kept or handed on may be called anywhere: then all of the code counts.
                       and (self._whole or inputs <= called)
                       and not any(isinstance(node, _LATER) and any(map(_gives_outside, ast.walk(node))) for node in nodes))
+
+    def after(self, moves: "_Moves") -> list[tuple[tuple[int, int], Values]]:
+        """After which input each move comes: on the walk, or by its place in the code where the walk does not go."""
+        places, last = self._places, (0, 0)
+        after: dict[int, tuple[int, int]] = {}
+        for one in self._walked:
+            last = places.get(one, last)
+            after[one] = last
+        found = []
+        for node, apps in moves.found:
+            at = after.get(id(node), max((place for place in places.values() if place < _place(node)), default=(0, 0)))
+            found += [(place, apps) for place in {at, *(p for p in places.values() if id(node) in moves.later and p > at)}]
+        return found
 
     def _block(self, body: Iterable[ast.AST], path: tuple[int, ...]) -> None:
         for node in body:
@@ -703,9 +735,54 @@ class _Order:
             self.paths.setdefault(id(node), path)
 
 
+class _Moves:
+    """Where code may move the keys to another place: each call but those known not to, so no way to write one is missed.
+
+    ``found``: each with the apps it only gets at. ``later``: those that may also run any time after where they are."""
+
+    def __init__(self, tree: ast.Module, opened: dict[int, Values], given: Iterable[str]) -> None:
+        self.found: list[tuple[ast.AST, Values]] = []
+        self.later: set[int] = set()
+        nodes = list(ast.walk(tree))
+        # Names the code gives a value or imports, which then are not Python's own functions.
+        self._given = frozenset(given) | {one.asname or one.name for node in nodes if isinstance(node, ast.ImportFrom)
+                                          and node.module != "time" for one in node.names}
+        called = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
+        for node in nodes:
+            kept = id(node) not in called and _takes(node) in REFOCUS  # it may be called anywhere from here on
+            if kept or isinstance(node, (ast.With, ast.AsyncWith, ast.Await)) or (
+                    isinstance(node, ast.Call) and id(node) not in opened and not self._stays(node)):
+                self.found.append((node, _NONE))
+            elif id(node) in opened:
+                self.found.append((node, _apps(opened[id(node)])))
+            if kept:
+                self.later.add(id(node))
+            if isinstance(node, _CALLED_LATER):
+                self.later |= {id(part) for part in ast.walk(node)}
+
+    def _stays(self, call: ast.Call) -> bool:
+        if isinstance(call.func, ast.Attribute):
+            return call.func.attr in _STAYS | TYPES | POINTS | MOVES | {"release"}  # what input does, its site tells
+        if not isinstance(call.func, ast.Name) or call.func.id in self._given:
+            return False
+        if call.func.id == "getattr":
+            return _takes(call) is not None  # it only takes what it names; the call of that is one of its own
+        # A function to sort by is called too.
+        return call.func.id in _STAYS_NAMED and all(one.arg != "key" or isinstance(one.value, ast.Lambda) for one in call.keywords)
+
+
+def _takes(node: ast.AST) -> str | None:
+    """The attribute this takes, by its name in the code."""
+    match node:
+        case ast.Attribute(attr=name) | ast.Call(func=ast.Name(id="getattr"), args=[_, ast.Constant(value=str(name)), *_]):
+            return name
+    return None
+
+
+# What these hold runs when they are called or gone through.
+_CALLED_LATER = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.GeneratorExp)
 # What these hold may run later than where it is written.
-_LATER = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp,
-          ast.GeneratorExp)
+_LATER = (*_CALLED_LATER, ast.ListComp, ast.SetComp, ast.DictComp)
 
 
 def _gives_outside(node: ast.AST) -> bool:

@@ -426,7 +426,7 @@ class CommandInput:
         if site.method not in TYPES:
             return None
         since = self._name_since(site, reading, apps) if _enters(site) and self._to_files(targets, apps, any) else None
-        if since is not None and any(since < place < site.place for place in reading.refocus):
+        if since is not None and any(since <= after < site.place and apps != site.apps for after, apps in reading.refocus):
             return MAY_HAVE_MOVED  # the Enter would not go to the name; in a step of its own it is seen where it goes
         before = _before(site, reading)
         if reading.ordered and self._to_files(targets, apps, all):

@@ -448,6 +448,66 @@ async def test_an_enter_after_the_focus_moved_waits_for_a_step_of_its_own(tmp_pa
     assert await run.step("Go on", NAMES + code) == MAY_HAVE_MOVED and run.questions == []
 
 
+TYPED, ELEMENT = "app.type_text('123', window=1)", "app.element(5)"
+MOVED = {  # before the name is opened, between that and its Enter
+    "getattr": ("", f'getattr({ELEMENT}, "focus")()'), "getattr with a default": ("", f'getattr({ELEMENT}, "focus", None)()'),
+    "a window closed so": ("", "getattr(app, 'close_window')(window=1)"), "a kept method": (f"go = {ELEMENT}.focus", "go()"),
+    "a method kept by its name": (f'go = getattr({ELEMENT}, "focus")', "go()"),
+    "a method kept in a list": (f"held = [{ELEMENT}.focus]", "held[0]()"),
+    "a method kept in an object": (f"import types\na = types.SimpleNamespace(read={ELEMENT}.focus)", "a.read()"),
+    "under the name of a function": (f'print = getattr({ELEMENT}, "focus")', "print()"),
+    "by attrgetter": ("import operator", f'operator.attrgetter("focus")({ELEMENT})()'),
+    "by methodcaller": ("import operator", f'operator.methodcaller("focus")({ELEMENT})'),
+    "through the class": ("", f'type({ELEMENT}).focus({ELEMENT})'), "by __call__": (f"go = {ELEMENT}.focus", "go.__call__()"),
+    "by map": ("", f'list(map(lambda e: getattr(e, "focus")(), [{ELEMENT}]))'),
+    "in a function": (f'def go():\n    getattr({ELEMENT}, "focus")()', "go()"), "in a lambda": (f'go = lambda: getattr({ELEMENT}, "focus")()', "go()"),
+    "in a generator": (f'go = (getattr({ELEMENT}, "focus")() for _ in "a")', "for _ in go:\n    pass"),
+    "in a comprehension": ("", f'[getattr({ELEMENT}, "focus")() for _ in "a"]'),
+    "in a loop": ("", f'for _ in "a":\n    getattr({ELEMENT}, "focus")()'),
+    "in a branch": ("", f'if {TEXT}:\n    getattr({ELEMENT}, "focus")()'),
+    "when something failed": ("", f'try:\n    1 / 0\nexcept (getattr({ELEMENT}, "focus")(), Exception)[1]:\n    pass'),
+    "as what a function sorts by": (f'go = getattr({ELEMENT}, "focus")', "sorted([1], key=go)"),
+    "a with": ("go = app.gesture()", "with go:\n    pass"), "an import under the name of a function": ("from somewhere import go as print", "print()"),
+    "something not known": ("import somewhere", "somewhere.go()"),
+    "another app opened": ("", "computer.app('notepad')")}
+
+
+@pytest.mark.parametrize("way", MOVED)
+@pytest.mark.parametrize("naming", [False, True], ids=["opened here", "a name open"])
+async def test_the_focus_moved_in_any_way_of_writing_it_is_seen(tmp_path, way, naming):
+    before, between = MOVED[way]
+    run = await task(tmp_path, False)
+    if naming:
+        run.computer._system.naming.append(FOLDER)  # noqa: SLF001
+    code = "\n".join(part for part in (before, "" if naming else F2, TYPED, between, ENTER) if part)
+    assert await run.step("Go on", NAMES + code) == MAY_HAVE_MOVED and run.questions == []
+
+
+@pytest.mark.parametrize("before, between", [
+    ("", f'x: getattr({ELEMENT}, "focus")() = 1'), (f"class A: pass\na = A()\na.read = {ELEMENT}.focus", "a.read()")])
+async def test_a_move_in_code_in_no_known_order_leaves_the_enter_asked_about(tmp_path, before, between):
+    code = "\n".join(part for part in (before, F2, TYPED, between, ENTER) if part)
+    assert (await in_a_folder(tmp_path, code, naming=False))[0] == 1
+
+
+async def test_a_move_kept_in_an_earlier_step_is_seen_too(tmp_path):
+    run = await task(tmp_path, False)
+    assert await run.step("Look", f'{NAMES}go = getattr({ELEMENT}, "focus")') is None
+    run.step.step_ended("tool_result", {"result": ""})
+    assert await run.step("Go on", f"{NAMES}{F2}\n{TYPED}\ngo()\n{ENTER}") == MAY_HAVE_MOVED and run.questions == []
+
+
+@pytest.mark.parametrize("before, between", [
+    ("import time", "time.sleep(0.5)"), ("from time import sleep", "sleep(0.5)"), ("", "print(app.read(window=1).text)"),
+    ("", 'print(getattr(app.read(window=1), "text", None))'), ("", "app = computer.app('explorer')"),
+    ("", f"print(next((l for l in {TEXT}.splitlines() if '123' in l), None))"),
+    ("def shown(t):\n    return t.strip()", f"lines = [l.strip() for l in {TEXT}.splitlines()]\nprint(len(lines))"),
+    (f"getattr({ELEMENT}, 'focus')()", ""), (f"go = getattr({ELEMENT}, 'focus')\ngo()", "")])
+async def test_waiting_and_reading_before_the_enter_and_a_move_before_the_name_ask_nothing(tmp_path, before, between):
+    code = "\n".join(part for part in (before, F2, TYPED, between, ENTER) if part)
+    assert await in_a_folder(tmp_path, code, naming=False) == (0, [])
+
+
 @pytest.mark.parametrize("code", [
     f"app.element(5).focus()\n{F2}\napp.type_text('123', window=1)\n{ENTER}",
     f"w = 1\napp.press_key('f2', window=w)\napp.type_text('123', window=w)\napp.press_key('enter', window=w)\n{SHOW}",
