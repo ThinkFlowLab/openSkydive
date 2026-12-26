@@ -47,6 +47,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | OpenAI | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
   | Google | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
   | DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+  | A ChatGPT plan ([guide](chatgpt-plan.md)) | `https://api.openai.com/v1`, never the gateway | the sign-in described below, and no key |
   | Ollama | `http://localhost:11434/v1` (your computer), or the address you enter | none |
   | LM Studio | `http://localhost:1234/v1` (your computer), or the address you enter | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
@@ -99,6 +100,18 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
   The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
   far down a long window can reach the same provider too.
+- **Signing in to ChatGPT** is done by a helper of the bridge (`chatgpt_account.py`), which the app starts when you choose **Continue with ChatGPT**. The app
+  opens `auth.openai.com` in your browser, and the helper waits for the answer on `127.0.0.1`. OpenAI gets a random ID for
+  this computer, the name openSkydive and, at a later sign-in, your email address. It gives back tokens and your account number, name
+  and email address. The helper passes the access token, the refresh token, the account number, the email address and an ID that OpenAI makes
+  for this sign-in to the app. It writes nothing to a file. It also contacts `auth.openai.com` to renew and to
+  sign out, and asks `api.openai.com` which models your plan offers, each time a page shows them.
+  An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
+  The app keeps the sign-in in the system keychain, in the entry `OPENSKYDIVE_CHATGPT`: the account, the token that renews the
+  sign-in for 30 days, and the token for the next hour. On Windows the last one has entries of its own, `OPENSKYDIVE_CHATGPT_0` and on.
+  The app keeps what it has read of the keychain in memory until it ends. The
+  bridge gets only the token for the next hour, when a model call needs it. Signing out deletes the tokens, the email address and the account number.
+  The random ID of this computer and OpenAI's ID for the sign-in stay for the next one.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
   gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
   `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its
@@ -106,7 +119,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   requests go to Google, or to `OPENSKYDIVE_GATEWAY_URL`. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
-  keychain itself.
+  keychain itself, then restart openSkydive.
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
   found, never the key. On a Mac it looks only for the key of the provider you pick. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
   user and system environment variables in the Windows registry, or from your login shell on Linux and macOS. Nothing is sent.
@@ -162,7 +175,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
 | Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
-| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `chatgpt.lock`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
 
 | File | What it has |
 | --- | --- |
@@ -175,6 +188,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | `mcp.json` | The port and token for other agents, described below. |
 | `running.lock`, `running.json` | Windows and Linux only: an empty file that is locked while openSkydive runs, and the port and token with which a second start opens the bar of the running app, described below. |
 | `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |
+| `chatgpt.lock` | An empty file, locked while a ChatGPT sign-in is read or renewed, so that two programs do not renew it at once. It is made at the first such time. |
 | `runs` | The run logs, described below. |
 
 - **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your

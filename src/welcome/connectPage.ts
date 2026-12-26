@@ -4,7 +4,7 @@ import { codesOf, englishOf, reasonOf, wordsOf } from "../core/said";
 import { fill, fillParts, type OnboardingText, type UiLocale } from "../i18n";
 import { classifyModelConnection, modelCheckHint, type LocalModelStatus, type ModelConnectionState } from "../settings/api";
 import { realtimeInUse, type TaskChoice } from "../settings/inUse";
-import { createModelPicker, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
+import { createModelPicker, TASKS_CHANGED, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
 import { providersFor, ProviderList, type ModelRoute, type ProviderListApi } from "./providerList";
 
@@ -25,10 +25,16 @@ export interface ConnectOptions {
   back: HTMLButtonElement[];
   /** Whether this page is still the one on screen. */
   isCurrent(): boolean;
+  /** `heard` gets the settings each time they are saved, whichever window saved them. */
+  follow(heard: (now: ModelChoice & TaskChoice) => void): void;
   saved(choice: ModelChoice): void;
   tested(state: ModelConnectionState): void;
   next(): void;
 }
+
+/** What a test found holds for the model that it tested. */
+export const stillTested = (found: ModelConnectionState, before: ModelChoice, now: ModelChoice): ModelConnectionState =>
+  formatModelRef(before.model) === formatModelRef(now.model) ? found : "not_tested";
 
 const NO_SUCH_MODEL: readonly string[] = ["failed.notAvailable", "failed.notAvailableSaid", "failed.notOffered", "failed.notOfferedSaid"];
 const isUnknownModel = ({ name, text }: LocalModelStatus): boolean =>
@@ -94,10 +100,13 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
   const goOn = el("button", { type: "button", class: "btn primary", hidden: "" }, [copy.continueBtn]);
   goOn.addEventListener("click", options.next);
 
+  const note = el("p", { class: "hint", "data-part": "connect-note" });
   const picker = createModelPicker(api, {
     startAt: firstProvider(route, inUse.model.provider),
     chooser: new ProviderList(api, route, locale, options.lookForAllKeys),
     inUse,
+    tasks: () => inUse,
+    arranged: (needs) => setText(note, needs === "key" ? copy.connectNote : needs === "plan" ? copy.connectNotePlan : ""),
     saveLabel: copy.connect,
     result: result.node,
     actions: [goOn, skip, ...options.back],
@@ -107,6 +116,10 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
       void test();
     },
     locale,
+  });
+  options.follow((now) => {
+    inUse = { ...inUse, ...now };
+    picker.dispatchEvent(new Event(TASKS_CHANGED));
   });
   const connect = picker.querySelector("button[type=submit]") as HTMLButtonElement;
 
@@ -120,14 +133,15 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
   async function test(): Promise<void> {
     const mine = (turn = {});
     const stale = (): boolean => mine !== turn || !options.isCurrent();
-    result.start(inUse);
+    const asked = inUse;
+    result.start(asked);
     connect.disabled = true;
     try {
       const found = await api.checkSetup(true);
       if (stale()) return;
       const verdict = classifyModelConnection(found, true);
-      options.tested(verdict);
-      result.answered(inUse, verdict, found);
+      options.tested(stillTested(verdict, asked, inUse));
+      result.answered(asked, verdict, found);
       const connected = verdict === "verified";
       showConnected(connected);
       if (connected) goOn.focus();
@@ -135,7 +149,7 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     } catch (failure) {
       if (stale()) return;
       options.tested("not_tested");
-      result.refused(inUse, reasonOf(failure, locale));
+      result.refused(asked, reasonOf(failure, locale));
     } finally {
       if (mine === turn) connect.disabled = false;
     }
@@ -154,6 +168,6 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     el("h1", {}, [title]),
     el("p", {}, [lead]),
     picker,
-    el("p", { class: "hint" }, [copy.connectNote]),
+    note,
   ];
 }

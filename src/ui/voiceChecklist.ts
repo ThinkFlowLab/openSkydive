@@ -31,7 +31,8 @@ export interface VoiceModels {
 export interface VoiceSetupApi {
   /** The voice in use: the one the person picked, or the one their keys decide. */
   chosen(): Promise<VoiceSource>;
-  key(source: VoiceSource): Promise<VoiceKey>;
+  /** `again`: the person wants this voice now, so macOS may ask once more about a key that they refused. */
+  key(source: VoiceSource, again: boolean): Promise<VoiceKey>;
   /** Keeps the voice, and with it the consent to use its key. It turns nothing on now. */
   choose(source: VoiceSource): Promise<void>;
   /** Saves dictation for a person who picked no voice, so that a key they give changes nothing. It ends no stop. */
@@ -190,6 +191,11 @@ export class VoiceChecklist {
     return gaps.includes(true) ? false : gaps.includes(null) ? null : true;
   }
 
+  /** Whether the key was looked for and not found. */
+  get keyMissing(): boolean {
+    return known(this.key)?.state === "missing";
+  }
+
   /** Whether voice may use the picked provider's key, whatever the models are. */
   get keyReady(): boolean {
     const key = known(this.key);
@@ -206,7 +212,7 @@ export class VoiceChecklist {
   private async checkKey(): Promise<void> {
     const asked = this.source;
     if (asked === null) return;
-    const looked = Promise.all([this.api.key(asked.id as VoiceSource), asked.id === "qwen" ? this.api.workspace() : null]);
+    const looked = Promise.all([this.api.key(asked.id as VoiceSource, false), asked.id === "qwen" ? this.api.workspace() : null]);
     const key = await looked.then(([is, workspace]) => ({ is, workspace }), (error: unknown) => ({ failed: reasonOf(error, this.locale) }));
     if (this.source !== asked) return;
     this.key = key;

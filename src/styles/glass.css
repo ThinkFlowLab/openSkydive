@@ -707,6 +707,8 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .model-picker .field-row[hidden] { display: none; }
 .model-picker select, .model-picker input { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; color: #1c1e24; min-width: 0; }
 .model-picker p:empty { display: none; }
+.chatgpt-sign-in .btn { margin-right: 8px; }
+.chatgpt-sign-in .note { display: flex; align-items: center; gap: 12px; }
 .model-picker .field-row.folded { display: none; }
 .model-choice { display: grid; gap: 6px; }
 .model-choice label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
@@ -734,6 +736,8 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .provider-chip input { position: absolute; opacity: 0; }
 .provider-chip .hint { font-size: 11px; color: #1a7f37; }
 .provider-chip .hint:empty { display: none; }
+.provider-chip.not-yet, .provider-chip.not-yet .hint { color: #6b7280; }
+.provider-chip.not-yet { background: #f0f1f4; border-color: #d9dce2; cursor: default; }
 .model-picker input:disabled { background: #eceef2; }
 .welcome .how { margin: 6px 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #3d4250; }
 .welcome .how li { margin: 8px 0; }
