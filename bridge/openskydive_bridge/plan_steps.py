@@ -200,9 +200,10 @@ _ORDER = ("super", "ctrl", "alt", "shift")
 # Ctrl+C and Ctrl+Z interrupt and suspend in a terminal: there, every key is asked about (runs_commands.py). So are
 # Ctrl+N, Ctrl+Shift+N and Ctrl+T, which elsewhere open something empty. Not Ctrl+S: it overwrites a file.
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
+_OPENS_EMPTY = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t"})  # not asked about, but what follows needs a check first
 _SAFE_CHORDS = frozenset(
     [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "x", "v", "y", "f", "g", *_NAVIGATION)]
-    + [f"super+{k}" for k in ("c", "z")] + [f"ctrl+{k}" for k in ("c", "z", "n", "shift+n", "t")]
+    + [f"super+{k}" for k in ("c", "z")] + [f"ctrl+{k}" for k in ("c", "z")] + [*_OPENS_EMPTY]
     + [f"{m}+shift+{k}" for m in ("super", "ctrl") for k in ("z", "g", *_NAVIGATION)]
     + [f"shift+{k}" for k in ("tab", *_NAVIGATION)]
     + [f"alt+{k}" for k in _NAVIGATION] + [f"alt+shift+{k}" for k in _NAVIGATION]
@@ -1089,7 +1090,7 @@ def may_open_a_window(step: Step) -> bool:
         name = normalize_chord(step.text or "")
     except ValueError:
         return True
-    return name in _PRESSES or ("+" in name and name not in _SAFE_CHORDS and not _typing(name))
+    return name in _PRESSES or name in _OPENS_EMPTY or ("+" in name and name not in _SAFE_CHORDS and not _typing(name))
 
 
 _SELECT_ALL = frozenset({"super+a", "ctrl+a"})

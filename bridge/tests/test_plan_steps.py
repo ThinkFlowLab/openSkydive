@@ -7,7 +7,10 @@ import pytest
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_runner import refusal_kind
 from openskydive_bridge.plan_steps import (
+    Expect,
+    Step,
     check_is_input,
+    may_open_a_window,
     count_shown,
     MAX_STEPS,
     PROMPT_SECTION,
@@ -660,6 +663,8 @@ def test_copy_undo_and_opening_something_empty_are_not_asked_about_saving_is():
     """(review 2, item 5) In a terminal ctrl+c interrupts and ctrl+z suspends: test_harmless_asks.py has those asked about."""
     for key in ("cmd+c", "cmd+z", "ctrl+c", "ctrl+z", "ctrl+n", "ctrl+shift+n", "ctrl+t"):
         assert risky_chord(key) is None, key
+    for key in ("ctrl+n", "ctrl+shift+n", "ctrl+t"):  # what is typed next may still go to the old window
+        assert may_open_a_window(Step("key", "Open", Expect(), text=key)), key
     assert risky_chord("ctrl+s") and risky_chord("ctrl+shift+t") and risky_chord("ctrl+alt+c")
 
 

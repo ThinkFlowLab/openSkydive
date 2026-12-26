@@ -67,7 +67,7 @@ What openSkydive cannot tell from a step is not put to you: the step is not run,
 so that it can be told. That holds for input to an app the step does not name, to one that is not open, or to one named
 by a number of an earlier list; for text typed after a click or a shortcut of the same step that may open a terminal pane
 or an address bar; and when the open apps could not be read within ten seconds. It does ask when reading them fails, and
-when an open app is known under no name while a terminal is open.
+when an open app is not in any list while a terminal is open.
 
 On Windows, a program that has a console but shows only a window of its own does not count as an open terminal while
 the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N and Ctrl+T are not asked about, except in a
@@ -77,10 +77,10 @@ On Linux, several lines are pasted into a terminal only when the question showed
 terminal programs run each line as soon as it arrives, and openSkydive cannot stop that midway; the question says so.
 
 On Windows and Linux, search boxes and launchers ask only about what is typed or pasted into them. File Explorer on
-Windows does so while its address bar, one of its menus or one of its dialogs is open. Otherwise it asks only about keys that may delete or
-start a file or open a menu, so making and naming a folder does not ask. Not covered: Spotlight, a terminal inside a web
-page or a remote desktop, an app that runs code typed into its own window without a terminal (such as IDLE, RStudio or a database tool), and
-opening a script file by double-clicking it.
+Windows does so while its address bar, one of its menus or one of its dialogs is open. Otherwise it asks only
+about keys that may delete or start a file, undo something or open a menu, so making and naming a folder does not ask.
+Not covered: Spotlight, a terminal inside a web page or a remote desktop, an app that runs code typed into its own
+window without a terminal (such as IDLE, RStudio or a database tool), and opening a script file by double-clicking it.
 
 For your first try, open an app with nothing sensitive in it. Before you allow a step that sends, pays or deletes, check
 the target and the content yourself.

@@ -104,9 +104,9 @@ _WINDOW = re.compile(r'''^Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: ("(?:[^"\\]|\
 _NAMES_A_FILE = frozenset({chord("ctrl+shift+n"), chord("f2")})
 _OPENS_NOTHING = frozenset(chord(f"{one}+{key}") for one in ("cmd", "ctrl") for key in "acsvxz") | _NAMES_A_FILE
 # Keys that only move, select or name something in a file manager, as a letter does. Any other may take files away (a
-# delete key, or one that opens a menu with that in it) or start one (Enter).
-_IN_FILES = _OPENS_NOTHING | {chord(key) for key in (
-    "escape", "esc", "tab", "shift+tab", "space", "backspace", "f5", "ctrl+n", "ctrl+t",
+# delete key, undo after a copy, Space on a button with the focus, or a key that opens a menu) or start one (Enter).
+_IN_FILES = _OPENS_NOTHING - {chord("ctrl+z"), chord("cmd+z")} | {chord(key) for key in (
+    "escape", "esc", "tab", "shift+tab", "backspace", "f5", "ctrl+n", "ctrl+t",
     *(before + key for before in ("", "shift+", "ctrl+") for key in ("left", "right", "up", "down", "home", "end",
                                                                      "pageup", "pagedown", "page_up", "page_down")))}
 # For the model, in place of a question: what is unclear here is how the call is written, which only it can change.
@@ -266,7 +266,7 @@ class CommandInput:
                     other.method == "press_key" and other.text is not None and chord(other.text) in _NAMES_A_FILE
                     for other in _before(site, reading))):
                 return False
-            if not enters and (not key or len(site.text) == 1 or chord(site.text) in _IN_FILES):
+            if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES):
                 return False
         targets = self._targets(site, reading)
         return any(isinstance(app, App) and plain(app.selector) in apps.files for app in targets) or (

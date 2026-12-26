@@ -60,7 +60,8 @@ TASKS = {
          'app = computer.app(1)\nprint(app.press_key("ctrl+shift+n", window=1).status)',
          'app = computer.app(1)\nprint(app.type_text("ABC", window=1).status)\n'
          'print(app.press_key("enter", window=1).status)'],
-        ("explorer", [step("key", "新建文件夹", text="ctrl+shift+n", window=1),
+        ("explorer", [step("key", "新建文件夹", text="ctrl+shift+n", window=1,
+                           expect={"kind": "tree_text", "text": "新建文件夹 (2)"}),
                       step("type", "命名为 ABC", text="ABC", window=1),
                       step("key", "确认名称", text="enter", window=1)])),
 }
@@ -126,6 +127,8 @@ class Desktop:
         if ready is not None:
             await ready()
         self.acted += 1
+        if '"ctrl+shift+n"' in code:
+            self.tree += "\t7 edit 新建文件夹 (2)\n"
         return Reply(True, "ok")
 
     async def read(self, code):
@@ -163,7 +166,8 @@ async def test_what_may_open_the_address_bar_and_typing_into_it_do_not_run_as_on
     assert note.startswith("Not run: a click or a shortcut") and run.questions == []
 
 
-@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "ctrl+l", "enter"])
+@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "ctrl+l", "enter",
+                                 "space", " ", "ctrl+z"])
 async def test_a_key_in_a_folder_that_may_delete_open_a_menu_or_start_a_file_is_asked_about(tmp_path, key):
     run = await task(tmp_path, False)
     assert await run.asked(f'computer.app(1).press_key("{key}", window=1)') == 1
