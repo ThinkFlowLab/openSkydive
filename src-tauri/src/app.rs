@@ -414,7 +414,12 @@ fn voice_line_allowed(line: &str, private_mode: bool) -> bool {
 
 /// A request line with the person's app notes for the bridge; without them when the notes file cannot be read.
 fn with_app_notes(core: &Core, line: String) -> String {
-    match notes::line_for_bridge(&line, &core.notes, || core.focus.lock().unwrap().previous_name()) {
+    let front_app = || {
+        // The main thread also takes this lock, and the system may be slow to name an app.
+        let focus = *core.focus.lock().unwrap();
+        focus.previous_name()
+    };
+    match notes::line_for_bridge(&line, &core.notes, front_app) {
         Ok(with_notes) => with_notes,
         Err(error) => {
             eprintln!("openSkydive: {error}");
@@ -2848,7 +2853,8 @@ pub fn run() {
         .run(move |_app, event| {
             #[cfg(windows)]
             if let RunEvent::Exit = event {
-                _app.state::<Core>().agent.finish();
+                // The bridge gives itself 3 s (server.CLOSE_SECONDS).
+                _app.state::<Core>().agent.finish(Duration::from_secs(4));
             }
             give_up_folder(running.as_ref(), &event);
         });
