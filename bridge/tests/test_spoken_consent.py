@@ -91,7 +91,7 @@ async def test_a_part_of_the_question_or_anything_beside_it_is_a_change(step, wo
 KINDS = ["answer", "change", "request", "unclear", "question", "chat"]
 
 
-@pytest.mark.parametrize("words", [READ, "把新建文件夹重命名为123吗", "要发送，把新建文件夹重命名为一二三吗？"])
+@pytest.mark.parametrize("words", [READ, "这一步需要你确认", "要发送，把新建文件夹重命名为一二三吗？"])
 @pytest.mark.parametrize("kind", KINDS)
 async def test_the_apps_own_voice_heard_word_for_word_says_nothing_on_the_bar(words, kind):
     async with Asked() as asked:
@@ -104,7 +104,7 @@ async def test_the_apps_own_voice_heard_word_for_word_says_nothing_on_the_bar(wo
 @pytest.mark.parametrize("words, local", [
     ("把新建文件夹重命名为124", None), ("不要，把新建文件夹重命名为124", None), ("不要把新建文件夹重命名为123", None),
     ("把新建文件夹重命名为1234", None), ("要发送，把新建文件夹重命名为122吗", None), ("把新建文件夹重命名为123", "把新建文件夹重命名为一二四"),
-    ("把新建文件夹重命名为123", "先不要把新建文件夹重命名为一二三"), ("把新建文件夹重命名", None)])
+    ("把新建文件夹重命名为123", "先不要把新建文件夹重命名为一二三"), ("把新建文件夹重命名", None), ("把新建文件夹重命名为123吗", None), ("要发送", None)])
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("at", [WHILE_READ, JUST_AFTER])
 async def test_a_change_near_the_read_out_is_told_and_the_next_yes_does_not_run_the_old_step(words, local, kind, at):
@@ -114,6 +114,21 @@ async def test_a_change_near_the_read_out_is_told_and_the_next_yes_does_not_run_
         await asked.says("同意。", at=LATER + 6)
         assert asked.allowed == [] and (len(asked.alerts) == 2 and words in asked.alerts[1] or asked.app.of("voice_steer")
                                         or asked.app.session._arbiter.paused)
+
+
+@pytest.mark.parametrize("step, read, words", [
+    ("Delete all files, except report.txt", "Shall I go on? Delete all files, except report.txt?", "Delete all files"),
+    ("把报告发送给张三，抄送李四", "要把报告发送给张三，抄送李四吗？", "要把报告发送给张三"), ("把报告发送给张三，抄送李四", "把报告发送给张三，抄送李四，要执行吗？", "把报告发送给张三"),
+    ("Send to Bob, Alice, and Carl", "Send to Bob, Alice, and Carl?", "Send to Bob"), ("Send to Bob, Alice, and Carl", "Send to Bob, Alice, and Carl?", "Send to Bob, Alice"),
+    ("Delete all files, except report.txt", "要删除所有文件，除了 report.txt 吗？", "要删除所有文件"),  # read out in another language
+    ("Delete all files, except report.txt", "Shall I go on? Delete all files, except report.txt?", "Shall I go on? Delete all files")])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_whole_phrase_of_the_question_said_over_it_is_told_and_holds_back_the_next_yes(step, read, words, kind):
+    async with Asked(step=step, read=read) as asked:
+        await asked.says(words, at=WHILE_READ, kind=kind, seconds=1.2)
+        assert asked.allowed == [] and len(asked.alerts) == 1
+        await asked.says("Yes.", at=LATER + 6)
+        assert asked.allowed == []
 
 
 async def test_part_of_the_people_it_is_sent_to_is_no_echo():

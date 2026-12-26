@@ -599,7 +599,8 @@ desktop agent still uses its own model and sharing settings.
   you repeat the app's own words within 0.5 s of its end, they are taken for its echo: say them again. An echo heard
   as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
-  At a question on screen, the bar says nothing only of whole phrases of the read-out, word for word, begun while it was heard.
+  At a question on screen, the bar says nothing only of the read-out itself, word for word, begun while it was heard: all of
+  the question, or what the voice says before it.
   Other words near it are not acted on, but the bar asks for them again and the next yes does not count: they may be a change.
 - **A yes to a number read back** counts under the same conditions as a yes to a step: loud enough, the whole sentence,
   and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. The words that are a

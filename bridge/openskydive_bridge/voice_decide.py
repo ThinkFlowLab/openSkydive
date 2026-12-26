@@ -359,20 +359,34 @@ def heard_the_same(local: str, heard: str) -> bool:
 _PHRASE_END = re.compile(r"[，。！？；：\n]|[,.!?;:](?=\s|$)")
 
 
-def read_out_words(heard: str, local: str, app_said: Iterable[str]) -> bool:
-    """Whether a sentence is one or more whole phrases of what the app read out, word for word: nothing of the user's is in
-    it. Any other word, number, sign or no, and a phrase that stops halfway ("发给张三" of "发给张三和李四"), may be the user's."""
-    def written(text: str) -> str:
-        return re.sub("[吗嗎]$", "", _one_writing(text))
+def _written(text: str) -> str:
+    return re.sub("[吗嗎]$", "", _one_writing(text))
 
-    words = written(heard)
-    if not words or not heard_the_same(local, heard):
+
+def none_of_the_question(heard: str, question: str) -> bool:
+    """Whether a sentence shares nothing with the question: it is no part of it, and has no phrase of it."""
+    words, asked = _written(heard), _written(question)
+    parts = [part for part in map(_written, _PHRASE_END.split(question)) if part]
+    return words not in asked and not any(part in words for part in parts)
+
+
+def read_out_words(heard: str, local: str, app_said: Iterable[str], question: str) -> bool:
+    """Whether a sentence is one or more whole phrases of what the app read out, word for word, and cannot be a change to
+    ``question``: it has all of it, or nothing of it (what the voice says before it). A part may be the user's, also a whole
+    phrase: "Delete all files" of "Delete all files, except report.txt?". So may any other word, number, sign or no. A
+    question that was read out in other words tells no phrase apart: then only all that was read out is the app's."""
+    words, asked = _written(heard), _written(question)
+    if not words or not asked or not heard_the_same(local, heard):
         return False
+    whole_question = asked in words and not _symbols(question) - _symbols(heard)
+    nothing_of_it = none_of_the_question(heard, question)
     for said in app_said:
         ends = [0, *(mark.end() for mark in _PHRASE_END.finditer(said)), len(said)]
+        apart = nothing_of_it and asked in _written(said)
         for i, start in enumerate(ends):
             for end in ends[i + 1:]:
-                if (written(said[start:end]) == words and _symbols(said[start:end]) == _symbols(heard)
+                if ((whole_question or apart or not said[:start].strip() and not said[end:].strip())
+                        and _written(said[start:end]) == words and _symbols(said[start:end]) == _symbols(heard)
                         and not _signs_differ(to_compare(in_digits(heard)), to_compare(in_digits(said[start:end])))):
                     return True
     return False

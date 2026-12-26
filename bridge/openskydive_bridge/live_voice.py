@@ -3575,28 +3575,32 @@ class LiveVoice:
         return [text for key, text in self._app_said.items() if self._sounded.get(key, -math.inf) <= by]
 
     def _only_read_out(self, turn: _Turn, heard: str) -> bool:
-        """Whether words said at a question, begun while the app's voice was heard, are that voice and nothing else: the bar
-        tells the user nothing then. A yes or a no alone may be theirs, whatever was read out."""
+        """Whether words said at a question, begun while the app's voice was heard, are that voice and no part of the question that
+        may be a change to it: the bar tells the user nothing then. A yes or a no alone may be theirs, whatever was read out."""
         return (bool(turn.question) and turn.over_playback and not (only_agrees(heard) or is_no(heard))
-                and vd.read_out_words(heard, turn.local_words, self._heard_from_app(turn)))
+                and vd.read_out_words(heard, turn.local_words, self._heard_from_app(turn), self._hands.question_words()))
 
     def _doubt(self, turn: _Turn, heard: str) -> None:
         """Words said over the read-out of a question or just after it, which were not taken, may be a change to the step:
         the next yes to it does not count, and says why. A yes, a no, the
-        whole question said back, and a word or two of the read-out itself are none."""
-        a_word = self._a_word_or_two(turn) and vd.said_by_the_app(heard, self._heard_from_app(turn))
+        whole question said back, and a word or two that the voice said beside the question are none."""
+        asked = self._hands.question_words()
+        a_word = (self._a_word_or_two(turn) and vd.none_of_the_question(heard, asked)
+                  and vd.said_by_the_app(heard, self._heard_from_app(turn)))
         if turn.question and heard and not (a_word or self._same_as_asked(turn, heard) or only_agrees(heard) or is_own_yes(heard) or is_no(heard)):
             self._doubted = turn.question, heard
 
     def _tell_doubted(self, turn: _Turn, heard: str) -> None:
         """What the ear took for a question or talk, or could not place, in words near those that the app read out."""
         asked = self._hands.question()
-        taken = {ANSWER, PAUSE, STOP, *TAKES_TEXT} & set(turn.intents) or turn.done
+        echo = self._echo(turn)
+        # A change that is no echo was taken, or told as lost, where it was judged.
+        taken = {ANSWER, PAUSE, STOP, *(() if echo else TAKES_TEXT)} & set(turn.intents) or turn.done or turn.asked
         if (taken or not heard or asked is None or asked[0] != turn.question or not turn.near_playback
                 or self._only_read_out(turn, heard)):
             return
         # Too much beside the question for an echo, and yet all of it: "Send the reply to Bob tomorrow".
-        if not self._echo(turn) and not vd.said_by_the_app(self._hands.question_words(), [heard]):
+        if not echo and not vd.said_by_the_app(self._hands.question_words(), [heard]):
             return
         if not turn.loss_told:
             self._alert(SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN)
