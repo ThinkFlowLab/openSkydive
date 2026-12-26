@@ -749,6 +749,15 @@ namespace OpenSkydive.ScreenStream
         static GraphicsCaptureItem captureItem;
         static GraphicsCaptureSession captureSession;
 
+        // The part of a rect that is on the display. The region in the stream's header says which part it is.
+        internal static Native.RECT Cut(int x, int y, int w, int h, Native.RECT display)
+        {
+            return new Native.RECT {
+                Left = Math.Max(x, display.Left), Top = Math.Max(y, display.Top),
+                Right = Math.Min(x + w, display.Right), Bottom = Math.Min(y + h, display.Bottom),
+            };
+        }
+
         static void RunCapture(Options o)
         {
             if (!GraphicsCaptureSession.IsSupported())
@@ -762,9 +771,8 @@ namespace OpenSkydive.ScreenStream
             if (monitor == IntPtr.Zero || !Native.GetMonitorInfoW(monitor, ref info))
                 Fail(2, "usage", "rect " + x + "," + y + "," + w + "," + h + " is not inside any display");
             var m = info.rcMonitor;
-            if (x < m.Left || y < m.Top || x + w > m.Right || y + h > m.Bottom)
-                Fail(2, "usage", "rect " + x + "," + y + "," + w + "," + h + " is not inside one display (" +
-                     m.Left + "," + m.Top + "," + (m.Right - m.Left) + "," + (m.Bottom - m.Top) + ")");
+            var cut = Cut(x, y, w, h, m);
+            x = cut.Left; y = cut.Top; w = cut.Right - cut.Left; h = cut.Bottom - cut.Top;
 
             IDirect3DDevice device = Device();
             var item = captureItem = MonitorItem(monitor);

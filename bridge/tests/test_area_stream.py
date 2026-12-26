@@ -1,5 +1,8 @@
 """area_stream: which window the stream is of (exactly one, never a guess), and its frames as window pictures."""
 
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -112,6 +115,21 @@ def test_a_frame_is_handed_out_at_the_window_pictures_size_with_its_time():
     assert source.next(3, 0.1) is None  # a still screen
 
 
+@pytest.mark.parametrize("window_at, region, seen, black", [
+    ((-200, 20), (0, 20, 400, 500), (200, 0), (199, 0)),  # past the left edge
+    ((1500, 20), (1500, 20, 420, 500), (419, 0), (420, 0)),  # past the right edge
+    ((10, -100), (10, 0, 600, 400), (0, 100), (0, 99)),  # past the top
+    ((10, 780), (10, 780, 600, 300), (0, 299), (0, 300)),  # past the bottom
+])
+def test_a_picture_cut_at_the_displays_edge_keeps_every_position_of_the_window(window_at, region, seen, black):
+    size = (region[2], region[3])
+    cut = screen_stream.Frame(bytes((3, 2, 1, 255)) * (size[0] * size[1]), *size, 1, 0, 1, 1, 1, region, (1.0, 1.0), "region",
+                              screen_stream.Window(*window_at, 600, 500, screen_stream.WINDOW_ON_SCREEN))
+    shot = WindowStream(Frames([cut]), (600, 500), now_ns=lambda: 1).next(0, 0.1)
+    assert shot.image.size == (600, 500)
+    assert (shot.image.getpixel(seen), shot.image.getpixel(black)) == ((1, 2, 3), (0, 0, 0))
+
+
 def test_a_frame_taken_while_the_window_was_elsewhere_is_not_handed_out():
     start = screen_stream.Window(10, 20, 600, 500, 0)
     frames = Frames([frame((600, 500), window=screen_stream.Window(30, 20, 600, 500, 0)),
@@ -140,7 +158,8 @@ class Module:
     ScreenStreamError = screen_stream.ScreenStreamError
     LINUX_RULES = screen_stream.LINUX_RULES
 
-    def __init__(self, windows, offered=None, fail=None, moved=(0, 0), rules=screen_stream.LINUX_RULES):
+    def __init__(self, windows, offered=None, fail=None, moved=(0, 0), rules=screen_stream.LINUX_RULES, cut=None):
+        self.cut = cut  # the region of a helper that cuts it at the display's edge
         self.windows, self._offered, self.fail, self.started, self.moved = windows, offered, fail, [], moved
         self.rules = rules
         self.streams = []
@@ -162,6 +181,7 @@ class Module:
                     raise screen_stream.ScreenRecordingPermission(module.fail)
                 module.started.append(options)
                 self.rules = module.rules
+                self.region = module.cut or options.get("region")
                 if options.get("window_id") is not None:  # where the helper found the window when it started
                     found = next(w for w in module.windows if w["id"] == options["window_id"])
                     self.start_window = screen_stream.Window(found["x"] + module.moved[0], found["y"] + module.moved[1],
@@ -674,3 +694,39 @@ def test_on_linux_a_helper_whose_shared_memory_is_another_layout_ends_the_area_m
         module = Module([window()], fail=screen_stream.ScreenStreamLayout("not the layout this bridge reads"))
         why = open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module, system=system)
         assert isinstance(why, str) and "not the layout" in why and isinstance(why, Refused) is refused, why
+
+
+@pytest.mark.parametrize("area, streamed", [((0, 0, 300, 500), True), ((299, 0, 301, 10), False)])
+def test_on_windows_an_area_past_the_displays_edge_is_not_watched_in_a_cut_picture(area, streamed):
+    module = Module([window()], cut=(10, 20, 300, 500))
+    opened = open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), area, module=module, system="win32")
+    if streamed:
+        assert isinstance(opened, WindowStream)
+    else:
+        assert "not all on the display" in opened and module.streams[0].closed
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not screen_stream.DEFAULT_HELPER_WINDOWS.is_file(),
+                    reason="needs the built Windows helper")
+@pytest.mark.parametrize("rect, cut", [
+    ((-8, -8, 1936, 1096), "0,0,1920,1080"),  # a maximized window
+    ((1800, 100, 400, 300), "1800,100,1920,400"),
+    ((100, 100, 400, 300), "100,100,500,400"),
+])
+def test_the_windows_helper_cuts_a_window_at_its_displays_edge(rect, cut):
+    script = """
+        $flags = [Reflection.BindingFlags]'NonPublic,Static'
+        $method = [Reflection.Assembly]::LoadFile($env:HELPER).GetTypes() | ForEach-Object { $_.GetMethod('Cut', $flags) } | Where-Object { $_ }
+        $edges = 'Left', 'Top', 'Right', 'Bottom' | ForEach-Object {
+            $method.ReturnType.GetField($_, [Reflection.BindingFlags]'NonPublic,Public,Instance')
+        }
+        $display = [Activator]::CreateInstance($method.ReturnType)
+        $edges[2].SetValue($display, 1920); $edges[3].SetValue($display, 1080)
+        $x, $y, $w, $h = [int[]]($env:RECT -split ',')
+        $cut = $method.Invoke($null, @($x, $y, $w, $h, $display))
+        ($edges | ForEach-Object { $_.GetValue($cut) }) -join ','
+    """
+    environment = {**os.environ, "HELPER": str(screen_stream.DEFAULT_HELPER_WINDOWS), "RECT": ",".join(map(str, rect))}
+    done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=environment,
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert done.stdout.strip() == cut, done.stderr

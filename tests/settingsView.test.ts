@@ -360,6 +360,79 @@ describe("updates", () => {
     expect(names()).toEqual(["Cancel"]);
   });
 
+  const notice = () => root.querySelector<HTMLElement>("[data-part=updated]");
+
+  it("says once after an update that the new version runs, and how to open it", async () => {
+    api.update = { ...api.update, current: "0.3.3" };
+    await open("updated");
+    expect(root.querySelector("h1")?.textContent).toBe("Updates");
+    expect(notice()?.textContent).toContain("Updated to 0.3.3");
+    expect(notice()?.textContent).toContain("openSkydive is ready. Press ⌥Space to open it.");
+    await view.show("history");
+    expect(notice()).toBeNull();
+    await view.show("updates");
+    expect(notice()).not.toBeNull();
+  });
+
+  it("shows no update notice where the page is opened in any other way", async () => {
+    await open("updates");
+    expect(notice()).toBeNull();
+  });
+
+  it("shows the update notice in a window that is already open", async () => {
+    await open("models");
+    await view.show("updated");
+    expect(root.querySelector("[aria-current=page]")?.textContent).toBe("Updates");
+    expect(notice()).not.toBeNull();
+  });
+
+  it("closes the update notice for good", async () => {
+    await open("updated");
+    expect(notice()).not.toBeNull();
+    notice()?.querySelector<HTMLButtonElement>("[aria-label=Dismiss]")?.click();
+    expect(notice()).toBeNull();
+    await view.show("history");
+    await view.show("updates");
+    expect(notice()).toBeNull();
+    expect(text()).toContain("openSkydive 0.1.0");
+  });
+
+  it("names the key that does open the bar after an update", async () => {
+    api.settings.shortcuts = { toggle: "Cmd+Shift+J" };
+    await open("updated");
+    expect(notice()?.textContent).toContain("Press ⌘⇧J to open it.");
+
+    api.trouble = { open: { keys: "Cmd+Shift+J", instead: "Alt+Shift+Space" }, stop: false };
+    await open("updated");
+    expect(notice()?.textContent).toContain("Press ⌥⇧Space to open it.");
+  });
+
+  it("names no key after an update where none opens the bar", async () => {
+    api.trouble = { open: { keys: "Alt+Space", instead: null }, stop: false };
+    await open("updated");
+    expect(notice()?.textContent).toContain("openSkydive is ready.");
+    expect(notice()?.textContent).not.toContain("Press");
+
+    api.trouble = { open: null, stop: false };
+    api.settings.shortcuts = { toggle: "" };
+    await open("updated");
+    expect(notice()?.textContent).not.toContain("Press");
+  });
+
+  it("opens what the new version changed, and says when it could not", async () => {
+    await open("updated");
+    button("See what's new").click();
+    await flush();
+    expect(api.releaseNotesOpens).toBe(1);
+
+    api.releaseNotesFail = "Could not open GitHub: no browser";
+    button("See what's new").click();
+    await flush();
+    button("See what's new").click();
+    await flush();
+    expect([...root.querySelectorAll("[role=alert]")].map((said) => said.textContent)).toEqual(["Could not open GitHub: no browser"]);
+  });
+
   it("checks for updates until switched off", async () => {
     await open("updates");
     const input = byLabel<HTMLInputElement>("Check for updates");

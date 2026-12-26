@@ -711,12 +711,26 @@ def _slimmed(text: str) -> str:
     if _NO_SUCH_APP.match(text) and "Tree:" not in text:
         text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
     lines = _without_notes(text.splitlines())
-    if _DIFFERENCE.search(text):
-        lines = [_worded(line) if _NUMBERED.match(line) else _BOILER.sub("", line).rstrip(", ") for line in lines
-                 if not (line.startswith("+") and all(map(_hides, _parted(line[1:].lstrip("\t"), _ELEMENTS))))]
-    else:
-        lines = _whole(lines)
-    return "\n".join(line for line in lines if line.strip())
+    return "\n".join(line for tree in _by_tree(lines) for line in _tree_lines(tree) if line.strip())
+
+
+def _by_tree(lines: list[str]) -> list[list[str]]:
+    trees: list[list[str]] = [[]]
+    begun = False
+    for line in lines:
+        if line.startswith("Tree: "):
+            if begun:
+                trees.append([])
+            begun = True
+        trees[-1].append(line)
+    return trees
+
+
+def _tree_lines(lines: list[str]) -> list[str]:
+    if not _DIFFERENCE.search("\n".join(lines)):
+        return _whole(lines)
+    return [_worded(line) if _NUMBERED.match(line) else _BOILER.sub("", line).rstrip(", ") for line in lines
+            if not (line.startswith("+") and all(map(_hides, _parted(line[1:].lstrip("\t"), _ELEMENTS))))]
 
 
 def _without_notes(lines: list[str]) -> list[str]:
@@ -804,6 +818,7 @@ _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 # An app with several windows: the driver names those it does not show before the one it does (tests/fixtures/
 # driver-two-windows), so the first number in the text is not the picture's.
 _SHOWN = re.compile(r"^(?:Image: [Ww]indows? |Window references?: )(\d+)\b", re.M)
+_TREE_LINE = re.compile(r"^Tree: ", re.M)
 _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
 # Every window number a result gives, however it words it ("Window 1: ...", "window=1", "Image: windows 0, 2").
 _ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=| references?: )(\d+(?:, \d+)*)\b")
@@ -834,6 +849,9 @@ def _windows_in_view(text: str) -> list[int]:
 
 
 def _shown_window(text: str) -> int | None:
+    trees = [tree.start() for tree in _TREE_LINE.finditer(text)]
+    if len(trees) > 1 and (images := _SHOWN.findall(text[:trees[-1]])):
+        return int(images[-1])
     head = text[:4000]
     shown = _SHOWN.search(head) or _WINDOW.search(_NOT_SHOWN.sub("", head))
     return int(shown.group(1)) if shown else None
@@ -1677,6 +1695,8 @@ class LiveBrain:
         # The agent's id ledger (id_ledger.planning): at each model call, what the reply's actions are planned on. The
         # brain hands one reply out over several of the agent's calls, so it, not the agent's call, plans.
         self.plan: Callable[[], None] | None = None
+        self.opened: Callable[[str, int], None] = lambda name, app: None
+        self._opened_as: dict[str, str] = {}
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
         self._redrawn: set[str] = set()  # the looks made after an app drew a control anew
@@ -1994,6 +2014,9 @@ class LiveBrain:
         listed = self._own_call("apps", {})
         shown = [m for m in rest[rest.index(results[-1]):]
                  if m is results[-1] or _picture_message(m) and not _CROP.search(text_of(parts_of(m.get("content"))))]
+        self._opened_as[listed["id"]] = str(self._args.get(last, {}).get("app_name") or "").strip()[:80]
+        for app in [app for app, (known, _) in self._running.items() if known == opened[1]]:
+            self._sizes.pop(app, None)
         self._opened[listed["id"]] = opened[1], said, [b64 for m in shown for b64 in pictures_of(parts_of(m.get("content")))]
         self._handed = listed["id"]
         return listed
@@ -2024,6 +2047,7 @@ class LiveBrain:
             size = picture_size(pictures[-1]) if pictures and (known or window is not None and unlisted) else None
             if size is not None:
                 self._sizes[same[0]] = size
+                self.opened(self._opened_as[call_id], same[0])
                 self._looks[same[0]] = hashlib.sha256(pictures[-1].encode()).hexdigest()
         return "\n".join([*[RENUMBERED_SAID][:RENUMBERED_SAID in text], OPENED_AS.format(app=same[0], name=name) if sure else OPENED_UNSURE,
                           *[NO_WINDOW_YET][:sure and self._windows.get(same[0], 0) is None],
@@ -2433,7 +2457,8 @@ class LiveBrain:
         opened = set(_CHILD_WINDOW.findall(text_of(parts_of(self._rest[at].get("content")))))
         for call_id, m in zip(ids[:at], self._rest):
             text = text_of(parts_of(m.get("content"))) if self._acting.get(call_id) == app else ""
-            before.update(_menu_lines(text))
+            shown = _menu_lines(text)
+            before = shown if _TREE_WHOLE.search(text) else {n: kind for n, kind in (before | shown).items() if n not in _removed(text)}
             opened -= set(_CHILD_WINDOW.findall(text))
         if not self._opens_a_menu(self._args.get(ids[at]) or {}, text_of(parts_of(self._rest[at].get("content"))), before):
             return False

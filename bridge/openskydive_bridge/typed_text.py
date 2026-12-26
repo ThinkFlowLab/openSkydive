@@ -87,10 +87,10 @@ def _typed(line: ast.stmt) -> ast.stmt | None:
                     pass
                 case _:
                     return None
-            window = re.search(r"\bwindow=(\d+|None), full=True, until_text=", ast.unparse(line))
+            window = re.search(r"\bwindow=(\d+), full=True, until_text=", ast.unparse(line))
             for empty in (False, True):
                 written = ast.parse(entering(ast.unparse(target), text, bool(more), element, empty=empty,
-                                             window=int(window[1]) if window and window[1] != "None" else None)).body
+                                             window=int(window[1]) if window else None)).body
                 if len(written) == 1 and ast.dump(written[0]) == ast.dump(line):
                     return line.body[0]
     return None

@@ -36,6 +36,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     openKeyPage,
     openRepository,
     openUpdate: () => readable(invoke<void>("open_update")),
+    openReleaseNotes: () => readable(invoke<void>("open_release_notes")),
     appNotes: () => notesCall("get_app_notes", {}),
     addAppNote: (app, note) => notesCall("add_app_note", { app, note }),
     removeAppNote: (app, index) => notesCall("remove_app_note", { app, index }),

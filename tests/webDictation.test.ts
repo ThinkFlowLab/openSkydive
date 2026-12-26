@@ -66,14 +66,23 @@ beforeEach(() => {
   voice = new VoiceLink(source, { heard: (text) => void heard.push(text), submit: () => {}, ended: (why) => void told.push(why), resumed: () => void resumed++ });
   voice.update(open);
 });
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("dictation in the web view", () => {
+  it("says to check the internet connection only when the computer is offline", () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    ends(ROUNDS, { error: "network" });
+    expect(told.at(-1)).toContain("Check the internet connection");
+  });
+
   it.each([
     ["not-allowed", 1, "Let desktop apps access your microphone"],
     ["service-not-allowed", 1, "speech service"],
     ["language-not-supported", 1, "My language"],
-    ["network", 3, "internet connection"],
+    ["network", 3, "did not accept"],
     ["audio-capture", 3, "Let desktop apps access your microphone"],
     ["aborted", 3, "Dictation keeps stopping"],
   ])("stops after %s and says why, after %i starts", (error, tries, says) => {
@@ -116,7 +125,7 @@ describe("dictation in the web view", () => {
 
   it("waits longer before each try, says that it tries again, and listens once it can", () => {
     ends(1, { error: "network" });
-    expect(source.stopped).toBe("Dictation could not reach its speech service. Check the internet connection. Not listening, trying again\u2026");
+    expect(source.stopped).toBe("The speech service did not accept dictation’s connection. This can happen while the internet works. Not listening, trying again\u2026");
     expect(told).toEqual([source.stopped]);
     vi.advanceTimersByTime(999);
     expect(starts).toBe(1);
