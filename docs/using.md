@@ -147,10 +147,11 @@ box they do not open the history or skip a question; click on the panel beside t
 button does. The box has one main button: the microphone
 while it is empty, **Run** (the arrow up) once it has words. A microphone that listens stays beside it, so that you can turn it off.
 
-A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to
-**Stop** cannot allow a question that has just appeared. The button is greyed out for that half second, and shakes with a
-yellow edge if you click it too early: click again. **Stop** itself takes a click at once; it ignores only the
-second click of a double-click on another button. Shortcuts do not have this wait. While a task is paused, **Pause** on Linux stays in its
+A button that lets the agent act takes no click in the first half second after it came or moved, so a click on its way to
+**Stop** cannot allow a question that has just appeared. These are the button that allows a question, the yes to a number
+read back, **Retry**, **Run it for real** and, once the panel has opened, **Run** and **Stop current task and run this**.
+The button is greyed out for that half second, and shakes with a yellow edge if you click it too early: click again. Every other button works at once. The second click of a double-click does not press
+a button that has just come. Shortcuts do not have this wait. While a task is paused, **Pause** on Linux stays in its
 place, greyed out, and **Resume** is at the left of the other buttons.
 
 The arrow at the right end opens the bar and puts it back, as ⌥Space does. A task that runs goes on in the pill; one that
