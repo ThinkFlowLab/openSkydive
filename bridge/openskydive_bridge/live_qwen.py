@@ -160,7 +160,7 @@ class TaskRules:
         running = None if state is None else state != "idle"
         instructions = self._instructions
         if running is not None:
-            kinds = [k for k in KINDS if (running or k not in IDLE_NOT or (number and k == "change")) and (confirm or k != "answer")]
+            kinds = [k for k in KINDS if (running or k not in IDLE_NOT or (number and k == "change")) and (confirm or number or k != "answer")]
             rules = (
                 " A task is already active. The user's speech temporarily holds it."
                 " For a status question, call intent with kind question and answer aloud in one short sentence."
@@ -193,7 +193,8 @@ class TaskRules:
                 " does not." if state == "paused" else "") if asked else "") + (
                 " The assistant just read a request back to the user and asked if it is right. That request has not started."
                 " Words that correct it are kind change, also a number alone. Words that only say it is wrong, or to leave it, are"
-                " kind cancel_queued. A request for something else is kind request." if number else "") + (
+                " kind answer with answer deny: they are about this request alone. Kind cancel_queued is only for words that"
+                " name the requests waiting in the queue. A request for something else is kind request." if number else "") + (
                 " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"好\","
                 " \"好的\", \"行\", \"OK\", \"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\") is kind answer with"
                 " answer allow; a no (\"不要\", \"拒绝\", \"跳过\", \"no\", \"skip\") is kind answer with answer deny; the evidence is the"

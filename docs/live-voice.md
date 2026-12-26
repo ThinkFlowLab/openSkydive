@@ -603,6 +603,8 @@ desktop agent still uses its own model and sharing settings.
     may do harm it gets a question of its own.
   - The ear's kind (a change, or a request) tells them apart. While the question is open it is told so, and that its request has
     not started. A number alone counts as a correction whatever its kind.
+  - *A no* ("错了", "不要") ends this question alone, and the bar says what was not sent. What waits in the queue stays there. Only
+    words about the queue itself ("把排队的都取消") empty it, and they end the question too.
 
   The bar and the panel show the question with two buttons. "Yes, that is right" does what a spoken yes does, and also
   ends a pause that your hand made on its way there, in the 2 seconds before the press. An older pause by your hand stays:

@@ -40,6 +40,8 @@ def waits(app):
 
 async def press(app, yes, id=None):
     await app.send("voice_number_answer", id=shown(app)["id"] if id is None else id, yes=yes)
+    if yes and app.live._pressed is not None:
+        await asyncio.wait({app.live._pressed}, timeout=2)  # 20 ms alone is now and then too short for it
     await asyncio.sleep(0.02)
 
 

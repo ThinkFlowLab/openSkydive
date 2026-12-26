@@ -6,11 +6,13 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_qwen import TaskRules
-from openskydive_bridge.live_voice import NUMBERS_EN, NUMBERS_ZH
+from openskydive_bridge.live_voice import NUMBERS_EN, NUMBERS_ZH, _Number
+from openskydive_bridge.request_language import LATIN, language_of
 from openskydive_bridge.voice_numbers import ask_whole
 
 from .test_live_voice import SLOW, App, FakeBackend, LiveEvent, Steerable, ear
 from .test_local_words import FakeSpotter
+from .test_voice_queue_order import OneByOne, until
 from .test_voice_whole_transcript import LOUD
 
 # (what this computer heard, what the cloud heard): each pays, sends or deletes, and no list of words has them all.
@@ -371,6 +373,7 @@ def test_the_ear_is_told_of_the_question_and_may_call_a_correction_a_change(runn
     told, _ = rules._rules(rules._state())
     kinds = [text.split("Kinds that apply now: ")[1].split(".")[0].split(", ") for text in (before, told)]
     assert ("change" in kinds[0]) == running and "change" in kinds[1]
+    assert "answer" not in kinds[0] and "answer" in kinds[1]  # a no to it, with approving steps by voice off too
     assert "read a request back" in told and "read a request back" not in before
 
 
@@ -390,3 +393,71 @@ async def test_the_question_is_bound_to_the_ear_as_it_opens_and_ends():
     await app.backend.says(LiveEvent("heard", text="不要"), LiveEvent("turn_done"))
     assert not app.backend.number()
     await app.session.close()
+
+
+# --- a no to the question leaves the queue alone ----------------------------------------------------------------------
+DENY = {"kind": "answer", "answer": "deny"}
+NOES = [(ZH, "错了", DENY), (ZH, "不对，算了", DENY), (EN, "That's wrong", DENY), (EN, "Leave it", DENY),
+        (ZH, "不要", {"kind": "cancel_queued"}), (EN, "No", {"kind": "cancel_queued"}), (ZH, "不要", {"kind": "chat"})]
+
+
+async def queue_behind_a_task(button, approve_by_voice=True):
+    """A task that runs, "open the calculator" behind it, and a payment read back."""
+    talk = Asked(button, True)
+    talk.app = App(OneByOne(), spotter=talk.spotter)
+    talk.app.live.answers = approve_by_voice
+    await talk.app.voice_on(**({"ui": ["voice_number"]} if button else {}))
+    await talk.says(TASK, TASK, grave=False)
+    await talk.runs(TASK)
+    await talk.says("打开计算器", "打开计算器", grave=False)
+    assert talk.app.live._queued == ["打开计算器"]
+    return talk
+
+
+@pytest.mark.parametrize("approve_by_voice", [True, False])
+@pytest.mark.parametrize("button", [True, False])
+@pytest.mark.parametrize("asked_about, said, call", NOES)
+async def test_a_no_to_the_question_leaves_the_queue_alone(button, asked_about, said, call, approve_by_voice):
+    talk = await queue_behind_a_task(button, approve_by_voice)
+    await talk.says(*asked_about, "request", grave=True)
+    assert talk.app.live._unchecked is not None
+    await talk.says(said, said, **call)
+    assert talk.app.live._unchecked is None and talk.app.live._queued == ["打开计算器"]
+    assert asked_about[1] in talk.alerts()[-1] and talk.alerts()[-1].startswith(("没有发送", "Not sent"))
+    await talk.says("继续", "继续", "resume")
+    talk.app.session._agent.ends[0].set()  # the task ends: what waited begins, and the payment does not
+    await until(lambda: talk.sent()[-1] == "打开计算器")
+    assert talk.sent() == [TASK, "打开计算器"]
+    await talk.app.session.close()
+
+
+@pytest.mark.parametrize("button", [True, False])
+@pytest.mark.parametrize("asked_about, said", [(ZH, "把排队的都取消"), (EN, "Cancel everything that is queued")])
+async def test_taking_back_the_queue_in_so_many_words_still_empties_it(button, asked_about, said):
+    talk = await queue_behind_a_task(button)
+    await talk.says(*asked_about, "request", grave=True)
+    await talk.says(said, said, "cancel_queued")
+    assert talk.app.live._unchecked is None and talk.app.live._queued == [] and talk.sent() == [TASK]
+    assert asked_about[1] in talk.alerts()[-1]
+    await talk.app.session.close()
+
+
+@pytest.mark.parametrize("button", [True, False])
+@pytest.mark.parametrize("said", ["对", "没错"])
+async def test_a_yes_called_an_answer_counts_with_approving_by_voice_off(button, said):
+    talk = await queue_behind_a_task(button, approve_by_voice=False)
+    await talk.says(*ZH, "request", grave=True)
+    await talk.says(said, said, "answer", answer="allow")
+    assert talk.app.live._queued == ["打开计算器", ZH[1]]
+    await talk.app.session.close()
+
+
+# --- the app's own note does not tell the language --------------------------------------------------------------------
+@pytest.mark.parametrize("request_words, correction, language", [
+    ("给小王转5000", "改成500", "Chinese"), ("Wire Anna 5000", "make it 500", LATIN),
+    ("田中さんに5000円を送って", "やっぱり500円にして", "Japanese"), ("민수에게 5000원 보내 줘", "아니 500원으로 해 줘", "Korean")])
+def test_the_language_of_a_correction_is_that_of_the_user_s_words(request_words, correction, language):
+    task = _Number(1, 1, "start_task", f"{request_words}, {correction}", False, "", corrections=1).task
+    assert request_words in task and correction in task and task != f"{request_words}, {correction}"
+    assert language_of(task) == language_of(f"{request_words}, {correction}") == language
+    assert ("这是同一件事" in task) == (language == "Chinese")

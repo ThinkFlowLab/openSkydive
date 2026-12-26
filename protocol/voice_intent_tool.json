@@ -27,6 +27,8 @@
     {"said": "改成5000", "state": "running: 给小王转300", "intent": {"kind": "change", "evidence": "改成5000", "complete": true, "grave": true}},
     {"said": "改成60", "state": "running: 把音量调到20", "intent": {"kind": "change", "evidence": "改成60", "complete": true, "grave": false}},
     {"said": "短信验证码是8807，填进去", "state": "idle", "intent": {"kind": "request", "evidence": "短信验证码是8807，填进去", "complete": true, "grave": true}},
+    {"said": "错了", "state": "a request read back", "intent": {"kind": "answer", "answer": "deny", "evidence": "错了", "complete": true, "grave": true}},
+    {"said": "把排队的都取消", "state": "a request read back, one queued", "intent": {"kind": "cancel_queued", "evidence": "把排队的都取消", "complete": true, "grave": false}},
     {"said": "计算157乘283", "state": "idle", "intent": {"kind": "request", "evidence": "计算157乘283", "complete": true, "grave": false}}
   ]
 }
