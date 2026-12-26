@@ -1,8 +1,11 @@
 """What the person reads when an instant command failed, and in Guide mode: plain words, in their language."""
 
 import asyncio
+import json
 import logging
 import threading
+import time
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +16,7 @@ from openskydive_bridge.instant import Target, plan
 from openskydive_bridge.instant_agent import InstantAgent
 from openskydive_bridge.messages import Message
 from openskydive_bridge.protocol import Command, Event
+from openskydive_bridge.runs_commands import Apps
 from openskydive_bridge.scope import EveryApp
 
 from .test_instant import FailIfCalledPlanner, FakeDesktop, _chrome_session, _wait_for
@@ -41,8 +45,12 @@ class DeadDriver(FakeDesktop):
 
 
 class NoDriver(FakeDesktop):
+    def __init__(self, said: str):
+        super().__init__()
+        self.said = said
+
     def turn(self):
-        raise RuntimeError(RAW)
+        raise RuntimeError(self.said)
 
 
 async def ended(desktop: FakeDesktop, text: str, mode: str, kind: str) -> Event:
@@ -60,7 +68,7 @@ async def ended(desktop: FakeDesktop, text: str, mode: str, kind: str) -> Event:
     (lambda: FakeDesktop(is_error=True, error_text=RAW), "after.mayHaveChanged", True),
     (lambda: FakeDesktop(is_error=True, error_text=""), "after.mayHaveChanged", False),
     (lambda: DeadDriver(RuntimeError(RAW)), "after.mayHaveChanged", True),
-    (NoDriver, "after.nothingChanged", True),
+    (lambda: NoDriver(RAW), "after.nothingChanged", True),
 ), ids=("it says no", "it says nothing", "it is gone", "it does not start"))
 async def test_a_failed_command_says_which_one_was_not_finished_and_the_log_has_the_drivers_words(desktop, detail, in_log, words, caplog):
     with caplog.at_level(logging.WARNING):
@@ -140,8 +148,8 @@ async def test_a_window_that_cannot_be_read_again_is_told_with_its_code():
     assert done.fields["summary"].say == Message("done.windowUnread").say and desktop.calls == []
 
 
-INTERRUPTED = {"next tab": "Not run: the task was paused or changed before the shortcut was sent.",
-               "下一个标签页": "未执行：快捷键发送前任务被暂停或更改。"}
+INTERRUPTED = {"next tab": "Not run: the task was interrupted before the shortcut was sent.",
+               "下一个标签页": "未执行：快捷键发送前任务被中断。"}
 
 
 @pytest.mark.parametrize("words", INTERRUPTED)
@@ -162,14 +170,84 @@ async def test_a_command_that_a_pause_held_back_says_so(words):
 
 @pytest.mark.parametrize("words, said", (("next tab", "Not run: Switch to next tab. The shortcut was not sent."),
                                          ("下一个标签页", "未执行：切换到下一个标签页。快捷键没有发送。")))
-@pytest.mark.parametrize("note", (authorizer.APPS_NOT_READ, authorizer.WRITE_THE_NUMBER, "Not run: interrupted before the desktop was ready."))
+@pytest.mark.parametrize("note", (authorizer.WRITE_THE_NUMBER, "Not run: interrupted before the desktop was ready."))
 async def test_a_reason_written_for_a_model_is_not_what_the_person_reads(note, words, said, caplog):
     async def refuses(title: str, code: str) -> str:
         return note
 
-    desktop = FakeDesktop()
+    desktop, timed = FakeDesktop(), []
     step = plan(words, target=Target("Safari", window=7), scope=EveryApp(), platform="darwin")
     with caplog.at_level(logging.WARNING):
-        summary = await InstantAgent(step, desktop).run(words, "c", lambda kind, data: None, refuses)
+        summary = await InstantAgent(step, desktop, on_timing=timed.append).run(words, "c", lambda kind, data: None, refuses)
     assert summary == said and summary.code == "done.notSent" and desktop.calls == []
-    assert note in caplog.text
+    assert note in caplog.text and [(each.outcome, each.error_kind) for each in timed] == [("not_run", None)]
+
+
+@pytest.mark.parametrize("said", ("ComputerUseError: 429 in window 4242", "402 more credits https://evil.example/a?token=zzz",
+                                  "401 unauthorized in window 4242"))
+async def test_words_of_the_driver_that_read_like_a_providers_choose_no_sentence(said):
+    failed = await ended(NoDriver(said), "next tab", "act", "failed")
+    assert failed.fields["reason"] == NOT_FINISHED["next tab"]
+
+
+UNSURE = {"next tab": "This command may or may not have run: Switch to next tab.", "下一个标签页": "此命令可能已执行，也可能没有：切换到下一个标签页。"}
+
+
+@pytest.mark.parametrize("words", UNSURE)
+async def test_a_command_that_a_pause_cut_off_says_that_it_may_have_run(words):
+    events: list[Event] = []
+    desktop = FakeDesktop(call_delay=5.0)
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events)
+    await session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
+    await _wait_for(events, "step")
+    while not desktop.calls:
+        await asyncio.sleep(0.005)
+    await session.handle(Command("pause", {"task": "t"}))
+    failed = await _wait_for(events, "failed")
+    await session.close()
+    assert failed.fields["reason"] == UNSURE[words]
+    assert failed.fields["reason"].say == {"code": "failed.instantUnsure", "values": {"title": {"code": "step.nextTab", "values": {}}}}
+
+
+def _slow_apps() -> Apps:
+    time.sleep(0.3)
+    return Apps(commands=frozenset({"terminal"}), open=True)
+
+
+async def test_a_command_whose_app_is_not_known_in_time_says_why(monkeypatch, tmp_path):
+    monkeypatch.setattr(authorizer, "READ_APPS_S", 0.05)
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events, runs_commands=_slow_apps, run_log_folder=tmp_path)
+    await session.handle(Command("start", {"task": "t", "text": "next tab", "mode": "act"}))
+    failed = await _wait_for(events, "failed")
+    await session.close()
+    assert failed.fields["reason"] == ("This step was not done: Switch to next tab. openSkydive could not find out in time which app "
+                                       "would get the input.") and desktop.calls == []
+    assert failed.fields["reason"].code == "failed.appNotReadInTime"
+    assert _finished(tmp_path)["error_kind"] == "app_not_read_in_time"
+
+
+def _finished(folder: Path) -> dict[str, str | float | bool]:
+    """The run log's last line about the command, which has nothing of the driver's words."""
+    [log] = folder.glob("*.jsonl")
+    lines = log.read_text(encoding="utf-8")
+    assert "4242" not in lines and "Docs" not in lines
+    return next(line for line in map(json.loads, lines.splitlines()) if line["event"] == "instant_finished")
+
+
+@pytest.mark.parametrize("desktop, kind", (
+    (lambda: FakeDesktop(is_error=True, error_text=RAW), "driver"),
+    (lambda: DeadDriver(ValueError("window 4242")), "python"),
+    (lambda: NoDriver(RAW), "driver"),
+    (lambda: NoDriver("gone from window 4242"), "other"),
+    (lambda: FakeDesktop(is_error=True, error_text=""), "other"),
+    (FakeDesktop, None),
+))
+async def test_the_run_log_has_the_kind_of_the_error_and_not_its_text(desktop, kind, tmp_path):
+    events: list[Event] = []
+    session = _chrome_session(FailIfCalledPlanner(), desktop(), events, run_log_folder=tmp_path)
+    await session.handle(Command("start", {"task": "t", "text": "next tab", "mode": "act"}))
+    await _wait_for(events, "done", "failed")
+    await session.close()
+    assert _finished(tmp_path).get("error_kind") == kind

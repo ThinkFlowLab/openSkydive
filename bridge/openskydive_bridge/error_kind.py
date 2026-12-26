@@ -18,6 +18,7 @@ _KINDS = (
     ("import_other", re.compile(r"\ANot run: this code uses what .*?`(?:from|import) ", re.S)),
     ("code_refused", re.compile(r"\ANot run: this code ")),
     ("unknown_argument", re.compile(r"\ANot run: computer_use has no argument ")),
+    ("app_not_read_in_time", re.compile(r"\ANot run: openSkydive could not read in time ")),
     ("not_run", re.compile(r"\ANot run")),
     ("app_name", re.compile(f"{NOT_FOUND.pattern}|{NO_UNIQUE_MATCH.pattern}")),
     ("app_restarted", RESTARTED),

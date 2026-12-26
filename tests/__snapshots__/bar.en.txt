@@ -3505,11 +3505,11 @@ data-chip: Collapse · K1
 ## failed.instantUnsure, panel
 (as before, but)
 - The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
-+ Timed out after sending input; the action may or may not have run.
++ This command may or may not have run: E1.
 
 ## failed.instantFailed, panel
 (as before, but)
-- Timed out after sending input; the action may or may not have run.
+- This command may or may not have run: E1.
 + openSkydive could not finish this command: E1.
 
 ## failed.undoFailed, panel
@@ -3532,9 +3532,14 @@ data-chip: Collapse · K1
 - WeChat reported a failed send. Check the conversation.
 + This step was not done: E1. openSkydive could not tell what would happen to its input.
 
-## failed.stepNotSentPlain, panel
+## failed.appNotReadInTime, panel
 (as before, but)
 - This step was not done: E1. openSkydive could not tell what would happen to its input.
++ This step was not done: E1. openSkydive could not find out in time which app would get the input.
+
+## failed.stepNotSentPlain, panel
+(as before, but)
+- This step was not done: E1. openSkydive could not find out in time which app would get the input.
 + A step was not done. openSkydive could not tell what would happen to its input.
 
 ## failed.noSdk, panel
@@ -3907,13 +3912,13 @@ data-chip: Expand · K1
 (as before, but)
 - title: The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
 - The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
-+ title: Timed out after sending input; the action may or may not have run.
-+ Timed out after sending input; the action may or may not have run.
++ title: This command may or may not have run: E1.
++ This command may or may not have run: E1.
 
 ## failed.instantFailed, pill
 (as before, but)
-- title: Timed out after sending input; the action may or may not have run.
-- Timed out after sending input; the action may or may not have run.
+- title: This command may or may not have run: E1.
+- This command may or may not have run: E1.
 + title: openSkydive could not finish this command: E1.
 + openSkydive could not finish this command: E1.
 
@@ -3945,10 +3950,17 @@ data-chip: Expand · K1
 + title: This step was not done: E1. openSkydive could not tell what would happen to its input.
 + This step was not done: E1. openSkydive could not tell what would happen to its input.
 
-## failed.stepNotSentPlain, pill
+## failed.appNotReadInTime, pill
 (as before, but)
 - title: This step was not done: E1. openSkydive could not tell what would happen to its input.
 - This step was not done: E1. openSkydive could not tell what would happen to its input.
++ title: This step was not done: E1. openSkydive could not find out in time which app would get the input.
++ This step was not done: E1. openSkydive could not find out in time which app would get the input.
+
+## failed.stepNotSentPlain, pill
+(as before, but)
+- title: This step was not done: E1. openSkydive could not find out in time which app would get the input.
+- This step was not done: E1. openSkydive could not find out in time which app would get the input.
 + title: A step was not done. openSkydive could not tell what would happen to its input.
 + A step was not done. openSkydive could not tell what would happen to its input.
 
@@ -6115,11 +6127,11 @@ data-chip: Collapse · K1
 ## done.interrupted
 (as before, but)
 - Not run: Private mode turned on before the shortcut was sent.
-+ Not run: the task was paused or changed before the shortcut was sent.
++ Not run: the task was interrupted before the shortcut was sent.
 
 ## done.notSent
 (as before, but)
-- Not run: the task was paused or changed before the shortcut was sent.
+- Not run: the task was interrupted before the shortcut was sent.
 + Not run: E1. The shortcut was not sent.
 
 ## done.lateCheck

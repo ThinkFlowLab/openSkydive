@@ -206,6 +206,7 @@ class InstantTiming:
     input_includes_postwrite_observation: bool = False
     # True when a verified warm-worker (app_id, window_ref) binding was reused without pre-dispatch list_windows.
     window_cache_hit: bool = False
+    error_kind: str | None = None  # one of the fixed words of error_kind.py
 
     def as_log_fields(self) -> dict[str, str | float | bool | None]:
         """Return privacy-safe fields suitable for ``RunLog.mark``."""
@@ -221,23 +222,18 @@ class InstantTiming:
             "input_includes_postwrite_observation": self.input_includes_postwrite_observation,
             "window_cache_hit": self.window_cache_hit,
         }
-        if self.authorize_ms is not None:
-            fields["authorize_ms"] = self.authorize_ms
-        if self.recheck_ms is not None:
-            fields["recheck_ms"] = self.recheck_ms
-        if self.driver_call_ms is not None:
-            fields["driver_call_ms"] = self.driver_call_ms
-        if self.cua_window_lookup_ms is not None:
-            fields["cua_window_lookup_ms"] = self.cua_window_lookup_ms
-        if self.cua_input_ms is not None:
-            fields["cua_input_ms"] = self.cua_input_ms
-        if self.cua_verify_ms is not None:
-            fields["cua_verify_ms"] = self.cua_verify_ms
-        if self.driver_overhead_ms is not None:
-            fields["driver_overhead_ms"] = self.driver_overhead_ms
-        if self.abort_code is not None:
-            fields["abort_code"] = self.abort_code
-        return fields
+        optional: dict[str, str | float | None] = {
+            "authorize_ms": self.authorize_ms,
+            "recheck_ms": self.recheck_ms,
+            "driver_call_ms": self.driver_call_ms,
+            "cua_window_lookup_ms": self.cua_window_lookup_ms,
+            "cua_input_ms": self.cua_input_ms,
+            "cua_verify_ms": self.cua_verify_ms,
+            "driver_overhead_ms": self.driver_overhead_ms,
+            "abort_code": self.abort_code,
+            "error_kind": self.error_kind,
+        }
+        return fields | {name: value for name, value in optional.items() if value is not None}
 
 
 @dataclass(frozen=True)
