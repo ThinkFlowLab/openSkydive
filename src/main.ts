@@ -302,6 +302,7 @@ async function startWelcome(): Promise<void> {
       await readable(tauriShell.invoke("save_settings", { settings: { ...settings, ...changed(settings, change) } }));
     },
     openKeyPage,
+    openRepository,
     chatgpt,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",

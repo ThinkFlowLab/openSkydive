@@ -118,7 +118,7 @@ Ask before using a paid API or controlling my desktop for a test. Label Demo res
 
 | Choose | Connect | On a Mac, turn on two permissions |
 | --- | --- | --- |
-| ![The first setup page asks what should run your tasks: a cloud model, your own model or the Demo](assets/appearance/setup-start.png) | ![The Connect page: six providers, the suggested model, a key field and Connect](assets/appearance/setup-model.png) | ![The permissions page lists Accessibility and Screen Recording, each with its state](assets/appearance/setup-permissions.png) |
+| ![The first setup page asks what should run your tasks: a cloud model, your own model or the Demo](assets/appearance/setup-start.png) | ![The Connect page: six providers, the ChatGPT plan, the suggested model, a key field and Connect](assets/appearance/setup-model.png) | ![The permissions page lists Accessibility and Screen Recording, each with its state](assets/appearance/setup-permissions.png) |
 
 If the shortcut fails or opens another app, choose **Open openSkydive** in the menu bar or system tray, then change
 **Settings → Shortcuts**. **Esc twice** stops a task.

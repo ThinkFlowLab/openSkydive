@@ -3,10 +3,12 @@ import { fill, textIn, type UiLocale } from "../i18n";
 import { PROVIDER_LIST, signsIn, type ProviderInfo } from "../core/providers";
 import type { KeyStatus } from "../settings/api";
 import type { ProviderChooser } from "../settings/modelPicker";
+import { PLANS_NOT_YET, plansNote } from "../settings/plansNotYet";
 import { el, setShown, setText } from "../ui/dom";
 
 export interface ProviderListApi {
   keyStatus(provider: string, server?: string): Promise<KeyStatus>;
+  openRepository(): Promise<void>;
   /** Looks again for keys in the person's environment variables. */
   recheckKeys(): Promise<void>;
 }
@@ -47,7 +49,11 @@ export class ProviderList implements ProviderChooser {
     this.again = el("button", { type: "button", class: "inline-link" }, [this.copy.checkAgain]);
     this.lookAgain = el("p", { class: "hint" }, [this.copy.environmentKeys, " ", this.again]);
     this.node = el("div", { class: "provider-list" }, [
-      el("div", { class: "provider-chips", role: "radiogroup", "aria-label": this.copy.providerLabel }, this.rows.map(({ node }) => node)),
+      el("div", { class: "provider-chips", role: "radiogroup", "aria-label": this.copy.providerLabel }, [
+        ...this.rows.map(({ node }) => node),
+        ...(route === "cloud" ? PLANS_NOT_YET.map((name) => this.notYet(name)) : []),
+      ]),
+      ...(route === "cloud" ? [plansNote(api.openRepository, locale)] : []),
       this.lookAgain,
       this.goes,
     ]);
@@ -78,6 +84,11 @@ export class ProviderList implements ProviderChooser {
     const state = el("span", { class: "hint ok", role: "status" });
     const name = provider.address !== null ? provider.name : this.route === "cloud" ? this.copy.otherProvider : this.copy.otherServer;
     return { provider, input, state, node: el("label", { class: "provider-chip" }, [input, el("span", {}, [name]), state]) };
+  }
+
+  private notYet(name: string): HTMLElement {
+    const input = el("input", { type: "radio", name: "provider", value: name, disabled: "" });
+    return el("label", { class: "provider-chip" }, [input, el("span", {}, [name]), el("span", { class: "hint" }, [this.copy.planNotYet])]);
   }
 
   private async check(): Promise<void> {

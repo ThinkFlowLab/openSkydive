@@ -3,6 +3,7 @@ import type { ModelRef } from "../core/modelRef";
 import { aboutProvider, PROVIDER_LIST, providerName, signsIn, type ProviderInfo } from "../core/providers";
 import { reasonOf } from "../core/said";
 import { fill, fillParts, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
+import { PLANS_NOT_YET, plansNote } from "./plansNotYet";
 import { el } from "../ui/dom";
 import type { KeyStatus, Settings } from "./api";
 import { realtimeInUse, type TaskChoice } from "./inUse";
@@ -34,6 +35,7 @@ export interface ModelPickerApi {
   /** Opens a listed provider's API key page in the default browser. */
   openKeyPage?(provider: string): Promise<void>;
   chatgpt: ChatGPTApi;
+  openRepository(): Promise<void>;
 }
 
 /** What the provider is picked with, where it is not the plain list. It also says where each key was found. */
@@ -229,7 +231,10 @@ class ModelPicker {
   constructor(private readonly api: ModelPickerApi, private readonly options: ModelPickerOptions) {
     this.text = textIn(options.locale);
     this.copy = this.text.onboarding;
-    this.select.replaceChildren(...PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [providerName(listed, this.text)])));
+    this.select.replaceChildren(
+      ...PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [providerName(listed, this.text)])),
+      ...PLANS_NOT_YET.map((name) => el("option", { disabled: "", value: name }, [fill(this.copy.planOptionNotYet, { name })])),
+    );
     this.addressRow = row(this.copy.addressLabel, this.address, null);
     this.model = new ModelField(this.copy);
     this.keyRow = row(this.copy.apiKeyLabel, this.key, this.note);
@@ -245,7 +250,7 @@ class ModelPicker {
     this.modelPart = el("div", {}, this.model.nodes);
     this.savePart = el("span", {}, [this.saveButton]);
     this.fields = el("fieldset", {}, [
-      options.chooser === undefined ? row(this.copy.providerLabel, this.select, null) : options.chooser.node,
+      options.chooser === undefined ? row(this.copy.providerLabel, this.select, plansNote(api.openRepository, options.locale)) : options.chooser.node,
       this.addressRow,
       this.plan.node,
       this.modelPart,

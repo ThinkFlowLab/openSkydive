@@ -134,7 +134,7 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
 
 | 选择 | 连接 | Mac 上开启两项权限 |
 | --- | --- | --- |
-| ![向导第一页询问用什么执行任务：云端模型、自己的模型或 Demo](assets/appearance/setup-start.png) | ![连接页：六个服务商选项、建议模型、密钥栏和 Connect 按钮](assets/appearance/setup-model.png) | ![权限页列出辅助功能和录屏，并显示各自的状态](assets/appearance/setup-permissions.png) |
+| ![向导第一页询问用什么执行任务：云端模型、自己的模型或 Demo](assets/appearance/setup-start.png) | ![连接页：六个服务商选项、ChatGPT 套餐、建议模型、密钥栏和 Connect 按钮](assets/appearance/setup-model.png) | ![权限页列出辅助功能和录屏，并显示各自的状态](assets/appearance/setup-permissions.png) |
 
 如果快捷键无响应或被其他应用占用，从菜单栏或系统托盘选择 **Open openSkydive**，再到 **Settings → Shortcuts** 修改。**连按两次 Esc** 可停止任务。
 

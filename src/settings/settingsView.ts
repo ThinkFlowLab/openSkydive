@@ -596,6 +596,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const verifyHint = el("p", { class: "hint", "data-part": "saved-verify-hint", hidden: "" });
       const picker = createModelPicker(
         {
+          openRepository: () => api.openRepository(),
           keyStatus: (provider, server) => api.keyStatus(provider, server),
           storeKey: async (variable, key, server) => {
             await api.storeKey(variable, key, server);

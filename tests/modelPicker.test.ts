@@ -17,6 +17,7 @@ class FakeApi implements ModelPickerApi {
   failStatus = false;
   failStore = false;
   failModel: string | null = null;
+  openRepository = async (): Promise<void> => {};
   keyStatus: ModelPickerApi["keyStatus"] = async (provider) => {
     if (this.failStatus) throw new Error("unavailable");
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
@@ -81,7 +82,7 @@ beforeEach(() => {
 describe("model picker", () => {
   it("offers every listed provider by name", async () => {
     await open();
-    const options = [...root.querySelectorAll("option")].map((option) => [option.value, option.textContent]);
+    const options = [...root.querySelectorAll("option:enabled")].map((option) => [(option as HTMLOptionElement).value, option.textContent]);
     expect(options).toEqual(PROVIDER_LIST.map((provider) => [provider.id, provider.name]));
   });
 
