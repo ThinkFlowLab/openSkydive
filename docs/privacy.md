@@ -119,7 +119,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   requests go to Google, or to `OPENSKYDIVE_GATEWAY_URL`. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
-  keychain itself, then choose **Check again** in Settings or restart openSkydive.
+  keychain itself, then restart openSkydive.
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
   found, never the key. On a Mac it looks only for the key of the provider you pick. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
   user and system environment variables in the Windows registry, or from your login shell on Linux and macOS. Nothing is sent.
