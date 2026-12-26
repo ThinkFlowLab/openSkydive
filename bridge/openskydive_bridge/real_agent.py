@@ -19,8 +19,8 @@ from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
-from .id_ledger import (OLD_NUMBERS_NOTE, OLD_REFERENCE, OLD_REFERENCE_REFUSED,
-                        PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ, WINDOW_FOR_KEYS, IdLedger, one_app, plan_app, shows_window)
+from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ,
+                        WINDOW_FOR_KEYS, IdLedger, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -158,11 +158,10 @@ class RealAgent:
                     # Under the watch above: the listing waits in may_look while the run is paused.
                     listing = await (self._refresher.opening(closed=hint.app) if hint else self._refresher.opening())
                     self.ledger.know_apps(running_apps(listing) if listing else [])
-                    old_numbers = sys.platform == "win32" and self.ledger.only_old_numbers()  # before the look adds new ones
                     if self._offers_look:
                         self._look = await self._take_first_look(listing, hint, named)
                     query = with_apps(query, listing, self._refresher.default_browser())
-                    if old_numbers and not self.ledger.has_read():
+                    if sys.platform == "win32" and self._look is None and self.ledger.only_old_numbers():
                         query = OLD_NUMBERS_NOTE + query
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
@@ -607,9 +606,6 @@ class RealAgent:
                     and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
                 where = f"\n{WINDOW_FOR_KEYS}" if sys.platform == "win32" else ""
                 outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
-            if sys.platform == "win32" and not plan_step and getattr(outcome, "success", True) is False:
-                if OLD_REFERENCE_REFUSED.search(_content(outcome)):
-                    outcome.data["content"] += OLD_REFERENCE
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 

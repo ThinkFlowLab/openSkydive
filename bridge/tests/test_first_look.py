@@ -325,7 +325,7 @@ def test_the_look_s_call_gives_its_code_before_its_title():
     assert list(json.loads(call["arguments"])) == ["code", "title"]
 
 
-OLD_NUMBERS = "numbers from before this message are no longer current"
+OLD_NUMBERS = "Element numbers from earlier in this conversation are no longer current"
 
 
 async def test_a_next_task_is_told_that_the_last_one_s_element_numbers_are_old_and_no_window_is_read_for_it(monkeypatch):
@@ -342,53 +342,6 @@ async def test_a_next_task_is_told_that_the_last_one_s_element_numbers_are_old_a
     assert sent[1].endswith("Now add 5")  # the language rule stays right before the request
     assert len(asked) == looks and "text field" not in sent[1]  # nothing more was read or sent
     assert agent.ledger.stale('computer.app("Google Chrome").element(0).click()')  # and the check stays
-
-
-PICTURE = "Window 0: \"Sum\", App: \"Calculator\"; computer.app('application:3b53').read(window=0).\nTree: not requested"
-
-
-@pytest.mark.parametrize("seen", (PICTURE, "[app=11 'Calculator' (running) · 1 window 'Sum']"))
-async def test_a_task_after_one_that_saw_only_pictures_or_the_app_list_is_told_too(monkeypatch, seen):
-    """(Windows 12-26, 3 of 8 tasks) The last task had no tree, only pictures and lists: nothing was said, and the next one
-    began with computer.app(11), app(12) or window=2. The note had also named element numbers only."""
-    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "win32")
-    asked, sent = [], []
-    agent = agent_with(Toolkit(), sent)
-    await run_asked(agent, "Add 5 and 6", asked)
-    agent.ledger.given("app = computer.app(11)\nprint(app.read(view='image').text)", seen)
-    agent.ledger.renew()
-    await run_asked(agent, "Now add 5", asked)
-    assert OLD_NUMBERS not in sent[0] and sent[1].count(OLD_NUMBERS) == 1
-    note = sent[1].split("\n\n")[0]
-    assert "computer.app(3)" in note and "window=2" in note and "element(5)" in note and "by its name" in note
-
-
-async def test_a_message_within_the_same_driver_session_is_not_told_that_its_numbers_are_old(monkeypatch):
-    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "win32")
-    asked, sent = [], []
-    agent = agent_with(Toolkit(), sent)
-    agent.ledger.given("x", PICTURE)
-    await run_asked(agent, "Add 5 and 6", asked)
-    agent.ledger.given("x", PICTURE)
-    await run_asked(agent, "and 7", asked)
-    assert OLD_NUMBERS not in sent[0] + sent[1]
-
-
-async def test_a_first_look_that_failed_leaves_the_old_numbers_told(monkeypatch):
-    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "win32")
-    asked, sent, toolkit = [], [], Toolkit()
-    agent = agent_with(toolkit, sent)
-    await run_asked(agent, "Fill the form in Google Chrome", asked)
-    agent.ledger.renew()
-
-    async def failing(name, inputs):
-        error = "ComputerUseError: window not ready. Running application: application:3b53"
-        return SimpleNamespace(success=False, data={"content": error}, error=error)
-
-    toolkit.call = failing
-    agent._refresh_apps(toolkit)
-    await run_asked(agent, "Fill the form in Google Chrome", asked)
-    assert sent[1].count(OLD_NUMBERS) == 1
 
 
 async def test_macos_keeps_its_request_as_it_was(monkeypatch):
