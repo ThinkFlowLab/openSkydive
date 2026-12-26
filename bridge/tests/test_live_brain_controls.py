@@ -841,6 +841,18 @@ def test_the_items_of_other_menus_do_not_open_the_one_that_never_showed(item):
     assert held and call["id"] == "c90"
 
 
+WHOLE = LONG_LIST + "\n8 menu Edit\n9 menu item More\n60 menu item Dock"
+
+
+@pytest.mark.parametrize("opening", [dict(element=4, right=True, title="Right click on Report"), dict(element=8, title="Open Edit"),
+                                     dict(element=9, title="Open More")])
+@pytest.mark.parametrize(("shown", "number", "goes"), [("", 60, False), ("\n41 menu item Delete", 41, True), ("\n41 menu item Delete", 60, False)])
+def test_a_whole_list_after_the_click_tells_the_new_menu_from_the_others(opening, shown, number, goes):
+    b, history = picked([act(4, "look", app=1)], [act(5, "click", app=1, **opening)], [act(6, "click", app=1, element=number, title="Delete")])
+    call, held = after(b, history, WHOLE, "Action [dispatched]: #1\n" + WHOLE + shown)
+    assert (call["id"] == "c6") is goes and held is not goes
+
+
 @BY_NUMBER_OR_POINT
 def test_a_menu_that_showed_late_and_is_gone_again_is_not_open(item):
     b, history = picked([MENU_OF_REPORT], [act(5, "wait", app=1, seconds=1)], [act(6, "wait", app=1, seconds=1)], [act(7, "click", app=1, **item)])
