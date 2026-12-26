@@ -1913,7 +1913,7 @@ def test_in_a_scope_apps_and_a_number_never_given_are_answered_without_a_call():
 
 def test_after_a_reset_in_a_scope_the_app_is_looked_at_without_asking_for_the_list_again():
     b = gemini([[act(1, "open", app_name="Calculator", title="Open Calculator")],
-               [act(2, "click", app=1, title="Press 5", element=3)], [act(3, "finish", answer="ok")]], start=True)
+               [act(2, "click", app=1, title="Press 5", element=3)], [act(3, "finish", answer="ok")], [act(4, "finish", answer="ok")]], start=True)
     history = [SYSTEM, {"role": "user", "content": SCOPE.instructions("Go")}]
     first = ask(b, history).calls[0]
     history += result(first["id"], SCOPE.refusal(first["args"]["code"]))

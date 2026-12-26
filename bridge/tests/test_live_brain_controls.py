@@ -7,8 +7,11 @@ import time
 import pytest
 
 from openskydive_bridge import live_brain, restart
+from openskydive_bridge.authorizer import MENU_CLOSES, NOT_RUN
+from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.id_ledger import RENUMBERED_SAID
 from openskydive_bridge.live_brain import KEPT_BACK, NOT_SCROLLED, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
+from openskydive_bridge.real_agent import CHECK_FAILED
 
 from .test_live_brain import SCOPE, SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
 
@@ -404,7 +407,11 @@ VLC = "Select VLC media player"
     (NOT_IN_WINDOW.replace("Effect: none", "Effect: possible"), False),
     (NOT_IN_WINDOW.replace("Effect: none", "Effect: possible\nEffect: none"), False),
     (NOT_IN_WINDOW.replace("\nEffect: none", ' The page says "Effect: none"'), False),
-    ("Not run: the user said no.", False),
+    ("Not run: the user said no.", False), (NOT_RUN["act"], False), (NOT_RUN["dry"], False), (NOT_RUN["guide"], False),
+    (f"{STEERED_NOTE} More.", False),
+    ("Not run: element 364 is no longer in the app (read just before this call). Read the app again.", True),
+    ("Not run: element 364 now shows 'button Send', not 'menu item VLC media player' as when it was last read.", True),
+    (MENU_CLOSES, True), (CHECK_FAILED, True),
     (SENT_THEN_CLOSED.replace("Action [dispatched]: #1 Window 1 / Element 364 / click. Sent once.\n", ""), False),
     (CLICKED + "\nEffect: none", False),
     ("Tree: unchanged\nEffect: none", False),

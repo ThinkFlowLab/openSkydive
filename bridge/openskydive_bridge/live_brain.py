@@ -53,7 +53,7 @@ from typing import Any, Callable, Iterable, Mapping
 
 from . import code_loop, first_look, live_gemini, live_qwen, preamble
 from .agent_choice import BRAIN_VARIABLE
-from .authorizer import INTERRUPTED
+from .authorizer import INTERRUPTED, NOT_RUN
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
 from .element_labels import ElementLabels, did_nothing, same_element, tree_labels
@@ -2282,7 +2282,8 @@ class LiveBrain:
                 yield call_id, text_of(parts_of(m.get("content")))
 
     def _last_did_nothing(self) -> bool:
-        return did_nothing(next(iter(self._actions_done()), ("", ""))[1])
+        said = next(iter(self._actions_done()), ("", ""))[1].lstrip()
+        return did_nothing(said) or said.startswith("Not run") and not said.startswith((NOT_RUN["dry"], "Not run: the user ", INTERRUPTED))
 
     def _last_stopped_early(self) -> bool:
         call_id, text = next(iter(self._actions_done()), ("", ""))
