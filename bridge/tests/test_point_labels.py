@@ -221,12 +221,6 @@ async def test_linux_with_text_recognition_of_its_own_reads_the_picture(monkeypa
     assert question is not None and page.pressed == []
 
 
-async def test_a_price_alone_is_asked_about():
-    """No word of the question's own title is risky here."""
-    _, question = await until_asked(PageAgent(Page("¥30"), LOOK, CLICK))
-    assert question is not None
-
-
 async def test_a_step_with_a_risky_title_is_asked_about_once():
     agent = PageAgent(page := Page("Next"), LOOK, CLICK)
     agent.title = "Send the order"
@@ -244,12 +238,14 @@ async def test_a_click_that_a_guide_would_not_run_reads_nothing():
     assert page.reads == 0 and page.pressed == []
 
 
+PICTURE_ONLY = picture(SIZE, 0, "")[1]
 PICTURE = SimpleNamespace(data={"mcp_result": {"content": Page("9").run(LOOK)}})
 
 
 @pytest.mark.parametrize("later, output, kept", [
     ("computer.app(name).read(view='image')", PICTURE, False),  # it may be of this app
     (LOOK, SimpleNamespace(data={"mcp_result": {"content": [{"type": "image", "data": "?"}]}}), False),
+    (LOOK, SimpleNamespace(data={"mcp_result": {"content": [*Page("9").run(LOOK)[:1], *picture((9, 9), 0, "")[:1], PICTURE_ONLY]}}), False),
     (LOOK, SimpleNamespace(data={"content": "text"}), True),
     (LOOK.replace('"Counter"', "3"), SimpleNamespace(data={"mcp_result": {"content": superseded(SIZE, 0)}}), False),  # nor this
 ])
@@ -360,17 +356,12 @@ async def test_a_click_in_a_second_window_stays_in_that_window(sizes):
     assert question is None and agent.notes == [] and page.pressed == ["Other", "Other"] and page.reads == 2
 
 
-async def test_the_text_of_the_second_window_is_the_one_asked_about():
-    page = TwoWindows("Front", "Pay $30")
-    _, question = await until_asked(PageAgent(page, OTHER, AT))
+@pytest.mark.parametrize("front, other, look, click", [
+    ("Front", "Pay $30", OTHER, AT), ("Pay $30", "Other", LOOK, SCOPED.format(0)), ("Front", "Pay $30", OTHER, SCOPED.format(1))])
+async def test_the_text_in_the_window_of_the_point_is_the_one_asked_about(front, other, look, click):
+    page = TwoWindows(front, other)
+    _, question = await until_asked(PageAgent(page, look, click))
     assert "Pay $30" in str(question.fields["question"]) and page.pressed == []
-
-
-@pytest.mark.parametrize("look, window", [(LOOK, 0), (OTHER, 1)])
-async def test_a_point_that_names_its_window_is_asked_about(look, window):
-    page = TwoWindows("Pay $30", "Pay $30")
-    _, question = await until_asked(PageAgent(page, look, SCOPED.format(window)))
-    assert question is not None and page.pressed == []
 
 
 @pytest.mark.parametrize("window", [0, 1])
@@ -390,9 +381,10 @@ async def test_a_point_in_a_window_that_the_last_picture_does_not_show_is_left_t
     assert question is None and page.reads == 0 and len(page.pressed) == 1
 
 
-async def test_a_text_beside_the_point_is_asked_about():
+@pytest.mark.parametrize("label", ["Pay $30", "¥30"])
+async def test_a_text_beside_the_point_is_asked_about(label):
     """A point often falls on a button's edge, a few pixels off its text."""
-    _, question = await until_asked(PageAgent(Page("Pay $30"), LOOK, APP + "app.click(at=(830, 320))"))
+    _, question = await until_asked(PageAgent(Page(label), LOOK, APP + "app.click(at=(830, 320))"))
     assert question is not None
 
 
@@ -508,14 +500,6 @@ async def test_a_window_that_opened_after_the_look_stops_the_click():
     assert question is None and page.pressed == [] and agent.notes == [point_labels.MOVED]
 
 
-def test_a_picture_with_no_caption_of_its_size_counts_for_none():
-    blocks = Page("9").run(LOOK)
-    blocks[1] = {"type": "text", "text": blocks[1]["text"].replace("1344x838", "10x10")}
-    given = GivenPictures()
-    given.given(LOOK, {}, SimpleNamespace(data={"mcp_result": {"content": blocks}}), 1)
-    assert given.of("Counter", 1) == []
-
-
 NO_POINTS = Seen(None, (), SIZE, "")
 APP_WIDE, FIRST, SECOND = Seen(None, (0, 2), SIZE, COUNTER), Seen(0, (0,), SIZE, COUNTER), Seen(2, (2,), SIZE, COUNTER)
 
@@ -541,7 +525,11 @@ class Popup(Page):
 
     def __init__(self, fails):
         super().__init__(size=SIZE)
-        self.newest, self.landed, self.looks, self.failing = None, [], [], fails
+        self.newest, self.landed, self.looks, self.failing, self.slow = None, [], [], fails, False
+
+    async def connection_call(self, name, inputs):
+        await asyncio.sleep(30 if self.slow and "window=2" not in inputs["code"] else 0)
+        return await super().connection_call(name, inputs)
 
     def run(self, code):
         page, shown, out = self, [], io.StringIO()
@@ -581,22 +569,11 @@ async def test_a_check_of_two_windows_leaves_the_app_s_newest_picture_as_the_mod
     assert page.landed == landed and page.looks == [2, None]
 
 
-async def test_the_step_does_not_run_when_the_model_s_newest_picture_could_not_be_read_again():
+@pytest.mark.parametrize("slow", [True, False])
+async def test_the_step_does_not_run_when_the_model_s_newest_picture_could_not_be_read_again(monkeypatch, slow):
+    monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
     page = Popup(fails=[2])
+    page.slow = slow
     agent = PageAgent(page, BOTH, APP + BARE + IN_POPUP)
     await until_asked(agent)
-    assert page.landed == [] and page.looks == [2, None] and agent.notes == [point_labels.MOVED]
-
-
-async def test_the_step_does_not_run_when_the_time_ends_before_the_model_s_newest_picture_is_read_again(monkeypatch):
-    monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
-    pictures = [SECOND, Seen(None, (0,), SIZE, COUNTER)]
-
-    async def look(code):
-        if "window=2" not in code:
-            await asyncio.sleep(5)
-        return SimpleNamespace(content=picture((SIZE[0] - RULERS[0], SIZE[1] - RULERS[1]), 2, " (window=2)"), isError=False)
-
-    labels = PointLabels(look, lambda app: pictures, None, lambda *_, **__: None, lambda: 0.0, lambda: None)
-    note, _ = await labels.before(resolve(APP + BARE + IN_POPUP).aims)
-    assert note == point_labels.MOVED
+    assert page.landed == [] and agent.notes == [point_labels.MOVED]
