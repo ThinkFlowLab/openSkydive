@@ -24,12 +24,13 @@ def main() -> int:
         place, name = next((at, app.display_name) for at, app in enumerate(apps)
                            if any(f"'{known}' (running)" in repr(app) for known in NAMES))
         app = computer.app(place)
-        app.read(view="tree")
-        app.press_key("escape")
-        time.sleep(0.5)
-        print(f"BEFORE {name}\n{app.read(view='tree').text}", flush=True)
-        app.type_text("12*7")
-        app.press_key("Return")
+        before = app.read(view="tree").text
+        print(f"BEFORE {name}\n{before}", flush=True)
+        for button in ("1", "2", "Multiply", "7", "Equals"):
+            found = re.search(rf"(\d+) button {button}\b", before)
+            if found is None:
+                raise SystemExit(f"FAIL no button {button!r}")
+            app.element(int(found[1])).click()
         time.sleep(1.0)
         after = app.read(view="tree").text
         print(f"AFTER {name}\n{after}", flush=True)
