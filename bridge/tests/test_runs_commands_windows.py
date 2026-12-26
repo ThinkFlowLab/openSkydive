@@ -163,7 +163,8 @@ def test_an_app_that_comes_to_the_front_while_the_computer_is_read(tmp_path, cal
     assert (apps.open, apps.front, apps.front_known) == (True, Kind.COMMANDS, True)
 
 
-def test_a_front_that_keeps_changing_is_an_error(tmp_path):
+def test_a_front_that_keeps_changing_is_not_known(tmp_path):
+    """Keys to the app in front are then not sent while a terminal is open. Which app is which does not depend on it."""
     class Restless(Fake):
         turn = 0
 
@@ -171,8 +172,8 @@ def test_a_front_that_keeps_changing_is_an_error(tmp_path):
             self.turn += 1
             return Window(200 + self.turn, 20, "Notepad", "Note")
 
-    with pytest.raises(OSError):  # so every app may be one that runs commands
-        WindowsApps(Restless(tmp_path, [EXPLORER, NOTEPAD], [DESKTOP, NOTE]), [])()
+    apps = WindowsApps(Restless(tmp_path, [EXPLORER, NOTEPAD], [DESKTOP, NOTE]), [])()
+    assert not apps.front_known and "notepad" in apps.others
 
 
 def test_an_editor_counts_while_it_has_a_terminal_pane(read):

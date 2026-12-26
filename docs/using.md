@@ -63,15 +63,18 @@ the clipboard, a dropped file or a Run button, it says that it cannot show what 
 Enter right after a typed command that you allowed, in the same place, nor for the later clicks of repeated clicking
 that you agreed to.
 
-What openSkydive cannot tell from a step is not put to you: the step is not run, and the agent is told how to write it
-so that it can be told. That holds for input to an app the step does not name, to one that is not open, or to one named
-by a number of an earlier list; for text typed after a click or a shortcut of the same step that may open a terminal pane
-or an address bar; and when the open apps could not be read within ten seconds. It does ask when reading them fails, and
-when an open app is not in any list while a terminal is open.
+Which app a step means, openSkydive finds out by itself. It lists the apps again when the step gives a number of an
+earlier list, and reads an app that is not in any list, which opens it if it is closed. On Windows it waits only for
+what the step names; the other open apps are read in the background. It does not ask you what it cannot tell. The step
+is not run, and the agent is told why, when the code names no app, when text is typed after a click or a shortcut of
+the same step that may open a terminal pane or an address bar, when an app cannot be found or its number now means
+another app, and when Windows does not say within ten seconds what the app is. In the last case the agent is told to
+try once more and then to say which step was not done. openSkydive does ask when reading the open apps fails, and when
+an open app is not in any list while a terminal is open.
 
 On Windows, a program that has a console but shows only a window of its own does not count as an open terminal while
-the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N and Ctrl+T are not asked about, except in a
-terminal; other shortcuts that may do more than edit or move, Ctrl+S among them, still are.
+the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N, Ctrl+T and Ctrl+S are not asked about, except in a
+terminal; other shortcuts that may do more than edit or move still are.
 
 On Linux, several lines are pasted into a terminal only when the question showed all of them and you allowed it. Some
 terminal programs run each line as soon as it arrives, and openSkydive cannot stop that midway; the question says so.

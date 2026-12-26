@@ -74,6 +74,7 @@ class Apps:
     files: frozenset[str] = frozenset()  # file managers (Windows), where a key may take a file away or open one
     naming: bool = False  # a file's name is open for typing there: Enter ends that, and opens nothing
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
+    whole: bool = True  # False: read for one step (``of``), so an open app may be in no set, and ``open`` may be missed
     open: bool = False  # an app in ``commands`` is open
     front: Kind | None = None  # what the app in front is
     front_known: bool = True  # False: it could not be told
@@ -88,7 +89,8 @@ class Apps:
 UNREAD = Apps(open=True, front_known=False)
 
 Reader = Callable[[], Apps]
-"""Reads ``Apps``. Runs off the event loop, before every step that sends input: it must be quick (tens of ms)."""
+"""Reads ``Apps``. Runs off the event loop, before every step that sends input: it must be quick (tens of ms). One that
+cannot be so for all apps at once has ``of(names, front)`` too: what one step needs, of the apps it names."""
 
 _ENTER = frozenset({"enter", "return"})
 NOT_SHOWN = Message("ask.hidden")
@@ -97,8 +99,8 @@ _PASTES = frozenset({frozenset({"super", "v"}), frozenset({"ctrl", "v"}), frozen
                      frozenset({"shift", "insert"})})
 # The driver's line above a window it read: the app's name as a JSON text, then the driver's own id for the open app,
 # which code may bind it by ("instance:…", "application:…"). A title is a JSON text too, so it cannot start a line.
-_WINDOW = re.compile(r'''^Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: ("(?:[^"\\]|\\.)*")(?: \(window scope\))?; '''
-                     r'''computer\.app\((['"])((?:instance|application):[^'"\s]+)\2\)\.read\(window=\d+\)\.$''', re.M)
+_WINDOW = re.compile(r'''^Window \d+(?:: ("(?:[^"\\]|\\.)*"))?, App: ("(?:[^"\\]|\\.)*")(?: \(window scope\))?; '''
+                     r'''computer\.app\((['"])((?:instance|application):[^'"\s]+)\3\)\.read\(window=\d+\)\.$''', re.M)
 # Shortcuts that open no place for a command: they work on the text where it is, or name a new folder or a file. Any
 # other may open something: a pane, a palette, an address bar.
 _NAMES_A_FILE = frozenset({chord("ctrl+shift+n"), chord("f2")})
@@ -148,8 +150,10 @@ class CommandInput:
         self._words_of = words_of  # the labels an element number had
         self._apps = CodeApps()
         self._ids: dict[str, str | None] = {}  # the driver's id of an open app: its name, None when two were given
-        self._shown: set[str] = set()  # names of apps the driver showed a window of
-        self._open: set[str] = set()  # names of apps the driver showed a window of while no command app was open
+        # An open app by the driver's name for it, which the system may not know it by: the titles of its windows, as
+        # last read. The system lists the window under the same title, so it tells what the app is.
+        self._titles: dict[str, frozenset[str]] = {}
+        self._just_seen = False  # its windows were read within this step, so their titles are those of now
         self._keys_app: str | None = None
         self._front_told = True
         self._pointed: frozenset = frozenset()  # the apps of the last click through ``computer``: keys may go there
@@ -166,35 +170,61 @@ class CommandInput:
     def saw(self, text: str) -> None:
         """Note the names of the apps whose ids this result shows. An id shown with two names stands for neither: a
         text on the screen that looks like the driver's line cannot give a terminal's id another app's name."""
-        for name, _, selector in _WINDOW.findall(text):
-            try:
-                name = json.loads(name)
-            except ValueError:
-                name = None
+        titles: dict[str, set[str]] = {}
+        for title, name, _, selector in _WINDOW.findall(text):
+            title, name = _unquoted(title), _unquoted(name)
             self._ids[selector] = name if self._ids.get(selector, name) == name else None
             if name:
-                self._open.add(plain(name))
-                self._shown.add(plain(name))
+                titles.setdefault(plain(name), set()).update(names([title or ""]))
+        self._titles |= {name: frozenset(shown) for name, shown in titles.items()}
 
-    def apps(self) -> Apps:
-        """The computer's apps now; ``UNREAD`` when they cannot be read. Blocks."""
-        try:
-            return self._read()
-        except Exception:  # noqa: BLE001 - whatever failed, the answer is to ask
-            log.warning("Could not read which apps run commands; every input is asked about", exc_info=True)
-            return UNREAD
+    @property
+    def reads_one(self) -> bool:
+        """Whether the reader can tell of the apps one step names, without waiting for all others."""
+        return hasattr(self._read, "of")
+
+    def apps(self, reading: Reading | None = None, keys_app: str | None = None) -> Apps:
+        """The computer's apps now: all, or with ``reading`` those this step names. ``UNREAD`` when they cannot be read,
+        twice in a row. Blocks."""
+        for last in (False, True):
+            try:
+                return self._read() if reading is None else self._read.of(*self._needs(reading, keys_app))
+            except Exception:  # noqa: BLE001 - whatever failed, the answer is to ask
+                log.warning("Could not read which apps run commands", exc_info=last)
+        return UNREAD
+
+    def _needs(self, reading: Reading, keys_app: str | None) -> tuple[frozenset[str], bool]:
+        """The names of the apps this step's input may go to, and whether keys may go to the one in front."""
+        self._keys_app, self._front_told = keys_app, False
+        targets = frozenset().union(*(self._targets(site, reading) for site in reading.sites if site.method not in HARMLESS))
+        named = {name for app in targets if isinstance(app, App) for name in _called(app)}
+        return frozenset(named.union(*(self._titles.get(name, ()) for name in named))), FRONT in targets
+
+    def told(self, reading: Reading, apps: Apps, keys_app: str | None, just_seen: bool) -> bool:
+        """Whether these tell of every app this step's input may go to. ``just_seen``: see ``found``."""
+        self._keys_app, self._front_told, self._just_seen = keys_app, apps.front_known, just_seen
+        targets = {app for site in reading.sites if site.method not in HARMLESS for app in self._targets(site, reading)}
+        return apps.whole or all(app == FRONT and apps.front_known or isinstance(app, App)
+                                 and self._kind(app, apps) is not Kind.UNLISTED for app in targets)
+
+    def not_found(self, reading: Reading, apps: Apps, keys_app: str | None) -> str | None:
+        """An app this step names that no list has: closed, or listed under another name."""
+        self._keys_app, self._front_told, self._just_seen = keys_app, apps.front_known, False
+        return next((app.selector for site in reading.sites if site.method not in HARMLESS
+                     for app in self._reached(site, reading)
+                     if isinstance(app, App) and self._kind(self._named(app), apps) is Kind.UNLISTED), None)
 
     @staticmethod
     def sends(reading: Reading) -> bool:
         return any(site.method not in HARMLESS for site in reading.sites)
 
-    def found(self, reading: Reading, apps: Apps, moment: object, keys_app: str | None = None) -> Found | str | None:
+    def found(self, reading: Reading, apps: Apps, moment: object, keys_app: str | None = None,
+              just_seen: bool = True) -> Found | str | None:
         """What this step would run as a command, or None. A text says why the way the call is written does not tell:
         the step is not run then. ``moment`` changes when the run is held or steered.
-        ``keys_app``: the app the Authorizer will put in front before keys sent through ``computer``."""
-        self._keys_app, self._front_told = keys_app, apps.front_known
-        if apps.open:
-            self._open.clear()  # one of these may be that app, under a name the system does not list
+        ``keys_app``: the app the Authorizer will put in front before keys sent through ``computer``. ``just_seen``:
+        no app that a window was shown of can have closed since, as far as can be told."""
+        self._keys_app, self._front_told, self._just_seen = keys_app, apps.front_known, just_seen
         opens = [site for site in reading.sites if _opens_a_command_line(site, apps)]
         sites = [site for site in reading.sites if self._runs(site, reading, apps)
                  or opens and site.method in TYPES and site not in opens]
@@ -230,8 +260,10 @@ class CommandInput:
 
     def _targets(self, site: Site, reading: Reading) -> frozenset:
         """The apps a site may reach, an app bound by the driver's id under its name."""
-        return frozenset(App(self._ids.get(app.selector) or app.selector) if isinstance(app, App) else app
-                         for app in self._reached(site, reading))
+        return frozenset(self._named(app) if isinstance(app, App) else app for app in self._reached(site, reading))
+
+    def _named(self, app: App) -> App:
+        return App(self._ids.get(app.selector) or app.selector)
 
     def _reached(self, site: Site, reading: Reading) -> frozenset:
         """Keys through ``computer`` may reach any app the code has in hand (reading one or giving it the focus may
@@ -304,16 +336,24 @@ class CommandInput:
         return site.method in POINTS and not (site.method == "click" and self._only_focus(site))
 
     def _kind(self, app: object, apps: Apps) -> Kind | None:
-        """An open app under a name the system does not list (Chrome for Testing on Linux) is none that runs commands
-        while no such app is open; beside one it may be that app. A name in no list that no window was shown of is of
-        an app not open: ``_unclear``."""
+        """An open app under a name the system does not list (Chrome for Testing on Linux) is told by the title of its
+        window. Where the system lists that under no title either, it is none that runs commands while no such app is
+        open; beside one it may be that app. A name in no list that no window was shown of is of an app not open:
+        ``_unclear``."""
         kind = _kind(app, apps)
         if kind is not Kind.UNLISTED:
             return kind
-        two_names = self._ids.get(app.selector, "") is None
-        if apps == UNREAD or two_names or apps.open and plain(app.selector) in self._shown:
+        if apps == UNREAD or self._ids.get(app.selector, "") is None:  # the id was given two names
             return Kind.COMMANDS
-        return None if plain(app.selector) in self._open else kind
+        titles = self._titles.get(plain(app.selector))
+        if titles is None or not self._just_seen:
+            return kind
+        kinds = {_kind(App(title), apps) for title in titles}
+        if kinds and Kind.UNLISTED not in kinds:
+            return next((one for one in (Kind.COMMANDS, Kind.LAUNCHER, Kind.HOST) if one in kinds), None)
+        if not apps.whole:
+            return kind
+        return Kind.COMMANDS if apps.open else None
 
     def _only_focus(self, site: Site) -> bool:
         """A plain click on an element whose every label seen says it only takes the focus."""
@@ -414,15 +454,27 @@ def _kind(app: object, apps: Apps) -> Kind | None:
         return apps.front if apps.front_known else Kind.COMMANDS if apps == UNREAD else None
     if app in (UNNAMED, UNKNOWN):
         return Kind.COMMANDS if apps == UNREAD else None
-    name = plain(app.selector)
-    for one in (name, name.replace("\\", "/").rsplit("/", 1)[-1]):  # a path also counts by its file's name
+    for one in _called(app):
         if one in apps.commands:
             return Kind.COMMANDS
         if one in apps.launchers:
             return Kind.LAUNCHER
         if one in apps.hosts:
             return Kind.HOST
-    return None if name in apps.others else Kind.UNLISTED
+    return None if plain(app.selector) in apps.others else Kind.UNLISTED
+
+
+def _called(app: App) -> tuple[str, str]:
+    """An app's name; a path also counts by its file's."""
+    name = plain(app.selector)
+    return name, name.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def _unquoted(text: str) -> str | None:
+    try:
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True)

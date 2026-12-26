@@ -677,5 +677,11 @@ async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_abou
     steps.apps = TERMINAL_OPEN  # now it may be that terminal, also after that closed again
     await steps.step("Fill it in", code)
     assert len(steps.questions) == 1
-    steps.apps = MAC
-    assert await steps.step("Fill it in", code) == NOT_OPEN and len(steps.questions) == 1
+    steps.apps, looks = MAC, []
+
+    async def look(read):
+        looks.append(read)
+        return Reply(True, window("Google Chrome for Testing", "application:0123456789abcdef0123456789abcdef"))
+    steps.authorize.reads_with(look, lambda number: None)
+    assert isinstance(await steps.step("Fill it in", code), Call) and len(steps.questions) == 1
+    assert looks == ["computer.app('Google Chrome for Testing').read()"]  # it is there now, and no terminal is

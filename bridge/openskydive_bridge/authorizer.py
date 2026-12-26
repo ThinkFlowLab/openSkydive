@@ -8,7 +8,7 @@ import os
 import re
 import time
 from dataclasses import KW_ONLY, dataclass, field
-from typing import Any, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
@@ -61,10 +61,12 @@ log = logging.getLogger(__name__)
 # Which apps run what is typed: how long reading that may take before the step is not run, and how old the answer may be
 # when the step is sent.
 READ_APPS_S = 10.0
+LIST_APPS = "print(computer.list_apps())"
 LOOK_AGAIN_S = 1.0
 # Both in place of a question: the person at the screen could not tell what the app is either.
-APPS_NOT_READ = ("Not run: openSkydive could not read in time which open apps run what is typed as commands, so nothing was "
-                 "sent. Try the same step once more. If it is not run again, tell the user that the computer is too busy.")
+APPS_NOT_READ = ("Not run: openSkydive could not read in time what the app that gets this input is, and it may run the input "
+                 "as a command. Nothing was sent. Try the same step once more. If it is not run again, tell the user which "
+                 "step was not done, and that Windows did not say in time which app it goes to; do not say it is done.")
 NOT_LISTED = ("Not run: app number {number} is in no app list of the driver's current session, so openSkydive cannot tell which "
               "app would get this input. Give the app by its name, as computer.app(\"its name\"), or run "
               "print(computer.list_apps()) on its own first and use the number it shows now.")
@@ -484,6 +486,8 @@ class Authorizer:
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
         self._commands = (CommandInput(runs_commands, self.scrub, self._labels.words)
                           if runs_commands is not None else None)
+        self._look: Callable[[str], Awaitable[Any]] | None = None  # a read of the bridge's own: see ``reads_with``
+        self._told_app: Callable[[int], str | None] = lambda number: None
         self._apps_read: asyncio.Task | None = None  # the read of which apps run commands, on after its step gave up
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
@@ -639,6 +643,7 @@ class Authorizer:
             if note := self.before_dispatch():
                 return note  # paused or steered while the apps were read: asking anew would take the step as a new one
             if isinstance(opened, str):
+                self.before_dispatch(cancelled=True)  # not sent: give back what the wait took
                 return opened
             if opened is not None:
                 return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat,
@@ -716,25 +721,84 @@ class Authorizer:
         if self._gate.mode != "act" or not self._commands.sends(reading):
             return reading, None
         try:
-            async with asyncio.timeout(READ_APPS_S):
-                await self._read_apps()  # one that an earlier step gave up on: too old by now, but the next is quick
-                apps, keys_app = await self._read_apps(anew=True)
-        except TimeoutError:  # the computer is busy, or a folder is on a network that is gone
-            log.warning("Reading which apps run commands took too long; the step is not run")
+            if unlisted and await self._list_again(set(unlisted)):
+                unlisted.clear()
+                reading = self._commands.reading(code, name_of)
+            apps, keys_app = await self._step_apps(reading)
+            seen = self._look is None
+            if not unlisted and (closed := self._commands.not_found(reading, apps, keys_app)) is not None:
+                if await self._see(closed):
+                    seen = True
+                    apps, keys_app = await self._step_apps(reading)
+            if not unlisted and not self._commands.told(reading, apps, keys_app, seen):
+                # It matters now whether a terminal is open at all.
+                apps, keys_app = await asyncio.wait_for(self._read_apps(), READ_APPS_S)
+        except TimeoutError:  # its program's file is on a network that is gone, say
+            log.warning("Reading what the app of this step is took too long; the step is not run")
             return reading, APPS_NOT_READ
-        command = self._commands.found(reading, apps, self._moment, keys_app)
+        command = self._commands.found(reading, apps, self._moment, keys_app, just_seen=seen)
         if command is not None and unlisted:
             return reading, NOT_LISTED.format(number=unlisted[0])
         return reading, command
 
-    async def _read_apps(self, anew: bool = False) -> tuple[Apps, str | None] | None:
-        """Which apps run commands, and the app keys go to. One read at a time, which goes on when its step gives up:
-        what it found out about each program is kept, so the next one is quicker. Not ``anew``: only the one under way."""
-        if self._apps_read is None or self._apps_read.done():
-            if not anew:
-                return None
-            self._apps_read = asyncio.create_task(asyncio.to_thread(
-                lambda: (self._commands.apps(), self._name(self._keys_go_to))))
+    def reads_with(self, look: Callable[[str], Awaitable[Any]], told_app: Callable[[int], str | None]) -> None:
+        """What finds out by itself which app a step means, in place of a question or of the model's next try. ``look``
+        reads with the driver (it asks ``may_look`` first); ``told_app``: the name the model last saw with an app
+        number, also before this task."""
+        self._look, self._told_app = look, told_app
+
+    async def _looked(self, code: str) -> str | None:
+        """What this read shows, or None when it could not be made."""
+        if self._look is None:
+            return None
+        try:
+            reply = await self._look(code)
+        except Exception:  # noqa: BLE001 - the step is judged by what is known without it
+            log.warning("Could not look up which app a step means", exc_info=True)
+            return None
+        return reply.text if getattr(reply, "ok", False) else None
+
+    async def _list_again(self, numbers: set[int]) -> bool:
+        """List the apps, for numbers this task has no app for. Only where each still is the app the model knows by it:
+        after a reset of the driver a number may be another app's."""
+        told = {number: self._told_app(number) for number in numbers}
+        if None in told.values() or (text := await self._looked(LIST_APPS)) is None:
+            return False
+        before = self._listing, self._listed, self._listed_in
+        self._listing = self._driver_session
+        self._list(text)
+        self._listing = before[0]
+        if all((self._app_name(number) or "").strip().lower() == name for number, name in told.items()):
+            return True
+        _, self._listed, self._listed_in = before
+        return False
+
+    async def _see(self, app: str) -> bool:
+        """Read the app a step names, which opens a closed one, as the step itself would: its window says what it is."""
+        text = await self._looked(f"computer.app({app!r}).read()")
+        if text is None:
+            return False
+        self.saw(text)
+        return True
+
+    async def _step_apps(self, reading: Reading) -> tuple[Apps, str | None]:
+        """The apps this step names, and the app keys go to."""
+        if not self._commands.reads_one:
+            return await asyncio.wait_for(self._read_apps(), READ_APPS_S)
+
+        def read() -> tuple[Apps, str | None]:
+            keys_app = self._name(self._keys_go_to)
+            return self._commands.apps(reading, keys_app), keys_app
+
+        return await asyncio.wait_for(asyncio.to_thread(read), READ_APPS_S)
+
+    async def _read_apps(self) -> tuple[Apps, str | None]:
+        """All open apps, and the app keys go to. One read at a time, which goes on when its step gives up: what it
+        found out about each program is kept, so the next one is quicker."""
+        if self._apps_read is not None and not self._apps_read.done():
+            await asyncio.shield(self._apps_read)  # begun for an earlier step: too old by now, but the next is quick
+        self._apps_read = asyncio.create_task(asyncio.to_thread(
+            lambda: (self._commands.apps(), self._name(self._keys_go_to))))
         return await asyncio.shield(self._apps_read)
 
     def _warm_apps(self) -> None:

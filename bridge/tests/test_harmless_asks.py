@@ -185,7 +185,7 @@ async def test_a_terminal_is_asked_about_or_left_alone_when_the_check_takes_too_
 
 # --- shortcuts of a plan ---------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("chord", ["ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+c", "ctrl+z"])
+@pytest.mark.parametrize("chord", ["ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+c", "ctrl+z", "ctrl+s"])
 def test_an_everyday_shortcut_of_a_plan_is_not_asked_about(chord):
     assert risky_chord(chord) is None
 

@@ -140,6 +140,7 @@ class IdLedger:
     _reread: bool = False  # a new read was due, for a refused call of this reply
     _superseded: bool = False  # and was begun: the reply's other calls were written before it
     _outdated: bool = False  # the conversation was given numbers in a session that ended
+    _told: dict = field(default_factory=dict)  # number -> the name it had when the model was last given it
     _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
 
     def know_apps(self, apps) -> None:
@@ -185,6 +186,7 @@ class IdLedger:
     def new_conversation(self) -> None:
         """The model is given none of the earlier tasks: it has no old numbers to be told of."""
         self._outdated = False
+        self._told = {}
 
     def only_old_numbers(self) -> bool:
         """Whether every element number the conversation has is of a driver session that ended."""
@@ -192,6 +194,10 @@ class IdLedger:
 
     def superseded(self) -> bool:
         return self._superseded
+
+    def app_told(self, number: int) -> str | None:
+        """The name the model was last given with this app number, also in a driver session that ended."""
+        return self._told.get(number)
 
     def _same(self, keys: set) -> set:
         """The keys and the other keys of the same app: its number and its name, where the name is of one app."""
@@ -229,6 +235,7 @@ class IdLedger:
         if "list_apps" in code:
             for number, name in _LISTED.findall(text):
                 self._names[("n", int(number))] = ("s", name.strip().lower())
+                self._told[int(number)] = name.strip().lower()
         if not _READ.search(code) or not shows_window(text):
             return  # only a whole tree the model was given makes the numbers it shows the model's
         self._read |= ids_of_whole_reads(text)

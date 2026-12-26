@@ -29,11 +29,13 @@ Everything is read through ctypes, with no permission, and nothing is written. A
 """
 
 import ctypes
+import logging
 import os
 import re
 import struct
+import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
@@ -43,6 +45,8 @@ from .runs_commands import Apps, Kind, names, plain
 from .runs_commands_fixed import (
     WINDOWS_ALWAYS, WINDOWS_CONSOLE_HOSTS, WINDOWS_DIALOG, WINDOWS_EXPLORER, WINDOWS_HOSTS, WINDOWS_LAUNCHER_KEYS,
     WINDOWS_LAUNCHER_NAMES, WINDOWS_LAUNCHERS, WINDOWS_RUN_KEYS, WINDOWS_SWITCH_KEYS, WINDOWS_TERMINAL_WINDOWS)
+
+log = logging.getLogger(__name__)
 
 CONSOLE_PROGRAM = 3  # IMAGE_SUBSYSTEM_WINDOWS_CUI
 START_MENUS = tuple(os.path.join(os.environ.get(root, ""), "Microsoft", "Windows", "Start Menu", "Programs")
@@ -134,20 +138,50 @@ class WindowsApps:
         self._folders = tuple(folders)
         self._clock = clock
         self._files: dict[tuple[Callable, str], tuple[float, object]] = {}
-        self._shortcuts: list[tuple[str, str]] = []  # the name shown, the program
+        self._shortcuts: list[tuple[str, str, bool | None]] = []  # the name shown, the program, ``_starts_commands``
         self._scanned: float | None = None
+        self._behind: threading.Thread | None = None
 
     def __call__(self) -> Apps:
-        """Reads again when another window came to the front meanwhile: the input would go there."""
-        in_front = self._system.front()
-        for _ in range(2):
-            apps, before = self._read(in_front), in_front
-            in_front = self._system.front()
-            if (in_front and in_front.handle) == (before and before.handle):
-                return apps
-        raise OSError("The window in front kept changing")
+        """Every app with a window, and the Start menu's."""
+        self._scan_start_menu()
+        return self._steady(None, front=True)
 
-    def _read(self, in_front: Window | None) -> Apps:
+    def of(self, wanted: frozenset[str], front: bool) -> Apps:
+        """What a step needs, at once: the apps of these names, and the one in front if keys go there. Windows says
+        which windows and processes there are in some 25 ms; what takes long is opening each program's file and the
+        Start menu's (6 s for the first time, measured 12-26, and any time on a busy disk or a network that is gone).
+        So only the files of what is wanted are opened here. The rest is read behind, and is in here once it is known."""
+        self._read_behind()
+        return self._steady(wanted, front)
+
+    def _read_behind(self) -> None:
+        """Get to know the other programs with a window, and the Start menu, with no step waiting."""
+        if self._behind is None or not self._behind.is_alive():
+            self._behind = threading.Thread(target=self._learn, name="open-apps", daemon=True)
+            self._behind.start()
+
+    def _learn(self) -> None:
+        try:
+            for path in {self._system.path(window.pid) for window in self._system.windows()}:
+                self._file(subsystem, path)
+                self._file(self._system.about, path)
+            self._scan_start_menu()
+        except Exception:  # noqa: BLE001 - what stays unknown is read when a step needs it
+            log.warning("Could not read all open apps ahead", exc_info=True)
+
+    def _steady(self, wanted: frozenset[str] | None, front: bool) -> Apps:
+        """Reads again when another window came to the front meanwhile: the keys would go there."""
+        in_front = self._system.front()
+        for _ in range(3):
+            apps, before = self._read(in_front, wanted, front), in_front
+            in_front = self._system.front()
+            if not front or (in_front and in_front.handle) == (before and before.handle):
+                return apps
+        return replace(apps, front=None, front_known=False, front_name="")
+
+    def _read(self, in_front: Window | None, wanted: frozenset[str] | None, front: bool) -> Apps:
+        """``wanted``: None for all."""
         system = self._system
         # The processes last, so that the program of every window is among them.
         windows = system.windows()
@@ -155,7 +189,31 @@ class WindowsApps:
         if not processes or not windows:  # Explorer's desktop alone is one
             raise OSError("Windows listed no process or no window")
         paths = {pid: system.path(pid) for pid in processes}
-        kinds = {pid: self._file(subsystem, path) for pid, path in paths.items()}
+        shown = {window.pid for window in windows}
+
+        def is_wanted(pid: int) -> bool:
+            if wanted is None:
+                return pid in shown
+            called = names([processes[pid].program, stem(processes[pid].program), paths[pid]],
+                           [system.app_id(pid)] if pid in shown else (),
+                           _titles(window for window in windows if window.pid == pid))
+            return bool(called & wanted) or front and in_front is not None and pid == in_front.pid
+
+        # The programs whose files are read: those wanted, now; and those read before, as they were then.
+        read_now = {pid for pid in processes if is_wanted(pid)}
+        told = read_now | {pid for pid in shown & paths.keys()
+                           if all((read, paths[pid]) in self._files for read in (subsystem, system.about))}
+
+        def of_file(read: Callable, pid: int):
+            if pid in read_now:
+                return self._file(read, paths[pid])
+            return self._files[read, paths[pid]][1] if pid in told else None
+
+        def is_known(pid: int) -> bool:
+            """Whether it is a program named in runs_commands_fixed.py."""
+            return bool(names([stem(processes[pid].program)], of_file(system.about, pid) or ()) & WINDOWS_ALWAYS)
+
+        kinds = {pid: of_file(subsystem, pid) for pid in told}
         explorers = {pid for pid, process in processes.items() if stem(process.program) in WINDOWS_EXPLORER}
         fields = {window: system.field(window) for window in windows if window.pid in explorers}
         lines = {window for window, field in fields.items() if field is Field.LINE}
@@ -163,12 +221,11 @@ class WindowsApps:
         launchers = typed_into | {
             pid for pid, process in processes.items() if stem(process.program) in WINDOWS_LAUNCHERS}
         hosted = launchers | explorers  # what is started from these is none of their own
-        shown = {window.pid for window in windows}
         commands = {window.pid for window in windows if window.pid not in hosted
                     and (window.kind.casefold() in WINDOWS_TERMINAL_WINDOWS
                          or kinds.get(window.pid) == CONSOLE_PROGRAM
                          or window.pid in processes
-                         and self._known(processes[window.pid].program, paths[window.pid]))}
+                         and is_known(window.pid))}
         sessions = self._sessions(processes, kinds, shown, hosted)
         commands |= sessions
 
@@ -179,22 +236,22 @@ class WindowsApps:
         def named(pid: int) -> frozenset[str]:
             if pid not in processes:
                 return frozenset()
-            about = self._file(system.about, paths[pid]) if pid in shown | commands else ()
-            return names([processes[pid].program, stem(processes[pid].program)], about or (),
+            return names([processes[pid].program, stem(processes[pid].program)], of_file(system.about, pid) or (),
                          [system.app_id(pid)] if pid in shown else ())
 
         run_now = [window for window in windows if runs(window)]
         own_windows = {window.pid for window in run_now if kinds.get(window.pid) == CONSOLE_PROGRAM} - sessions - {
             window.pid for window in run_now if window.kind.casefold() in WINDOWS_TERMINAL_WINDOWS
             or window.kind == WINDOWS_DIALOG
-            or window.pid in processes and self._known(processes[window.pid].program, paths[window.pid])}
+            or window.pid in processes and is_known(window.pid)}
         others = [window for window in windows if not runs(window)]
         command_paths = {paths[pid].casefold() for pid in commands if paths.get(pid)}
         menu: dict[bool | None, set[str]] = {True: set(), False: set(), None: set()}  # the last are asked about
-        for name, program in self._start_menu():
-            menu[self._starts_commands(program, command_paths)].add(name)
-        # A console program without a window is left out of every set: opened by its name, it would be a console.
-        quiet = {pid for pid in processes if pid not in commands | launchers
+        for name, program, starts in self._shortcuts:
+            menu[True if program.casefold() in command_paths else starts].add(name)
+        # Left out of every set: a program not read, and a console one without a window, which opened by its name would
+        # be a console.
+        quiet = {pid for pid in told if pid not in commands | launchers
                  and (pid in shown or kinds[pid] not in (None, CONSOLE_PROGRAM))}
         running = names(WINDOWS_ALWAYS, menu[True], _titles(run_now), *map(named, commands))
         # A developer tool's window titles name it too: they are what the driver may show it by.
@@ -211,8 +268,9 @@ class WindowsApps:
             naming=Field.NAME in fields.values(),
             files=names(WINDOWS_EXPLORER, *map(named, explorers),
                         _titles(w for w in windows if w.pid in explorers and w.kind != WINDOWS_DIALOG)),
-            others=names(menu[False], _titles(w for w in others if w.pid not in launchers),
+            others=names(menu[False], _titles(w for w in others if w.pid in quiet),
                          *map(named, quiet)) - hosts,
+            whole=self._scanned is not None and shown & paths.keys() <= told,
             open=bool(sessions or [window for window in run_now if window.pid not in own_windows]),
             run_keys=WINDOWS_RUN_KEYS | {WINDOWS_LAUNCHER_KEYS[name] for name in WINDOWS_LAUNCHER_KEYS.keys()
                                  & {stem(processes[pid].program) for pid in launchers}},
@@ -244,7 +302,7 @@ class WindowsApps:
                 line = self._system.command_line(process.pid)
                 # Unread: only a program that is not a console one starts a host for others.
                 pane = ("--headless" in line or "--signal" in line) if line is not None \
-                    else kinds.get(process.parent) != CONSOLE_PROGRAM
+                    else self._file(subsystem, self._system.path(process.parent)) != CONSOLE_PROGRAM
             else:
                 pane = name == "winpty-agent"  # does the same for older editors, over a hidden console
             if not pane:
@@ -254,31 +312,28 @@ class WindowsApps:
             found |= {next(pid for pid in above if pid in shown)} if shown.intersection(above) else set(above)
         return found
 
-    def _starts_commands(self, program: str, command_paths: set[str]) -> bool | None:
+    def _starts_commands(self, program: str) -> bool | None:
         """None when that cannot be told."""
         folded = program.casefold()
-        if stem(program) in WINDOWS_ALWAYS or folded in command_paths or folded.endswith((".bat", ".cmd")):
+        if stem(program) in WINDOWS_ALWAYS or folded.endswith((".bat", ".cmd")):
             return True
         if not program or program.startswith("\\\\"):  # on another computer: looking at it may take seconds
             return None
         kind = self._file(subsystem, program)
         if kind is None and folded.endswith(".exe"):
             return None
-        return kind == CONSOLE_PROGRAM or kind is not None and self._known(program, program)
+        return kind == CONSOLE_PROGRAM or kind is not None and bool(
+            names(self._file(self._system.about, program) or ()) & WINDOWS_ALWAYS)
 
-    def _known(self, program: str, path: str) -> bool:
-        """Whether a program is one named in runs_commands_fixed.py."""
-        return bool(names([stem(program)], self._file(self._system.about, path) or ()) & WINDOWS_ALWAYS)
-
-    def _start_menu(self) -> list[tuple[str, str]]:
+    def _scan_start_menu(self) -> None:
         if self._scanned is None or self._clock() - self._scanned > RESCAN:
             links = [os.path.join(folder, file) for root in self._folders if os.path.isabs(root)
                      for folder, _, files in os.walk(root) for file in files if file.casefold().endswith(".lnk")]
             read = ((Path(link).stem, self._file(_target, link)) for link in links)
             # One that cannot be read is left out, so its name is asked about.
-            self._shortcuts = [(name, program) for name, program in read if isinstance(program, str)]
+            self._shortcuts = [(name, program, self._starts_commands(program))
+                               for name, program in read if isinstance(program, str)]
             self._scanned = self._clock()
-        return self._shortcuts
 
     def _file(self, read: Callable, path: str):
         """What ``read`` says of a file, read again only when the file changed."""
