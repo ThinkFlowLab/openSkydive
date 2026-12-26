@@ -12,7 +12,7 @@ use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, Window,
+    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -1272,18 +1272,47 @@ fn has_plan_token(settings: &Settings) -> bool {
     settings.model.provider == chatgpt::PROVIDER
 }
 
+/// After a sign-in or a sign-out that the bridge has not heard of: it gets a new token when it needs one.
+fn sign_in_changed(app: &AppHandle) {
+    let core = app.state::<Core>();
+    if has_plan_token(&core.in_force.get()) {
+        core.agent.restart();
+        start_bridge(app);
+    }
+    plan_changed(app);
+}
+
+/// Before a line goes to the bridge. True when it starts a task and another copy of the app has signed in or out.
+fn starts_after_a_change(plan: &Plan, line: &str) -> bool {
+    remote::task_taken_up(line).is_some_and(|_| plan.task_begins())
+}
+
+fn send_line(app: &AppHandle, agent: &Agent, line: &str) {
+    if starts_after_a_change(&app.state::<Core>().plan, line) {
+        sign_in_changed(app);
+    }
+    agent.send(line);
+}
+
+/// Whether a window that shows the sign-in came to the front.
+fn sign_in_in_front(label: &str, event: &WindowEvent) -> bool {
+    matches!(event, WindowEvent::Focused(true)) && may_sign_in(label).is_ok()
+}
+
+/// Another copy of the app may have changed the sign-in while its window was not in front.
+fn heed_other_copies(app: &AppHandle, event: &RunEvent) {
+    let RunEvent::WindowEvent { label, event, .. } = event else { return };
+    if sign_in_in_front(label, event) {
+        let app = app.clone();
+        std::thread::spawn(move || app.state::<Core>().plan.changed_elsewhere().then(|| sign_in_changed(&app)));
+    }
+}
+
 /// Whether OpenAI confirmed it.
 #[tauri::command]
 async fn chatgpt_sign_out(window: WebviewWindow) -> Result<bool, Said> {
     with_plan(window, |app, plan| {
-        plan.sign_out(&|| {
-            let core = app.state::<Core>();
-            if has_plan_token(&core.in_force.get()) {
-                core.agent.restart();
-                start_bridge(app);
-            }
-            plan_changed(app);
-        })
+        plan.sign_out(&|| sign_in_changed(app))
     })
     .await
 }
@@ -2758,26 +2787,50 @@ fn open_bar_when_asked(app: AppHandle, asks: Option<Asks>) {
     std::thread::spawn(move || asks.each(take_up));
 }
 
-/// Gives up the settings folder as the app ends. A restart starts the next copy right after this event, while this
-/// process still runs.
-fn give_up_folder(running: Option<&Running>, event: &RunEvent) {
-    if let (RunEvent::Exit, Some(running)) = (event, running) {
-        if let Err(error) = running.end() {
+/// The bridge gives itself 3 s (server.CLOSE_SECONDS).
+const BRIDGE_ENDS_WITHIN: Duration = Duration::from_secs(4);
+
+/// The end of the app. A restart starts the next copy right after it, while this process still runs.
+fn end_app(app: &AppHandle, running: Option<&Running>) {
+    let close = || {
+        close_windows(app);
+        if let Some(Err(error)) = running.map(Running::end) {
             eprintln!("openSkydive: could not give up its settings folder: {error}");
         }
+    };
+    match app.try_state::<Core>() {
+        Some(core) => wind_down(&core.plan, &core.agent, close),
+        None => close(),
     }
 }
 
-/// Ends a sign-in as the app ends: its helper would wait for the browser for minutes. A renewal gets a moment to be kept.
-fn end_sign_in(app: &AppHandle, event: &RunEvent) {
-    if let (RunEvent::Exit, Some(core)) = (event, app.try_state::<Core>()) {
-        core.plan.cancel();
-        core.plan.settle(RENEWS_WITHIN);
+/// In this order: once the windows are gone nobody can stop a task or cloud voice, so the bridge ends before them. The wait for
+/// a renewal of the sign-in comes last: a second or two, and up to two minutes when OpenAI is slow.
+fn wind_down(plan: &Plan, agent: &Arc<Agent>, close: impl FnOnce()) {
+    plan.cancel(); // its helper would wait for the browser for minutes
+    plan.end_renewals();
+    agent.end(BRIDGE_ENDS_WITHIN);
+    close();
+    if let Err(why) = plan.settle(chatgpt::OTHERS_END_WITHIN) {
+        eprintln!("openSkydive: {why}");
     }
 }
 
-/// A renewal takes a second or two. A person who quits does not wait for OpenAI much longer.
-const RENEWS_WITHIN: Duration = Duration::from_secs(5);
+/// At once, although the event loop has ended.
+fn close_windows(app: &AppHandle) {
+    for window in app.windows().values() {
+        let _ = window.hide();
+        #[cfg(target_os = "linux")] // where `hide` waits for the event loop
+        if let Ok(window) = window.gtk_window() {
+            gtk::prelude::WidgetExt::hide(&window);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(display) = gtk::gdk::Display::default() {
+        display.flush();
+    }
+    drop(app.remove_tray_by_id(TRAY));
+}
 
 pub fn run() {
     let context = tauri::generate_context!();
@@ -2855,7 +2908,8 @@ pub fn run() {
             let agent = Arc::new(hands::new_agent(invocation, sink, hands_on_main(&handle)));
             let (commands, queue) = mpsc::channel::<String>();
             let worker = agent.clone();
-            std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
+            let tasks = handle.clone();
+            std::thread::spawn(move || queue.iter().for_each(|line| send_line(&tasks, &worker, &line)));
             let spot_file = SpotFile::new(config.join("bar-spot.json"));
             let mascot_spot_file = SpotFile::new(config.join("mascot-spot.json"));
             let (nudge, nudges) = mpsc::channel();
@@ -3015,13 +3069,10 @@ pub fn run() {
         .build(context)
         .expect("openSkydive failed to start")
         .run(move |app, event| {
-            end_sign_in(app, &event); // first: the bridge's end below can take seconds
-            #[cfg(windows)]
+            heed_other_copies(app, &event);
             if let RunEvent::Exit = event {
-                // The bridge gives itself 3 s (server.CLOSE_SECONDS).
-                app.state::<Core>().agent.finish(Duration::from_secs(4));
+                end_app(app, running.as_ref());
             }
-            give_up_folder(running.as_ref(), &event);
         });
 }
 
@@ -3306,6 +3357,43 @@ mod tests {
         fn set(&self, _: &str, _: &str) -> Result<(), Said> {
             Err("not in this test".into())
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_bridge_has_ended_before_the_windows_close_and_the_app_waits_for_the_sign_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let ended = folder.path().join("ended");
+        let script = format!("echo up; while read -r line; do :; done; sleep 0.2; echo x > '{}'", ended.display());
+        let bridge = move || Invocation { program: "/bin/sh".into(), args: vec!["-c".into(), script.clone()], cwd: "/".into(), env: vec![] };
+        let (tell, told) = mpsc::channel();
+        let tell = Mutex::new(tell);
+        let agent = Arc::new(Agent::new(bridge, Arc::new(move |line| tell.lock().unwrap().send(line).unwrap())));
+        agent.start(|_| true);
+        assert_eq!(told.recv_timeout(Duration::from_secs(10)).unwrap(), "up");
+        let lock = folder.path().join("chatgpt.lock");
+        let renewal = std::fs::File::create(&lock).unwrap();
+        renewal.lock().unwrap(); // another program renews, which the end waits for
+        let plan = Plan::new(Arc::new(chatgpt::Keychain), Arc::new(chatgpt::Helper::new(|| unreachable!())), lock, chatgpt::clock);
+        let mut closed = false;
+        wind_down(&plan, &agent, || {
+            closed = ended.is_file();
+            renewal.unlock().unwrap();
+        });
+        assert!(closed, "a task could go on with nobody to stop it");
+    }
+
+    #[test]
+    fn another_copys_sign_out_is_noticed_as_a_task_starts_or_the_sign_in_comes_to_the_front() {
+        let folder = tempfile::tempdir().unwrap();
+        let plan = Plan::new(Arc::new(chatgpt::Keychain), Arc::new(chatgpt::Helper::new(|| unreachable!())), folder.path().join("chatgpt.lock"), chatgpt::clock);
+        let start = r#"{"dir":"command","type":"start","task":"t1","text":"x"}"#;
+        assert!(!starts_after_a_change(&plan, start));
+        std::fs::write(folder.path().join("chatgpt.mark"), "another").unwrap();
+        assert!(!starts_after_a_change(&plan, r#"{"dir":"command","type":"stop","task":"t1"}"#));
+        assert_eq!([start, start].map(|line| starts_after_a_change(&plan, line)), [true, false]);
+        assert!(sign_in_in_front("settings", &WindowEvent::Focused(true)));
+        assert!(!sign_in_in_front("settings", &WindowEvent::Focused(false)) && !sign_in_in_front("bar", &WindowEvent::Focused(true)));
     }
 
     #[test]

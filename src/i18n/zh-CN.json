@@ -1495,7 +1495,8 @@
       "keychain": "openSkydive 无法使用系统钥匙串保存你的 ChatGPT 登录信息。请解锁钥匙串，从桌面（而不是远程会话）启动 openSkydive，然后重试。",
       "damaged": "钥匙串中的 ChatGPT 登录信息已损坏。请重新登录。",
       "notDeleted": "钥匙串中仍留有部分 ChatGPT 登录信息。请再次选择“退出登录”。",
-      "noLock": "openSkydive 无法写入其设置文件夹。请检查该文件夹的权限和可用磁盘空间，然后重试。"
+      "noLock": "openSkydive 无法写入其设置文件夹。请检查该文件夹的权限和可用磁盘空间，然后重试。",
+      "notSaved": "openSkydive 已更新你的 ChatGPT 登录信息，但无法将其保存到系统钥匙串。请重新登录。"
     },
     "keys": {
       "addressFirst": "请先填写服务器地址，再填写密钥。",

@@ -3,10 +3,10 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,8 @@ const SIGN_IN_PAGE: &str = "https://auth.openai.com/api/accounts/authorize?";
 /// A helper that renews ends by itself before. Ended in the middle, it can lose the sign-in: OpenAI may have replaced the token
 /// already. One that signs out may take longer, and then nobody hears whether OpenAI confirmed it.
 const WAIT: Duration = Duration::from_secs(120);
+/// How long the end of this program waits for another one that has the lock (`Plan::settle`).
+pub const OTHERS_END_WITHIN: Duration = Duration::from_secs(5);
 /// A person has 10 minutes in the browser (`SIGN_IN_S`), and three requests follow.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(1000);
 
@@ -190,6 +192,13 @@ struct Unkept {
     replaced: Option<String>,
 }
 
+/// The old token after a renewal that the keychain did not allow. It is given on without a look at the keychain.
+struct LeftAlone {
+    access: Access,
+    /// The person refused: the call that this token no longer helps hears so, and they are not asked again in that task.
+    refusal: Option<Said>,
+}
+
 pub struct Plan {
     entries: Arc<dyn Entries>,
     helper: Arc<dyn Asks>,
@@ -199,8 +208,17 @@ pub struct Plan {
     /// How often a sign-in was cancelled. One that began before the last time keeps nothing.
     cancelled: AtomicU64,
     unkept: Mutex<Option<Unkept>>,
-    /// The token that is given on, without a look at the keychain, after that could not be used for a renewal.
-    left_alone: Mutex<Option<Access>>,
+    left_alone: Mutex<Option<LeftAlone>>,
+    /// Beside the lock: a random text that each sign-in and sign-out replaces, so that other copies read the keychain again.
+    mark: PathBuf,
+    /// The mark that what is in memory belongs to.
+    seen: Mutex<String>,
+    /// Another copy signed in or out, and `changed_elsewhere` has not told it yet.
+    elsewhere: AtomicBool,
+    /// Locked from OpenAI's being asked for a new token until that is saved.
+    renewing: Mutex<()>,
+    /// The program ends: nothing is renewed any more.
+    ending: AtomicBool,
     /// The sign-ins under way, each as what `cancelled` was when it began. A cancelled one takes a moment to end.
     signing_in: Mutex<Vec<u64>>,
 }
@@ -230,12 +248,60 @@ fn parsed(entries: &dyn Entries) -> Result<Option<Record>, Said> {
 
 impl Plan {
     pub fn new(entries: Arc<dyn Entries>, helper: Arc<dyn Asks>, lock: PathBuf, now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
-        let (unkept, left_alone) = Default::default();
-        Self { entries, helper, lock, now: Box::new(now), cancelled: AtomicU64::default(), unkept, left_alone, signing_in: Mutex::default() }
+        let mark = lock.with_file_name("chatgpt.mark");
+        let seen = Mutex::new(mark_in(&mark).unwrap_or_default());
+        let (unkept, left_alone, elsewhere, renewing, ending) = Default::default();
+        let (now, cancelled, signing_in) = (Box::new(now), AtomicU64::default(), Mutex::default());
+        Self { entries, helper, lock, now, cancelled, unkept, left_alone, mark, seen, elsewhere, renewing, ending, signing_in }
+    }
+
+    /// Once another copy of the app has signed in or out, nothing in memory counts.
+    fn heed_others(&self) {
+        let Some(now) = mark_in(&self.mark) else { return };
+        if std::mem::replace(&mut *self.seen.lock().unwrap(), now.clone()) == now {
+            return;
+        }
+        self.entries.forget();
+        *self.left_alone.lock().unwrap() = None;
+        self.elsewhere.store(true, Ordering::SeqCst);
+        let _ = self.drop_replaced(); // unread, it stays: the next save looks again
+    }
+
+    /// What could not be saved counts no more once another program has changed the sign-in since, also where that is a sign-out.
+    fn drop_replaced(&self) -> Result<(), Said> {
+        let Some(unkept) = self.unkept.lock().unwrap().clone() else { return Ok(()) };
+        let there = parsed(&*self.entries)?;
+        if there.is_some_and(|there| there.refresh != unkept.replaced && there.refresh != unkept.next.refresh) {
+            *self.unkept.lock().unwrap() = None;
+        }
+        Ok(())
+    }
+
+    /// Has the other copies read the keychain again. Called in a turn, after the keychain has changed.
+    fn tell_others(&self) {
+        let mut seen = self.seen.lock().unwrap();
+        *seen = new_host_id();
+        let next = self.mark.with_extension("mark.new"); // a rename: nobody reads half of it
+        if let Err(error) = fs::write(&next, &*seen).and_then(|()| fs::rename(&next, &self.mark)) {
+            eprintln!("openSkydive: other copies of the app do not hear of this ChatGPT sign-in or sign-out (error {:?})", error.raw_os_error());
+        }
+    }
+
+    /// Whether another copy of the app signed in or out since the last call. The bridge can then have a token that no longer counts.
+    pub fn changed_elsewhere(&self) -> bool {
+        self.heed_others();
+        self.elsewhere.swap(false, Ordering::SeqCst)
+    }
+
+    /// Call as a person starts a task: a question that they refused before may come once more. True as `changed_elsewhere`.
+    pub fn task_begins(&self) -> bool {
+        *self.left_alone.lock().unwrap() = None;
+        self.changed_elsewhere()
     }
 
     /// None for text that is no record.
     fn known(&self) -> Result<Option<Record>, Said> {
+        self.heed_others();
         let unkept = self.unkept.lock().unwrap().clone();
         unkept.map_or_else(|| parsed(&*self.entries), |unkept| Ok(Some(unkept.next)))
     }
@@ -332,7 +398,10 @@ impl Plan {
         let host_id = self.readable()?.host_id;
         let person = Record { host_id, client_id: Some(account.client_id), email: account.email, subject: Some(account.subject), ..Record::default() };
         let next = person.with(tokens);
-        let Err(why) = self.keep(&next) else { return Ok(true) };
+        let Err(why) = self.keep(&next) else {
+            self.tell_others();
+            return Ok(true);
+        };
         if self.readable()?.refresh == next.refresh {
             self.forget(next)?; // kept in part; otherwise an earlier sign-in is as it was
         }
@@ -348,13 +417,14 @@ impl Plan {
     /// A token for one model call. `refused` is the end of the one that OpenAI refused, or 0: another call may have had it
     /// renewed already.
     pub fn access(&self, refused: u64) -> Result<Access, Said> {
-        if let Some(old) = self.given_on(refused) {
-            return Ok(old);
+        self.heed_others();
+        if let Some(answer) = self.given_on(refused) {
+            return answer;
         }
         self.entries.ask_again(ENTRY);
         let _turn = self.turn()?;
-        if let Some(old) = self.given_on(refused) {
-            return Ok(old); // another call has had the answer meanwhile
+        if let Some(answer) = self.given_on(refused) {
+            return answer; // another call has had the answer meanwhile
         }
         *self.left_alone.lock().unwrap() = None;
         let saved = self.keep_the_unkept();
@@ -365,10 +435,14 @@ impl Plan {
         }
     }
 
-    /// The token of `left_alone`, while it is of use.
-    fn given_on(&self, refused: u64) -> Option<Access> {
-        let left = self.left_alone.lock().unwrap().clone();
-        left.filter(|old| old.expires_at != refused && self.helps(old))
+    /// The token of `left_alone` while it is of use, then once the person's refusal: that ends the task, and the next one asks.
+    fn given_on(&self, refused: u64) -> Option<Result<Access, Said>> {
+        let mut left = self.left_alone.lock().unwrap();
+        let old = &left.as_ref()?.access;
+        if old.expires_at != refused && self.helps(old) {
+            return Some(Ok(old.clone()));
+        }
+        left.take()?.refusal.map(Err)
     }
 
     fn helps(&self, access: &Access) -> bool {
@@ -379,7 +453,8 @@ impl Plan {
     fn old_one(&self, kept: Option<Access>, failed: Failed) -> Result<Access, Said> {
         match kept.filter(|access| !failed.ended && self.helps(access)) {
             Some(access) => {
-                *self.left_alone.lock().unwrap() = is_of_the_keychain(&failed.why).then(|| access.clone());
+                let refusal = is_refusal(&failed.why).then(|| failed.why.clone());
+                *self.left_alone.lock().unwrap() = is_of_the_keychain(&failed.why).then(|| LeftAlone { access: access.clone(), refusal });
                 Ok(access)
             }
             None => Err(failed.why),
@@ -453,7 +528,7 @@ impl Plan {
         if let Some(access) = self.kept_access(&record, refused)?.filter(|_| record.is_good((self.now)())) {
             return Ok(access); // another program has renewed it
         }
-        self.entries.write(ENTRY, &json!(record).to_string())?;
+        let _renewing = self.renewal_of(&record)?;
         let request = json!({ "do": "renew", "client_id": record.client_id, "refresh_token": record.refresh });
         let answer = self.asked(&request, &mut |_| ()).map_err(|failed| match failed.ended.then(|| self.forget(record.clone())) {
             Some(Err(why)) => Failed { why, ended: true },
@@ -465,16 +540,21 @@ impl Plan {
         Ok(access)
     }
 
-    /// Unless another program has changed the sign-in since: then that one counts, also where it is a sign-out.
+    /// Once the keychain takes the sign-in again. `settle` waits while this is locked, and nothing begins after it.
+    fn renewal_of(&self, record: &Record) -> Result<MutexGuard<'_, ()>, Said> {
+        self.entries.write(ENTRY, &json!(record).to_string())?;
+        let renewing = self.renewing.lock().unwrap();
+        if self.ending.load(Ordering::SeqCst) { Err(said!("core.chatgpt.noAnswer")) } else { Ok(renewing) }
+    }
+
+    /// Unless another program has changed the sign-in since.
     fn keep_the_unkept(&self) -> Result<(), Said> {
-        let Some(unkept) = self.unkept.lock().unwrap().clone() else { return Ok(()) };
-        self.entries.forget();
-        let there = parsed(&*self.entries)?;
-        if there.is_some_and(|there| there.refresh != unkept.replaced && there.refresh != unkept.next.refresh) {
-            *self.unkept.lock().unwrap() = None;
-            return Ok(());
+        if self.unkept.lock().unwrap().is_some() {
+            self.entries.forget();
+            self.drop_replaced()?;
         }
-        self.save(unkept)
+        let unkept = self.unkept.lock().unwrap().clone();
+        unkept.map_or(Ok(()), |unkept| self.save(unkept))
     }
 
     /// Tried twice, unless the person refused.
@@ -529,6 +609,7 @@ impl Plan {
     /// Everything but what the next sign-in uses again.
     fn forget(&self, record: Record) -> Result<(), Said> {
         self.write(&Record { host_id: record.host_id, client_id: record.client_id, ..Record::default() })?;
+        self.tell_others();
         if self.entries.splits() { self.drop_parts(0) } else { Ok(()) }
     }
 
@@ -539,18 +620,38 @@ impl Plan {
         Ok(())
     }
 
-    /// For the end of the program. Waits until no renewal is under way, for this long at most: one that is cut off loses the sign-in.
-    /// Saving one that is only in memory comes on top, and on a Mac that can wait for the person.
-    pub fn settle(&self, patience: Duration) {
+    /// For the end of the program, which begins no renewal from here on. Waits for one of its own to the end (`WAIT`): cut off, it
+    /// loses the sign-in. Another program gets this much patience. Saving comes on top, and on a Mac that can wait for the person.
+    /// An error when a renewed sign-in could not be saved.
+    pub fn settle(&self, patience: Duration) -> Result<(), Said> {
+        self.end_renewals();
+        drop(self.renewing.lock().unwrap());
+        let turn = self.turn_within(patience);
+        if turn.is_some() {
+            let _ = self.keep_the_unkept(); // the last chance: it is only in memory
+        }
+        self.unkept.lock().unwrap().as_ref().map_or(Ok(()), |_| Err(said!("core.chatgpt.notSaved")))
+    }
+
+    /// The program ends soon. A renewal that is under way goes on.
+    pub fn end_renewals(&self) {
+        self.ending.store(true, Ordering::SeqCst);
+    }
+
+    /// None when others have the lock for that long, or when there is none: nothing was ever signed in.
+    fn turn_within(&self, patience: Duration) -> Option<File> {
         let until = Instant::now() + patience;
-        let busy = || crate::one_copy::open(&self.lock).is_ok_and(|file| file.try_lock().is_err());
-        let patient = || !until.saturating_duration_since(Instant::now()).is_zero();
-        while self.lock.exists() && busy() && patient() {
+        while self.lock.exists() {
+            let file = crate::one_copy::open(&self.lock).ok()?;
+            if file.try_lock().is_ok() {
+                return Some(file);
+            }
+            if until.saturating_duration_since(Instant::now()).is_zero() {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
-        if self.unkept.lock().unwrap().is_some() && !busy() {
-            let _ = self.turn().and_then(|_turn| self.keep_the_unkept()); // the last chance: it is only in memory
-        }
+        None
     }
 
     fn turn(&self) -> Result<File, Said> {
@@ -564,6 +665,14 @@ impl Plan {
             eprintln!("openSkydive: chatgpt.lock could not be used (error {:?})", error.raw_os_error());
             said!("core.chatgpt.noLock")
         })
+    }
+}
+
+/// Empty before the first sign-in. None when it cannot be read now, which is no change.
+fn mark_in(file: &Path) -> Option<String> {
+    match fs::read_to_string(file) {
+        Ok(mark) => Some(mark),
+        Err(error) => (error.kind() == io::ErrorKind::NotFound).then(String::new),
     }
 }
 

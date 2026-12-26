@@ -32,11 +32,13 @@ other answers.
 | --- | --- |
 | ![Setup with ChatGPT plan picked and the button Continue with ChatGPT](../assets/appearance/chatgpt-setup.png) | ![Settings with Using ChatGPT plan, Manage usage, Sign out and the suggested model](../assets/appearance/chatgpt-settings.png) |
 
-openSkydive renews the sign-in by itself. OpenAI ends it after 30 days without use.
+openSkydive renews the sign-in by itself. OpenAI ends it after 30 days without use. When you quit during a renewal, the task
+and the windows end first, and openSkydive ends when the new sign-in is saved. That takes a second or two, and two minutes at most when OpenAI is slow. On a Mac it can also wait for your answer
+to a keychain question.
 
 **On a Mac, after an update,** macOS can ask whether openSkydive may use the sign-in that an earlier version saved in your keychain. The question
 names `dev.thinkflowlab.openskydive`. Enter your Mac password and choose **Always Allow**. With **Allow**, macOS asks again later. With **Deny**, the task
-ends and says why, and you are asked again only when you start a task or choose **Try again**. A saved API key brings up a question of its own.
+ends and says why, at the latest when the token it has runs out. You are asked again only when you start a task or choose **Try again**. A saved API key brings up a question of its own.
 
 ## Voice needs its own key
 
@@ -58,6 +60,8 @@ or token is in a file or a log. [Privacy](privacy.md) has the details.
 
 **Sign out** in **Settings → Models** ends the sign-in at OpenAI and deletes it from the keychain. **Use another account** then signs somebody else in.
 A task that is running keeps the token it has, which ends after an hour at most. Stop the task to end that too.
+Another copy of openSkydive that runs on this computer notices the sign-out when you start a task there or open its Settings.
+Until then it can use the token it has, for an hour at most: a task that already runs there does, and so does one that you start by cloud voice.
 
 An entry for openSkydive stays in ChatGPT. To remove it, open ChatGPT's **Settings → Security and login → Sign in with ChatGPT**, select openSkydive and choose
 **Disconnect** (it can be under **Manage connection**).

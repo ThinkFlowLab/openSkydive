@@ -6,8 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use openskydive_lib::backend::Invocation;
 use openskydive_lib::chatgpt::{clock, is_ready, Asks, Entries, Helper as Program, Plan, Status};
+use openskydive_lib::doctor;
+use openskydive_lib::keys::{KeyVault, ServerVault};
+use openskydive_lib::model_ref::ModelRef;
 use openskydive_lib::remembered::Remembered;
-use openskydive_lib::keys::KeyVault;
+use openskydive_lib::settings::Settings;
 use openskydive_lib::said::Said;
 use serde_json::{json, Value};
 
@@ -105,11 +108,16 @@ struct Helper {
     /// The addresses it gives to open, in place of the usual one.
     pages: Mutex<Vec<&'static str>>,
     cancelled: AtomicU64,
+    /// How long OpenAI takes for a renewal.
+    renews_in: Mutex<std::time::Duration>,
 }
 
 impl Asks for Helper {
     fn ask(&self, request: &Value, heard: &mut dyn FnMut(&Value)) -> Option<Value> {
         self.asked.lock().unwrap().push(request.clone());
+        if request["do"] == "renew" {
+            std::thread::sleep(*self.renews_in.lock().unwrap());
+        }
         if request["do"] == "sign_in" {
             let pages = self.pages.lock().unwrap().clone();
             let usual = ["https://auth.openai.com/api/accounts/authorize?state=1"];
@@ -697,7 +705,7 @@ fn an_app_that_ends_waits_a_moment_for_a_renewal_and_no_longer() {
     let (soon, never) = (std::time::Duration::from_millis(200), std::time::Duration::from_secs(20));
     let timed = |patience| {
         let begun = std::time::Instant::now();
-        desk.app().settle(patience);
+        desk.app().settle(patience).unwrap();
         begun.elapsed()
     };
     assert!(timed(never) < soon && !desk.folder.path().join("chatgpt.lock").exists(), "nothing was ever renewed");
@@ -783,7 +791,7 @@ fn a_person_who_refuses_at_a_renewal_is_not_asked_twice_and_a_sign_out_forgets_w
     let app = desk.app();
     assert_eq!(app.access(0).unwrap().token, "access-2");
     assert_eq!(desk.record()["refresh"], "refresh-1", "one try");
-    app.settle(std::time::Duration::ZERO);
+    app.settle(std::time::Duration::from_secs(5)).unwrap();
     assert_eq!(desk.record()["refresh"], "refresh-2", "one more as the program ends");
     let desk = Desk::new([Some(signed_in(json!(true))), renewed(2), Some(json!({ "revoked": true }))]).on_a_mac();
     let (_, app) = started(&desk);
@@ -961,8 +969,7 @@ fn a_token_that_openai_refused_is_not_given_to_the_next_task() {
     let refuse = || *desk.vault.refuses_after.lock().unwrap() = Some(0);
     refuse();
     let old = app.access(0).unwrap();
-    refuse();
-    assert_eq!(code(app.access(old.expires_at)), "core.chatgpt.keychainRefused");
+    assert_eq!(code(app.access(old.expires_at)), "core.chatgpt.keychainRefused", "told without another question");
     desk.vault.written.lock().unwrap().clear();
     *desk.helper.answers.lock().unwrap() = VecDeque::from([renewed(2)]);
     assert_eq!(app.access(0).unwrap().token, "access-2", "the person is asked at once");
@@ -995,4 +1002,152 @@ fn a_locked_keychain_is_read_again_and_a_found_key_is_not() {
     desk.vault.entries.lock().unwrap().remove("OPENAI_API_KEY");
     known.look_for_keys_again();
     assert_eq!(known.look_up("OPENAI_API_KEY"), None, "removed in the keychain itself");
+}
+
+/// The old token ends in the middle of a task, and the person has refused the question already.
+#[test]
+fn a_task_asks_the_person_once_and_ends_with_the_reason_when_its_token_does() {
+    let desk = Desk::new([Some(signed_in(json!(true))), renewed(2)]).on_a_mac();
+    let (_, app) = started(&desk);
+    app.sign_in(false, &|_| Ok(())).unwrap();
+    *desk.vault.unreadable.lock().unwrap() = Some("core.chatgpt.keychainRefused");
+    reads(&desk);
+    for left in [299, 200, 120] {
+        desk.at(HOUR - left);
+        assert_eq!(app.access(0).unwrap().token, "access-1", "{left}");
+    }
+    desk.at(HOUR - 119);
+    assert_eq!((code(app.access(0)), reads(&desk)), ("core.chatgpt.keychainRefused".into(), 1), "one question for the whole task");
+    *desk.vault.unreadable.lock().unwrap() = None;
+    assert_eq!(app.access(0).unwrap().token, "access-2", "the next task asks");
+}
+
+#[test]
+fn a_new_task_asks_again_although_the_old_token_still_helps() {
+    let desk = Desk::new([Some(signed_in(json!(true))), renewed(2)]).on_a_mac();
+    let (_, app) = started(&desk);
+    app.sign_in(false, &|_| Ok(())).unwrap();
+    *desk.vault.refuses_after.lock().unwrap() = Some(0);
+    desk.at(HOUR - 299);
+    assert_eq!((app.access(0).unwrap().token.as_str(), app.access(0).unwrap().token.as_str()), ("access-1", "access-1"));
+    assert!(!app.task_begins());
+    assert_eq!(app.access(0).unwrap().token, "access-2");
+}
+
+/// `--doctor --ping` with the sign-in of `desk`, in a folder without a bridge.
+fn checked(desk: &Desk) -> Vec<doctor::Line> {
+    let settings = Settings::default();
+    let vault = ServerVault { vault: &*desk.vault, settings: &settings, shell: &|_| None, address: None };
+    let model = ModelRef { provider: "chatgpt".into(), model: "m".into() };
+    doctor::last_checks(desk.folder.path(), &model, None, &vault, &desk.app(), doctor::Options { ping: true, json: false }, false)
+}
+
+#[test]
+fn the_setup_check_keeps_a_sign_in_that_it_renewed() {
+    let desk = Desk::new([Some(signed_in(json!(true))), renewed(2)]).on_a_mac();
+    desk.app().sign_in(false, &|_| Ok(())).unwrap();
+    *desk.vault.refuses_after.lock().unwrap() = Some(1); // the first write is allowed, and the one with the new token is not
+    let checks = checked(desk.at(HOUR));
+    assert!(checks.iter().any(|line| line.name == "model_key" && line.status == doctor::Status::Ok));
+    assert_eq!((desk.asked(), desk.record()["refresh"].as_str()), (vec!["sign_in".into(), "renew".into()], Some("refresh-2")));
+}
+
+#[test]
+fn the_setup_check_says_when_a_sign_in_that_it_renewed_is_lost() {
+    let desk = Desk::new([Some(signed_in(json!(true))), renewed(2)]).on_a_mac();
+    desk.app().sign_in(false, &|_| Ok(())).unwrap();
+    *desk.vault.breaks_after.lock().unwrap() = Some((1, "write OPENSKYDIVE_CHATGPT"));
+    let checks = checked(desk.at(HOUR));
+    let about: Vec<_> = checks.iter().filter(|line| line.name == "model_key").collect();
+    let [line] = about[..] else { panic!("{} lines are about the plan", about.len()) };
+    assert!(line.status == doctor::Status::Missing && line.text.english().contains("could not save it"), "{}", line.text);
+}
+
+#[test]
+fn an_app_that_ends_keeps_its_own_renewal_however_long_openai_takes_and_begins_none() {
+    let desk = Desk::signed_in([renewed(2)]);
+    let moment = std::time::Duration::from_millis(100);
+    *desk.helper.renews_in.lock().unwrap() = 6 * moment;
+    desk.at(HOUR);
+    let app = Arc::new(desk.app());
+    let renewing = std::thread::spawn({ let app = app.clone(); move || app.access(0).map(|access| access.token) });
+    while desk.asked().is_empty() {
+        std::thread::yield_now();
+    }
+    app.settle(moment).unwrap();
+    assert_eq!(desk.record()["refresh"], "refresh-2", "the process ends here");
+    assert_eq!(renewing.join().unwrap(), Ok("access-2".into()));
+    desk.at(2 * HOUR);
+    assert_eq!((code(app.access(0)), desk.asked().len()), ("core.chatgpt.noAnswer".into(), 1));
+}
+
+#[test]
+fn a_copy_of_the_app_gives_no_token_after_a_sign_out_in_another_one() {
+    for mac in [true, false] {
+        let desk = Desk::new([Some(signed_in(json!(true))), Some(json!({ "revoked": true })), Some(signed_in(json!(true)))]);
+        let desk = if mac { desk.on_a_mac() } else { desk };
+        let ((_, one), (known, other)) = (started(&desk), started(&desk));
+        assert!(!other.status(false).unwrap().signed_in);
+        one.sign_in(false, &|_| Ok(())).unwrap();
+        assert_eq!((other.status(false).unwrap().signed_in, other.access(0).unwrap().token.as_str()), (true, "access-1"));
+        one.sign_out(&|| ()).unwrap();
+        assert_eq!((code(other.access(0)), other.status(false).unwrap().signed_in), ("core.chatgpt.signedOut".into(), false));
+        assert!(!known.look_up("OPENSKYDIVE_CHATGPT").unwrap().contains("access-1"));
+        assert_eq!([other.changed_elsewhere(), other.changed_elsewhere(), one.changed_elsewhere()], [true, false, false], "told once");
+        other.sign_in(false, &|_| Ok(())).unwrap();
+        assert_eq!(one.access(0).unwrap().token, "access-1");
+    }
+}
+
+/// Another program takes the lock again and again, for a moment each time.
+#[test]
+fn an_app_that_ends_saves_its_sign_in_although_the_lock_is_taken_now_and_then() {
+    for round in 0..12 {
+        let desk = Desk::new([Some(signed_in(json!(true))), renewed(2)]).on_a_mac();
+        let (_, app) = started(&desk);
+        app.sign_in(false, &|_| Ok(())).unwrap();
+        *desk.vault.refuses_after.lock().unwrap() = Some(1);
+        assert_eq!(desk.at(HOUR).now.load(Ordering::SeqCst), NOW + HOUR);
+        assert_eq!((app.access(0).unwrap().token.as_str(), desk.record()["refresh"].as_str()), ("access-2", Some("refresh-1")));
+        let (other, over) = (std::fs::File::open(desk.folder.path().join("chatgpt.lock")).unwrap(), AtomicU64::new(0));
+        std::thread::scope(|scope| {
+            scope.spawn(|| while over.load(Ordering::SeqCst) == 0 {
+                other.lock().unwrap();
+                other.unlock().unwrap();
+            });
+            let saved = app.settle(std::time::Duration::from_secs(5));
+            over.store(1, Ordering::SeqCst);
+            assert_eq!((saved, desk.record()["refresh"].as_str()), (Ok(()), Some("refresh-2")), "round {round}");
+        });
+    }
+}
+
+#[test]
+fn a_mark_that_is_gone_or_cannot_be_read_costs_no_sign_in_that_is_not_saved_yet() {
+    for gone in [true, false] {
+        let desk = Desk::new([Some(signed_in(json!(true))), renewed(2)]).on_a_mac();
+        let (_, app) = started(&desk);
+        app.sign_in(false, &|_| Ok(())).unwrap();
+        *desk.vault.refuses_after.lock().unwrap() = Some(1);
+        assert_eq!((app.access(desk.at(HOUR).now.load(Ordering::SeqCst)).unwrap().token.as_str(), desk.record()["refresh"].as_str()), ("access-2", Some("refresh-1")));
+        let mark = desk.folder.path().join("chatgpt.mark");
+        std::fs::remove_file(&mark).unwrap();
+        if !gone {
+            std::fs::create_dir(&mark).unwrap(); // reading it fails
+        }
+        assert_eq!(app.changed_elsewhere(), gone);
+        assert_eq!((app.settle(std::time::Duration::from_secs(5)), desk.record()["refresh"].as_str()), (Ok(()), Some("refresh-2")));
+    }
+}
+
+#[test]
+fn a_sign_out_in_another_copy_counts_over_what_could_not_be_saved() {
+    let desk = Desk::new([Some(signed_in(json!(true))), renewed(2), Some(json!({ "revoked": true }))]).on_a_mac();
+    let (_, app) = started(&desk);
+    app.sign_in(false, &|_| Ok(())).unwrap();
+    *desk.vault.refuses_after.lock().unwrap() = Some(1);
+    app.access(desk.at(HOUR).now.load(Ordering::SeqCst)).unwrap();
+    desk.app().sign_out(&|| ()).unwrap();
+    assert!(!app.status(false).unwrap().signed_in);
+    assert_eq!((app.settle(std::time::Duration::ZERO), desk.record()["refresh"].as_str()), (Ok(()), None));
 }
