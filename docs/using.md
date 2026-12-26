@@ -60,7 +60,9 @@ asks before each step that types, pastes, drops something or presses a button th
 while its terminal pane is open), Script Editor and Automator on macOS, and the Run dialog and PowerShell ISE on
 Windows. The question shows the whole typed command, and **Allow** stays greyed out until all of it was on screen. For text from
 the clipboard, a dropped file or a Run button, it says that it cannot show what would run. When openSkydive cannot tell
-which app the input goes to, or whether that app runs commands, it asks too. It does not ask again for the Enter right
+which app the input goes to, or whether that app runs commands, it asks too. Two such steps are not run, and the agent
+is told why: one that names its app by a number of an earlier list, and one for which the open apps could not be read
+within ten seconds. It does not ask again for the Enter right
 after a typed command that you allowed, in the same place, nor for the later clicks of repeated clicking that you agreed to. It also asks
 when one step both does something that may open a developer tool's terminal pane, such as a shortcut or a click on a
 button, and then types.

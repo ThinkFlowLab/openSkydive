@@ -450,7 +450,7 @@ async def test_the_enter_is_asked_about_after_a_command_that_may_be_there_in_par
 
 # --- when the apps are read --------------------------------------------------------------------------------------------
 
-async def test_apps_that_take_too_long_to_read_are_asked_about(monkeypatch):
+async def test_a_step_is_not_run_when_the_apps_take_too_long_to_read(monkeypatch):
     monkeypatch.setattr(authorizer, "READ_APPS_S", 0.05)
     steps = Steps("text area Note", confirm=False)
 
@@ -458,8 +458,8 @@ async def test_apps_that_take_too_long_to_read_are_asked_about(monkeypatch):
         time.sleep(0.4)
         return MAC
     steps.authorize._commands._read = slow  # noqa: SLF001
-    await steps.step("Write", 'computer.app("Notes").type_text("Milk")')
-    assert steps.questions
+    assert await steps.step("Write", 'computer.app("Notes").type_text("Milk")') == authorizer.APPS_NOT_READ
+    assert not steps.questions
 
 
 async def test_the_bridge_goes_on_while_a_step_waits_for_the_apps_to_be_read(monkeypatch):
@@ -479,8 +479,7 @@ async def test_the_bridge_goes_on_while_a_step_waits_for_the_apps_to_be_read(mon
         ticks += 1
     go.set()
     assert reading.is_set() and ticks > 5
-    await step
-    assert steps.questions  # not read in time: it is asked about
+    assert await step == authorizer.APPS_NOT_READ and not steps.questions
 
 
 async def test_an_instruction_that_comes_while_the_apps_are_read_drops_the_step():

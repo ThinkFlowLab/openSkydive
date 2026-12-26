@@ -12,6 +12,7 @@ import time
 import pytest
 
 from openskydive_bridge import authorizer
+from openskydive_bridge.arbiter import pause_button, resume_button
 from openskydive_bridge.plan_steps import risky_chord
 from openskydive_bridge.runs_commands import Apps, Kind, names
 from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
@@ -50,15 +51,45 @@ class Run:
 
 # --- which app a number is -------------------------------------------------------------------------------------------
 
-@MISJUDGED
 @pytest.mark.parametrize("code", [
     pytest.param(TYPE.format(3), id="typing into Notepad"),
     pytest.param("app = computer.app(1)\np = app.point((800, 1000), window=1)\nprint(app.click(at=p, window=1).status)",
                  id="a click in a folder"),
 ])
 async def test_an_app_whose_number_this_task_has_not_listed_is_not_taken_for_a_terminal(code):
-    """The number came from the task before, or from openSkydive's own list, which the Authorizer is not shown."""
-    assert await Run().asked(code) == 0
+    """The number came from the task before. The person could not tell which app it is either: the model is told to say."""
+    run = Run()
+    why = await run.step("Go on", code)
+    assert run.questions == [] and why.startswith("Not run: app number") and "computer.list_apps()" in why
+
+
+async def test_a_step_that_only_looks_or_scrolls_runs_without_a_list():
+    run = Run()
+    assert await run.step("Look", "print(computer.app(3).read())") is None
+    assert await run.step("Scroll", "computer.app(3).scroll(0, 3)") is None
+
+
+@pytest.mark.parametrize("number", [3, 4], ids=["Notepad", "Windows Terminal"])
+async def test_a_number_ends_with_its_driver_session(number):
+    """A pause and a reset of the driver's worker number the apps anew: 3 may be the terminal now."""
+    run = Run()
+    await run.list_apps()
+    run.arbiter.signal(pause_button("Paused"))
+    run.arbiter.signal(resume_button())
+    assert "app number" in await run.step("Go on", TYPE.format(number))
+    await run.list_apps()
+    run.step._kept.clear()  # noqa: SLF001 - as Worker.reset does, once the driver confirms it
+    assert "app number" in await run.step("Go on", TYPE.format(number))
+    await run.list_apps()
+    assert await run.asked(TYPE.format(number)) == (number == 4)
+
+
+async def test_a_list_that_a_reset_overtook_gives_no_numbers():
+    run = Run()
+    assert await run.step("List the apps", LIST) is None
+    run.step._kept.clear()  # noqa: SLF001
+    run.step.step_ended("tool_result", {"result": LISTED})
+    assert "app number" in await run.step("Go on", TYPE.format(3))
 
 
 async def test_the_same_step_after_the_apps_were_listed_is_not_asked_about():
@@ -107,14 +138,39 @@ def test_a_console_program_counts_as_the_app_in_front_and_by_its_name(tmp_path):
 
 # --- the time a check takes ------------------------------------------------------------------------------------------
 
-@MISJUDGED
 async def test_a_check_that_takes_too_long_does_not_become_a_question(monkeypatch):
     monkeypatch.setattr(authorizer, "READ_APPS_S", 0.05)
 
     def slow():
         time.sleep(0.3)
         return ORDINARY
-    assert await Run(slow).asked('computer.app("Notepad").type_text("Milk")') == 0
+    run = Run(slow)
+    why = await run.step("Go on", 'computer.app("Notepad").type_text("Milk")')
+    assert run.questions == [] and why == authorizer.APPS_NOT_READ
+
+
+async def test_a_slow_first_check_goes_on_and_the_next_step_has_its_answer(monkeypatch):
+    """What takes long is the first read. Tried again, the step does not begin that one anew, and is judged by a new one."""
+    monkeypatch.setattr(authorizer, "READ_APPS_S", 0.2)
+    reads, together = [], []
+
+    def slow():
+        reads.append(len(reads))
+        together.append(1)
+        assert len(together) == 1  # never two at a time
+        time.sleep(0.3 if reads == [0] else 0)
+        together.pop()
+        return ORDINARY
+    run, code = Run(slow, confirm=False), 'computer.app("Windows Terminal").type_text("ls")'
+    assert await run.step("Go on", code) == authorizer.APPS_NOT_READ
+    assert await run.asked(code) == 1 and reads == [0, 1]
+
+
+async def test_the_first_check_begins_before_the_models_first_step():
+    reads = []
+    run = Run(lambda: reads.append(1) or ORDINARY)
+    assert await run.step.may_look("print(computer.list_apps())") is None
+    assert await run.asked('computer.app("Notepad").type_text("Milk")') == 0 and len(reads) == 2
 
 
 async def test_a_terminal_is_asked_about_or_left_alone_when_the_check_takes_too_long(monkeypatch):

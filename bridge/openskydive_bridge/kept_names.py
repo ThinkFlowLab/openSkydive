@@ -34,9 +34,11 @@ class KeptNames:
 
     def __init__(self) -> None:
         self._allowed: StoredStep | None = None  # the step allowed last: a reset under way does not undo that
+        self.cleared = 0  # how many resets: the driver's app numbers, too, are other ones after each
         self.clear()
 
     def clear(self) -> None:
+        self.cleared += 1
         self._names: set[str] = set()  # every name calls used or bound
         self._other: set[str] = set()  # the ones bound to something else than a look, a plain value or an import
         self._plain: set[str] = {"computer"}
