@@ -5,10 +5,11 @@
 It starts the bridge as the app does, opens two Chrome windows with pages of its own, sends the commands of
 ``instant_commands.STEPS`` one after another in one conversation, and asks the pages what they show. A stand-in for the
 model counts what reaches it. It sends real keys to the front window: hands off while it runs. ``DIR`` gets a picture of
-the screen after each command, a film of the run and ``steps.jsonl``.
+the screen after each command, a film of the run, ``steps.jsonl`` and ``tree.txt``.
 """
 
 import argparse
+import asyncio
 import json
 import os
 import queue
@@ -26,6 +27,8 @@ from PIL import Image, ImageGrab  # noqa: E402
 from bridge_task import ENDINGS, Bridge, answer_for  # noqa: E402
 from instant_commands import STEPS, Seen, Step, Window, faults, nothing  # noqa: E402
 from instant_pages import Browser  # noqa: E402
+from openskydive_bridge.instant import build_look_code, desktop_target_reader  # noqa: E402
+from openskydive_bridge.real_desktop import ComputerUseDesktop  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 TASK = "instant"
@@ -122,6 +125,24 @@ def tried(step: Step, bridge: Bridge, browser: Browser, model: ScriptedModel, la
             "model_calls": len(model.requests) - asked, "front": asdict(browser.window().front)}
 
 
+async def tree() -> str:
+    """What the driver shows of the window in front. It says why a control was not found by its name."""
+    read, desktop = desktop_target_reader(), ComputerUseDesktop()
+    target = read() if read is not None else None
+    code = build_look_code(target) if target is not None else None
+    if code is None:
+        return f"No window to read: {target}"
+    try:
+        began, texts = time.monotonic(), []
+        async with desktop.turn():
+            for title in ("The first read", "The second read"):
+                answer = await desktop.call(title, code)
+                texts += [f"{title}, {time.monotonic() - began:.2f} s", *(block.get("text", "") for block in answer["content"])]
+        return "\n".join(texts)
+    finally:
+        await desktop.close()
+
+
 def run(out: Path, extra: tuple[str, ...]) -> int:
     model = ScriptedModel([])
     os.environ.update(model.env)
@@ -143,6 +164,8 @@ def run(out: Path, extra: tuple[str, ...]) -> int:
         finally:
             bridge.close()
             model.close()
+            browser.show("Two")
+            (out / "tree.txt").write_text(asyncio.run(tree()), encoding="utf-8")
             browser.close()
             film.save(out / "film.gif")
     print(f"{len(STEPS) - failed} of {len(STEPS)} commands did what they say")

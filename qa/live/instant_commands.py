@@ -20,6 +20,8 @@ class Tab:
     loaded: float = 0.0
     text: str = ""
     focused: bool = True  # whether keys reach the page, and not the browser's own fields
+    pressed: tuple[str, ...] = ()  # the names of the buttons and links pressed since the page loaded
+    ticked: tuple[str, ...] = ()  # the names of the checkboxes that are ticked
 
 
 @dataclass(frozen=True)
