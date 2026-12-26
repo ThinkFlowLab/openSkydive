@@ -581,12 +581,12 @@ fn the_local_model_off_is_a_warning_with_its_reason_and_the_guide_for_this_insta
     let off = LocalModel {
         locate: false,
         watch_and_click: false,
-        reason: Some("no local model backend: PyTorch is not installed (torch missing)".into()),
+        reason: Some("PyTorch is not installed (torch missing)".into()),
         ..on()
     };
     let installed = with_local_model(Some(off.clone()), false);
     assert_eq!(installed.status, Status::Warn);
-    assert_eq!(installed.text.english(), "Fast local model: off: no local model backend: PyTorch is not installed (torch missing).");
+    assert_eq!(installed.text.english(), "Fast local model: off: PyTorch is not installed (torch missing).");
     assert!(installed.fix.unwrap().english().ends_with("docs/local-model.md#with-the-installed-app"));
     let checkout = with_local_model(Some(off), true);
     assert!(checkout.fix.unwrap().english().ends_with("#1-install-a-backend-into-the-bridges-environment-in-a-checkout"));

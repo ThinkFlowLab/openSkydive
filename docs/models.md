@@ -93,10 +93,10 @@ own API, choose **OpenAI**.
 
 ## Run the agent on a local model
 
-openSkydive can send its requests to a model served by Ollama or LM Studio on your computer. The model must
-accept images and call tools. On 2026-12-22 we tested Qwen3.5 9B (`qwen3.5:9b`, about 7 GB to download)
-with Ollama 0.40.25 on a Mac Studio (M5 Max, 36 GB). The Calculator and form runs used Private
-mode, which limits the agent to one app:
+openSkydive can send its requests to a model served by Ollama or LM Studio on your computer. You install and
+start that server yourself, and it must be running while a task runs. The model must accept images and call
+tools. On 2026-12-22 we tested Qwen3.5 9B (`qwen3.5:9b`, about 7 GB to download) with Ollama 0.40.25 on a
+Mac Studio (M5 Max, 36 GB). The Calculator and form runs used Private mode, which limits the agent to one app:
 
 | Task | Finished | Time |
 | --- | --- | --- |

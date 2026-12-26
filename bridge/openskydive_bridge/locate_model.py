@@ -6,9 +6,10 @@ The model is GUI-Actor-2B, from the same files on every machine (``locate_weight
 * **PyTorch**, wherever ``torch`` and ``transformers`` are installed: CUDA, Apple's MPS or the
   CPU, chosen when it loads (``locate_torch``).
 
-By default the first that can run here, in that order; ``OPENSKYDIVE_LOCATE_BACKEND`` names one
-(``mlx``, ``torch``). Both need numpy and Pillow. With none, the ``locate`` tool is not offered
-and the agent works from the app's tree as before. ``OPENSKYDIVE_LOCATE=off`` turns it off.
+By default the first that can run here, in that order (only PyTorch where the machine is not Apple
+silicon); ``OPENSKYDIVE_LOCATE_BACKEND`` names one (``mlx``, ``torch``). Both need numpy and Pillow.
+With none, the ``locate`` tool is not offered and the agent works from the app's tree as before.
+``OPENSKYDIVE_LOCATE=off`` turns it off.
 
 Choosing is cheap (installed packages, files there with their pinned sizes). Loading is not:
 the files' content is checked against the pinned SHA-256, only those files are staged, and the
@@ -164,6 +165,17 @@ def _why_not_transformers(text: str | None) -> str | None:
     return Message("local.transformers", version=text, **needs) if text else Message("local.noTransformers", **needs)
 
 
+def _apple_silicon(system: str, machine: str) -> bool:
+    return system == "darwin" and machine == "arm64"
+
+
+def _kinds(wanted: str, system: str, machine: str) -> tuple[str, ...]:
+    """The backends to try, in order: the one named, or those this machine could run."""
+    if wanted != "auto":
+        return (wanted,)
+    return ("mlx", "torch") if _apple_silicon(system, machine) else ("torch",)
+
+
 def gpu_present(system: str = sys.platform, machine: str | None = None,
                 which: Callable[[str], str | None] = shutil.which) -> bool:
     """Whether this machine has a GPU PyTorch could use, told without importing torch.
@@ -189,7 +201,7 @@ def _why_not(kind: str, system: str, machine: str, installed: Callable[[str], bo
     """Why this backend cannot be used here, or None. ``runs``: PyTorch has something to run on, a GPU or the CPU by
     name; asked before it is installed too, so that nobody downloads gigabytes to be told so afterwards."""
     if kind == "mlx":
-        if system != "darwin" or machine != "arm64":
+        if not _apple_silicon(system, machine):
             return Message("local.mlxElsewhere", system=f"{system}/{machine}")
         needed = {"mlx": "mlx", "mlx_vlm": "mlx-vlm", "numpy": "numpy", "PIL": "Pillow"}
         missing = [package for module, package in needed.items() if not installed(module)]
@@ -227,7 +239,7 @@ def choose(
     def runs() -> bool:
         return cpu_named(env) or (gpu() if gpu is not None else gpu_present(system, machine))
 
-    for kind in ("mlx", "torch") if wanted == "auto" else (wanted,):
+    for kind in _kinds(wanted, system, machine):
         why = _why_not(kind, system, machine, installed, version, runs)
         if why is not None:
             reasons.append(why)
@@ -236,7 +248,7 @@ def choose(
         if isinstance(folder, Unavailable):
             return folder
         return OnFirstUse(f"gui-actor-2b-{kind}", lambda kind=kind: _load(kind, folder, env, manifest))
-    return Unavailable(Message("local.noBackend", why=reduce(lambda first, second: Message("local.both", first=first, second=second), reasons)))
+    return Unavailable(reduce(lambda first, second: Message("local.both", first=first, second=second), reasons))
 
 
 def _load(kind: str, folder: Path, env: Mapping[str, str], manifest: Mapping[str, Pinned]) -> Backend:

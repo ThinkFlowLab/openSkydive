@@ -61,6 +61,7 @@ aria-label: Qwen setup
 Advanced · Environment variables
 DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
 Click helper on this computer (fast local model)
+Finds things on the screen for the agent, such as “the blue button”. It mainly speeds up repeated clicking. It is optional and runs on this computer without a server.
 Fast local model: on (locate and watch_and_click).
 Check the whole setup
 Check setup
@@ -424,6 +425,7 @@ Your notes stay here, and none goes with any request.
 + DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
 + Missing DASHSCOPE_API_KEY.
 + Click helper on this computer (fast local model)
++ Finds things on the screen for the agent, such as “the blue button”. It mainly speeds up repeated clicking. It is optional and runs on this computer without a server.
 + Fast local model: on (locate and watch_and_click).
 + Check the whole setup
 + Check setup
@@ -1202,6 +1204,7 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Advanced · Environment variables
 + DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
 + Click helper on this computer (fast local model)
++ Finds things on the screen for the agent, such as “the blue button”. It mainly speeds up repeated clicking. It is optional and runs on this computer without a server.
 + Fast local model: on (locate and watch_and_click).
 + Check the whole setup
 + Check setup
@@ -1460,7 +1463,6 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Check · The speech models are already downloading.
 + Check · turned off with E1
 + Check · E1=E1: use auto, mlx or torch
-+ Check · no local model backend: E1
 + Check · E1; E1
 + Check · MLX needs Apple silicon, not E1
 + Check · MLX is not installed (E1 missing)
@@ -1575,6 +1577,7 @@ aria-label: Qwen setup
 Advanced · Environment variables
 DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
 Click helper on this computer (fast local model)
+Finds things on the screen for the agent, such as “the blue button”. It mainly speeds up repeated clicking. It is optional and runs on this computer without a server.
 Fast local model: off: no reason given.
 To turn on the fast local model, see docs/local-model.md
 Check the whole setup

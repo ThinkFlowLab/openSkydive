@@ -2,6 +2,16 @@
 
 # The local model (`locate`, `watch_and_click`)
 
+This page is about the click helper, which needs no server. It is separate from the model that runs your tasks:
+
+| | The model that runs your tasks | The click helper (this page) |
+| --- | --- | --- |
+| Job | Plans the task and chooses each step | Finds a described target, mainly for repeated clicking |
+| Server | One that you run: Ollama, LM Studio or another OpenAI-compatible server | None: openSkydive loads the model on this computer |
+| You install | The server, and a model in it | The model's files; on Windows and Linux also PyTorch; on Linux also RapidOCR, for [repeated clicking](#turning-it-on) |
+| Needed | Yes, unless you use a cloud model | No |
+| Setup | [Run the agent on a local model](models.md#run-the-agent-on-a-local-model) | [With the installed app](#with-the-installed-app) |
+
 The agent (v2, the default) can find a described target ("the third star") in an
 app's window with a vision model that runs on this machine: GUI-Actor-2B
 (`microsoft/GUI-Actor-2B-Qwen2-VL`). The bridge offers the `locate` tool only when a backend for

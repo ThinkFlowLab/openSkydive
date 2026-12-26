@@ -576,12 +576,20 @@ your own computer with no key. See [Models](docs/models.md). If you have a ChatG
 
 ### Can it run with a local model?
 
-Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer, unless you
-enter another computer's address. See
+Yes, on a model server you run yourself. Install Ollama or LM Studio, download a model there and keep the
+server running, on this computer or another one of yours. Then pick it in Settings → Models. Model calls stay
+on your computer, unless you enter another computer's address. See
 [what we tested and the limits](docs/models.md#run-the-agent-on-a-local-model). The model setting
 does not cover your voice. With **Dictation** it stays on your Mac on macOS, and on Windows the speech recognition may
 send it to Microsoft. Cloud voice sends it to the voice provider, even with a local model; **Local ASR + Chat** sends only
 its text, to the chat server you set up. Type the task to keep it local. See [What leaves your computer](#what-leaves-your-computer).
+
+The **click helper** (fast local model) is a separate, optional model that needs no server. It finds things on
+the screen for the agent, such as "the blue button", and can click them repeatedly. openSkydive loads it on
+this computer. You download its files yourself; on Windows and Linux you also install PyTorch, and it expects
+an NVIDIA card. On Linux, repeated clicking also needs RapidOCR. Today the click helper mainly speeds up
+repeated clicking. Tasks still run on the model you chose in Settings → Models.
+[Set up the click helper](docs/local-model.md#with-the-installed-app)
 
 ### Can I try it without a key?
 

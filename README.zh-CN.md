@@ -497,7 +497,9 @@ flowchart TB
 
 ### 能用本地模型吗？
 
-可以。在 Settings → Models 里选择 Ollama 或 LM Studio，模型调用就会留在你的电脑上，除非你填写了另一台电脑的地址。见[我们测试过什么，以及有哪些限制](docs/models.md#run-the-agent-on-a-local-model)。模型设置不影响语音。使用 **Dictation**（听写）时，在 macOS 上语音留在你的 Mac 上；在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。云端语音会把你的声音发送给语音服务商，使用本地模型时也一样；**Local ASR + Chat** 只把文字发送给你配置的聊天服务器。想留在本地，请打字输入任务。见[哪些内容会离开你的电脑](#哪些内容会离开你的电脑)。
+可以，但模型服务需要你自己运行。先安装 Ollama 或 LM Studio，在里面下载模型，并让服务保持运行；它可以在这台电脑上，也可以在你的另一台电脑上。然后在 Settings → Models 里选择它。模型调用会留在你的电脑上，除非你填写了另一台电脑的地址。见[我们测试过什么，以及有哪些限制](docs/models.md#run-the-agent-on-a-local-model)。模型设置不影响语音。使用 **Dictation**（听写）时，在 macOS 上语音留在你的 Mac 上；在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。云端语音会把你的声音发送给语音服务商，使用本地模型时也一样；**Local ASR + Chat** 只把文字发送给你配置的聊天服务器。想留在本地，请打字输入任务。见[哪些内容会离开你的电脑](#哪些内容会离开你的电脑)。
+
+**本机点击助手**（快速本地模型）是另一个可选模型，不需要服务器。它帮智能体在屏幕上找到目标，例如“蓝色按钮”，还可以连续点击。openSkydive 在这台电脑上直接加载它。模型文件需要你自己下载；在 Windows 和 Linux 上还要安装 PyTorch，并且默认需要 NVIDIA 显卡。在 Linux 上，连续点击还需要 RapidOCR。它目前主要加快连续点击，任务仍由你在 Settings → Models 里选择的模型执行。[设置本机点击助手](docs/local-model.md#with-the-installed-app)（英文）
 
 ### 没有密钥能试用吗？
 

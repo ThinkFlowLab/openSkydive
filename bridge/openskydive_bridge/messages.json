@@ -436,7 +436,6 @@
   "local": {
     "switchedOff": "turned off with {variable}",
     "badChoice": "{variable}={value}: use auto, mlx or torch",
-    "noBackend": "no local model backend: {why}",
     "both": "{first}; {second}",
     "mlxElsewhere": "MLX needs Apple silicon, not {system}",
     "mlxMissing": "MLX is not installed ({names} missing)",
