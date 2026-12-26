@@ -80,8 +80,8 @@ WINDOWS_ALWAYS = names(
     ("Command Prompt", "命令提示符", "Windows PowerShell", "Windows PowerShell (x86)", "PowerShell", "PowerShell 7",
      "PowerShell 7 (x64)", "Windows PowerShell ISE", "Windows PowerShell ISE (x86)", "Terminal", "Windows Terminal",
      "终端", "Windows 终端", "Run", "运行", "Git Bash"))
-# Start and the search box start a typed line without a console, and so does Explorer's address bar, but only while it is
-# open for typing: a folder's files, the names given to them and the desktop take no commands. Files, then shown names.
+# Start and the search box start a typed line without a console, and so does Explorer's address bar, but only while it
+# is open for typing: a folder's files, their names and the desktop take no commands. Files, then shown names.
 WINDOWS_EXPLORER = names(("explorer",), ("File Explorer", "Windows Explorer", "文件资源管理器", "Windows 资源管理器"))
 WINDOWS_LAUNCHERS = names(("SearchHost", "SearchApp", "SearchUI", "StartMenuExperienceHost",
                            "PowerToys.PowerLauncher", "Microsoft.CmdPal.UI"))

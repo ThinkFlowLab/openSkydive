@@ -156,7 +156,8 @@ class WindowsApps:
         fields = {window: system.field(window) for window in windows if window.pid in explorers}
         lines = {window for window, field in fields.items() if field is Field.LINE}
         typed_into = {window.pid for window in lines}
-        launchers = typed_into | {pid for pid, process in processes.items() if stem(process.program) in WINDOWS_LAUNCHERS}
+        launchers = typed_into | {
+            pid for pid, process in processes.items() if stem(process.program) in WINDOWS_LAUNCHERS}
         hosted = launchers | explorers  # what is started from these is none of their own
         shown = {window.pid for window in windows}
         commands = {window.pid for window in windows if window.pid not in hosted
@@ -195,15 +196,17 @@ class WindowsApps:
         # A developer tool's window titles name it too: they are what the driver may show it by.
         # Explorer is one too: a key or a click may open its address bar.
         developer = {pid for pid in quiet if pid in explorers or named(pid) & WINDOWS_HOSTS}
-        hosts = names(WINDOWS_HOSTS, () if typed_into else WINDOWS_EXPLORER, *map(named, developer), _titles(w for w in others if w.pid in developer)) - running
+        hosts = names(WINDOWS_HOSTS, () if typed_into else WINDOWS_EXPLORER, *map(named, developer),
+                      _titles(w for w in others if w.pid in developer)) - running
         return Apps(
             commands=running,
-            launchers=names(WINDOWS_LAUNCHER_NAMES, WINDOWS_EXPLORER if typed_into else (), _titles(w for w in others if w.pid in launchers),
+            launchers=names(WINDOWS_LAUNCHER_NAMES, WINDOWS_EXPLORER if typed_into else (),
+                            _titles(w for w in others if w.pid in launchers),
                             *map(named, launchers)),
             hosts=hosts,
             naming=Field.NAME in fields.values(),
-            files=names(WINDOWS_EXPLORER, _titles(w for w in windows if w.pid in explorers and w.kind != WINDOWS_DIALOG),
-                        *map(named, explorers)),
+            files=names(WINDOWS_EXPLORER, *map(named, explorers),
+                        _titles(w for w in windows if w.pid in explorers and w.kind != WINDOWS_DIALOG)),
             others=names(menu[False], _titles(w for w in others if w.pid not in launchers),
                          *map(named, quiet)) - hosts,
             open=bool(sessions or [window for window in run_now if window.pid not in own_windows]),
@@ -401,11 +404,11 @@ class System:
         return self._window(handle) if handle else None
 
     def field(self, window: Window) -> Field | None:
-        """What one of Explorer's windows has open for typing. While a menu is open a letter chooses in it. Else only two
-        fields start what they are given: the Run dialog's and that of a folder's address bar, which is hidden until a
-        click or a key opens it. A name being changed has a field in the file list; the search box has none of this kind. (Seen on Windows 10, 12-26, in a file
-        dialog, which has the same parts.) Windows 11 draws its address bar without such a field: there only the focus
-        in the file list says that it is not open."""
+        """What one of Explorer's windows has open for typing. While a menu is open a letter chooses in it. Else only
+        two fields start what they are given: the Run dialog's and that of a folder's address bar, which is hidden until
+        a click or a key opens it. A name being changed has a field in the file list; the search box has none of this
+        kind. (Seen on Windows 10, 12-26, in a file dialog, which has the same parts.) Windows 11 draws its address bar
+        without such a field: there only the focus in the file list says that it is not open."""
         about = self._focus(window.handle)
         if about is None or about.flags & 0x4:  # GUI_INMENUMODE
             return Field.LINE

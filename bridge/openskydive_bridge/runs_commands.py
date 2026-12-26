@@ -110,14 +110,14 @@ _IN_FILES = _OPENS_NOTHING | {chord(key) for key in (
     *(before + key for before in ("", "shift+", "ctrl+") for key in ("left", "right", "up", "down", "home", "end",
                                                                      "pageup", "pagedown", "page_up", "page_down")))}
 # For the model, in place of a question: what is unclear here is how the call is written, which only it can change.
-MAY_HAVE_MOVED = ("Not run: a click or a shortcut in this call may move the keyboard to a place that runs what is typed as "
-                  "a command, so openSkydive cannot tell where the text would go. Send the click or shortcut in a call of "
-                  "its own, then type in the next call.")
-NOT_NAMED = ("Not run: this call does not show which app gets its input, and that may be one that runs it as a command. "
-             "Write the app in this call, as in computer.app(\"its name\").type_text(...), and a place as a point or an "
-             "element of that app.")
-NOT_OPEN = ("Not run: openSkydive finds no open app with this name, so it cannot tell what the app does with input. Open it "
-            "in a call of its own, or take its name from computer.list_apps(), then send the input in the next call.")
+MAY_HAVE_MOVED = ("Not run: a click or a shortcut in this call may move the keyboard to a place that runs what is "
+                  "typed as a command, so openSkydive cannot tell where the text would go. Send the click or shortcut "
+                  "in a call of its own, then type in the next call.")
+NOT_NAMED = ("Not run: this call does not show which app gets its input, and that may be one that runs it as a "
+             "command. Write the app in this call, as in computer.app(\"its name\").type_text(...), and a place as a "
+             "point or an element of that app.")
+NOT_OPEN = ("Not run: openSkydive finds no open app with this name, so it cannot tell what the app does with input. "
+            "Open it in a call of its own, or take its name from computer.list_apps(), then send the input in the next call.")
 SOME_APP = Message("ask.someApp")
 # Roles of an element that a click only puts the focus or the cursor in; any other (a button, a menu item) may act.
 _CLICK_IS_FOCUS = ("text area", "text field", "edit", "text entry", "text", "static text", "document", "scroll area",
@@ -307,7 +307,8 @@ class CommandInput:
         kind = _kind(app, apps)
         if kind is not Kind.UNLISTED:
             return kind
-        if apps == UNREAD or self._ids.get(app.selector, "") is None or apps.open and plain(app.selector) in self._shown:
+        two_names = self._ids.get(app.selector, "") is None
+        if apps == UNREAD or two_names or apps.open and plain(app.selector) in self._shown:
             return Kind.COMMANDS
         return None if plain(app.selector) in self._open else kind
 
@@ -392,7 +393,7 @@ class CommandInput:
     def _where(self, sites: list[Site], reading: Reading, apps: Apps) -> str:
         named = [app for site in sites for app in self._targets(site, reading)]
         for app in sorted((a for a in named if isinstance(a, App)), key=lambda a: a.selector):
-            if self._kind(app, apps) not in (None, Kind.UNLISTED) and plain(app.selector) in apps.commands | apps.launchers | apps.hosts:
+            if self._kind(app, apps) is not None and plain(app.selector) in apps.commands | apps.launchers | apps.hosts:
                 return self._fit(app.selector)
         if FRONT in named and apps.front is not None and apps.front_name:
             return self._fit(apps.front_name)
