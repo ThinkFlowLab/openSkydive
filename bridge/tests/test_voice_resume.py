@@ -766,3 +766,31 @@ async def test_a_change_that_one_hearing_cut_to_continue_must_be_said_again(make
         assert holder(app) is not None
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("make", [paused_app, hands_paused_app])
+@pytest.mark.parametrize("local, words", [
+    ("OK PLEASE CONTINUE", "OK, please go ahead and continue."), ("好继续吧", "好的，那请你继续吧"), ("JI SHU", "请继续执行任务"),
+])
+async def test_a_polite_continue_that_this_computer_heard_in_part_leaves_no_pause_that_voice_cannot_end(make, local, words):
+    app = await make()
+    try:
+        await sentence(app, local, LiveEvent("heard", text=words), ear("resume", words))
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is None
+    finally:
+        await app.session.close()
+
+
+async def test_the_echo_of_a_number_written_in_words_is_not_lost():
+    app = await paused_app()
+    try:
+        app.live._app_said = {1: "Send 500 dollars? Say yes."}
+        app.live._spotter = FakeSpotter("SEND FIVE HUNDRED DOLLARS SAY YES")
+        await spoken(app)
+        app.live._pending[0].near_playback = True
+        await app.backend.says(LiveEvent("heard", text="say yes"), LiveEvent("turn_done"))
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is None
+    finally:
+        await app.session.close()
