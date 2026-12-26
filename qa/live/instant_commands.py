@@ -125,7 +125,7 @@ class Step:
 
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
-WARM_UP = Step("reset zoom", nothing)  # not judged: it starts the driver, which takes a slow Mac longer than the bridge waits
+WARM_UP = Step("reset zoom", nothing)  # not judged: it starts the driver (instant_live.warm_up)
 STEPS = (
     Step("next tab", shows("Two")),
     Step("next tab", shows("Three")),

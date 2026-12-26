@@ -13,7 +13,7 @@ from typing import Protocol
 from PIL import Image
 
 from bridge_task import ENDINGS, answer_for
-from instant_commands import Seen, Step, Window, faults, nothing
+from instant_commands import WARM_UP, Seen, Step, Window, faults, nothing
 
 TASK = "instant"
 ENDS_WITHIN_S = 40.0  # the first command also starts the driver
@@ -169,6 +169,15 @@ class Session:
 def told(number: int, row: dict) -> str:
     return (f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {row['words']!r} ({row['mode']}) {row['seconds']:.2f} s: "
             f"{'; '.join(row['faults']) or row['said']}")
+
+
+def warm_up(session: Session) -> None:
+    """Says a command that changes nothing until it works, three times at most: a cold Mac can fail the first two."""
+    for number in range(1, 4):
+        row = session.say(WARM_UP)
+        print(f"warm-up: {told(number, row)}", flush=True)
+        if not row["faults"]:
+            return
 
 
 def say_all(session: Session, steps: Iterable[Step], film: Film, picture: Callable[[], Image.Image], out: Path) -> int:
