@@ -449,10 +449,18 @@ describe("models", () => {
     expect(root.querySelector("[data-part=local-model]")?.textContent).toBe("Fast local model: on (locate and watch_and_click).");
   });
 
+  it("says what the click helper is for and that it needs no server, while its state is still being checked", async () => {
+    api.localModelStatus = () => new Promise(() => {});
+    await open("models");
+    const helper = root.querySelector("[data-part=local-model]")!.closest("details")!;
+    expect(helper.textContent).toContain("Finds things on the screen for the agent, such as “the blue button”.");
+    expect(helper.textContent).toContain("runs on this computer without a server");
+  });
+
   it("says why the fast local model is off and where to read how to turn it on", async () => {
     api.localModel = {
       status: "warn",
-      text: "Fast local model: off: no local model backend: PyTorch is not installed (torch missing).",
+      text: "Fast local model: off: PyTorch is not installed (torch missing).",
       fix: "To turn on the fast local model, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app",
       tested: true,
     };

@@ -653,7 +653,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       );
       into.append(
         fold(copy.liveModels, stored.now.taskModel !== "configured", [modes.node]),
-        fold(copy.clickHelper, false, [localModelLine()]),
+        fold(copy.clickHelper, false, [el("p", { class: "hint" }, [copy.aboutClickHelper]), localModelLine()]),
         fold(copy.checkWholeSetup, false, [setupCheck()]),
       );
     },

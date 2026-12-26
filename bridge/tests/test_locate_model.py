@@ -89,10 +89,10 @@ def test_turned_off_means_unavailable_whatever_the_machine(tmp_path):
         assert pick({**env, "OPENSKYDIVE_LOCATE": value}) == Unavailable("turned off with OPENSKYDIVE_LOCATE")
 
 
-def test_with_no_backend_installed_it_says_why_for_each_and_how_to_add_one(tmp_path):
-    found = pick(snapshot(tmp_path), "linux", "aarch64", installed=lambda name: name in ("numpy", "PIL"))
-    assert found == Unavailable("no local model backend: MLX needs Apple silicon, not linux/aarch64; "
-                                "PyTorch is not installed (torch, torchvision, transformers, safetensors missing); "
+@pytest.mark.parametrize(("system", "machine"), [("win32", "AMD64"), ("linux", "aarch64"), ("darwin", "x86_64")])
+def test_where_only_pytorch_can_run_it_names_only_pytorch_and_how_to_add_it(tmp_path, system, machine):
+    found = pick(snapshot(tmp_path), system, machine, installed=lambda name: name in ("numpy", "PIL"))
+    assert found == Unavailable("PyTorch is not installed (torch, torchvision, transformers, safetensors missing); "
                                 f"how to add it: {GUIDE}")
 
 
