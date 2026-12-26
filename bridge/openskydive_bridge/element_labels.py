@@ -261,6 +261,7 @@ class ElementLabels:
         self._current: set[int] | None = None  # the numbers seen since the driver last began anew; None: all of them
         self._app: dict[int, str] = {}  # the app of each number the gate asks about, where the read says one
         self._apps: set[str] = set()  # every app read in this driver session
+        self._by_number: dict[str, str] = {}
         self.highest = 0  # the highest number seen: how many the driver has given
 
     def renumbered(self, working: bool = False) -> None:
@@ -351,6 +352,14 @@ class ElementLabels:
                                            ((n, words[0]) for n, words in reversed(seen.words.items())))
                                      for seen in (self._task, self._earlier))
         return next((n for n, words in latest if words.startswith("button ") and text_inside(words) == number), None)
+
+    def stand_for(self, clicks: dict[str, str]) -> None:
+        self._by_number = clicks
+
+    def as_listed(self, code: str) -> str:
+        for point, element in self._by_number.items():
+            code = code.replace(point, element)
+        return code
 
     def of(self, code: str) -> str:
         """Every label the elements this code names had in the trees seen so far, one line each: what the code surely acts
