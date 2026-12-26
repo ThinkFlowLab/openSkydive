@@ -18,9 +18,12 @@ Apps are keyed as the code names them, ``computer.app(1)`` or ``computer.app("Ca
 read's header gives, so a read by number and a click by name (or the other way round) are the same app.
 """
 
+import ast
+import builtins
 import re
 from dataclasses import dataclass, field
 
+from .app_bindings import App, Element, bound_apps
 from .app_names import AppNames
 from .element_labels import ElementLabels
 from .window_frames import app_of  # the app a read's header names: ``App: "X".`` or ``Window 0: "T", App: "X"``
@@ -71,6 +74,8 @@ _WINDOW_LINE = re.compile(r"^Window \d+\b", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
 _HEADER_ID = re.compile(r"""Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*"(?: \([^()]*\))?; computer\.app\('([^'\\\n]+)'\)""")
 _OTHER_PART = re.compile(r"""App: |Action \[|Element \d+:|Captured text |Scope: application menu|Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: """)
+# A page of ``read_details()``, how the driver gives a tree it deferred: it names its app itself.
+_DETAILS = re.compile(r'Captured interface metadata: \{"application":"((?:[^"\\]|\\.)*)"')
 _WHOLE_LINE = re.compile(r"Tree: (?:full)(?:$|\.)")
 _FAILED = ("ComputerUseError", "Not run", "Stopped", "Error")
 _LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the session's number of an app, and its name
@@ -86,20 +91,6 @@ def names_a_window(text: str) -> bool:
     return shows_window(text) or _WINDOW_LINE.search(text) is not None
 
 
-def ids_of_whole_reads(text: str) -> set:
-    found, named = set(), None
-    for line in text.split("\n"):
-        if header := _HEADER_ID.match(line):
-            named = ("id", header[1].lower())
-        elif line.startswith("Tree: "):
-            if named is not None and _WHOLE_LINE.match(line):
-                found.add(named)
-            named = None
-        elif _OTHER_PART.match(line):
-            named = None
-    return found
-
-
 def names_elements(code: str) -> bool:
     """Whether the code names an element by its number (``app.element(44)``)."""
     return bool(_ELEMENT_NUMBER.search(code))
@@ -111,6 +102,64 @@ def apps_of(code: str) -> set:
     for number, double, single in _APP.findall(code):
         keys.add(("n", int(number)) if number else ("s", (double or single).strip().lower()))
     return keys
+
+
+# The methods of an app or an element whose answer can end with a window's tree.
+_GIVE_TREE = frozenset({"read", "reopen", "click", "scroll", "drag", "gesture", "begin_drag", "type_text", "paste", "press_key",
+                        "focus", "open_menu", "perform_action", "close_window", "read_details",
+                        "perform", "move_to", "move_and_observe", "release"})
+
+
+def apps_used(code: str, names: dict | None = None) -> set | None:
+    """The apps a tree in the code's result can be of, as keys, by the app each handle was made for (app_bindings:
+    ``names``, what earlier calls left); None among them for a handle whose app is not known. None when the code asks the
+    driver for no tree, and one in its result is a text it printed."""
+    names = names or {}
+    try:
+        nodes = list(ast.walk(ast.parse(code)))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    bound = {node.id for node in nodes if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)}
+    bound |= {node.arg for node in nodes if isinstance(node, ast.arg)}
+    bound |= {node.name for node in nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+    asks, unknown = False, False
+    for node in nodes:
+        if isinstance(node, ast.Attribute) and node.attr in _GIVE_TREE:
+            asks, root = True, node.value
+            while isinstance(root, (ast.Attribute, ast.Call, ast.Subscript, ast.Await)):
+                root = root.func if isinstance(root, ast.Call) else root.value
+            if isinstance(root, ast.Name) and root.id != "computer" and root.id not in bound:
+                unknown = unknown or not isinstance(names.get(root.id), (App, Element))
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not hasattr(builtins, node.func.id):
+            asks = True  # a function, or a method kept in a name: one of an earlier call reads what it is given, or its own
+            unknown = unknown or not (node.args or node.keywords or node.func.id in bound)
+    if not asks:
+        return None
+    apps = {None if app is None else ("n", app) if isinstance(app, int) else ("s", app.strip().lower())
+            for app in bound_apps(code, names)}
+    return apps | {None} if unknown or not apps else apps
+
+
+def whole_trees(text: str, blocks: list | None = None) -> list:
+    """The whole trees of a result: for each its app's name and its id, as keys, None where its header gives none.
+    ``blocks``: the texts of the result as the driver sent them. Its trees are blocks of their own, so a header counts only
+    where one begins; in a joined text, at any line. One header is of the one tree after it, also of a deferred one."""
+    found = []
+    for block in [text] if blocks is None else blocks:
+        header, open_ = (None, None), blocks is None
+        for number, line in enumerate(block.split("\n")):
+            if (open_ or not number) and (name := app_of(line)):
+                by_id = _HEADER_ID.match(line)
+                header = ("s", name.lower()), by_id and ("id", by_id[1].lower())
+            elif details := _DETAILS.match(line):
+                header = ("s", details[1].lower()), None
+            elif line.startswith("Tree: "):
+                if _TREE_WHOLE.match(line) and (open_ or header[0] or number < 2):  # ``Element 3:`` and its tree
+                    found.append((header[0], header[1] if _WHOLE_LINE.match(line) else None))
+                header = None, None
+            elif _OTHER_PART.match(line):
+                header = None, None
+    return found
 
 
 def one_app(code: str) -> str | None:
@@ -269,11 +318,12 @@ class IdLedger:
         read = self._same(set(planned.read))
         return all(self._same({app}) & read or ("id", app[1]) in planned.read for app in apps)
 
-    def given(self, code: str, text: str) -> None:
-        """A result given to the model: a whole tree in it makes that app's numbers this session's, whichever call gave
-        it. A read is not the only one: ``app.reopen()`` ends with the tree of the window it opened (12-26). It cannot be
-        an earlier session's tree, printed again: the code's names end with the session. An apps list names the session's
-        app numbers."""
+    def given(self, code: str, text: str, names: dict | None = None, blocks: list | None = None) -> None:
+        """A result given to the model: a whole tree in it makes the numbers of the app its header names this session's,
+        whichever call gave it: ``app.reopen()`` ends with the tree of the window it opened (12-26). The driver does not
+        mark which text of a result is its own and which the code printed, so a tree counts only for an app the code
+        used (``apps_used``; ``names``: what earlier calls left). ``blocks``: the result's texts as the driver sent
+        them. An apps list names the session's app numbers."""
         self._shown = self._shown or bool(text.strip())
         if text.lstrip()[:200].startswith(_FAILED):
             return
@@ -283,19 +333,37 @@ class IdLedger:
                 self.app_names.tell(int(number), name)
         if not shows_window(text):
             return  # only a whole tree the model was given makes the numbers it shows the model's
-        self._read |= ids_of_whole_reads(text)
-        apps = apps_of(code)
-        header = app_of(text)
-        name = ("s", header.strip().lower()) if header else None
-        if len(apps) > 1:  # one code with several apps: the read is of the app its header names, or none known
-            self._read |= {name} if name and self._same({name}) & self._same(apps) else set()
+        apps, trees = apps_used(code, names), whole_trees(text, blocks)
+        if apps is None or not trees:
             return
-        if name is not None:
-            for app in apps:
-                if app[0] == "n":
-                    self._names.setdefault(app, name)
-            apps.add(name)
-        self._read |= apps or {("s", "")}
+        headers = {tree for tree in trees if tree[0] is not None}
+        known = apps - {None}
+        if not headers:  # an element's own read, or a driver that writes no header
+            self._read |= known if len(known) == 1 else set() if known else {("s", "")}
+            return
+        used = headers if None in apps else {  # a handle of an app that is not known may be of any of them
+            (name, id_) for name, id_ in headers if self._listed(name) in map(self._listed, known)}
+        by_id = {id_ for _, id_ in headers if id_ and ("s", id_[1]) in known}
+        if not used and len(known) == len(headers) == 1:
+            (name, _), = headers
+            if by_id or not self._listed_apart(name, *known):  # the header may name the app in another language
+                used = headers
+        self._read |= {key for header in used for key in header if key} | by_id
+        if used and len(known) == 1 and None not in apps:
+            app, = known
+            if app[0] == "n":
+                self._names.setdefault(app, min(used, key=str)[0])
+            self._read.add(app)
+
+    def _listed(self, key: tuple) -> tuple:
+        """The name an app is listed under, for its number or any of its names."""
+        key = self._names.get(key, key)
+        return self._alias.get(key, key)
+
+    def _listed_apart(self, *keys: tuple) -> bool:
+        """Whether these are known to be different apps: each was listed, under another name."""
+        names = {self._listed(key) for key in keys}
+        return len(names) > 1 and names <= {*self._alias.values(), *self._names.values()}
 
     def given_plan(self, app: object, text: str) -> None:
         """A run_plan's report given to the model: it ends with the app's whole tree, read after its last step."""
