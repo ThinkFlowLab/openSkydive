@@ -47,7 +47,7 @@ from .pointer import Box
 from .run import CALL_ENDED, NOTHING_CHANGED, Run
 from .runs_commands import Reader
 
-TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
+TARGET_READ_TIMEOUT_S = 1.0  # for a look at the window in front; a Mac took over 0.3 s while Chrome closed a small window of its own
 BRAIN_PRIVATE = Message("failed.privateMode")
 
 log = logging.getLogger(__name__)

@@ -12,14 +12,14 @@ import pytest
 
 pytest.importorskip("websockets")  # not in every environment that runs these tests
 from websockets.datastructures import Headers  # noqa: E402
-from websockets.exceptions import ConnectionClosedOK  # noqa: E402
+from websockets.exceptions import ConnectionClosedOK, WebSocketException  # noqa: E402
 from websockets.http11 import Response  # noqa: E402
 from websockets.sync.server import serve  # noqa: E402
 
 from tests import live_path  # noqa: E402, F401 - makes qa/live importable
 import instant_browser  # noqa: E402
 import instant_pages  # noqa: E402
-from instant_commands import Tab, Window  # noqa: E402
+from instant_commands import STEPS, Tab, Window  # noqa: E402
 from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
 
@@ -130,6 +130,9 @@ class FakeChrome:
 
     def ask(self, target: dict, method: str, params: dict) -> dict:
         self.asked.append((target["id"], method, params))
+        if method == "Page.close":
+            self.pages.remove(target)
+            raise WebSocketException("the page is gone")
         if method == "Page.navigate":
             target["title"] = params["url"].rsplit("/", 1)[1]
         if method == "Browser.close" and self._never != "quit":
@@ -184,6 +187,8 @@ def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
     assert chrome.asked[2:] == [("Before", "Page.bringToFront", {}),
                                 ("Before", "Input.dispatchMouseEvent", {"type": "mousePressed", **click}),
                                 ("Before", "Input.dispatchMouseEvent", {"type": "mouseReleased", **click})]
+    browser.close_others()
+    assert browser.others() == [] and browser.window().tabs == ("Before", "Three", "Two")
     with urllib.request.urlopen(second[-1]) as answer:
         assert "<title>Three</title>" in answer.read().decode() and answer.headers["Cache-Control"] == "no-store"
     with pytest.raises(urllib.error.HTTPError, match="404"):
@@ -274,7 +279,7 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", "session", "said reset zoom",
                           "browser quits", "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
     assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
-    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{49 - count} of 49 commands did what they say\n"
+    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{len(STEPS) - count} of {len(STEPS)} commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
 
 

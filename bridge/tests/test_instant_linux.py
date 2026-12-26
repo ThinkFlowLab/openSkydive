@@ -1,0 +1,205 @@
+"""The instant commands on Linux: which window is in front there, and how the keys reach that window or none."""
+
+import contextlib
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from openskydive_bridge import instant, session as session_mod, x11
+from openskydive_bridge.driver import Driving
+from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED, NOTHING_SENT, Target, plan
+from openskydive_bridge.protocol import Command, Event
+from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.session import Session
+from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
+
+HI, OTHER = 'Say "hi" - Google Chrome', "Other - Google Chrome"
+CHROME = Target("chrome", window=9, title=HI, program="Google-chrome")
+
+
+@pytest.fixture(autouse=True)
+def no_waits(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+
+
+def tree_of(titles: list[str]) -> str:
+    """What the driver writes above the elements of an app with these windows. test_instant_linux_driver.py compares it."""
+    if len(titles) == 1:
+        return f"Window 0: {json.dumps(titles[0], ensure_ascii=False)}, App: \"Google-chrome\"; computer.app('Google-chrome').read(window=0)."
+    lines = [f"Window {ref}: {json.dumps(title, ensure_ascii=False)} (not expanded); window={ref}" for ref, title in enumerate(titles)]
+    return "\n".join(['App: "Google-chrome".', *lines])
+
+
+class LinuxApp:
+    """An app as the Linux driver gives it: a read names its windows, and a key may change a title."""
+
+    def __init__(self, titles: list[str], after: list[str] | None, refusals: int = 0):
+        self._titles, self._after, self._refusals, self.sent = titles, after, refusals, []
+
+    def read(self, *, view: str) -> SimpleNamespace:
+        if self._titles is None:
+            raise RuntimeError("Application selector has no unique match")
+        return SimpleNamespace(text=tree_of(self._titles) + "\nTree: not expanded.")
+
+    def press_key(self, keys: str, *, window: int) -> None:
+        if self._refusals:
+            self._refusals -= 1
+            raise RuntimeError(f"not ready\n{NOTHING_SENT}")
+        self.sent.append((keys, window))
+        self._titles = self._after
+
+
+def run(words: str, app: LinuxApp) -> list[str]:
+    """The lines that the step for ``words`` prints when it runs on ``app``."""
+    step = plan(words, target=CHROME, scope=EveryApp(), platform="linux")
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": SimpleNamespace(app={"Google-chrome": app}.__getitem__)})  # noqa: S102 - our own generated code
+    return said.getvalue().splitlines()
+
+
+@pytest.mark.parametrize("words, titles, after, sent, said", (
+    ("next tab", [OTHER, HI], [OTHER, "New - Google Chrome"], [("ctrl+tab", 1)], MARKER_VERIFIED),
+    ("next tab", [OTHER, HI], [OTHER, HI], [("ctrl+tab", 1)], MARKER_SENT),
+    ("close this tab", [HI, OTHER], [OTHER], [("ctrl+w", 0)], MARKER_VERIFIED),
+    ("next tab", [HI], None, [("ctrl+tab", 0)], MARKER_SENT),
+    ("zoom in", [HI], ["New"], [("ctrl+=", 0)], MARKER_SENT),
+    ("scroll down a little", [OTHER, HI], [OTHER, HI], [("down", 1)] * 4, MARKER_SENT),
+    ("next tab", [OTHER], [], [], ABORT_PREFIX + "missing"),
+    ("close this tab", [HI, HI], [], [], ABORT_PREFIX + "ambiguous"),
+    ("next tab", ["More: " + HI], [], [], ABORT_PREFIX + "missing"),
+    ("next tab", [OTHER, f'More, App: {HI}'], [], [], ABORT_PREFIX + "missing"),
+    ("next tab", [HI], [OTHER], [("ctrl+tab", 0)], MARKER_VERIFIED),
+    ("next tab", None, [], [], ABORT_PREFIX + "missing"),
+))
+def test_the_keys_go_to_the_window_with_that_title_or_nowhere(words, titles, after, sent, said):
+    app = LinuxApp(titles, after)
+    printed = run(words, app)
+    assert app.sent == sent and said in printed
+    assert (MARKER_PRESSED in printed) is bool(sent)
+
+
+@pytest.mark.parametrize("words, keys", (("tab 3", "alt+3"), ("the last tab", "alt+9"), ("redo", "ctrl+shift+z")))
+def test_the_keys_are_those_that_firefox_takes_there_too(words, keys):
+    app = LinuxApp([HI], [HI])
+    run(words, app)
+    assert app.sent == [(keys, 0)]
+
+
+def test_guide_names_the_keys_of_linux():
+    assert plan("tab 3", target=CHROME, scope=EveryApp(), platform="linux").guide_summary == "Press Alt+3 to switch to tab 3."
+
+
+def test_a_title_in_any_letters_is_found():
+    title = "新标签页 😀 - Google Chrome"
+    app, said = LinuxApp([OTHER, title], [title]), io.StringIO()
+    step = plan("zoom in", target=Target("chrome", 9, title, program="Google-chrome"), scope=EveryApp(), platform="linux")
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": SimpleNamespace(app=lambda name: app)})  # noqa: S102 - our own generated code
+    assert app.sent == [("ctrl+=", 1)]
+
+
+def test_a_first_press_that_sent_nothing_is_tried_once_more():
+    app = LinuxApp([HI], [HI], refusals=1)
+    assert MARKER_SENT in run("zoom in", app) and app.sent == [("ctrl+=", 0)]
+
+
+@pytest.mark.parametrize("target, scope", (
+    (Target("chrome", 9, HI), EveryApp()),
+    (Target("chrome", 9, None, program="Google-chrome"), EveryApp()),
+    (CHROME, OneApp("chrome")),
+))
+def test_without_the_class_or_the_title_and_in_private_mode_it_is_for_the_model(target, scope):
+    assert plan("next tab", target=target, scope=scope, platform="linux") is None
+
+
+@pytest.mark.parametrize("code, scope, allowed", (
+    ('computer.app("Notes").press_key("a")', OneApp("Notes"), True),
+    ("computer.click(1, 2)", EveryApp(), False),
+    ('computer.app("Mail").press_key("a")', OneApp("Notes"), False),
+    ("import os\nos.remove('x')", EveryApp(), False),
+))
+def test_a_step_reaches_its_app_and_nothing_else(code, scope, allowed):
+    assert instant._only_to_the_app(code, scope) is allowed
+
+
+class Display:
+    """An X display with one window, 9, of the process 42."""
+
+    root = 1
+
+    def __init__(self, **changed: object) -> None:
+        self._of = {"_NET_SUPPORTED": [5], "_NET_ACTIVE_WINDOW": [9], "_NET_WM_PID": [42], "WM_CLASS": ["google-chrome", "Google-chrome"],
+                    "_NET_WM_NAME": [HI], **changed}
+
+    def atom(self, name: str) -> int:
+        return 5
+
+    def cardinals(self, window: int, name: str) -> list[int] | None:
+        return self._of.get(name)
+
+    def texts(self, window: int, name: str) -> list[str]:
+        return self._of.get(name, [])
+
+    def text(self, window: int, name: str) -> str | None:
+        return next(iter(self.texts(window, name)), None)
+
+
+def in_front(monkeypatch, program: str | None = "chrome", **changed: object) -> Target | None:
+    monkeypatch.setattr(x11, "open_display", lambda: Display(**changed))
+    monkeypatch.setattr(instant, "_linux_program", {42: program}.get)
+    return instant.desktop_target_reader("linux", None)()
+
+
+def test_the_window_in_front_comes_with_its_class_and_title(monkeypatch):
+    assert in_front(monkeypatch) == CHROME
+
+
+@pytest.mark.parametrize("changed, class_and_title", (
+    ({"WM_CLASS": []}, (None, HI)), ({"WM_CLASS": ["Alone"]}, ("Alone", HI)), ({"_NET_WM_NAME": []}, ("Google-chrome", None)), ({"_NET_WM_NAME": ["  "]}, ("Google-chrome", None))))
+def test_what_the_window_does_not_say_is_unknown(monkeypatch, changed, class_and_title):
+    target = in_front(monkeypatch, **changed)
+    assert (target.program, target.title) == class_and_title
+
+
+@pytest.mark.parametrize("program, changed", (
+    ("openskydive", {}), (None, {}), ("chrome", {"_NET_ACTIVE_WINDOW": [0]}), ("chrome", {"_NET_WM_PID": None}),
+    ("chrome", {"WM_CLIENT_MACHINE": ["another-machine"]})))
+def test_openskydives_own_bar_or_a_window_that_cannot_be_told_is_no_target(monkeypatch, program, changed):
+    assert in_front(monkeypatch, program, **changed) is None
+
+
+def test_the_program_is_read_from_the_systems_list_of_processes(monkeypatch, tmp_path):
+    for pid, name in ((42, "chrome\n"), (43, "\n")):
+        tmp_path.joinpath(str(pid)).mkdir()
+        tmp_path.joinpath(str(pid), "comm").write_text(name)
+    monkeypatch.setattr(instant, "_PROCESSES", tmp_path)
+    assert [instant._linux_program(pid) for pid in (42, 43, 44)] == ["chrome", None, None]
+
+
+async def told(monkeypatch, *, background: bool, until: str) -> tuple[list[Event], FakeDesktop, RecordingPlanner]:
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    monkeypatch.setattr(session_mod, "APP_INPUT_TAKES_OVER", True)
+    events: list[Event] = []
+    planner, desktop = RecordingPlanner(), FakeDesktop()
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(), instant=True,
+                      instant_target=lambda: CHROME)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": "next tab", "mode": "act", "background": background}))
+    await _wait_for(events, until)
+    await session.close()
+    return events, desktop, planner
+
+
+@pytest.mark.asyncio
+async def test_a_command_runs_without_the_model(monkeypatch):
+    events, desktop, planner = await told(monkeypatch, background=False, until="done")
+    assert len(desktop.calls) == 1 and planner.queries == [] and not [event for event in events if event.type == "confirm"]
+
+
+@pytest.mark.asyncio
+async def test_in_background_mode_it_asks_before_the_keys(monkeypatch):
+    _, desktop, _ = await told(monkeypatch, background=True, until="confirm")
+    assert desktop.calls == []

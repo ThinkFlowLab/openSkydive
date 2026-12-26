@@ -116,7 +116,7 @@ def test_keys_are_written_as_on_the_keyboard():
         "ctrl+tab": "Ctrl+Tab", "ctrl+shift+tab": "Ctrl+Shift+Tab", "cmd+shift+t": "Cmd+Shift+T", "ctrl+shift+t": "Ctrl+Shift+T",
         "alt+left": "Alt+←", "alt+right": "Alt+→", "cmd+shift+h": "Cmd+Shift+H", "alt+home": "Alt+Home", "cmd+shift+j": "Cmd+Shift+J",
         "pagedown": "Page Down", "pageup": "Page Up", "down": "↓", "up": "↑", "home": "Home", "end": "End", "cmd+down": "Cmd+↓",
-        "cmd+shift+z": "Cmd+Shift+Z"}
+        "cmd+shift+z": "Cmd+Shift+Z", "ctrl+shift+z": "Ctrl+Shift+Z"}
     assert [shown_keys(keys, "darwin") for keys in ("cmd+[", "ctrl+-", "cmd+=", "cmd+up", "home", "end")] == [
         "Cmd+[", "Ctrl+-", "Cmd+=", "Cmd+↑", "Home (Fn+←)", "End (Fn+→)"]
 

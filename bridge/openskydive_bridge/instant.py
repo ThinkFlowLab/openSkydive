@@ -18,13 +18,13 @@ from __future__ import annotations
 import ctypes
 import inspect
 import json
-import os
 import re
 import socket
 import subprocess
 import sys
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches
@@ -53,7 +53,7 @@ from .scope import OneApp, Scope
 
 SWITCH = "OPENSKYDIVE_INSTANT"
 MAX_CHARS = 80
-VERIFIED_PLATFORMS = frozenset({"darwin", "win32"})
+VERIFIED_PLATFORMS = frozenset({"darwin", "win32", "linux"})
 
 ABORT_PREFIX = "INSTANT_ABORT:"
 MARKER_VERIFIED = "INSTANT_VERIFIED"
@@ -144,8 +144,9 @@ class Target:
     ``visible_count`` is the number of on-screen normal windows of ``app`` observed in WindowServer
     Z-order when ``window`` was frontmost (macOS), allowing safe front-window binding when the
     bridge process itself lacks Screen Recording permission for window titles.
-    ``program`` is the program's file name without its ending (Windows). The driver finds every window by it, while the name
-    it shows for a window is the app's ID when a browser runs with a profile of its own.
+    ``program`` is what the driver finds the app's windows by, where that is not ``app``. On Windows it is the program's file
+    name without its ending: the name the driver shows is the app's ID when a browser runs with a profile of its own. On
+    Linux it is the class of the window.
     ``driver_window`` is an optional pre-resolved driver window ref (for callers/tests).
     """
 
@@ -553,6 +554,38 @@ def _build_cached_every_app_code(
     ])
 
 
+def _build_linux_code(target: Target, title: str | None, chord: str, command: Shortcut) -> str | None:
+    """For Linux, whose driver has no list of windows: a read of the app names them, and the keys go to the one with ``title``."""
+    if target.program is None or title is None:
+        return None
+    sent = json.dumps(MARKER_SENT)
+    return "\n".join([
+        "import re",
+        "import time",
+        f"wanted = {json.dumps(json.dumps(title, ensure_ascii=False), ensure_ascii=False)}",
+        f"app = computer.app({json.dumps(target.program)})",
+        "def windows():",
+        "    try:",
+        "        lines = app.read(view='tree').text.splitlines()",
+        "    except Exception:",
+        "        return {}",
+        "    named = [re.match('Window ([0-9]+): (.*)', line) for line in lines]",
+        "    return {int(name[1]): name[2].startswith(wanted) for name in named if name}",
+        "t0 = time.perf_counter()",
+        "found = [ref for ref, same in windows().items() if same]",
+        "lookup_ms = (time.perf_counter() - t0) * 1000.0",
+        "if len(found) != 1:",
+        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
+        f"    print({json.dumps(ABORT_PREFIX)} + ('ambiguous' if found else 'missing'))",
+        "else:",
+        "    t1 = time.perf_counter()",
+        *_presses("app", chord, ", window=found[0]", command.times, True, "    "),
+        "    input_ms = (time.perf_counter() - t1) * 1000.0",
+        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
+        f"    print({json.dumps(MARKER_VERIFIED)} if windows().get(found[0]) is False else {sent})" if command.retitles else f"    print({sent})",
+    ])
+
+
 def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int) -> str:
     """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
 
@@ -593,13 +626,20 @@ def _on_the_keyboard(chord: str, platform: str) -> str | None:
 
 
 def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Scope) -> bool:
-    """False where the browser has other keys for the command, and where the driver's messages would press a plain Tab in a
-    browser that is in front: on Windows without real keys, which Private mode does not use."""
+    """False where the browser has other keys for the command, where the driver's messages would press a plain Tab in a browser
+    that is in front (on Windows without real keys, which Private mode does not use), and in Private mode on Linux."""
     if not is_browser(app_name) or not command.runs_in(app_name):
         return False
-    if platform != "win32":
+    if platform == "darwin":
         return True
+    if platform == "linux":
+        return not isinstance(scope, OneApp)
     return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
+
+
+def _only_to_the_app(code: str, scope: Scope) -> bool:
+    """Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check."""
+    return not (takes_over_input(code) or keys_to_front(code) or scope.refusal(code) is not None or code_check.check(code) is not None)
 
 
 def build_step(
@@ -633,7 +673,9 @@ def build_step(
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
     bound_app: int | None = None
     skip_observe = False
-    if isinstance(scope, OneApp):
+    if plat == "linux":
+        code = _build_linux_code(target, clean_title, chord, intent.command)
+    elif isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title, intent.command.times)
     else:
         verify_tab = intent.command.retitles
@@ -668,13 +710,7 @@ def build_step(
                 skip_postwrite_observe=skip_observe,
             )
 
-    # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
-    if (
-        takes_over_input(code)
-        or keys_to_front(code)
-        or scope.refusal(code) is not None
-        or code_check.check(code) is not None
-    ):
+    if code is None or not _only_to_the_app(code, scope):
         return None
 
     zh = _use_zh(intent, language)
@@ -1055,6 +1091,17 @@ def _win_target_reader() -> TargetReader | None:
     return read
 
 
+_PROCESSES = Path("/proc")
+
+
+def _linux_program(pid: int) -> str | None:
+    """The name of the program that runs as ``pid``."""
+    try:
+        return (_PROCESSES / str(pid) / "comm").read_text(encoding="utf-8", errors="replace").strip() or None
+    except OSError:
+        return None
+
+
 def _linux_target_reader() -> TargetReader | None:
     from . import x11
 
@@ -1082,15 +1129,11 @@ def _linux_target_reader() -> TargetReader | None:
             pids = display.cardinals(win_id, "_NET_WM_PID")
             if not pids or not (0 < pids[0] < 2 ** 31):
                 return None
-            pid = int(pids[0])
-            comm_path = f"/proc/{pid}/comm"
-            if not os.path.exists(comm_path):
+            name = _linux_program(int(pids[0]))
+            if name is None or name.casefold() == OWN_PROGRAM:
                 return None
-            with open(comm_path, encoding="utf-8", errors="replace") as fh:
-                name = fh.read().strip()
-            if not name or name.casefold() == OWN_PROGRAM:
-                return None
-            return Target(app=name, window=win_id)
+            return Target(app=name, window=win_id, title="".join(display.texts(win_id, "_NET_WM_NAME")).strip() or None,
+                          program=next(reversed(display.texts(win_id, "WM_CLASS")), None))
         except (OSError, ValueError):
             return None
 

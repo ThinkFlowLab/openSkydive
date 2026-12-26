@@ -116,6 +116,7 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
+    alone: bool = False  # the other window is closed before it: the driver names one window in other words than two
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
@@ -171,7 +172,9 @@ STEPS = (
     Step("tab one", shows("One")),
     Step("地址栏", leaves_the_page),
     Step("tab two", shows("Two")),
-    Step("find on this page", leaves_the_page),
+    Step("tab one", shows("One"), alone=True),
+    Step("tab 2", shows("Two"), alone=True),
+    Step("find on this page", leaves_the_page, alone=True),  # the last: on a Mac the driver sends no key past the open search
 )
 
 

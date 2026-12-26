@@ -13,7 +13,9 @@ from openskydive_bridge import code_check, commands, driver_patches, session as 
 from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
-from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
+from openskydive_bridge.instant import (
+    ABORT_PREFIX, MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan,
+)
 from openskydive_bridge.plan_steps import unreadable_chord
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
@@ -25,8 +27,8 @@ MESSAGES = json.loads(Path(commands.__file__).parents[1].joinpath("messages.json
 
 @pytest.fixture(autouse=True)
 def _a_system_that_runs_them(monkeypatch):
-    """Sessions here run the commands also where the tests run on Linux."""
-    if session_mod.PLATFORM not in VERIFIED_PLATFORMS:
+    """The targets here are windows of macOS and Windows; test_instant_linux.py has those of Linux."""
+    if session_mod.PLATFORM == "linux":
         monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
 
 
@@ -74,8 +76,8 @@ def test_a_sentence_matches_as_a_whole_in_any_of_its_ways():
 
 
 def test_keys_by_system():
-    assert ctrl_or_cmd("r") == {"darwin": "cmd+r", "win32": "ctrl+r"}
-    assert everywhere("end") == {"darwin": "end", "win32": "end"}
+    assert ctrl_or_cmd("r") == {"darwin": "cmd+r", "win32": "ctrl+r", "linux": "ctrl+r"}
+    assert everywhere("end") == {"darwin": "end", "win32": "end", "linux": "end"}
 
 
 def test_a_command_for_some_browsers_is_none_in_the_others():
@@ -126,7 +128,7 @@ def test_a_negation_a_question_or_a_second_wish_is_for_the_model(words):
     assert match(words) is None
 
 
-CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible_count=1)
+CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible_count=1, program="chrome")
 
 
 @pytest.mark.parametrize("cached", (None, (3, 4)))

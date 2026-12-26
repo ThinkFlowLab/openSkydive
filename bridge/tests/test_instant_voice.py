@@ -98,7 +98,7 @@ async def test_a_command_that_may_have_run_is_said(monkeypatch):
 
 
 @pytest.mark.parametrize("desktop, windows, reason", (
-    (FakeDesktop(reply_text=f"{ABORT_PREFIX}ambiguous"), (), "done.ambiguous"),
+    (FakeDesktop(reply_text=f"{ABORT_PREFIX}not_foreground"), (), "done.notInFront"),
     (FakeDesktop(), (CHROME, Target("Google Chrome", window=102, title="News")), "done.windowChanged"),
 ), ids=("in the driver", "before it was sent"))
 async def test_a_command_that_was_refused_is_said(desktop, windows, reason):
