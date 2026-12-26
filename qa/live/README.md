@@ -245,6 +245,11 @@ A goal that had to be stopped ends the bridge's process too, so that no late inp
 Exit codes: 0 the test closed its side, 1 it did so while it was asked something, 2 the model has no key here, 3 the same fault of the set-up
 twice in a row. The offline checks are in `bridge/tests/test_job_lines.py`.
 
+[`job_compare.py`](job_compare.py) compares two such runs job by job:
+`bridge/.venv/bin/python qa/live/job_compare.py BEFORE_DIR AFTER_DIR`. Each folder needs the
+test's own record as `record.json`, this adapter's `jobs.jsonl`, and a `meta.json` with `agent` and `model`. It exits with 1 when a job was right less
+often or the jobs are more than 30 % slower, and with 2 when the two cannot be compared.
+
 ## With a local model
 
 `bridge_task.py` alone needs no cloud key: it takes the provider and the model from the environment. Start Ollama with
