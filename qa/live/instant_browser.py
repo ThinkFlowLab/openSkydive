@@ -20,7 +20,7 @@ from PIL import ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
 from instant_commands import STEPS, WARM_UP  # noqa: E402
-from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all  # noqa: E402
+from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all, warm_up  # noqa: E402
 from instant_pages import Browser  # noqa: E402
 from openskydive_bridge.run_log import VARIABLE  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
@@ -37,7 +37,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
         opened.append(bridge := Bridge(out, TASK))
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:
             session = Session(bridge, browser, model, clock, log.write)
-            print(f"warm-up: {session.say(WARM_UP)['said']}", flush=True)
+            warm_up(session)
             failed = say_all(session, STEPS, film, ImageGrab.grab, out)
     finally:
         for each in reversed(opened):
