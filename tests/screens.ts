@@ -472,6 +472,7 @@ const SETTINGS: [string, Screen][] = [
   ["models, demo", page({ pane: "models", set: (api) => (api.settings.model = { provider: "demo", model: "demo" }) })],
   ["models, own server", page({ pane: "models", set: (api) => Object.assign(api.settings, { model: { provider: "ollama", model: "m1" } }) })],
   ["models, ChatGPT plan, signed out", page({ pane: "models", set: onPlan(() => {}) })],
+  ["models, ChatGPT plan, keychain refused", page({ pane: "models", set: onPlan((plan) => (plan.status = refuses("core.chatgpt.keychainRefused"))) })],
   ["models, ChatGPT plan, in the browser", page({ pane: "models", set: onPlan((plan) => (plan.waits = true)), after: pressNamed(CONTINUE) })],
   ["models, ChatGPT plan, first sign-in", page({ pane: "models", set: onPlan(() => {}), after: pressNamed(CONTINUE) })],
   ["models, ChatGPT plan, signed in, models unread", page({ pane: "models", set: onPlan((plan) => { plan.now = plan.signedIn; plan.offered = new Error("E1"); }) })],

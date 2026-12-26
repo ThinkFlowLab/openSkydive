@@ -17,7 +17,7 @@ export const openKeyPage = (provider: string): Promise<void> => readable(invoke<
 let planHeard: (() => void) | null = null;
 
 export const chatgpt: ChatGPTApi = {
-  status: () => readable(invoke<PlanStatus>("chatgpt_status")),
+  status: (again) => readable(invoke<PlanStatus>("chatgpt_status", { again })),
   signIn: (another) => readable(invoke<boolean>("chatgpt_sign_in", { another })),
   cancel: () => invoke<void>("chatgpt_cancel"),
   signOut: () => readable(invoke<boolean>("chatgpt_sign_out")),

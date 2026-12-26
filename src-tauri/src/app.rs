@@ -20,7 +20,7 @@ use crate::agent::{bridge_dir, Agent};
 use crate::backend::{Invocation, PRIVATE_APP};
 use crate::bar_spot::SpotFile;
 use crate::callers::{self, Callers};
-use crate::chatgpt::{self, Plan};
+use crate::chatgpt::{self, Entries, Plan};
 use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
@@ -42,6 +42,7 @@ use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::overlay_window;
 use crate::permissions::{self, Permissions};
 use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
+use crate::remembered::KEYCHAIN;
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
@@ -206,6 +207,8 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     let preview = std::env::var("OPENSKYDIVE_GPT_LIVE").as_deref() == Ok("1")
         && !invocation.args.iter().any(|arg| arg == "--fake")
         && task_key != Some("OPENAI_API_KEY");
+    // A task needs them now.
+    task_key.into_iter().chain(settings.brain().into_iter().flat_map(|brain| brain.needs()).copied()).for_each(|name| KEYCHAIN.ask_again(name));
     for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
         invocation.env.extend(server_vault(&settings, None).given(name));
     }
@@ -868,7 +871,7 @@ fn handle_key_line(app: &AppHandle, line: &str) -> bool {
 /// keychain, so all of them need the same lock.
 fn chatgpt_plan(bridge: PathBuf, folder: &std::path::Path) -> Plan {
     let helper = chatgpt::Helper::new(move || Invocation::chatgpt_account(&bridge, cfg!(windows)));
-    Plan::new(Arc::new(SystemVault), Arc::new(helper), folder.join("chatgpt.lock"), chatgpt::clock)
+    Plan::new(KEYCHAIN.clone(), Arc::new(helper), folder.join("chatgpt.lock"), chatgpt::clock)
 }
 
 /// Answers the bridge's question for a ChatGPT token. True when the line was one.
@@ -1236,8 +1239,8 @@ fn plan_changed(app: &AppHandle) {
 }
 
 #[tauri::command]
-async fn chatgpt_status(window: WebviewWindow) -> Result<chatgpt::Status, Said> {
-    with_plan(window, |_, plan| plan.status()).await
+async fn chatgpt_status(window: WebviewWindow, again: bool) -> Result<chatgpt::Status, Said> {
+    with_plan(window, move |_, plan| plan.status(again)).await
 }
 
 /// False when it was cancelled.
@@ -1419,6 +1422,7 @@ fn key_status_of(provider: &str, shell: &dyn Fn(&str) -> Option<String>, vault: 
 /// the login shell, so it runs off the async threads.
 #[tauri::command]
 async fn recheck_keys(app: AppHandle) -> Result<(), String> {
+    KEYCHAIN.look_for_keys_again();
     let changed = tauri::async_runtime::spawn_blocking(|| {
         let mut names: Vec<&str> = PROVIDERS.iter().filter_map(|provider| provider.key_variable.as_deref()).collect();
         names.push(ADDRESS_VARIABLE);
@@ -3285,8 +3289,7 @@ mod tests {
     impl KeyVault for SignedIn {
         fn get(&self, variable: &str) -> Option<String> {
             match variable {
-                "OPENSKYDIVE_CHATGPT_ACCOUNT" => Some(serde_json::json!({ "plan": self.0 }).to_string()),
-                "OPENSKYDIVE_CHATGPT_REFRESH" => Some("refresh-1".into()),
+                chatgpt::ENTRY => Some(serde_json::json!({ "plan": self.0, "refresh": "refresh-1" }).to_string()),
                 _ => None,
             }
         }
@@ -3308,6 +3311,70 @@ mod tests {
         assert!(key_status_of("ollama", &in_shell, &SignedIn(false)).found);
         assert!(has_plan_token(&settings) && !has_plan_token(&Settings::default()), "a sign-out leaves another provider's bridge alone");
         assert_eq!(settings.address_env(&in_shell), None);
+    }
+
+    /// A keychain that counts what is read, with a sign-in and other keys.
+    struct Counting(Mutex<Vec<String>>);
+
+    impl chatgpt::Entries for Counting {
+        fn read(&self, name: &str) -> Result<Option<String>, Said> {
+            self.0.lock().unwrap().push(name.into());
+            let sign_in = serde_json::json!({ "client_id": "c", "plan": true, "refresh": "r", "access": "a", "expires_at": u64::MAX });
+            Ok(match name {
+                chatgpt::ENTRY => Some(sign_in.to_string()),
+                "OPENAI_API_KEY" | "OPENROUTER_API_KEY" => Some("sk-billed-by-the-call".into()),
+                _ => None,
+            })
+        }
+        fn write(&self, _: &str, _: &str) -> Result<(), Said> {
+            unreachable!("nothing changes")
+        }
+        fn delete(&self, _: &str) -> Result<(), Said> {
+            unreachable!("nothing changes")
+        }
+        fn splits(&self) -> bool {
+            false
+        }
+        fn ask_again(&self, _: &str) {}
+        fn forget(&self) {}
+    }
+
+    struct Known(Arc<crate::remembered::Remembered>);
+
+    impl KeyVault for Known {
+        fn get(&self, variable: &str) -> Option<String> {
+            self.0.look_up(variable)
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), Said> {
+            Err("not in this test".into())
+        }
+    }
+
+    #[test]
+    fn a_start_settings_three_tasks_and_a_check_read_the_sign_in_once_and_no_other_key() {
+        let counting = Arc::new(Counting(Mutex::default()));
+        let vault = Known(Arc::new(crate::remembered::Remembered::new(counting.clone())));
+        let folder = tempfile::tempdir().unwrap();
+        let nobody = chatgpt::Helper::new(|| unreachable!("OpenAI is not asked"));
+        let plan = Plan::new(vault.0.clone(), Arc::new(nobody), folder.path().join("chatgpt.lock"), chatgpt::clock);
+        let settings: Settings = serde_json::from_str(r#"{"model":{"provider":"chatgpt","model":"m"},"savedModels":[{"model":{"provider":"openai","model":"m"}}]}"#).unwrap();
+        let none = |_: &str| None;
+        let granted = || Permissions { accessibility: true, screen: true };
+
+        assert!(!setup_is_needed(&settings, true, &none, &vault, || true));
+        assert_eq!(compute_setup_gaps(&settings, true, false, &none, &vault, granted), SetupGaps::default());
+        assert!(key_status_of("chatgpt", &none, &vault).found && plan.status(false).unwrap().signed_in);
+        for _ in 0..3 {
+            assert!(crate::brain::credentials(&settings, &key_lookup(&none, &vault)).is_empty());
+            assert!(voice_setup::credentials(&settings, &none, &vault).is_empty());
+            assert_eq!(plan.access(0).unwrap().token, "a");
+        }
+        assert!(plan.check().is_ok() && plan.token().is_ok());
+
+        let mut read = counting.0.lock().unwrap().clone();
+        assert_eq!(read.iter().filter(|name| *name == chatgpt::ENTRY).count(), 1);
+        read.retain(|name| name != chatgpt::ENTRY && name != "GEMINI_API_KEY"); // Gemini's key, once given, turns its voice on
+        assert_eq!(read, Vec::<String>::new());
     }
 
     #[test]

@@ -705,10 +705,17 @@ Your notes stay here, and none goes with any request.
 + Your tasks are set to run on chatgpt/gpt-6.1-terra. Your voice is set to dictation.
 + Cloud model
 
+## models, ChatGPT plan, keychain refused
+(as before, but)
+- Continue with ChatGPT
++ Try again
++ macOS did not let openSkydive use your saved ChatGPT sign-in. Try again, and choose Always Allow when it asks.
+
 ## models, ChatGPT plan, in the browser
 (as before, but)
 - Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
-- Continue with ChatGPT
+- Try again
+- macOS did not let openSkydive use your saved ChatGPT sign-in. Try again, and choose Always Allow when it asks.
 + Finish signing in in your browser.
 + Cancel
 
