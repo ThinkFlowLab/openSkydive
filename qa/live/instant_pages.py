@@ -1,5 +1,6 @@
 """The browser for instant_browser.py: a Chrome with a profile and pages of its own, asked over its debugging port."""
 
+import contextlib
 import http.server
 import json
 import subprocess
@@ -11,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.sync.client import connect
 
 from instant_bench import _activate_pid_macos, _find_chrome
@@ -31,6 +32,7 @@ LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: 
 Found = TypeVar("Found")
 OPENS_WITHIN_S = 25.0
 ANSWERS_WITHIN_S = 5.0
+QUITS_WITHIN_S = 60.0
 FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--remote-debugging-port=0",
          "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
 
@@ -91,7 +93,7 @@ class DevTools:
         return found
 
 
-def window_in(looks: list[dict], others: set[int], bookmarks: int) -> Window | None:
+def window_in(looks: list[dict], others: set[int]) -> Window | None:
     """The window under test, or None while it has no page in front, as when one loads."""
     mine = [look for look in looks if look["window"] not in others]
     front = [look for look in mine if look["shown"] and look["ready"]]
@@ -99,7 +101,7 @@ def window_in(looks: list[dict], others: set[int], bookmarks: int) -> Window | N
         return None
     look = front[0]
     tab = Tab(look["title"], look["width"], look["scroll"], look["bottom"], look["loaded"], look["text"], look["focused"])
-    return Window(tuple(sorted(look["id"] for look in mine)), tab, bookmarks)
+    return Window(tuple(sorted(look["id"] for look in mine)), tab)
 
 
 def titles_in(looks: list[dict], others: set[int]) -> list[str]:
@@ -168,7 +170,7 @@ class Browser:
         return subprocess.Popen([*self._chrome, *rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def window(self) -> Window:
-        return self._until(lambda: window_in(self._devtools.looks(), self._others, bookmarks_in(self._profile)), "no page was in front")
+        return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")
 
     def back_to_the_page(self) -> None:
         """Clicks the page's margin, as a person would to close a small window of Chrome's."""
@@ -182,6 +184,14 @@ class Browser:
         """What the other windows show, to see that no command reached them."""
         return [(look["title"], look["width"], look["scroll"], look["loaded"])
                 for look in self._devtools.looks() if look["window"] in self._others]
+
+    def quit(self) -> int:
+        """Quits Chrome as a person would, which writes what it still has to its files, and says how many bookmarks it kept."""
+        any_page, *_ = self._devtools.targets()
+        with contextlib.suppress(ConnectionClosed, TimeoutError):  # it can be gone before it answers, or slow: the wait tells
+            self._devtools.ask(any_page, "Browser.close", {})
+        self._process.wait(timeout=QUITS_WITHIN_S)
+        return bookmarks_in(self._profile)
 
     def close(self) -> None:
         self._process.kill()
