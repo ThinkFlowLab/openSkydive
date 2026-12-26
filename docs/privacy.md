@@ -150,7 +150,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   Windows, voice depends on the microphone settings of the system.
 
 To ask before a command runs, openSkydive reads on your computer which apps are installed and running, and which of
-them have a command-line session. That list is not kept or sent. The question shows the command, with known keys
+them have a command-line session. That list is not kept or sent. The question shows the app's name and the command, with known keys
 removed. With Cloud voice on, its provider can get these words as it does any other question's: to read them out, and
 to let you answer by voice.
 

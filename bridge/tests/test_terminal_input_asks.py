@@ -588,7 +588,7 @@ async def test_an_open_app_that_no_list_has_is_asked_about_beside_an_open_termin
     steps = in_terminal(confirm=False, apps=TERMINAL_OPEN)
     steps.authorize.saw(window("Warp Preview", "instance:0A1B:107"))
     await steps.step("Go on", 'computer.app("Warp Preview").type_text("ls")')
-    assert steps.questions == ['Run in an app that may run it as a command: "ls"?']
+    assert steps.questions == ['Run in "Warp Preview", which may run it as a command: "ls"?']
 
 
 async def test_input_to_an_app_the_code_does_not_name_is_not_run_while_a_command_app_is_open():
@@ -737,6 +737,52 @@ async def test_the_read_after_a_live_action_changes_no_question(calls, scoped):
     assert asked_with[0] == asked_with[1] != []
 
 
+CHOSEN = "print([l for l in app.read(window=0).text.splitlines() if 'x' in l])"
+
+
+@pytest.mark.parametrize("sends, asked", [
+    (['app.type_text("ls", window=0)', 'app.press_key("Enter", window=0)'], 1),  # what was agreed to, and its Enter
+    (['app.type_text("ls\\n", window=0)'], 1), (['app.press_key("Enter", window=0)'], 1),
+    (['app.type_text("ls", window=0)', 'app.press_key("Enter", window=0)', 'app.press_key("Enter", window=0)'], 2)])
+async def test_a_command_is_asked_about_the_same_whatever_the_code_does_with_what_it_read(sends, asked):
+    questions = []
+    for shown in ("print(app.read(window=0))", CHOSEN):
+        steps = in_terminal()
+        for code in sends:
+            await steps.step("Work", f'app = computer.app("Terminal")\n{code}\n{shown}')
+        questions.append(list(steps.questions))
+    assert questions[0] == questions[1] and len(questions[0]) == asked
+
+
+@pytest.mark.parametrize("typed", [
+    'if app.read(window=0).text:\n    app.type_text("ls", window=0)', '[app.type_text("ls", window=0) for _ in range(2)]',
+    'for _ in range(2):\n    app.type_text("ls", window=0)', 'app.read(window=0).text and app.type_text("ls", window=0)',
+    'try:\n    app.type_text("ls", window=0)\nexcept Exception as e:\n    print(e)',
+    'app.type_text("ls", window=0)\ntry:\n    app.read(window=0)\nexcept Exception as e:\n    print(e)',
+    'assert app.read(window=0).text, app.type_text("ls", window=0)', 'x: app.type_text("ls", window=0) = 1'])
+async def test_the_enter_after_text_that_may_not_be_there_once_is_asked_about(typed):
+    steps = in_terminal()
+    await steps.step("Work", f'app = computer.app("Terminal")\n{typed}\n{CHOSEN}')
+    assert len(steps.questions) == 1 and "the code decides" in steps.questions[0]
+    await steps.step("Work", 'app.press_key("Enter", window=0)')
+    assert len(steps.questions) == 2
+
+
+async def test_a_text_that_only_a_failure_types_is_not_shown_as_part_of_the_command():
+    steps = in_terminal()
+    await steps.step("Work", 'app = computer.app("Terminal")\napp.type_text("rm x", window=0)\n'
+                             'assert app.read(window=0).text, app.type_text(" --dry-run", window=0)\napp.press_key("Enter", window=0)')
+    (question,) = steps.questions
+    assert "the code decides" in question and "rm x --dry-run" not in question
+
+
+def straight(code):
+    from openskydive_bridge.code_apps import CodeApps
+    from openskydive_bridge.runs_commands import _straight
+
+    return _straight(CodeApps().read(code))
+
+
 @pytest.mark.parametrize("tried", [
     "app.type_text('rm')", "text = 'rm'", "(text := 'rm')", "go()", "exec('x')", "[app.read() for a in b]", "app.read(lambda: 1)", "getattr(app, 'x')()",
     "import os", "for a in b: app.read()", "del text", "read()"])
@@ -744,17 +790,13 @@ async def test_the_read_after_a_live_action_changes_no_question(calls, scoped):
                                    "try:\n    app.read()\nexcept ValueError:\n    raise\n    SAY\nelse:\n    {}",
                                    "try:\n    app.read()\nexcept ValueError:\n    raise\n    SAY\nfinally:\n    {}"])
 def test_code_that_may_go_two_ways_is_straight_only_when_it_just_reads(tried, where):
-    from openskydive_bridge.runs_commands import _straight
-
     where = where.replace("SAY", "print('Window 2 has closed, so the whole app is read.')")
-    assert not _straight(where.format(tried)) and _straight(where.format("app.read()"))
+    assert not straight(where.format(tried)) and straight(where.format("app.read()"))
 
 
 @pytest.mark.parametrize("handled", ["print(gone)", "if 'busy' in str(gone):\n        raise\n    print(gone)", "raise"])
 def test_a_try_of_the_model_s_own_does_not_let_the_enter_after_it_go_unasked(handled):
-    from openskydive_bridge.runs_commands import _straight
-
-    assert not _straight("app.type_text('ls')\ntry:\n    app.read(window=2)\nexcept ComputerUseError as gone:\n    " + handled)
+    assert not straight("app.type_text('ls')\ntry:\n    app.read(window=2)\nexcept ComputerUseError as gone:\n    " + handled)
 
 
 @pytest.mark.parametrize("ended, asked", [("Tree: unchanged", 1), ("Window 2 has closed, so the whole app is read.\nTree: full", 2)])
