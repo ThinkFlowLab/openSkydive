@@ -68,7 +68,7 @@ it("lays the bar out for the page's screen until the core has said how much room
 
 it("lays it out for the room the core gives it when it places the window, and draws again only for another room", async () => {
   await frame();
-  expect(placed).toEqual([["place_bar", { width: 680, height: 701 }]]);
+  expect(placed).toEqual([["place_bar", { width: 680, height: 701, pixelRatio: 2 }]]);
   expect(redraws).toBe(1);
   answer = [1440, 834];
   size = [680, 800];
@@ -95,7 +95,7 @@ it("asks again each time the screen gets another size or scale, though the bar's
   scale = 1.5;
   await screenChanges();
   expect(placed).toHaveLength(2);
-  expect(placed[1]).toEqual(["place_bar", { width: 680, height: 701 }]);
+  expect(placed[1]).toEqual(["place_bar", { width: 680, height: 701, pixelRatio: 1.5 }]);
   expect(laidOut()[1]).toBe("834px");
   expect(queries.at(-1)?.text).toContain("1.5dppx");
   answer = [911, 448];

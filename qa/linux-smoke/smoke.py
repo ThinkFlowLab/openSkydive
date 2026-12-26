@@ -16,8 +16,8 @@ begun again, to tell an idle-only failure from an app that takes no task at all.
   so does a pointer that is not where it was sent, before or after the ring showed;
 - the ring goes away once the task is finished;
 - the app wrote no Rust panic to its output;
-- no X error other than a window closing while it was read (linux_ring_check.X records them instead of exiting).
-The bar's height is printed but not judged: the bar is known to be cut off on Linux, which is being fixed apart.
+- no X error other than a window closing while it was read (linux_ring_check.X records them instead of exiting);
+- the bar is less than 150 px tall, and sized to its 48 px pill at 1.3 text scaling (GDK_DPI_SCALE).
 
 Exits 0 when every check passes, 1 when one fails. The app's output is left in --out for the CI artifact.
 """
@@ -25,6 +25,7 @@ Exits 0 when every check passes, 1 when one fails. The app's output is left in -
 import argparse
 import asyncio
 import json
+import math
 import os
 import subprocess
 import sys
@@ -40,7 +41,9 @@ from openskydive_bridge.app_link import AppLink, read_endpoint  # noqa: E402
 from openskydive_bridge.remote_control import RemoteControl  # noqa: E402
 
 RING_PX = 6  # src-tauri/src/ring.rs, at a scale of 1 (Xvfb)
-KNOWN = "bar"  # checks recorded but not judged, by the start of their line
+TEXT_SCALE = 1.3  # GDK_DPI_SCALE: GNOME text scaling that WebKit reports as the device pixel ratio
+BAR_PILL_PX = 48  # the bar's pill while a task acts, in CSS pixels
+BAR_HEIGHT = math.ceil(BAR_PILL_PX * TEXT_SCALE)  # its window height in physical pixels at that text scale
 
 
 def wait_for(what, seconds: float, every: float = 0.25):
@@ -122,15 +125,16 @@ def through(x: "ring.X", before: list[int], width: int, height: int) -> list[tup
 
 
 def checks(windows: list[dict]) -> list[tuple[bool, str]]:
-    """linux_ring_check's verdict, with the strips' exact thickness added and the bar's line not judged."""
-    out = []
-    for ok, line in ring.verdict(windows):
-        out.append((True, f"{line} [recorded, not judged: the Linux bar is known to be cut off]")
-                   if line.startswith(KNOWN) else (ok, line))
+    """linux_ring_check's verdict, with the strips' exact thickness and the bar's text-scaled height added."""
+    out = list(ring.verdict(windows))
     for w in windows:
         if w["title"] == ring.TITLES[0] and w["viewable"]:
             thin = min(w["width"], w["height"])
             out.append((thin == RING_PX, f"ring strip {w['width']}x{w['height']}: {thin} px thin (want {RING_PX})"))
+        if w["title"] == ring.BAR and w["viewable"]:
+            out.append((w["height"] == BAR_HEIGHT,
+                        f"bar {w['width']}x{w['height']}: {w['height']} px tall (want {BAR_HEIGHT}, "
+                        f"a {BAR_PILL_PX} px pill at {TEXT_SCALE} text scale)"))
     return out
 
 
@@ -178,6 +182,11 @@ async def begin_and_check(mcp_file: Path, x: "ring.X") -> list[tuple[bool, str]]
             wait_for, lambda: [w for w in ring.read(x, False) if w["title"] == ring.BAR and w["viewable"]], 20)
         results.append((bool(bar), "the bar's window showed within 20 s of the task's start"
                         + (f" ({bar[0]['width']}x{bar[0]['height']})" if bar else "")))
+        sized = await asyncio.to_thread(
+            wait_for, lambda: [w for w in ring.read(x, False)
+                               if w["title"] == ring.BAR and w["viewable"] and (w["width"], w["height"]) != (600, 92)], 20)
+        results.append((bool(sized), "the bar was sized to its content within 20 s of the task's start"
+                        + (f" ({sized[0]['width']}x{sized[0]['height']})" if sized else "")))
         shown = await asyncio.to_thread(
             wait_for, lambda: len([w for w in strips(x) if w["viewable"]]) == ring.STRIPS, 20)
         results.append((bool(shown), "the ring showed within 20 s of the task's start"))
@@ -208,7 +217,7 @@ def main() -> int:
     (home / "settings.json").write_text(json.dumps({"mcpEnabled": True}))
     mcp_file = home / "mcp.json"
     env = {**os.environ, "OPENSKYDIVE_FAKE": "1", "OPENSKYDIVE_HOME": str(home), "OPENSKYDIVE_MCP_FILE": str(mcp_file),
-           "RUST_BACKTRACE": "1"}
+           "GDK_DPI_SCALE": str(TEXT_SCALE), "RUST_BACKTRACE": "1"}
     log = out / "app.log"
     results: list[tuple[bool, str]] = []
     with open(log, "wb") as output:

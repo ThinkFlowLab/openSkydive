@@ -30,8 +30,9 @@ use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, ServerVault, SystemVault};
 use crate::layout::{
-    area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
-    chip_placement, moved_to, spot_of, spot_origin, Area, Chip, Drag, MascotAway, Placement, Spot, ToldRoom,
+    area_of, bar_origin, bar_placement, bar_room_in_css, clamp_size, dragged, first_stop, mascot_area,
+    mascot_origin, mascot_shows, chip_placement, moved_to, spot_of, spot_origin, Area, Chip, Drag, MascotAway,
+    Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
@@ -103,6 +104,8 @@ struct Core {
     /// Where the bar was last put and the scale of that screen, so an unchanged size never touches the window.
     placed: Mutex<Option<(Placement, f64)>>,
     told_room: Mutex<ToldRoom>,
+    /// The bar page's device pixel ratio as last reported, for sizing its CSS pixels in logical ones.
+    pixel_ratio: Mutex<Option<f64>>,
     /// Where the person dragged the bar; none puts it in its default place.
     spot: Mutex<Option<Spot>>,
     /// The current drag, while one is under way.
@@ -433,26 +436,42 @@ fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
 fn tell_room(app: &AppHandle) {
     let Some(bar) = window(app, BAR) else { return };
     let core = app.state::<Core>();
-    let Some(room) = bar_area(&bar, *core.spot.lock().unwrap()).map(bar_room) else {
+    let ratio = *core.pixel_ratio.lock().unwrap();
+    let Some(room) = bar_area(&bar, *core.spot.lock().unwrap()) else {
         return;
     };
+    let room = bar_room_in_css(room, ratio, bar.scale_factor().unwrap_or(1.0));
     let news = core.told_room.lock().unwrap().news(room);
     if let Some(room) = news {
         let _ = app.emit_to(BAR, "bar-room", room);
     }
 }
 
-/// Sizes and places the bar; returns the most room it has there.
+/// Sizes and places the bar from the page's CSS pixels; returns the most room it has there in CSS pixels.
 #[tauri::command]
-fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
+fn place_bar(app: AppHandle, width: f64, height: f64, pixel_ratio: Option<f64>) -> Option<(f64, f64)> {
+    let ratio = pixel_ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.0);
+    *app.state::<Core>().pixel_ratio.lock().unwrap() = ratio;
     let bar = window(&app, BAR)?;
+    let core = app.state::<Core>();
+    let spot = *core.spot.lock().unwrap();
+    let area = bar_area(&bar, spot)?;
+    let (next, room) = bar_placement(area, spot, width, height, ratio, bar.scale_factor().unwrap_or(1.0));
+    move_bar(&bar, &core, next, area);
+    core.told_room.lock().unwrap().news(room); // the page reads it from this answer
+    Some(room)
+}
+
+/// Sizes and places the bar at a size in logical pixels; returns the most room it has there in CSS pixels.
+fn place_bar_at(app: &AppHandle, width: f64, height: f64, ratio: Option<f64>) -> Option<(f64, f64)> {
+    let bar = window(app, BAR)?;
     let core = app.state::<Core>();
     let spot = *core.spot.lock().unwrap();
     let area = bar_area(&bar, spot)?;
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
     let (x, y) = spot.map_or_else(|| bar_origin(area, w), |spot| spot_origin(spot, area, w, h));
     move_bar(&bar, &core, (x, y, w, h), area);
-    let room = bar_room(area);
+    let room = bar_room_in_css(area, ratio, bar.scale_factor().unwrap_or(1.0));
     core.told_room.lock().unwrap().news(room); // the page reads it from this answer
     Some(room)
 }
@@ -558,9 +577,11 @@ fn reset_bar_spot(app: AppHandle) {
 
 /// Places the bar again at its current size, after something other than its size changed where it goes.
 fn place_again(app: &AppHandle) {
-    let placed = *app.state::<Core>().placed.lock().unwrap();
+    let core = app.state::<Core>();
+    let placed = *core.placed.lock().unwrap();
+    let ratio = *core.pixel_ratio.lock().unwrap();
     if let Some(((_, _, w, h), _)) = placed {
-        place_bar(app.clone(), w, h);
+        place_bar_at(app, w, h, ratio);
     }
 }
 
@@ -2706,6 +2727,7 @@ pub fn run() {
                 pending_steps: Mutex::new(HashMap::new()),
                 placed: Mutex::new(None),
                 told_room: Mutex::default(),
+                pixel_ratio: Mutex::new(None),
                 spot: Mutex::new(saved_spot(&spot_file)),
                 drag_from: Mutex::new(None),
                 spot_file,
