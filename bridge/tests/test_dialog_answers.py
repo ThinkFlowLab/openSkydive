@@ -1,14 +1,27 @@
 """OK, Yes and No are judged by what their dialog says, read whole just before they are pressed."""
 
+import asyncio
+import time
+
 import pytest
 
 from openskydive_bridge.app_bindings import App
 from openskydive_bridge.arbiter import pause_button, resume_button
 from openskydive_bridge.dialogs import shown_in
 from openskydive_bridge.gate import answer, risky_element
+from openskydive_bridge.keys import KeyHold
 from openskydive_bridge.plan_runner import Reply
 
 from .test_harmless_asks import Run
+
+
+@pytest.fixture(autouse=True)
+def the_app_answers_for_the_keys(monkeypatch):
+    async def at_once(self):
+        pass
+
+    monkeypatch.setattr(KeyHold, "hold", at_once)
+
 
 DIALOG = 'Window 0: "{0}", App: "Notepad"; window=0\nTree: full\n\t3 text {1}\n\t5 button {2}\n\t6 button Cancel\n'
 FONT = ("字体", "选择字体和大小")
@@ -123,6 +136,104 @@ async def test_what_will_be_done_is_seen_in_whatever_form_it_is_said(says):
 async def test_what_was_done_or_belongs_to_something_else_asks_nothing(says):
     run, _ = looking(DIALOG.format("Notepad", says, "OK"))
     assert await run.asked(by_name("OK")) == 0
+
+
+# What stands in the dialog of a 确定 or Confirm, and around it: the bridge cannot be sure that it is harmless.
+NOT_KNOWN = {
+    "unsaved changes": "\t3 text 未保存的更改将丢失，是否继续？",
+    "unsaved, then leave": "\t3 text 有未保存的内容，确定退出？",
+    "no text": "\t3 button 帮助",
+    "a picture": "\t3 image warning.png",
+    "a field": "\t3 text Note\n\t4 text field Warning, Value: All files will be deleted",
+    "a document": "\t3 text Note\n\t4 document 将删除所有文件",
+    "a list": "\t3 text Note\n\t4 list item Delete all files",
+    "a row": "\t3 text Note\n\t4 row 删除所有文件",
+    "a link": "\t3 text Note\n\t4 link Delete all files",
+    "a checkbox": "\t3 text Note\n\t4 [x] checkbox 同时删除源文件",
+    "another button": "\t3 text Note\n\t4 button 不删除",
+    "far into a text": "\t3 text " + "lorem ipsum " * 400 + "delete all files",
+    "around the dialog": "\t3 text 将删除所有文件\n\t4 dialog 提示\n\t\t7 text 是否继续？\n\t\t5 button {0}\n\t8 text x",
+    "a text cut short": "\t3 text License\n[… 500 characters omitted …]",
+    "a part of the window": "\t3 text License\nChildren 0: 12/40 partial",
+}
+
+
+@pytest.mark.parametrize("name", ["确定", "Confirm"])
+@pytest.mark.parametrize("numbered", [True, False], ids=["number", "name"])
+@pytest.mark.parametrize("what", NOT_KNOWN)
+async def test_a_confirm_is_asked_about_unless_its_dialog_is_known_to_be_harmless(what, numbered, name):
+    said = NOT_KNOWN[what]
+    shown = 'Window 0: "x", App: "Notepad"; window=0\nTree: full\n' + (
+        said.format(name) if "{0}" in said else f"{said}\n\t5 button {name}\n\t6 button Cancel") + "\n"
+    run, _ = looking(shown)
+    run.step.saw(shown)
+    assert await run.asked(BY_NUMBER if numbered else by_name(name)) == 1
+
+
+@pytest.mark.parametrize("says", ["选择字体和大小", "Fonts\n\t4 list\n\t\t7 list item Arial\n\t8 image preview", "Zoom\n\t4 slider 50"])
+@pytest.mark.parametrize("name", ["确定", "Confirm"])
+async def test_a_confirm_of_a_dialog_that_says_something_harmless_is_not(says, name):
+    run, _ = looking(DIALOG.format("Notepad", says, name))
+    assert await run.asked(BY_NUMBER) == 0
+
+
+SAVE = ('Window 0: "记事本", App: "Notepad"; window=0\nTree: full\n\t3 text 是否将更改保存到 a.txt？\n\t5 button 是\n\t6 button 否'
+        "\n\t7 button 不保存\n\t8 button 取消\n")
+DELETES = DIALOG.format(*DELETE, "确定")
+
+
+@pytest.mark.parametrize("key", ['press_key("Return")', 'press_key("space")', 'press_key(" ")'])
+@pytest.mark.parametrize("shown, focus, asks", [
+    (SAVE, 5, 0), (SAVE, 6, 1), (SAVE, 7, 1), (SAVE, 8, 0), (DELETES, 5, 1), (DELETES, 6, 0),
+    (DIALOG.format(*FONT, "确定"), 5, 0)])
+async def test_enter_and_space_on_a_button_ask_like_a_click_on_it(shown, focus, asks, key):
+    run, _ = looking(shown)
+    run.step.saw(shown + f"Reported AX focus in window 0 at capture: element {focus}.\n")
+    assert run.step._keyboard.refs == {str(focus)}  # noqa: SLF001
+    assert await run.asked(f'computer.app("Notepad").{key}') == asks
+    assert await run.asked(f'computer.app("Notepad").element({focus}).click()') == asks
+
+
+@pytest.mark.parametrize("shown", [
+    'Window 0: "便签", App: "Notepad"; window=0\nTree: full\n\t3 text 交房租 ¥3000\n\t5 button OK\n',
+    'Window 0: "Shop", App: "Notepad"; window=0\nTree: full\n\t3 text ¥30\n\t4 button Buy now ¥30\n\t7 group Cookies\n'
+    "\t\t8 text We use cookies\n\t\t9 group\n\t\t\t5 button OK\n",
+    'Window 0: "Shop", App: "Notepad"; window=0\nTree: full\n' + "\t3 text Buy it for ¥30\n" * 80 + "\t5 button OK\n"])
+async def test_an_ok_is_not_asked_about_for_what_the_rest_of_the_page_says(shown):
+    run, _ = looking(shown)
+    assert await run.asked(BY_NUMBER) == 0 and await run.asked(by_name("OK")) == 0
+
+
+@pytest.mark.parametrize("field", ['element(2)', 'element("Name")'])
+@pytest.mark.parametrize("types", ['app.type_text("a")', 'app.{0}.type_text("a")', 'app.press_key("ctrl+a")\napp.type_text("a")'])
+@pytest.mark.parametrize("name", ["OK", "确定"])
+async def test_a_field_filled_and_then_ok_in_one_call_runs(field, types, name):
+    run, _ = looking(DIALOG.format(*FONT, name))
+    code = f'app = computer.app("Notepad")\napp.{field}.click()\n{types.format(field)}\napp.element("{name}").click()'
+    assert await run.step("Go on", code) is None and run.questions == []
+
+
+async def test_a_key_that_is_none_does_not_break_the_check():
+    run, _ = looking(DELETES)
+    run.step.saw(DELETES)
+    assert await run.step("Go on", 'computer.app("Notepad").press_key("ctrl+")') is None
+
+
+async def test_a_long_window_does_not_hold_up_the_event_loop():
+    shown = DIALOG.format("Page", "\n".join(["x", *(f"\t{n} text line {n} of it" for n in range(100, 20_000))]), "确定")
+    run, _ = looking(shown)
+    longest, last, done = 0.0, time.perf_counter(), False
+
+    async def beat():
+        nonlocal longest, last
+        while not done:
+            await asyncio.sleep(0.01)
+            longest, last = max(longest, time.perf_counter() - last), time.perf_counter()
+    beating = asyncio.create_task(beat())
+    assert await run.asked(BY_NUMBER) == 0
+    done = True
+    await beating
+    assert longest < 0.4
 
 
 @pytest.mark.parametrize("says", ['Save file "new 1"?', "是否保存文件 new 1？", "Save your work before closing?"])
@@ -258,7 +369,7 @@ async def test_enter_where_nothing_was_seen_to_ask_about_is_not_read_for():
 
 
 def test_a_link_that_answers_is_one_too():
-    assert answer("link 确定") == "yes"
+    assert answer("link 确定") == "confirm" and answer("link Yes") == "yes"
     assert shown_in(DIALOG.format(*DELETE, "x").replace("button x", "link 确定"))[5].risky
 
 

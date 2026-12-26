@@ -310,12 +310,15 @@ def _starts_a_phrase(name: str) -> bool:
 
 
 def answer(label: str) -> str | None:
-    """"yes" or "no" for a pressed element that only answers what its dialog says, None for any other."""
+    """"confirm", "yes" or "no" for a pressed element that only answers what its dialog says, None for any other. A
+    Confirm or 确定 is asked about unless its dialog is known to be harmless (dialogs.py)."""
     role, name = _role_and_name(label.partition("\n")[0])
     name = name.strip(" .。!！…:：&")
     if role in _NOT_PRESSED or role in _LISTED - {"link", "链接"} or not name:
         return None
-    if _YES.fullmatch(name) or _CONFIRM.fullmatch(name) or _CONFIRM_CJK.fullmatch(name) or _CONFIRM_HINDI.fullmatch(name):
+    if _CONFIRM.fullmatch(name) or _CONFIRM_CJK.fullmatch(name) or _CONFIRM_HINDI.fullmatch(name):
+        return "confirm"
+    if _YES.fullmatch(name):
         return "yes"
     return "no" if _NO.fullmatch(name) else None
 
@@ -328,7 +331,7 @@ def risky_said(said: str) -> bool:
         return True
     if any(words.search(said) for words in (
             _WILL_BE, _RISKY_ELSEWHERE, _CHECKOUT, _OVERWRITES, _COVERS_A_FILE, _RISKY_CJK, _RISKY_HINDI,
-            _RISKY_HINDI_PHRASE, _RISKY_HINDI_COMPOUND, _PRICE, _TRASH)):
+            _RISKY_HINDI_PHRASE, _RISKY_HINDI_COMPOUND, _TRASH)):
         return True
     # "Post of the day" and "Notes on this post" name a thing; "Post this message?" asks.
     return any(not _POST.fullmatch(found[0]) or "?" in said[found.end():found.end() + 100].partition("\n")[0]

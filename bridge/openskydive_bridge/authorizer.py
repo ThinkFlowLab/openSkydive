@@ -32,6 +32,7 @@ from .gate import (
     takes_over_input,
     risky_element,
     risky_words,
+    answer,
     used_global_input,
 )
 from .code_apps import FRONT, TYPES, App, CodeApps, Reading, Site
@@ -42,7 +43,7 @@ from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
-from .plan_steps import normalize_chord, read_code, reported_focus
+from .plan_steps import read_code, reported_focus
 from .redact import Redactor
 from .run import Run
 from .runs_commands import SOME_APP, Apps, CommandInput, Found, Reader, _shown, _straight, chord, names
@@ -144,13 +145,21 @@ class Keyboard(NamedTuple):
             f"button {ast.literal_eval(ref)}") == _name_of(words) for ref in self.refs)
 
 
+_BUTTON = re.compile(r"[\w ]*button\b|按钮", re.IGNORECASE)
 # Keys that leave the keyboard where it is.
 EDITS = frozenset(chord(f"{one}+{key}") for one in ("cmd", "ctrl") for key in "acvxyz") | {chord("backspace")}
 
 
+_ENTER = (chord("return"), chord("enter"))
+
+
 def _enters(site: Site) -> bool:
-    return bool(site.text) and (normalize_chord(site.text) in ("return", "enter") if site.method == "press_key"
+    return bool(site.text) and (chord(site.text) in _ENTER if site.method == "press_key"
                                 else site.method == "type_text" and site.text.endswith(("\n", "\r")))
+
+
+def _is_space(site: Site) -> bool:
+    return site.text == " " or site.method == "press_key" and site.text is not None and chord(site.text) == {"space"}
 
 
 def _elements_of(site: Site) -> set[str]:
@@ -158,9 +167,12 @@ def _elements_of(site: Site) -> set[str]:
     return {str(element.ref) for element in site.elements} or ({str(site.element)} if site.element is not None else set())
 
 
-def _pressed_after_more(code: str, name: str, sites: list[Site]) -> bool:
-    """Whether a click or a key comes before the statement that presses the button of this name."""
-    moves = [site.place for site in sites if site.method not in (*TYPES, "set_value", "scroll")]
+def _pressed_after_more(code: str, name: str, going: list[tuple[Site, Keyboard]], sites: list[Site]) -> bool:
+    """Whether a click comes before the statement that presses the button of this name, but one into a field that the
+    code then types into."""
+    filled = {ref for site, at in going if site.method != "press_key" for ref in at.refs}
+    moves = [site.place for site in sites if site.method not in (*TYPES, "set_value", "scroll")
+             and not (site.method == "click" and (refs := _elements_of(site)) and refs <= filled)]
     if len(moves) < 2:
         return False
     starts = [(node.lineno, node.col_offset) for node in ast.walk(ast.parse(code)) if isinstance(node, ast.stmt)
@@ -887,28 +899,40 @@ class Authorizer:
         if not sites:
             return False  # it presses nothing: a look, a scroll, or a move of the focus
         pressed = self._labels.answers(code, numbers.possible)
-        entered = [at for site, at in going if _enters(site)]
+        entered = []
+        for site, at in going:
+            if not (enters := _enters(site)) and not _is_space(site):
+                continue
+            # On a button, Enter and Space press that one.
+            if at.sure and (buttons := [label for ref in at.refs for label in self._labels_at(ref) if _BUTTON.match(label)]):
+                if any(answer(label) for label in buttons):
+                    pressed.numbers.update(int(ref) for ref in at.refs if ref.isdecimal())
+                    pressed.named.update(name for ref in at.refs if (name := _unquoted(ref)))
+                elif any(map(risky_element, buttons)):
+                    return True
+            elif enters:
+                entered.append(at)
         unclear = pressed.unsaid or not numbers.known
         if not (pressed.numbers or pressed.named or pressed.may_be or unclear and self._labels.any_answers()
                 or any(at.refs and self._labels.any_answers() or at.risky for at in entered)):
             return False
         for name in pressed.named:
-            if _pressed_after_more(code, name, sites):
+            if _pressed_after_more(code, name, going, sites):
                 return ANSWER_LATER.format(name=name)
         apps = {self._name(self._front()) if app == FRONT else app.selector if isinstance(app, App) else None
                 for site in sites for app in site.apps}
         if self._look is None:
-            shown = {app: shown_in(self._last_read) for app in apps or {None}}
+            shown = dict.fromkeys(apps or {None}, await asyncio.to_thread(shown_in, self._last_read))
         elif None in apps or not apps:
             return ANSWER_APP_NOT_SAID if pressed.numbers or pressed.named or unclear else False
         else:
-            shown = {}
+            shown, now = {}, ElementLabels()  # not self.saw: no step of the task showed this
             for app in apps:
                 text = await self._looked(read_code(app))
                 if text is None or "\nTree: full" not in text:
                     return True
                 shown[app] = await asyncio.to_thread(shown_in, text)
-                self._labels.saw(text)  # not to the task's result checks: no step of the task showed this
+                await asyncio.to_thread(now.saw, text)
                 # The driver writes the model only what is new since the last tree read, also by us. After a picture it
                 # writes the next one whole.
                 await self._looked(f"computer.app({app!r}).read(view=\"image\")")
@@ -931,7 +955,7 @@ class Authorizer:
         if unclear and any(button.risky for buttons in shown.values() for button in buttons.values()):
             return WRITE_THE_NUMBER
         # Read just now, it may show something else at a number than when the step was planned.
-        return risky_element(self._labels.to_ask_about(code, numbers.possible))
+        return self._look is not None and risky_element(now.to_ask_about(code, numbers.possible))
 
     def reads_with(self, look: Callable[[str], Awaitable[Any]], told_app: Callable[[int], str | None],
                    session: Callable[[], object] = lambda: None) -> None:
@@ -939,6 +963,11 @@ class Authorizer:
         reads with the driver (it asks ``may_look`` first); ``told_app``: the name the model last saw with an app
         number, also before this task. ``session``: another value for each session of the driver's worker."""
         self._look, self._told_app, self._session = look, told_app, session
+
+    def _labels_at(self, ref: str) -> list[str]:
+        """What an element shows that the code gives by its number or its text."""
+        name = _unquoted(ref)
+        return self._labels.words(int(ref)) if ref.isdecimal() else self._labels.with_name(name) if name else []
 
     async def _looked(self, code: str) -> str | None:
         """What this read shows, or None when it could not be made."""

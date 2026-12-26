@@ -263,6 +263,11 @@ class ElementLabels:
         """Whether a tree showed any such button, or one that is asked about."""
         return bool(self._risky) or any(answer(words) for labels in self._words.values() for words in labels)
 
+    def with_name(self, name: str) -> list[str]:
+        """What the elements of this name showed."""
+        wanted = _name_of(f"button {name}")
+        return [words for kept in (self._words, self._risky) for labels in kept.values() for words in labels if _name_of(words) == wanted]
+
     def asked_about(self) -> str:
         """Every label seen so far that the gate asks about, one line each."""
         return "\n".join(dict.fromkeys(w for words in self._risky.values() for w in words))
