@@ -1310,6 +1310,17 @@ def test_a_click_at_a_point_that_changes_nothing_is_said_so():
     assert sent().count(("text", live_brain.NO_EFFECT)) == 1  # an element click is not judged by pixels
 
 
+@pytest.mark.parametrize("words, picture", [("What is this?", png(5, 5)), ("Images loaded twice, why?", None)])
+def test_a_persons_own_picture_or_words_stay_theirs(words, picture):
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    image = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + picture}}] if picture else []
+    history += [*result("c1", "w", png(10, 10)), {"role": "user", "content": [{"type": "text", "text": words}, *image]}]
+    ask(b, history)
+    assert ("text", words) in sent()
+
+
 RENUMBERED_WINDOW = 'App: "Google Chrome".\nTree: full\nWindow 3: (current); window=3\n\t4 button Tick\n\nImage 9.1\nImage: window 704x558 px'
 
 
