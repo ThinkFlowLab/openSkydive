@@ -506,13 +506,13 @@ class Session:
             if self._private:
                 return Message("done.privateNow")
             if self._instant_target is None:
-                return "Not run: the target window could not be verified before sending the shortcut."
+                return Message("done.windowUnread")
             try:
                 current = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
             except TimeoutError:
                 return Message("done.lateCheck")
             except Exception:  # noqa: BLE001 - target lookup errors fail closed
-                return "Not run: the target window could not be verified before sending the shortcut."
+                return Message("done.windowUnread")
             if self._private:
                 return Message("done.privateNow")
             return instant_mod.target_matches(step.target, current, self._scope)

@@ -711,7 +711,7 @@ def build_step(
         verified_summary=verified_summary,
         sent_summary=sent_summary,
         dry_summary=dry_summary,
-        guide_summary=_guide_summary(title, chord, command.times, zh),
+        guide_summary=_guide_summary(title, shown_keys(chord, plat), command.times, zh),
         failed_summary=failed_summary,
         skipped_summary=skipped_summary,
         target=bound,
@@ -723,9 +723,8 @@ def build_step(
     )
 
 
-def _guide_summary(title: Message, chord: str, times: int, zh: bool) -> Message:
+def _guide_summary(title: Message, keys: str, times: int, zh: bool) -> Message:
     """What the person presses to do it themselves."""
-    keys = shown_keys(chord)
     if times == 1:
         message, chinese = Message("done.guide", keys=keys, title=title), f"按 {keys} 可{title}。"
     else:

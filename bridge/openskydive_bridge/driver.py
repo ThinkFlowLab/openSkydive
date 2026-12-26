@@ -2,6 +2,8 @@
 
 import asyncio
 import inspect
+import logging
+import os
 import time
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -11,8 +13,12 @@ from .agent_port import Authorize, OnEvent
 from .app_bindings import Bindings
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, kept_may_send, limited, reset_when_held
-from .messages import sentence_of
+from .messages import Message, sentence_of
+from .openjiuwen_shapes import AgentFailed
 from .protocol import Outcome, StepAnswer
+from .redact import Redactor
+
+log = logging.getLogger(__name__)
 
 TOOL = "computer_use"
 STOPPED = "The user stopped the task. Steps already taken are not undone."
@@ -114,6 +120,20 @@ def _set(**options: bool) -> dict[str, Any]:
     return {name: on for name, on in options.items() if on}
 
 
+def log_words(what: str, said: str) -> None:
+    """What the driver, or a note for a model, says: for the log, without keys."""
+    log.warning("%s: %s", what, Redactor.from_env(os.environ).scrub(" ".join(said.split())))
+
+
+def plain_failure(error: Exception, failed: Message | None) -> Exception:
+    """What to raise for ``error``: ``failed``, unless the error has the bridge's own words or whoever asked reads the driver's."""
+    said = sentence_of(error)
+    if failed is None or isinstance(said, Message):
+        return error
+    log_words("A step failed", f"{type(error).__name__}: {said}")
+    return AgentFailed(failed)
+
+
 async def run_step(
     desktop: Desktop,
     worker: Worker,
@@ -130,10 +150,12 @@ async def run_step(
     timings: dict[str, float] | None = None,
     bridge_owned: bool = False,
     bindings: Bindings | None = None,
+    failed: Message | None = None,
 ) -> StepExecution:
     """Shared single-step desktop execution for Driver, InstantAgent and UndoAgent.
 
     ``bindings``: the names earlier steps left in the worker, told to ``authorize`` and kept up to date here.
+    ``failed``: what the person is told in place of the driver's words when the call raises.
     """
     t_auth = time.perf_counter() if timings is not None else 0.0
     try:
@@ -202,8 +224,9 @@ async def run_step(
     except Exception as error:
         if on_error is not None:
             on_error()
-        on_event("tool_error", {"name": TOOL, "error": sentence_of(error) or type(error).__name__})
-        raise
+        told = plain_failure(error, failed)
+        on_event("tool_error", {"name": TOOL, "error": sentence_of(told) or type(told).__name__})
+        raise told
     finally:
         if bindings is not None:
             bindings.ran(code, None, whole=whole)

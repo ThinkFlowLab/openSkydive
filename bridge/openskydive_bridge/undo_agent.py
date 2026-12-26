@@ -20,7 +20,7 @@ from uuid import uuid4
 from .agent_port import OnEvent
 from .authorizer import Authorizer
 from .code_loop import begin_run, reset_when_held
-from .driver import Driving, StepExecution, run_step
+from .driver import Driving, StepExecution, plain_failure, run_step
 from .element_labels import identity, tree_labels
 from .first_look import running_apps
 from .gate import _role_and_name
@@ -61,6 +61,7 @@ class Ending(StrEnum):
 
 
 _RIGHT = (Ending.PUT_BACK, Ending.ALREADY)
+_BROKEN = Message("failed.undoFailed")
 _NOT_KEPT = {Why.PASSWORD: "password", Why.CUT: "cut"}  # else "notKept"
 
 
@@ -93,20 +94,18 @@ class UndoAgent:
         try:
             right, said = await self._undo(_Steps(self.driving, on_event, authorize))
             said = worker.told(said)
-            if not right:
-                raise AgentFailed(said)
-            return said
         except asyncio.CancelledError:
             worker.clear_soon()
             raise
-        except AgentFailed:
-            raise
-        except Exception:
+        except Exception as error:
             await worker.clear()
-            raise
+            raise plain_failure(error, _BROKEN)
         finally:
             watching.cancel()
             self.undo = UndoLog()  # only the session has the texts now, and forgets them in time
+        if not right:
+            raise AgentFailed(said)
+        return said
 
     async def close(self) -> None:
         await self.driving.worker.clear()
@@ -249,7 +248,7 @@ class _Steps:
         return _text(ran)
 
     async def _run(self, title: str, code: str, on_event: OnEvent, **asks: bool) -> StepExecution:
-        return await run_step(self.driving.desktop, self.driving.worker, title, code, on_event, self.authorize, **asks)
+        return await run_step(self.driving.desktop, self.driving.worker, title, code, on_event, self.authorize, failed=_BROKEN, **asks)
 
 
 def _only_at(mark: str) -> str:

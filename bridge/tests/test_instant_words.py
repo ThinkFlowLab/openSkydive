@@ -1,14 +1,19 @@
 """What the person reads when an instant command failed, and in Guide mode: plain words, in their language."""
 
+import asyncio
 import logging
+import threading
 
 import pytest
 
-from openskydive_bridge import driver_patches, session as session_mod
+from openskydive_bridge import authorizer, driver_patches, session as session_mod
 from openskydive_bridge.commands import ALL
 from openskydive_bridge.commands.shortcut import shown_keys
+from openskydive_bridge.instant import Target, plan
+from openskydive_bridge.instant_agent import InstantAgent
 from openskydive_bridge.messages import Message
 from openskydive_bridge.protocol import Command, Event
+from openskydive_bridge.scope import EveryApp
 
 from .test_instant import FailIfCalledPlanner, FakeDesktop, _chrome_session, _wait_for
 
@@ -58,7 +63,7 @@ async def ended(desktop: FakeDesktop, text: str, mode: str, kind: str) -> Event:
     (NoDriver, "after.nothingChanged", True),
 ), ids=("it says no", "it says nothing", "it is gone", "it does not start"))
 async def test_a_failed_command_says_which_one_was_not_finished_and_the_log_has_the_drivers_words(desktop, detail, in_log, words, caplog):
-    with caplog.at_level(logging.ERROR):
+    with caplog.at_level(logging.WARNING):
         failed = await ended(desktop(), words, "act", "failed")
     reason = failed.fields["reason"]
     assert reason == NOT_FINISHED[words]
@@ -80,6 +85,9 @@ async def test_what_the_driver_needs_from_the_person_is_still_said():
     ("darwin", "新建标签页", "按 Cmd+T 可新建标签页。"),
     ("win32", "新建标签页", "按 Ctrl+T 可新建标签页。"),
     ("darwin", "scroll down a little", "Press ↓ 4 times to scroll down a little."),
+    ("darwin", "scroll down", "Press Page Down (Fn+↓) to scroll down."),
+    ("win32", "scroll down", "Press Page Down to scroll down."),
+    ("darwin", "向上滚动", "按 Page Up (Fn+↑) 可向上滚动。"),
     ("darwin", "向下滚动一点", "按 4 次 ↓ 可向下滚动一点。"),
 ))
 async def test_guide_says_which_keys_to_press_on_this_system(platform, words, said, monkeypatch):
@@ -95,10 +103,73 @@ async def test_a_dry_run_keeps_its_sentence():
 
 
 def test_keys_are_written_as_on_the_keyboard():
-    written = {keys: shown_keys(keys) for command in ALL.values() for keys in command.keys.values() if "+" not in keys or len(keys) > 6}
+    written = {keys: shown_keys(keys, "win32") for command in ALL.values() for keys in command.keys.values() if "+" not in keys or len(keys) > 6}
     assert written == {
         "ctrl+tab": "Ctrl+Tab", "ctrl+shift+tab": "Ctrl+Shift+Tab", "cmd+shift+t": "Cmd+Shift+T", "ctrl+shift+t": "Ctrl+Shift+T",
         "alt+left": "Alt+←", "alt+right": "Alt+→", "cmd+shift+h": "Cmd+Shift+H", "alt+home": "Alt+Home", "cmd+shift+j": "Cmd+Shift+J",
         "pagedown": "Page Down", "pageup": "Page Up", "down": "↓", "up": "↑", "home": "Home", "end": "End", "cmd+down": "Cmd+↓",
         "cmd+shift+z": "Cmd+Shift+Z"}
-    assert (shown_keys("cmd+["), shown_keys("ctrl+-"), shown_keys("cmd+="), shown_keys("cmd+up")) == ("Cmd+[", "Ctrl+-", "Cmd+=", "Cmd+↑")
+    assert [shown_keys(keys, "darwin") for keys in ("cmd+[", "ctrl+-", "cmd+=", "cmd+up", "home", "end")] == [
+        "Cmd+[", "Ctrl+-", "Cmd+=", "Cmd+↑", "Home (Fn+←)", "End (Fn+→)"]
+
+
+class Reads:
+    """The browser in front; the second look, right before the keys are sent, does what ``second`` does."""
+
+    def __init__(self, second):
+        self.second, self.looks = second, 0
+
+    def __call__(self) -> Target:
+        self.looks += 1
+        if self.looks == 2:
+            self.second()
+        return Target("Google Chrome", window=101, title="Docs")
+
+
+def _fails() -> None:
+    raise OSError("no window list")
+
+
+async def test_a_window_that_cannot_be_read_again_is_told_with_its_code():
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events, instant_target=Reads(_fails))
+    await session.handle(Command("start", {"task": "t", "text": "next tab", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    await session.close()
+    assert done.fields["summary"].say == Message("done.windowUnread").say and desktop.calls == []
+
+
+INTERRUPTED = {"next tab": "Not run: the task was paused or changed before the shortcut was sent.",
+               "下一个标签页": "未执行：快捷键发送前任务被暂停或更改。"}
+
+
+@pytest.mark.parametrize("words", INTERRUPTED)
+async def test_a_command_that_a_pause_held_back_says_so(words):
+    events: list[Event] = []
+    desktop, looking, seen = FakeDesktop(), threading.Event(), threading.Event()
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events, instant_target=Reads(lambda: (looking.set(), seen.wait(0.25))))
+    await session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
+    assert await asyncio.to_thread(looking.wait, 2)
+    await session.handle(Command("pause", {"task": "t"}))
+    await session.handle(Command("resume", {"task": "t"}))
+    done = await _wait_for(events, "done")
+    seen.set()
+    await session.close()
+    assert done.fields["summary"] == INTERRUPTED[words] and desktop.calls == []
+    assert done.fields["summary"].say == Message("done.interrupted").say
+
+
+@pytest.mark.parametrize("words, said", (("next tab", "Not run: Switch to next tab. The shortcut was not sent."),
+                                         ("下一个标签页", "未执行：切换到下一个标签页。快捷键没有发送。")))
+@pytest.mark.parametrize("note", (authorizer.APPS_NOT_READ, authorizer.WRITE_THE_NUMBER, "Not run: interrupted before the desktop was ready."))
+async def test_a_reason_written_for_a_model_is_not_what_the_person_reads(note, words, said, caplog):
+    async def refuses(title: str, code: str) -> str:
+        return note
+
+    desktop = FakeDesktop()
+    step = plan(words, target=Target("Safari", window=7), scope=EveryApp(), platform="darwin")
+    with caplog.at_level(logging.WARNING):
+        summary = await InstantAgent(step, desktop).run(words, "c", lambda kind, data: None, refuses)
+    assert summary == said and summary.code == "done.notSent" and desktop.calls == []
+    assert note in caplog.text
