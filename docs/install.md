@@ -64,6 +64,10 @@ Updates → *Check for updates*.
   another agent uses openSkydive through MCP, close that agent first.
 - **Download** opens the installer in the browser. Install it as you did the first one.
 
+The first time a newer version starts, Settings opens on **Updates** and names the version, the shortcut that opens the
+bar and a link to what changed. That is also so after you install the version by hand. When something is still missing
+for a task, the setup window opens instead.
+
 You see **Install and restart** on an Apple silicon Mac and on Windows x64, when the release has signed update files.
 A Mac app that you opened from the disk image shows only **Download**: move it to Applications first. On Linux,
 install the new `.deb` as you did the first one. When the download or its check fails, the page says why and your
