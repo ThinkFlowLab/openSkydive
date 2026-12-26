@@ -19,6 +19,7 @@ Provider
 OpenRouter
 Anthropic
 OpenAI
+ChatGPT plan
 Google
 DeepSeek
 Ollama
@@ -363,6 +364,7 @@ Your notes stay here, and none goes with any request.
 + OpenRouter
 + Anthropic
 + OpenAI
++ ChatGPT plan
 + Google
 + DeepSeek
 + Ollama
@@ -680,15 +682,134 @@ Your notes stay here, and none goes with any request.
 + Your tasks are set to run on ollama/m1. Your voice is set to dictation.
 + Your model
 
-## models, several kept
+## models, ChatGPT plan, signed out
 (as before, but)
 - Ollama · m1
 - Address
 - placeholder: http://localhost:11434/v1
+- aria-label: Model
+- Model
 - qwen3.5:9b
+- Suggested
+- Another model
+- Model ID
+- placeholder: Type any model ID
+- Use the provider's exact ID. The model needs to read images and call tools.
 - No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
+- Save
 - Your tasks are set to run on ollama/m1. Your voice is set to dictation.
 - Your model
++ ChatGPT plan · gpt-6.1-terra
++ Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
++ Continue with ChatGPT
++ Your tasks are set to run on chatgpt/gpt-6.1-terra. Your voice is set to dictation.
++ Cloud model
+
+## models, ChatGPT plan, in the browser
+(as before, but)
+- Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
+- Continue with ChatGPT
++ Finish signing in in your browser.
++ Cancel
+
+## models, ChatGPT plan, first sign-in
+(as before, but)
+- Finish signing in in your browser.
+- Cancel
++ Using ChatGPT plan
++ You're using your ChatGPT plan
++ Got it
++ Signed in as ada@example.com
++ Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
++ Manage usage
++ Sign out
++ aria-label: Model
++ Model
++ gpt-6.1-terra
++ Suggested
++ Another model
++ Model ID
++ placeholder: Type any model ID
++ Use the provider's exact ID. The model needs to read images and call tools.
++ GPT-9 Large
++ GPT-6.1 Terra
++ Save
+
+## models, ChatGPT plan, signed in, models unread
+(as before, but)
+- You're using your ChatGPT plan
+- Got it
+- GPT-9 Large
+- GPT-6.1 Terra
++ Could not read the models of your plan: E1
+
+## models, ChatGPT plan, streaming
+(as before, but)
+- Using ChatGPT plan
+- Could not read the models of your plan: E1
+- Your tasks are set to run on chatgpt/gpt-6.1-terra. Your voice is set to dictation.
++ Your tasks are set to run on Streaming: Google gets your request, window text and screenshots.
++ Your other models
++ aria-label: Use ChatGPT plan · gpt-6.1-terra
++ Use
++ (not used while Streaming is on)
++ Signed in. Streaming runs your tasks now. To run them on your plan, choose Save, then Use in Settings → Models.
++ GPT-9 Large
++ GPT-6.1 Terra
++ Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to dictation.
++ Typed tasks work now. To talk to it, pick Gemini under Voice.
+
+## models, ChatGPT plan, not allowed
+(as before, but)
+- Your tasks are set to run on Streaming: Google gets your request, window text and screenshots.
+- Your other models
+- aria-label: Use ChatGPT plan · gpt-6.1-terra
+- Use
+- (not used while Streaming is on)
+- Signed in. Streaming runs your tasks now. To run them on your plan, choose Save, then Use in Settings → Models.
+- Signed in as ada@example.com
+- Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
+- Manage usage
+- aria-label: Model
+- Model
+- gpt-6.1-terra
+- Suggested
+- Another model
+- Model ID
+- placeholder: Type any model ID
+- Use the provider's exact ID. The model needs to read images and call tools.
+- GPT-9 Large
+- GPT-6.1 Terra
+- Save
+- Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to dictation.
+- Typed tasks work now. To talk to it, pick Gemini under Voice.
++ You are signed in, but openSkydive may not use your plan.
++ Continue with ChatGPT
++ Your tasks are set to run on chatgpt/gpt-6.1-terra. Your voice is set to dictation.
+
+## models, ChatGPT plan, signing out
+(as before, but)
+- You are signed in, but openSkydive may not use your plan.
+- Continue with ChatGPT
+- Sign out
++ Signing out…
+
+## models, ChatGPT plan, sign-out not confirmed
+(as before, but)
+- Signing out…
++ You are signed out here. OpenAI did not confirm it. You can also disconnect openSkydive in ChatGPT's settings.
++ Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
++ Continue with ChatGPT
++ Use another account
+
+## models, several kept
+(as before, but)
+- ChatGPT plan · gpt-6.1-terra
+- You are signed out here. OpenAI did not confirm it. You can also disconnect openSkydive in ChatGPT's settings.
+- Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
+- Continue with ChatGPT
+- Use another account
+- Your tasks are set to run on chatgpt/gpt-6.1-terra. Your voice is set to dictation.
 + OpenRouter · qwen/qwen4-35b-a3b
 + Your other models
 + OpenAI · m2
@@ -708,12 +829,19 @@ Your notes stay here, and none goes with any request.
 + Use
 + aria-label: Remove Custom server · m4 (OPENSKYDIVE_API_BASE)
 + Remove
++ aria-label: Model
++ Model
 + qwen/qwen4-35b-a3b
++ Suggested
++ Another model
++ Model ID
++ placeholder: Type any model ID
++ Use the provider's exact ID. The model needs to read images and call tools.
 + API key
 + placeholder: Paste your OpenRouter key
 + OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
++ Save
 + Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
-+ Cloud model
 
 ## models, still checking
 (as before, but)
@@ -1008,6 +1136,7 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Provider
 + Anthropic
 + OpenAI
++ ChatGPT plan
 + Google
 + DeepSeek
 + Ollama
@@ -1149,6 +1278,7 @@ Provider
 OpenRouter
 Anthropic
 OpenAI
+ChatGPT plan
 Google
 DeepSeek
 Ollama
@@ -1280,6 +1410,15 @@ Check · No speaker
 Check · No microphone
 Check · Echo cancellation could not start
 Check · The voice capture settings could not be read
+Check · You are not signed in to ChatGPT.
+Check · You are signed in to ChatGPT, but plan use is off for openSkydive.
+Check · The sign-in helper of openSkydive gave no answer. Try again.
+Check · openSkydive could not open your browser.
+Check · macOS did not let openSkydive use your saved ChatGPT sign-in. Try again, and choose Always Allow when it asks.
+Check · openSkydive could not use the system keychain for your ChatGPT sign-in. Unlock the keychain, start openSkydive from the desktop, not from a remote session, and try again.
+Check · The ChatGPT sign-in in your keychain is damaged. Sign in again.
+Check · Part of your ChatGPT sign-in is still in the keychain. Choose Sign out again.
+Check · openSkydive could not write to its settings folder. Check the folder's permissions and the free disk space, then try again.
 Check · Couldn't reach E1: E1
 Check · E1 did not send a chat answer: E1
 Check · The agent's native helper is not usable: E1
@@ -1322,6 +1461,24 @@ Check · the screen stream helper copied to E1 cannot be used: E1
 Check · it changed after it was copied
 Check · its signature does not verify as E1: E1
 Check · could not copy the screen stream helper to E1: E1
+Check · ChatGPT sign-in was cancelled in the browser.
+Check · Nobody finished the ChatGPT sign-in in time. Try again.
+Check · openSkydive could not reach OpenAI. Check your connection, then try again.
+Check · That is another ChatGPT account. Sign out first to change accounts.
+Check · Waiting for your ChatGPT sign-in
+Check · Waiting for your ChatGPT sign-in. If macOS asks about the keychain, choose Always Allow.
+Check · The app did not hand over your ChatGPT sign-in in time. Try again.
+Check · Your ChatGPT sign-in has ended. Sign in again in Settings → Models.
+Check · OpenAI did not accept your ChatGPT sign-in. Try again, or sign in again in Settings → Models.
+Check · OpenAI refused the request (E1).
+Check · Usage limit reached. Your ChatGPT plan has nothing left for openSkydive right now. See your usage in ChatGPT's settings.
+Check · This ChatGPT account cannot use its plan in other apps.
+Check · OpenAI does not allow plan use here. It can depend on your country or your workspace.
+Check · Plan use is off for openSkydive in your ChatGPT account.
+Check · ChatGPT plan use is not available right now. Try again in a few minutes.
+Check · E1 cannot do this on a ChatGPT plan (E1). Pick another model in Settings → Models.
+Check · The connection to OpenAI broke off while the model answered. Try again.
+Check · You were not signed in, because OpenAI's answer could not be verified.
 
 ## models, a check with its fix
 aria-label: Settings
@@ -1344,6 +1501,7 @@ Provider
 OpenRouter
 Anthropic
 OpenAI
+ChatGPT plan
 Google
 DeepSeek
 Ollama

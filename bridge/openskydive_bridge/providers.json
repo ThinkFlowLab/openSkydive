@@ -27,6 +27,15 @@
     "suggestedModel": "gpt-6.1-terra"
   },
   {
+    "id": "chatgpt",
+    "name": "ChatGPT plan",
+    "address": "https://api.openai.com/v1",
+    "keyVariable": null,
+    "keyPage": null,
+    "keyOptional": false,
+    "suggestedModel": "gpt-6.1-terra"
+  },
+  {
     "id": "google",
     "name": "Google",
     "address": "https://generativelanguage.googleapis.com/v1beta/openai/",

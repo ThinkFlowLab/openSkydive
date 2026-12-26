@@ -62,7 +62,7 @@
     "startLead": "openSkydive uses an AI model to read your screen and decide each step. You can change it at any time in Settings → Models.",
     "cloudCard": {
       "name": "Cloud model",
-      "about": "A provider runs the model. You connect with an API key."
+      "about": "A provider runs the model. You connect with an API key or your ChatGPT plan."
     },
     "ownCard": {
       "name": "Your own model",
@@ -79,6 +79,7 @@
     "connect": "Connect",
     "tryAgain": "Try again",
     "connectNote": "Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.",
+    "connectNotePlan": "Connect saves this and sends the model one short request, which uses a little of your plan. No audio or screenshot is sent.",
     "savedTesting": "{model} saved. Testing the connection…",
     "otherProvider": "Other provider",
     "otherServer": "Other server",

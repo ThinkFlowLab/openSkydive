@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { KeyStatus } from "../src/settings/api";
+import { FakeChatGPT } from "./fakeChatGPT";
 import { changed, createModelPicker, isReady, type ModelChange, type ModelChoice, type ModelPickerApi } from "../src/settings/modelPicker";
 
 const OPENROUTER: ModelRef = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
@@ -10,6 +11,7 @@ const OPENROUTER: ModelRef = { provider: "openrouter", model: "anthropic/claude-
 class FakeApi implements ModelPickerApi {
   /** Every write in the order it happened. */
   writes: string[] = [];
+  chatgpt = new FakeChatGPT();
   found = new Set<string>();
   addressFound = false;
   failStatus = false;
@@ -41,7 +43,7 @@ let saved: ModelChoice[];
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const open = async (model: ModelRef = OPENROUTER, customAddress: string | null = null): Promise<void> => {
-  root.replaceChildren(createModelPicker(api, { locale: "en", inUse: { model, customAddress, serverAddresses: {} }, saveLabel: "Save", actions: [], saved: (choice) => void saved.push(choice) }));
+  root.replaceChildren(createModelPicker(api, { locale: "en", inUse: { model, customAddress, serverAddresses: {} }, tasks: () => ({ model, taskModel: "configured", privateMode: false }), saveLabel: "Save", actions: [], saved: (choice) => void saved.push(choice) }));
   await flush();
 };
 const row = (label: string): HTMLElement | null =>
@@ -84,6 +86,7 @@ describe("model picker", () => {
   });
 
   it.each(PROVIDER_LIST.map((provider) => [provider.id, provider] as const))("saves a model from %s", async (id, provider) => {
+    api.chatgpt.now = api.chatgpt.signedIn;
     await open();
     await pick(id);
     control("Model ID").value = "some-model";
@@ -223,7 +226,7 @@ describe("model picker", () => {
   it("keeps the other server's address, and sends none for a provider that has its own", async () => {
     api.found.add("OPENROUTER_API_KEY");
     const inUse = { model: OPENROUTER, customAddress: null, serverAddresses: { lmstudio: "http://studio/v1" } };
-    root.replaceChildren(createModelPicker(api, { locale: "en", inUse, saveLabel: "Save", actions: [], saved: () => {} }));
+    root.replaceChildren(createModelPicker(api, { locale: "en", inUse, tasks: () => ({ model: inUse.model, taskModel: "configured", privateMode: false }), saveLabel: "Save", actions: [], saved: () => {} }));
     await flush();
     expect(row("Address")).toBeNull();
     await save();

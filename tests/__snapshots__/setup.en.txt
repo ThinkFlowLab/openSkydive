@@ -59,7 +59,7 @@ Step 1 of 3 · Choose
 What should run your tasks?
 openSkydive uses an AI model to read your screen and decide each step. You can change it at any time in Settings → Models.
 Cloud model
-A provider runs the model. You connect with an API key.
+A provider runs the model. You connect with an API key or your ChatGPT plan.
 Your own model
 You run the model, on this computer or on a server you choose.
 Demo
@@ -80,6 +80,7 @@ aria-label: Provider
 OpenRouter
 Anthropic
 OpenAI
+ChatGPT plan
 Google
 DeepSeek
 Other provider
@@ -132,22 +133,77 @@ Connect saves this and sends the model one short request. A provider may charge 
 + Check again
 + Paste your OpenRouter key.
 
+## a ChatGPT plan
+openSkydive
+aria-label: Step 2 of 3
+Step 2 of 3 · Connect
+Connect a cloud model
+Choose a provider.
+aria-label: Provider
+OpenRouter
+Anthropic
+OpenAI
+ChatGPT plan
+Google
+DeepSeek
+Other provider
+Tasks and screen content go to OpenAI.
+Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
+Continue with ChatGPT
+Not now
+Back
+
+## a ChatGPT plan, keychain refused
+(as before, but)
++ openSkydive could not use the system keychain for your ChatGPT sign-in. Unlock the keychain, start openSkydive from the desktop, not from a remote session, and try again.
+
+## a ChatGPT plan, signed in
+(as before, but)
+- Continue with ChatGPT
+- openSkydive could not use the system keychain for your ChatGPT sign-in. Unlock the keychain, start openSkydive from the desktop, not from a remote session, and try again.
++ Signed in. Choose Connect to run tasks on your plan.
++ Signed in as ada@example.com
++ Manage usage
++ Sign out
++ aria-label: Model
++ Model
++ gpt-6.1-terra
++ Suggested
++ Another model
++ Model ID
++ placeholder: Type any model ID
++ Use the provider's exact ID. The model needs to read images and call tools.
++ GPT-9 Large
++ GPT-6.1 Terra
++ Connect
++ Connect saves this and sends the model one short request, which uses a little of your plan. No audio or screenshot is sent.
+
 ## another provider
 (as before, but)
-- Tasks and screen content go to OpenRouter.
+- Tasks and screen content go to OpenAI.
+- Signed in. Choose Connect to run tasks on your plan.
+- Signed in as ada@example.com
+- Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
+- Manage usage
+- Sign out
 - aria-label: Model
 - Model
-- qwen/qwen4-35b-a3b
+- gpt-6.1-terra
 - Suggested
 - Another model
-- placeholder: Paste your OpenRouter key
-- Get one at openrouter.ai/keys.
-- Paste your OpenRouter key.
+- GPT-9 Large
+- GPT-6.1 Terra
+- Connect saves this and sends the model one short request, which uses a little of your plan. No audio or screenshot is sent.
++ Keys in your environment variables are found too.
++ Check again
 + Tasks and screen content go to the server at this address.
 + Address
 + placeholder: https://your-server/v1
++ API key
 + placeholder: Only if your server needs one
++ It will be saved in the system keychain.
 + Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
++ Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.
 
 ## your own model
 openSkydive

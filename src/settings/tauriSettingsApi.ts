@@ -5,6 +5,7 @@ import { listenJson } from "../transport/tauriShell";
 import { settingsVoiceKeeper, tauriVoiceSetup } from "../transport/tauriVoiceSetup";
 import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 import type { VoiceSource } from "../ui/voiceChecklist";
+import type { ChatGPTApi, PlanModel, PlanStatus } from "./chatgptSignIn";
 
 function notesCall(command: string, args: Record<string, unknown>): Promise<AppNotes> {
   return readable(invoke<AppNotes>(command, args));
@@ -12,6 +13,21 @@ function notesCall(command: string, args: Record<string, unknown>): Promise<AppN
 
 export const openRepository = (): Promise<void> => readable(invoke<void>("open_repository"));
 export const openKeyPage = (provider: string): Promise<void> => readable(invoke<void>("open_key_page", { provider }));
+
+let planHeard: (() => void) | null = null;
+
+export const chatgpt: ChatGPTApi = {
+  status: () => readable(invoke<PlanStatus>("chatgpt_status")),
+  signIn: (another) => readable(invoke<boolean>("chatgpt_sign_in", { another })),
+  cancel: () => invoke<void>("chatgpt_cancel"),
+  signOut: () => readable(invoke<boolean>("chatgpt_sign_out")),
+  models: () => readable(invoke<PlanModel[]>("chatgpt_models")),
+  openUsage: () => readable(invoke<void>("open_chatgpt_usage")),
+  watch: (heard) => {
+    if (planHeard === null) void listenJson("chatgpt-changed", () => planHeard?.());
+    planHeard = heard;
+  },
+};
 
 export function tauriSettingsApi(platform: Platform): SettingsApi {
   return {
@@ -34,6 +50,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     cancelInstall: () => invoke<void>("cancel_install"),
     onInstall: (heard) => void listenJson<Install>("update-install", heard),
     openKeyPage,
+    chatgpt,
     openRepository,
     openUpdate: () => readable(invoke<void>("open_update")),
     openReleaseNotes: () => readable(invoke<void>("open_release_notes")),

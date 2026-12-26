@@ -11,7 +11,7 @@ import type { View } from "../core/overlayState";
 import { modelCheckHint, classifyModelConnection, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
-import { changed, createModelPicker, whileLocked } from "./modelPicker";
+import { changed, createModelPicker, whileLocked, TASKS_CHANGED } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { savedModels } from "./savedModels";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
@@ -605,10 +605,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             await stored.change(({ model, customAddress, serverAddresses }) => changed({ model, customAddress, serverAddresses }, change));
             refusals.clear();
           },
+          chatgpt: api.chatgpt,
           ...(api.openKeyPage === undefined ? {} : { openKeyPage: (provider) => api.openKeyPage!(provider) }),
         },
         {
           inUse: stored.now,
+          tasks: () => stored.now,
           saveLabel,
           locale: locale(),
           actions: [demo],
@@ -622,6 +624,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         },
       );
       picker.dataset["draft"] = "model";
+      follow(() => picker.dispatchEvent(new Event(TASKS_CHANGED)));
       picker.addEventListener("input", () => {
         saved.clear();
         verifyHint.hidden = true;

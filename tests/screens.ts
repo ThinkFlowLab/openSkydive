@@ -441,6 +441,13 @@ const saveQwen = (region: string) => (root: HTMLElement): void => {
 const custom = (address: string | null, model: string) => (api: FakeSettingsApi): void =>
   void Object.assign(api.settings, { model: { provider: "custom", model }, customAddress: address });
 
+const onPlan = (set: (plan: FakeSettingsApi["chatgpt"]) => void) => (api: FakeSettingsApi): void => {
+  api.settings.model = { provider: "chatgpt", model: "gpt-6.1-terra" };
+  api.keyFound = false;
+  set(api.chatgpt);
+};
+const CONTINUE: Named = (text) => text.onboarding.chatgpt.continue;
+
 const SETTINGS: [string, Screen][] = [
   ...PANE_IDS.flatMap((pane) => (["mac", "windows", "linux"] as const).map((os): [string, Screen] => [`${pane}, ${os}`, page({ pane, set: (api) => (api.os = os) })])),
   ["models, not set up", page({ pane: "models", set: (api) => { unset(api); api.keyFound = false; } })],
@@ -464,6 +471,14 @@ const SETTINGS: [string, Screen][] = [
   ["models, Qwen", page({ pane: "models", set: (api) => Object.assign(api.settings, { taskModel: "qwen-omni", qwenWorkspace: { region: "cn-beijing", id: "ws" } }) })],
   ["models, demo", page({ pane: "models", set: (api) => (api.settings.model = { provider: "demo", model: "demo" }) })],
   ["models, own server", page({ pane: "models", set: (api) => Object.assign(api.settings, { model: { provider: "ollama", model: "m1" } }) })],
+  ["models, ChatGPT plan, signed out", page({ pane: "models", set: onPlan(() => {}) })],
+  ["models, ChatGPT plan, in the browser", page({ pane: "models", set: onPlan((plan) => (plan.waits = true)), after: pressNamed(CONTINUE) })],
+  ["models, ChatGPT plan, first sign-in", page({ pane: "models", set: onPlan(() => {}), after: pressNamed(CONTINUE) })],
+  ["models, ChatGPT plan, signed in, models unread", page({ pane: "models", set: onPlan((plan) => { plan.now = plan.signedIn; plan.offered = new Error("E1"); }) })],
+  ["models, ChatGPT plan, streaming", page({ pane: "models", set: (api) => { onPlan((plan) => (plan.now = plan.signedIn))(api); api.settings.taskModel = "gemini-live"; } })],
+  ["models, ChatGPT plan, not allowed", page({ pane: "models", set: onPlan((plan) => (plan.now = { ...plan.signedIn, plan: false })) })],
+  ["models, ChatGPT plan, signing out", page({ pane: "models", set: onPlan((plan) => { plan.now = plan.signedIn; plan.answers = new Promise(() => {}); }), after: pressNamed((text) => text.onboarding.chatgpt.signOut) })],
+  ["models, ChatGPT plan, sign-out not confirmed", page({ pane: "models", set: onPlan((plan) => { plan.now = plan.signedIn; plan.confirms = false; }), after: pressNamed((text) => text.onboarding.chatgpt.signOut) })],
   ["models, several kept", page({ pane: "models", set: (api) => {
     api.settings.savedModels = [api.settings.model, { provider: "openai", model: "m2" }, { provider: "custom", model: "m3", address: "https://a.test/v1" }, { provider: "custom", model: "m4" }];
   } })],
@@ -493,7 +508,7 @@ const SETTINGS: [string, Screen][] = [
   ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup", "core.microphone").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
   ["models, every other sentence of the core", page({
     pane: "models",
-    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings", "core.dictation", "core.voice", "core.update", "core.device").concat([...told("setup"), ...told("local")].map(([, say]) => ({ text: "R1", say }))).map((said) => row("a", "warn", said))),
+    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings", "core.dictation", "core.voice", "core.update", "core.device", "core.chatgpt").concat([...told("setup"), ...told("local"), ...told("chatgpt")].map(([, say]) => ({ text: "R1", say }))).map((said) => row("a", "warn", said))),
     after: pressNamed(CHECK),
   })],
   ["models, a check with its fix", page({
@@ -670,6 +685,9 @@ const WIZARD: [string, Screen][] = [
   ["a cloud model, its key in the environment", wizard((api) => { windows(api); api.inEnvironment.add("OPENROUTER_API_KEY"); }, go(CLOUD))],
   ["a cloud model, looking again", wizard((api) => { windows(api); api.recheckKeys = () => new Promise(() => {}); }, go(CLOUD, ".provider-list .inline-link"))],
   ["a cloud model, no key given", wizard(windows, go(CLOUD, CONNECT))],
+  ["a ChatGPT plan", wizard(windows, go(CLOUD, offered("chatgpt")))],
+  ["a ChatGPT plan, keychain refused", wizard((api) => { windows(api); api.chatgpt.signIn = refuses("core.chatgpt.keychain"); }, go(CLOUD, offered("chatgpt"), "[data-part=chatgpt] .btn"))],
+  ["a ChatGPT plan, signed in", wizard((api) => { windows(api); api.chatgpt.now = api.chatgpt.signedIn; }, go(CLOUD, offered("chatgpt")))],
   ["another provider", wizard(windows, go(CLOUD, offered("custom")))],
   ["your own model", wizard(windows, go(OWN))],
   ["your own server", wizard(windows, go(OWN, offered("custom")))],

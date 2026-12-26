@@ -7,7 +7,7 @@ import { readable, type Said } from "./core/said";
 import { NO_KEY_TROUBLE, type KeyTrouble, type Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, LocalModelStatus, Settings } from "./settings/api";
-import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
+import { chatgpt, openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
@@ -297,6 +297,7 @@ async function startWelcome(): Promise<void> {
       await readable(tauriShell.invoke("save_settings", { settings: { ...settings, ...changed(settings, change) } }));
     },
     openKeyPage,
+    chatgpt,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     openKeyTrouble: async () => ((await tauriShell.invoke("key_trouble")) as KeyTrouble | null)?.open ?? null,

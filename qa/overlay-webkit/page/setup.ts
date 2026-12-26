@@ -1,6 +1,7 @@
 // The product's setup window over a scripted core. The driver opens each page of it and turns the wheel.
 import "../../../src/styles/glass.css";
 import { PROVIDER_LIST } from "../../../src/core/providers";
+import { FakeChatGPT } from "../../../tests/fakeChatGPT";
 import { createWelcomeView, type WelcomeApi } from "../../../src/welcome/welcomeView";
 
 const platform = new URLSearchParams(location.search).get("platform") === "mac" ? "mac" : "windows";
@@ -22,6 +23,7 @@ const api: WelcomeApi = {
   },
   storeKey: async () => {},
   saveModel: async () => {},
+  chatgpt: new FakeChatGPT(),
   checkSetup: async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 401: invalid api key", fix: null, tested: true }],
   close: () => {},
 };

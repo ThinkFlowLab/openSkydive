@@ -47,7 +47,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | OpenAI | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
   | Google | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
   | DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
-  | A ChatGPT plan (`chatgpt`, not offered in the app) | `https://api.openai.com/v1`, never the gateway | the sign-in described below, and no key |
+  | A ChatGPT plan (`chatgpt`) | `https://api.openai.com/v1`, never the gateway | the sign-in described below, and no key |
   | Ollama | `http://localhost:11434/v1` (your computer), or the address you enter | none |
   | LM Studio | `http://localhost:1234/v1` (your computer), or the address you enter | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
@@ -100,14 +100,14 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
   The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
   far down a long window can reach the same provider too.
-- **Signing in to ChatGPT** is done by a helper of the bridge (`chatgpt_account.py`), which nothing in the app starts. The program that
-  starts it opens `auth.openai.com` in your browser, and the helper waits for the answer on `127.0.0.1`. OpenAI gets a random ID for
+- **Signing in to ChatGPT** is done by a helper of the bridge (`chatgpt_account.py`), which the app starts when you choose **Continue with ChatGPT**. The app
+  opens `auth.openai.com` in your browser, and the helper waits for the answer on `127.0.0.1`. OpenAI gets a random ID for
   this computer, the name openSkydive and, at a later sign-in, your email address. It gives back tokens and your account number, name
   and email address. The helper passes the access token, the refresh token, the account number, the email address and an ID that OpenAI makes
-  for this sign-in to the program that started it. It writes nothing to a file. It also contacts `auth.openai.com` to renew and to
+  for this sign-in to the app. It writes nothing to a file. It also contacts `auth.openai.com` to renew and to
   sign out, and asks `api.openai.com` which models your plan offers.
   An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
-  The app can keep a sign-in, but nothing in it starts one. It would be in the system keychain, in entries whose names begin with
+  The app keeps the sign-in in the system keychain, in entries whose names begin with
   `OPENSKYDIVE_CHATGPT_`: the account, the token that renews the sign-in for 30 days, and the token for the next hour. The
   bridge gets only the last one, when a model call needs it. Signing out deletes the tokens, the email address and the account number.
   The random ID of this computer and OpenAI's ID for the sign-in stay for the next one.

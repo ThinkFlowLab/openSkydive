@@ -1,3 +1,4 @@
+import { FakeChatGPT } from "./fakeChatGPT";
 import type { Permissions } from "../src/welcome/permissionsPage";
 import type { WelcomeApi } from "../src/welcome/welcomeView";
 import type { ModelRef } from "../src/core/modelRef";
@@ -73,6 +74,7 @@ export class FakeWelcomeApi implements WelcomeApi {
     this.keyFound = true;
   };
   failSave = false;
+  chatgpt = new FakeChatGPT();
   saveModel = async ({ model, customAddress }: ModelChange): Promise<void> => {
     if (this.failSave) throw new Error("The disk is full");
     this.inUse = model;
