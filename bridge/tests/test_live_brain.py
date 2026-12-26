@@ -4120,7 +4120,8 @@ def test_the_picture_of_an_opened_window_too_large_to_list_can_be_pointed_in():
 
 def test_the_picture_of_an_opened_app_that_names_no_window_and_lists_nothing_is_not_pointed_in():
     said = 'App: "gnome-terminal-server"\n' + NO_TREE.split("Image 2.1")[0]
-    b, _ = _open_then([act(2, "apps")], said=said, listing=FOUND)
+    b, history = _open_then([act(2, "apps")], said=said, listing=FOUND)
+    ask(b, history)
     assert 67 not in b._sizes
 
 
