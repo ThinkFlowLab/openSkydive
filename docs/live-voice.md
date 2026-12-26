@@ -572,7 +572,9 @@ desktop agent still uses its own model and sharing settings.
 
   Under 0.6 s over the app's voice, this computer must have heard words too, and they must say nothing but yes ("同意",
   "好", "ok"; not "嗯"). For every question the ear must call the sentence a yes, both hearings must agree, and it must be no
-  echo. **Nothing in the bridge sets `grave` yet, so every question takes the strict rules for now.** A no, a pause and a stop
+  echo. The bridge says `false` only where it sees
+  all that the step does, and nothing in it pays, sends, deletes, overwrites, saves, closes or runs a command: taking over
+  the mouse for a click, or plain typing with "ask before every step" on. All other questions take the strict rules. A no, a pause and a stop
   count at any time, and going on after a pause takes the strict rules at every question. What remains: a bystander who clearly says "同意" at a harmless question is taken for you.
 - **Why an answer did not count is told at once**, on the bar: too faint, too short to be sure of, the app's own words, before
   the question was read out, maybe not all of it heard, no reply, or no clear yes or no. A hum says nothing.

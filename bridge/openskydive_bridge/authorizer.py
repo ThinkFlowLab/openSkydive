@@ -27,14 +27,16 @@ from .gate import (
     points_at_screen,
     points_globally,
     presses_keys,
+    risky_step,
     takes_over_input,
     used_global_input,
 )
-from .code_apps import Reading
+from .code_apps import CodeApps, Reading
 from .element_labels import ElementLabels, result_text
 from .element_numbers import element_numbers
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
+from .plan_steps import normalize_chord, risky_chord
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .redact import Redactor
@@ -92,6 +94,41 @@ def _bound_app(code: str) -> int | str | None:
                     if type(v) in (int, str):
                 calls.append((node.lineno, node.col_offset, v))
     return min(calls)[2] if calls else None
+
+
+# Keys that act by themselves on what has the focus: they send, delete, open or press a button.
+_ACTING_KEYS = frozenset({"return", "delete", "space", "spacebar", ""})
+# With Ctrl, Cmd or Alt, only these: they select, copy, edit or move. Others may save, close or open something, which a
+# plan may be let do without a question, but which a half-heard yes is too little for.
+_PLAIN_CHORD_KEYS = frozenset({"a", "c", "x", "v", "z", "y", "left", "right", "up", "down", "home", "end"})
+
+
+def _plain_input(code: str) -> bool:
+    """Whether the code shows all it clicks, types and presses, and none of it is a key that may send, delete or run
+    something by itself, or a drag, which may drop a file anywhere. Code that hands ``computer`` on, calls something of
+    its own or does not run straight through shows too little."""
+    if not _straight(code):
+        return False
+    nodes = list(ast.walk(ast.parse(code)))
+    held = {id(node.value) for node in nodes if isinstance(node, ast.Attribute)}
+    if any(isinstance(node, ast.Name) and node.id in ("computer", "Computer") and id(node) not in held
+           or isinstance(node, ast.Call) and not isinstance(node.func, ast.Attribute)
+           and not (isinstance(node.func, ast.Name) and node.func.id in ("print", "ClickOption")) for node in nodes):
+        return False
+    sites = CodeApps().read(code).sites
+    for site in sites:
+        if site.method == "press_key":
+            if site.text is None or risky_chord(site.text):
+                return False
+            *modifiers, key = normalize_chord(site.text).split("+")
+            if key in _ACTING_KEYS or set(modifiers) - {"shift"} and key not in _PLAIN_CHORD_KEYS:
+                return False
+        elif site.method in TYPES:
+            if site.text is None or not site.text.isprintable():  # a line break is an Enter, a tab moves the focus
+                return False
+        elif site.method not in ("click", "scroll", "focus"):
+            return False
+    return bool(sites)
 
 
 def _lists_apps(code: str) -> bool:
@@ -568,8 +605,8 @@ class Authorizer:
         looked = time.monotonic()
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
         numbers = element_numbers(code, names)
-        decision = self._gate.check(title, code, taking_over, risky=risky,
-                                    label=self._labels.to_ask_about(code, numbers.possible),
+        label = self._labels.to_ask_about(code, numbers.possible)
+        decision = self._gate.check(title, code, taking_over, risky=risky, label=label,
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
             decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
@@ -600,7 +637,10 @@ class Authorizer:
         question = title if command is None else self._command_question(title, command, shown)
         if command is not None:
             shown = {**(shown or {}), "whole": True}  # the overlay allows it only once all of it was on screen
-        if asked and not await self._ask(question, taking_over, keys and not aimed_here, shown):
+        harmless = (asked and command is None and not (always_ask or risky or self._kept.used_by(code))
+                    and numbers.known and all(map(self._labels.words, numbers.possible))
+                    and not risky_step(title, code, label) and _plain_input(code))
+        if asked and not await self._ask(question, taking_over, keys and not aimed_here, shown, harmless):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
@@ -1146,7 +1186,10 @@ class Authorizer:
         self._arbiter.signal(user_input(YOU_MOVED))
         await self._arbiter.admit()
 
-    async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None) -> bool:
+    async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None,
+                   harmless: bool = False) -> bool:
+        """``harmless``: nothing says that the step pays, sends or deletes, and all it does is known. Only then does the
+        event say ``grave: false``, which lets voice take a yes said while the question is read out (session.py)."""
         request_id, answer = self._confirmations.open()
         outcome, withdrawn = self.outcome, self._confirmations.withdrawals
         if taking_over:
@@ -1154,7 +1197,8 @@ class Authorizer:
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
         else:
             question, allow = question_for(title), allow_label(title)
-        self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
+        self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}),
+                      **({"grave": False} if harmless else {}))
         try:
             yes = await answer
             if outcome and self._confirmations.withdrawals == withdrawn:  # a withdrawn question has no answer
