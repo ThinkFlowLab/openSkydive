@@ -384,7 +384,10 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     return None
 
 
-def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: str = "") -> list[str]:
+_BINDING = f"print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))"
+
+
+def _presses(app: str, chord: str, rest: str, times: int, retry: bool) -> list[str]:
     """The lines that press the keys, each to the app and never to whatever is in front.
 
     With ``retry`` the first press is tried once more when the driver says that it sent nothing: its first call can come before
@@ -400,32 +403,16 @@ def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: s
         "            raise",
         f"        time.sleep({RETRY_AFTER_S})",
     ] if retry else [press]
-    lines = [*first, f"print({json.dumps(MARKER_PRESSED)})", *[press] * (times - 1)]
-    return [indent + line for line in lines]
+    return [*first, f"print({json.dumps(MARKER_PRESSED)})", *[press] * (times - 1)]
 
 
-def _build_every_app_code(
-    app_name: str,
-    chord: str,
-    title: str | None,
-    *,
-    visible_count: int | None = None,
-    verify_tab_change: bool,
-    times: int,
-    retry: bool,
-    skip_postwrite_observe: bool = False,
-) -> str:
-    """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
-
-    Establishes a valid driver window reference on a fresh worker (no prior observation needed),
-    refuses to guess when the catalogue is incomplete or multiple windows are ambiguous, and
-    optionally checks for a title change after tab switching.
-    """
+def _found_window(app_name: str, title: str | None, visible_count: int | None, then: list[str]) -> list[str]:
+    """The lines that find the window in the driver's list, as ``row``, and only then do ``then``. They refuse to guess
+    when the list is incomplete or several windows fit, and need no observation before them."""
     app_lit = json.dumps(app_name, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
-    obs_arg = ', observe="none"' if skip_postwrite_observe else ""
-    lines = [
+    return [
         "import time",
         "t0 = time.perf_counter()",
         f"cat = computer.list_windows(app_name={app_lit})",
@@ -475,35 +462,57 @@ def _build_every_app_code(
         f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
-        "        t1 = time.perf_counter()",
-        *_presses("computer.app(row.app_id)", chord, f", window=row.window_ref{obs_arg}", times, retry, " " * 8),
-        "        input_ms = (time.perf_counter() - t1) * 1000.0",
-        f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
+        *(f"        {line}" for line in then),
+    ]
+
+
+def _build_every_app_code(
+    app_name: str,
+    chord: str,
+    title: str | None,
+    *,
+    visible_count: int | None = None,
+    verify_tab_change: bool,
+    times: int,
+    retry: bool,
+    skip_postwrite_observe: bool,
+) -> str:
+    """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
+
+    Optionally checks for a title change after tab switching.
+    """
+    app_lit = json.dumps(app_name)
+    obs_arg = ', observe="none"' if skip_postwrite_observe else ""
+    then = [
+        "t1 = time.perf_counter()",
+        *_presses("computer.app(row.app_id)", chord, f", window=row.window_ref{obs_arg}", times, retry),
+        "input_ms = (time.perf_counter() - t1) * 1000.0",
+        _BINDING,
     ]
     if verify_tab_change:
-        lines.extend([
-            "        before = (row.title or '').strip()",
-            "        if before:",
-            "            t2 = time.perf_counter()",
-            f"            after = computer.list_windows(app_name={app_lit})",
-            "            verify_ms = (time.perf_counter() - t2) * 1000.0",
-            "            same = [r for r in after.windows if r.window_ref == row.window_ref]",
-            "            now = (same[0].title or '').strip() if (not after.stop_reasons and len(same) == 1) else None",
-            f"            print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
-            "            if now and now != before:",
-            f"                print({json.dumps(MARKER_VERIFIED)})",
-            "            else:",
-            f"                print({json.dumps(MARKER_SENT)})",
-            "        else:",
-            f"            print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
-            f"            print({json.dumps(MARKER_SENT)})",
+        then.extend([
+            "before = (row.title or '').strip()",
+            "if before:",
+            "    t2 = time.perf_counter()",
+            f"    after = computer.list_windows(app_name={app_lit})",
+            "    verify_ms = (time.perf_counter() - t2) * 1000.0",
+            "    same = [r for r in after.windows if r.window_ref == row.window_ref]",
+            "    now = (same[0].title or '').strip() if (not after.stop_reasons and len(same) == 1) else None",
+            f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
+            "    if now and now != before:",
+            f"        print({json.dumps(MARKER_VERIFIED)})",
+            "    else:",
+            f"        print({json.dumps(MARKER_SENT)})",
+            "else:",
+            f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
+            f"    print({json.dumps(MARKER_SENT)})",
         ])
     else:
-        lines.extend([
-            f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
-            f"        print({json.dumps(MARKER_SENT)})",
+        then.extend([
+            f"print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
+            f"print({json.dumps(MARKER_SENT)})",
         ])
-    return "\n".join(lines)
+    return "\n".join(_found_window(app_name, title, visible_count, then))
 
 
 def _build_cached_every_app_code(
@@ -656,6 +665,14 @@ def _takes_shortcuts(app_name: str, platform: str, scope: Scope) -> bool:
     return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
 
 
+def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
+    """What is said when the step is only shown, and when the person did not want it."""
+    dry, skipped = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    if zh:
+        return dry.worded(f"预览完成：{title}（未执行）。"), skipped.worded(f"已跳过：{title}。")
+    return dry, skipped
+
+
 def build_step(
     intent: Intent,
     *,
@@ -738,14 +755,11 @@ def build_step(
     zh = speaks_chinese(language, intent.cjk)
     command = intent.command
     title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
+    sent_summary = Message("done.shortcutSent")
     if zh:
         title, verified_summary = title.worded(command.step_zh), verified_summary.worded(command.done_zh)
-    sent_summary = Message("done.shortcutSent")
-    dry_summary, skipped_summary = Message("done.dryRun", title=title), Message("done.skipped", title=title)
-    if zh:
         sent_summary = sent_summary.worded("已发送快捷键。")
-        dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
-        skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
+    dry_summary, skipped_summary = not_done(title, zh)
     risky = normalize_chord(chord) in _RISKY_CHORDS
 
     bound = Target(
