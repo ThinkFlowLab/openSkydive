@@ -8,7 +8,7 @@ import time
 from typing import Any, Awaitable, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
-from .authorizer import NOT_RUN
+from .authorizer import APPS_NOT_READ, MENU_CLOSES, NOT_RUN, WRITE_THE_NUMBER, Authorizer
 from .code_loop import Worker, begin_run, reset_when_held
 from .driver import Desktop, run_step
 from .instant import (
@@ -27,6 +27,8 @@ from .run_log import RunLog
 
 # The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
 NOT_FOUND = frozenset({"missing", "incomplete"})
+# Why a step did not run, in words that only an agent can do something with. Nothing was sent.
+FOR_A_MODEL = frozenset({APPS_NOT_READ, MENU_CLOSES, WRITE_THE_NUMBER})
 
 
 def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
@@ -231,6 +233,10 @@ class InstantAgent:
         try:
             try:
                 async with self._desktop.turn():
+                    step = await self._ready(step, authorize)
+                    if isinstance(step, str):
+                        outcome = "sent"
+                        return self._worker.told(step)
                     execution = await run_step(
                         self._desktop,
                         self._worker,
@@ -244,6 +250,10 @@ class InstantAgent:
                         timings=step_timings,
                         bridge_owned=step.skip_postwrite_observe,
                     )
+                    proved = execution.outcome == "ran" and not execution.is_error and await self._proved()
+            except WindowNotFound:
+                outcome = "abort"
+                raise
             except asyncio.CancelledError:
                 outcome = "stopped"
                 if self._on_invalidate_binding is not None:
@@ -269,6 +279,8 @@ class InstantAgent:
                     self._on_invalidate_binding()
                 if execution.note == NOT_RUN["act"]:
                     return step.skipped_summary
+                if execution.note in FOR_A_MODEL:
+                    raise WindowNotFound("unsure")
                 return execution.note or step.skipped_summary
 
             if execution.uncertain:
@@ -299,7 +311,7 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 elif self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-            if kind == "verified":
+            if kind == "verified" or proved:
                 outcome = "verified"
                 return self._worker.told(step.verified_summary)
             outcome = "sent"
@@ -312,6 +324,14 @@ class InstantAgent:
                 script_timings=script_timings,
                 abort_code=abort_code,
             )
+
+    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep | str:
+        """The step to run, or what is said when there is nothing left to do. ``WindowNotFound``: it is for the agent."""
+        return step
+
+    async def _proved(self) -> bool:
+        """Whether a look after the step shows that it did what it says."""
+        return False
 
     async def close(self) -> None:
         await self._worker.clear()

@@ -111,6 +111,8 @@ def settled(step: Step, first: Window, before: Window, look: Callable[[], Seen])
 def tried(step: Step, bridge: Bridge, browser: Browser, model: ScriptedModel, last: tuple[str, str] | None, first: Window,
           log) -> dict:
     """Sends one command as the app does and says what came of it."""
+    if step.on:
+        browser.show(step.on)
     before, others, asked = browser.window(), browser.others(), len(model.requests)
     began = time.monotonic()
     for line in command(step, last):

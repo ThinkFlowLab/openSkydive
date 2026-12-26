@@ -1,0 +1,80 @@
+"""Runs a command for a control: looks at the window, finds the control by the name that was said, and clicks it as any instant step."""
+
+import json
+import time
+from dataclasses import replace
+
+from .authorizer import Authorizer
+from .code_loop import Cut, limited
+from .commands.aimed import Aimed
+from .controls import Control, controls
+from .driver_options import plan_quick_clicks
+from .element_check import LOOK_TITLE
+from .element_labels import result_text
+from .instant import MARKER_SENT, InstantStep, not_done
+from .instant_agent import InstantAgent, WindowNotFound, _parse_binding
+from .messages import Message
+from .plan_runner import Reply
+from .plan_steps import element_read_code
+
+
+class AimedAgent(InstantAgent):
+    """The first step it is given only looks. ``_ready`` makes the click from what the look shows, and the Authorizer judges that
+    click by what the app itself writes on the control."""
+
+    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep | str:
+        command, heard = step.aim
+        started = time.perf_counter()
+        self._authorize, self._control = authorize, None
+        authorize.reads_with(self._look)  # to tell which app a number of the driver's means
+        seen = await self._look(step.code)
+        found = command.find(seen.text, heard["name"], command.kind(heard)) if seen.ok else None
+        self._run_log.mark("instant_looked", found=found is not None, ms=round((time.perf_counter() - started) * 1000, 1))
+        if found is None:
+            raise WindowNotFound("unsure")
+        authorize.saw(seen.text)  # the words by which the gate judges the click
+        binding = _parse_binding(({"text": seen.text},))
+        self._app = binding[0] if binding is not None else step.target.program or step.target.app
+        self._command, self._control = command, found
+        self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
+        return self._click(step, command, found)
+
+    def _click(self, step: InstantStep, command: Aimed, control: Control) -> InstantStep:
+        def worded(code: str, chinese: str) -> Message:
+            message = Message(code, name=control.name)
+            return message.worded(chinese.format(name=control.name)) if step.cjk else message
+
+        title, done = worded(f"step.{command.step}", command.step_zh), worded(f"done.{command.done}", command.done_zh)
+        dry, skipped = not_done(title, step.cjk)
+        quick = plan_quick_clicks()
+        app = json.dumps(self._app, ensure_ascii=False)
+        return replace(
+            step, title=title, verified_summary=done, sent_summary=done, dry_summary=dry, skipped_summary=skipped,
+            code=f"computer.app({app}).element({control.number}).click({quick})\nprint({json.dumps(MARKER_SENT)})",
+            skip_postwrite_observe=bool(quick))
+
+    async def _still_there(self) -> str | None:
+        """Just before the click, which may have waited for an answer: the window and the control are those that were judged."""
+        if (why := await self._still_in_front()) is not None:
+            return why
+        now = await self._now()
+        same = now is not None and (now.kind, now.name, now.enabled, now.on) == (
+            self._control.kind, self._control.name, True, self._control.on)
+        return None if same else Message("done.controlChanged", name=self._control.name)
+
+    async def _now(self) -> Control | None:
+        """The control as the app shows it now; None when it is gone or could not be read."""
+        seen = await self._look(element_read_code(self._app, self._control.number))
+        return next((one for one in controls(seen.text) if one.number == self._control.number), None) if seen.ok else None
+
+    async def _look(self, code: str) -> Reply:
+        """What a read of the bridge's own shows. It waits while the run is paused, and one that a pause cut is made again."""
+        while True:
+            if (why := await self._authorize.may_look(code)) is not None:
+                return Reply(False, why)
+            holds = self._authorize.holds
+            result = await limited(lambda: self._desktop.call(LOOK_TITLE, code), code, self._authorize.held, worker=self._worker)
+            if not isinstance(result, Cut):
+                return Reply(result.get("isError") is not True, result_text(result))
+            if self._authorize.holds == holds:
+                return Reply(False, result.note)  # it took too long

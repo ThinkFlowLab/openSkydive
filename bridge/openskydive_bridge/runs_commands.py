@@ -721,6 +721,19 @@ def _only_reads(line: ast.stmt) -> bool:
                     for call in inside if isinstance(call, ast.Call)))
 
 
+def runs_its_input(read: Reader, *called: str) -> bool:
+    """Whether the app in front, which has these names, runs what is typed or clicked in it as commands. Also where that
+    cannot be read. Blocks."""
+    known = names(called)
+    try:
+        read_these = getattr(read, "of", None)
+        apps = read_these(known, True) if read_these is not None else read()
+    except Exception:  # noqa: BLE001 - whatever failed, the careful answer is yes
+        log.warning("Could not read which apps run commands", exc_info=True)
+        return True
+    return apps == UNREAD or apps.front is Kind.COMMANDS or bool(known & apps.commands)
+
+
 def names(*several: Iterable[str]) -> frozenset[str]:
     """Names as ``Apps`` holds them."""
     return frozenset(name for group in several for name in map(plain, group) if name)

@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    STEPS, Seen, Step, Tab, Window, bookmarks, faults, leaves_the_page, loads_again, nothing, scrolls, shows, tabs, text, zooms,
+    STEPS, Seen, Step, Tab, Window, bookmarks, faults, leaves_the_page, loads_again, nothing, presses, scrolls, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands  # noqa: E402
@@ -44,6 +44,7 @@ def seen(window: Window, **changed) -> Seen:
     (leaves_the_page, now(focused=False)),
     (text("abcabc"), now(text="abcabc")),
     (bookmarks, replace(START, bookmarks=1)),
+    (presses("Save"), now(pressed=("Save",), focused=False)),
 ])
 def test_a_command_that_did_what_it_says_has_no_fault(change, window):
     assert faults(Step("x", change), START, START, seen(window)) == []
@@ -74,6 +75,9 @@ def test_a_command_that_did_what_it_says_has_no_fault(change, window):
     (text(""), START, "the field says 'abc', not ''"),
     (text(""), now(text="", scroll=0), "the page's scroll changed"),
     (bookmarks, START, "there is no new bookmark"),
+    (presses("Save"), START, "pressed: nothing, not Save"),
+    (presses("Save"), now(pressed=("Save", "Save")), "pressed: Save, Save, not Save"),
+    (presses("Save"), now(pressed=("Save",), scroll=0), "the page's scroll changed"),
 ])
 def test_what_went_wrong_is_named(change, window, said):
     assert faults(Step("x", change), START, START, seen(window)) == [said]
@@ -99,10 +103,11 @@ def test_a_request_for_the_model_may_ask_it():
 
 def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
     tried = {match(step.words).action for step in STEPS if not step.asks_model and step.mode == "act"}
-    assert tried == commands.ALL.keys() - UNTRIED
-    assert all(match(step.words) is None for step in STEPS if step.asks_model)
+    assert tried == (commands.ALL.keys() | commands.AIMED.keys()) - UNTRIED
+    given = {step.words for step in STEPS if step.asks_model and (found := match(step.words)) and found.action not in commands.AIMED}
+    assert given == set()
 
 
 def test_the_steps_come_in_a_row_and_in_both_languages():
-    assert [step.words for step in STEPS[:2]] == ["next tab", "next tab"]
+    assert ("next tab", "next tab") in zip([step.words for step in STEPS], [step.words for step in STEPS[1:]])
     assert any(ord(letter) > 0x3000 for step in STEPS for letter in step.words)

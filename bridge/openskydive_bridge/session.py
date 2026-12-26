@@ -33,7 +33,9 @@ from .openjiuwen_shapes import AgentFailed
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetReader
+from .commands.aimed import Aimed
 from .commands.local import Computer
+from .aimed_agent import AimedAgent
 from .instant_agent import InstantAgent
 from .local_agent import LocalAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
@@ -44,8 +46,9 @@ from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .pointer import Box
 from .run import CALL_ENDED, NOTHING_CHANGED, Run
-from .runs_commands import Reader
+from .runs_commands import Reader, runs_its_input
 
+TERMINAL_READ_S = 2.0  # the most that a command for a control waits to hear whether its app is a terminal
 TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
 BRAIN_PRIVATE = Message("failed.privateMode")
 
@@ -435,6 +438,8 @@ class Session:
         except (TimeoutError, Exception):
             target = None
         lookup_ms = (time.perf_counter() - t_lookup) * 1000.0
+        if isinstance(intent.command, Aimed) and target is not None and await self._is_terminal(target):
+            return None
         t_build = time.perf_counter()
         cached_binding: tuple[int, int] | None = None
         if (
@@ -467,6 +472,16 @@ class Session:
         if step is None:
             return None
         return (step, lookup_ms, build_ms)
+
+    async def _is_terminal(self, target: instant_mod.Target) -> bool:
+        """Whether this app runs what is clicked in it as a command. Yes also where that could not be read in time."""
+        if self._runs_commands is None:
+            return False
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(
+                runs_its_input, self._runs_commands, target.app, target.program or target.app), TERMINAL_READ_S)
+        except TimeoutError:
+            return True
 
     async def _run_instant(
         self,
@@ -526,7 +541,7 @@ class Session:
             if self._run_log_folder is not None
             else RunLog.off()
         )
-        agent = InstantAgent(
+        agent = (InstantAgent if step.aim is None else AimedAgent)(
             step,
             self._driving.desktop,
             worker=self._driving.worker,

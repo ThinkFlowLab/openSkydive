@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from . import code_check, commands
+from .commands.aimed import Aimed
 from .commands.local import Local
 from .commands.shortcut import Shortcut
 from .foreground import (
@@ -161,8 +162,9 @@ TargetReader = Callable[[], Target | None]
 class Intent:
     """The command somebody asked for, and whether in Chinese characters."""
 
-    command: Shortcut
+    command: Shortcut | Aimed
     cjk: bool = False
+    heard: re.Match[str] | None = None  # the words, for an ``Aimed`` command, which has a name in them
 
     @property
     def action(self) -> str:
@@ -287,6 +289,7 @@ class InstantStep:
     risky: bool = False
     skip_postwrite_observe: bool = False
     used_window_cache: bool = False
+    aim: tuple[Aimed, re.Match[str]] | None = None  # ``code`` only looks: ``aimed_agent`` finds the control and makes the click
 
     @property
     def summary(self) -> str:
@@ -335,10 +338,13 @@ def _sentence(text: str) -> tuple[str, bool]:
 
 
 def match(text: str) -> Intent | None:
-    """The command for the browser that is the whole of ``text``, or ``None`` to fall back to the planner."""
+    """The command for the window in front that is the whole of ``text``, or ``None`` to fall back to the planner."""
     words, cjk = _sentence(text)
-    command = commands.asked(words)
-    return None if command is None else Intent(command, cjk=cjk)
+    if (command := commands.asked(words)) is not None:
+        return Intent(command, cjk=cjk)
+    if (aimed := commands.asked_aimed(words)) is not None:
+        return Intent(aimed[0], cjk=cjk, heard=aimed[1])
+    return None
 
 
 def match_local(text: str, language: str | None) -> tuple[Local, re.Match[str], bool] | None:
@@ -616,6 +622,29 @@ def abort_message(code: str, *, cjk: bool = False) -> Message:
     return message.worded(chinese) if cjk else message
 
 
+def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
+    """What is said when the step is only shown, and when the person did not want it."""
+    dry, skipped = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    if zh:
+        return dry.worded(f"预览完成：{title}（未执行）。"), skipped.worded(f"已跳过：{title}。")
+    return dry, skipped
+
+
+def _look_step(command: Aimed, intent: Intent, target: Target, platform: str, language: str | None) -> InstantStep | None:
+    """The first part of a command for a control: a read of the window it is in. It presses nothing."""
+    code = build_look_code(target, platform)
+    if code is None or intent.heard is None or target.app.casefold() == OWN_PROGRAM or (command.only_browsers and not is_browser(target.app)):
+        return None
+    zh = speaks_chinese(language, intent.cjk)
+    name = intent.heard["name"]
+    title = Message(f"step.{command.step}", name=name)
+    if zh:
+        title = title.worded(command.step_zh.format(name=name))
+    dry, skipped = not_done(title, zh)
+    return InstantStep(action=command.action, title=title, code=code, verified_summary="", sent_summary="", dry_summary=dry,
+                       skipped_summary=skipped, target=target, cjk=zh, aim=(command, intent.heard))
+
+
 def build_step(
     intent: Intent,
     *,
@@ -632,6 +661,8 @@ def build_step(
         return None
     if target is None or not target.app.strip() or target.window is None or target.window == "":
         return None
+    if isinstance(intent.command, Aimed):
+        return None if isinstance(scope, OneApp) else _look_step(intent.command, intent, target, plat, language)
 
     app_name = target.app.strip()
     if isinstance(scope, OneApp):
@@ -696,14 +727,11 @@ def build_step(
     zh = speaks_chinese(language, intent.cjk)
     command = intent.command
     title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
+    sent_summary = Message("done.shortcutSent")
     if zh:
         title, verified_summary = title.worded(command.step_zh), verified_summary.worded(command.done_zh)
-    sent_summary = Message("done.shortcutSent")
-    dry_summary, skipped_summary = Message("done.dryRun", title=title), Message("done.skipped", title=title)
-    if zh:
         sent_summary = sent_summary.worded("已发送快捷键。")
-        dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
-        skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
+    dry_summary, skipped_summary = not_done(title, zh)
     risky = normalize_chord(chord) in _RISKY_CHORDS
 
     bound = Target(

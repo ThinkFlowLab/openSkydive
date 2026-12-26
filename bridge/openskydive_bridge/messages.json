@@ -321,7 +321,8 @@
     "volume": "Set the volume",
     "mute": "Mute the sound",
     "unmute": "Unmute the sound",
-    "answer": "Answer"
+    "answer": "Answer",
+    "press": "Press “{name}”"
   },
   "done": {
     "done": "Done",
@@ -389,7 +390,9 @@
     "cannot": "This computer could not do it: {title}.",
     "time": "It is {clock}.",
     "date": "Today is {date}.",
-    "result": "{result}."
+    "result": "{result}.",
+    "pressed": "Pressed “{name}”.",
+    "controlChanged": "Not run: “{name}” changed before it was pressed."
   },
   "setup": {
     "unreached": "Couldn't reach {address}: {why}",

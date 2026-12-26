@@ -115,6 +115,15 @@ def bookmarks(first: Window, before: Window, now: Window) -> str:
     return _said(now.bookmarks == before.bookmarks + 1, "there is no new bookmark")
 
 
+def presses(name: str) -> Change:
+    """This button or link of the page was pressed, once, and nothing else."""
+    def change(first: Window, before: Window, now: Window) -> str:
+        new = now.front.pressed[len(before.front.pressed):]
+        return _said(new == (name,), f"pressed: {', '.join(new) or 'nothing'}, not {name}") or _same(
+            now.front, before.front, but=("pressed", "focused"))
+    return change
+
+
 @dataclass(frozen=True)
 class Step:
     words: str
@@ -122,11 +131,26 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
+    on: str = ""  # the page that is brought to the front before it; "": the one that is there
 
+
+# On page Two (instant_pages.CONTROLS). They come first because no key has to work for them.
+BY_NAME = (
+    Step("click count up", presses("Count up"), on="Two"),
+    Step("点击“Count up”按钮", presses("Count up")),
+    Step("press the more news link", presses("More news")),
+    Step("click delete draft", presses("Delete draft"), asks=True),
+    Step("click twin", nothing, asks_model=True),
+    Step("click locked", nothing, asks_model=True),
+    Step("click secret code", nothing, asks_model=True),
+    Step("click home", nothing, asks_model=True),  # a hidden button of the browser, not on the page
+    Step("click count up", nothing, mode="dry"),
+)
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
 STEPS = (
-    Step("next tab", shows("Two")),
+    *BY_NAME,
+    Step("next tab", shows("Two"), on="One"),
     Step("next tab", shows("Three")),
     Step("previous tab", shows("Two")),
     Step("下一个标签页", shows("Three")),
