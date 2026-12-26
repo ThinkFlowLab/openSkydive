@@ -89,6 +89,7 @@ async def test_the_next_task_asks_anew():
     (at("Terminal"), "Go on"),
     ('computer.press_key("delete")', "Go on"), ('computer.press_key("shift+delete")', "Go on"),
     ('computer.press_key("ctrl+d")', "Go on"), ('computer.press_key("ctrl+enter")', "Go on"),
+    ('computer.press_key("Forward_Delete")', "Go on"), ('computer.press_key("backspace")', "Go on"),
     ("computer.press_key(key)", "Go on"),
     ("computer.drag((1, 2), (30, 40))", "Go on"),  # over whatever is there: the desktop, say
     ('computer.drag(computer.app("Explorer").point((1, 2)), computer.app("Explorer").point((30, 40)))', "Go on"),

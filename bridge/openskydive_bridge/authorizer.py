@@ -66,6 +66,7 @@ log = logging.getLogger(__name__)
 # when the step is sent.
 READ_APPS_S = 10.0
 LIST_APPS = "print(computer.list_apps())"
+DELETES = ("delete", "backspace")  # how the names of the keys end that delete what is chosen: "forward_delete" too
 TOO_OFTEN = 3  # steps in a row not run for want of knowing where their input goes, before the model is told to give up
 GIVE_UP = (" This is the {count}. step in a row that was not run. Do not try it again: tell the user which step was not done and "
            "why, and do not say it is done.")
@@ -1030,7 +1031,7 @@ class Authorizer:
             return False
         for site in sites:
             key = site.method == "press_key"
-            if key and (site.text is None or risky_chord(site.text) or normalize_chord(site.text) == "delete"):
+            if key and (site.text is None or risky_chord(site.text) or normalize_chord(site.text).endswith(DELETES)):
                 return False
             if (site.method in TYPES and not key or key and len(site.text) == 1) and any(map(
                     SECRET.search, self._labels.words(site.element) if site.element is not None else self._labels.read())):
