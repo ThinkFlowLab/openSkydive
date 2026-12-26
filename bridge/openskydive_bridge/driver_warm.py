@@ -113,7 +113,7 @@ class Warmth:
         if call is None or self._busy() or not self._clean() or not allowed():
             return
         started = time.monotonic()
-        self._worker.fresh = False  # a stop, a pause and a task's end reset it from here on
+        self._worker.fresh = False  # a stop and a pause reset it from here on
         self._connected = self._worker.started
         hung = False
         try:

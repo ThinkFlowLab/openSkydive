@@ -7,10 +7,12 @@ group_leaf_headers, render/geometric.rs's inline blocks); not read from a runnin
 import random
 import re
 import time
+import tracemalloc
 from collections import OrderedDict
 
 import pytest
 
+from openskydive_bridge import element_labels
 from openskydive_bridge.element_labels import (
     MAX_ELEMENTS, MAX_RISKY, PER_ELEMENT, RISKY_PER_ELEMENT, ElementLabels, tree_labels,
 )
@@ -77,7 +79,7 @@ def test_a_risky_label_is_not_let_go_with_the_oldest_numbers():
     labels = ElementLabels()
     labels.saw("Tree: full\n\t5 button Delete\n")
     labels.saw(flood)
-    assert len(labels._words) == MAX_ELEMENTS
+    assert len(labels._task.words) == MAX_ELEMENTS
     assert needs_confirmation("Press it", "app.element(5).click()", label=labels.of("app.element(5).click()"))
 
 
@@ -85,8 +87,8 @@ def test_the_risky_labels_are_bounded_too():
     labels = ElementLabels()
     labels.saw("Tree: full\n" + "".join(f"\t{n} button Delete {i}\n" for n in range(MAX_RISKY + 50)
                                         for i in range(RISKY_PER_ELEMENT + 2)))
-    assert len(labels._risky) == MAX_RISKY
-    assert all(len(ws) == RISKY_PER_ELEMENT for ws in labels._risky.values())
+    assert len(labels._task.risky) == MAX_RISKY
+    assert all(len(ws) == RISKY_PER_ELEMENT for ws in labels._task.risky.values())
 
 
 # The table as it was before review 7 (origin/main d034ec9), to check nothing it asked about is asked less.
@@ -284,6 +286,44 @@ def test_a_large_tree_is_read_quickly():
     assert time.thread_time() - started < 2.0
 
 
+@pytest.mark.parametrize("line", ("Elements 1–5000 [button]", "Elements [button]: 1–5000"))
+def test_a_page_of_short_lines_that_name_thousands_of_elements_takes_no_more_memory_than_one(line):
+    """A page can hold any text. Each line's numbers are let go before the next line is read."""
+    def peak(lines):
+        tracemalloc.start()
+        try:
+            ElementLabels().saw(f'Window 0, App: "Mail"\nTree: full\n{line}\nMenu for window=0:\n' + f"{line}\n" * lines)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    peak(1)  # what the first use builds and keeps
+    assert peak(60) < peak(2) + 1_000_000  # kept to the end, 58 more lines took 17 MB and more
+
+
+def test_each_line_is_read_once_and_each_label_judged_once(monkeypatch):
+    """The labels and the items of menus come from one reading of a tree, also when it shows more labels than MAX_VERDICTS."""
+    read, judged = [], []
+    elements, risky = element_labels.elements_on, element_labels.risky_element
+    monkeypatch.setattr(element_labels, "elements_on", lambda line: read.append(line) or elements(line))
+    monkeypatch.setattr(element_labels, "risky_element", lambda words: judged.append(words) or risky(words))
+    monkeypatch.setattr(element_labels, "MAX_VERDICTS", 100)
+    monkeypatch.setattr(element_labels, "_verdicts", {})
+    lines = [f"{n} button Key {n}" for n in range(300)]
+    ElementLabels().saw("Tree: full\n" + "".join(f"\t{line}\n" for line in lines))
+    assert [line for line in read if line in lines] == lines and len(read) == 301  # and the "Tree:" line
+    assert judged == [line.partition(" ")[2] for line in lines]
+
+
+def test_only_what_stands_under_a_menu_s_own_heading_makes_an_item_of_it():
+    """A role given further up holds for the labels, but does not reach into a menu; nor does a read of one element."""
+    labels = ElementLabels()
+    labels.saw('Window 0, App: "Mail"\nTree: full\nElements 5–6 [menu item]\n\t5 Copy\nMenu for window=0:\n\t6 Paste\n'
+               "\t7 menu item Cut\nElement 8:\nTree: full\n8 menu item Delete\nWindow 1: \"Notes\"\n\t9 menu item File")
+    assert "menu item Paste" in labels.words(6) and labels.words(8) == ["menu item Delete"]
+    assert [n for n in range(5, 10) if labels.in_menu("", [n])] == [7]
+
+
 def test_a_risky_label_outlives_max_elements_minus_one_risky_numbers():
     """The risky table holds at least as many numbers as the ordinary one: n, then 4999 other risky numbers."""
     others = "Tree: full\n" + "".join(f"\t{n} button Delete\n" for n in range(2, MAX_ELEMENTS + 1))
@@ -298,6 +338,15 @@ def test_a_plain_sighting_keeps_a_risky_label():
         start = 2 + r * 4000
         reads.append("Tree: full\n\t1 text note\n" + "".join(f"\t{n} button Remove\n" for n in range(start, start + 4000)))
     assert _clicks_first(reads, 1)
+
+
+def test_after_the_driver_began_anew_a_number_has_no_newest_name_until_it_is_read_again():
+    labels = ElementLabels()
+    labels.saw("Tree: full\n4 button Send")
+    labels.renumbered(True)
+    assert labels.newest("app.element(4).click()") == ""
+    labels.saw("Tree: full\n4 button Save")
+    assert labels.newest("app.element(4).click()") == "button Save"
 
 
 @pytest.mark.parametrize("first, then", [("取消", "完成"), ("完成", "取消")])

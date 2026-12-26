@@ -2,8 +2,7 @@
 rest of the sentence is the same too."""
 import pytest
 
-from openskydive_bridge.live_voice import NUMBERS_EN, NUMBERS_ZH
-from openskydive_bridge.voice_numbers import to_compare
+from openskydive_bridge.voice_numbers import ask_whole, to_compare
 
 from .test_live_voice import App, LiveEvent, ear
 from .test_local_words import FakeSpotter
@@ -59,7 +58,7 @@ async def test_a_request_with_one_amount_written_two_ways_starts(here, cloud):
 
 @pytest.mark.parametrize("here, cloud", DIFFERENT)
 async def test_a_request_whose_amount_may_differ_is_asked_again(here, cloud):
-    assert await heard(here, cloud) == ([], [NUMBERS_ZH if "\u3400" <= here[0] <= "\u9fff" else NUMBERS_EN])
+    assert await heard(here, cloud) == ([], [ask_whole(cloud, cloud > "\u3400")])
 
 
 @pytest.mark.parametrize("words, digits", [

@@ -1,6 +1,7 @@
 """The jiuwen agent's own rails. They need openJiuwen and computer-use, so import this module only once they load."""
 
 import logging
+from collections.abc import Awaitable, Callable
 from itertools import accumulate
 
 from computer_use_agent.history import (_HISTORY, _digest, compact_observations, compact_screenshots,
@@ -36,9 +37,11 @@ class HintRail(AgentRail):
     is made again; what the model signed or cached is lost, and the task goes on.
     """
 
-    def __init__(self, toolkit, short_keypads: bool = True):
+    def __init__(self, toolkit, shortened: Callable[[], Awaitable[None]], short_keypads: bool = True):
+        """``shortened``: told when window text the model was given is cut, since a later read may refer to it."""
         super().__init__()
         self._hints, self._short_keypads = ComputerUseRail(toolkit), short_keypads
+        self._shortened = shortened
         self.screen_keys = ScreenKeys()
         self._turn_begins = False
         self.compacted_turns = 0
@@ -67,10 +70,12 @@ class HintRail(AgentRail):
         if self._hints._image_scopes:
             self._hints._image_scopes, images = compact_screenshots(messages, self._hints._image_scopes)
             changed |= images
-        changed |= trim_tool_text(messages)
-        if changed:
+        cut = trim_tool_text(messages)
+        if changed or cut:
             ctx.context.set_messages(messages)
             self.compacted_turns += 1
+        if cut:
+            await self._shortened()
 
     async def on_model_exception(self, ctx):
         if ctx.context is None or not is_context_full(ctx.exception):
@@ -79,6 +84,7 @@ class HintRail(AgentRail):
         if messages is not None:
             _LOG.info("The model refused the conversation as too long: asking again with a shorter one")
             ctx.context.set_messages(messages)
+            await self._shortened()
             ctx.request_retry()  # each retry follows a cut, so they end once nothing is left to cut
 
 

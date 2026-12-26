@@ -43,6 +43,7 @@ SENTENCES = {
     "form": Sentence(words="In the form, type the name Ada, pick Banana, light the star, then submit the form.",
                      page="form"),
     "dont-open": Sentence(words="Don't open Calculator.", quiet=True),
+    "dont-but-open": Sentence(words="Don't open Calculator, open Dictionary.", needs=(DICTIONARY,)),
     "switch": Sentence(words="Open Calculator, no, Dictionary.", needs=(DICTIONARY,), allows=(CALCULATOR,)),
     "late-number": Sentence(words="Open Calculator, and calculate 129312 plus 1231, no, 1232.", needs=(CALCULATOR,),
                             result="130544"),
