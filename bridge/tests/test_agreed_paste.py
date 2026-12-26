@@ -61,6 +61,7 @@ async def test_one_line_is_asked_about_as_before(text):
     f"{paste(LINES)}\n{paste('rm x' + chr(10) + 'ls')}",  # two pastes in one step
     f"if True:\n    {paste(LINES)}",
     f"[{paste(LINES)} for _ in range(3)]",
+    f"assert computer.app('Terminal').read().text, {paste(LINES)}",
     f"try:\n    {paste(LINES)}\nexcept Exception as gone:\n    print(gone)",
     paste("export K=sk-ant-api03-" + "a" * 40 + "\nls"),  # the question hides the key
     paste(LINES, app="Text Editor"),  # no question at all

@@ -377,8 +377,7 @@ class CommandInput:
         if site.method not in TYPES:
             return False
         if site.text is not None:
-            key = site.method == "press_key"
-            enters = chord(site.text) <= _ENTER if key else "\n" in site.text or "\r" in site.text
+            key, enters = site.method == "press_key", _enters(site)
             if enters and self._ends_a_name(site, reading, apps):
                 return False
             if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES):
@@ -391,22 +390,27 @@ class CommandInput:
                   and any(name in apps.files for name in self._known_as(app, apps)) for app in targets)
 
     def _ends_a_name(self, site: Site, reading: Reading, apps: Apps) -> bool:
-        """Whether this Enter only ends a file's name that is open for typing: nothing but the name is typed between
-        the key that opens it, or the step's start where it is open already, and this."""
+        """Whether this Enter only ends a file's name that is open for typing."""
+        return self._name_since(site, reading, apps) is not None
+
+    def _name_since(self, site: Site, reading: Reading, apps: Apps) -> tuple[int, int] | None:
+        """Where the code opens the file's name that this Enter ends, or its start where one is open already. Nothing but
+        the name is typed in between, and only there."""
         def types_it(other: Site) -> bool:
-            return other.method in ("type_text", "paste") and other.text is not None and not re.search(r"[\r\n]", other.text)
+            return (other.method in ("type_text", "paste") and other.text is not None and not re.search(r"[\r\n]", other.text)
+                    and _one_place(other, site) and other.window in (None, site.window))
 
         lines = (site.text or "").splitlines() if site.method != "press_key" else []
         if not reading.ordered or len(lines) > 1:  # the second line's Enter opens something
-            return False
+            return None
         for other in sorted(_before(site, reading), key=lambda other: other.place, reverse=True):
-            if other.method == "press_key" and other.text is not None and chord(other.text) in _NAMES_A_FILE:
-                return other.window == site.window and site.surely_after(other)
+            if _opens_a_name(other):
+                return other.place if _opens_it_for(other, site) else None
             if other.method not in HARMLESS and not types_it(other):
-                return False
+                return None
         title = next((title for app in self._targets(site, reading) if isinstance(app, App)
                       if (title := self._windows.get((plain(app.selector), site.window)))), None)
-        return apps.all_naming if title is None else title in apps.naming
+        return (0, 0) if (apps.all_naming if title is None else title in apps.naming) else None
 
     def _unclear(self, site: Site, reading: Reading, apps: Apps) -> str | None:
         """Why this call does not tell whether an app would run this input."""
@@ -419,12 +423,13 @@ class CommandInput:
             return NOT_OPEN
         if site.method not in TYPES:
             return None
+        since = self._name_since(site, reading, apps) if _enters(site) and self._to_files(targets, apps, any) else None
+        if since is not None and any(since < place < site.place for place in reading.refocus):
+            return MAY_HAVE_MOVED  # the Enter would not go to the name; in a step of its own it is seen where it goes
         before = _before(site, reading)
         if reading.ordered and self._to_files(targets, apps, all):
             # The key that opens a file's name puts the keyboard there, wherever a click before it was.
-            named = max((other.place for other in before if other.method == "press_key" and other.text is not None
-                         and chord(other.text) in _NAMES_A_FILE and other.window == site.window and site.surely_after(other)),
-                        default=None)
+            named = max((other.place for other in before if _opens_it_for(other, site)), default=None)
             before = [other for other in before if named is None or other.place > named]
         if _runs_nothing(site):
             # Text with no line's end runs nothing in a command line that a click opens. One that is open is known, unless
@@ -624,6 +629,28 @@ def _before(site: Site, reading: Reading) -> list[Site]:
     if reading.ordered:
         return [other for other in reading.sites if other.place < site.place]
     return [other for other in reading.sites if other is not site]
+
+
+def _enters(site: Site) -> bool:
+    """Whether an Enter is all this key does, or is in this text."""
+    if site.text is None:
+        return False
+    return chord(site.text) <= _ENTER if site.method == "press_key" else "\n" in site.text or "\r" in site.text
+
+
+def _opens_a_name(site: Site) -> bool:
+    return site.method == "press_key" and site.text is not None and chord(site.text) in _NAMES_A_FILE
+
+
+def _opens_it_for(other: Site, site: Site) -> bool:
+    """Whether the key ``other`` has surely opened a file's name in the window that ``site`` types into."""
+    return (_opens_a_name(other) and _one_place(other, site) and other.window == site.window != UNKNOWN
+            and site.surely_after(other))
+
+
+def _one_place(other: Site, site: Site) -> bool:
+    """Whether both go to one app, and the code tells which."""
+    return other.apps == site.apps and len(site.apps) == 1
 
 
 def _runs_nothing(site: Site) -> bool:

@@ -758,13 +758,22 @@ async def test_a_command_is_asked_about_the_same_whatever_the_code_does_with_wha
     'if app.read(window=0).text:\n    app.type_text("ls", window=0)', '[app.type_text("ls", window=0) for _ in range(2)]',
     'for _ in range(2):\n    app.type_text("ls", window=0)', 'app.read(window=0).text and app.type_text("ls", window=0)',
     'try:\n    app.type_text("ls", window=0)\nexcept Exception as e:\n    print(e)',
-    'app.type_text("ls", window=0)\ntry:\n    app.read(window=0)\nexcept Exception as e:\n    print(e)'])
+    'app.type_text("ls", window=0)\ntry:\n    app.read(window=0)\nexcept Exception as e:\n    print(e)',
+    'assert app.read(window=0).text, app.type_text("ls", window=0)', 'x: app.type_text("ls", window=0) = 1'])
 async def test_the_enter_after_text_that_may_not_be_there_once_is_asked_about(typed):
     steps = in_terminal()
     await steps.step("Work", f'app = computer.app("Terminal")\n{typed}\n{CHOSEN}')
     assert len(steps.questions) == 1 and "the code decides" in steps.questions[0]
     await steps.step("Work", 'app.press_key("Enter", window=0)')
     assert len(steps.questions) == 2
+
+
+async def test_a_text_that_only_a_failure_types_is_not_shown_as_part_of_the_command():
+    steps = in_terminal()
+    await steps.step("Work", 'app = computer.app("Terminal")\napp.type_text("rm x", window=0)\n'
+                             'assert app.read(window=0).text, app.type_text(" --dry-run", window=0)\napp.press_key("Enter", window=0)')
+    (question,) = steps.questions
+    assert "the code decides" in question and "rm x --dry-run" not in question
 
 
 def straight(code):

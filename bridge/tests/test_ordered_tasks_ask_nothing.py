@@ -404,6 +404,58 @@ async def test_a_name_that_may_not_be_open_does_not_excuse_the_enter(tmp_path, o
     assert (await in_a_folder(tmp_path, f"{opens}\n{ENTER}\n{SHOW}", naming=False))[0] == 1
 
 
+F2, ESCAPE = 'app.press_key("f2", window=1)', 'app.press_key("escape", window=1)'
+TEXT = "app.read(window=1).text"
+
+
+@pytest.mark.parametrize("code", [
+    f"assert {TEXT}, {F2}\n{ENTER}", f'assert {TEXT}, {F2}\napp.type_text("123", window=1)\n{ENTER}',
+    f"try:\n    assert {TEXT}, {F2}\n    {ENTER}\nexcept Exception as e:\n    print(e)",
+    f"try:\n    1 / 0\nexcept ({F2}, Exception)[1]:\n    {ENTER}", f"x: {F2} = {ENTER}", f"x: {F2} = 1\n{ENTER}",
+    f"print(sep={F2}, *[{ENTER}])",  # what follows * runs first
+    f"w = 1\napp.press_key('f2', window=w)\nw = 2\napp.press_key('enter', window=w)",
+    f"n = computer.app('notepad')\nn.press_key('f2', window=1)\n{ENTER}",
+    f"n = app\nif {TEXT}:\n    n = computer.app('notepad')\nn.press_key('f2', window=1)\n{ENTER}",
+    f"{F2}\ncomputer.app('notepad').type_text('123', window=0)\n{ENTER}"])
+@pytest.mark.parametrize("shown", ["", f"\nfor l in {TEXT}.splitlines():\n    print(l)"], ids=["", "and a loop"])
+async def test_a_name_opened_somewhere_else_or_perhaps_never_does_not_excuse_the_enter(tmp_path, code, shown):
+    assert (await in_a_folder(tmp_path, code + shown, naming=False))[0] == 1
+
+
+@pytest.mark.parametrize("before", [
+    f"try:\n    1 / 0\nexcept ({ESCAPE}, Exception)[1]:\n    pass", f"x: {ESCAPE} = 1", f"assert {TEXT}, {ESCAPE}",
+    f"try:\n    1 / 0\nexcept ({ENTER}, Exception)[1]:\n    pass", f"def f(a: {ESCAPE}): pass", f"def f(a={ESCAPE}): pass",
+    f"class A({ESCAPE}): pass", "computer.app('notepad').type_text('123', window=0)"])
+async def test_input_in_a_place_no_one_looks_at_is_seen_before_the_enter(tmp_path, before):
+    assert (await in_a_folder(tmp_path, f"{before}\n{ENTER}", naming=True))[0] == 1
+
+
+@pytest.mark.parametrize("hides", [
+    "x: {} = 1", "try:\n    1 / 0\nexcept ({}, Exception)[1]:\n    pass", "class A({}): pass", "def f() -> {}: pass"])
+async def test_a_delete_in_a_place_no_one_looks_at_is_asked_about(tmp_path, hides):
+    assert (await in_a_folder(tmp_path, hides.format('app.press_key("delete", window=1)'), naming=False))[0] == 1
+
+
+@pytest.mark.parametrize("naming, code", [
+    (False, f"{F2}\napp.type_text('123', window=1)\ncomputer.app('notepad').element(3).focus()\n{ENTER}"),
+    (False, f"{F2}\nif {TEXT}:\n    app.element(5).focus()\n{ENTER}"),
+    (True, f"app.element(5).focus()\n{ENTER}"), (True, f"computer.app('notepad').close_window(window=0)\n{ENTER}\n{SHOW}")])
+async def test_an_enter_after_the_focus_moved_waits_for_a_step_of_its_own(tmp_path, naming, code):
+    """There it is seen whether the name is still open. Nobody is asked."""
+    run = await task(tmp_path, False)
+    if naming:
+        run.computer._system.naming.append(FOLDER)  # noqa: SLF001
+    assert await run.step("Go on", NAMES + code) == MAY_HAVE_MOVED and run.questions == []
+
+
+@pytest.mark.parametrize("code", [
+    f"app.element(5).focus()\n{F2}\napp.type_text('123', window=1)\n{ENTER}",
+    f"w = 1\napp.press_key('f2', window=w)\napp.type_text('123', window=w)\napp.press_key('enter', window=w)\n{SHOW}",
+    f"{F2}\napp.type_text('123', window=1)\nassert {TEXT}, 'it is gone'\n{ENTER}"])
+async def test_a_focus_before_the_name_and_a_window_in_a_name_of_the_code_ask_nothing(tmp_path, code):
+    assert await in_a_folder(tmp_path, code, naming=False) == (0, [])
+
+
 @pytest.mark.parametrize("before", [
     '(app.press_key("escape", window=1), app.type_text("123", window=1))', 'app.press_key("escape", window=1)',
     'ends = (app.press_key("escape", window=1) for _ in range(1))\napp.press_key("f2", window=1)\nnext(ends)'])
