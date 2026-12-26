@@ -454,7 +454,7 @@ def _build_every_app_code(
         "        row = cat.windows[0]",
         "    else:",
         "        candidates = [r for r in cat.windows if r.title] or list(cat.windows)",
-        "        if len(candidates) == 1:",
+        f"        if len(candidates) == 1{' == len(cat.windows)' if surely else ''}:",
         "            row = candidates[0]",
         # On screen, a browser's window without a title counts too: Chrome has one while its address bar is in use.
         # What asks first can lose something, and does not go to a window that is only the likely one.

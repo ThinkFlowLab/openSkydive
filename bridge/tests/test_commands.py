@@ -302,9 +302,10 @@ async def test_after_the_model_took_over_a_command_the_turn_is_the_models():
     assert len(desktop.calls) == 1 and len(planner.queries) == 2
 
 
-def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one():
-    windows = listed(None, "One", "Other")
-    step = plan("close this tab", target=Target("Google Chrome", 7, title=None, visible_count=3), scope=EveryApp(), platform="darwin")
+@pytest.mark.parametrize("titles", ((None, "One", "Other"), (None, "One")))
+def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one(titles):
+    windows = listed(*titles)
+    step = plan("close this tab", target=Target("Google Chrome", 7, title=None, visible_count=len(titles)), scope=EveryApp(), platform="darwin")
     said, computer = io.StringIO(), SimpleNamespace(list_windows=lambda app_name: windows)
     with contextlib.redirect_stdout(said):
         exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code

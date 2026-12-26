@@ -49,7 +49,7 @@ COMMANDS = (
         ctrl_or_cmd("d"),
         step="bookmark", step_zh="收藏此页面", done="bookmark", done_zh="已收藏此页面。",
         may_mean_the_answer=True,
-        only_in=CHROMIUM | {"safari", "safari technology preview", "firefox", "mozilla firefox"},  # Arc pins the tab with these keys
+        only_in=CHROMIUM | {"safari", "safari浏览器", "safari technology preview", "firefox", "mozilla firefox"},  # Arc pins the tab with these keys
     ),
     Shortcut(
         "downloads",

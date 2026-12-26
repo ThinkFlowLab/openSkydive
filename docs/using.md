@@ -283,13 +283,13 @@ These commands run on your computer without calling a model when the window in f
 - **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
 The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results. Right after a task
-that the model did, `copy that`, `undo` and the other text commands go to the model too, because they can mean what it did or said.
+that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page` go to the model too, because they can mean what it did or said.
 
-`refresh the page`, `go back` and `go forward` do not ask, as when you press the button yourself. A page that does not warn can lose what
+`bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back` and `go forward` do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
 
 Scrolling presses the page's own keys (Page Down, the arrows, Home and End). In a text field, a list or a slider that has the
-keyboard, they move there and do not scroll. On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
+keyboard, they move there or change its value, and the page does not scroll. On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
 go to the model.
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.
