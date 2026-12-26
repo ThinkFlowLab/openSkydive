@@ -9,14 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import code_check, commands
+from openskydive_bridge import code_check, commands, driver_patches
 from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import (
     ABORT_PREFIX, MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan,
 )
-from openskydive_bridge.instant_agent import _sent_nothing
 from openskydive_bridge.plan_steps import unreadable_chord
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
@@ -24,6 +23,12 @@ from openskydive_bridge.session import Session
 from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
 
 MESSAGES = json.loads(Path(commands.__file__).parents[1].joinpath("messages.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(autouse=True)
+def _driver_with_real_keys(monkeypatch):
+    """These tests build Windows steps on every system, also beside a driver that has no patch 0063."""
+    monkeypatch.setattr(driver_patches, "offers_real_keys", lambda: True)
 
 
 @pytest.fixture(params=commands.ALL.values(), ids=lambda command: command.action)
@@ -262,13 +267,6 @@ def test_a_press_that_may_have_been_sent_is_never_sent_again(words, errors, trie
     assert (window.tried, error) == (tried, errors[-1])
 
 
-@pytest.mark.parametrize("told, nothing", (
-    (UNSENT, True), (PERHAPS, False), (MARKER_PRESSED + "\n" + UNSENT, False), ("driver exited", False),
-))
-def test_what_the_driver_says_it_sent(told, nothing):
-    assert _sent_nothing(told) is nothing
-
-
 @pytest.mark.parametrize("told, handed_over", ((UNSENT, True), ("driver exited", False)))
 @pytest.mark.asyncio
 async def test_the_agent_gets_the_request_only_when_nothing_was_sent(told, handed_over):
@@ -281,3 +279,33 @@ async def test_the_agent_gets_the_request_only_when_nothing_was_sent(told, hande
     await _wait_for(events, "done" if handed_over else "failed")
     await session.close()
     assert len(planner.queries) == int(handed_over)
+
+
+def listed(*titles: str | None, front: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(stop_reasons=(), windows=tuple(
+        SimpleNamespace(app_id=5, window_ref=ref, title=title, app_is_foreground=front) for ref, title in enumerate(titles, 1)))
+
+
+@pytest.mark.parametrize("catalogue, count, sent_to", (
+    (listed("One", "Other"), 2, 1),
+    (listed(None, "One", "Other"), 3, 2),  # the address bar's own window lies over its browser window
+    (listed("One", "Other"), 3, None),  # a window on screen that the driver does not list
+    (listed(None, "One", "Other"), 4, None),
+    (listed(None, "One", "Other"), None, None),
+    (listed(None, "One", "Other", front=False), 3, None),
+))
+def test_a_mac_window_whose_title_is_not_known_is_the_first_one_with_a_title(catalogue, count, sent_to):
+    step = plan("tab 2", target=Target("Google Chrome", 7, title=None, visible_count=count), scope=EveryApp(), platform="darwin")
+    sent, said = [], io.StringIO()
+    app = SimpleNamespace(press_key=lambda keys, *, window, **_: sent.append(window))
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: catalogue)})  # noqa: S102 - our own code
+    assert sent == ([] if sent_to is None else [sent_to])
+    assert (ABORT_PREFIX in said.getvalue()) is (sent_to is None)
+
+
+def test_windows_never_tries_a_press_again():
+    """The permission for the real keyboard ends with the first try; the driver's messages would press the key without Ctrl."""
+    for cached in (None, (3, 4)):
+        step = build_step(match("next tab"), target=CHROME, scope=EveryApp(), platform="win32", cached_binding=cached)
+        assert step.real_keys == "ctrl+tab" and step.code.count(".press_key(") == 1 and "for last in" not in step.code
