@@ -48,6 +48,8 @@ import subprocess
 import sys
 import time
 
+from PIL import Image
+
 from . import screen_stream, shell_ui
 from .frame_source import Refused, WindowChanged, Shot
 from .window_frames import app_of
@@ -155,7 +157,7 @@ class WindowStream:
         moved = screen_stream.window_change(self._start, getattr(frame, "window", None))
         if moved is not None:  # its pixels are not where the window picture's are
             return WindowChanged(f"a frame was taken after this: {moved}")
-        image = frame.image()
+        image = self._whole(frame)
         width, height = self._content
         if image.size != (width, height):
             if abs(image.width - width) > SIZE_SLACK or abs(image.height - height) > SIZE_SLACK:
@@ -168,6 +170,17 @@ class WindowStream:
             since = max(since, (self._now_ns() - frame.capture_ns) / 1e9)
         self._last = (frame.seq, image)
         return Shot(image, self._monotonic() - since, frame.seq)
+
+    def _whole(self, frame) -> Image.Image:
+        """The frame at the window's size. A window that extends past its display comes cut at the edge (Windows): the
+        part that is not on the display is black, so that every position in the picture stays the window's own."""
+        image, window = frame.image(), getattr(frame, "window", None)
+        if window is None or getattr(frame, "mode", None) != "region" or frame.region[2:] == window.size:
+            return image
+        whole = Image.new(image.mode, (round(window.width * frame.scale[0]), round(window.height * frame.scale[1])))
+        x, y = frame.from_screen(*window.origin)
+        whole.paste(image, (round(-x), round(-y)))
+        return whole
 
     def again(self, seq: int) -> Shot | None:
         """Frame ``seq`` (the newest handed out) once more, timed at the stream's latest confirmation that the screen
@@ -459,6 +472,12 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
         if at is None or abs(at.x - window["x"]) > 0.5 or abs(at.y - window["y"]) > 0.5:
             stream.close()
             return "the window moved while the screen stream started"
+    if windows and area is not None:  # the helper cuts the window at its display's edge
+        x, y, width, height = stream.region
+        left, top = window["x"], window["y"]
+        if left + area[0] < x or top + area[1] < y or left + area[2] > x + width or top + area[3] > y + height:
+            stream.close()
+            return "the area is not all on the display that has the middle of the window"
     if system == "darwin":
         window_id = window["id"]
         return CoveredWindowStream(stream, content, ask_cover=lambda: module.read_cover(
