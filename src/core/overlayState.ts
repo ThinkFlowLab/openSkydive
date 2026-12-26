@@ -1214,7 +1214,7 @@ const saysOf = (state: OverlayState, name: SaidText, field: string): Pick<Turn, 
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_number" | "voice_alert" | "helper_ended" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_number" | "voice_alert" | "helper_ended" | "model_access_wanted" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -1349,6 +1349,14 @@ const LOST_INSTRUCTION: ReadonlySet<string> = new Set(["voiceSaid.undelivered", 
 const lostInstruction = (state: OverlayState, { say, heard }: Extract<AgentEvent, { type: "voice_intent" }>): boolean =>
   LOST_INSTRUCTION.has(String(say?.["note"]?.code)) && sayOf(state, "alert")?.values["words"] === heard;
 
+const FOR_OTHERS = [
+  "voice_ready", "voice_audio", "voice_cut", // consumed by native audio
+  "voice_request", "voice_steer", "voice_answer", // the controller sends them, as typed text or as the question's buttons would
+  "model_access_wanted", // for the core alone
+] as const;
+const isForOthers = (input: OverlayInput): input is Extract<AgentEvent, { type: (typeof FOR_OTHERS)[number] }> =>
+  (FOR_OTHERS as readonly string[]).includes(input.type);
+
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return settle(reduceAction(state, input));
@@ -1369,9 +1377,7 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   }
   if (input.type === "voice_listening") return reduceListening(state);
   if (input.type === "voice_activity") return reduceActivity(state, input);
-  if (input.type === "voice_ready" || input.type === "voice_audio" || input.type === "voice_cut") return state; // consumed by native audio
-  // The controller sends them, as typed text or as the question's buttons would.
-  if (input.type === "voice_request" || input.type === "voice_steer" || input.type === "voice_answer") return state;
+  if (isForOthers(input)) return state;
   if (input.type === "heard") return reduceHeard(state, input);
   if (input.type === "hands") return settle(reduceHands(state, input));
   // The bar takes clicks again before a question or an ending is shown.

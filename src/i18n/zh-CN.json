@@ -958,6 +958,7 @@
       "late": "ChatGPT 登录未在规定时间内完成。请重试。",
       "unreached": "openSkydive 无法连接到 OpenAI。请检查网络连接，然后重试。",
       "otherAccount": "这是另一个 ChatGPT 账户。要更换账户，请先退出登录。",
+      "noAnswer": "应用未能及时提供你的 ChatGPT 登录信息。请重试。",
       "signInAgain": "你的 ChatGPT 登录已失效。请在“设置 → 模型”中重新登录。",
       "refused": "OpenAI 拒绝了请求（{code}）。",
       "unchecked": "登录未成功，因为无法验证 OpenAI 的回应。"

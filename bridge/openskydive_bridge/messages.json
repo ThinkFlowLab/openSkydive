@@ -79,6 +79,7 @@
     "late": "Nobody finished the ChatGPT sign-in in time. Try again.",
     "unreached": "openSkydive could not reach OpenAI. Check your connection, then try again.",
     "otherAccount": "That is another ChatGPT account. Sign out first to change accounts.",
+    "noAnswer": "The app did not hand over your ChatGPT sign-in in time. Try again.",
     "signInAgain": "Your ChatGPT sign-in has ended. Sign in again in Settings → Models.",
     "refused": "OpenAI refused the request ({code}).",
     "unchecked": "You were not signed in, because OpenAI's answer could not be verified."
