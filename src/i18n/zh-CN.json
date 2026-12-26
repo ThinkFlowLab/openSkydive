@@ -1,5 +1,24 @@
 {
   "onboarding": {
+    "chatgpt": {
+      "continue": "使用 ChatGPT 继续",
+      "about": "用你的套餐运行任务，不需要 API 密钥。所有使用该套餐的应用共用同一额度。云端语音需要自己的密钥。",
+      "another": "使用其他账户",
+      "waiting": "请在浏览器中完成登录。",
+      "cancel": "取消",
+      "using": "正在使用 ChatGPT 套餐",
+      "saveToUse": "已登录。选择“{save}”，即可用你的套餐运行任务。",
+      "liveRuns": "已登录。现在由 {live} 运行你的任务。要改用你的套餐，请选择“{save}”，然后在“设置 → 模型”中选择“使用”。",
+      "as": "已登录：{email}",
+      "planOff": "你已登录，但 openSkydive 不能使用你的套餐。",
+      "usage": "管理用量",
+      "signOut": "退出登录",
+      "signingOut": "正在退出登录…",
+      "first": "你正在使用你的 ChatGPT 套餐",
+      "gotIt": "知道了",
+      "unconfirmed": "你已在此处退出登录，但 OpenAI 尚未确认。你也可以在 ChatGPT 的设置中断开 openSkydive。",
+      "modelsUnread": "无法读取你的套餐可用的模型：{why}"
+    },
     "stepLabels": {
       "start": "选择",
       "connect": "连接",
