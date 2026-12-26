@@ -1443,7 +1443,7 @@ async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Res
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
         // A previous probe can take several seconds. Recheck before each new connection.
-        setup_lines(&dir, &settings, || {
+        setup_lines(&dir, &settings, &app.state::<Core>().plan, || {
             let core = app.state::<Core>();
             online && !core.in_force.is_behind(&settings) && !core.voice_busy.load(Ordering::SeqCst)
         })
@@ -1465,7 +1465,7 @@ async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) 
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
-        model_setup_lines(&dir, &settings, || {
+        model_setup_lines(&dir, &settings, &app.state::<Core>().plan, || {
             let core = app.state::<Core>();
             online && !core.in_force.is_behind(&settings) && !core.voice_busy.load(Ordering::SeqCst)
         })
@@ -1474,10 +1474,10 @@ async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) 
     .map_err(|_| said!("core.checks.modelFailed"))
 }
 
-fn model_setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
+fn model_setup_lines(dir: &std::path::Path, settings: &Settings, plan: &Plan, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
     let demo = settings.model.is_demo() || demo_from_env();
     model_setup_lines_with(settings, demo, &login_env::lookup, online, |model, address, ping, bg| {
-        crate::doctor::inspect(dir, model, address, &server_vault(settings, None), Options { ping, ..Options::default() }, bg)
+        crate::doctor::inspect(dir, model, address, &server_vault(settings, None), plan, Options { ping, ..Options::default() }, bg)
     })
 }
 
@@ -1496,7 +1496,7 @@ fn model_setup_lines_with(
     rows
 }
 
-fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
+fn setup_lines(dir: &std::path::Path, settings: &Settings, plan: &Plan, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
     use crate::doctor::{line, untested, Status};
     let lookup = key_lookup(&login_env::lookup, &SystemVault);
     let demo = settings.model.is_demo() || demo_from_env();
@@ -1508,6 +1508,7 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
         if brain.is_some() || demo { &runtime_only } else { &settings.model },
         if brain.is_some() || demo { None } else { settings.address_env(&login_env::lookup) },
         &server_vault(settings, None),
+        plan,
         Options { ping: brain.is_none() && online(), json: false },
         background_input(settings, demo),
     );
@@ -2607,11 +2608,13 @@ fn check_setup_if_asked(context: &tauri::Context) {
     }
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());
     let background = background_input(&settings, demo_from_env());
+    let dir = bridge_dir(resources.ok());
     std::process::exit(crate::doctor::check(
-        &bridge_dir(resources.ok()),
+        &dir,
         &settings.model,
         settings.address_env(&login_env::lookup),
         &server_vault(&settings, None),
+        &chatgpt_plan(dir.clone(), &system_folder(context)),
         asked,
         background,
     ));
@@ -2619,10 +2622,15 @@ fn check_setup_if_asked(context: &tauri::Context) {
 
 /// The folder the app's path resolver gives as its config folder, which needs a running app.
 fn config_folder(context: &tauri::Context) -> PathBuf {
-    let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
+    let platform = system_folder(context);
     let home = std::env::var(crate::dev_home::VARIABLE).ok();
     let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
     config
+}
+
+/// The same, whatever `OPENSKYDIVE_HOME` says.
+fn system_folder(context: &tauri::Context) -> PathBuf {
+    dirs::config_dir().unwrap_or_default().join(&context.config().identifier)
 }
 
 /// How long a copy that does not answer gets to end, such as one that an installer has just closed.

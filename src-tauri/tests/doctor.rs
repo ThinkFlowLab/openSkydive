@@ -43,6 +43,7 @@ fn facts() -> Facts {
         desktop: Desktop::MacOs(Ok(Permissions::ALL)),
         model: model("openrouter"),
         key: Some(("OPENROUTER_API_KEY", Some(KeySource::Keychain))),
+        plan: None,
         probe: Ok(clean()),
         ping_asked: false,
         checkout: false,
@@ -122,6 +123,19 @@ fn deepseek_report_names_the_missing_key() {
     let (text, healthy) = report(&lines(&Facts { model, key, ..facts() }), false);
     assert!(!healthy);
     assert!(text.contains("DEEPSEEK_API_KEY"), "{text}");
+}
+
+#[test]
+fn a_chatgpt_plan_has_a_sign_in_in_place_of_a_key() {
+    let with = |plan| report(&lines(&Facts { model: model("chatgpt"), key: None, plan: Some(plan), ..facts() }), false);
+    let (text, healthy) = with(Ok(()));
+    assert!(healthy && text.contains("ok       ChatGPT plan: signed in"), "{text}");
+    let told = serde_json::json!({ "why": "Not signed in", "say": { "why": { "code": "core.chatgpt.signedOut", "values": {} } } });
+    let signed_out = Said::field(&told, "why").unwrap();
+    let (text, healthy) = with(Err(signed_out.clone()));
+    assert!(!healthy && text.contains(&format!("missing  ChatGPT plan: {signed_out}\n")) && text.contains("1. Choose Continue with ChatGPT in "), "{text}");
+    let (text, healthy) = with(Err("openSkydive could not reach OpenAI.".into()));
+    assert!(!healthy && text.contains("1. openSkydive could not reach OpenAI.\n"), "a new sign-in would not help: {text}");
 }
 
 #[test]

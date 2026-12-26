@@ -543,3 +543,13 @@ fn a_helper_that_has_answered_or_does_not_listen_is_ended() {
     let deaf = program("exec 0<&-; exec sleep 30").ask(&json!({ "do": "renew", "refresh_token": "x".repeat(300_000) }), &mut |_| ());
     assert!(deaf.is_none() && began.elapsed().as_secs() < 10);
 }
+
+#[test]
+fn the_check_asks_nobody_and_says_what_is_missing() {
+    assert_eq!(code(Desk::new([]).app().check()), "core.chatgpt.signedOut");
+    let desk = Desk::new([Some(signed_in(json!(false)))]);
+    desk.app().sign_in(&|_| Ok(())).unwrap();
+    assert_eq!(code(desk.app().check()), "core.chatgpt.planOff");
+    let desk = Desk::signed_in([]);
+    assert!(desk.at(10 * HOUR).app().check().is_ok() && desk.asked().is_empty());
+}

@@ -469,6 +469,70 @@ def test_a_chat_completions_answer_from_provider_anthropic_fails_the_ping() -> N
     assert result.ping is not None and not result.ping.ok
 
 
+PLAN = {"OPENSKYDIVE_PROVIDER": "chatgpt", "OPENSKYDIVE_MODEL": "gpt-6.1-terra", "OPENAI_API_KEY": "sk-billed-by-the-call"}
+WITH_TOKEN = {**PLAN, "OPENSKYDIVE_CHATGPT_TOKEN": "c7-41d9e8b2f06a35"}
+STREAMED = b'event: response.created\ndata: {"type": "response.created"}\n\nevent: response.completed\ndata: {"type": "response.completed"}\n\n'
+
+
+def test_a_chatgpt_plan_is_pinged_with_the_apps_token_and_never_with_a_key() -> None:
+    pytest.importorskip("openjiuwen")
+    sent, send = answers(STREAMED)
+    assert probe(True, WITH_TOKEN, READY, send).ping == Ping(ok=True, reason="")
+    [request] = sent
+    assert request.full_url == "https://api.openai.com/v1/responses" and request.get_header("Authorization") == "Bearer c7-41d9e8b2f06a35"
+    body = json.loads(request.data)
+    assert body["model"] == "gpt-6.1-terra" and set(body) == {"model", "instructions", "input", "store", "stream"}
+    assert body["store"] is False and body["stream"] is True
+
+
+@pytest.mark.parametrize("env", [PLAN, {**PLAN, "OPENSKYDIVE_CHATGPT_TOKEN": " "}])
+def test_a_plan_without_a_token_is_not_pinged(env: dict[str, str]) -> None:
+    assert probe(True, env, READY, never).ping is None  # the app's own check says why there is none
+
+
+@pytest.mark.parametrize(("status", "code", "told"), [
+    (429, "subscription_sharing_usage_limit_exceeded", "chatgpt.limit"), (403, "subscription_sharing_user_not_eligible", "chatgpt.notEligible"),
+    (401, "", "chatgpt.notAccepted"), (404, "model_not_found", "failed.notAvailableSaid"),
+])
+def test_a_refused_ping_of_a_plan_says_the_plans_reason(status: int, code: str, told: str) -> None:
+    pytest.importorskip("openjiuwen")
+    refused = doctor._refused(status, json.dumps({"error": {"code": code, "message": "The model gpt-9 does not exist."}}))
+    result = probe(True, WITH_TOKEN, READY, fails(refused))
+    assert result.ping is not None and not result.ping.ok and result.ping.reason.code == told
+
+
+@pytest.mark.parametrize("event", [{"type": "response.failed", "response": {"error": {"code": "subscription_sharing_usage_limit_exceeded"}}},
+                                   {"type": "error", "code": "subscription_sharing_usage_limit_exceeded"}])
+def test_a_ping_that_openai_ends_in_its_answer_says_why(event: dict[str, object]) -> None:
+    pytest.importorskip("openjiuwen")
+    _, send = answers(b'data: {"type": "response.created"}\n\ndata: ' + json.dumps(event).encode() + b"\n\n")
+    result = probe(True, WITH_TOKEN, READY, send)
+    assert result.ping is not None and not result.ping.ok and result.ping.reason.code == "chatgpt.limit"
+
+
+@pytest.mark.parametrize("answer", [ANSWER, b'data: {"type": "response.created"}\n\n', b"<html>proxy login</html>"])
+def test_any_other_answer_from_a_plan_fails_the_ping(answer: bytes) -> None:
+    pytest.importorskip("openjiuwen")
+    _, send = answers(answer)
+    result = probe(True, WITH_TOKEN, READY, send)
+    assert result.ping is not None and not result.ping.ok
+
+
+def test_a_plan_whose_address_cannot_be_reached_says_so() -> None:
+    pytest.importorskip("openjiuwen")
+    result = probe(True, WITH_TOKEN, READY, fails(OSError("no route")))
+    assert result.ping is not None and not result.ping.ok and result.ping.reason.code == "setup.unreached"
+
+
+def test_a_plan_is_not_pinged_where_the_agents_runtime_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "openskydive_bridge.chatgpt_client", None)
+    assert probe(True, WITH_TOKEN, missing("computer_use_agent"), never).ping is None
+
+
+def test_the_plans_token_is_in_no_text() -> None:
+    assert Redactor.from_env(WITH_TOKEN).scrub("got c7-41d9e8b2f06a35") == "got [redacted]"
+
+
 def test_ping_contacts_only_the_saved_provider_endpoint_even_with_other_provider_keys_set() -> None:
     env = {
         "OPENSKYDIVE_PROVIDER": "custom",

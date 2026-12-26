@@ -908,6 +908,11 @@
         "problem": "Model: {model}: {problem}",
         "fix": "Pick a model in Settings → Models."
       },
+      "plan": {
+        "ready": "ChatGPT plan: signed in",
+        "problem": "ChatGPT plan: {why}",
+        "fix": "Choose Continue with ChatGPT in {item}."
+      },
       "key": {
         "notNeeded": "Model key: {provider} needs none",
         "inEnvironment": "Model key: {variable} found in the environment",

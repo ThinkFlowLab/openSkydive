@@ -1304,6 +1304,11 @@
         "problem": "模型：{model}：{problem}",
         "fix": "请到 设置 → 模型 选择模型。"
       },
+      "plan": {
+        "ready": "ChatGPT 套餐：已登录",
+        "problem": "ChatGPT 套餐：{why}",
+        "fix": "请在 {item} 中选择“使用 ChatGPT 继续”。"
+      },
       "key": {
         "notNeeded": "模型密钥：{provider} 无需密钥",
         "inEnvironment": "模型密钥：已在环境变量中找到 {variable}",

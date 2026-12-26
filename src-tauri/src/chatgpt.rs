@@ -15,6 +15,10 @@ use crate::backend::Invocation;
 use crate::keys::{self, SystemVault};
 use crate::said::Said;
 
+/// Its id among the providers (`model_config.CHATGPT`).
+pub const PROVIDER: &str = "chatgpt";
+/// The variable that has a token for the setup check's one request (`doctor.py`). A task's bridge never gets it.
+pub const TOKEN_VARIABLE: &str = "OPENSKYDIVE_CHATGPT_TOKEN";
 /// The entries' names. `keys::store_key` knows none of them, so no page can write one.
 const ACCOUNT: &str = "OPENSKYDIVE_CHATGPT_ACCOUNT";
 const REFRESH: &str = "OPENSKYDIVE_CHATGPT_REFRESH";
@@ -252,6 +256,16 @@ impl Plan {
                 _ => Err(failed.why),
             }),
         }
+    }
+
+    /// A token for somebody whom OpenAI has refused none.
+    pub fn token(&self) -> Result<Access, Said> {
+        self.access(u64::MIN)
+    }
+
+    /// Whether there is a sign-in that may use the plan, or why not. OpenAI is not asked.
+    pub fn check(&self) -> Result<(), Said> {
+        self.usable().map(drop)
     }
 
     /// The sign-in, when it is there and may use the plan.
