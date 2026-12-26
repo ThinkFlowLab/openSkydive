@@ -1513,9 +1513,10 @@ def _chrome_session(planner, desktop: FakeDesktop, events: list[Event], **given:
         "driving": Driving(desktop, lambda _: None),
         "instant": True,
         "instant_target": lambda: Target("Google Chrome", window=101, title="Docs"),
+        "scope": EveryApp(),
         **given,
     }
-    session = Session(planner, lambda _: None, confirm=True, scope=EveryApp(), **settings)
+    session = Session(planner, lambda _: None, confirm=True, **settings)
     session._emit = session._to_the_app(_auto_ack_keys(session, events))
     return session
 

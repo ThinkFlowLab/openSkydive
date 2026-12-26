@@ -6030,9 +6030,14 @@ data-chip: Collapse · K1
 - Reset zoom.
 + Shortcut sent.
 
-## done.dryRun
+## done.notMoved
 (as before, but)
 - Shortcut sent.
++ The page did not move.
+
+## done.dryRun
+(as before, but)
+- The page did not move.
 + Dry run: E1 (nothing clicked or pressed).
 
 ## done.guide
@@ -6040,39 +6045,39 @@ data-chip: Collapse · K1
 - Dry run: E1 (nothing clicked or pressed).
 + Press E1 to E1.
 
-## done.guideTimes
+## done.guideWheel
 (as before, but)
 - Press E1 to E1.
-+ Press E1 E1 times to E1.
++ Turn the mouse wheel or use the trackpad to E1.
 
 ## done.skipped
 (as before, but)
-- Press E1 E1 times to E1.
+- Turn the mouse wheel or use the trackpad to E1.
 + Skipped: E1.
 
 ## done.windowUnread
 (as before, but)
 - Skipped: E1.
-+ Not run: the target window could not be verified before sending the shortcut.
++ Not run: the target window could not be verified before anything was sent.
 
 ## done.windowChanged
 (as before, but)
-- Not run: the target window could not be verified before sending the shortcut.
-+ Not run: the target window changed before the shortcut was sent.
+- Not run: the target window could not be verified before anything was sent.
++ Not run: the target window changed before anything was sent.
 
 ## done.titleChanged
 (as before, but)
-- Not run: the target window changed before the shortcut was sent.
-+ Not run: the target window title changed before the shortcut was sent.
+- Not run: the target window changed before anything was sent.
++ Not run: the target window title changed before anything was sent.
 
 ## done.windowsChanged
 (as before, but)
-- Not run: the target window title changed before the shortcut was sent.
-+ Not run: the browser windows changed before the shortcut was sent.
+- Not run: the target window title changed before anything was sent.
++ Not run: the browser windows changed before anything was sent.
 
 ## done.otherApp
 (as before, but)
-- Not run: the browser windows changed before the shortcut was sent.
+- Not run: the browser windows changed before anything was sent.
 + Not run: Private mode shares another app than the target window.
 
 ## done.incomplete
@@ -6122,26 +6127,26 @@ data-chip: Collapse · K1
 ## done.privateNow
 (as before, but)
 - openSkydive could not go on: its computer-use helper did not confirm that it restarted, so a step of this run might have clicked. Start the task again. If this message comes back, quit and restart openSkydive.
-+ Not run: Private mode turned on before the shortcut was sent.
++ Not run: Private mode turned on before anything was sent.
 
 ## done.interrupted
 (as before, but)
-- Not run: Private mode turned on before the shortcut was sent.
-+ Not run: the task was interrupted before the shortcut was sent.
+- Not run: Private mode turned on before anything was sent.
++ Not run: the task was interrupted before anything was sent.
 
 ## done.notSent
 (as before, but)
-- Not run: the task was interrupted before the shortcut was sent.
-+ Not run: E1. The shortcut was not sent.
+- Not run: the task was interrupted before anything was sent.
++ Not run: E1. Nothing was sent.
 
 ## done.lateCheck
 (as before, but)
-- Not run: E1. The shortcut was not sent.
-+ Not run: timed out verifying the target window before sending the shortcut.
+- Not run: E1. Nothing was sent.
++ Not run: timed out verifying the target window before anything was sent.
 
 ## done.goBack
 (as before, but)
-- Not run: timed out verifying the target window before sending the shortcut.
+- Not run: timed out verifying the target window before anything was sent.
 + Went back.
 
 ## done.goForward

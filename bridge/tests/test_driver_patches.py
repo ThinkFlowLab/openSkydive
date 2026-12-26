@@ -15,6 +15,7 @@ from openskydive_bridge import doctor, driver_options, driver_patches
 from openskydive_bridge.failure import reason_for
 from openskydive_bridge.messages import Message
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
+from openskydive_bridge.pointer import RULERS
 
 pytestmark = pytest.mark.driver_patches
 REAL_SUPPORTED = driver_options.supported
@@ -343,3 +344,7 @@ async def test_a_missing_library_is_said_before_another_python_is_asked(monkeypa
     with pytest.raises(AgentFailed) as failed:
         await ComputerUseDesktop().call("Look", "1")
     assert str(failed.value) == NOT_INSTALLED
+
+
+def test_the_driver_frames_its_pictures_with_the_rulers_that_the_bridge_takes_off():
+    assert pytest.importorskip("computer_use.visual.rulers").MARGINS == RULERS

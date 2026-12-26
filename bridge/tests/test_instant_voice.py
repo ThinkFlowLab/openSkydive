@@ -16,6 +16,7 @@ from openskydive_bridge.session import Session
 from .test_instant import FailIfCalledPlanner, FakeDesktop, RecordingPlanner
 from .test_live_voice import App
 from .test_live_voice_sound import Says, said, until
+from .test_scroll_commands import Browser, Desktop
 
 NOT_SENT = "the key was not sent\nEffect: none"
 CHROME = Target("Google Chrome", window=101, title="Docs")
@@ -72,6 +73,13 @@ async def aloud(app, end):
 async def test_a_command_that_worked_is_not_said(reply, words):
     app = await begun(FakeDesktop(reply_text=reply), words=words)
     assert await aloud(app, "done") == []
+
+
+async def test_a_turn_of_the_wheel_is_not_said():
+    browser = Browser()
+    browser.windows[0].title = CHROME.title
+    app = await begun(Desktop(browser), words="scroll down")
+    assert await aloud(app, "done") == [] and len(browser.scrolled) == 1
 
 
 async def test_a_command_that_failed_is_said():
