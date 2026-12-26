@@ -476,6 +476,8 @@ class PlanRun:
             # It checks the window only: what those steps did to the focus is weighed as without it.
             self._since, self._focus_tree = since, focus_tree
         step, into = self._into_clicked(step)
+        if into is not None:
+            self._rest = (step, *self._rest[1:])  # it names an element by number now: a reset of the driver ends that
         why = step.risk()
         if why is None and into is not None and is_secret_field(self._tree or "", step.element):
             why = "types into a password field"

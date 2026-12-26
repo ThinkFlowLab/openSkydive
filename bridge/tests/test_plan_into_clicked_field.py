@@ -6,7 +6,7 @@ the current one is unknown, so the plan refused to type, although the app says t
 
 import pytest
 
-from openskydive_bridge.plan_runner import PlanRun, Reply
+from openskydive_bridge.plan_runner import RENUMBERED, PlanRun, Reply
 
 from .test_plan_input_own_way import Clock, Form, Hands, click_in, run, tree_text, type_there
 
@@ -166,6 +166,49 @@ async def test_no_field_was_clicked_so_nothing_is_guessed():
     page.focus = 10
     outcome, _ = await run(page, SEARCH, TYPE, app="Form")
     assert len(page.codes) == 1 and "cannot be told" in outcome.text
+
+
+@pytest.mark.parametrize("paused", [False, True])
+@pytest.mark.parametrize("window", [None, 0])
+async def test_after_a_reset_of_the_driver_the_clicked_number_is_not_used(window, paused):
+    # Two fields of one name: the new session may give the clicked one's number to the other. No later step names a
+    # number, which would stop the plan by itself.
+    page, hands, clock = Page("Name", "Name", current=" (current)"), Hands(), Clock()
+    act = page.act
+
+    async def then_a_reset(title, code, **options):
+        reply = await act(title, code, **options)
+        hands.ids_current = lambda app: False
+        hands.count += paused
+        return reply
+
+    page.act = then_a_reset
+    typed = {name: value for name, value in type_there("Kai", "Name: Kai").items() if name != "window" or window == 0}
+    outcome = await PlanRun(page, clock=clock, sleep=clock.sleep, watch=hands)(
+        {"app": "Form", "steps": [click_in(10, "Name", {"kind": "screen_change"}), typed]})
+    assert len(page.codes) == 1 and RENUMBERED in outcome.text
+    assert [value for _, value in page.fields.values()] == ["", ""]
+
+
+@pytest.mark.parametrize("window", [None, 0])
+async def test_after_a_reset_while_the_user_is_asked_the_clicked_number_is_not_used(window):
+    page, hands, clock = Page("Password", "Password"), Hands(), Clock()
+    whole, act = page.tree, page.act
+    page.tree = lambda: whole().replace(") Password", ") Password, Protected: true")
+
+    async def asked(title, code, *, risky=False, ready=None):
+        async def then_a_reset():
+            if "type_text" in code:
+                hands.ids_current = lambda app: False
+            await ready()
+
+        return await act(title, code, risky=risky, ready=then_a_reset if ready else None)
+
+    page.act = asked
+    typed = {name: value for name, value in type_there("made-up", "x").items() if name != "window" or window == 0}
+    outcome = await PlanRun(page, clock=clock, sleep=clock.sleep, watch=hands)(
+        {"app": "Form", "steps": [click_in(10, "Password", {"kind": "screen_change"}), typed]})
+    assert page.codes == ["element(10).click()"] and RENUMBERED in outcome.text
 
 
 async def test_a_pause_after_the_click_is_looked_at_again():
