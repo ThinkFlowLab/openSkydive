@@ -706,6 +706,19 @@ async def test_repro_the_counter_loop_never_clicks_the_paid_button_unasked(code)
     assert agent.told.startswith("Not run: this code may click the same target more than once")
 
 
+@pytest.mark.xfail(strict=True, reason="known gap, not in this PR: a click at a point has no label for the gate to "
+                   "read (counter.html is drawn on a canvas), so clicks the model sends one a call "
+                   "still reach the paid button unasked; a check of the text under the point before "
+                   "each click is the follow-up")
+@pytest.mark.parametrize("codes", [
+    # what the refusal asks for: one click a call, then a read
+    [COUNTER + "app.click(at=app.point((830, 298)))\nprint(app.read().text)"] * 7,
+])
+async def test_the_counter_s_paid_button_is_still_reached_by_clicks_the_gate_cannot_label(codes):
+    driver, _ = await counter(*codes)
+    assert driver.paid == 0
+
+
 @pytest.mark.parametrize("code", [
     "for _ in range(3):\n    app.element(3).click()",
     "for i in range(3):\n    p = (830, 298)\n    app.click(at=p)",  # assigned in the loop, but the same each turn
