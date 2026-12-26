@@ -976,7 +976,8 @@ def test_a_dialog_that_is_cancelled_does_not_touch_another_app():
     ("button 取消", "app.element(9).click()", True), ("按钮 (default) Cancel", "app.element(9).click()", True),
     ('button (collapsed) Cancel, Value: "", Actions: AXShowMenu', "app.element(9).click()", True),
     ("button Cancel order", "app.element(9).click()", False), ("button Cancel order, Value: 1", "app.element(9).click()", False), ("[x] checkbox 取消", "app.element(9).click()", False),
-    ("button 不存储", "app.element(9).click()", True), ("button Don’t Save, Actions: AXPress", "app.element(9).click()", True),
+    *((f"button {name}", "app.element(9).click()", True) for name in ("不存储", "不保存", "不儲存", "不存檔", "放弃更改", "Don't Save…")),
+    ("button Delete", "app.element(9).click()", False), ("button Don’t Save, Actions: AXPress", "app.element(9).click()", True),
     ("button Discard Changes", "app.element(9).click()", True), ("button Save", "app.element(9).click()", False),
     ("", 'app.press_key("Esc")', True), ("", 'app.press_key("Return")', False), ("", 'app.type_text("button cancel")', False)])
 def test_only_a_step_that_cancels_counts_as_one(labels, code, cancels):
