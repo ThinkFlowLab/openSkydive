@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
+from openskydive_bridge.live_voice import AS_ONE_EN
 from openskydive_bridge.voice_numbers import heard_once, is_yes, needs_checking, read_back
 
 from .test_live_voice import SLOW, App, Steerable, call, ear
@@ -100,7 +101,7 @@ async def test_a_request_said_to_the_question_never_goes_with_the_first_one():
     await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
     await app.speak("yes")
     await app.backend.says(LiveEvent("turn_done"))
-    assert [said.endswith("transfer 1900 to Anna") for said in agent.steered] == [True] and not app.session._arbiter.paused
+    assert [said.endswith(AS_ONE_EN.format(words=f"{PAY}, no, 1900")) for said in agent.steered] == [True] and not app.session._arbiter.paused
     await app.session.close()
 
 
@@ -111,7 +112,7 @@ async def test_a_correction_heard_once_is_asked_about_too():
     assert agent.steered == [] and app.session._arbiter.paused
     await app.speak("yes")
     await app.backend.says(LiveEvent("turn_done"))
-    assert len(agent.steered) == 1 and agent.steered[0].endswith("transfer 1900 to Anna")
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(AS_ONE_EN.format(words=f"{PAY}, no, 1900"))
     await app.session.close()
 
 
@@ -264,7 +265,7 @@ async def test_a_correction_by_the_ear_goes_with_the_request():
     await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
     await app.speak("correct")
     await app.backend.says(LiveEvent("turn_done"))
-    assert len(agent.steered) == 1 and agent.steered[0].endswith("transfer 1900 to Anna")
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(AS_ONE_EN.format(words=f"{PAY}, no, 1900"))
     await app.session.close()
 
 

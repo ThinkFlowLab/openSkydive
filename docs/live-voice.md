@@ -592,12 +592,18 @@ desktop agent still uses its own model and sharing settings.
   none either, because in Russian it only means "so": say "так, вірно" or "підтверджую". In another language no word is
   a yes: press the button, or say "yes". The question is "is that right?", so "对", "是的", "没错", "correct" and "that's
   right" answer it too; they allow no step. It ends only the pause that the question made.
-  Until a yes, nothing puts these words together with others or sends them. Another number ("不是，500", "make it 500")
-  takes the place of the one read back, and the whole request with this one number is asked about again. Another request, or the
-  whole request said again, goes alone: the bar says what was not sent, and if it has a number and may do harm it
-  gets a question of its own. The ear's kind (a change, or a request) tells the two apart. With a task running, a change that the ear calls
-  harmless goes to that task alone. The app never guesses at a correction that says part of the request again, has several
-  numbers, or goes on after its number: it asks about the user's own words.
+  Until a yes, nothing of it is sent.
+  - *A correction* ("不是，500", "make it 500", "再加500") is asked about together with the request, in your own words and in the
+    order you said them: "“给小王转5000，改成500”，对吗？". After a yes exactly these words go to the task once, with a note that it is
+    one request and that later words correct earlier ones. The app puts no number in the place of another and does not
+    work out the final amount: the task reads it from the words, and nothing here checks how it read them.
+  - *Up to two corrections* are kept. After a third, or a change with no number in it ("错了", "不是小王"), nothing is sent, and the
+    bar asks for the whole request again. A change meant for the running task is not sent then either: say it again.
+  - *Another request*, or the whole request said again, goes alone, and the bar says what was not sent. If it has a number and
+    may do harm it gets a question of its own.
+  - The ear's kind (a change, or a request) tells them apart. While the question is open it is told so, and that its request has
+    not started. A number alone counts as a correction whatever its kind.
+
   The bar and the panel show the question with two buttons. "Yes, that is right" does what a spoken yes does, and also
   ends a pause that your hand made on its way there, in the 2 seconds before the press. An older pause by your hand stays:
   the number goes to the task, and the task waits for Resume. "No, that is wrong" does what a no does. Neither allows a step: a step

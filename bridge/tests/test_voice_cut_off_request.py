@@ -7,8 +7,9 @@ import pytest
 from openskydive_bridge import live_voice
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
+from openskydive_bridge.live_voice import AS_ONE_EN
 from openskydive_bridge.voice_refusal import NO_CREDIT
-from openskydive_bridge.voice_numbers import ask_whole
+from openskydive_bridge.voice_numbers import ask_both, ask_whole
 
 from .test_live_voice import SLOW, App, Steerable, _Clock, call
 from .test_voice_intent_tool import intent
@@ -679,12 +680,12 @@ async def test_a_change_whose_task_ended_follows_that_task_and_joins_nothing():
     await app.session.close()
 
 
-async def test_a_corrected_number_takes_the_place_of_the_first_and_waits_for_a_yes(talk):
+async def test_a_corrected_number_is_asked_about_with_the_first_words_and_waits_for_a_yes(talk):
     first = "Send 1500 dollars to"
     await talk.app.start()
     await talk.says(10.0, 12.0, first, intent("request", first, complete=False), reason=ONE_HEARING)
     assert "1500" in talk.alerts()[-1]
     await talk.says(12.7, 13.5, "no, 1600", intent("change", "no, 1600", complete=True))
-    assert talk.app.live._queued == [] and talk.alerts()[-1] == ask_whole("Send 1600 dollars to", False)
+    assert talk.app.live._queued == [] and talk.alerts()[-1] == ask_both("Send 1500 dollars to, no, 1600", False)
     await talk.says(15.0, 15.8, "yes", intent("ack", "yes", complete=True))
-    assert talk.app.live._queued == ["Send 1600 dollars to"]
+    assert talk.app.live._queued == [AS_ONE_EN.format(words="Send 1500 dollars to, no, 1600")]

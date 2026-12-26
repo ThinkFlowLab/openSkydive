@@ -106,7 +106,7 @@ class TaskRules:
     # Whether the sentence whose reply just ended still waits for the reply that ``respond`` asked for. LiveVoice alone
     # decides it, as it takes the ``turn_done``: not once the user speaks again.
     waits_for_more = True
-    _progress = _question = _card = None
+    _progress = _question = _card = _number = None
     _instructions = ""
     _tools = ()
 
@@ -115,6 +115,11 @@ class TaskRules:
         speak); ``asked``: whether the user was just asked which thing they meant. The model is told, so "继续" after a
         pause is a resume, not "go on talking", and "红色那个" after the question is the change it answers."""
         self._running, self._paused, self._asked = running, paused, asked
+
+    def bind_number(self, number):
+        """``number``: whether a request was read back to the user, who has not said yes to it. It did not start, so with no task
+        running "改成500" would be no change to anything: the model is told what it corrects."""
+        self._number = number
 
     def bind_progress(self, progress):
         """``progress``: one line on the running task's steps (``VoiceHands.progress``), told to the model before a
@@ -141,7 +146,8 @@ class TaskRules:
         state = "idle" if not self._running() else "paused" if self._paused is not None and self._paused() else "running"
         confirm = state != "idle" and self._asking() is not None
         card = not confirm and state != "idle" and self._card is not None and self._card()
-        return (state + ("+asked" if self._asked is not None and self._asked() else "")
+        return (state + ("+number" if self._number is not None and self._number() else "")
+                + ("+asked" if self._asked is not None and self._asked() else "")
                 + ("+confirm" if confirm else "") + ("+card" if card else ""))
 
     def _rules(self, state):
@@ -149,11 +155,12 @@ class TaskRules:
         ``intent`` tool); the state says which of its kinds apply now."""
         confirm = bool(state) and "+confirm" in state
         card = bool(state) and "+card" in state
+        number = bool(state) and "+number" in state
         state, asked = (state.split("+")[0], "+asked" in state) if state else (state, False)
         running = None if state is None else state != "idle"
         instructions = self._instructions
         if running is not None:
-            kinds = [k for k in KINDS if (running or k not in IDLE_NOT) and (confirm or k != "answer")]
+            kinds = [k for k in KINDS if (running or k not in IDLE_NOT or (number and k == "change")) and (confirm or k != "answer")]
             rules = (
                 " A task is already active. The user's speech temporarily holds it."
                 " For a status question, call intent with kind question and answer aloud in one short sentence."
@@ -184,6 +191,9 @@ class TaskRules:
                 + ", with their words as evidence." + (
                 " If they say to go on instead (\"继续\", \"continue\"), call intent with kind resume; saying you go on"
                 " does not." if state == "paused" else "") if asked else "") + (
+                " The assistant just read a request back to the user and asked if it is right. That request has not started."
+                " Words that correct it are kind change, also a number alone. Words that only say it is wrong, or to leave it, are"
+                " kind cancel_queued. A request for something else is kind request." if number else "") + (
                 " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"好\","
                 " \"好的\", \"行\", \"OK\", \"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\") is kind answer with"
                 " answer allow; a no (\"不要\", \"拒绝\", \"跳过\", \"no\", \"skip\") is kind answer with answer deny; the evidence is the"
