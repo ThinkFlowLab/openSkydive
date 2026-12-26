@@ -1,0 +1,98 @@
+# Temporary: tries the fixes for issues 786, 789 and 790 on Windows. Runs only on its own branch.
+name: windows-keys-probe
+
+on:
+  push:
+    branches: [claude/probe-windows-keys]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  keys:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+      - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
+  commands:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+      - run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\instant"
+  copies:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+      - run: bridge\.venv\Scripts\python.exe -u qa\live\copies_probe.py
+  driver:
+    strategy:
+      fail-fast: false
+      matrix:
+        patches: [stack, main]
+        round: [1, 2]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: matrix.patches == 'main'
+        run: Remove-Item scripts\computer-use-patches\006[678]-*
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - shell: bash
+        run: |
+          repo="$(sed -n 's/^repo=//p' scripts/computer-use.ref)"
+          ref="$(python scripts/computer_use_patches.py ref)"
+          git init -q "$RUNNER_TEMP/computer-use"
+          git -C "$RUNNER_TEMP/computer-use" fetch -q --depth 1 "$repo" "$ref"
+          git -C "$RUNNER_TEMP/computer-use" checkout -q FETCH_HEAD
+      - run: python -m unittest discover -v -s scripts/tests -p test_computer_use_patches.py
+        env:
+          OPENSKYDIVE_CU_CHECKOUT: ${{ runner.temp }}/computer-use
+      - shell: bash
+        run: |
+          python scripts/computer_use_patches.py apply "$RUNNER_TEMP/computer-use"
+          python -m pip install --quiet -e "bridge[dev]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common
+          python -c "from computer_use_native_tools.native import build_windows; build_windows()"
+          python -m pytest -q -rs bridge/tests/test_background_input.py
+          python -m pytest -q -rs bridge/tests/test_instant.py::test_real_driver_pipeline_accepts_all_10_fresh_worker_chords_on_targeted_window
+      - working-directory: ${{ runner.temp }}/computer-use
+        shell: bash
+        run: |
+          dotnet run --project tests/native/windows/IntentTests.csproj
+          python -m pytest -o addopts= -q -rs \
+            tests/unit_tests/test_windows_preview_transport.py \
+            tests/unit_tests/test_windows_foreground_click.py \
+            tests/unit_tests/test_windows_background_operations.py \
+            tests/unit_tests/test_windows_background_keyboard.py \
+            tests/unit_tests/test_capture_settle_scope.py \
+            tests/unit_tests/test_click_observe_none.py \
+            tests/unit_tests/test_element_click_settle.py \
+            tests/unit_tests/test_real_keys.py \
+            tests/unit_tests/test_prestart_python_worker.py \
+            tests/regression/test_windows_native_build.py \
+            tests/regression/test_windows_closed_apps.py \
+            tests/regression/test_windows_input_guard.py \
+            tests/regression/test_windows_virtual_input.py \
+            tests/regression/test_windows_worker_input.py \
+            tests/regression/compatibility/test_worker_job_strays.py
