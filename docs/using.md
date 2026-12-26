@@ -57,9 +57,10 @@ only Replace does not, as in find and replace. For a hard guarantee, turn on Set
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
 
-Some keyboard shortcuts ask whatever the step is called: those that send (Ctrl+Enter, Cmd+Enter), close a window or tab (Ctrl+W,
-Cmd+W, Alt+F4), quit an app (Ctrl+Q, Cmd+Q), delete (Cmd+Backspace, Shift+Delete), empty the Trash, log out, lock the screen or open
-Force Quit. The question says what the shortcut does. It goes by the keys alone, so it also comes where they do something
+Some keyboard shortcuts ask whatever the step is called: those that send (Ctrl+Enter, Cmd+Enter, both also with Shift, Cmd+Shift+D in Mail,
+Alt+S in Outlook), close a window, tab or document (Ctrl+W, Cmd+W, both also with Shift, Ctrl+F4, Alt+F4), quit an app (Ctrl+Q,
+Cmd+Q), delete (Cmd+Backspace, Shift+Delete, Ctrl+Shift+D in mail), empty the Trash, log out, lock the screen, force an app to quit or
+open Force Quit. The list is `RISKY_CHORDS` in `bridge/openskydive_bridge/chords.py`. The question says what the shortcut does. It goes by the keys alone, so it also comes where they do something
 harmless in that app, such as Ctrl+Enter for a new line. When the step's code does not show which keys it will press, that asks too.
 Each such step asks anew. With *Ask before sending, deleting or paying* off, none of this asks.
 

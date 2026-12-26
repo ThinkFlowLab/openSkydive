@@ -5083,9 +5083,44 @@ data-chip: Collapse · K1
 - To stop: press Esc, or move the mouse.
 + x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
 
-## shortcut.quits, panel
+## shortcut.closesAllTabs, panel
 (as before, but)
 - x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
++ closes the window with all its tabs
+
+## shortcut.closesDocument, panel
+(as before, but)
+- closes the window with all its tabs
++ closes the tab or document
+
+## shortcut.closesDesktop, panel
+(as before, but)
+- closes the tab or document
++ closes the virtual desktop
+
+## shortcut.forcesToQuit, panel
+(as before, but)
+- closes the virtual desktop
++ forces the app in front to quit
+
+## shortcut.sendsInOutlook, panel
+(as before, but)
+- forces the app in front to quit
++ sends in Outlook; elsewhere it may press a button such as Save
+
+## shortcut.discards, panel
+(as before, but)
+- sends in Outlook; elsewhere it may press a button such as Save
++ discards a draft or deletes a conversation (mail)
+
+## shortcut.erasesJunk, panel
+(as before, but)
+- discards a draft or deletes a conversation (mail)
++ erases the junk mail (Mail)
+
+## shortcut.quits, panel
+(as before, but)
+- erases the junk mail (Mail)
 + quits the app
 
 ## shortcut.closes, panel
@@ -5487,10 +5522,59 @@ data-chip: Expand · K1
 + title: x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
 + x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
 
-## shortcut.quits, pill
+## shortcut.closesAllTabs, pill
 (as before, but)
 - title: x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
 - x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
++ title: closes the window with all its tabs
++ closes the window with all its tabs
+
+## shortcut.closesDocument, pill
+(as before, but)
+- title: closes the window with all its tabs
+- closes the window with all its tabs
++ title: closes the tab or document
++ closes the tab or document
+
+## shortcut.closesDesktop, pill
+(as before, but)
+- title: closes the tab or document
+- closes the tab or document
++ title: closes the virtual desktop
++ closes the virtual desktop
+
+## shortcut.forcesToQuit, pill
+(as before, but)
+- title: closes the virtual desktop
+- closes the virtual desktop
++ title: forces the app in front to quit
++ forces the app in front to quit
+
+## shortcut.sendsInOutlook, pill
+(as before, but)
+- title: forces the app in front to quit
+- forces the app in front to quit
++ title: sends in Outlook; elsewhere it may press a button such as Save
++ sends in Outlook; elsewhere it may press a button such as Save
+
+## shortcut.discards, pill
+(as before, but)
+- title: sends in Outlook; elsewhere it may press a button such as Save
+- sends in Outlook; elsewhere it may press a button such as Save
++ title: discards a draft or deletes a conversation (mail)
++ discards a draft or deletes a conversation (mail)
+
+## shortcut.erasesJunk, pill
+(as before, but)
+- title: discards a draft or deletes a conversation (mail)
+- discards a draft or deletes a conversation (mail)
++ title: erases the junk mail (Mail)
++ erases the junk mail (Mail)
+
+## shortcut.quits, pill
+(as before, but)
+- title: erases the junk mail (Mail)
+- erases the junk mail (Mail)
 + title: quits the app
 + quits the app
 

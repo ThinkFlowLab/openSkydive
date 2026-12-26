@@ -217,6 +217,13 @@
     "quoting": "{note}: “{words}”"
   },
   "shortcut": {
+    "closesAllTabs": "closes the window with all its tabs",
+    "closesDocument": "closes the tab or document",
+    "closesDesktop": "closes the virtual desktop",
+    "forcesToQuit": "forces the app in front to quit",
+    "sendsInOutlook": "sends in Outlook; elsewhere it may press a button such as Save",
+    "discards": "discards a draft or deletes a conversation (mail)",
+    "erasesJunk": "erases the junk mail (Mail)",
     "quits": "quits the app",
     "closes": "closes the window or tab",
     "closesAll": "closes all windows",

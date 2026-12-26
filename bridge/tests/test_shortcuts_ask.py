@@ -47,7 +47,23 @@ async def test_other_spellings_ask_too_and_so_does_one_that_cannot_be_read(chord
     assert len(await asked(f'computer.app("Notes").press_key("{chord}")')) == 1
 
 
-@pytest.mark.parametrize("chord", ("enter", "a", "+", "ctrl++", "ctrl+a", "cmd+c", "ctrl+s", "ctrl+n", "ctrl+tab", "shift+tab", "Page_Down",
+@pytest.mark.parametrize("chords_of, does", (
+    (("ctrl+shift+w", "Cmd+Shift+W"), "closes the window with all its tabs"), (("ctrl+F4",), "closes the tab or document"),
+    (("win+ctrl+f4",), "closes the virtual desktop"), (("ctrl+shift+q", "cmd+option+q"), "quits the app"),
+    (("cmd+option+shift+esc",), "forces the app in front to quit"), (("cmd+shift+d",), "sends (mail, chat)"),
+    (("ctrl+shift+enter", "cmd+shift+enter"), "sends (mail, chat)"),
+    (("alt+s",), "sends in Outlook; elsewhere it may press a button such as Save"),
+    (("ctrl+shift+d",), "discards a draft or deletes a conversation (mail)"), (("cmd+option+j",), "erases the junk mail (Mail)"),
+    (("shift+backspace",), "deletes without the Recycle Bin"), (("cmd+shift+del",), "empties the Trash"),
+    (("cmd+option+shift+del",), "empties the Trash without asking")))
+async def test_known_shortcuts_of_mail_browsers_and_systems_ask(chords_of, does):
+    for chord in chords_of:
+        [question] = await asked(f'computer.app("Notes").press_key("{chord}")')
+        assert question.endswith(f" {does}."), chord
+
+
+@pytest.mark.parametrize("chord", ("ctrl+d", "cmd+d", "ctrl+backspace", "cmd+l", "cmd+shift+h", "ctrl+shift+h",
+                                   "cmd+option+backspace", "enter", "a", "+", "ctrl++", "ctrl+a", "cmd+c", "ctrl+s", "ctrl+n", "ctrl+tab", "shift+tab", "Page_Down",
                                    "backspace", "f4", "escape", "cmd+f", "ctrl+shift+n"))
 async def test_other_keys_ask_nothing(chord):
     assert await asked(f'computer.app("Notes").press_key("{chord}")') == []
@@ -56,7 +72,7 @@ async def test_other_keys_ask_nothing(chord):
 def test_every_spelling_that_the_driver_takes_for_one_of_them_is_known():
     validation = pytest.importorskip("computer_use.protocol.validation")
     modifiers = ("super", "cmd", "command", "meta", "win", "windows", "ctrl", "control", "alt", "option", "opt", "shift")
-    keys = {*validation._CANONICAL_KEY_NAMES, *validation._WINDOWS_ALIASES, "q", "w"}  # noqa: SLF001
+    keys = {*validation._CANONICAL_KEY_NAMES, *validation._WINDOWS_ALIASES, *"dejqsw"}  # noqa: SLF001
     names = {"Return": "return", "BackSpace": "backspace", "Delete": "delete", "Escape": "escape", "F4": "f4"}
     checked = 0
     for system in ({"windows": True}, {"macos": True}, {}):
