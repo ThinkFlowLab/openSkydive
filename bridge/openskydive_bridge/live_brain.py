@@ -1453,52 +1453,73 @@ class LiveBrain:
         except (OSError, ValueError):
             pass
 
-    def _note_missed(self, app: int, seen: str) -> None:
-        """A click at a point that left the picture as it was. One by number reaches its control even where the picture
-        does not show it."""
-        if app in self._clicked or app in self._acted_on:
-            self._missed = app in self._clicked and self._looks.get(app) == seen
-            self._acted_on.discard(app)
-
     async def _picture(self, b64: str, app: int | None, whole: bool) -> None:
         await self._wire.picture(within_limit(cheaper(b64, self._picture_max)))
         self._pictures += 1
         self._shown += 1
         self._trace_picture(b64)
-        size = picture_size(b64)
         self._failed.clear()  # the screen may have changed: an action that failed may now work
+        size = picture_size(b64)
         if whole and size and app is not None:
             self._sizes[app] = size
-            seen = hashlib.sha256(b64.encode()).hexdigest()
-            if seen != self._looks.get(app):
-                self._missed_points.pop(app, None)
-            self._note_missed(app, seen)
-            sequence = self._sequence.pop(app, None)
-            again = sequence is not None and seen in self._outcomes.get(sequence, set())
-            if sequence is not None and len(sequence) == 1 and app in self._clicked and self._looks.get(app) == seen:
+            said = self._judge(b64, app)
+            if said is not None:
+                await self._wire.text(said)
+
+    def _judge(self, b64: str, app: int) -> str | None:
+        """Takes the picture for how the app looks after the model's latest actions. Returns what to tell the model of actions
+        that changed nothing, or that gave this same picture before."""
+        seen = hashlib.sha256(b64.encode()).hexdigest()
+        same = self._looks.get(app) == seen
+        if not same:
+            self._missed_points.pop(app, None)
+        self._note_missed(app, same)
+        if same and app in self._scrolled:
+            self._scrolled_any = False  # the end of the list was seen
+        if self._gave_before(app, seen):
+            said = SAME_AGAIN
+        elif same and app in self._scrolled:
+            said = UNMOVED
+        else:
+            said = self._judge_points(app, same)
+        self._scrolled.discard(app)
+        self._clicked.discard(app)
+        self._looks[app] = seen
+        return said
+
+    def _note_missed(self, app: int, same: bool) -> None:
+        """A click at a point that left the picture as it was. One by number reaches its control even where the picture
+        does not show it."""
+        if app in self._clicked or app in self._acted_on:
+            self._missed = app in self._clicked and same
+            self._acted_on.discard(app)
+            sequence = self._sequence.get(app, ())
+            if self._missed and len(sequence) == 1:
                 misses = self._missed_points.setdefault(app, {})
                 key = self._windows.get(app, 0), sequence[0]
                 misses[key] = misses.get(key, 0) + 1
-            if sequence is not None:
-                self._outcomes.setdefault(sequence, set()).add(seen)
-            if again:
-                # The same actions, the same picture as before: said, and not run a third time before a look.
-                self._banned.add(sequence)
-                if app in self._scrolled and self._looks.get(app) == seen:
-                    self._scrolled_any = False  # the end of the list was seen
-                await self._wire.text(SAME_AGAIN)
-            elif app in self._scrolled and self._looks.get(app) == seen:
-                await self._wire.text(UNMOVED)
-                self._scrolled_any = False  # the end of the list was seen
-            elif app in self._clicked and self._looks.get(app) == seen:
-                worked = self._worked.get(app)
-                await self._wire.text(NO_EFFECT + (WORKED.format(points=", ".join(
-                    json.dumps([round(v) for v in p]) for p in worked)) if worked else ""))
-            elif app in self._clicked:
-                self._worked[app] = (self._worked.get(app, []) + self._aimed.pop(app, []))[-4:]
-            self._scrolled.discard(app)
-            self._clicked.discard(app)
-            self._looks[app] = seen
+
+    def _gave_before(self, app: int, seen: str) -> bool:
+        """Whether the app's latest actions gave this picture before. They are then not run a third time before a look."""
+        sequence = self._sequence.pop(app, None)
+        if sequence is None:
+            return False
+        outcomes = self._outcomes.setdefault(sequence, set())
+        if seen in outcomes:
+            self._banned.add(sequence)
+            return True
+        outcomes.add(seen)
+        return False
+
+    def _judge_points(self, app: int, same: bool) -> str | None:
+        """What to say of clicks at points that changed nothing. Keeps the points of those that did change the picture."""
+        if app not in self._clicked:
+            return None
+        if not same:
+            self._worked[app] = (self._worked.get(app, []) + self._aimed.pop(app, []))[-4:]
+            return None
+        worked = self._worked.get(app)
+        return NO_EFFECT + (WORKED.format(points=", ".join(json.dumps([round(v) for v in p]) for p in worked)) if worked else "")
 
     async def _write_memo(self, new: list[dict]) -> None:
         """Before a grown connection closes, the model's own note of where the task stands (after the latest
