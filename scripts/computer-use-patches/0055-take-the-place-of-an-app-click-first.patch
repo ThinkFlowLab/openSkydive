@@ -1,0 +1,158 @@
+What: `App.click` takes the place of the click by position, as `app.click(p)` and `app.click(p, ClickOption(count=2))`.
+  Its first argument was the option and the place had to be named (`at=p`), unlike `drag(start, end)` and
+  `type_text(text)`, whose first argument is what they act on. A model wrote `app.click(p, options=ClickOption(count=2))`
+  twice in a row, and Python refused both with a TypeError. A place and a ClickOption are told apart by type, so either
+  order works, also `app.click(ClickOption(count=2), at=p)` as before. The declared signature, which the model is given,
+  stays: what it shows still works, and the recorded Linux demos are checked against that text.
+  A click without a place, or with two, is refused before anything is sent, and the error shows how to write it.
+  `Computer.click` stays as it was: its place is `at` or `target`, which do different things, so it must be named.
+Default behaviour changed: only for calls that failed before. Every call that worked sends the same request.
+Systems: Python only, on all three.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0052)
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the lines above the method differ there, so they are
+  left out of the hunk)
+Upstream: TODO
+Remove when: the pinned commits take the place by position.
+Test: tests/unit_tests/test_app_click_place.py (in this patch).
+
+diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
+index 21b6547..834e6ac 100644
+--- a/computer_use_engine/client/computer.py
++++ b/computer_use_engine/client/computer.py
+@@ -1037,6 +1037,10 @@ class App:
+-    def click(self, options=None, *, at, window=None, force_pointer=False):
+-        """Click an image location or retained element; force_pointer requires an image location."""
++    def click(self, *given, at=None, options=None, window=None, force_pointer=False):
++        """Click an image location or retained element; force_pointer requires an image location.
++
++        The place and the ClickOption may each be given by position, in either order, or by name.
++        """
+         _window(window)
++        at, options = parameters.click_place(given, at, options)
+         if force_pointer is not True and force_pointer is not False:
+             raise local_failure("force_pointer must be a boolean")
+         click = parameters.click(options)
+diff --git a/computer_use_engine/client/parameters.py b/computer_use_engine/client/parameters.py
+index 521a149..c32538a 100644
+--- a/computer_use_engine/client/parameters.py
++++ b/computer_use_engine/client/parameters.py
+@@ -29,6 +29,22 @@ def screen_point(value):
+     return value
+ 
+ 
++def click_place(given, at, options):
++    """The place and the option of an App click: a ClickOption is the option and any other value the place."""
++    for value in given:
++        if isinstance(value, ClickOption):
++            if options is not None:
++                raise local_failure("click got two options")
++            options = value
++        elif value is not None:
++            if at is not None:
++                raise local_failure("click got two places")
++            at = value
++    if at is None:
++        raise local_failure("click needs a place, as in app.click(p) or app.click(p, ClickOption(count=2))")
++    return at, options
++
++
+ def click(options):
+     if options is None:
+         options = ClickOption()
+diff --git a/tests/regression/background/test_background_interface_parity.py b/tests/regression/background/test_background_interface_parity.py
+index 840f80c..902406b 100644
+--- a/tests/regression/background/test_background_interface_parity.py
++++ b/tests/regression/background/test_background_interface_parity.py
+@@ -68,6 +68,9 @@ def test_sync_handle_methods_and_defaults_match_declarations(stub, name):
+         # Computer.app implements its public overloads with a single dispatch signature.
+         if name == "Computer" and item.name == "app":
+             expected = "(self, selector=None, *, window_title=None, app_class=None)"
++        # App.click tells its place and its ClickOption apart by type, in either order.
++        elif name == "App" and item.name == "click":
++            expected = "(self, *given, at=None, options=None, window=None, force_pointer=False)"
+         else:
+             args = deepcopy(item.args)
+             for parameter in ast.walk(args):
+diff --git a/tests/regression/desktop/test_background_public_contract.py b/tests/regression/desktop/test_background_public_contract.py
+index 74c4dfc..7a744b2 100644
+--- a/tests/regression/desktop/test_background_public_contract.py
++++ b/tests/regression/desktop/test_background_public_contract.py
+@@ -1675,7 +1675,7 @@ def test_background_selection_has_no_agent_arguments():
+     expected = {
+         Computer: "(*, allow_global_input=True, app_provider=None)",
+         App.read: "(self, *, view='tree', full=False, menu_path=None, allow_foreground=False, window=None, visual='never')",
+-        App.click: "(self, options=None, *, at, window=None, force_pointer=False)",
++        App.click: "(self, *given, at=None, options=None, window=None, force_pointer=False)",
+         App.paste: "(self, text, *, window=None)",
+         Element.paste: "(self, text)",
+         Computer.paste: "(self, text)",
+diff --git a/tests/unit_tests/test_app_click_place.py b/tests/unit_tests/test_app_click_place.py
+new file mode 100644
+index 0000000..5b76ae1
+--- /dev/null
++++ b/tests/unit_tests/test_app_click_place.py
+@@ -0,0 +1,64 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""App.click takes its place and its ClickOption by position, in either order, or by name."""
++
++import pytest
++from computer_use import ClickOption
++from computer_use.client.computer import computer_for_controller
++from computer_use.errors import ComputerUseError
++from computer_use.interaction.agent.requests import UIPointer
++from computer_use.session import operations
++from regression.compatibility.test_public_sync_sdk import Controller
++
++P, DOUBLE = (28, 25), ClickOption(count=2)
++
++
++class Recording(Controller):
++    """What each pointer request was sent with."""
++
++    def __init__(self):
++        super().__init__()
++        self.sent = []
++
++    async def run(self, request):
++        if isinstance(request, UIPointer):
++            self.sent.append((request.points, request.options))
++            return None
++        return await super().run(request)
++
++
++@pytest.fixture
++def controller(monkeypatch):
++    monkeypatch.setattr(operations, "_guard", None)  # a host's guard another test left
++    return Recording()
++
++
++@pytest.mark.parametrize("given, named, count", [
++    ((P,), {}, 1),
++    ((P, DOUBLE), {}, 2),
++    ((P,), {"options": DOUBLE}, 2),
++    ((), {"at": P, "options": DOUBLE}, 2),
++    ((DOUBLE,), {"at": P}, 2),  # as before
++    ((None,), {"at": P}, 1),  # as before
++    ((), {"at": P}, 1),  # as before
++])
++def test_each_way_to_write_a_click_sends_the_same_request(controller, given, named, count):
++    with computer_for_controller(controller) as computer:
++        computer.app("Editor").click(*given, **named)
++    assert controller.sent == [((P,), {"button": "left", "count": count})]
++
++
++@pytest.mark.parametrize("given, named, said", [
++    ((), {}, "click needs a place"),
++    ((DOUBLE,), {}, "click needs a place"),
++    ((P,), {"at": P}, "two places"),
++    ((P, (1, 1)), {}, "two places"),
++    ((P, DOUBLE), {"options": DOUBLE}, "two options"),
++    (("Export",), {}, "a point must be"),
++    ((P,), {"options": 2}, "click expects ClickOption"),
++])
++def test_an_unclear_click_is_refused_and_nothing_is_sent(controller, given, named, said):
++    with computer_for_controller(controller) as computer:
++        with pytest.raises(ComputerUseError, match=said):
++            computer.app("Editor").click(*given, **named)
++    assert controller.sent == []

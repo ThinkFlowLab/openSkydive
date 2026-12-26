@@ -591,6 +591,20 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
   const key = (): HTMLInputElement => root.querySelector("input[type=password]") as HTMLInputElement;
   beforeEach(() => (api.platform = () => platform as "windows"));
 
+  it.each([
+    [{ keys: "Alt+Space", instead: "Ctrl+Shift+Space" }, "Press Ctrl+Shift+Space", false],
+    [{ keys: "Alt+Space", instead: null }, "Alt+Space does not open the bar. Another app may be using it.", true],
+  ])("names a key that opens the bar, or says that none does: %j", async (trouble, said, alerts) => {
+    api.openTrouble = trouble;
+    api.keyFound = true;
+    await start();
+    await connectTo("openrouter");
+    await click("Connect");
+    await click("Continue");
+    expect(root.textContent).toContain(said);
+    expect([...root.querySelectorAll("[role=alert]")].some(({ textContent }) => textContent !== "")).toBe(alerts);
+  });
+
   it("shows the model pages and the instructions even when the key is found", async () => {
     api.keyFound = true;
     await start();

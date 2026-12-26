@@ -301,11 +301,85 @@ data-chip: Collapse · K1
 + Set up model
 + Try Demo first
 
-## model gap
+## open key lost
 (as before, but)
 - Missing a task model and macOS permission (Accessibility and Screen Recording).
 - Finish permissions
-+ Missing a task model or API key for real tasks.
+- Set up model
+- Try Demo first
++ K8 does not open the bar. Another app may be using it. Press K9 instead.
++ Change shortcut
+
+## both open keys lost
+(as before, but)
+- K8 does not open the bar. Another app may be using it. Press K9 instead.
++ K8 does not open the bar. Another app may be using it.
+
+## Esc lost, pill
+Esc Esc is off
+title: step 2
+step 2
+title: Not listening while this task runs. Show the steps to type a change.
+aria-label: Not listening
+data-chip: Not listening
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## Esc lost, panel
+Working
+Act
+placeholder: Change course: type and press Enter
+aria-label: What to do
+Esc Esc cannot stop this task. Another app may be using Esc. Use the Stop button.
+Not listening while the task runs.
+title: export the report
+export the report
+0:00
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+step 1
+step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## model gap
+placeholder: Listening… try “list my windows”
+aria-label: What to do
+title: Stop listening
+aria-label: Microphone
+data-chip: Stop listening · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Missing a task model or API key for real tasks.
+Set up model
+Try Demo first
+Listening
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
 
 ## permission gap
 (as before, but)
@@ -3418,9 +3492,19 @@ data-chip: Collapse · K1
 - The WeChat message box is empty. Check the recipient and draft.
 + WeChat reported a failed send. Check the conversation.
 
-## failed.noSdk, panel
+## failed.stepNotSent, panel
 (as before, but)
 - WeChat reported a failed send. Check the conversation.
++ This step was not done: E1. openSkydive could not tell what would happen to its input.
+
+## failed.stepNotSentPlain, panel
+(as before, but)
+- This step was not done: E1. openSkydive could not tell what would happen to its input.
++ A step was not done. openSkydive could not tell what would happen to its input.
+
+## failed.noSdk, panel
+(as before, but)
+- A step was not done. openSkydive could not tell what would happen to its input.
 + Select an SDK before creating the project.
 
 ## failed.blockedSave, panel
@@ -3812,10 +3896,24 @@ data-chip: Expand · K1
 + title: WeChat reported a failed send. Check the conversation.
 + WeChat reported a failed send. Check the conversation.
 
-## failed.noSdk, pill
+## failed.stepNotSent, pill
 (as before, but)
 - title: WeChat reported a failed send. Check the conversation.
 - WeChat reported a failed send. Check the conversation.
++ title: This step was not done: E1. openSkydive could not tell what would happen to its input.
++ This step was not done: E1. openSkydive could not tell what would happen to its input.
+
+## failed.stepNotSentPlain, pill
+(as before, but)
+- title: This step was not done: E1. openSkydive could not tell what would happen to its input.
+- This step was not done: E1. openSkydive could not tell what would happen to its input.
++ title: A step was not done. openSkydive could not tell what would happen to its input.
++ A step was not done. openSkydive could not tell what would happen to its input.
+
+## failed.noSdk, pill
+(as before, but)
+- title: A step was not done. openSkydive could not tell what would happen to its input.
+- A step was not done. openSkydive could not tell what would happen to its input.
 + title: Select an SDK before creating the project.
 + Select an SDK before creating the project.
 

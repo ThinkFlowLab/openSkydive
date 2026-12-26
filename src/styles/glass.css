@@ -207,6 +207,11 @@ body {
 .btn-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn:hover { background: rgba(255, 255, 255, 0.2); }
 .btn:disabled { opacity: 0.45; cursor: default; }
+/* It came or moved just now, so a click there does nothing yet (aim.ts). Stop takes one at once. */
+:is([data-early] .glass button, button[data-early]):not([data-at-once]) { opacity: 0.45; cursor: progress; }
+/* A click came too early: the button was not pressed. */
+button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; animation: missed 0.3s ease-out; }
+@keyframes missed { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
 .btn:disabled:hover { background: rgba(255, 255, 255, 0.12); }
 .btn.primary { background: rgba(255, 255, 255, 0.92); color: #111827; border-color: transparent; }
 .btn.primary:hover { background: #fff; }

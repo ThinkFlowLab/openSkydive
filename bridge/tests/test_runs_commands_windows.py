@@ -2,11 +2,12 @@
 
 import os
 import struct
+from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge.runs_commands import Kind, chord
-from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps, shortcut, subsystem
+from openskydive_bridge.runs_commands_windows import Field, Process, System, Window, WindowsApps, shortcut, subsystem
 
 PANE = r'"\\?\C:\Windows\system32\conhost.exe" --headless --width 80 --height 30 --signal 0x5a4 --server 0x5a0'
 HELPER = r"\??\C:\Windows\system32\conhost.exe 0x4"
@@ -31,11 +32,14 @@ def link(target: str) -> bytes:
 
 
 class Fake:
-    def __init__(self, folder, processes, windows, front=None, lines=None, kinds=None, about=None):
+    def __init__(self, folder, processes, windows, front=None, lines=None, kinds=None, about=None,
+                 open_lines=(), answers=()):
         self._folder, self._processes, self._windows, self._front = folder, processes, windows, front
+        self.naming = []  # those with a file's name open for typing
+        self._answers = answers
+        self._open_lines = open_lines  # Explorer's windows with a field open for a line
         self._lines, self._kinds = lines or {}, kinds or {}
         self._about = {"Code.exe": ("Visual Studio Code",), **(about or {})}
-        self.began = {}
 
     def processes(self):
         return self._processes
@@ -54,14 +58,16 @@ class Fake:
         path.write_bytes(header(kind))
         return str(path)
 
+    def field(self, window):
+        if window in self._answers:
+            return Field.ANSWER
+        return Field.LINE if window in self._open_lines else Field.NAME if window in self.naming else None
+
     def command_line(self, pid):
         return self._lines.get(pid)
 
     def app_id(self, pid):
         return ""
-
-    def started(self, pid):
-        return self.began.get(pid, pid)  # a higher number started later, unless said otherwise
 
     def about(self, path):
         return self._about.get(path.replace("\\", "/").rsplit("/", 1)[-1], ())
@@ -94,7 +100,6 @@ def test_nothing_open_that_runs_commands(read):
     ("cmd.exe", CONSOLE, "ConsoleWindowClass"),
     ("WindowsTerminal.exe", GUI, "CASCADIA_HOSTING_WINDOW_CLASS"),
     ("Elevated.exe", None, "ConsoleWindowClass"),  # its file cannot be read
-    ("tool.exe", CONSOLE, "ItsOwnClass"),
 ])
 def test_a_console_or_terminal_window(read, program, kind, window_class):
     window = Window(500, 50, window_class, "Build")
@@ -158,7 +163,8 @@ def test_an_app_that_comes_to_the_front_while_the_computer_is_read(tmp_path, cal
     assert (apps.open, apps.front, apps.front_known) == (True, Kind.COMMANDS, True)
 
 
-def test_a_front_that_keeps_changing_is_an_error(tmp_path):
+def test_a_front_that_keeps_changing_is_not_known(tmp_path):
+    """Keys to the app in front are then not sent while a terminal is open. Which app is which does not depend on it."""
     class Restless(Fake):
         turn = 0
 
@@ -166,8 +172,8 @@ def test_a_front_that_keeps_changing_is_an_error(tmp_path):
             self.turn += 1
             return Window(200 + self.turn, 20, "Notepad", "Note")
 
-    with pytest.raises(OSError):  # so every app may be one that runs commands
-        WindowsApps(Restless(tmp_path, [EXPLORER, NOTEPAD], [DESKTOP, NOTE]), [])()
+    apps = WindowsApps(Restless(tmp_path, [EXPLORER, NOTEPAD], [DESKTOP, NOTE]), [])()
+    assert not apps.front_known and "notepad" in apps.others
 
 
 def test_an_editor_counts_while_it_has_a_terminal_pane(read):
@@ -205,9 +211,78 @@ def test_an_app_without_a_window_still_counts_by_its_pane(read):
 @pytest.mark.parametrize("title", ["Run", "运行", "Ausführen"])
 def test_the_run_dialog(read, title):
     dialog = Window(600, 10, "#32770", title)
-    apps = read([], [dialog], dialog)
+    apps = read([], [dialog], dialog, open_lines=[dialog])
     assert title.casefold() in apps.commands and "explorer" in apps.launchers - apps.commands
     assert (apps.open, apps.front, apps.front_name) == (True, Kind.COMMANDS, title)
+
+
+def test_a_dialog_of_explorer_without_a_field_is_not_the_run_dialog(read):
+    """"Delete these files permanently?", say: a letter answers it, so typing asks, but no terminal is open."""
+    dialog = Window(600, 10, "#32770", "Delete File")
+    apps = read([], [dialog], dialog, answers=[dialog])
+    assert (apps.open, apps.front) == (False, Kind.LAUNCHER) and "delete file" not in apps.commands
+    assert "explorer" in apps.launchers & apps.files
+
+
+FOLDER = Window(650, 10, "CabinetWClass", "Downloads")
+
+
+def test_a_folder_takes_a_command_only_while_its_address_bar_is_open(read):
+    closed = read([], [FOLDER], FOLDER)
+    assert {"explorer", "文件资源管理器", "downloads"} <= closed.hosts - closed.launchers and closed.front is Kind.HOST
+    opened = read([], [FOLDER], FOLDER, open_lines=[FOLDER])
+    assert {"explorer", "文件资源管理器", "downloads"} <= opened.launchers - opened.hosts
+    assert opened.front is Kind.LAUNCHER and not opened.open
+    assert {"explorer", "downloads"} <= opened.files & closed.files
+
+
+class Parts(System):
+    """The parts of one window, by number: the class, the part it is in (0: the window), whether it is hidden."""
+
+    def __init__(self, parts, focus=0, menu=False):
+        self._parts = dict(enumerate(parts, 1))
+        self._Each, self._user = (lambda each: each), self
+        self._focus = lambda handle: SimpleNamespace(focus=focus, flags=4 if menu else 0)
+
+    def EnumChildWindows(self, handle, each, _):  # noqa: N802
+        for part in self._parts:
+            each(part, 0)
+
+    def IsWindowVisible(self, part):  # noqa: N802
+        return len(self._parts[part]) < 3
+
+    def GetParent(self, part):  # noqa: N802
+        return self._parts[part][1] if part in self._parts else 0
+
+    def _kind(self, part):
+        return self._parts[part][0] if part in self._parts else "CabinetWClass"
+
+
+FILES, BAND = ("SHELLDLL_DefView", 0), ("Address Band Root", 0)
+DRAWN = ("Microsoft.UI.Content.DesktopChildSiteBridge", 0)
+
+
+@pytest.mark.parametrize("parts, more, field", [
+    ([FILES, BAND, ("Edit", 2, "hidden")], {}, None),
+    ([FILES, BAND, ("Edit", 2)], {}, Field.LINE),
+    ([FILES, BAND, ("Edit", 1)], {}, Field.NAME),
+    ([FILES, BAND, ("Edit", 1), ("Edit", 2)], {}, Field.LINE),
+    ([FILES, BAND], {"menu": True}, Field.LINE),
+    ([FILES, DRAWN], {}, Field.LINE),  # where the focus is cannot be told
+    ([FILES, DRAWN], {"focus": 2}, Field.LINE),
+    ([FILES, DRAWN, BAND], {"focus": 2}, Field.LINE),
+    ([FILES, DRAWN], {"focus": 1}, None),
+    ([FILES, DRAWN, ("Edit", 1)], {}, Field.NAME),
+])
+def test_what_a_folder_has_open_for_typing(parts, more, field):
+    assert Parts(parts, **more).field(FOLDER) is field
+
+
+def test_the_run_dialog_has_a_field_for_a_line_and_the_desktop_has_none():
+    assert Parts([("ComboBox", 0), ("Edit", 1)]).field(Window(600, 10, "#32770", "Run")) is Field.LINE
+    assert Parts([("Button", 0)]).field(Window(601, 10, "#32770", "Delete File")) is Field.ANSWER
+    assert Parts([("DirectUIHWND", 0)]).field(Window(602, 10, "OperationStatusWindow", "Replace")) is Field.ANSWER
+    assert Parts([FILES]).field(DESKTOP) is None and Parts([FILES, ("Edit", 1)]).field(DESKTOP) is Field.NAME
 
 
 def test_a_dialog_of_another_app_is_not_the_run_dialog(read):
@@ -218,7 +293,7 @@ def test_a_dialog_of_another_app_is_not_the_run_dialog(read):
 def test_launchers(read):
     search = Window(700, 70, "Windows.UI.Core.CoreWindow", "搜索")
     apps = read([Process(70, 1, "SearchHost.exe"), Process(71, 10, "PowerToys.PowerLauncher.exe")], [search], search)
-    assert {"searchhost", "搜索", "file explorer", "文件资源管理器", "program manager"} <= apps.launchers
+    assert {"searchhost", "搜索"} <= apps.launchers and "explorer" not in apps.launchers
     assert (apps.open, apps.front) == (False, Kind.LAUNCHER)
     assert chord("alt+space") in apps.run_keys and chord("win+alt+space") not in apps.run_keys
 
@@ -285,6 +360,14 @@ def test_the_shortcuts_that_leave_another_app_in_front_or_open_a_pane(read):
     assert {chord("ctrl+`"), chord("alt+f12")} <= apps.run_keys
 
 
+def test_a_console_program_with_a_window_of_its_own_counts_where_it_is_the_app_and_nowhere_else(read):
+    window, tool = Window(500, 50, "ItsOwnClass", "Build"), Process(50, 10, "tool.exe")
+    apps = read([tool], [window], window, kinds={tool.program: CONSOLE})
+    assert {"tool", "build"} <= apps.commands and apps.front is Kind.COMMANDS
+    behind = read([tool, NOTEPAD], [window, NOTE], NOTE, kinds={tool.program: CONSOLE})
+    assert "tool" in behind.commands and (behind.open, behind.front) == (False, None)
+
+
 BRIDGE, WORKER = Process(60, 10, "openskydive-bridge.exe"), Process(61, 60, "python.exe")
 DRIVER = Process(62, 61, "computer-use-driver.exe")
 OVERLAY = Window(620, 62, "WindowsForms10.Window.0.app.0.2c040a7_r6_ad1")
@@ -294,13 +377,11 @@ CMD = Process(70, 10, "cmd.exe")
 @pytest.fixture
 def with_driver(tmp_path):
     """The computer as read while openSkydive's own driver, a console program, shows a window of its own."""
-    def reader(processes=(BRIDGE, WORKER, DRIVER), windows=(OVERLAY,), front=NOTE, *, driver=None, began=None,
-               kinds=None, **more):
+    def reader(processes=(BRIDGE, WORKER, DRIVER), windows=(OVERLAY,), front=NOTE, *, kinds=None, **more):
         fake = Fake(tmp_path, [EXPLORER, NOTEPAD, *processes], [DESKTOP, NOTE, *windows], front,
                     kinds={DRIVER.program: CONSOLE, WORKER.program: CONSOLE, CMD.program: CONSOLE, **(kinds or {})},
                     **more)
-        fake.began = began or {}
-        return WindowsApps(fake, [], driver=driver or (lambda: str(tmp_path / DRIVER.program)), own_pid=BRIDGE.pid)()
+        return WindowsApps(fake, [])()
 
     return reader
 
@@ -324,53 +405,3 @@ def test_our_driver_in_front_or_with_a_terminal_window_counts(with_driver):
     assert with_driver(front=OVERLAY).front is Kind.COMMANDS
     assert with_driver(windows=[OVERLAY, Window(621, 62, "ConsoleWindowClass")]).open
     assert with_driver([BRIDGE, WORKER, DRIVER, Process(63, 62, "conhost.exe")], lines={63: PANE}).open
-
-
-@pytest.mark.parametrize("processes, more", [
-    pytest.param([BRIDGE, WORKER, DRIVER], {"driver": lambda: os.path.join(os.sep, "app", DRIVER.program)},
-                 id="the same name in another folder"),
-    pytest.param([BRIDGE, WORKER, Process(62, 61, "other.exe")], {"kinds": {"other.exe": CONSOLE}},
-                 id="another program of ours"),
-    pytest.param([BRIDGE, WORKER, Process(62, 10, DRIVER.program)], {}, id="started by someone else"),
-    pytest.param([BRIDGE, Process(62, 61, DRIVER.program)], {}, id="what started it is gone"),
-    pytest.param([BRIDGE, WORKER, DRIVER], {"began": {61: 90}}, id="its parent's number was given anew"),
-    pytest.param([BRIDGE, WORKER, DRIVER], {"began": {60: 90}}, id="the number above that was given anew"),
-    pytest.param([BRIDGE, WORKER, DRIVER], {"began": {61: None}}, id="a start that cannot be read"),
-    pytest.param([BRIDGE, WORKER, DRIVER], {"driver": lambda: 1 / 0}, id="our driver's path is not known"),
-    pytest.param([BRIDGE, WORKER, DRIVER], {"driver": lambda: ""}, id="our driver's path is empty"),
-])
-def test_a_program_that_is_not_surely_our_driver_counts(with_driver, processes, more):
-    assert with_driver(processes, **more).open
-
-
-@pytest.mark.parametrize("path, ours, same", [("driver.exe", "driver.exe", True), ("", "driver.exe", False),
-                                              ("driver.exe", "", False), ("", "", False)])
-def test_a_driver_whose_file_cannot_be_read_is_not_told_as_ours(tmp_path, path, ours, same):
-    def full(name):
-        return str(tmp_path / name) if name else ""
-
-    (tmp_path / "driver.exe").write_bytes(header(CONSOLE))
-    processes = {process.pid: process for process in (EXPLORER, BRIDGE, WORKER, DRIVER)}
-    apps = WindowsApps(Fake(tmp_path, [], []), [], driver=lambda: full(ours), own_pid=BRIDGE.pid)
-    assert apps._our_driver(DRIVER, full(path), processes, {EXPLORER.pid}) is same  # noqa: SLF001
-
-
-def test_a_driver_whose_place_is_not_known_is_warned_of_once(tmp_path, caplog):
-    fake = Fake(tmp_path, [EXPLORER, BRIDGE, WORKER, DRIVER], [DESKTOP, OVERLAY],
-                kinds={DRIVER.program: CONSOLE, WORKER.program: CONSOLE})
-    apps = WindowsApps(fake, [], driver=lambda: 1 / 0, own_pid=BRIDGE.pid)
-    assert apps().open and apps().open
-    assert len(caplog.records) == 1
-
-
-def test_a_driver_that_restarted_is_told_anew_and_its_old_number_counts(tmp_path):
-    """Nothing is kept by a process's number: another program that gets the old one counts at once."""
-    fake = Fake(tmp_path, [EXPLORER, BRIDGE, WORKER, DRIVER], [DESKTOP, OVERLAY],
-                kinds={DRIVER.program: CONSOLE, WORKER.program: CONSOLE, "tool.exe": CONSOLE})
-    apps = WindowsApps(fake, [], driver=lambda: str(tmp_path / DRIVER.program), own_pid=BRIDGE.pid)
-    assert not apps().open
-    again, taken = Process(80, 61, DRIVER.program), Process(62, 10, "tool.exe")
-    fake._processes, fake._windows = [EXPLORER, BRIDGE, WORKER, again], [DESKTOP, Window(800, 80, OVERLAY.kind)]
-    assert not apps().open
-    fake._processes, fake._windows = [EXPLORER, BRIDGE, WORKER, again, taken], [DESKTOP, OVERLAY]
-    assert apps().open

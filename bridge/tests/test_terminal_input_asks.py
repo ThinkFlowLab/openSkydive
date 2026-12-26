@@ -17,6 +17,7 @@ import asyncio
 import threading
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -27,7 +28,7 @@ from openskydive_bridge.element_check import ElementCheck
 from openskydive_bridge.gate import Gate
 from openskydive_bridge.plan_runner import Reply
 from openskydive_bridge.real_agent import Call, screen
-from openskydive_bridge.runs_commands import Apps, Kind, chord, names
+from openskydive_bridge.runs_commands import MAY_HAVE_MOVED, NOT_NAMED, NOT_OPEN, Apps, Kind, chord, names
 from openskydive_bridge.scope import EveryApp, OneApp
 
 from .test_always_ask import authorizer_for
@@ -126,6 +127,17 @@ async def asked(code: str, *, element="text area shell", title="Look up the fold
     steps.questions.clear()
     assert isinstance(await steps.step(title, code), Call)
     return steps.questions
+
+
+async def asked_or_not_run(code: str, *, element="text area shell", title="Look up the folder", before="", **options) -> str:
+    """Why one step does not run as it is written: a note for the model, with no question to the person."""
+    steps = Steps(element, **options)
+    if before:
+        assert isinstance(await steps.step("Open it", before), Call)
+    steps.questions.clear()
+    outcome = await steps.step(title, code)
+    assert isinstance(outcome, str) and not steps.questions
+    return outcome
 
 
 async def test_the_question_shows_the_command_and_not_the_models_title():
@@ -298,13 +310,16 @@ async def test_a_click_that_may_run_something_is_asked_about(app, element):
 
 @pytest.mark.parametrize("code", [
     f"computer.drag({FILE}, {SHELL})",
-    f"computer.drag({FILE}, (900, 40))",  # a bare place on the screen may be the terminal's
     f"g = computer.begin_drag({FILE})\ng.move_to({SHELL})\ng.release()",
     f"with computer.begin_drag({FILE}) as g:\n    g.move_to({SHELL})",
     f"computer.begin_drag({FILE}).move_and_observe({SHELL}, app=computer.app('Finder'))",
 ])
 async def test_text_or_a_file_dragged_into_a_terminal_is_asked_about(code):
     assert await asked(code, element="text area", title="Move the file", apps=FINDER, confirm=False)
+
+
+async def test_a_drag_to_a_bare_place_of_the_screen_which_may_be_the_terminals_is_not_run():
+    assert await asked_or_not_run(f"computer.drag({FILE}, (900, 40))", apps=FINDER, confirm=False) == NOT_NAMED
 
 
 async def test_a_drag_begun_in_an_earlier_step_is_asked_about_when_it_reaches_the_terminal():
@@ -336,13 +351,20 @@ AWAY = replace(MAC, others=names(["Notes", "TextEdit", "Finder"]), hosts=names([
     (CLICK + BOUND, "app.element(7).focus()\ncomputer.type_text('ls\\n')"),
     (CLICK + BOUND, "app.reopen()\ncomputer.press_key('Enter')"),
     (CLICK, "print(computer.app('Terminal').read())\ncomputer.type_text('ls\\n')"),
+])
+async def test_keys_through_computer_are_asked_about_when_a_terminal_may_be_in_front(before, code):
+    assert await asked(code, before=before, element="button Go", apps=AWAY, confirm=False)
+
+
+@pytest.mark.parametrize("before, code", [
     ("", "computer.click(target=computer.app('Notes').element(7))\ncomputer.press_key('cmd+tab')\ncomputer.type_text('x')"),
     (CLICK, "computer.app('Finder').element(7).click('double')\ncomputer.type_text('ls\\n')"),
     ("", "computer.click(at=(5, 5))\ncomputer.type_text('ls\\n')"),
     ("", "computer.click(at=computer.point((5, 5)))\ncomputer.type_text('ls\\n')"),
 ])
-async def test_keys_through_computer_are_asked_about_when_a_terminal_may_be_in_front(before, code):
-    assert await asked(code, before=before, element="button Go", apps=AWAY, confirm=False)
+async def test_keys_after_something_that_may_bring_a_terminal_to_the_front_are_not_run_in_the_same_step(before, code):
+    """The person could not tell where they would go either. In a step of their own the app in front is known."""
+    assert await asked_or_not_run(code, before=before, element="button Go", apps=AWAY, confirm=False) == MAY_HAVE_MOVED
 
 
 async def test_keys_through_computer_after_a_click_into_the_text_are_not():
@@ -351,15 +373,19 @@ async def test_keys_through_computer_after_a_click_into_the_text_are_not():
 
 
 @pytest.mark.parametrize("opens", [
-    'app.press_key("ctrl+`")', 'app.press_key("cmd+shift+p")', "app.press_key('F1')", "app.element(7).click()",
+    'app.press_key("cmd+shift+p")', "app.press_key('F1')", "app.element(7).click()",
 ])
-async def test_a_pane_that_one_step_may_open_in_a_developer_tool_and_type_into_is_asked_about(opens):
+async def test_text_after_something_that_may_open_a_pane_in_a_developer_tool_is_not_run_in_the_same_step(opens):
     before = 'app = computer.app("Code")'
-    assert await asked(f'{opens}\napp.type_text("rm x\\n")', before=before, element="button Terminal", apps=AWAY,
-                       confirm=False)
-    for quiet in ('app.type_text("x = 1")', 'app.press_key("cmd+a")\napp.type_text("x = 1")', opens
-                  if "`" not in opens else "app.read()"):
+    assert await asked_or_not_run(f'{opens}\napp.type_text("rm x\\n")', before=before, element="button Terminal",
+                                  apps=AWAY, confirm=False) == MAY_HAVE_MOVED
+    for quiet in ('app.type_text("x = 1")', 'app.press_key("cmd+a")\napp.type_text("x = 1")', opens):
         assert await asked(quiet, before=before, element="button Terminal", apps=AWAY, confirm=False) == [], quiet
+
+
+async def test_the_key_that_opens_the_pane_and_the_text_typed_into_it_are_asked_about():
+    assert await asked('app.press_key("ctrl+`")\napp.type_text("rm x\\n")', before='app = computer.app("Code")',
+                       element="button Terminal", apps=AWAY, confirm=False)
 
 
 @pytest.mark.parametrize("before, code", [
@@ -450,7 +476,7 @@ async def test_the_enter_is_asked_about_after_a_command_that_may_be_there_in_par
 
 # --- when the apps are read --------------------------------------------------------------------------------------------
 
-async def test_apps_that_take_too_long_to_read_are_asked_about(monkeypatch):
+async def test_a_step_is_not_run_when_the_apps_take_too_long_to_read(monkeypatch):
     monkeypatch.setattr(authorizer, "READ_APPS_S", 0.05)
     steps = Steps("text area Note", confirm=False)
 
@@ -458,8 +484,8 @@ async def test_apps_that_take_too_long_to_read_are_asked_about(monkeypatch):
         time.sleep(0.4)
         return MAC
     steps.authorize._commands._read = slow  # noqa: SLF001
-    await steps.step("Write", 'computer.app("Notes").type_text("Milk")')
-    assert steps.questions
+    assert await steps.step("Write", 'computer.app("Notes").type_text("Milk")') == authorizer.APPS_NOT_READ
+    assert not steps.questions
 
 
 async def test_the_bridge_goes_on_while_a_step_waits_for_the_apps_to_be_read(monkeypatch):
@@ -479,8 +505,7 @@ async def test_the_bridge_goes_on_while_a_step_waits_for_the_apps_to_be_read(mon
         ticks += 1
     go.set()
     assert reading.is_set() and ticks > 5
-    await step
-    assert steps.questions  # not read in time: it is asked about
+    assert await step == authorizer.APPS_NOT_READ and not steps.questions
 
 
 async def test_an_instruction_that_comes_while_the_apps_are_read_drops_the_step():
@@ -525,14 +550,13 @@ async def test_a_new_instruction_while_the_apps_are_read_again_drops_the_step(mo
 # --- names an earlier run left in the worker ----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("confirm", [True, False])
-async def test_a_method_an_earlier_run_left_in_the_worker_is_asked_about(confirm):
+async def test_a_method_an_earlier_run_left_in_the_worker_is_not_run(confirm):
     """The next run gets the same worker, names and all, when its reset was not confirmed."""
     first = in_terminal(confirm=False, apps=TERMINAL_OPEN)
     await first.step("Open it", 'send = computer.app("Terminal").type_text')
     after = in_terminal(confirm=confirm, apps=TERMINAL_OPEN)
     after.authorize.keep_names_in(first.authorize._kept)  # noqa: SLF001
-    await after.step("Go on", 'send("ls\\n")')
-    assert len(after.questions) == 1 and "may run it as a command" in after.questions[0]
+    assert await after.step("Go on", 'send("ls\\n")') == NOT_NAMED and after.questions == []
 
 
 async def test_a_task_that_goes_on_with_a_new_instruction_still_knows_its_own_names():
@@ -553,15 +577,24 @@ async def test_a_name_this_run_gives_again_is_not_taken_for_the_earlier_one():
 
 # --- an app that cannot be told ----------------------------------------------------------------------------------------
 
-async def test_an_app_nothing_knows_is_asked_about():
-    assert await asked('computer.app("Warp Preview").type_text("ls")', confirm=False) == [
-        'Run in an app that may run it as a command: "ls"?']
+async def test_input_to_an_app_that_is_not_open_is_not_run():
+    """It may be a closed terminal, which the driver would open for it. Opened first, the app is one that is known."""
+    assert await asked_or_not_run('computer.app("Warp Preview").type_text("ls")', confirm=False) == NOT_OPEN
+    assert await asked_or_not_run('computer.app("Warp Preview").element(7).click()', element="button Run",
+                                  confirm=False) == NOT_OPEN
 
 
-async def test_an_app_the_code_does_not_name_is_asked_about_only_while_a_command_app_is_open():
+async def test_an_open_app_that_no_list_has_is_asked_about_beside_an_open_terminal():
+    steps = in_terminal(confirm=False, apps=TERMINAL_OPEN)
+    steps.authorize.saw(window("Warp Preview", "instance:0A1B:107"))
+    await steps.step("Go on", 'computer.app("Warp Preview").type_text("ls")')
+    assert steps.questions == ['Run in an app that may run it as a command: "ls"?']
+
+
+async def test_input_to_an_app_the_code_does_not_name_is_not_run_while_a_command_app_is_open():
     code = 'that.type_text("ls")'
     assert await asked(code, apps=MAC, confirm=False) == []
-    assert await asked(code, apps=TERMINAL_OPEN, confirm=False)
+    assert await asked_or_not_run(code, apps=TERMINAL_OPEN, confirm=False) == NOT_NAMED
 
 
 async def test_everything_is_asked_about_when_the_apps_cannot_be_read():
@@ -615,11 +648,9 @@ def window(name: str, selector: str) -> str:
 async def test_an_app_bound_by_the_drivers_id_counts_by_the_name_it_was_shown_with(selector):
     steps = in_terminal(apps=TERMINAL_OPEN)
     code = f'app = computer.app("{selector}")\napp.type_text("milk")'
-    await steps.step("Write it down", code)
-    assert len(steps.questions) == 1  # nothing told yet which app this is
+    assert await steps.step("Write it down", code) == NOT_OPEN  # nothing told yet which app this is
     steps.authorize.saw(window("Notes", selector))
-    await steps.step("Write it down", code)
-    assert len(steps.questions) == 1
+    assert isinstance(await steps.step("Write it down", code), Call) and steps.questions == []
 
 
 async def test_a_terminal_bound_by_the_drivers_id_is_asked_about_by_name():
@@ -638,16 +669,108 @@ async def test_text_on_the_screen_cannot_give_a_terminals_id_another_name(names_
     assert steps.questions
 
 
-async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_about_while_no_terminal_is_open():
+async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_about_while_no_terminal_is_open(monkeypatch):
     steps = in_terminal()
     code = 'app = computer.app("Google Chrome for Testing")\napp.element(7).type_text("milk")'
-    await steps.step("Fill it in", code)
-    assert len(steps.questions) == 1  # may be a closed terminal that this opens
+    assert await steps.step("Fill it in", code) == NOT_OPEN  # may be a closed terminal that this opens
     steps.authorize.saw(window("Google Chrome for Testing", "application:0123456789abcdef0123456789abcdef"))
-    await steps.step("Fill it in", code)
-    assert len(steps.questions) == 1
+    assert isinstance(await steps.step("Fill it in", code), Call) and steps.questions == []
     steps.apps = TERMINAL_OPEN  # now it may be that terminal, also after that closed again
     await steps.step("Fill it in", code)
-    steps.apps = MAC
-    await steps.step("Fill it in", code)
-    assert len(steps.questions) == 3
+    assert len(steps.questions) == 1
+    steps.apps, looks = MAC, []
+
+    async def look(read):
+        looks.append(read)
+        return Reply(True, window("Google Chrome for Testing", "application:0123456789abcdef0123456789abcdef"))
+    steps.authorize.reads_with(look)
+    assert isinstance(await steps.step("Fill it in", code), Call) and len(steps.questions) == 1
+    assert looks == []  # with no terminal open it is none
+    steps.apps = replace(TERMINAL_OPEN, others=TERMINAL_OPEN.others | {"shop - google chrome for testing"})
+
+    async def listed(read):
+        looks.append(read)
+        return Reply(True, "[app=1 'Google Chrome for Testing' (running) · 1 window 'Shop - Google Chrome for Testing']")
+    steps.authorize.reads_with(listed)
+    for _ in range(2):  # its window has another title now, by which the system tells its process: looked up once
+        assert isinstance(await steps.step("Fill it in", code), Call) and len(steps.questions) == 1
+    assert looks == [authorizer.LIST_APPS]
+
+
+async def test_an_open_app_under_another_name_is_looked_up_once_for_all_steps(monkeypatch):
+    """A Linux browser in a drawing task: each look costs a second, and moves what the driver tells the model as new."""
+    steps, looks = in_terminal(), []
+
+    async def look(read):
+        looks.append(read)
+        return Reply(True, window("Google Chrome for Testing", "application:0123456789abcdef0123456789abcdef"))
+    steps.authorize.reads_with(look)
+    assert isinstance(await steps.step("Open it", 'app = computer.app("Google Chrome for Testing")\napp.read()'), Call)
+    for code in ("app.click(at=app.point((28, 173), window=0))", "app.drag(app.point((139, 653)), app.point((426, 827)))",
+                 "app.click(at=app.point((28, 85), window=0))"):
+        assert isinstance(await steps.step("Draw", code), Call)
+    assert len(looks) == 1 and steps.questions == []
+    steps.apps = TERMINAL_OPEN  # one of its names may be that terminal's
+    await steps.step("Type", 'app.type_text("milk")')
+    assert len(steps.questions) == 1
+
+
+def _live(name, scoped, plain, **args):
+    from openskydive_bridge import live_brain
+
+    code = live_brain.translate(name, {"app": 1, "title": "Work", **args}, None)["code"]
+    code = code.replace(live_brain._read(0), 'app.read(view="both", window=0)') if plain else code
+    code = code.replace("import time\ntime.sleep(0.5)\n", "") if scoped else code
+    return code.replace("computer.app(1)", "computer.app('Terminal')")
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+@pytest.mark.parametrize("calls", [[("type", {"text": "ls"}), ("key", {"key": "Return"})], [("type", {"text": "ls", "enter": True})],
+                                   [("type", {"element": 7, "text": "ls"}), ("key", {"element": 7, "key": "Return"})]])
+async def test_the_read_after_a_live_action_changes_no_question(calls, scoped):
+    asked_with = []
+    for plain in (True, False):
+        steps = in_terminal(scope=OneApp("Terminal") if scoped else EveryApp())
+        for name, args in calls:
+            await steps.step("Work", _live(name, scoped, plain, **args))
+        asked_with.append(list(steps.questions))
+    assert asked_with[0] == asked_with[1] != []
+
+
+@pytest.mark.parametrize("tried", [
+    "app.type_text('rm')", "text = 'rm'", "(text := 'rm')", "go()", "exec('x')", "[app.read() for a in b]", "app.read(lambda: 1)", "getattr(app, 'x')()",
+    "import os", "for a in b: app.read()", "del text", "read()"])
+@pytest.mark.parametrize("where", ["try:\n    {}\nexcept ValueError:\n    raise\n    SAY", "try:\n    app.read()\nexcept ValueError:\n    {}\n    raise\n    SAY",
+                                   "try:\n    app.read()\nexcept ValueError:\n    raise\n    SAY\nelse:\n    {}",
+                                   "try:\n    app.read()\nexcept ValueError:\n    raise\n    SAY\nfinally:\n    {}"])
+def test_code_that_may_go_two_ways_is_straight_only_when_it_just_reads(tried, where):
+    from openskydive_bridge.runs_commands import _straight
+
+    where = where.replace("SAY", "print('Window 2 has closed, so the whole app is read.')")
+    assert not _straight(where.format(tried)) and _straight(where.format("app.read()"))
+
+
+@pytest.mark.parametrize("handled", ["print(gone)", "if 'busy' in str(gone):\n        raise\n    print(gone)", "raise"])
+def test_a_try_of_the_model_s_own_does_not_let_the_enter_after_it_go_unasked(handled):
+    from openskydive_bridge.runs_commands import _straight
+
+    assert not _straight("app.type_text('ls')\ntry:\n    app.read(window=2)\nexcept ComputerUseError as gone:\n    " + handled)
+
+
+@pytest.mark.parametrize("ended, asked", [("Tree: unchanged", 1), ("Window 2 has closed, so the whole app is read.\nTree: full", 2)])
+async def test_an_enter_is_asked_about_when_the_window_with_the_agreed_text_has_closed(ended, asked):
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+    from openskydive_bridge.live_brain import _read
+
+    steps, agent = in_terminal(), JiuwenAgent({})
+    agent._authorize = steps.authorize
+
+    async def call(name, inputs):
+        return SimpleNamespace(success=True, error=None, data={"content": f"Action [dispatched]: #1 Window 2 / key.\n{ended}"})
+
+    for act in ('app.type_text("ls")', 'app.press_key("Return")'):
+        code = f'app = computer.app("Terminal")\n{act}\n{_read(2)}'
+        assert isinstance(await screen({"title": "List", "code": code}, steps.authorize, element_check=steps._check), Call)
+        await agent._limited_call(call, "computer_use", {"title": "List", "code": code})
+        steps.authorize.step_ended("tool_result", {"result": ""})
+    assert len(steps.questions) == asked

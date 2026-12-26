@@ -37,7 +37,10 @@ _TITLES = (
 )
 _BACKGROUND = (
     "Windows background input is on. Use only App and Element for input to the selected window. "
-    "Keep allow_foreground=False on reads. If the control cannot be operated in the background, "
+    "Keep allow_foreground=False on reads: it is an option of app.read() only and already the default, so leave it "
+    "out; computer.app() does not take it. Do not call element.focus(): in a covered window it can be refused. Use the "
+    "element's type_text or press_key directly, after element.click() if it needs the focus. "
+    "If the control cannot be operated in the background, "
     "stop and tell the user which step needs their help."
 )
 _BATCH = (
@@ -46,7 +49,17 @@ _BATCH = (
     "After a pause, use the refreshed tree to plan only the remaining steps. "
     "Set done and summary only when the final tree_text check proves the result. "
 )
-_WINDOWS_BATCH = _BATCH + (
+# Told only to group button clicks, the model clicked a sum key by key, about 0.4 s for each; the driver typed the same seven
+# characters in 0.03 s (Windows log of 12-25). The character that completes the entry goes into the text: there a posted
+# Enter key left the sum unfinished, though the window had taken the characters before it.
+_TYPE_WHOLE = (
+    "When a window takes keyboard input, never click its on-screen keys one by one: type the whole entry at once, in one "
+    "run_plan type step or one app.type_text, with every character of it, also the one that completes it, such as = "
+    "after a sum. Check the result it then shows. If an earlier entry must go first, clear it in the step before, with "
+    "expect screen_change. Click on-screen keys only for what no character types, or after a read showed that typed "
+    "characters did not arrive. "
+)
+_WINDOWS_BATCH = _TYPE_WHOLE + _BATCH + (
     "Include predictable type and key steps for the same target in that plan. "
     "Stop the plan at a focus change, dialog or page load. "
 )

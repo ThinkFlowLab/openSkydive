@@ -1993,9 +1993,16 @@ The name of a button in the overlay comes with its key.
 - Reset
 + Not set (its key is taken)
 
-## shortcuts, recording
+## shortcuts, open key lost
 (as before, but)
 - Not set (its key is taken)
++ K8 does not open the bar. Another app may be using it. Press K9 instead.
++ ⌘P
+
+## shortcuts, recording
+(as before, but)
+- K8 does not open the bar. Another app may be using it. Press K9 instead.
+- ⌘P
 + Press keys…
 
 ## shortcuts, key in use

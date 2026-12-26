@@ -1,4 +1,4 @@
-import { defaultBindings, type Platform } from "../src/core/shortcuts";
+import { defaultBindings, NO_KEY_TROUBLE, type KeyTrouble, type Platform } from "../src/core/shortcuts";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import type { VoiceSource } from "../src/ui/voiceChecklist";
@@ -51,6 +51,10 @@ export class FakeSettingsApi implements SettingsApi {
   }
   async bindings() {
     return { ...defaultBindings("mac"), ...this.settings.shortcuts };
+  }
+  trouble: KeyTrouble = NO_KEY_TROUBLE;
+  async keyTrouble() {
+    return this.trouble;
   }
   os: Platform = "mac";
   platform() {

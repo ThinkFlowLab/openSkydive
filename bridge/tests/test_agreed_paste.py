@@ -5,6 +5,7 @@ line into one unless the bridge gives it the exact text the person agreed to. He
 never does otherwise. Nothing here changes what is asked about; the tests of that are in test_terminal_input_asks.py.
 """
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ from openskydive_bridge.real_agent import Call
 from openskydive_bridge.runs_commands import Apps, names
 
 from .test_always_ask import authorizer_for
-from .test_terminal_input_asks import Steps
+from .test_terminal_input_asks import Steps, window
 
 LINES = "cd /tmp\nls"
 MIDWAY = "(some programs run each line at once, and that cannot be stopped midway)"
@@ -74,9 +75,12 @@ async def test_a_paste_kept_from_an_earlier_step_does_not_count():
 
 
 async def test_an_app_the_question_cannot_name_is_not_agreed_to():
+    """An open app that no list has: beside an open terminal it may be that one, under another name."""
     code = paste(LINES, app="Something Else")
-    text, questions = await agreed(code)
-    assert text is None and len(questions) == 1
+    steps = Steps("text area shell", apps=replace(LINUX, open=True))
+    steps.authorize.saw(window("Something Else", "instance:0A1B:107"))
+    assert isinstance(await steps.step("Paste", code), Call) and len(steps.questions) == 1
+    assert steps.authorize.agreed_paste(code) is None
 
 
 async def test_a_no_agrees_to_nothing(monkeypatch):

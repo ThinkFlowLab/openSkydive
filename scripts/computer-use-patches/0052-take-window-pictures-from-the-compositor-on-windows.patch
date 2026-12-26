@@ -1,0 +1,249 @@
+What: on Windows a picture of a window comes from the compositor again, instead of failing there every time first.
+  On Windows 10 build 19045 a window with invisible resize borders is announced for capture with the size of those
+  borders (3862x2122), and its frames have the size of the visible window (3840x2100). The capture helper took that for
+  a window being resized. Its failure ends the helper process, so every picture started the helper twice: once for the
+  failed compositor capture and once for PrintWindow.
+  1. A frame of another size than announced is accepted only when the window still has the announced size, the frame has
+  exactly the size of the visible window that the desktop window manager reports, and that lies inside the window. The
+  picture is then cut to the frame and its place on the screen is the visible window's corner, so a point on the
+  picture maps to the pixel it shows. Any other difference is still refused as a window that changes size.
+  2. The desktop and the taskbar cannot be captured that way. The driver no longer asks, and uses PrintWindow at once.
+  Measured on that computer at 150% scaling, one capture command of a running driver, 5 each, before and after: a
+  maximized Chrome window 841-988 and 497-546 ms, a maximized Electron window 726-777 and 320-388 ms, the desktop
+  745-825 and 631-686 ms. The gain is the helper that stays alive: in a warm helper the two ways take about as long
+  (252 and 257 ms, 195 and 204 ms).
+Default behaviour changed: yes, on Windows versions that announce that size: the picture shows the visible window
+  without the border around it, comes from the compositor and no longer has the note about PrintWindow. PrintWindow is
+  still used when the compositor cannot supply the window. What the host checks before an action is the same.
+Systems: Windows (native C#).
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it leaves out 0025, whose test for the
+  desktop's windows this patch uses).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0048)
+Upstream: TODO
+Remove when: the pinned commit captures a maximized window on Windows 10 build 19045 without the PrintWindow note.
+Test: tests/native/windows/CaptureSourceTests.cs (which part of the screen a frame shows, that a window changing size
+  is refused, and where points on the picture land)
+
+diff --git a/os_adapter/windows/Sources/Capture/NativeCaptureGeometry.cs b/os_adapter/windows/Sources/Capture/NativeCaptureGeometry.cs
+index e08f457..c4080e2 100644
+--- a/os_adapter/windows/Sources/Capture/NativeCaptureGeometry.cs
++++ b/os_adapter/windows/Sources/Capture/NativeCaptureGeometry.cs
+@@ -2,6 +2,7 @@
+ 
+ using System;
+ using System.Collections.Generic;
++using System.Drawing;
+ 
+ namespace ComputerUse.Windows
+ {
+@@ -24,6 +25,22 @@ namespace ComputerUse.Windows
+             Height = Math.Max(1, (int)Math.Round(nativeHeight * scale));
+         }
+ 
++        // The part of the screen that a compositor frame shows. Some Windows versions
++        // give the captured item the size of the window with its invisible resize
++        // borders, and the frame the size of the visible window without them. The
++        // pixels then start at the visible window's corner, not at the window's.
++        // Any other difference in size is a window that is changing.
++        internal static Rectangle FrameSource(Size item, Size content, Rectangle window, Rectangle visible)
++        {
++            if (content != item && (window.Size != item || visible.Size != content || !window.Contains(visible)))
++                throw new InvalidOperationException("window resized during compositor capture");
++            if (visible.Size == content)
++                return visible;
++            if (window.Size == content)
++                return window;
++            throw new InvalidOperationException("compositor pixel extent has no verified screen coordinate mapping");
++        }
++
+         internal Dictionary<string, object> Coordinates()
+         {
+             return Wire.Obj("space", "window-pixels", "origin", "top-left", "nativeSpace", "screen-pixels", "toNative", new double[] { (double)NativeWidth / Width, 0, 0, (double)NativeHeight / Height, X, Y });
+diff --git a/os_adapter/windows/Sources/Capture/NativeWindowPixels.cs b/os_adapter/windows/Sources/Capture/NativeWindowPixels.cs
+index 461ff73..458df81 100644
+--- a/os_adapter/windows/Sources/Capture/NativeWindowPixels.cs
++++ b/os_adapter/windows/Sources/Capture/NativeWindowPixels.cs
+@@ -24,13 +24,12 @@ namespace ComputerUse.Windows
+                                                 NativeCaptureWorker helper)
+         {
+             var failures = new List<string>();
+-            foreach (string route in new[]
+-            {
+-                "wgc",
+-                "print"
+-            }
+-
+-            )
++            // Windows refuses compositor capture of the desktop and the taskbar.
++            // Asking costs a helper process each time: it ends with a failure.
++            bool compositor = !NativeReadStore.DesktopWindow(window.Handle);
++            if (!compositor)
++                failures.Add("wgc: not available for the desktop and the taskbar");
++            foreach (string route in compositor ? new[] { "wgc", "print" } : new[] { "print" })
+             {
+                 request.Check();
+                 window.Validate();
+diff --git a/os_adapter/windows/Workers/Capture/Program.cs b/os_adapter/windows/Workers/Capture/Program.cs
+index e932ded..887f87a 100644
+--- a/os_adapter/windows/Workers/Capture/Program.cs
++++ b/os_adapter/windows/Workers/Capture/Program.cs
+@@ -145,6 +145,7 @@ namespace ComputerUse.Windows
+         static Bitmap FrameBitmap(Direct3D11CaptureFrame frame, Stopwatch watch)
+         {
+             var size = frame.ContentSize;
++            var surface = frame.Surface.Description;
+             var copy = SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, BitmapAlphaMode.Premultiplied);
+             try
+             {
+@@ -158,9 +159,10 @@ namespace ComputerUse.Windows
+ 
+                 using (var software = copy.GetResults())
+                 {
+-                    if (software.PixelWidth != size.Width || software.PixelHeight != size.Height)
++                    if (software.PixelWidth != surface.Width || software.PixelHeight != surface.Height ||
++                        size.Width > surface.Width || size.Height > surface.Height)
+                         throw new InvalidOperationException("readback size mismatch");
+-                    var buffer = new global::Windows.Storage.Streams.Buffer(checked((uint)(size.Width * size.Height * 4)));
++                    var buffer = new global::Windows.Storage.Streams.Buffer(checked((uint)(surface.Width * surface.Height * 4)));
+                     software.CopyToBuffer(buffer);
+                     var bytes = new byte[buffer.Length];
+                     using (var reader = DataReader.FromBuffer(buffer))
+@@ -170,7 +172,7 @@ namespace ComputerUse.Windows
+                     try
+                     {
+                         for (int row = 0; row < size.Height; row++)
+-                            Marshal.Copy(bytes, row * size.Width * 4, IntPtr.Add(data.Scan0, row * data.Stride), size.Width * 4);
++                            Marshal.Copy(bytes, row * surface.Width * 4, IntPtr.Add(data.Scan0, row * data.Stride), size.Width * 4);
+                     }
+                     finally
+                     {
+@@ -267,14 +269,12 @@ namespace ComputerUse.Windows
+                     throw new TimeoutException("WGC did not publish a frame within 1500 ms");
+                 using (frame)
+                 {
+-                    if (frame.ContentSize.Width != size.Width || frame.ContentSize.Height != size.Height)
+-                        throw new InvalidOperationException("window resized during compositor capture");
+                     var nativeBounds = Bounds(h);
+                     Rect extended;
+                     var frameBounds = DwmGetWindowAttribute(h, 9, out extended, Marshal.SizeOf(typeof(Rect))) == 0 ? extended.Value : Rectangle.Empty;
+-                    source = frameBounds.Size == new System.Drawing.Size(size.Width, size.Height) ? frameBounds : nativeBounds;
+-                    if (source.Width != size.Width || source.Height != size.Height)
+-                        throw new InvalidOperationException("compositor pixel extent has no verified screen coordinate mapping");
++                    var content = frame.ContentSize;
++                    source = NativeCaptureGeometry.FrameSource(new System.Drawing.Size(size.Width, size.Height),
++                        new System.Drawing.Size(content.Width, content.Height), nativeBounds, frameBounds);
+                     return FrameBitmap(frame, watch);
+                 }
+             }
+diff --git a/tests/native/windows/CaptureSourceTests.cs b/tests/native/windows/CaptureSourceTests.cs
+new file mode 100644
+index 0000000..4ffe757
+--- /dev/null
++++ b/tests/native/windows/CaptureSourceTests.cs
+@@ -0,0 +1,94 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Drawing;
++
++namespace ComputerUse.Windows
++{
++    // Which part of the screen a compositor frame shows, and where a point on
++    // the resulting image lands on that screen.
++    internal static class CaptureSourceTests
++    {
++        internal static void Run()
++        {
++            // Maximized and restored, at 100%, 150% and 200% scaling, also on a
++            // display left of the primary one: the item has the invisible
++            // borders, the frame does not.
++            Visible(new Rectangle(-8, -8, 1936, 1056), new Rectangle(0, 0, 1920, 1040));
++            Visible(new Rectangle(-11, -11, 3862, 2122), new Rectangle(0, 0, 3840, 2100));
++            Visible(new Rectangle(93, 100, 814, 607), new Rectangle(100, 100, 800, 600));
++            Visible(new Rectangle(289, 300, 1222, 911), new Rectangle(300, 300, 1200, 900));
++            Visible(new Rectangle(-1507, 40, 1628, 1214), new Rectangle(-1494, 40, 1602, 1201));
++
++            // The frame has the size the item announced.
++            var window = new Rectangle(-11, -11, 3862, 2122);
++            var visible = new Rectangle(0, 0, 3840, 2100);
++            Expect(window, window.Size, window.Size, window, visible, "a frame of the whole window starts at its corner");
++            Expect(visible, visible.Size, visible.Size, window, visible, "a frame of the visible window starts at its corner");
++            Expect(window, window.Size, window.Size, window, Rectangle.Empty, "an unknown visible frame leaves the window's own");
++
++            // A window that is changing size.
++            var item = window.Size;
++            var content = visible.Size;
++            Refuse(item, new Size(3840, 2099), window, visible, "a frame one pixel short of the visible window");
++            Refuse(item, new Size(3000, 1500), window, visible, "a frame of an earlier size");
++            Refuse(item, content, new Rectangle(-11, -11, 3000, 1522), visible, "a window that no longer has the item's size");
++            Refuse(item, content, window, new Rectangle(0, 0, 2978, 1500), "a visible window that no longer has the frame's size");
++            Refuse(item, content, window, Rectangle.Empty, "a crop without a known visible frame");
++            Refuse(item, content, window, new Rectangle(100, 0, 3840, 2100), "a visible frame outside its window");
++            Refuse(content, new Size(3862, 2122), window, visible, "a window that grew");
++            Refuse(new Size(3000, 1500), new Size(3000, 1500), window, visible, "a frame that fits neither rectangle");
++        }
++
++        static void Visible(Rectangle window, Rectangle visible)
++        {
++            Expect(visible, window.Size, visible.Size, window, visible, "the frame shows the visible window");
++            foreach (int limit in new[] { 4096, 2048, 1000 })
++                Points(window, visible, limit);
++        }
++
++        // The middle of what the image shows at a pixel is that pixel's place on
++        // the screen, and stays so when the whole window moves afterwards.
++        static void Points(Rectangle window, Rectangle visible, int limit)
++        {
++            var image = new NativeCaptureGeometry(visible.X, visible.Y, visible.Width, visible.Height, limit);
++            var bounds = new NativeCaptureGeometry(window.X, window.Y, window.Width, window.Height, limit);
++            var screen = new NativeCaptureGeometry(-4000, -200, 8000, 4000, 1);
++            var binding = new Dictionary<string, object> {
++                { "surface", "window" }, { "node", null }, { "capture", "image" }
++            };
++            var capture = new NativePointerCapture(binding, image, screen, "layout", new[] { screen }, bounds);
++            double step = Math.Max((double)visible.Width / image.Width, (double)visible.Height / image.Height);
++            foreach (var part in new[] { new PointF(0, 0), new PointF(.25f, .75f), new PointF(.5f, .5f), new PointF(.999f, .999f) })
++            {
++                double x = part.X * image.Width, y = part.Y * image.Height;
++                var point = capture.Point(x, y);
++                Require(visible.Contains(point.X, point.Y), "a point on the image is on the visible window");
++                Require(Math.Abs(point.X - (visible.X + part.X * visible.Width)) <= step &&
++                        Math.Abs(point.Y - (visible.Y + part.Y * visible.Height)) <= step,
++                        "a point on the image is where the image shows it");
++                var moved = NativeCapturedPointerFrame.Project(capture,
++                    new NativeCapturedWindowFrame(window.X + 30, window.Y + 20, window.Width, window.Height), point);
++                Require(moved.X == point.X + 30 && moved.Y == point.Y + 20, "the point moves with its window");
++            }
++        }
++
++        static void Expect(Rectangle expected, Size item, Size content, Rectangle window, Rectangle visible, string rule)
++        {
++            Require(NativeCaptureGeometry.FrameSource(item, content, window, visible) == expected, rule);
++        }
++
++        static void Refuse(Size item, Size content, Rectangle window, Rectangle visible, string change)
++        {
++            try { NativeCaptureGeometry.FrameSource(item, content, window, visible); }
++            catch (InvalidOperationException) { return; }
++            throw new Exception(change + " must not be given a place on the screen");
++        }
++
++        static void Require(bool condition, string rule)
++        {
++            if (!condition) throw new Exception(rule);
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index e39faca..5011f0f 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1591,6 +1591,7 @@ namespace ComputerUse.Windows
+             CheckEditProtocolIdentity();
+             CheckSegmentedRangeContract();
+             CheckInputSettle();
++            CaptureSourceTests.Run();
+             Require(!NativeCompositeEditorLayout.CanTraverse(false, false, true, false) &&
+                     !NativeCompositeEditorLayout.CanTraverse(true, true, false, true),
+                     "An independently focusable unknown wrapper or an action owner cannot lend its child editor to an outer composite");

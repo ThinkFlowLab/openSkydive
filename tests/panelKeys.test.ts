@@ -31,6 +31,8 @@ class Overlay {
   }
 }
 
+const here = { inWindow: true, on: null };
+
 const press = (code: string, meta: boolean) => {
   let prevented = false;
   return {
@@ -42,13 +44,13 @@ const press = (code: string, meta: boolean) => {
 describe("PanelKeys", () => {
   it("labels each button's keys as this system writes them", async () => {
     const keys = await PanelKeys.load(new FakeSource());
-    expect(keys.labels().pause).toBe("⌘P");
+    expect(keys.labels(here).pause).toBe("⌘P");
   });
 
   it("draws no labels when hints are switched off", async () => {
     const source = new FakeSource();
     source.hints = false;
-    expect((await PanelKeys.load(source)).labels()).toEqual(NO_KEY_LABELS);
+    expect((await PanelKeys.load(source)).labels(here)).toEqual(NO_KEY_LABELS);
   });
 
   it("picks up changed bindings and the hints switch on reload", async () => {
@@ -57,10 +59,10 @@ describe("PanelKeys", () => {
     source.bound = { ...source.bound, pause: "Cmd+K" };
     source.hints = false;
     await keys.reload();
-    expect(keys.labels()).toEqual(NO_KEY_LABELS);
+    expect(keys.labels(here)).toEqual(NO_KEY_LABELS);
     source.hints = true;
     await keys.reload();
-    expect(keys.labels().pause).toBe("⌘K");
+    expect(keys.labels(here).pause).toBe("⌘K");
   });
 
   it("sends what a panel key means now, and keeps the key from the page", async () => {

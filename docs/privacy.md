@@ -12,8 +12,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address: they go there then.
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
-  names and its number of open windows, not their window titles), and, when the request names one app, that app's
-  accessibility text, read before the model asks for it. When a step names an app that is not found, the names of the
+  names and its number of open windows, not their window titles), on Windows the name of your default browser (so that
+  "the browser" opens that one; only the name, which openSkydive asks Windows for at each task's start and writes to no log itself), and, when the request names one app, that app's
+  accessibility text, read before the model asks for it. When a step names an app that is not found (on Windows also when not every installed app could be checked for that name), the names of the
   running and installed apps go to the model with the error, so that it can use the right one. On Windows openSkydive reads
   the installed apps' names from the Start menu's list of apps for that error: names, not paths, at most about
   6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name
@@ -33,6 +34,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   computer: on Windows when a spoken request names an app that has no open window, on Linux each time it lists the apps, in every task and also with
   `OPENSKYDIVE_OPEN_FIRST=0`. On Linux it also reads their environment, and keeps only the variable that names the menu
   entry a process was started from. The paths and that variable are not sent or logged.
+  For a Store app that Windows keeps in memory, it also reads whether Windows has suspended the process and the
+  application IDs of the windows on your virtual desktops, for this check only. They are not sent or logged.
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
   When the app is started with `OPENSKYDIVE_GATEWAY_URL` set (your shell profile alone does not count,
   [models](models.md)), a provider with a key is reached at that address instead:
@@ -215,6 +218,12 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
   or size, which can reach many gigabytes, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
   that folder.
+- **What the driver keeps in memory:** on macOS and Windows the driver keeps running after a task that ended as usual, so
+  that the next task starts at once. It holds the numbers it gave to apps, windows and elements, with what it read about
+  them, and openSkydive keeps what these showed. What the task's code stored and the pictures it took are dropped. The rest
+  goes when you stop or pause a task, when a task fails, when you turn Private mode on or off, when you quit openSkydive,
+  and after a task once the driver has given 100,000 numbers. When you turn Private mode on or off while a task runs, the
+  names of the elements it read go when that task ends. None of it is written to disk for this.
 - **The driver's temporary files:** when the window text it has read outgrows its memory limit, the driver writes the
   older part, compressed, to a folder named `computer-use-delivered-…` in the system's temporary folder. It removes
   the folder when its worker exits normally; a worker that is killed can leave it. It also makes small lock files and
