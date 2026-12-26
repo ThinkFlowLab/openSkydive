@@ -1,9 +1,10 @@
 {
   "en": {
-    "yes": ["go ahead", "do it", "yes", "allow", "allow it", "approve", "confirm", "right", "correct", "is right", "is correct",
-            "that's right", "that's correct"],
-    "beside": ["yeah", "yep", "ok", "okay", "sure", "fine", "alright", "all right"],
-    "ignored": ["please", "it", "that", "just", "then"],
+    "yes": ["go ahead", "do it", "do that", "yes", "allow", "allow it", "allow that", "approve", "approve it", "approve that", "confirm",
+            "confirm it", "confirm that", "right", "correct", "that's right", "that is right", "it's right", "it is right",
+            "that's correct", "that is correct", "it's correct", "it is correct"],
+    "beside": ["yeah", "yep", "ok", "okay", "sure", "fine", "alright", "all right", "it is", "that is", "that's fine"],
+    "ignored": ["please", "just", "then"],
     "no": ["no", "nope", "no thanks", "no thank you", "don't", "do not", "cancel", "wrong", "that's wrong", "not right"]
   },
   "zh": {
