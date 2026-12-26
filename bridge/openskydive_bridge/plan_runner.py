@@ -139,6 +139,7 @@ FIELD_SETTLE = 0.5
 # After a yes that took longer than this (a question was open), a step's element is read again before it runs.
 RECHECK_AFTER = 0.2
 SHOWN_TREE = 8000  # characters of the tree given back with a plan that did not finish
+TREE_CUT = "... (cut; for the rest read the whole tree: "
 
 
 @dataclass(frozen=True)
@@ -1257,7 +1258,7 @@ class PlanRun:
         if changed is not None:
             text += f"\n{changed} Look at the app below and decide."
         # The driver's base is now this whole tree: a plain read would give only "Tree: unchanged".
-        cut = f"\n... (cut; for the rest read the whole tree: {read_code(app)})"
+        cut = f"\n{TREE_CUT}{read_code(app)})"
         shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + cut
         return f"{text}\n\n{APP_NOW}\n\n{shown}"
 

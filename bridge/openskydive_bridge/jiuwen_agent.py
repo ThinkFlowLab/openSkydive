@@ -15,9 +15,9 @@ checked on the app's tree (``plan_runner``). A new instruction while the task ru
 goes to openJiuwen's steering queue and is read at the next model call, in the same run
 (``steering``); a plan stops at its next step for it. Within a turn the conversation is only appended to; earlier
 replies are compacted at most once per turn, before its first model call, when nothing signed in
-that turn can be affected. Only a model that refuses the conversation as too long has it shortened within
-a turn (jiuwen_rails.HintRail). After HTTP 413 the model client can omit older screenshots from outgoing
-requests without changing this history (screenshot_budget.py).
+that turn can be affected. Within a turn it is shortened for a model that refuses it as too long and, unless the
+model's reasoning is signed over it, once that takes much of a long one away (jiuwen_rails.HintRail). After HTTP 413
+the model client can omit older screenshots from outgoing requests without changing this history (screenshot_budget.py).
 
 Nothing here can run without the computer-use library, so it is kept to wiring; the decisions
 are in rails that are tested with stand-ins.
@@ -29,7 +29,7 @@ import sys
 from typing import Any, Callable
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
-from .model_config import from_env
+from .model_config import ANTHROPIC_CLIENT, from_env
 from .voice_screen import LatestPicture
 from . import driver_options, driver_patches, live_brain
 from .confirmation import STEERED_NOTE
@@ -334,7 +334,7 @@ class JiuwenAgent(RealAgent):
                       RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
                       *local],
             "system_prompt": toolkit.system_prompt + tree_guidance + PROMPT_SECTION + local_prompt,
-            "rails": self._rails(toolkit),
+            "rails": self._rails(toolkit, settings is not None and settings.client_provider != ANTHROPIC_CLIENT),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),
             # openJiuwen adds its own prompt sections in Chinese unless told otherwise.
@@ -351,14 +351,15 @@ class JiuwenAgent(RealAgent):
         apply_deep_agent_parts(deep, resolve_deep_agent_parts(model, **options))
         return Assembled(deep, toolkit, lambda: self._run_log)
 
-    def _rails(self, toolkit) -> list:
+    def _rails(self, toolkit, shortens: bool = False) -> list:
         from .jiuwen_rails import (FirstLookRail, HintRail, HoldRail, PictureRail, PlanningRail, SteeringRail,
                                    TimingRail)
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
         hints = HintRail(toolkit, self.history_shortened, short_keypads=getattr(self, "_brain", None) is None,
-                         new_task=lambda: self._leaves_out_earlier() and not getattr(self, "_following", False))
+                         new_task=lambda: self._leaves_out_earlier() and not getattr(self, "_following", False),
+                         shortens=shortens, mark=self._mark)
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
                 _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True,
