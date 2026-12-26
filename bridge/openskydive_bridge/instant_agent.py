@@ -9,9 +9,10 @@ import time
 from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from .agent_port import Authorize, OnEvent
-from .authorizer import NOT_RUN
+from .authorizer import INTERRUPTED, NOT_RUN
 from .code_loop import Worker, begin_run, reset_when_held
-from .driver import Desktop, run_step
+from .confirmation import STEERED_NOTE
+from .driver import Desktop, log_words, plain_failure, run_step
 from .instant import (
     ABORT_PREFIX,
     BINDING_PREFIX,
@@ -28,6 +29,7 @@ from .openjiuwen_shapes import AgentFailed
 from .run_log import RunLog
 
 
+NOT_THE_PAGE = "a control has the keyboard"  # why a step was not sent; the request then goes to the agent
 # The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
 NOT_FOUND = frozenset({"missing", "incomplete"})
 
@@ -35,10 +37,6 @@ NOT_FOUND = frozenset({"missing", "incomplete"})
 def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
     parts = [b.get("text", "").strip() for b in content if isinstance(b.get("text"), str)]
     return "\n".join(p for p in parts if p)
-
-
-def _error_text(content: tuple[Mapping[str, Any], ...]) -> str:
-    return _joined_text(content).replace("\n", " ") or Message("failed.instantFailed")
 
 
 def _parse_outcome(content: tuple[Mapping[str, Any], ...]) -> tuple[str, str]:
@@ -118,7 +116,7 @@ def _name_app(authorize: Authorize, step: InstantStep) -> None:
 
 
 class WindowNotFound(Exception):
-    """The driver lists no such window or refused the key, so nothing was sent and the request can go to the agent."""
+    """The driver lists no such window or refused the key, or a control would take it: nothing was sent and the agent can have it."""
 
 
 def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
@@ -126,7 +124,22 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
     lines = [line.strip() for line in _joined_text(content).splitlines()]
     if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
-    return AgentFailed(_error_text(content))
+    log_words("An instant command failed", " ".join(lines))
+    return AgentFailed(step.failed_summary)
+
+
+def _not_sent(step: InstantStep, note: str) -> str:
+    """What the person is told of a step that was not run. A note without a code is written for a model."""
+    if isinstance(note, Message):
+        return note
+    if note == NOT_RUN["act"]:
+        return step.skipped_summary
+    if note in (INTERRUPTED, STEERED_NOTE):
+        message, chinese = Message("done.interrupted"), "未执行：快捷键发送前任务被暂停或更改。"
+    else:
+        log_words("An instant command was not run", note)
+        message, chinese = Message("done.notSent", title=step.title), f"未执行：{step.title}。快捷键没有发送。"
+    return message.worded(chinese) if step.cjk else message
 
 
 class InstantAgent:
@@ -145,6 +158,7 @@ class InstantAgent:
         mode: str = "act",
         scope_kind: str = "every_app",
         recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
+        keys_scroll_the_page: Callable[[], Awaitable[bool]] | None = None,
         started_at: float | None = None,
         target_lookup_ms: float = 0.0,
         build_step_ms: float = 0.0,
@@ -162,6 +176,7 @@ class InstantAgent:
         self._mode = mode
         self._scope_kind = scope_kind
         self._recheck_target = recheck_target
+        self._keys_scroll_the_page = keys_scroll_the_page
         self._worker = worker if worker is not None else Worker()
         self._started_at = started_at
         self._target_lookup_ms = round(target_lookup_ms, 1)
@@ -242,9 +257,15 @@ class InstantAgent:
         async def look() -> str | None:
             await authorize.real_keys_next()
             found = self._recheck_target() if self._recheck_target is not None else None
-            return await found if inspect.isawaitable(found) else found
+            refused = await found if inspect.isawaitable(found) else found
+            if refused is None and self._step.needs_the_page and not await self._keys_scroll():
+                return NOT_THE_PAGE
+            return refused
 
         return look
+
+    async def _keys_scroll(self) -> bool:
+        return self._keys_scroll_the_page is not None and await self._keys_scroll_the_page()
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         try:
@@ -292,6 +313,7 @@ class InstantAgent:
                         recheck_target=self._recheck(authorize),
                         timings=step_timings,
                         bridge_owned=step.skip_postwrite_observe,
+                        failed=step.failed_summary,
                     )
             except asyncio.CancelledError:
                 outcome = "stopped"
@@ -299,12 +321,12 @@ class InstantAgent:
                     self._on_invalidate_binding()
                 self._worker.clear_soon()
                 raise
-            except Exception:
+            except Exception as error:
                 outcome = "error"
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
                 await self._worker.clear()
-                raise
+                raise plain_failure(error, step.failed_summary)
             finally:
                 watching.cancel()
 
@@ -312,13 +334,13 @@ class InstantAgent:
             # in EveryApp is read-only perf_counter timing), so clean completion keeps the desktop worker warm.
             if execution.outcome == "not_run":
                 outcome = "not_run"
-                if self._mode in ("dry", "guide"):
-                    return step.dry_summary
+                if self._mode != "act":
+                    return step.shown_summary(self._mode)
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                if execution.note == NOT_RUN["act"]:
-                    return step.skipped_summary
-                return execution.note or step.skipped_summary
+                if execution.note == NOT_THE_PAGE:
+                    raise WindowNotFound("not_the_page")
+                return _not_sent(step, execution.note)
 
             if execution.uncertain:
                 outcome = "uncertain"

@@ -6,9 +6,8 @@ Scope of the first milestone (#417):
 - Binds a concrete ``Target(app, window)`` before choosing the shortcut and rechecks it after
   any confirmation or pause: switching even between two windows of the same browser aborts
   dispatch instead of sending the shortcut to the newly focused window.
-- Uses directed ``computer.app(...).press_key(...)`` input only; never falls back to global
-  ``computer.press_key(...)`` (which ``Authorizer`` rejects on an unaimed run) and never runs
-  untargeted scrolling. On Windows the bridge allows the step's one chord on the person's keyboard (driver patch
+- Uses directed ``computer.app(...).press_key(...)`` and ``computer.app(...).scroll(...)`` input only; never falls back to
+  global ``computer.press_key(...)`` (which ``Authorizer`` rejects on an unaimed run). On Windows the bridge allows the step's one chord on the person's keyboard (driver patch
   0063), which reaches the bound window only while it is in front; the person gave the command, so it is not asked about.
 - Prefers false negatives (fall back to the planner before committing) over false positives.
 """
@@ -28,7 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches
-from .commands.shortcut import Shortcut
+from .commands.shortcut import PageKey, Shortcut, Way, Wheel, chord_of, shown_keys
 from .driver_options import background_input
 from .foreground import (
     instant_window, is_cloaked,
@@ -289,17 +288,24 @@ class InstantStep:
     verified_summary: str
     sent_summary: str
     dry_summary: str
+    guide_summary: str
+    failed_summary: Message
     skipped_summary: str
     target: Target
     cjk: bool = False
     risky: bool = False
     skip_postwrite_observe: bool = False
     bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
+    needs_the_page: bool = False  # its key is pressed only while no control has the keyboard
     real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
 
     @property
     def used_window_cache(self) -> bool:
         return self.bound_app is not None
+
+    def shown_summary(self, mode: str) -> str:
+        """What a step says that was only shown."""
+        return self.guide_summary if mode == "guide" else self.dry_summary
 
     @property
     def summary(self) -> str:
@@ -371,39 +377,64 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     return None
 
 
-def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: str = "") -> list[str]:
-    """The lines that press the keys, each to the app and never to whatever is in front.
+def _unless_unsent(refused: str) -> list[str]:
+    """Raises the ``error`` again when ``refused`` holds or the driver does not say that it sent nothing."""
+    return [f"if {refused}{json.dumps(NOTHING_SENT)} not in map(str.strip, str(error).splitlines()):", "    raise", f"time.sleep({RETRY_AFTER_S})"]
 
-    With ``retry`` the first press is tried once more when the driver says that it sent nothing: its first call can come before
+
+def _indented(lines: list[str], indent: str) -> list[str]:
+    return [indent + line for line in lines]
+
+
+def _presses(app: str, chord: str, rest: str, retry: bool) -> list[str]:
+    """The lines that press the keys, to the app and never to whatever is in front.
+
+    With ``retry`` the press is tried once more when the driver says that it sent nothing: its first call can come before
     it is ready. Not on Windows, where the permission for the real keyboard ends with the first try."""
     press = f"{app}.press_key({json.dumps(chord)}{rest})"
-    first = [
-        "for last in (False, True):",
-        "    try:",
-        f"        {press}",
-        "        break",
-        "    except Exception as error:",
-        f"        if last or {json.dumps(NOTHING_SENT)} not in map(str.strip, str(error).splitlines()):",
-        "            raise",
-        f"        time.sleep({RETRY_AFTER_S})",
-    ] if retry else [press]
-    lines = [*first, f"print({json.dumps(MARKER_PRESSED)})", *[press] * (times - 1)]
-    return [indent + line for line in lines]
+    if not retry:
+        return [press]
+    return ["for last in (False, True):", "    try:", f"        {press}", "        break", "    except Exception as error:",
+            *_indented(_unless_unsent("last or "), " " * 8)]
+
+
+# Where the wheel turns, as parts of the window's width and height. The middle is wrong: a number field that has the keyboard and
+# lies under the wheel changes its number.
+_AT_THE_EDGE = (0.985, 0.6)
+
+
+def _turns(window: str, wheel: Wheel) -> list[str]:
+    """The lines that turn the wheel at the right edge of a window of ``app``. The driver takes a place only in a picture of the window."""
+    across, down = _AT_THE_EDGE
+    return [
+        f'shot = app.read(view="image", window={window}).source_screenshot',
+        'width, height = (int.from_bytes(shot[at:at + 4], "big") for at in (16, 20))',  # a PNG says its size there
+        f"app.scroll({json.dumps(wheel.direction)}, at=(width * {across}, height * {down}), pages={wheel.pages}, window={window})",
+    ]
+
+
+def _sends(app: str, window: str, way: Way, observe: str, retry: bool) -> list[str]:
+    """The lines that do the command in this window, and then say that something was sent."""
+    match way:
+        case Wheel():
+            lines = [f"app = {app}", *_turns(window, way)]
+        case PageKey(key=chord) | str(chord):
+            lines = _presses(app, chord, f", window={window}{observe}", retry)
+    return [*lines, f"print({json.dumps(MARKER_PRESSED)})"]
 
 
 def _build_every_app_code(
     app_name: str,
-    chord: str,
+    way: Way,
     title: str | None,
     *,
     visible_count: int | None = None,
     verify_tab_change: bool,
-    times: int,
     retry: bool,
     surely: bool,
     skip_postwrite_observe: bool = False,
 ) -> str:
-    """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
+    """Build a metadata-only window-catalogue lookup + directed input script for macOS/Windows.
 
     Establishes a valid driver window reference on a fresh worker (no prior observation needed),
     refuses to guess when the catalogue is incomplete or multiple windows are ambiguous, and
@@ -470,7 +501,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        *_presses("computer.app(row.app_id)", chord, f", window=row.window_ref{obs_arg}", times, retry, " " * 8),
+        *_indented(_sends("computer.app(row.app_id)", "row.window_ref", way, obs_arg, retry), " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -502,12 +533,11 @@ def _build_every_app_code(
 
 def _build_cached_every_app_code(
     app_name: str,
-    chord: str,
+    way: Way,
     *,
     app_id: int,
     window_ref: int,
     verify_tab_change: bool,
-    times: int,
     retry: bool,
     before_title: str | None = None,
     skip_postwrite_observe: bool = False,
@@ -526,7 +556,7 @@ def _build_cached_every_app_code(
         return "\n".join([
             "import time",
             "t1 = time.perf_counter()",
-            *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times, retry),
+            *_sends(f"computer.app({aid})", str(wref), way, obs_arg, retry),
             "input_ms = (time.perf_counter() - t1) * 1000.0",
             f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
             f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
@@ -537,7 +567,7 @@ def _build_cached_every_app_code(
         "import time",
         f"before = {before_lit}",
         "t1 = time.perf_counter()",
-        *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times, retry),
+        *_sends(f"computer.app({aid})", str(wref), way, obs_arg, retry),
         "input_ms = (time.perf_counter() - t1) * 1000.0",
         "t2 = time.perf_counter()",
         f"after = computer.list_windows(app_name={app_lit})",
@@ -551,24 +581,45 @@ def _build_cached_every_app_code(
     ])
 
 
-def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int) -> str:
+def _once_more(first: str, again: str) -> str:
+    """Runs ``again``, which looks the window up, when the driver says that ``first`` sent nothing: it can lose a window it knew."""
+    return "\n".join([
+        "import time",
+        "lost = False",
+        "try:",
+        *_indented(first.splitlines(), "    "),
+        "except Exception as error:",
+        *_indented(_unless_unsent(""), "    "),
+        "    lost = True",
+        "if lost:",  # outside the except: the second error must not come with the words of the first
+        *_indented(again.splitlines(), "    "),
+    ])
+
+
+def _build_one_app_code(app_name: str, way: Way, title: str | None) -> str:
     """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
 
     Calls ``app.read(view="tree")`` first so a fresh worker has a delivered input context,
-    refuses ambiguous multi-window states, and dispatches ``app.press_key(chord)`` only.
+    refuses ambiguous multi-window states, and sends its input through that handle only.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
+    if isinstance(way, Wheel):
+        unclear = "len(mine) != 1"
+        sends = ['window = int(mine[0].rsplit("window=", 1)[1].split()[0].rstrip(".;,)"))', *_turns("window", way)]
+    else:
+        unclear = "len(headers) > 1 and len(mine) != 1"
+        sends = [f"app.press_key({json.dumps(chord_of(way))})"]
     lines = [
         f"app = computer.app({app_lit})",
         'obs = app.read(view="tree")',
         f"expected = {title_lit}",
         "headers = [line for line in obs.text.splitlines() if line.startswith('Window ') or 'window=' in line]",
-        "multi = len(headers) > 1",
-        "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
+        "mine = headers if len(headers) == 1 else [h for h in headers if expected is not None and expected in h]",
+        f"if {unclear}:",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        *[f"    app.press_key({json.dumps(chord)})"] * times,
+        *_indented(sends, "    "),
         f"    print({json.dumps(MARKER_SENT)})",
     ]
     return "\n".join(lines)
@@ -586,7 +637,7 @@ def abort_message(code: str, *, cjk: bool = False) -> Message:
     return message.worded(chinese) if cjk else message
 
 
-def _on_the_keyboard(chord: str, platform: str) -> str | None:
+def _on_the_keyboard(chord: str | None, platform: str) -> str | None:
     return chord if platform == "win32" else None
 
 
@@ -598,6 +649,33 @@ def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Sco
     if platform != "win32":
         return True
     return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
+
+
+def _window_code(command: Shortcut, target: Target, title: str | None, platform: str, cached: tuple[int, int] | None, *, surely: bool,
+                 skip_observe: bool) -> str:
+    """The script for one window: the one an earlier command found, or else the one the driver lists."""
+    way, retry = command.keys[platform], platform != "win32"
+    looked_up = _build_every_app_code(
+        target.listed_as,
+        way,
+        title,
+        visible_count=target.visible_count if platform == "darwin" else None,
+        verify_tab_change=command.retitles,
+        retry=retry,
+        surely=surely,
+        skip_postwrite_observe=skip_observe,
+    )
+    code = looked_up if cached is None else _build_cached_every_app_code(
+        target.listed_as,
+        way,
+        app_id=cached[0],
+        window_ref=cached[1],
+        verify_tab_change=command.retitles,
+        retry=retry,
+        before_title=title,
+        skip_postwrite_observe=skip_observe,
+    )
+    return _once_more(code, looked_up) if isinstance(way, Wheel) else code
 
 
 def build_step(
@@ -627,44 +705,18 @@ def build_step(
     if not _takes_shortcuts(app_name, intent.command, plat, scope):
         return None
 
-    chord = intent.command.keys[plat]
+    way = intent.command.keys[plat]
+    chord = chord_of(way)
+    risky = chord is not None and normalize_chord(chord) in _RISKY_CHORDS
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
-    bound_app: int | None = None
+    bound_app = None if cached_binding is None or isinstance(scope, OneApp) else cached_binding[0]
     skip_observe = False
     if isinstance(scope, OneApp):
-        code = _build_one_app_code(app_name, chord, clean_title, intent.command.times)
+        code = _build_one_app_code(app_name, way, clean_title)
     else:
-        verify_tab = intent.command.retitles
-        skip_observe = (
-            supports_press_key_observe_none()
-            if skip_postwrite_observe is None
-            else bool(skip_postwrite_observe)
-        )
-        if cached_binding is not None:
-            bound_app = cached_binding[0]
-            code = _build_cached_every_app_code(
-                target.listed_as,
-                chord,
-                app_id=cached_binding[0],
-                window_ref=cached_binding[1],
-                verify_tab_change=verify_tab,
-                times=intent.command.times,
-                retry=plat != "win32",
-                before_title=clean_title,
-                skip_postwrite_observe=skip_observe,
-            )
-        else:
-            code = _build_every_app_code(
-                target.listed_as,
-                chord,
-                clean_title,
-                visible_count=target.visible_count if plat == "darwin" else None,
-                verify_tab_change=verify_tab,
-                times=intent.command.times,
-                retry=plat != "win32",
-                surely=normalize_chord(chord) in _RISKY_CHORDS,
-                skip_postwrite_observe=skip_observe,
-            )
+        if chord is not None:
+            skip_observe = supports_press_key_observe_none() if skip_postwrite_observe is None else bool(skip_postwrite_observe)
+        code = _window_code(intent.command, target, clean_title, plat, cached_binding, surely=risky, skip_observe=skip_observe)
 
     # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
     if (
@@ -680,14 +732,12 @@ def build_step(
     title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
     if zh:
         title, verified_summary = title.worded(command.step_zh), verified_summary.worded(command.done_zh)
-    sent_summary = Message("done.shortcutSent")
     dry_summary, skipped_summary = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    failed_summary = Message("failed.instantFailed", title=title)
     if zh:
-        sent_summary = sent_summary.worded("已发送快捷键。")
         dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
         skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
-    risky = normalize_chord(chord) in _RISKY_CHORDS
-
+        failed_summary = failed_summary.worded(f"openSkydive 未能完成此命令：{title}。")
     bound = Target(
         app=app_name,
         window=target.window,
@@ -701,8 +751,10 @@ def build_step(
         title=title,
         code=code,
         verified_summary=verified_summary,
-        sent_summary=sent_summary,
+        sent_summary=_sent_summary(way, zh),
         dry_summary=dry_summary,
+        guide_summary=_guide_summary(title, way, zh),
+        failed_summary=failed_summary,
         skipped_summary=skipped_summary,
         target=bound,
         cjk=zh,
@@ -710,7 +762,27 @@ def build_step(
         skip_postwrite_observe=skip_observe,
         bound_app=bound_app,
         real_keys=_on_the_keyboard(chord, plat),
+        needs_the_page=isinstance(way, PageKey),
     )
+
+
+def _guide_summary(title: Message, way: Way, zh: bool) -> Message:
+    """What the person does to have it without openSkydive."""
+    chord = chord_of(way)
+    if chord is None:
+        message, chinese = Message("done.guideWheel", title=title), f"用鼠标滚轮或触控板可{title}。"
+    else:
+        keys = shown_keys(chord)
+        message, chinese = Message("done.guide", keys=keys, title=title), f"按 {keys} 可{title}。"
+    return message.worded(chinese) if zh else message
+
+
+def _sent_summary(way: Way, zh: bool) -> Message:
+    if isinstance(way, Wheel):
+        message, chinese = Message("done.scrollSent"), "已发送滚动指令。"
+    else:
+        message, chinese = Message("done.shortcutSent"), "已发送快捷键。"
+    return message.worded(chinese) if zh else message
 
 
 def plan(

@@ -2,6 +2,7 @@
 
 import http
 import json
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -17,11 +18,15 @@ from websockets.sync.server import serve  # noqa: E402
 from tests import live_path  # noqa: E402, F401 - makes qa/live importable
 import instant_browser  # noqa: E402
 import instant_pages  # noqa: E402
-from instant_commands import Tab, Window  # noqa: E402
+from instant_commands import STEPS, Tab, Window, scrolling  # noqa: E402
 from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
 
-LOOK = {"shown": True, "title": "One", "width": 900, "scroll": 5, "bottom": 4000, "loaded": 1.5, "ready": True, "focused": True, "text": "abc"}
+LOOK = {"shown": True, "title": "One", "width": 900, "scroll": 5, "bottom": 4000, "loaded": 1.5, "ready": True, "focused": True, "text": "abc",
+        "values": "5,50", "view": 600}
+
+
+COUNT = len(STEPS) + len(scrolling(sys.platform))
 
 
 def look(id: str, window: int, **changed) -> dict:
@@ -30,7 +35,7 @@ def look(id: str, window: int, **changed) -> dict:
 
 def test_the_window_under_test_is_the_one_that_is_not_another():
     looks = [look("b", 2), look("a", 2, shown=False), look("z", 1)]
-    assert window_in(looks, {1}, 3) == Window(("a", "b"), Tab("One", 900, 5, 4000, 1.5, "abc", True), 3)
+    assert window_in(looks, {1}, 3) == Window(("a", "b"), Tab("One", 900, 5, 4000, 1.5, "abc", True, "5,50", 600), 3)
 
 
 @pytest.mark.parametrize("looks", (
@@ -54,7 +59,8 @@ def test_bookmarks_and_port_are_read_from_the_profile(tmp_path):
     assert port_in(tmp_path) == 4711
 
 
-def test_only_the_third_page_has_a_field():
+def test_only_the_third_page_has_a_field_and_the_second_the_controls():
+    assert [name for name in instant_pages.COLOURS if "<select" in page(name)] == ["Two"] and "%" + "%" not in page("Two")
     assert "<title>One</title>" in page("One") and "textarea" not in page("One") and ">29</p>" in page("One") and ">30<" not in page("One")
     assert ">abc</textarea>" in page("Three")
 
@@ -171,6 +177,8 @@ def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
     assert chrome.asked[2:] == [("Before", "Page.bringToFront", {}),
                                 ("Before", "Input.dispatchMouseEvent", {"type": "mousePressed", **click}),
                                 ("Before", "Input.dispatchMouseEvent", {"type": "mouseReleased", **click})]
+    browser.give_the_keyboard("check box")
+    assert chrome.asked[5:] == [("Before", "Runtime.evaluate", {"expression": 'give("check box")'})]
     with urllib.request.urlopen(second[-1]) as answer:
         assert "<title>Three</title>" in answer.read().decode() and answer.headers["Cache-Control"] == "no-store"
     with pytest.raises(urllib.error.HTTPError, match="404"):
@@ -213,7 +221,7 @@ class Parts:
 
             def say(self, step: object) -> dict:
                 parts.done.append(f"said {step.words}")
-                return {"words": step.words, "mode": step.mode, "faults": [], "seconds": 1.0, "said": "Zoomed."}
+                return {"words": step.words, "keyboard_in": "", "mode": step.mode, "faults": [], "seconds": 1.0, "said": "Zoomed."}
 
             def close(self) -> None:
                 parts.done.append(f"{name} closed")
@@ -234,7 +242,7 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", "session", "said reset zoom",
                           "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
     assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
-    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{49 - failed} of 49 commands did what they say\n"
+    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{COUNT - failed} of {COUNT} commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
 
 
