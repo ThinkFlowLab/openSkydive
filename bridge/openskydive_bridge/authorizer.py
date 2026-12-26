@@ -158,9 +158,12 @@ INTERRUPTED = "Not run: the task was interrupted before this step started. Check
 # Authorizer with their agreement (``agreed_click`` allows observe="none" there); its background check's read is
 # the bridge's own look (``may_look``), which does not come here. run_plan's clicks come with ``quick``, and may be
 # only ``quick_element_click`` (observe="none": no picture after it; settle="reported": an early answer, on Linux).
-BRIDGE_ONLY = ("observe", "settle")
-BRIDGE_ONLY_NOTE = ("Not run: observe= and settle= are for openSkydive's own steps. Leave them out: "
-                    "click, then read the result.")
+# real_keys=True (patch 0063) presses a shortcut on the person's own keyboard, on Windows, without the question that such
+# input gets. Only a command that the person gave in words that need no model may do that: Instant's steps.
+REAL_KEYS = "real_keys"
+BRIDGE_ONLY = ("observe", "settle", REAL_KEYS)
+BRIDGE_ONLY_NOTE = ("Not run: observe=, settle= and real_keys= are for openSkydive's own steps. Leave them out: "
+                    "act, then read the result.")
 
 
 PREVIEW_PREFIXES = ("data:image/jpeg;base64,", "data:image/png;base64,")
@@ -274,9 +277,9 @@ def _number(value: object) -> bool:
 # arguments the code does not write at the call: a partial, a methodcaller, __call__, a partial's keywords.
 _TAKES_BRIDGE_ONLY = frozenset({"click", "read"})
 _INDIRECT = frozenset({"partial", "partialmethod", "methodcaller", "__call__", "keywords"})
-SPELL_OUT_NOTE = ("Not run: in code that clicks or reads, write each argument of a call out by name, as "
+SPELL_OUT_NOTE = ("Not run: in code that clicks, reads or presses keys, write each argument of a call out by name, as "
                   "computer.click(target=...) or app.read(view=...): not through **, partial, methodcaller or "
-                  "__call__. openSkydive checks which options a click or a read is given.")
+                  "__call__. openSkydive checks which options such a call is given.")
 
 
 def _literal_keys(value: ast.AST) -> bool:
@@ -295,32 +298,37 @@ def _word(node: ast.AST) -> str | None:
     return None
 
 
-def bridge_only_note(code: str) -> str | None:
+def _own_real_keys(code: str, bridge_owned: bool) -> bool:
+    return bridge_owned and any(isinstance(node, ast.keyword) and node.arg == REAL_KEYS for node in ast.walk(ast.parse(code)))
+
+
+def _names_bridge_only(node: ast.AST) -> bool:
+    return (isinstance(node, ast.keyword) and node.arg in BRIDGE_ONLY) or (
+        isinstance(node, ast.Constant) and node.value in BRIDGE_ONLY)
+
+
+def bridge_only_note(code: str, *, uses_kept_input: bool) -> str | None:
     """Why the model's code may not run as it may pass a ``BRIDGE_ONLY`` option, or None.
 
     ``BRIDGE_ONLY_NOTE``: it names one (a keyword, or a string such as ``**{"observe": ...}`` or ``getattr``'s).
     ``SPELL_OUT_NOTE``: it passes ``**`` keys that are not written out (``**{k: ...}``, ``**options``) to a call of
     something with no name (``getattr(...)(...)``); or it names ``click`` or ``read`` (an attribute, a name, a
-    string) and passes such keys to any call, or uses a partial, a methodcaller or ``__call__``: such a call's
+    string) and passes such keys to any call, or uses a partial, a methodcaller or ``__call__``; or it names
+    ``press_key``, or uses an input method that an earlier call kept in a name (``uses_kept_input``, KeptNames), and
+    passes such keys to any call or reaches a partial's: such a call's
     options cannot be read here, whichever call it is. Best effort, as code_loop's
     checks are: code built and run as a string (exec, eval) or methods reached through modules imported for it are
     #148's import and name rules'. What gets past both leaves out the read after the model's own click, or the
-    wait before its own picture, in that call only (the driver's runtime runs each call in a copy of its
-    context); every check before a click stays: this is about the read after a click, not about asking first.
-
-    It reads this code only. The worker keeps names between calls, so a click an earlier call kept in a variable
-    (``c = computer.click``) and called here with keys built at run time (``c(**{"obs" + "erve": "none"})``) gets
-    past this check and #148's: this code names neither ``click`` nor ``read``. A known gap, open before the
-    review of #165 too."""
+    wait before its own picture, or presses its own shortcut on the person's keyboard without the question that this
+    gets, in that call only (the driver's runtime runs each call in a copy of its context). Every other check before
+    a step stays, and the receipt of real keys is noticed afterwards (``step_ended``)."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return None  # the driver does not run it either
     nodes = list(ast.walk(tree))
-    for node in nodes:
-        if (isinstance(node, ast.keyword) and node.arg in BRIDGE_ONLY) or (
-                isinstance(node, ast.Constant) and node.value in BRIDGE_ONLY):
-            return BRIDGE_ONLY_NOTE
+    if any(_names_bridge_only(node) for node in nodes):
+        return BRIDGE_ONLY_NOTE
     unread = [node for node in nodes if isinstance(node, ast.Call)
               and any(k.arg is None and not _literal_keys(k.value) for k in node.keywords)]
     # A call of something with no name (``getattr(...)(...)``) with such keys could be any method.
@@ -332,6 +340,8 @@ def bridge_only_note(code: str) -> str | None:
     indirect = {_word(node) for node in nodes
                 if not (isinstance(node, ast.Name) and node.id == "keywords")} & _INDIRECT
     if words & _TAKES_BRIDGE_ONLY and (unread or indirect):
+        return SPELL_OUT_NOTE
+    if (uses_kept_input or "press_key" in words) and (unread or "keywords" in indirect):
         return SPELL_OUT_NOTE
     return None
 
@@ -480,6 +490,7 @@ class Authorizer:
         self._aimed = False  # a global click or drag of the agent's has said where keys go
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
+        self._real_keys = False  # the step that runs is Instant's own and may use the person's keyboard
         self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
         # Global input that the gate does not see, used by a step or to be expected here: every later input step counts.
@@ -589,11 +600,12 @@ class Authorizer:
         if self.save and (why := self.save.refusal(code)):
             return why
         own = repeat is not None or bridge_owned or (quick and quick_element_click(code))
-        bridge_only = None if own else bridge_only_note(code)
+        bridge_only = None if own else bridge_only_note(code, uses_kept_input=self._kept.used_by(code))
         if bridge_only is not None:
-            # Only openSkydive's own calls may say observe= or settle=: the repeated clicking's clicks
-            # (``agreed_click``), Instant's steps, and run_plan's quick clicks.
+            # Only openSkydive's own calls may say these: the repeated clicking's clicks (``agreed_click``), Instant's
+            # steps, and run_plan's quick clicks.
             return bridge_only
+        self._real_keys = _own_real_keys(code, bridge_owned)
         withdrawn = self._confirmations.withdrawals  # a new instruction from here on: this call was planned before it
         await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()
@@ -663,6 +675,7 @@ class Authorizer:
         # pause/resume invalidates the target we just checked.
         self._admission = (self.holds, withdrawn)
         await self._show_app(code)  # a pause or new instruction while it is brought forward: before_dispatch stops it
+        await self._ready_for_real_keys()
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
         # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
@@ -1170,8 +1183,7 @@ class Authorizer:
             return
         used = kind == "tool_result" and used_global_input(data.get("result"))
         if used and code is None:
-            log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
-            self._missed = True
+            self._used_unannounced()
         self._noted_now()  # an earlier read still going is applied first, in order
         if code is not None:  # a step the gate missed may have left the user's own choice in front: not noted
             if self._foreground is None or self._give_back_after_step or not self._step_repeats:
@@ -1284,6 +1296,19 @@ class Authorizer:
                 return True
             await asyncio.sleep(0.05)
         return self._front() == app
+
+    async def _ready_for_real_keys(self) -> None:
+        """The driver sends real keys only to a window in front, which a browser is not while the bar has the keyboard."""
+        if self._real_keys:
+            await self._bar_let_go()
+
+    def _used_unannounced(self) -> None:
+        """A step used the mouse or keyboard and the gate had not seen that it would."""
+        if self._real_keys:
+            self._real_keys = False  # this one step was Instant's own
+            return
+        log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
+        self._missed = True
 
     async def _bar_let_go(self) -> bool:
         """Whether openSkydive's bar is not in front, within BRING_LIMIT: it gives the keyboard back only after the

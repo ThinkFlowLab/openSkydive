@@ -7,7 +7,7 @@
 | Mode | What happens |
 | --- | --- |
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
-| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
+| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. On Windows an [instant command](#instant-commands-no-model-call) uses the real keyboard without that question, because you gave the command yourself. |
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
 | Guide | The agent shows you each step to do yourself. It circles spots on your main screen. For a spot on another screen it draws no circle, and the step says so. |
 
@@ -277,4 +277,8 @@ Finalized browser tab and zoom commands run locally on macOS and Windows without
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.
 
-Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, nothing is sent and the request goes to the model. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model. Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, nothing is sent and the request goes to the model. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model.
+
+On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window has come to the front, nothing is pressed. A step that the model writes cannot do this. In Private mode these commands do not use the real keyboard, so on Windows they do nothing in Chrome or Firefox. With `OPENSKYDIVE_BACKGROUND_INPUT=1` they go to the model.
+
+Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

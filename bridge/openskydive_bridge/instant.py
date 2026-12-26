@@ -8,13 +8,15 @@ Scope of the first milestone (#417):
   dispatch instead of sending the shortcut to the newly focused window.
 - Uses directed ``computer.app(...).press_key(...)`` input only; never falls back to global
   ``computer.press_key(...)`` (which ``Authorizer`` rejects on an unaimed run) and never runs
-  untargeted scrolling.
+  untargeted scrolling. On Windows that input asks for real keys (driver patch 0063), which reach the
+  bound window only while it is in front; the person gave the command, so it is not asked about.
 - Prefers false negatives (fall back to the planner before committing) over false positives.
 """
 
 from __future__ import annotations
 
 import ctypes
+import functools
 import inspect
 import json
 import os
@@ -27,6 +29,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from . import code_check
+from .authorizer import REAL_KEYS
+from .driver_options import background_input
 from .foreground import (
     instant_window, is_cloaked,
     Foreground,
@@ -59,21 +63,26 @@ TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
 WINDOW_CACHE_TTL_S = 15.0
 
-_KEY_OBSERVE_NONE_SUPPORTED: bool | None = None
+
+@functools.cache
+def _press_key_takes(option: str) -> bool:
+    try:
+        from computer_use.client.computer import App
+
+        return option in inspect.signature(App.press_key).parameters
+    except Exception:  # noqa: BLE001 - optional driver import
+        return False
 
 
 def supports_press_key_observe_none() -> bool:
     """Whether the installed computer-use driver supports ``App.press_key(..., observe='none')``."""
-    global _KEY_OBSERVE_NONE_SUPPORTED
-    if _KEY_OBSERVE_NONE_SUPPORTED is not None:
-        return _KEY_OBSERVE_NONE_SUPPORTED
-    try:
-        from computer_use.client.computer import App
+    return _press_key_takes("observe")
 
-        _KEY_OBSERVE_NONE_SUPPORTED = "observe" in inspect.signature(App.press_key).parameters
-    except Exception:  # noqa: BLE001 - optional driver import
-        _KEY_OBSERVE_NONE_SUPPORTED = False
-    return _KEY_OBSERVE_NONE_SUPPORTED
+
+def supports_press_key_real_keys() -> bool:
+    """Whether the installed computer-use driver supports ``App.press_key(..., real_keys=True)`` (patch 0063)."""
+    return _press_key_takes(REAL_KEYS)
+
 
 # Verified web browser display names and explicit official release channels only.
 # Helper/renderer/companion processes (e.g. "Safari Helper", "Google Chrome Helper",
@@ -169,6 +178,11 @@ class Target:
     driver_window: int | None = None
     visible_count: int | None = None
     program: str | None = None
+
+    @property
+    def listed_as(self) -> str:
+        """What the driver finds the app's windows by."""
+        return self.program or self.app.strip()
 
 
 TargetReader = Callable[[], Target | None]
@@ -300,6 +314,12 @@ class InstantStep:
     risky: bool = False
     skip_postwrite_observe: bool = False
     used_window_cache: bool = False
+    real_keys: bool = False  # on Windows the shortcut goes through the person's keyboard, while the browser is in front
+
+    @property
+    def uses_own_options(self) -> bool:
+        """Whether its code says something to the driver that only openSkydive's own steps may."""
+        return self.skip_postwrite_observe or self.real_keys
 
     @property
     def summary(self) -> str:
@@ -430,6 +450,10 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     return None
 
 
+def _options(skip_postwrite_observe: bool, real_keys: bool) -> str:
+    return (', observe="none"' if skip_postwrite_observe else "") + (f", {REAL_KEYS}=True" if real_keys else "")
+
+
 def _build_every_app_code(
     app_name: str,
     chord: str,
@@ -438,6 +462,7 @@ def _build_every_app_code(
     visible_count: int | None = None,
     verify_tab_change: bool,
     skip_postwrite_observe: bool = False,
+    real_keys: bool,
 ) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
 
@@ -449,7 +474,7 @@ def _build_every_app_code(
     chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
-    obs_arg = ', observe="none"' if skip_postwrite_observe else ""
+    options = _options(skip_postwrite_observe, real_keys)
     lines = [
         "import time",
         "t0 = time.perf_counter()",
@@ -500,7 +525,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{obs_arg})",
+        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{options})",
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -539,6 +564,7 @@ def _build_cached_every_app_code(
     verify_tab_change: bool,
     before_title: str | None = None,
     skip_postwrite_observe: bool = False,
+    real_keys: bool,
 ) -> str:
     """Build a compact warm-worker script reusing a verified ``(app_id, window_ref)`` binding.
 
@@ -548,14 +574,14 @@ def _build_cached_every_app_code(
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
     chord_lit = json.dumps(chord, ensure_ascii=False)
-    obs_arg = ', observe="none"' if skip_postwrite_observe else ""
+    options = _options(skip_postwrite_observe, real_keys)
     aid = int(app_id)
     wref = int(window_ref)
     if not verify_tab_change or not before_title:
         return "\n".join([
             "import time",
             "t1 = time.perf_counter()",
-            f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+            f"computer.app({aid}).press_key({chord_lit}, window={wref}{options})",
             "input_ms = (time.perf_counter() - t1) * 1000.0",
             f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
             f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
@@ -566,7 +592,7 @@ def _build_cached_every_app_code(
         "import time",
         f"before = {before_lit}",
         "t1 = time.perf_counter()",
-        f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+        f"computer.app({aid}).press_key({chord_lit}, window={wref}{options})",
         "input_ms = (time.perf_counter() - t1) * 1000.0",
         "t2 = time.perf_counter()",
         f"after = computer.list_windows(app_name={app_lit})",
@@ -616,6 +642,19 @@ def abort_message(code: str, *, cjk: bool = False) -> Message:
     return message.worded(chinese) if cjk else message
 
 
+def _needs_real_keys(platform: str, scope: Scope) -> bool:
+    return platform == "win32" and not isinstance(scope, OneApp)
+
+
+def _takes_shortcuts(app_name: str, platform: str, scope: Scope) -> bool:
+    """False where the driver's messages would press a plain Tab in a browser that is in front."""
+    if not is_browser(app_name):
+        return False
+    if not _needs_real_keys(platform, scope):
+        return True
+    return supports_press_key_real_keys() and not background_input(system=platform)
+
+
 def build_step(
     intent: Intent,
     *,
@@ -640,13 +679,14 @@ def build_step(
         # Use the exact shared app name expected by OneApp._binds_app.
         app_name = scope.name
 
-    if not is_browser(app_name):
+    if not _takes_shortcuts(app_name, plat, scope):
         return None
 
     chord = _chord(intent.action, plat)
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
     used_cache = False
     skip_observe = False
+    real_keys = _needs_real_keys(plat, scope)
     if isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title)
     else:
@@ -659,22 +699,24 @@ def build_step(
         if cached_binding is not None:
             used_cache = True
             code = _build_cached_every_app_code(
-                target.program or app_name,
+                target.listed_as,
                 chord,
                 app_id=cached_binding[0],
                 window_ref=cached_binding[1],
                 verify_tab_change=verify_tab,
                 before_title=clean_title,
                 skip_postwrite_observe=skip_observe,
+                real_keys=real_keys,
             )
         else:
             code = _build_every_app_code(
-                target.program or app_name,
+                target.listed_as,
                 chord,
                 clean_title,
                 visible_count=target.visible_count if plat == "darwin" else None,
                 verify_tab_change=verify_tab,
                 skip_postwrite_observe=skip_observe,
+                real_keys=real_keys,
             )
 
     # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
@@ -720,6 +762,7 @@ def build_step(
         risky=risky,
         skip_postwrite_observe=skip_observe,
         used_window_cache=used_cache,
+        real_keys=real_keys,
     )
 
 

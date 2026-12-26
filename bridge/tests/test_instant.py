@@ -137,6 +137,12 @@ def _verified_session_platform(monkeypatch):
         monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
 
 
+@pytest.fixture(autouse=True)
+def _driver_with_real_keys(monkeypatch):
+    """These tests build Windows steps on every system, also beside a driver that has no patch 0063."""
+    monkeypatch.setattr(instant, "supports_press_key_real_keys", lambda: True)
+
+
 # ---- 1. Pure grammar, browser allowlist, scope & target-binding checks ---------------------------
 
 
@@ -279,9 +285,9 @@ def test_build_step_uses_directed_driver_window_binding_and_checks_platform_and_
     assert win_step is not None
     assert 'computer.list_windows(app_name="Microsoft Edge")' in win_step.code
     expected_win_call = (
-        'press_key("ctrl+-", window=row.window_ref, observe="none")'
+        'press_key("ctrl+-", window=row.window_ref, observe="none", real_keys=True)'
         if win_step.skip_postwrite_observe
-        else 'press_key("ctrl+-", window=row.window_ref)'
+        else 'press_key("ctrl+-", window=row.window_ref, real_keys=True)'
     )
     assert expected_win_call in win_step.code
     assert not takes_over_input(win_step.code)
@@ -317,6 +323,41 @@ def test_private_mode_keeps_the_name_that_was_shared():
     assert step is not None
     assert 'computer.app("Google Chrome")' in step.code
     assert OneApp("Google Chrome").refusal(step.code) is None
+
+
+@pytest.mark.parametrize("cached", (None, (3, 7)))
+@pytest.mark.parametrize("words", ("next tab", "zoom in"))
+def test_windows_asks_the_driver_for_real_keys(words, cached):
+    """A browser in front on Windows takes the driver's own messages for ctrl+tab as a plain Tab."""
+    chrome = Target("Google Chrome", window=42, title="Docs - Google Chrome", program="chrome")
+    on_windows = build_step(match(words), target=chrome, scope=EveryApp(), platform="win32", cached_binding=cached)
+    on_a_mac = build_step(match(words), target=chrome, scope=EveryApp(), platform="darwin", cached_binding=cached)
+    assert on_windows is not None and on_a_mac is not None
+    assert on_windows.code.count(", real_keys=True)") == on_windows.code.count(".press_key(") == 1
+    assert on_windows.real_keys and not on_a_mac.real_keys
+    assert "real_keys" not in on_a_mac.code
+
+
+@pytest.mark.parametrize("cached", (None, (3, 7)))
+def test_windows_leaves_it_to_the_agent_where_real_keys_cannot_go(monkeypatch, cached):
+    """The old way would press a plain Tab in the browser in front."""
+    chrome = Target("Google Chrome", window=42, title="Docs - Google Chrome", program="chrome")
+
+    def built(platform):
+        return build_step(match("next tab"), target=chrome, scope=EveryApp(), platform=platform, cached_binding=cached)
+
+    monkeypatch.setenv("OPENSKYDIVE_BACKGROUND_INPUT", "1")
+    assert built("win32") is None and built("darwin") is not None
+    monkeypatch.delenv("OPENSKYDIVE_BACKGROUND_INPUT")
+    assert built("win32") is not None
+    monkeypatch.setattr(instant, "supports_press_key_real_keys", lambda: False)
+    assert built("win32") is None and built("darwin") is not None
+
+
+def test_private_mode_does_not_ask_for_real_keys():
+    chrome = Target("Google Chrome", window=42, title="Docs - Google Chrome", program="chrome")
+    step = plan("next tab", target=chrome, scope=OneApp("Google Chrome"), platform="win32")
+    assert step is not None and not step.real_keys and "real_keys" not in step.code
 
 
 def test_private_mode_scope_and_target_matches():
@@ -494,7 +535,7 @@ def test_real_driver_pipeline_accepts_all_10_fresh_worker_chords_on_targeted_win
         window_titles=[("A", "Tab 1 - Google Chrome"), ("B", "Tab 2 - Google Chrome")],
         after_titles=[("A", "Tab 1 - Google Chrome"), ("B", "Tab 3 - Google Chrome")],
     )
-    assert writes == [("B", {"key": expected_key})]
+    assert writes == [("B", {"key": expected_key, **({"realKeys": True} if platform_key == "win32" else {})})]
     if step.action in ("next_tab", "prev_tab"):
         assert MARKER_VERIFIED in out
     else:
@@ -2193,7 +2234,7 @@ async def test_instant_window_binding_cache_hits_on_warm_worker_and_invalidates_
                 def __init__(self, app_id: int) -> None:
                     self.app_id = app_id
 
-                def press_key(self, chord: str, *, window: int, observe: str = "default") -> None:
+                def press_key(self, chord: str, *, window: int, observe: str = "default", real_keys: bool = False) -> None:
                     desktop_ref.press_calls.append((self.app_id, chord, window, observe))
                     if chord in ("ctrl+tab", "ctrl+shift+tab"):
                         desktop_ref.tab_index = (desktop_ref.tab_index + 1) % 3
@@ -2438,7 +2479,7 @@ async def test_warm_cached_tab_switch_verification_uses_current_rechecked_title_
             desktop_ref = self
 
             class FakeApp:
-                def press_key(self, chord: str, *, window: int, observe: str = "default") -> None:
+                def press_key(self, chord: str, *, window: int, observe: str = "default", real_keys: bool = False) -> None:
                     if desktop_ref.next_title_after_press is not None:
                         desktop_ref.driver_title = desktop_ref.next_title_after_press
 
@@ -2585,3 +2626,126 @@ async def test_jiuwen_agent_gated_refuses_model_observe_none_without_bridge_owne
     assert await agent._gated("Switch tab", model_code, bridge_owned=True) is None  # noqa: SLF001
 
 
+
+
+RECEIPT = {"effects": [{"stage": "input", "device": "keyboard", "transport": "globalHID", "state": "invoked"}]}
+
+
+async def _instant_on_windows(monkeypatch, desktop, **options):
+    """What the app hears when the person says "next tab" with the Windows step and this desktop."""
+    monkeypatch.setattr(session_mod, "PLATFORM", "win32")
+    target = Target("Google Chrome", window=42, title="Docs", program="chrome")
+    events: list[Event] = []
+    planner = FailIfCalledPlanner()
+    session = Session(
+        planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+        instant=True, instant_target=lambda: target, **options,
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t-win", "text": "next tab", "mode": "act"}))
+    await _wait_for(events, "done")
+    return session, events, planner
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("observe_none", (True, False))
+async def test_a_command_with_real_keys_runs_unasked_and_its_receipt_counts_as_expected(monkeypatch, caplog, observe_none):
+    monkeypatch.setattr(instant, "supports_press_key_observe_none", lambda: observe_none)
+
+    class Receipts(FakeDesktop):
+        async def call(self, title, code):
+            return {**await super().call(title, code), "structuredContent": RECEIPT}
+
+    desktop = Receipts(reply_text=MARKER_SENT)
+    session, events, planner = await _instant_on_windows(monkeypatch, desktop)
+    assert [event.type for event in events].count("confirm") == 0
+    assert len(desktop.calls) == 1 and "real_keys=True" in desktop.calls[0][1]
+    assert planner.calls == 0
+    assert "was not recognised as doing so" not in caplog.text
+    assert session._authorize._missed is False  # noqa: SLF001 - later steps would each be asked about
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_command_with_real_keys_waits_until_the_bar_gave_the_keyboard_back(monkeypatch):
+    """Typed in the bar, the command runs while the bar still has the keyboard: the driver would send nothing."""
+    looks = iter((True, True))
+    waited = []
+
+    def bar_in_front():
+        waited.append(next(looks, False))
+        return waited[-1]
+
+    class AfterTheWait(FakeDesktop):
+        async def call(self, title, code):
+            assert waited == [True, True, False]
+            return await super().call(title, code)
+
+    desktop = AfterTheWait(reply_text=MARKER_SENT)
+    session, _, _ = await _instant_on_windows(monkeypatch, desktop, bar_in_front=bar_in_front)
+    assert len(desktop.calls) == 1
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_only_a_step_with_real_keys_may_use_the_persons_keyboard_unannounced():
+    """Any other receipt of it makes every later input step count, as before: a step the gate did not see through."""
+    from openskydive_bridge.arbiter import Arbiter
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.run import Run
+
+    looks: list[bool] = []
+
+    def authorizer():
+        run = Run("t", lambda _: None, keys_timeout=0.5)
+        run.keys.ready()
+        return Authorizer(run, Gate("act", EveryApp(), confirm=True), Confirmations(), Arbiter(),
+                          on_refused=lambda title, code: None, bar_in_front=lambda: looks.append(False) or False)
+
+    def receipt(auth):
+        auth.step_ended("tool_result", {"result": RECEIPT})
+        return auth._missed  # noqa: SLF001
+
+    own = 'computer.app(3).press_key("ctrl+tab", window=7, observe="none"'
+    assert receipt(authorizer())  # of no step it knows
+    quiet = authorizer()
+    assert await quiet("Next tab", own + ")", bridge_owned=True) is None
+    assert looks == [] and receipt(quiet)
+    real = authorizer()
+    assert await real("Next tab", own + ", real_keys=True)", bridge_owned=True) is None
+    assert looks == [False] and not receipt(real)
+    assert receipt(real)  # that step alone
+
+
+def test_a_driver_that_cannot_be_read_offers_no_option(monkeypatch):
+    monkeypatch.setitem(sys.modules, "computer_use.client.computer", None)
+    instant._press_key_takes.cache_clear()  # noqa: SLF001
+    try:
+        assert instant.supports_press_key_observe_none() is False
+    finally:
+        instant._press_key_takes.cache_clear()  # noqa: SLF001
+
+
+@pytest.mark.parametrize("title, shown", (("Docs - Google Chrome ", "Docs - Google Chrome"), ("  ", None)))
+def test_windows_reads_the_browser_under_the_bar_with_its_program(monkeypatch, title, shown):
+    """The command was typed in openSkydive's bar, which is then in front."""
+
+    class Show:
+        def __init__(self, user32, kernel32):
+            pass
+
+        def _program(self, window):
+            return instant.OWN_PROGRAM
+
+        def _listed(self):
+            return [(1, "openSkydive", instant.OWN_PROGRAM), (42, title, "chrome")]
+
+    monkeypatch.setattr(instant, "_user32", lambda: SimpleNamespace(GetForegroundWindow=lambda: 1))
+    monkeypatch.setattr(instant, "_kernel32", lambda: SimpleNamespace())
+    monkeypatch.setattr(instant, "_declare_show", lambda user32, kernel32: None)
+    monkeypatch.setattr(instant, "WindowsShow", Show)
+    monkeypatch.setattr(instant, "instant_window", lambda user32, window, cloaked: True)
+    read = instant._win_target_reader()  # noqa: SLF001
+    assert read is not None and read() == Target("Google Chrome", window=42, title=shown, program="chrome")

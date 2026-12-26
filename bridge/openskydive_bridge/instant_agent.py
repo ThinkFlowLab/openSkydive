@@ -242,7 +242,7 @@ class InstantAgent:
                         risky=step.risky,
                         recheck_target=self._recheck_target,
                         timings=step_timings,
-                        bridge_owned=step.skip_postwrite_observe,
+                        bridge_owned=step.uses_own_options,
                     )
             except asyncio.CancelledError:
                 outcome = "stopped"

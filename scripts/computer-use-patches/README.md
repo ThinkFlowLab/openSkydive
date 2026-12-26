@@ -158,6 +158,10 @@ Each patch's note says what it does in full. In short:
 - `0062-say-when-a-key-changed-nothing-in-a-uwp-window.patch`: a UWP window accepts the messages of a key it does nothing with,
   such as Enter in the Windows Calculator. The driver compares the window before and after the key and says when nothing
   changed, or that it cannot tell. The key is sent once, and what is read is not logged.
+- `0063-let-a-caller-ask-for-real-keys-in-the-browser-in-front-on-windows.patch`: `app.press_key(key, real_keys=True)`. On
+  Windows a browser in front sees the driver's messages for ctrl+tab as a plain Tab. With the option the chord goes through the
+  real keyboard, once, only while that window is in front; otherwise nothing is sent. Only openSkydive's instant commands may
+  use it: code from the model that names it is not run.
 
 ## Adding a patch
 
