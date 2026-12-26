@@ -197,9 +197,10 @@ async def test_only_an_app_whose_own_file_cannot_be_read_is_given_up_and_the_use
 
 async def test_a_step_that_names_no_app_waits_for_the_others(computer, monkeypatch):
     """Whether a terminal is open at all matters then."""
-    monkeypatch.setattr(authorizer, "READ_APPS_S", 0.2)
     code = "for app in computer.list_apps():\n    app.type_text('1')"
-    assert await computer().step("Go on", code) == authorizer.APPS_NOT_READ
+    with monkeypatch.context() as short:
+        short.setattr(authorizer, "READ_APPS_S", 0.2)
+        assert await computer().step("Go on", code) == authorizer.APPS_NOT_READ
     assert await computer(stuck=False).step("Go on", code) != authorizer.APPS_NOT_READ
 
 
