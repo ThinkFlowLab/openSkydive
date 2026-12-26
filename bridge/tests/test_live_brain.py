@@ -1262,8 +1262,9 @@ class ConnectionClosedOK(Exception):
 
 
 @pytest.mark.parametrize("failure", [ConnectionClosedOK("received 1000 (OK)"), TimeoutError()])
-def test_a_connection_the_server_closes_or_a_reply_that_never_came_is_opened_again_from_a_record_once(failure):
-    pic = png(10, 10)
+@pytest.mark.parametrize("said, looks", [("w", True), ("Window 1\nTree: full\n7 button Old", False), ("Not run: element 7 is no longer in the app.", False)])
+def test_a_connection_the_server_closes_or_a_reply_that_never_came_is_opened_again_from_a_record_once(failure, said, looks):
+    pic, new = png(10, 10), png(10, 11)
     b = brain([[act(1, "look", app=1)], failure, [act(2, "apps")]])
     real = FakeWire.reply
 
@@ -1277,11 +1278,19 @@ def test_a_connection_the_server_closes_or_a_reply_that_never_came_is_opened_aga
     try:
         history = [SYSTEM, {"role": "user", "content": "Task"}]
         ask(b, history)
-        assert ask(b, history + result("c1", "w", pic)).calls[0]["id"] == "c2"
+        history += result("c1", said, pic)
+        look = ask(b, history).calls[0]
+        if not looks:
+            assert look["id"] == "c2"
+        else:
+            assert "app.read(" in look["args"]["code"] and "full=True" in look["args"]["code"] and len(FakeWire.opened) == 1
+            history += result(look["id"], "Window 1\nTree: full\n9 button New", new)
+            assert ask(b, history).calls[0]["id"] == "c2"
     finally:
         FakeWire.reply = real
-    assert len(FakeWire.opened) == 2
-    assert sent(1)[0][1].startswith(live_brain.EARLIER) and ("picture", pic) in sent(1)
+    assert len(FakeWire.opened) == 2 and b.calls == 2
+    assert sent(1)[0][1].startswith(live_brain.EARLIER) and ("picture", new if looks else pic) in sent(1)
+    assert "9 button New" in str(sent(1)) or not looks
 
 
 def test_an_action_that_just_failed_is_not_run_again_unchanged():
@@ -1510,7 +1519,8 @@ def test_a_double_click_is_one_double_click_by_element_or_at_a_point_and_in_step
     assert "click(ClickOption(count=2), at=" in ask(b, history).calls[0]["args"]["code"]
 
 
-def test_a_second_timeout_in_a_row_is_not_tried_a_third_time():
+@pytest.mark.parametrize("said", ["w", "Window 1\nTree: full\n7 button Old"])
+def test_a_second_timeout_in_a_row_is_not_tried_a_third_time(said):
     pic = png(10, 10)
     b = brain([[act(1, "look", app=1)], TimeoutError(), TimeoutError(), [act(2, "apps")]])
     real = FakeWire.reply
@@ -1524,8 +1534,11 @@ def test_a_second_timeout_in_a_row_is_not_tried_a_third_time():
     try:
         history = [SYSTEM, {"role": "user", "content": "Task"}]
         ask(b, history)
+        history += result("c1", said, pic)
+        if said == "w":
+            history += result(ask(b, history).calls[0]["id"], "Window 1\nTree: full\n9 button New", png(10, 11))
         with pytest.raises(TimeoutError):
-            ask(b, history + result("c1", "w", pic))
+            ask(b, history)
     finally:
         FakeWire.reply = real
     assert len(FakeWire.opened) == 2
@@ -5058,3 +5071,31 @@ def test_a_group_that_did_nothing_or_an_honest_answer_is_sent_back_only_once():
 def test_an_action_after_the_group_that_stopped_lets_the_task_end():
     after = [f"{DONE_IN_2}\n{ENDED}", f"{DONE_IN_2}\n{WHOLE}"]
     assert _ends_after(after, OK, THEN, more=[[act(20, "click", app=1, element=9, title="Next")]]) == []
+
+
+def _drops_after(b, history, said, pic):
+    class Gone(FakeWire):
+        async def reply(self, timeout):
+            raise TimeoutError
+    b._wire.__class__ = Gone
+    return ask(b, history + result("c1", said, pic) if said else history).calls[0]
+
+
+def test_a_look_that_failed_after_the_connection_dropped_is_not_given_to_the_model():
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    look = _drops_after(b, history, "w", png(10, 10))
+    history += result("c1", "w", png(10, 10)) + result(look["id"], "ComputerUseError: read [Window 1]: The window did not answer.")
+    assert ask(b, history).calls[0]["id"] == "c2" and "did not answer" not in str(sent(1))
+
+
+def test_a_connection_that_drops_again_later_is_looked_after_again():
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1)], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    look = _drops_after(b, history, "w", png(10, 10))
+    history += result("c1", "w", png(10, 10)) + result(look["id"], "Window 1\nTree: full\n9 button New", png(10, 11))
+    history += result(ask(b, history).calls[0]["id"], "w", png(10, 12))
+    again = _drops_after(b, history, None, None)
+    assert again["name"] == "computer_use" and again["id"] != look["id"] and len(FakeWire.opened) == 2

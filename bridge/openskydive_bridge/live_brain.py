@@ -1573,6 +1573,7 @@ class LiveBrain:
         self._opened: dict[str, tuple[str, str, list[str]]] = {}
         self._warned: set[int] = set()  # apps without a window the model was told about once
         self._reread: str | None = None
+        self._dropped = False
         self._checking: str | None = None
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
         self._noted: list[str] = []
@@ -1819,12 +1820,19 @@ class LiveBrain:
             # once, a long-expression run that then stopped): a new one, from a record of the task. Nothing of the
             # unfinished reply was run: its calls are handed out only once it is whole.
             self._note({"retry": type(error).__name__})
+            tried, self._dropped = self._dropped, False
+            if tried:
+                raise
+            if (aim := self._to_look_at(rest)) is not None:
+                look = self._look_first(aim)
+                self._reread, self._dropped = look["id"], True
+                return Reply(calls=[look])
             await self._open(signature)
             await self._send_new(rest, opening=True)
             self._sent = prints
             reply = await self._actions(await self._ask_to_compare(rest))
         reply.ms = int((self._clock() - started) * 1000)
-        self._clean = True
+        self._clean, self._dropped = True, False
         self.calls += 1
         if reply.text and not reply.calls:
             self._said.append(reply.text)
