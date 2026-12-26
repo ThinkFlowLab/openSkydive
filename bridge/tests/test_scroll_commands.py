@@ -14,6 +14,7 @@ from openskydive_bridge import driver_patches, session as session_mod
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import Target, _only_to_the_app
 from openskydive_bridge.page_focus import PageFocus
+from openskydive_bridge.page_wheel import page_moved
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
 
@@ -89,7 +90,7 @@ class Browser:
     def picture(self) -> bytes:
         """The window: the browser's bars, then a line of the page whose height tells how far it is scrolled."""
         shown, out = Image.new("RGB", (1064, 638), "white"), io.BytesIO()
-        top = 200 + round(self.at * 37) % 300
+        top = 200 + round(min(self.at, 1) * 370)
         shown.paste("black", (100, top, 400, top + 12))
         shown.save(out, "PNG")
         return out.getvalue()
@@ -279,6 +280,24 @@ async def test_a_turn_without_a_picture_after_it_is_told_as_unsure(monkeypatch):
     await said.session.close()
 
 
+@pytest.mark.parametrize("failures, ended", ((1, "done"), (2, "failed")))
+async def test_a_picture_after_the_turn_that_fails_is_taken_once_more_and_the_turn_is_not(monkeypatch, failures, ended):
+    class Losing(Browser):
+        left = failures
+
+        def read(self, *, view: str, window: int | None = None) -> SimpleNamespace:
+            if self.scrolled and self.left:
+                self.left -= 1
+                raise RuntimeError("The fixed working window lifetime ended.\nEffect: none")
+            return super().read(view=view, window=window)
+
+    browser = Losing()
+    said = Conversation(monkeypatch, "darwin", Desktop(browser))
+    end = await said.say("scroll down")
+    assert (end.type, len(browser.scrolled), said.planner.queries) == (ended, 1, [])
+    await said.session.close()
+
+
 async def test_a_pause_between_the_look_and_the_turn_waits_with_the_turn(monkeypatch):
     class Pausing(Desktop):
         async def call(self, title: str, code: str, *, real_keys: str | None = None) -> dict:
@@ -413,3 +432,31 @@ async def test_the_look_at_the_keyboard_comes_after_the_bar_let_go_of_it(monkeyp
 ))
 def test_a_script_reaches_only_its_app(code, scope, kept):
     assert _only_to_the_app(code, scope) is kept
+
+
+def window_with(*boxes: tuple[int, int, int, int], size: tuple[int, int] = (1064, 638)) -> str:
+    """A picture of a window with these black boxes in it."""
+    shown, out = Image.new("RGB", size, "white"), io.BytesIO()
+    for box in boxes:
+        shown.paste("black", box)
+    shown.save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+LINE = (100, 300, 400, 312)
+
+
+@pytest.mark.parametrize("before, after, moved", (
+    ((LINE,), (LINE,), False),
+    ((LINE,), ((100, 200, 400, 212),), True),
+    ((LINE, (700, 150, 900, 215)), (LINE,), False),  # Chrome's small window with the zoom is gone
+    ((LINE,), (LINE, (50, 300, 52, 320)), False),  # a caret
+    ((LINE,), (LINE, (0, 0, 900, 140)), False),  # the browser's bars
+    ((LINE,), (LINE, (0, 605, 900, 638)), False),  # the driver's ruler
+), ids=("nothing", "a line of the page", "a small window", "a caret", "the bars", "the ruler"))
+def test_only_a_change_over_enough_of_the_page_counts_as_moving(before, after, moved):
+    assert page_moved(window_with(*before), window_with(*after)) is moved
+
+
+def test_a_window_of_another_size_cannot_be_compared():
+    assert page_moved(window_with(LINE), window_with(LINE, size=(900, 638)))

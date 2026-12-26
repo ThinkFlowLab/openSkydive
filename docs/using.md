@@ -295,8 +295,9 @@ scrolls by itself moves in place of the page. When nothing moved, openSkydive sa
 For each turn of the wheel openSkydive reads a picture of the window before and after it, on your computer only.
 
 On Windows, `scroll to the top` and `scroll to the bottom` press Home and End and need no picture. They are pressed only while the page, or a button, a link, a
-check box or a radio button in it, has the keyboard. In a list, a slider, a text field, a page that you can write in or the browser's own buttons these keys would do
-something else, so nothing is pressed and the request goes to the model. A button of a video or audio player in the page cannot be told apart: there the keys can move the playback.
+check box or a radio button in it, has the keyboard. In a list, a slider, a text field or the browser's own buttons these keys would do
+something else, so nothing is pressed and the request goes to the model. Two cases cannot be told apart: a button of a video or audio player in the page, where the keys can move the playback, and a page that is an
+editor as a whole, where they move the cursor.
 
 On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
 go to the model.

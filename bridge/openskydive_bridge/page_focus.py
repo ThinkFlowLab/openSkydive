@@ -20,7 +20,7 @@ SCROLLS = frozenset({
     50013,  # radio button
 })
 NUMBER = 50016
-ELSEWHERE = 0  # the browser's own buttons, and a page that can be written in
+ELSEWHERE = 0  # a button that is not in a page, but the browser's own
 WINDOW = 50033  # what a browser answers until it has built the page's tree, which it starts when it is first asked
 LOOKS_FOR_S = 2.0
 LOOKS_EVERY_S = 0.05
@@ -60,14 +60,8 @@ class _Guid(ctypes.Structure):
 _AUTOMATION = "{ff48dba4-60ef-4201-aa87-54103eef594e}"  # CUIAutomation
 _AUTOMATION_FACE = "{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}"  # IUIAutomation
 # Places in the interfaces' tables: of every object, the automation, a walker in the tree, and an element.
-_RELEASE, _FOCUSED_ELEMENT, _WALKER, _PARENT, _PROPERTY, _CONTROL_TYPE = 2, 8, 14, 3, 10, 21
-_READ_ONLY = 30046  # the property that a page which can be written in has not
-_YES_OR_NO = 11  # the kind of its answer; any other means that it does not say
+_RELEASE, _FOCUSED_ELEMENT, _WALKER, _PARENT, _CONTROL_TYPE = 2, 8, 14, 3, 21
 _DEEPEST = 100  # levels of a page that are looked through
-
-
-class _Variant(ctypes.Structure):
-    _fields_ = [("kind", c_uint16), ("reserved", c_uint16 * 3), ("value", c_uint16), ("rest", c_ubyte * 14)]
 
 
 def _call(thing: c_void_p, place: int, *given: object) -> int:
@@ -104,15 +98,13 @@ def _given_back(thing: c_void_p) -> Iterator[None]:
 
 
 def _kind_in_the_page(automation: c_void_p) -> int | None:
-    """The kind of the focused control, or ``ELSEWHERE`` for one of the browser's own and for a page that can be written in."""
+    """The kind of the focused control, or ``ELSEWHERE`` for a button of the browser's own."""
     element, walker = c_void_p(), c_void_p()
     if _call(automation, _FOCUSED_ELEMENT, byref(element)):
         return None
     with _given_back(element):
         kind = _kind_of(element)
-        if kind == PAGE:
-            return PAGE if _read_only(element) else ELSEWHERE
-        if kind not in SCROLLS:
+        if kind == PAGE or kind not in SCROLLS:
             return kind
         if _call(automation, _WALKER, byref(walker)):
             return None
@@ -123,11 +115,6 @@ def _kind_in_the_page(automation: c_void_p) -> int | None:
 def _kind_of(element: c_void_p) -> int | None:
     kind = c_int()
     return None if not element or _call(element, _CONTROL_TYPE, byref(kind)) else kind.value
-
-
-def _read_only(page: c_void_p) -> bool:
-    said = _Variant()
-    return not _call(page, _PROPERTY, c_void_p(_READ_ONLY), byref(said)) and said.kind == _YES_OR_NO and bool(said.value)
 
 
 def _in_a_page(walker: c_void_p, element: c_void_p) -> bool:
