@@ -1610,6 +1610,8 @@ class LiveBrain:
         # The agent's id ledger (id_ledger.planning): at each model call, what the reply's actions are planned on. The
         # brain hands one reply out over several of the agent's calls, so it, not the agent's call, plans.
         self.plan: Callable[[], None] | None = None
+        self.opened: Callable[[str, int], None] = lambda name, app: None
+        self._opened_as: dict[str, str] = {}
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
         self._redrawn: set[str] = set()  # the looks made after an app drew a control anew
@@ -1913,6 +1915,9 @@ class LiveBrain:
         listed = self._own_call("apps", {})
         shown = [m for m in rest[rest.index(results[-1]):]
                  if m is results[-1] or _picture_message(m) and not _CROP.search(text_of(parts_of(m.get("content"))))]
+        self._opened_as[listed["id"]] = str(self._args.get(last, {}).get("app_name") or "").strip()[:80]
+        for app in [app for app, (known, _) in self._running.items() if known == opened[1]]:
+            self._sizes.pop(app, None)
         self._opened[listed["id"]] = opened[1], said, [b64 for m in shown for b64 in pictures_of(parts_of(m.get("content")))]
         self._handed = listed["id"]
         return listed
@@ -1942,6 +1947,7 @@ class LiveBrain:
             size = picture_size(pictures[-1]) if pictures and known else None
             if size is not None:
                 self._sizes[same[0]] = size
+                self.opened(self._opened_as[call_id], same[0])
                 self._looks[same[0]] = hashlib.sha256(pictures[-1].encode()).hexdigest()
         return "\n".join([*[RENUMBERED_SAID][:RENUMBERED_SAID in text], OPENED_AS.format(app=same[0], name=name) if sure else OPENED_UNSURE,
                           *[NO_WINDOW_YET][:sure and self._windows.get(same[0], 0) is None],

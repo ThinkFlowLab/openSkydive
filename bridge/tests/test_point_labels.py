@@ -21,6 +21,7 @@ from openskydive_bridge.point_labels import GivenPictures, PointLabels, Seen, pi
 from openskydive_bridge.real_agent import RealAgent, _slow, screen
 from openskydive_bridge.window_frames import RULERS
 
+from .test_live_brain import SYSTEM, TOOLS, act, brain, result
 from .test_session import Overlay
 
 SIZE = (1280, 800)
@@ -384,6 +385,69 @@ async def test_a_click_of_the_live_brain_is_asked_about(window):
     click = translate("click", {"app": 1, "title": "Add", "at": [478, 426]}, (900, 700), window=window)["code"]
     _, question = await until_asked(PageAgent(page := TwoWindows("加急 +¥30", "加急 +¥30"), look, click))
     assert question is not None and page.pressed == []
+
+
+class Desk(Page):
+    listed = "gnome-terminal-server"
+
+    def run(self, code):
+        if "list_apps()" in code:
+            return [{"type": "text", "text": f"app=2 '{self.listed}' (running) \u00b7 1 window 'Page'"}]
+        blocks = super().run(code.replace('view="both"', 'view="image"'))
+        said = blocks[0]["text"].split("\n", 1)[1]
+        head = f'Window 0, App: "{self.listed}"\nImage: Window 0\nTree: full\n0 window Page\n\t1 image Board\n'
+        blocks[0]["text"] = "Action [dispatched]\n" * (".click(" in code) + head + said
+        return blocks
+
+    async def call(self, name, inputs):
+        out = await super().call(name, inputs)
+        out.data["content"] = "\n".join(block["text"] for block in out.data["mcp_result"]["content"] if block["type"] == "text")
+        return out
+
+
+class LiveAgent(PageAgent):
+    def __init__(self, page, *replies):
+        super().__init__(page)
+        self.page = page
+        self.brain = brain([[reply] for reply in replies])
+        self.brain.opened = self._pictures.also
+
+    async def run(self, query, conversation_id, on_event, authorize):
+        self._on_event, self._authorize = on_event, authorize
+        history = [SYSTEM, {"role": "user", "content": query}]
+        while not self.page.pressed:
+            call = (await self.brain.ask(history, TOOLS)).calls[0]
+            checked = await screen(dict(call["args"]), authorize, element_check=self._element_check())
+            if isinstance(checked, Call):
+                data = (await self.toolkit.call("computer_use", checked.arguments)).data
+                shown = [block["data"] for block in data["mcp_result"]["content"] if block["type"] == "image"]
+                history += result(call["id"], data["content"], *shown[-1:])
+            else:
+                self.notes.append(checked)
+                history += result(call["id"], checked)
+        return "done"
+
+
+OPENS = act(1, "open", app_name="Terminal", title="Open Terminal")
+POINTS = act(2, "click", app=2, title="Add one more", at=[618, 356])
+
+
+@pytest.mark.parametrize("first", [OPENS, {**OPENS, "args": {**OPENS["args"], "app_name": "gnome-terminal-server"}}, act(1, "look", app=2)])
+async def test_the_first_live_click_at_a_point_after_an_open_is_asked_about_as_after_a_look(first):
+    _, question = await until_asked(LiveAgent(page := Desk("Pay $30"), first, POINTS))
+    assert "Pay $30" in str(question.fields["question"]) and page.pressed == []
+    _, question = await until_asked(agent := LiveAgent(page := Desk("9"), first, POINTS))
+    assert question is None and page.pressed == ["9"] and page.reads == 1 and agent.notes == []
+
+
+def test_a_number_told_for_an_app_has_the_pictures_the_app_was_opened_with():
+    given = GivenPictures()
+    given.given(LOOK, {}, PICTURE, 1)
+    given.also("Counter", 3)
+    given.also("Another", 4)
+    assert given.of(3, 1) == given.of("Counter", 1) != [] and given.of(4, 1) == [] and given.of(3, 2) == []
+    given.given(LOOK.replace('"Counter"', "3"), {}, SimpleNamespace(data={"mcp_result": {"content": picture((9, 9), 0, "")}}), 1)
+    assert given.of("Counter", 1) == [] and given.of(3, 1)[0].size != DELIVERED
 
 
 @pytest.mark.parametrize("look, window", [(LOOK, 1), (OTHER, 0)])
