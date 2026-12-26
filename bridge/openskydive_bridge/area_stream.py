@@ -47,8 +47,7 @@ import re
 import subprocess
 import sys
 import time
-
-from PIL import Image
+from typing import Any
 
 from . import screen_stream, shell_ui
 from .frame_source import Refused, WindowChanged, Shot
@@ -171,12 +170,14 @@ class WindowStream:
         self._last = (frame.seq, image)
         return Shot(image, self._monotonic() - since, frame.seq)
 
-    def _whole(self, frame) -> Image.Image:
+    def _whole(self, frame) -> Any:
         """The frame at the window's size. A window that extends past its display comes cut at the edge (Windows): the
         part that is not on the display is black, so that every position in the picture stays the window's own."""
         image, window = frame.image(), getattr(frame, "window", None)
         if window is None or getattr(frame, "mode", None) != "region" or frame.region[2:] == window.size:
             return image
+        from PIL import Image
+
         whole = Image.new(image.mode, (round(window.width * frame.scale[0]), round(window.height * frame.scale[1])))
         x, y = frame.from_screen(*window.origin)
         whole.paste(image, (round(-x), round(-y)))

@@ -20,7 +20,7 @@ from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
 from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ,
-                        WINDOW_FOR_KEYS, IdLedger, one_app, plan_app, shows_window)
+                        WINDOW_FOR_KEYS, IdLedger, names_a_window, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -299,9 +299,12 @@ class RealAgent:
                    **({"opened": True, "only": hint.only} if opening else {}),
                    **({"cut": True} if preparing.cut else {}), **seen)
         content = _content(output)
+        opened = ok and (sys.platform != "win32" or names_a_window(content))
         if opening and content.strip():
-            content += (open_first.OPENED_NOTE if ok else open_first.UNFINISHED_NOTE).format(app=app)
-        if opening and ok and hint.only:
+            note = (open_first.OPENED_NOTE if opened else open_first.NO_WINDOW_NOTE if ok else
+                    open_first.UNFINISHED_NOTE)
+            content += note.format(app=app)
+        if opening and opened and hint.only:
             self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
         # A reply with nothing in it is not given: some providers refuse an empty tool result.
