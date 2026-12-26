@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import code_loop, undo_recording
-from openskydive_bridge.arbiter import pause_button
+from openskydive_bridge.arbiter import pause_button, resume_button
+from openskydive_bridge.id_ledger import STALE_IDS
 from openskydive_bridge.live_brain import translate
 from openskydive_bridge.plan_steps import Expect, Step, step_code
 from openskydive_bridge.real_agent import RealAgent
@@ -33,7 +34,7 @@ SAVE = 'computer.app("Shop").element(9).click()'
 
 
 class Window:
-    """The driver with one window: it runs the code of each call, one at a time, and notes what read or changed a field."""
+    """The driver with one window. As the real one it runs one call at a time, a reset too, and keeps every name a call leaves."""
 
     def __init__(self):
         self.fields = {5: "", 6: "1", 7: "hunter2", 8: "hunter3", 10: "", 12: "Dear Ada", 13: "first line\nsecond line", 14: "long " * 60}
@@ -48,6 +49,7 @@ class Window:
         self.resets = 0
         self.success = True
         self._one = asyncio.Lock()
+        self.names = {"computer": self}
 
     def app(self, name):
         if name not in ("Shop", 7):
@@ -73,14 +75,14 @@ class Window:
     def _run(self, code):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            exec(code, {"computer": self})  # noqa: S102 - code of these tests
+            exec(code, self.names)  # noqa: S102 - code of these tests
         return out.getvalue()
 
     async def connection_call(self, name, inputs):
-        if name != "computer_use":
-            self.resets += 1
-            return SimpleNamespace(isError=False)
         async with self._one:
+            if name != "computer_use":
+                self.resets += 1
+                return SimpleNamespace(isError=False)
             self.reading.set()
             if self.reads_until is not None:
                 await self.reads_until.wait()
@@ -226,6 +228,16 @@ async def test_a_read_that_fails_costs_the_typing_nothing(why):
     assert task.undo.fields == [] and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
 
 
+async def test_the_reads_leave_no_name_and_change_none_of_the_model_s():
+    # The driver keeps a call's names for the next call: a name of ours would send the model's text to another field.
+    task = Task()
+    await task.step("number = 6\npage = 'mine'\nfield = 5", "Plan")
+    before = dict(task.window.names)
+    await task.step(NAME + '\ncomputer.app("Shop").element(number).type_text("2")')
+    assert task.window.fields[5] == "Ada" and task.window.fields[6] == "12"
+    assert task.window.names == before
+
+
 async def test_after_a_failed_read_the_rest_of_the_request_is_not_read():
     task = Task()
     task.window.fails = True
@@ -236,43 +248,52 @@ async def test_after_a_failed_read_the_rest_of_the_request_is_not_read():
     assert [entry.identity for entry in task.undo.not_kept] == ["text field Name", "text field Gears"]
 
 
-async def test_a_slow_read_does_not_hold_up_or_repeat_the_typing_and_is_not_cancelled(monkeypatch):
-    # A cancelled read has the driver reset, which numbers the elements anew: the typing would then miss its field.
+async def test_a_slow_read_ends_before_the_typing_is_sent_and_takes_none_of_its_time(monkeypatch):
     monkeypatch.setattr(undo_recording, "SLOW_S", 0.02)
+    monkeypatch.setattr(code_loop, "INPUT_CALL_LIMIT", 0.05)  # shorter than the read
     task = Task()
     task.window.reads_until = asyncio.Event()
     typing = asyncio.ensure_future(task.step(NAME))
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.15)
+    assert task.window.did == [], "the typing waits"
     task.window.reads_until.set()
-    task.window.reads_until = None
     out = await asyncio.wait_for(typing, 1)
-    assert out.success and task.window.fields[5] == "Ada"
-    assert [did for did in task.window.did if did[0] == "typed"] == [("typed", 5)]
+    assert out.success and task.window.did == [("read", 5), ("typed", 5)]
     assert task.agent.session == 0 and task.window.resets == 0
-    assert task.kept == [] and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
-    await task.step('computer.app("Shop").element(6).type_text("2")')  # the read did end: the next call is read again
-    assert [(f.before, f.after) for f in task.undo.fields] == [("1", "12")]
+    assert task.undo.stopped, "a slow app is not read again for this request"
+    assert task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
 
 
-async def test_a_slow_read_after_the_typing_does_not_hold_up_its_result(monkeypatch):
-    monkeypatch.setattr(undo_recording, "SLOW_S", 0.02)
-    task = Task()
-    task.window.slow_after_typing = True
-    out = await asyncio.wait_for(task.step(NAME), 1)
-    assert out.success and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
-    assert task.undo.stopped, "no more reads while one is still going"
-    task.window.reads_until.set()
-
-
-async def test_a_pause_during_the_read_keeps_the_text_from_being_typed():
+async def test_a_read_the_driver_never_answers_ends_in_a_reset_and_nothing_is_typed_by_an_old_number(monkeypatch):
+    monkeypatch.setattr(code_loop, "READ_CALL_LIMIT", 0.05)
     task = Task()
     task.window.reads_until = asyncio.Event()
+    out = await asyncio.wait_for(task.step(NAME), 2)
+    assert not out.success and out.error.startswith(STALE_IDS) and task.window.fields[5] == ""
+    assert task.agent.session == 1 and task.window.resets == 1
+
+
+async def test_a_read_the_driver_never_answers_after_the_typing_does_not_lose_its_result(monkeypatch):
+    monkeypatch.setattr(code_loop, "READ_CALL_LIMIT", 0.05)
+    task = Task()
+    task.window.slow_after_typing = True
+    out = await asyncio.wait_for(task.step(NAME), 2)
+    assert out.success and [did for did in task.window.did if did[0] == "typed"] == [("typed", 5)]
+    assert task.undo.stopped and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
+
+
+@pytest.mark.parametrize("goes_on", [False, True])
+async def test_a_pause_during_the_read_takes_effect_at_once_and_nothing_is_typed(goes_on):
+    task = Task()
+    task.window.reads_until = asyncio.Event()  # and the read never ends by itself
     typing = asyncio.ensure_future(task.step(NAME))
     await task.window.reading.wait()
     task.arbiter.signal(pause_button("Paused"), running=True)
-    task.window.reads_until.set()
-    out = await asyncio.wait_for(typing, 2)
-    assert not out.success and task.window.fields[5] == ""
+    if goes_on:
+        task.arbiter.signal(resume_button(), running=True)
+    out = await asyncio.wait_for(typing, 1)
+    assert not out.success and task.window.fields[5] == "" and task.window.resets == 1
+    assert "may have" not in out.error, "nothing was sent"
     assert task.undo.fields == [] and task.undo.not_kept == []
 
 
@@ -315,15 +336,23 @@ async def test_an_error_in_finding_what_to_read_does_not_stop_the_typing(caplog)
 
 async def test_a_stop_during_the_read_after_the_typing_says_the_text_is_unsure():
     task = Task()
-    task.window.slow_after_typing = True
+    task.window.slow_after_typing = True  # it never ends by itself
     typing = asyncio.ensure_future(task.step(NAME))
     while task.window.reads_until is None:
         await asyncio.sleep(0)
     await task.window.reading.wait()
     typing.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await typing
+        await asyncio.wait_for(typing, 1)
     assert task.kept == [] and task.undo.not_kept == [NotKept("text field Name", Why.CUT)]
+
+
+async def test_a_field_that_empties_itself_when_the_message_is_sent_is_read_once_after_it():
+    task = Task()
+    task.window.names["sent"] = lambda: task.window.fields.update({5: ""})
+    await task.step(NAME + '\ncomputer.app("Shop").element(5).press_key("Return")\nsent()', "Send it")
+    assert task.window.did == [("read", 5), ("typed", 5), ("pressed", 5), ("read", 5)]
+    assert task.kept == [] and task.undo.others == ["Send it"]
 
 
 async def test_typing_the_driver_says_failed_is_kept_if_the_field_changed():
@@ -346,7 +375,7 @@ async def test_the_run_log_gets_the_time_of_both_reads_and_the_number_of_fields_
     monkeypatch.setattr(undo_recording, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     task = Task()
     await task.step(NAME)
-    assert [fields for event, fields in task.marks if event == "undo_read"] == [{"ms": 30.4, "fields": 1}]
+    assert [fields for event, fields in task.marks if event == "undo_read"] == [{"ms": 30.4, "fields": 1, "stopped": False}]
 
 
 @pytest.mark.parametrize("undo", [None, UndoLog()])

@@ -18,6 +18,7 @@ def live(**args):
     return translate("type", {"app": 7, "title": "Name", "text": "Ada", **args}, None)["code"]
 
 
+NAME = 'computer.app(7).element(5).type_text("Ada")'
 FUSED = ('app = computer.app(7)\nimport time\napp.element(5).type_text("Ada")\napp.element(6).type_text("2")')
 
 
@@ -34,6 +35,7 @@ FUSED = ('app = computer.app(7)\nimport time\napp.element(5).type_text("Ada")\na
     pytest.param('computer.app(7).element(5, window=0).type_text("Ada")', [], True, id="with an option"),
     pytest.param('computer.app(7).element(5).type_text("a")\ncomputer.app(8).element(6).type_text("b")', [], True, id="two apps"),
     pytest.param("computer.app(7).element(5).click()", [], True, id="a click"),
+    pytest.param(NAME + '\ncomputer.press_key("Return")', [], True, id="and a key to the app in front"),
     pytest.param("computer.app(7).element(5).type_text(", [], True, id="no Python"),
 ])
 def test_the_fields_a_call_types_into_and_whether_it_does_more(code, fields, other):
@@ -78,9 +80,11 @@ def test_an_answer_that_is_no_text_is_not_read():
     *((words, True) for words in (
         "text field Name, Protected: true",  # the mark the driver writes on all three systems
         "安全文本栏 (text-input) Anmeldung", "secure text field Login", "text field New password", "text field user_password",
-        "entry Passwort", "文本栏 密码", "entry पासवर्ड", "edit PIN", "text field CVV")),
+        "entry Passwort", "文本栏 密码", "entry पासवर्ड", "edit PIN", "text field CVV", "text field Passwd", "edit pwd",
+        "text field Confirm pass", "text field Security code", "entry One-time code", "文本栏 验证码",
+        'text field Description: Password, Value: ""')),
     *((words, False) for words in (
-        "text field Name", 'text field Shipping, Value: "my password is old"', "entry Opinion")),
+        "text field Name", 'text field Shipping, Value: "my password is old"', "entry Opinion", "text field Passenger", "text field Compass")),
 ])
 def test_a_field_that_may_hold_a_password_is_told_by_its_mark_or_its_name(words, secret):
     assert may_be_secret(["text field Name", words]) is secret
@@ -167,7 +171,7 @@ def test_steps_into_one_field_keep_the_text_from_before_the_first(steps, kept):
     assert [(f.before, f.after) for f in log.fields] == kept
 
 
-def test_the_record_is_bounded_says_so_and_can_be_cleared():
+def test_the_record_is_bounded_and_says_so():
     log = UndoLog()
     for number in range(MAX_FIELDS + 5):
         log.add(field("", "x", number=number))
@@ -176,6 +180,3 @@ def test_the_record_is_bounded_says_so_and_can_be_cleared():
     assert len(log.fields) == len(log.not_kept) == len(log.others) == MAX_FIELDS
     assert (log.fields[0].key, log.not_kept[0], log.others[0]) == ((0, 0), NotKept("text field N", Why.UNREAD), "Click")
     assert log.dropped
-    log.stopped = True
-    log.clear()
-    assert (log.fields, log.not_kept, log.others, log.stopped, log.dropped) == ([], [], [], False, False)

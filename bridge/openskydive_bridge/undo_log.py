@@ -17,7 +17,7 @@ from typing import Mapping, Sequence
 
 from .app_bindings import resolve
 from .element_labels import MAX_LABEL, identity, own_words
-from .gate import _PASSWORD_ELSEWHERE, _PASSWORD_HINDI, input_taken
+from .gate import _PASSWORD_ELSEWHERE, _PASSWORD_HINDI, input_taken, takes_over_input
 from .plan_steps import _SECRET, MAX_TYPE_CHARS, app_handle, type_length
 from .quoted_text import unquoted
 
@@ -25,7 +25,9 @@ MAX_FIELDS = 50  # of each kind of entry, for one request
 MAX_READ = 4096  # characters of a field that are read; a longer text is not kept
 KEEP_S = 600.0  # seconds that the texts stay after their request ended
 
-_PASSWORD_NAME = re.compile(r"pass(?:word|code|phrase)|(?<![a-z])(?:pin|cvv|cvc)(?![a-z])", re.IGNORECASE)
+_PASSWORD_NAME = re.compile(
+    r"pass(?:word|wd|code|phrase)|(?<![a-z])(?:pass|pwd|pin|cvv|cvc|otp)(?![a-z])"
+    r"|(?:security|verification|one[- ]time) code|验证码|驗證碼|安全码", re.IGNORECASE)
 # A control for longer, maybe formatted text, whose formatting typing would not bring back.
 _AREA = re.compile(r"(?:text (?:entry )?area|document|文本区域?|文本输入区|文稿)(?!\w)", re.IGNORECASE)
 _NOT_TYPED = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # what the driver's type_text refuses (protocol/validation.py)
@@ -62,12 +64,9 @@ class NotKept:
 
 
 class UndoLog:
-    """The typing of one request. The session keeps one, and clears it when another request begins."""
+    """The typing of one request. The session keeps one, and lets go of it when another request begins."""
 
     def __init__(self) -> None:
-        self.clear()
-
-    def clear(self) -> None:
         self.fields: list[Field] = []
         self.not_kept: list[NotKept] = []
         self.others: list[str] = []  # titles of calls that sent other input
@@ -102,6 +101,8 @@ def typed_fields(code: str, names: Mapping[str, object]) -> tuple[list[tuple[int
         tree = ast.parse(code)
     except (SyntaxError, ValueError, RecursionError, MemoryError):  # as element_numbers
         return [], True
+    if takes_over_input(code):  # its keys go to the app in front, which was looked at just before: no read in between
+        return [], True
     apps: dict[int, set] = {}
     for element in resolve(code, dict(names)).elements:
         apps.setdefault(element.number, set()).add((element.app, element.options))
@@ -124,13 +125,15 @@ def _typed_into(node: ast.AST) -> int | None:
 
 
 def read_code(app: int | str, numbers: tuple[int, ...]) -> str:
-    """One read of these fields' whole texts. ``repr`` keeps each answer on a line of its own, whatever the text is."""
-    return (f"for number in {numbers!r}:\n"
+    """One read of these fields' whole texts. ``repr`` keeps each answer on a line of its own, whatever the text is. The
+    driver keeps the names of a call for the next one, the model's among them: this uses one of its own and deletes it."""
+    return (f"for osd_field in {numbers!r}:\n"
             "    try:\n"
-            f"        page = {app_handle(app)}.element(number).read_text(length={MAX_READ})\n"
-            '        print("OSD_FIELD", number, repr(page.text) if page.next is None else "LONG")\n'
+            '        print("OSD_FIELD", osd_field, (lambda page: repr(page.text) if page.next is None else "LONG")(\n'
+            f"            {app_handle(app)}.element(osd_field).read_text(length={MAX_READ})))\n"
             "    except Exception:\n"
-            '        print("OSD_FIELD", number, "UNREAD")')
+            '        print("OSD_FIELD", osd_field, "UNREAD")\n'
+            "del osd_field")
 
 
 def texts(answer: str) -> dict[int, str | None]:
@@ -158,7 +161,7 @@ def _shown_text(line: str) -> str | None:
 
 def may_be_secret(words: Sequence[str]) -> bool:
     """Whether a field may hold a password, by the driver's mark or by its name. One nothing is known of may."""
-    return not words or any(_SECRET.search(each) or _names_a_password(identity(each)) for each in words)
+    return not words or any(_SECRET.search(each) or _names_a_password(_SHOWN.sub("", each)) for each in words)
 
 
 def _names_a_password(name: str) -> bool:

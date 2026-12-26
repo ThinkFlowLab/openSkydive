@@ -674,22 +674,10 @@ class RealAgent:
         return ToolOutput(success=False, data={"content": note}, error=note)
 
     async def _recorded(self, inputs: Any, code: Any, send: Callable[[], Any]) -> Any:
-        """``send``'s outcome, with what the call typed over kept for an undo (undo_recording.py). The first read is
-        made here, after the yes, and ``limited`` still checks for a pause or a stop just before it sends."""
-        recording = None
-        try:
-            recording = self._recording(inputs, code)
-            if recording is not None:
-                await recording.before()
-        except asyncio.CancelledError:
-            recording.drop()
-            self._authorize.before_dispatch(cancelled=True)  # never sent: what the yes held is given back
-            raise
-        except Exception as error:  # noqa: BLE001 - keeping the text never stops the call
-            _LOG.warning("What this call types over is not kept: %s", type(error).__name__)
-            recording = None
-        if recording is None:
-            return await send()
+        """``send``'s outcome, with what the call typed over kept for an undo (undo_recording.py)."""
+        recording = await self._read_before(inputs, code)
+        if not isinstance(recording, Recording):
+            return await send() if recording is None else recording
         try:
             outcome = await send()
         except BaseException:
@@ -700,12 +688,33 @@ class RealAgent:
                 await recording.after(_content(outcome))
             elif outcome.started:
                 recording.cut()
-            else:
-                recording.drop()
         except Exception as error:  # noqa: BLE001 - the call ran: without its result the model would type again
             _LOG.warning("Keeping what was typed over failed: %s", type(error).__name__)
-        self._mark("undo_read", ms=round(recording.read_ms, 1), fields=len(recording.words))
+        self._mark("undo_read", ms=round(recording.read_ms, 1), fields=len(recording.words), stopped=recording.undo.stopped)
         return outcome
+
+    async def _read_before(self, inputs: Any, code: Any) -> Recording | Cut | None:
+        """The recording of this call, its fields read; None to send the call without one, a ``Cut`` not to send it. It comes
+        after the yes, and ``limited`` still checks for a pause or a stop just before it sends."""
+        authorize = self._authorize
+        try:
+            recording = self._recording(inputs, code)
+            if recording is None:
+                return None
+            await recording.before()
+        except asyncio.CancelledError:
+            authorize.before_dispatch(cancelled=True)  # never sent: what the yes held is given back
+            raise
+        except Exception as error:  # noqa: BLE001 - keeping the text never stops the call
+            _LOG.warning("What this call types over is not kept: %s", type(error).__name__)
+            return None
+        if self.session == recording.session:
+            return recording
+        # The read was cut and the driver reset, so the call's numbers are old: by a pause or a new instruction, or by its limit.
+        if note := authorize.before_dispatch():
+            return Cut(note, started=False)
+        authorize.before_dispatch(cancelled=True)
+        return Cut(STALE_IDS, started=False)
 
     def _recording(self, inputs: Any, code: Any) -> Recording | None:
         """What is to be kept of this call, or None: the run keeps nothing, or the call sends no input."""
@@ -717,7 +726,7 @@ class RealAgent:
         app = fields[0][0] if fields else ""
         return Recording(undo, str(inputs.get("title") or ""), app, authorize.app_name_of(code) if fields else None,
                          {number: authorize.labels_of(number) for _, number in fields}, did_more, self.session,
-                         self._bridge_look)
+                         lambda look: limited(lambda: self._bridge_look(look), look, authorize.held, worker=self._worker))
 
     def _rereads(self) -> bool:
         """Whether a call refused for its numbers is answered with a new read (a live brain looks again itself)."""

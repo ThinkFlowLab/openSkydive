@@ -75,6 +75,17 @@ async def test_private_mode_and_quitting_forget_the_typing(end):
     assert kept(overlay) == [] and overlay.session._undo_until is None  # noqa: SLF001
 
 
+async def test_a_call_under_way_when_private_mode_changes_leaves_nothing_behind():
+    overlay, logs = Overlay(Scripted(types("a", hangs=True, seen=(logs := [])))), logs
+    await overlay.start()
+    await asyncio.sleep(0.02)
+    await overlay.send("private_mode", on=False)
+    [log] = logs
+    log.add(Field("Shop", ("text field Name",), "Orders", "late", "Ada", (0, 6)))
+    assert kept(overlay) == [] and overlay.session._authorize.undo is None  # noqa: SLF001
+    await overlay.send("stop", task="t1")
+
+
 async def test_the_typing_is_forgotten_after_a_while_counted_from_its_own_request(monkeypatch):
     monkeypatch.setattr(session_module, "KEEP_S", 0.1)
     overlay = Overlay(Scripted(types("a"), types("b"), types("c")))

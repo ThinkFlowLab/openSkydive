@@ -1,40 +1,37 @@
 """The reads around one typing call that tell what it replaced (undo_log.py), for ``RealAgent._limited_call``.
 
-They cost the typing nothing but time. The driver runs one call after another, so typing that is sent while a read is
-still going waits behind it. A slow read is therefore left to end and never cancelled: a cancelled call has the driver
-reset, which numbers the elements anew, and the typing would miss its field.
+The driver runs one call after another and is reset when a call in it is cancelled. So each read ends before anything else
+is sent: typing that waited behind one would spend its own time limit there, and a pause would have to wait as well.
 """
 
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Awaitable, Callable
+from typing import Awaitable, Callable
 
+from .code_loop import Cut
 from .element_labels import identity
+from .plan_runner import Reply
 from .undo_log import Field, UndoLog, Why, read_code, texts, whole_or_why, why_not_read, window_title
 
-if TYPE_CHECKING:
-    from .plan_runner import Reply
-
-SLOW_S = 1.0  # how long a read is waited for
+SLOW_S = 1.0  # an app whose read takes longer is not read again for the same request
 AGAIN, AGAIN_S = 3, 0.15  # reads of a field that still shows its old text, and the time between them
 
 
 @dataclass
 class Recording:
-    """One call that types into fields of one app. ``look`` makes a read of the bridge's own."""
+    """One call that types into fields of one app. ``look`` makes a read of the bridge's own, ended by a pause or a stop."""
 
     undo: UndoLog
     title: str
     app: int | str  # as the code names it
     app_name: str | None  # as any driver process knows it
-    words: dict[int, list[str]]  # what each field typed into is known to show
+    words: dict[int, list[str]]  # what the run was shown of each field typed into
     did_more: bool  # whether the call sends other input too
     session: int
-    look: Callable[[str], Awaitable["Reply | str"]]
+    look: Callable[[str], Awaitable[Reply | Cut | str]]
     read_ms: float = 0.0
     _before: dict[int, str | None] = field(default_factory=dict)
-    _reading: asyncio.Future | None = None
 
     def __post_init__(self) -> None:
         self._left = {number: why_not_read(words) or (Why.APP_UNKNOWN if self.app_name is None else None)
@@ -63,15 +60,9 @@ class Recording:
 
     def cut(self) -> None:
         """The call was sent and did not end: how much of the text is there is not known."""
-        self.drop()
         self._note_what_is_not_read()
         for number in self._open:
             self.undo.leave_out(self._name(number), Why.CUT)
-
-    def drop(self) -> None:
-        """The call is over or was never sent, and the driver is reset or about to be: nothing waits for a read now."""
-        if self._reading is not None:
-            self._reading.cancel()
 
     def _note_what_is_not_read(self) -> None:
         if self.did_more:
@@ -84,36 +75,27 @@ class Recording:
         return identity(self.words[number][0]) if self.words[number] else ""
 
     async def _now(self) -> dict[int, str | None]:
-        """The fields after the call, read again while one still shows its old text: an app may show the new one late."""
+        """The fields after the call. One that still shows its old text is read again, as an app may show the new one late;
+        not after other input, which may have emptied it (a message sent)."""
         now = await self._read()
-        for _ in range(AGAIN):
-            if not any(now.get(number, "") == text for number, text in self._before.items() if text is not None):
+        for _ in range(0 if self.did_more else AGAIN):
+            if not any(text is not None and now.get(number) == text for number, text in self._before.items()):
                 break
             await asyncio.sleep(AGAIN_S)
             now = await self._read()
         return now
 
     async def _read(self) -> dict[int, str | None]:
-        """The texts of the fields that may be read; empty when a read failed or is still going."""
+        """The texts of the fields that may be read; empty when a read failed."""
         if not self._open or self.undo.stopped:
             return {}
         started = time.monotonic()
-        self._reading = reading = asyncio.ensure_future(self.look(read_code(self.app, tuple(self._open))))
-        await asyncio.wait({reading}, timeout=SLOW_S)
-        self.read_ms += (time.monotonic() - started) * 1000
-        said = _said(reading) if reading.done() else None
-        self.undo.stopped = said is None
-        if not reading.done():
-            reading.add_done_callback(self._ended_late)
-        return texts(said or "")
-
-    def _ended_late(self, reading: asyncio.Future) -> None:
-        self.undo.stopped = _said(reading) is None
-
-
-def _said(reading: asyncio.Future) -> str | None:
-    """What a read that ended says; None when it failed or was refused."""
-    if reading.cancelled() or reading.exception() is not None:
-        return None
-    reply = reading.result()
-    return reply.text if not isinstance(reply, str) and reply.ok else None
+        try:
+            reply = await self.look(read_code(self.app, tuple(self._open)))
+        except Exception:  # noqa: BLE001 - as a read that failed: the typing goes on, and the run log says so
+            reply = None
+        took = time.monotonic() - started
+        self.read_ms += took * 1000
+        answered = isinstance(reply, Reply) and reply.ok
+        self.undo.stopped = took > SLOW_S or not answered
+        return texts(reply.text) if answered else {}

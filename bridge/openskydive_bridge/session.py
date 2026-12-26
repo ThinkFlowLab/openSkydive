@@ -1137,7 +1137,9 @@ class Session:
         if self._undo_until is not None:
             self._undo_until.cancel()
         self._undo_until = None
-        self._undo.clear()
+        self._undo = UndoLog()  # not emptied: a call still under way keeps its text in the old one, which goes with it
+        if self._authorize is not None:
+            self._authorize.undo = None
 
     def _hold_at_start(self, said_before: str | None) -> None:
         """The user said 停 to the task before it began: it begins held ("继续" lets it go). Or they are speaking now."""
