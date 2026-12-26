@@ -248,9 +248,8 @@ class _Steps:
             raise _NotDone
         return _text(ran)
 
-    async def _run(self, title: str, code: str, always_ask: bool = False) -> StepExecution:
-        return await run_step(self.driving.desktop, self.driving.worker, title, code, self.on_event, self.authorize,
-                              always_ask=always_ask)
+    async def _run(self, title: str, code: str, **asks: bool) -> StepExecution:
+        return await run_step(self.driving.desktop, self.driving.worker, title, code, self.on_event, self.authorize, **asks)
 
 
 def _only_at(mark: str) -> str:

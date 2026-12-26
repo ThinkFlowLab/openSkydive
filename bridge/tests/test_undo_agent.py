@@ -264,6 +264,26 @@ async def test_a_window_whose_title_the_driver_does_not_give_is_asked_about_with
     assert question.fields["question"] == 'Put back the text in "Name"?' and desktop.typed == [("Name", "")]
 
 
+async def test_five_windows_are_all_looked_through_and_need_no_question():
+    boxes = [Box("Name", "Ada" if at == 4 else "") for at in range(5)]
+    async with bar(UndoDesktop({"Shop": [Window("Orders", [box]) for box in boxes]}), [kept("x")]) as said:
+        assert (await said.says()).type == "done"
+    assert boxes[4].text == "x"
+
+
+async def test_the_title_in_the_driver_s_header_counts_before_the_first_element_s_name():
+    desktop, whole = shop(Box("Name", "Ada"), title="Something else"), UndoDesktop.call
+
+    async def with_its_title(title, code):
+        answer = await whole(desktop, title, code)
+        answer["content"][0]["text"] = answer["content"][0]["text"].replace("Window 0, App:", 'Window 0: "Orders", App:')
+        return answer
+
+    desktop.call = with_its_title
+    async with bar(desktop, [kept()]) as said:
+        assert (await said.says()).type == "done"
+
+
 async def test_with_more_windows_than_it_looks_through_it_asks():
     boxes = [Box("Name", "Ada" if at in (0, 6) else "") for at in range(7)]
     desktop = UndoDesktop({"Shop": [Window("Orders", [box]) for box in boxes]})
@@ -304,9 +324,15 @@ async def test_a_change_made_while_the_question_was_open_is_seen():
 
 
 async def test_an_app_that_does_not_take_the_text_is_told_about(monkeypatch):
-    monkeypatch.setattr("openskydive_bridge.undo_agent.AGAIN_S", 0)
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr("openskydive_bridge.undo_agent.asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": sleep}))
     async with bar(shop(Box("Name", "Ada"), keeps_text=True), [kept("x")]) as said:
         ended = await said.says()
+    assert waits == [0.15, 0.3, 0.6, 1.2], "it waits longer each time, as an app may show the text late"
     assert (ended.type, said.desktop.typed) == ("failed", [("Name", "x")])
     assert words(ended) == 'Not sure that the old text is back: "Name". Please look at it.'
 
