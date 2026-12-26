@@ -5,6 +5,7 @@ import base64
 import contextlib
 import io
 from collections.abc import Callable
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -268,6 +269,18 @@ async def test_a_refused_second_turn_does_not_go_to_the_agent(monkeypatch):
     await said.session.close()
 
 
+@pytest.mark.parametrize("looks, turns, asked", ((1, 0, 1), (2, 0, 1), (3, 1, 0), (4, 2, 0)))
+async def test_a_small_window_that_stays_in_front_leaves_it_to_the_agent_until_a_turn_was_sent(monkeypatch, looks, turns, asked):
+    """Chrome's window for a new bookmark, where nothing can bring the page's window to the front."""
+    left = [CHROME] * looks
+    small = replace(CHROME, small_window=8)
+    browser = Browser(moves_at=())
+    said = Conversation(monkeypatch, "darwin", Desktop(browser), instant_target=lambda: left.pop(0) if left else small)
+    await said.say("scroll down")
+    assert (len(browser.scrolled), len(said.planner.queries)) == (turns, asked)
+    await said.session.close()
+
+
 async def test_a_turn_without_a_picture_after_it_is_told_as_unsure(monkeypatch):
     class Blind(Browser):
         def give_out(self) -> list[dict]:
@@ -452,8 +465,12 @@ LINE = (100, 300, 400, 312)
     ((LINE, (700, 150, 900, 215)), (LINE,), False),  # Chrome's small window with the zoom is gone
     ((LINE,), (LINE, (50, 300, 52, 320)), False),  # a caret
     ((LINE,), (LINE, (0, 0, 900, 140)), False),  # the browser's bars
-    ((LINE,), (LINE, (0, 605, 900, 638)), False),  # the driver's ruler
-), ids=("nothing", "a line of the page", "a small window", "a caret", "the bars", "the ruler"))
+    ((LINE,), (LINE, (1001, 0, 1064, 638)), False),  # the driver's rulers
+    ((LINE,), (LINE, (0, 602, 900, 638)), False),
+    ((), ((0, 200, 1, 500),), True),
+    ((), ((100, 300, 400, 390),), False),
+    ((), ((100, 300, 400, 391),), True),
+), ids=("nothing", "a line of the page", "a small window", "a caret", "the bars", "the ruler", "the ruler below", "the left edge", "too short", "enough"))
 def test_only_a_change_over_enough_of_the_page_counts_as_moving(before, after, moved):
     assert page_moved(window_with(*before), window_with(*after)) is moved
 

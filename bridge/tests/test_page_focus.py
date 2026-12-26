@@ -104,8 +104,9 @@ def test_a_button_counts_only_inside_a_page(asked, kinds, kind):
         [*(f"element {n} released" for n in range(len(kinds))), *["walker released"] * (kinds[0] != PAGE), "automation released"])
 
 
-def test_a_page_without_an_end_is_not_looked_through_for_ever(asked):
-    assert asked(Automation(BUTTON, *[GROUP] * 150, PAGE)) == page_focus.ELSEWHERE
+@pytest.mark.parametrize("levels, kind", ((98, BUTTON), (99, page_focus.ELSEWHERE)))
+def test_a_page_without_an_end_is_not_looked_through_for_ever(asked, levels, kind):
+    assert asked(Automation(BUTTON, *[GROUP] * levels, PAGE)) == kind
 
 
 @pytest.mark.parametrize("windows, kind", (

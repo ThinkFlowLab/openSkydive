@@ -26,16 +26,16 @@ from .instant import (
     InstantStep,
     InstantTiming,
     abort_message,
+    shown_step,
     turn_step,
 )
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 from .page_focus import PageFocus
-from .page_wheel import NO_PICTURE, ON_A_NUMBER, PLACES, Seen, page_moved, picture_in
+from .page_wheel import ON_A_NUMBER, PLACES, Seen, page_moved, picture_in
 from .run_log import RunLog
 
 
-NOT_THE_PAGE = "a control has the keyboard"  # why a step was not sent; the request then goes to the agent
 # The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
 NOT_FOUND = frozenset({"missing", "incomplete"})
 
@@ -138,8 +138,6 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
 
 def _not_sent(step: InstantStep, note: str) -> str:
     """What the person is told of a step that was not run. A note without a code is written for a model."""
-    if note == NOT_THE_PAGE:
-        raise WindowNotFound("not_the_page")
     if isinstance(note, Message):
         return note
     if note == NOT_RUN["act"]:
@@ -166,6 +164,10 @@ def _kind(said: str) -> str | None:
 
 def _chain(error: Exception) -> str:
     return "\n".join(f"{type(cause).__name__}\n{cause}" for cause in causes(error))
+
+
+class LeftToTheAgent(Message):
+    """What the last look before the step found: nothing was sent, and the request goes to the agent."""
 
 
 class InstantAgent:
@@ -295,7 +297,7 @@ class InstantAgent:
             if refused is not None or not self._step.needs_the_page:
                 return refused
             if self._focus is None or not await self._focus.keys_scroll():
-                return NOT_THE_PAGE
+                return LeftToTheAgent("done.unsure")
             return await self._target_refused()  # what has the keyboard can take a while to be known
 
         return look
@@ -310,18 +312,20 @@ class InstantAgent:
         except WindowNotFound as error:
             if self._hand_over is None:
                 return self._worker.told(abort_message(str(error), cjk=self._step.cjk))
-            self._handed_over = True
+        self._handed_over = True
         return await self._hand_over(conversation_id, on_event, authorize)
 
     async def _run_steps(self, on_event: OnEvent, authorize: Authorize) -> str:
         """The one step, or a look at the window and then the turn of the wheel. A turn that the driver refused is made once more
         after a new look. Outside Act nothing is looked at, and the turn is only shown."""
-        if self._step.turn is not None and self._mode != "act":
-            self._step = turn_step(self._step, Seen(0, 0, NO_PICTURE, 0))
+        if self._mode != "act":
+            self._step = shown_step(self._step)
         looked_again = False
         while True:
             try:
                 ended = await self._run_step(on_event, authorize)
+                if isinstance(ended, LeftToTheAgent):
+                    raise WindowNotFound("not_foreground")
             except WindowNotFound:
                 if self._step.seen is not None and self._step.seen.place > 0:
                     return self._worker.told(self._step.sent_summary)  # the turn before this one was sent

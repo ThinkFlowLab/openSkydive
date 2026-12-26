@@ -1,0 +1,107 @@
+What: on Windows keys, shortcuts, text and a paste for a browser window that would not get them are refused before anything is
+  sent, with "Effect: none". A browser runs all its windows on one thread. Chrome and Edge drop what is sent to one of them
+  while another one is in front, and the driver answered "dispatched". Firefox gives it to its window that was in front last,
+  whichever window it was for: text for a window at the back went into the page in front, and, behind another program, into the
+  page used last. A message sent without the driver does the same. The driver takes the highest Firefox window for the one used
+  last, leaving out the target's own panels and windows that always stay on top; when it cannot read the order of the windows,
+  it refuses.
+Limits: a Firefox window used last and then minimised is below the others, so keys for the highest one are not refused then.
+  Replacing the text of an element does not use keys and works as before.
+Default behaviour changed: yes, for input that was lost or reached another window than the one it was for: the call fails.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0066)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it has no window-directed keyboard on Windows)
+Upstream: TODO
+Remove when: the driver itself keeps such keys out of the other window, or the browsers do.
+Test: tests/native/windows/IntentTests.cs, and openSkydive's qa/live/browser_keys.py on a Windows desktop.
+
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index 205cb97..9d7be4e 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -414,9 +414,26 @@ namespace ComputerUse.Windows
+                 return focus == recipient.Handle || focus == IntPtr.Zero && (addressed || local != null || WindowOnly || shared);
+             }
+ 
++            // Chrome and Edge drop keys for a window of theirs while another one is in front. Firefox gives them to another.
++            bool TakesOwnKeys()
++            {
++                string name = Native.Class(root.Handle);
++                if (!ForegroundChord.Browser(name)) return true;
++                uint pid, thread = Native.GetWindowThreadProcessId(root.Handle, out pid);
++                Func<IntPtr, bool> sibling = h => Native.IsWindowVisible(h) && ForegroundChord.Browser(Native.Class(h)) &&
++                    Native.GetWindowThreadProcessId(h, out pid) == thread;
++                var front = Native.GetForegroundWindow();
++                if (name != "MozillaWindowClass") return front == root.Handle || !sibling(front);
++                return NativeTargetLayer.UsedLast(root.Handle, front, sibling, h => Native.GetWindow(h, 4),
++                    h => (Native.GetWindowLongPtr(h, -20).ToInt64() & 8) != 0, h => Native.GetWindow(h, 3), Native.IsWindow);
++            }
++
+             public void CheckRecipient(Request r, bool continuingElement = false)
+             {
+                 r.Check();
++                if (!TakesOwnKeys())
++                    throw new Failure("input_unavailable", "another window of this program takes the keys now, so nothing was sent; " +
++                        "type_text(text, replace=True) on an element of this window still works");
+                 if (pinnedEditor != null && (NativeReadStore.Runtime(pinnedEditor) != pinnedRuntime ||
+                     !Equals(NativeUiaBoundary.Property(pinnedEditor, AutomationElement.HasKeyboardFocusProperty, r), true)))
+                     throw new Failure("input_unavailable", "the local editor no longer receives the original input");
+diff --git a/os_adapter/windows/Sources/Runtime/NativeTargetLayer.cs b/os_adapter/windows/Sources/Runtime/NativeTargetLayer.cs
+index 01c7f08..7b8b7d5 100644
+--- a/os_adapter/windows/Sources/Runtime/NativeTargetLayer.cs
++++ b/os_adapter/windows/Sources/Runtime/NativeTargetLayer.cs
+@@ -24,6 +24,15 @@ namespace ComputerUse.Windows
+             return upper != IntPtr.Zero && FirstAbove(lower, previous, alive, h => h == upper) == upper;
+         }
+ 
++        // Firefox gives each key to the one of its windows that was in front last: the highest in the order, leaving out
++        // its own panels and those that always stay on top. An order that cannot be read is no yes.
++        internal static bool UsedLast(IntPtr target, IntPtr front, Func<IntPtr, bool> sibling, Func<IntPtr, IntPtr> owner,
++                                      Func<IntPtr, bool> topmost, Func<IntPtr, IntPtr> previous, Func<IntPtr, bool> alive)
++        {
++            return target == front || !sibling(front) && FirstAbove(target, previous, alive,
++                h => sibling(h) && owner(h) != target && !topmost(h)) == IntPtr.Zero;
++        }
++
+         // Zero is an observed top position. Null means we lost the walk.
+         static IntPtr? FirstAbove(IntPtr target, Func<IntPtr, IntPtr> previous, Func<IntPtr, bool> alive,
+                                   Func<IntPtr, bool> matches)
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index 2c72d19..cf89701 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -74,6 +74,26 @@ namespace ComputerUse.Windows
+             if (moving().HasValue || starts != 1) throw new Exception("retried a destroyed neighbor");
+         }
+ 
++        static void LastUsedWindow()
++        {
++            IntPtr one = new IntPtr(1), two = new IntPtr(2), onTop = new IntPtr(3), editor = new IntPtr(4), gone = new IntPtr(5), panel = new IntPtr(6);
++            Func<IntPtr, IntPtr, IntPtr[], bool> usedLast = (target, front, order) => NativeTargetLayer.UsedLast(target, front,
++                h => h == one || h == two || h == onTop || h == panel, h => h == panel ? one : IntPtr.Zero, h => h == onTop,
++                h => { int at = Array.IndexOf(order, h); return at < 1 ? IntPtr.Zero : order[at - 1]; }, h => h != gone);
++            Action<bool, string> check = (ok, what) => { if (!ok) throw new Exception("Window used last: " + what); };
++            check(usedLast(one, one, new[] { onTop, two, one }), "the window in front, whatever is above it");
++            check(!usedLast(one, two, new[] { two, one }), "another window of the program is in front");
++            check(!usedLast(one, onTop, new[] { onTop, one }), "one that stays on top is in front");
++            check(usedLast(one, editor, new[] { editor, one, two }), "the higher of two behind another program");
++            check(!usedLast(two, editor, new[] { editor, one, two }), "the lower of two behind another program");
++            check(!usedLast(two, editor, new[] { one, editor, two }), "another program between the two");
++            check(usedLast(one, editor, new[] { onTop, editor, one }), "one that stays on top was not used");
++            check(!usedLast(one, editor, new[] { gone, editor, one }), "an order that cannot be read");
++            check(usedLast(one, editor, new[] { editor, panel, one }), "a panel of its own above it");
++            check(!usedLast(two, editor, new[] { editor, panel, two }), "a panel of another window above it");
++            check(!usedLast(one, panel, new[] { panel, one }), "a panel of its own in front, which takes the keys");
++        }
++
+         static void ReadSubscriptions()
+         {
+             // Removing a handler can block for seconds when the application's
+@@ -1580,6 +1600,7 @@ namespace ComputerUse.Windows
+             catch (Failure error) { conflict = error.Code == "stale_target"; }
+             Require(conflict, "A changed live RuntimeId cannot borrow a new address");
+             TargetOrder();
++            LastUsedWindow();
+             HeldDragTests.Run();
+             AppHeldDragTests.Run();
+             ShellWindowTests.Run();

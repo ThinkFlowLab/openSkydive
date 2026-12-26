@@ -15,8 +15,6 @@ from .pointer import RULERS, png_size
 # the wheel, but some pages have a fixed strip there. The middle can hold a number field, which the wheel changes while it has the keyboard.
 PLACES = ((0.985, 0.6), (0.5, 0.6))
 _BELOW_THE_BARS = 0.25  # what changes above this part of the window can be the browser's own
-# Stands for the picture of a window that is not looked at, in Dry run and Guide.
-NO_PICTURE = base64.b64encode(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + bytes((0, 0, 1, 0)) * 2).decode()
 _FAR_ENOUGH = 0.15  # of the window's height; the shortest turn moves the page by more
 ON_A_NUMBER = "INSTANT_ON_A_NUMBER"
 

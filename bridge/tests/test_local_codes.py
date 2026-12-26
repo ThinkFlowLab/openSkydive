@@ -25,6 +25,7 @@ def reasons(folder: Path) -> dict[str, str | None]:
     env = {"OPENSKYDIVE_LOCATE_WEIGHTS": str(folder)}
     found = {
         "off": choose({"OPENSKYDIVE_LOCATE": "off"}), "choice": choose({"OPENSKYDIVE_LOCATE_BACKEND": "cuda"}),
+        "mlx elsewhere": choose({"OPENSKYDIVE_LOCATE_BACKEND": "mlx"}, system="win32", machine="AMD64", **HERE),
         "no files": choose(env, system="darwin", machine="arm64", **HERE),
         "nothing installed": choose(env, system="darwin", machine="arm64", **HERE | {"installed": lambda name: False}),
         "no gpu, nothing installed": choose(env, system="linux", machine="x86_64", **HERE | {"installed": lambda name: name == "torch", "gpu": lambda: False}),

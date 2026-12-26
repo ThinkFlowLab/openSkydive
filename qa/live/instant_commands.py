@@ -127,7 +127,7 @@ class Step:
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
     keyboard_in: str = ""  # the control of the page Two that gets the keyboard first (instant_pages.CONTROLS)
-    opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
+    opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
 
@@ -163,6 +163,7 @@ STEPS = (
     Step("go back", shows("Before")),
     Step("前进", shows("One")),
     Step("bookmark this page", shows("One"), opens_a_bubble=True, bookmarks=True),
+    Step("scroll down", scrolls("down")),  # with Chrome's small window still open on Windows
     Step("tab 3", shows("Three")),
     Step("select all", nothing),
     Step("copy that", nothing),

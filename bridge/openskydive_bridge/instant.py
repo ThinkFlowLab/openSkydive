@@ -31,11 +31,12 @@ from . import code_check, commands, driver_patches
 from .commands.shortcut import PageKey, Shortcut, Way, Wheel, chord_of, shown_keys
 from .driver_options import background_input
 from .foreground import (
-    instant_window, is_cloaked,
+    browser_window, instant_window, is_cloaked,
     Foreground,
     MacForeground,
     OWN_BUNDLE_ID,
     OWN_PROGRAM,
+    Window,
     WindowsShow,
     _BUNDLE_ID,
     _PID,
@@ -147,6 +148,7 @@ class Target:
     bridge process itself lacks Screen Recording permission for window titles.
     ``program`` is the program's file name without its ending (Windows). The driver finds every window by it, while the name
     it shows for a window is the app's ID when a browser runs with a profile of its own.
+    ``small_window`` is one of the browser's own in front of ``window``, such as the one of a new bookmark (Windows).
     ``driver_window`` is an optional pre-resolved driver window ref (for callers/tests).
     """
 
@@ -156,6 +158,7 @@ class Target:
     driver_window: int | None = None
     visible_count: int | None = None
     program: str | None = None
+    small_window: int | None = None
 
     @property
     def listed_as(self) -> str:
@@ -635,6 +638,13 @@ def _on_the_keyboard(chord: str | None, platform: str) -> str | None:
     return chord if platform == "win32" else None
 
 
+def target_of(command: Shortcut, target: Target | None) -> Target | None:
+    """None where a small window with a text field of its own is in front, and copy, paste and the like may mean that one."""
+    if target is not None and target.small_window is not None and command in commands.text.COMMANDS:
+        return None
+    return target
+
+
 def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Scope) -> bool:
     """False where the browser has other keys for the command, and where the driver's messages would press a plain Tab in a
     browser that is in front: on Windows without real keys, which Private mode does not use."""
@@ -682,6 +692,14 @@ def turn_step(look: InstantStep, seen: Seen) -> InstantStep:
     code = [*turn_lines(f"computer.app({app})", seen, turn.wheel, MARKER_PRESSED), f"print({json.dumps(MARKER_SENT)})"]
     return replace(look, title=turn.title, code="\n".join(code), turn=None, look=look, seen=seen,
                    bound_app=None if turn.shared_app is not None else seen.app_id)
+
+
+def shown_step(step: InstantStep) -> InstantStep:
+    """The step to show outside Act: the turn of the wheel in place of the look before it. Its script has no place, so that it could not run."""
+    if step.turn is None:
+        return step
+    code = f"computer.app({json.dumps(step.target.app)}).scroll({json.dumps(step.turn.wheel.direction)})"
+    return replace(step, title=step.turn.title, code=code, turn=None)
 
 
 def _looks_first(step: InstantStep, wheel: Wheel, shared_app: str | None) -> InstantStep:
@@ -1087,6 +1105,22 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
     return read
 
 
+def _window_for_keys(user32, front: int) -> tuple[int, int | None] | None:
+    """The window a command is for, and the small one of the browser's own that is in front of it."""
+    window = browser_window(user32, front)
+    if window is None or not instant_window(user32, window, is_cloaked):
+        return None
+    return int(window), None if window == front else int(front)
+
+
+def _under_the_bar(user32, listed: list[Window]) -> Window | None:
+    """The first window behind openSkydive's own. None when its program is not known, or a dialog of its own waits for an answer."""
+    for window, title, program in listed:
+        if program.casefold() != OWN_PROGRAM and instant_window(user32, window, is_cloaked):
+            return (window, title, program) if program and user32.IsWindowEnabled(window) else None
+    return None
+
+
 def _win_target_reader() -> TargetReader | None:
     user32, kernel32 = _user32(), _kernel32()
     if user32 is None or kernel32 is None:
@@ -1111,16 +1145,15 @@ def _win_target_reader() -> TargetReader | None:
             if hwnd:
                 name = show._program(hwnd)
                 if name and name.casefold() != OWN_PROGRAM:
-                    if not instant_window(user32, hwnd, is_cloaked):
+                    if (found := _window_for_keys(user32, hwnd)) is None:
                         return None
-                    return Target(app=_canonical(name), window=int(hwnd), title=_window_title(hwnd), program=name)
+                    window, small = found
+                    return Target(app=_canonical(name), window=window, title=_window_title(window), program=name, small_window=small)
                 if name and name.casefold() == OWN_PROGRAM:
-                    for win, title, prog in show._listed():
-                        if prog.casefold() == OWN_PROGRAM or not instant_window(user32, win, is_cloaked):
-                            continue
-                        if not prog:
-                            return None
-                        return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None), program=prog)
+                    if (found := _under_the_bar(user32, show._listed())) is None:
+                        return None
+                    win, title, prog = found
+                    return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None), program=prog)
             return None
         except (OSError, AttributeError, ValueError, TypeError):
             return None
