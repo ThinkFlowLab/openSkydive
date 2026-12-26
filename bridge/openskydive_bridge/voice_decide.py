@@ -20,7 +20,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import (has_sum, in_digits, is_english_yes, joined_signs, plus_to_compare, quote_differs,
+from .voice_numbers import (has_sum, in_digits, is_english_yes, is_foreign_go_on, joined_signs, plus_to_compare, quote_differs,
                             reads_two_ways, signs_kept, sums_to_compare, to_compare)
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
@@ -327,6 +327,26 @@ def _asks(text: str) -> bool:
     return any(q in unicodedata.normalize("NFKC", text) for q in "?؟¿")
 
 
+def _agrees(heard: Heard) -> bool:
+    """Whether what this computer heard (if anything) is within the cloud's transcript and asks nothing."""
+    return not heard.local.strip() or (_same_script(heard.local) in _same_script(heard.transcript)
+                                       and not _asks(heard.local))
+
+
+# What this computer may hear of a sentence that says not to go on, at any length: only for ``_cannot_tell``.
+_NOT_NOW = re.compile(r"[不别別勿没沒未甭等停]|禁止|取消|住手|中断|中斷|终止|終止|结束|結束|算了"
+                      r"|(?<![a-z])(?:no|not|never|nope|cannot|dont|[a-z]+n't|non|nein|nicht|nee|niet"
+                      r"|stop|wait|hold|pause|halt|hang on|later|quit|abort|cancel)(?![a-z])")
+
+
+def _cannot_tell(heard: Heard) -> bool:
+    """Whether this computer's recognizer only wrote noise, for a "go on" in a language it does not know ("BREDO JA" for
+    "Продолжай"). A no, a stop, a question, a word of the transcript or clearly more words are no noise."""
+    local, cloud = (unicodedata.normalize("NFKC", text).casefold().replace("’", "'") for text in (heard.local, heard.transcript))
+    return is_foreign_go_on(cloud) and not (_NOT_NOW.search(local) or _asks(local) or set(_EN.findall(local)) & set(_EN.findall(cloud))
+                                            or more_said(local, cloud))
+
+
 def _meant(heard: Heard, agrees: bool) -> bool:
     """Whether the ear's quote is the whole sentence. With no transcript, a resume alone may rest on this computer's
     hearing of the same whole sentence: two hearings agree (the user's decision, 2026-12-23)."""
@@ -365,8 +385,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
     proven = said and grounded(heard.evidence, heard.transcript)
     # An answer, a resume, an exit: the whole sentence, no question, and what this computer heard (if anything)
     # within it: "不可以" heard here, "可以" in the cloud, is no answer (#289, re-review S-2). Less ("CONTINU") is fine.
-    agrees = not heard.local.strip() or (_same_script(heard.local) in _same_script(heard.transcript)
-                                         and not _asks(heard.local))
+    # A resume alone goes by the cloud where the recognizer here cannot tell (the user's decision, 2026-12-26).
+    agrees = _agrees(heard) or kind == "resume" and _cannot_tell(heard)
     meant = _meant(heard, agrees)
     unmeant = NOT_GROUNDED if agrees else LOCAL_DIFFERS
     if kind == "pause":
