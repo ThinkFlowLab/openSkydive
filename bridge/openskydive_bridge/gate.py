@@ -12,6 +12,7 @@ from typing import Any
 from .driver_options import background_input
 from .protocol import MODES
 from .scope import Scope
+from .typed_text import TYPED, without_typed_text
 
 # Methods of the computer-use SDK that send input or change an application.
 INPUT_METHODS = (
@@ -714,6 +715,11 @@ def presses_keys(code: str) -> bool:
     return bool(_PRESS_KEY.search(code))
 
 
+# A password field, as the driver writes it in a tree.
+SECRET = re.compile(r"Protected: true|安全文本栏|secure text", re.IGNORECASE)
+_TYPES = re.compile(r"\b(?:" + "|".join((*TYPED, "press_key")) + r")\b")
+
+
 def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False) -> bool:
     """Whether the user should be asked before this call runs.
 
@@ -721,13 +727,15 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
     the elements the code names by number (Authorizer keeps it from the trees the run read): a button
     labelled Enviar asks with a title in any language. Not covered: an element named another way (by its
     text, a point, a number not written in this code), a key such as Return, a label in a language or with
-    words not above.
+    words not above. The text a step only types is no word for what it does (typed_text.py): typing into a password
+    field asks by the field.
     takes_over: the caller already counts this step as taking over (see Authorizer).
     kept: the code uses a name an earlier step left that may send input (kept_names.py).
     """
     if not _sends(code, kept):
         return False
-    return takes_over or takes_over_input(code) or risky_words(title) or risky_words(code) or risky_element(label)
+    return (takes_over or takes_over_input(code) or risky_words(title) or risky_words(without_typed_text(code))
+            or risky_element(label) or bool(_TYPES.search(code) and SECRET.search(label)))
 
 
 class Gate:

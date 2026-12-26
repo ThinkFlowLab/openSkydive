@@ -52,7 +52,8 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 
 For most apps, openSkydive judges whether a step is risky only from the words the agent uses to describe it. This
 catches most risky steps and misses some. Overwriting a file and closing without saving count as risky; a button that says
-only Replace does not, as in find and replace. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
+only Replace does not, as in find and replace. The text it types does not count: writing "please send it" in a note
+does not ask, and pressing Send does. Typing into a field that the app marks as a password field asks. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
 
