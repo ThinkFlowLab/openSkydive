@@ -371,6 +371,7 @@ REACT_MOST = 2  # relooks in a row the brain makes for a reset, before an action
 _SENT = re.compile(r"^Action \[(?:dispatched|verified)\]", re.M)
 _SENT_TO = re.compile(r"^Action \[(?:dispatched|verified)\](?:: #\d+ Window \d+ / (?:Element (\d+) / )?(\w+)\.)?", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError\b", re.M)
+_ENTRY_UNSURE = re.compile(r"^(?:Stopped|ComputerUseError)\b", re.M)
 _RETIRED = re.compile(r"^ComputerUseError: [^\n]*(?:element reference expired|the original reference was retired|"
                       r"element reference was not observed)", re.M)
 REDRAWN = ("The app drew that control anew, so its number is gone. This look is new: find the control in it, check what is "
@@ -1165,15 +1166,6 @@ def _pressable(tree: str, name: str) -> list[str]:
     return list(dict.fromkeys(number for number, listed in _CONTROL_LINE.findall(tree) if _said(listed) == _said(name)))
 
 
-def _menu_lines(text: str) -> dict[int, tuple[str, str]]:
-    return {int(number): (sign, kind) for sign, number, kind in _MENU_LINE.findall(_slimmed(text))}
-
-
-def _removed(text: str) -> set[int]:
-    said = " ".join(re.findall(r"^Removed element IDs: ([\d, ]+)", text, re.M))
-    return set(map(int, re.findall(r"\d+", said) + re.findall(r"^[+~]?[\t ]*(\d+) [^\n|]*\(hidden\)", text, re.M)))
-
-
 def _operator(title: str, tree: str) -> str | None:
     """The control of the operator key that a title of one or two words names, on a keypad with an Equals key."""
     words = title.lower().split()
@@ -1184,8 +1176,6 @@ def _operator(title: str, tree: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-_MENU_LINE = re.compile(r"(?:^|\|)([+~]?)[\t ]*(\d+) (?:\[[^\]]*\] )?((?:(?:check|radio) )?menu item|menu(?! (?:bar|button)\b))\b(?![^\n|]*\(hidden\))", re.M)
-_CHILD_WINDOW = re.compile(r'^Window (\d+): "(?:[^"\\\n]|\\.)*" \((?![^()\n]*\bmodal\b)[^()\n]*\bparent=\d', re.M)
 _FIELD = r"(?:^|\|)[+~\t ]*{} (?:text field|text area|combo box) \((?:[^)\n]*, )?text-input\b(?![^\n|]*(?:\b[Tt]erminal\b|终端))(?![^)\n]*\) \"?\$?[A-Z]{{1,3}}\$?\d{{1,7}}\b)"
 _NO_TEXT = re.compile(r'[,)] Value: ""(?=,|$)')
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
@@ -1438,7 +1428,6 @@ class LiveBrain:
         self._members: dict[str, list[str]] = {}  # one call for several actions -> their ids, in order
         self._groups: dict[str, list[str]] = {}
         self._fused: set[str] = set()  # such calls, ever (their picture message follows their result)
-        self._ended_by: dict[str, str] = {}
         self._parent: dict[str, str] = {}  # an action of a steps call -> that call's id (the one the model gets back)
         self._lines: dict[str, list[str]] = {}  # a steps call's id -> what its actions did so far
         self._answered: set[str] = set()  # steps calls already answered
@@ -2120,52 +2109,12 @@ class LiveBrain:
         return says_not_there(answer, asked) if no_such_app(text, asked) else None
 
     def _in_open_menu(self, call: dict) -> bool:
-        app = self._app_of(call)
-        if call["name"] != "click":
-            return False
-        try:
-            number = self._click_args(app, call["args"]).get("element")
-        except Refused:
-            return False
-        ids = [str(m.get("tool_call_id")) if m.get("role") == "tool" else "" for m in self._rest]
-        ids = [self._ended_by.get(call_id, call_id) for call_id in ids]
-        at = next((i for i in reversed(range(len(ids))) if ids[i] and self._names.get(ids[i]) not in ("look", "apps", "wait")), None)
-        if at is None or self._acting.get(ids[at]) != app:
-            return False
-        before: dict[int, tuple[str, str]] = {}
-        opened = set(_CHILD_WINDOW.findall(text_of(parts_of(self._rest[at].get("content")))))
-        for call_id, m in zip(ids[:at], self._rest):
-            text = text_of(parts_of(m.get("content"))) if self._acting.get(call_id) == app else ""
-            shown = _menu_lines(text)
-            before = shown if _TREE_WHOLE.search(text) else {n: kind for n, kind in (before | shown).items() if n not in _removed(text)}
-            opened -= set(_CHILD_WINDOW.findall(text))
-        if not self._opens_a_menu(self._args.get(ids[at]) or {}, text_of(parts_of(self._rest[at].get("content"))), before):
-            return False
-        since = self._rest[at + 1:]
-        opening = text_of(parts_of(self._rest[at].get("content")))
-        items = set(_menu_lines(opening)) - (before.keys() if _TREE_WHOLE.search(opening) else set())
-        listed = bool(items)
-        for call_id, m in zip(ids[at + 1:], since):
-            text = text_of(parts_of(m.get("content")))
-            if RENUMBERED_SAID in text or text.lstrip().startswith(STALE_IDS):
-                return False
-            if self._acting.get(call_id) != app:
-                continue
-            here, whole = set(_menu_lines(text)), _TREE_WHOLE.search(text) is not None
-            items = (items | here) - _removed(text) if not whole else items & here if listed else here - before.keys()
-            listed = listed or whole or bool(items)
-            opened = opened & set(_CHILD_WINDOW.findall(text)) if whole else opened
-        if number is not None:
-            return type(number) is int and number in items
-        return (bool(items) or bool(opened) or not listed) and not any(m.get("role") == "user" and not _picture_message(m) for m in since)
-
-    def _opens_a_menu(self, args: dict, text: str, before: dict[int, tuple[str, str]]) -> bool:
-        number = args.get("element")
-        if is_right(args) or type(number) is not int or number not in before or not went_through(text):
-            return is_right(args) and went_through(text)
-        whole = _TREE_WHOLE.search(text) is not None
-        added = ["+" if whole else sign for n, (sign, _) in _menu_lines(text).items() if n != number and not (whole and n in before)]
-        return bool(added) if before[number][1] == "menu" else "+" in added
+        number = call["args"].get("element")
+        if call["name"] != "click" or number is not None:
+            return type(number) is int and any(words.startswith("menu item") for words in self._labels.words(number))
+        call_id, text = next(iter(self._actions_done()), ("", ""))
+        last = self._args.get(self._groups.get(call_id, [call_id])[-1]) or {}
+        return is_right(last) and went_through(text) and self._app_of({"args": last}) == self._app_of(call)
 
     def _objection(self, answer: str) -> str | None:
         """Why this finish is sent back, each reason at most once in a task."""
@@ -2310,7 +2259,8 @@ class LiveBrain:
                            for tree in self._lists(app)[:2]))
         lists = [tree for tree in self._lists(app) if tree] if call["name"] == "type" and args.get("replace") else []
         field = not lists or any(re.search(_FIELD.format(element), tree, re.M) for tree in lists)
-        empty = (bool(lists) and type(element) is int and _NO_TEXT.search(self._labels.latest(element)) is not None
+        empty = (bool(lists) and type(element) is int and _ENTRY_UNSURE.search(self._last_result) is None
+                 and _NO_TEXT.search(self._labels.latest(element)) is not None
                  and not any(c["name"] in ("type", "key") and c["args"].get("element") in (None, element) for c in before))
         written = translate(call["name"], args, self._sizes.get(app), read=read,
                             window=self._windows.get(app, 0), mac_box=mac_box, field=field, empty=empty)
@@ -2435,7 +2385,6 @@ class LiveBrain:
                      "args": {"title": "; ".join(c["args"]["title"] for c in part), "code": code}}
             self._members[fused["id"]] = self._groups[fused["id"]] = [c["id"] for c in part]
             self._fused.add(fused["id"])
-            self._ended_by[fused["id"]] = part[-1]["id"]
             out.append(fused)
         out += calls[len(body):]
         self._quiet.update(c["id"] for c in out[:-1])  # only the last call's picture is sent
@@ -2687,12 +2636,9 @@ class LiveBrain:
     def _emptied(self, replaced: list[dict], text: str) -> str:
         fields = {args.get("element") for args in replaced if not LINES.search(str(args["text"]))}
         fields -= {int(line[1]) for line in _SENT_TO.finditer(text) if line[1] and line[2] in ("key", "paste")}
-        if not fields or closed_after(text) or text.lstrip().startswith("Not run"):
-            return ""
-        if went_through(text):
-            return ""
         at = _FAILED_AT.search(text)
-        if at is not None and int(at[1]) not in fields:
+        if (not fields or went_through(text) or closed_after(text) or text.lstrip().startswith("Not run")
+                or at is not None and int(at[1]) not in fields):
             return ""
         failed = _FAILED_STEP.search(text)
         if failed is not None:

@@ -3035,6 +3035,19 @@ def test_several_lines_go_straight_into_an_empty_field_on_every_system(monkeypat
     assert 'app.element(4).paste("a\\nb")' in code and "press_key" not in code
 
 
+@pytest.mark.parametrize("said, sure", [
+    ("Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.\nWindow 0\nTree: unchanged", True),
+    (f"Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.\nComputerUseError: [Element 4]: {live_brain.NOT_CONFIRMED}\nEffect: possible", False),
+    ("Stopped after 15 s: the call was cut.", False)])
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_a_field_is_not_taken_as_empty_after_an_entry_that_may_have_gone_in(monkeypatch, platform, said, sure):
+    monkeypatch.setattr(live_brain.sys, "platform", platform)
+    typed = dict(app=1, text="a\nb", element=4, title="Name")
+    b = brain([[act(1, "look", app=1)], [act(2, "type", **typed)], [act(3, "type", **typed, replace=True)], [act(4, "look", app=1)]])
+    call = _next_call(b, 'Window 0\nTree: full\n4 text field (text-input) Name, Value: ""', said)
+    assert ("ctrl+a" in call["args"]["code"], call["id"]) == ((False, "c3") if sure else (True, "c3") if platform == "linux" else (False, "c4"))
+
+
 @pytest.mark.parametrize("text, said, told", [
     ("a\nb", "Action [dispatched]: #1 Window 0 / Element 4 / key. Sent.\nStopped after 15 s: the call was cut.", "SELECTED"),
     ("a\nb", "Stopped after 15 s: the call was cut.", "SELECTED"), ("Анна", "Stopped after 15 s: the call was cut.", "EMPTIED"),
