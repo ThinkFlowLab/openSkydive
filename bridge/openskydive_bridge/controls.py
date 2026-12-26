@@ -84,7 +84,10 @@ def _control(number: int, words: str) -> Control | None:
 
 def _name(rest: str) -> str:
     if quoted := _QUOTED.match(rest):
-        return json.loads(quoted[0])
+        try:
+            return json.loads(quoted[0])
+        except ValueError:  # the app's own quotes, not the driver's
+            return quoted[0]
     return _ATTRIBUTES.sub("", rest).strip()
 
 

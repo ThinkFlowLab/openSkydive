@@ -107,6 +107,8 @@ def test_only_the_one_control_with_that_name_is_found(recorded, name, kind, foun
     (("Elements [button Save]: 1, 2",), None),
     (("1 button \"Save, then close\"",), None),
     (("1 button Value: Save",), None),
+    (("1 button Save", '2 button "C:\\q" Save'), 1),
+    (("1 button Save", "2 button (hidden) Save"), 1),
 ))
 def test_what_makes_a_name_unclear(lines, found):
     control = named(tree(*lines), "save", None)
@@ -131,6 +133,14 @@ def test_a_part_of_a_window_does_not_say_that_a_name_is_the_only_one(before, aft
 
 def test_words_of_the_app_do_not_make_a_window_a_part():
     assert is_whole(tree("1 button Save", "2 text Payment incomplete"))
+
+
+def test_linux_calls_every_window_partial_and_only_a_large_one_may_be():
+    note = "Window 1 tree partial: Related objects remain unread within this node/depth/time budget.\n"
+    many = tuple(f"{number} text x" for number in range(2, 1000))
+    assert named(tree("1 button Save") + note, "save", None).number == 1
+    assert named(tree("1 button Save", *many) + note, "save", None) is None
+    assert named(tree("1 button Save") + note.replace("budget.", "budget. Native collection time budget exhausted."), "save", None) is None
 
 
 def test_a_button_that_the_system_knows_no_place_of_is_not_there():
@@ -255,8 +265,8 @@ async def test_the_person_is_asked_about_a_risky_button_by_its_name(allow, summa
 
 @pytest.mark.asyncio
 async def test_what_the_app_writes_is_judged_and_not_only_what_was_said():
-    desktop = Shop("4 link Go, Description: x", "5 button Pay ¥30")
-    assert await said("click pay ¥30", desktop, allow=False) == ("Skipped: Press “Pay ¥30”.", ["Press “Pay ¥30”?"], [])
+    desktop = Shop("4 link Go", "5 button Gift ¥30")  # a price, which is no word of a risky step
+    assert await said("click gift ¥30", desktop, allow=False) == ("Skipped: Press “Gift ¥30”.", ["Press “Gift ¥30”?"], [])
 
 
 @pytest.mark.asyncio
