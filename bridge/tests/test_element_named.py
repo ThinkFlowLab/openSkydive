@@ -51,8 +51,8 @@ def test_a_send_button_is_asked_about_however_its_number_is_written(code):
     assert asks(code)
 
 
-@pytest.mark.parametrize("number", [7, 8])
-def test_a_confirm_and_a_price_button_are_too(number):
+@pytest.mark.parametrize("number", [8])
+def test_a_price_button_is_too(number):  # 7 only confirms: test_dialog_answers.py
     assert asks(f"app.element({number}, window=1).click()") and asks(f"app.element(target={number}).click()")
 
 

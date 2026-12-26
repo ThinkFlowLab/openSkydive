@@ -57,7 +57,7 @@ def test_a_request_to_act_gets_the_title_rule_first():
 
 
 @pytest.mark.parametrize("mode", ["act", "dry", "guide"])
-def test_every_mode_answers_in_the_language_of_the_request(mode):
+def test_every_mode_shown_in_the_language_of_the_request(mode):
     assert "same language as the request" in mode_preamble(mode)
 
 

@@ -187,8 +187,6 @@ _RISKY_CHORDS = {
     "super+alt+shift+q": "logs out without asking",
     "super+ctrl+q": "locks the screen",
     "super+alt+escape": "opens Force Quit",
-    "alt+f4": "closes the window",
-    "ctrl+w": "closes the window or tab",
     "ctrl+q": "quits the app",
     "ctrl+return": "sends (mail, chat)",
     "shift+delete": "deletes without the Recycle Bin",
@@ -199,10 +197,11 @@ _ORDER = ("super", "ctrl", "alt", "shift")
 # desktop's binding), a list of the harmless ones can be.
 # Ctrl+C and Ctrl+Z interrupt and suspend in a terminal: there, every key is asked about (runs_commands.py). So are
 # Ctrl+N, Ctrl+Shift+N and Ctrl+T, which elsewhere open something empty, and Ctrl+S, which saves the file that is open or
-# asks for a name: replacing another file is asked about where the app asks (gate.py).
+# asks for a name, and Ctrl+W and Alt+F4, which close it: replacing another file, or closing without saving, is asked
+# about where the app asks (gate.py, dialogs.py).
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
 # Not asked about, but what follows needs a check first.
-_MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s"})
+_MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s", "ctrl+w", "alt+f4"})
 _SAFE_CHORDS = frozenset(
     [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "x", "v", "y", "f", "g", *_NAVIGATION)]
     + [f"super+{k}" for k in ("c", "z")] + [f"ctrl+{k}" for k in ("c", "z")] + [*_MAY_OPEN]

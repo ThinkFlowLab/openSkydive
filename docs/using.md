@@ -52,10 +52,15 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 
 For most apps, openSkydive judges whether a step is risky only from the words the agent uses to describe it. This
 catches most risky steps and misses some. Overwriting a file and closing without saving count as risky; a button that says
-only Replace does not, as in find and replace. The text it types does not count: writing "please send it" in a note
+only Replace does not, as in find and replace. OK, Confirm, Yes and No say nothing by themselves, so openSkydive reads
+their window just before it presses one, and asks when the window's text is about deleting, paying, sending, publishing
+or replacing a file, or when a No would lose changes that are not saved. It also asks when it cannot read the window. Text
+that names such a thing in other words is missed. Closing a window is not asked about: the app asks what to do with
+changes that are not saved, but some apps close without asking. The text it types does not count: writing "please send it" in a note
 does not ask, and pressing Send does. When the step's title repeats that text, it does not count there either if it is in
 quotes, or appears once and is more than the risky word itself; naming a folder just "Send" with no quotes in the title
-still asks. Terminals and launchers ask as described below. Enter in a chat sends the message without a question, unless the agent describes the step as sending. Typing
+still asks. Terminals and launchers ask as described below. Enter in a chat sends the message without a question,
+unless the agent describes the step as sending. Typing
 into a field that the app marks as a password field asks when the agent has seen that field; one it only gives by a
 name, such as "PIN", does not. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
@@ -82,7 +87,7 @@ once. openSkydive does ask when reading the open apps fails, and when an open ap
 is open.
 
 On Windows, a program that has a console but shows only a window of its own does not count as an open terminal while
-the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N, Ctrl+T and Ctrl+S are not asked about, except in a
+the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N, Ctrl+T, Ctrl+S, Ctrl+W and Alt+F4 are not asked about, except in a
 terminal; other shortcuts that may do more than edit or move still are.
 
 On Linux, several lines are pasted into a terminal only when the question showed all of them and you allowed it. Some

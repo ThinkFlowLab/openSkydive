@@ -36,9 +36,9 @@ from collections import Counter, OrderedDict
 from collections.abc import Iterable, Iterator
 from functools import lru_cache
 from itertools import chain
-from typing import Any
+from typing import Any, NamedTuple
 
-from .gate import _role_and_name, risky_element
+from .gate import _role_and_name, answer, risky_element
 from .tree_lines import HEADING, LEAD, Columns, columns_of, elements_on, shared_roles
 from .typed_text import typed_text
 
@@ -172,6 +172,15 @@ def text_inside(words: str) -> int | None:
     return int(found[1]) if found else None
 
 
+class Answers(NamedTuple):
+    """Buttons like OK that a call may press."""
+
+    numbers: set[int]
+    named: set[str]  # those it gives by name
+    may_be: set[str]  # its texts that may be such a name, where a name comes from a variable
+    unsaid: bool  # whether it puts a name together as it runs
+
+
 class ElementLabels:
     def __init__(self):
         self._words: OrderedDict[int, list[str]] = OrderedDict()  # ordinary labels, latest first
@@ -242,6 +251,18 @@ class ElementLabels:
         lines = self._lines([*_written_numbers(code), *_guessed_numbers(code), *possible])
         return "\n".join(filter(None, [lines, *named, *shown]))
 
+    def answers(self, code: str, possible: Iterable[int] = ()) -> Answers:
+        """The buttons this code may press that only answer what their dialog says (``gate.answer``)."""
+        numbers = {n for n in (*_written_numbers(code), *_guessed_numbers(code), *possible)
+                   if any(map(answer, self._words.get(n, ())))}
+        given, may_be, unsaid = _given_names(code)
+        named, may_be = ({name for role, name in names if answer(f"{role or 'button'} {name}")} for names in (given, may_be))
+        return Answers(numbers, named, may_be - named, unsaid)
+
+    def any_answers(self) -> bool:
+        """Whether a tree showed any such button, or one that is asked about."""
+        return bool(self._risky) or any(answer(words) for labels in self._words.values() for words in labels)
+
     def asked_about(self) -> str:
         """Every label seen so far that the gate asks about, one line each."""
         return "\n".join(dict.fromkeys(w for words in self._risky.values() for w in words))
@@ -287,8 +308,15 @@ def _guessed_numbers(code: str) -> list[int]:
 
 
 def _names(code: str) -> tuple[set[tuple[str, str]], bool]:
-    """The (role, name) of each element the code names by its text, "" for a role it does not give; and whether the text
-    of one is worked out, or not given, so that the code does not say which element it is."""
+    """The (role, name) of each element the code names, or may name, by its text; and ``unsaid`` (``_given_names``)."""
+    given, may_be, unsaid = _given_names(code)
+    return given | may_be, unsaid
+
+
+def _given_names(code: str) -> tuple[set[tuple[str, str]], set[tuple[str, str]], bool]:
+    """The (role, name) of each element the code names by its text, "" for a role it does not give; every text that may be
+    the name, where that comes from a variable; and whether the text of one is worked out, or not given, so that the code
+    does not say which element it is."""
     nodes = _nodes(code)
     given, only = _variables(code, nodes)
     names: list[tuple[str, str]] = []
@@ -314,10 +342,11 @@ def _names(code: str) -> tuple[set[tuple[str, str]], bool]:
             case other:
                 unknown = True
                 unsaid = unsaid or _makes_text(other)
-    if unknown:  # as for a number: whatever text the code has may be the name
-        names += [("", node.value) for node in nodes if _is_text(node)]
-    written = {(role[:MAX_NAME], " ".join(name[:MAX_NAME].split())) for role, name in names}
-    return {(role, name) for role, name in written if name}, unsaid
+    # As for a number: whatever text the code has may be the name.
+    may_be = [("", node.value) for node in nodes if _is_text(node)] if unknown else []
+    given_names, may_be = ({(role[:MAX_NAME], " ".join(name[:MAX_NAME].split())) for role, name in found if name.strip()}
+                           for found in (names, may_be))
+    return given_names, may_be, unsaid
 
 
 def _segment(last: ast.Dict) -> tuple[str, str] | None:

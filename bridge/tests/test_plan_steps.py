@@ -245,7 +245,8 @@ def test_typing_into_a_password_field_needs_the_users_yes():
 
 
 def test_chords_that_are_hard_to_undo_are_risky_on_every_desktop():
-    assert risky_chord("Cmd+Q") and risky_chord("cmd+Return") and risky_chord("alt+F4") and risky_chord("ctrl+w")
+    assert risky_chord("Cmd+Q") and risky_chord("cmd+Return") and risky_chord("super+w")
+    assert risky_chord("alt+F4") is None and risky_chord("ctrl+w") is None  # the app itself asks about what is not saved
     assert risky_chord("cmd+a") is None and risky_chord("return") is None
     assert risky_chord("nonsense+")  # a chord it cannot read is asked about (review 1, item 7)
     key = read_plan(plan({"kind": "key", "title": "Quit", "text": "cmd+q", "expect": {"kind": "none"}}), None)

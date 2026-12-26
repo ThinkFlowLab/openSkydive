@@ -54,6 +54,7 @@ from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
+from .dialogs import shown_in
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
@@ -2199,6 +2200,12 @@ class LiveBrain:
         except Refused:
             return False
         words = args["title"].split()
+        pressed = self._labels.answers(args["code"])
+        if pressed.numbers or pressed.named:  # an OK or a Yes, by what its dialog said when it was last read whole
+            trees = (kept.get(app, "") for kept in (self._newest_given, self._trees_given))
+            shown = shown_in(next((tree for tree in trees if "Tree: full" in tree), ""))
+            if pressed.named or any(number not in shown or shown[number].risky for number in pressed.numbers):
+                return True
         return needs_confirmation(args["title"], args["code"], label=self._labels.of(args["code"])) or (
             bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS)
 

@@ -2412,6 +2412,14 @@ def test_a_look_after_the_chosen_window_closed_does_not_ask_for_it_again():
     assert "window=" not in reply.calls[0]["args"]["code"]
 
 
+def test_an_ok_goes_with_the_actions_before_it_unless_its_dialog_does_something_hard_to_take_back(monkeypatch):
+    for said, together in ("", True), ("\n\t9 text Delete these files?", False):
+        monkeypatch.setitem(globals(), "DIALOG", DIALOG + said)
+        _, call, _ = _in_a_dialog(f"{DONE_IN_2}\n{CLOSED}\n{WHOLE}", NAME, OK)
+        assert ("element(7)" in call["args"]["code"]) is together
+        monkeypatch.undo()
+
+
 def test_the_next_action_after_a_window_closed_is_made_in_the_window_that_was_read():
     _, _, reply = _in_a_dialog(f"{DONE_IN_2}\n{CLOSED}\n{WHOLE}", OK, then=[act(21, "click", app=1, element=30, title="Click it")])
     assert reply.calls[0]["args"]["code"].endswith(live_brain._read(0))

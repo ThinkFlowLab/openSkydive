@@ -185,18 +185,19 @@ async def test_a_terminal_is_asked_about_or_left_alone_when_the_check_takes_too_
 
 # --- shortcuts of a plan ---------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("chord", ["ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+c", "ctrl+z", "ctrl+s"])
+@pytest.mark.parametrize("chord", ["ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+c", "ctrl+z", "ctrl+s", "ctrl+w", "alt+f4"])
 def test_an_everyday_shortcut_of_a_plan_is_not_asked_about(chord):
     assert risky_chord(chord) is None
 
 
-@pytest.mark.parametrize("chord", ["ctrl+enter", "shift+delete", "alt+f4", "ctrl+q", "ctrl+alt+t"])
+@pytest.mark.parametrize("chord", ["ctrl+enter", "shift+delete", "alt+shift+f4", "ctrl+q", "ctrl+alt+t"])
 def test_a_shortcut_that_sends_deletes_or_closes_is(chord):
     assert risky_chord(chord) is not None
 
 
-async def test_an_everyday_shortcut_in_a_terminal_is_asked_about():
-    assert await Run(confirm=False).asked('computer.app("Windows Terminal").press_key("ctrl+c")') == 1
+@pytest.mark.parametrize("chord", ["ctrl+c", "ctrl+w", "alt+f4"])
+async def test_an_everyday_shortcut_in_a_terminal_is_asked_about(chord):
+    assert await Run(confirm=False).asked(f'computer.app("Windows Terminal").press_key("{chord}")') == 1
 
 
 # --- a dialog's OK ---------------------------------------------------------------------------------------------------
@@ -205,7 +206,6 @@ DIALOG = 'Window 0: "{0}", App: "Notepad"; window=0\nTree: full\n\t3 text {1}\n\
 OK = 'computer.app("Notepad").element(5).click()'
 
 
-@MISJUDGED
 async def test_the_ok_of_a_harmless_dialog_is_not_asked_about():
     run = Run()
     run.step.saw(DIALOG.format("字体", "选择字体和大小"))

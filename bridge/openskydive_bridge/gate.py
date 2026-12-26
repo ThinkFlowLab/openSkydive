@@ -156,6 +156,29 @@ _CONFIRM = re.compile(
     re.IGNORECASE,
 )
 _CONFIRM_CJK = re.compile("确认|確認|确定|確定|확인")
+# A button with one of these names, and no more, only answers what its dialog says: what it does is judged by that
+# (``risky_said``, dialogs.py). "Confirm the order" and "确认收货" say it themselves.
+_YES = re.compile(
+    r"ok|okay|yes|ja|oui|sí|si|sim|sì|да|tak|aceptar|accepter|accetta|aceitar|好|好的|是|是的|はい|예|네"
+    r"|ठीक\s+है|हाँ|हां", re.IGNORECASE)
+_NO = re.compile(r"no|nein|non|não|nee|нет|nie|否|不|不是|いいえ|아니요|아니오|नहीं", re.IGNORECASE)
+# Read only in what a dialog says: a file of that name exists and would be replaced, and what may not be saved.
+_EXISTS = re.compile(
+    r"\b(?:already\s+exists?|same\s+name|existiert\s+bereits|ya\s+existe|existe\s+déjà|esiste\s+già|já\s+existe"
+    r"|bestaat\s+al|уже\s+существует|już\s+istnieje)\b|已(?:经|經)?(?:存在|有|包含)|同名|既に存在|이미\s*(?:있|존재)", re.IGNORECASE)
+_REPLACES = re.compile(
+    r"\b(?:replac(?:e|es|ing)\b|overwrit(?:e|es|ing)\b|ersetz|überschreib|reemplaz|sobrescrib|remplac|écras|sostitu|sovrascriv|substitu|sobrescrev"
+    r"|vervang|замен|zastąp)|替换|替換|取代|覆[盖蓋寫写]|置き換|上書き|바꾸|덮어", re.IGNORECASE)
+_SAVES = re.compile(
+    r"\b(?:save|speichern|guardar|enregistrer|salvare|salvar|opslaan|сохранить|zapisać)\b|保存|存储|儲存|存檔|저장",
+    re.IGNORECASE)
+_FILE_NAME = re.compile(r"\w\.\w{1,5}\b")
+# The words of _RISKY_LABEL as a dialog says them of what will be done. "Could not be sent" says that nothing was.
+_WILL_BE = re.compile(
+    r"\b(?<!not )(?<!n['’]t )(?<!cannot )be\s+(?:\w+ly\s+)?(?:sent|deleted|removed|erased|emptied|paid|purchased|bought|submitted"
+    r"|transferred|published|posted|uninstalled|discarded|lost|charged|overwritten|replaced)\b", re.IGNORECASE)
+_TRASH = re.compile(r"\b(?:trash|recycle bin)\b|废纸篓|廢紙簍|回收站|資源回收筒", re.IGNORECASE)  # to move there is to delete
+_DONE_CJK = re.compile("已(?:经|經|被|成功)*(?:" + "|".join((_RISKY_CJK.pattern, "替换|替換|覆[盖蓋]")) + ")")
 # Hindi in Devanagari. Python's \b fails after a combining mark (भेजें, हटाएँ, पुष्टि end in one), so these
 # end with a lookahead for any Devanagari character instead, and start with the matching lookbehind.
 # Core forms are phrases with करें ("do"): जमा करें (submit), प्रकाशित करें (publish), ऑर्डर करें (place an
@@ -286,6 +309,37 @@ def _starts_a_phrase(name: str) -> bool:
     return any(_CHECKOUT.match(" ".join(_LETTERS.findall(part))) for part in (name, *name.split(",")))
 
 
+def answer(label: str) -> str | None:
+    """"yes" or "no" for a pressed element that only answers what its dialog says, None for any other."""
+    role, name = _role_and_name(label.partition("\n")[0])
+    name = name.strip(" .。!！…:：&")
+    if role in _NOT_PRESSED or role in _LISTED - {"link", "链接"} or not name:
+        return None
+    if _YES.fullmatch(name) or _CONFIRM.fullmatch(name) or _CONFIRM_CJK.fullmatch(name) or _CONFIRM_HINDI.fullmatch(name):
+        return "yes"
+    return "no" if _NO.fullmatch(name) else None
+
+
+def risky_said(said: str) -> bool:
+    """Whether what a dialog says is about something hard to take back, so that its OK agrees to that: to delete, pay,
+    send, publish or replace a file."""
+    said = _DONE_CJK.sub(" ", "\n".join(_spellings(said)))  # what was done already asks nothing
+    if _REPLACES.search(said) and (_EXISTS.search(said) or _FILE_NAME.search(said)):
+        return True
+    if any(words.search(said) for words in (
+            _WILL_BE, _RISKY_ELSEWHERE, _CHECKOUT, _OVERWRITES, _COVERS_A_FILE, _RISKY_CJK, _RISKY_HINDI,
+            _RISKY_HINDI_PHRASE, _RISKY_HINDI_COMPOUND, _PRICE, _TRASH)):
+        return True
+    # "Post of the day" and "Notes on this post" name a thing; "Post this message?" asks.
+    return any(not _POST.fullmatch(found[0]) or "?" in said[found.end():found.end() + 100].partition("\n")[0]
+               for found in _RISKY_LABEL.finditer(said))
+
+
+def saves(said: str) -> bool:
+    """Whether a dialog asks about saving, so that its No may lose what was not saved."""
+    return bool(_SAVES.search("\n".join(_spellings(said))))
+
+
 def risky_element(label: str) -> bool:
     """Whether what the app shows on an element (its role and label, as the tree writes them, one element a
     line) is one that is pressed and whose label names something hard to take back.
@@ -300,7 +354,7 @@ def risky_element(label: str) -> bool:
         return False
     for line in label.splitlines():
         role, name = _role_and_name(line)
-        if role in _NOT_PRESSED or not name:
+        if role in _NOT_PRESSED or not name or answer(line):
             continue
         if _RISKY_CJK.search(name) or _CONFIRM_CJK.search(name):
             return True

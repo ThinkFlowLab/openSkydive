@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Iterable
 from dataclasses import KW_ONLY, dataclass, field
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping, NamedTuple
 from uuid import uuid4
 
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
@@ -30,19 +30,22 @@ from .gate import (
     points_globally,
     presses_keys,
     takes_over_input,
+    risky_element,
+    risky_words,
     used_global_input,
 )
-from .code_apps import TYPES, App, CodeApps, Reading
-from .element_labels import ElementLabels, result_text
-from .element_numbers import element_numbers
+from .code_apps import FRONT, TYPES, App, CodeApps, Reading, Site
+from .dialogs import shown_in
+from .element_labels import ElementLabels, _name_of, result_text
+from .element_numbers import Numbers, element_numbers
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
-from .plan_steps import reported_focus
+from .plan_steps import normalize_chord, read_code, reported_focus
 from .redact import Redactor
 from .run import Run
-from .runs_commands import SOME_APP, Apps, CommandInput, Found, Reader, _shown, _straight
+from .runs_commands import SOME_APP, Apps, CommandInput, Found, Reader, _shown, _straight, chord, names
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -127,6 +130,44 @@ def _bound_app(code: str) -> int | str | None:
     return min(calls)[2] if calls else None
 
 
+class Keyboard(NamedTuple):
+    """Where what is typed goes, as far as the steps and the driver told it."""
+
+    refs: frozenset[str] = frozenset()  # the elements, by number or name
+    apps: frozenset[str] = frozenset()  # the names of the app, if known
+    sure: bool = False  # whether it is still in that element, not only in the same dialog
+    risky: bool = False  # whether a word to act on was typed there last, as a dialog asks for before it deletes
+
+    def may_be_in(self, number: int, words: str) -> bool:
+        """Whether that may be this element: also where the code gives it in another way than a number or a name."""
+        return not self.refs or any(int(ref) == number if ref.isdecimal() else ref[0] not in "'\"" or _name_of(
+            f"button {ast.literal_eval(ref)}") == _name_of(words) for ref in self.refs)
+
+
+# Keys that leave the keyboard where it is.
+EDITS = frozenset(chord(f"{one}+{key}") for one in ("cmd", "ctrl") for key in "acvxyz") | {chord("backspace")}
+
+
+def _enters(site: Site) -> bool:
+    return bool(site.text) and (normalize_chord(site.text) in ("return", "enter") if site.method == "press_key"
+                                else site.method == "type_text" and site.text.endswith(("\n", "\r")))
+
+
+def _elements_of(site: Site) -> set[str]:
+    """The elements this acts on, by number or name. One given as a target of ``computer`` is known by its number only."""
+    return {str(element.ref) for element in site.elements} or ({str(site.element)} if site.element is not None else set())
+
+
+def _pressed_after_more(code: str, name: str, sites: list[Site]) -> bool:
+    """Whether a click or a key comes before the statement that presses the button of this name."""
+    moves = [site.place for site in sites if site.method not in (*TYPES, "set_value", "scroll")]
+    if len(moves) < 2:
+        return False
+    starts = [(node.lineno, node.col_offset) for node in ast.walk(ast.parse(code)) if isinstance(node, ast.stmt)
+              and not hasattr(node, "body") and "element" in (words := ast.unparse(node)) and name in words]
+    return any(min(moves) < start for start in starts)
+
+
 def _lists_apps(code: str) -> bool:
     try:
         tree = ast.parse(code)
@@ -158,6 +199,13 @@ MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu c
 WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (their numbers come from the screen's text "
                     "or from an earlier call), and the app shows buttons the user must be asked about. Write each "
                     "element's number in this call, as in app.element(12).click().")
+ANSWER_NOT_SEEN = ("Not run: what the app shows now has no button {name!r}, so openSkydive cannot tell what it would agree to. "
+                   "Nothing was sent. If a step of this call opens its dialog, end the call there, read the app, and press "
+                   "the button by its number in the next call.")
+ANSWER_LATER = ("Not run: this call sends other input before it presses {name!r}, which may open another dialog. Nothing was "
+                "sent. Press the button by its number, or end the call before it, read the app, and press it in the next call.")
+ANSWER_APP_NOT_SAID = ("Not run: this call presses a button such as OK and does not say in which app. Nothing was sent. Write "
+                       "the app in this call, as in computer.app(\"Notes\").element(12).click().")
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
 INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
@@ -490,8 +538,8 @@ class Authorizer:
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
         self.app_request = self.app_blocker = ""
-        # The element the driver last reported the keyboard in, and its app; None once a step may have moved it.
-        self._focus: tuple[int, str] | None = None
+        self._last_read = ""  # the last whole read, for a run with no look of its own
+        self._keyboard = Keyboard()
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -615,8 +663,9 @@ class Authorizer:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
         untold, command = (command, None) if isinstance(command, str) else (None, command)
         numbers = element_numbers(code, names)
-        fields, focus = self._typed_into(reading or CodeApps().read(code), numbers.possible)
-        risky = risky or any(map(SECRET.search, fields))
+        read = reading or CodeApps().read(code, self._app_name)
+        going, keyboard = self._keys_go(read)
+        risky = risky or any(map(SECRET.search, self._typed_into(going, numbers.possible)))
         decision = self._gate.check(title, code, taking_over, risky=risky,
                                     label=self._labels.to_ask_about(code, numbers.possible),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
@@ -630,6 +679,18 @@ class Authorizer:
                 return NOT_RUN[self._gate.mode]
         if untold is not None:
             return self._not_run(title, reading, untold)
+        if decision is Decision.ALLOW and repeat is None and self._gate.check(
+                title, code, risky=True, kept=self._kept.used_by(code)) is Decision.CONFIRM:
+            asked_at = self.holds
+            answered = await self._answers(code, numbers, read, going)
+            if self._confirmations.withdrawals != withdrawn:
+                return STEERED_NOTE
+            if asked_at != self.holds:
+                return INTERRUPTED  # paused while the dialog was read: it may say something else by now
+            if isinstance(answered, str):
+                return self._not_run(title, reading, answered)
+            if answered:
+                decision = Decision.CONFIRM
         if decision is Decision.ALLOW and not numbers.known and self._gate.check(
                 title, code, taking_over, label=self._labels.asked_about(),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
@@ -692,7 +753,7 @@ class Authorizer:
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
-        self._focus = focus
+        self._keyboard = keyboard
         self._on_allowed(title, code)
         if reading is not None:
             self._commands.allowed(reading, command, self._moment)
@@ -791,8 +852,10 @@ class Authorizer:
             return reading, JUST_OPENED.format(app=opened)
         return reading, command
 
-    def _not_run(self, title: str, reading: Reading, why: str) -> str:
+    def _not_run(self, title: str, reading: Reading | None, why: str) -> str:
         """``why`` for the model, and the step for the person, should the task end without it."""
+        if reading is None:
+            return why
         self._not_run_in_a_row += 1
         self._undone.append((title, self._shown_in(reading), self._confirmations.withdrawals))
         return why if self._not_run_in_a_row < TOO_OFTEN else why + GIVE_UP.format(count=self._not_run_in_a_row)
@@ -814,6 +877,61 @@ class Authorizer:
             return None
         step = instruction(undone[0])
         return Message("failed.stepNotSent", step=step) if step else Message("failed.stepNotSentPlain")
+
+    async def _answers(self, code: str, numbers: Numbers, reading: Reading,
+                       going: list[tuple[Site, Keyboard]]) -> bool | str:
+        """Whether this step presses an OK, a Yes or a No that agrees to something hard to take back, or Enter where that
+        does. It is what the window says around the button now, so it is read whole just before, whatever was read earlier.
+        Only what still cannot be read is asked about; a text tells the model what to write instead, and nothing runs."""
+        sites = reading.sites
+        if not sites:
+            return False  # it presses nothing: a look, a scroll, or a move of the focus
+        pressed = self._labels.answers(code, numbers.possible)
+        entered = [at for site, at in going if _enters(site)]
+        unclear = pressed.unsaid or not numbers.known
+        if not (pressed.numbers or pressed.named or pressed.may_be or unclear and self._labels.any_answers()
+                or any(at.refs and self._labels.any_answers() or at.risky for at in entered)):
+            return False
+        for name in pressed.named:
+            if _pressed_after_more(code, name, sites):
+                return ANSWER_LATER.format(name=name)
+        apps = {self._name(self._front()) if app == FRONT else app.selector if isinstance(app, App) else None
+                for site in sites for app in site.apps}
+        if self._look is None:
+            shown = {app: shown_in(self._last_read) for app in apps or {None}}
+        elif None in apps or not apps:
+            return ANSWER_APP_NOT_SAID if pressed.numbers or pressed.named or unclear else False
+        else:
+            shown = {}
+            for app in apps:
+                text = await self._looked(read_code(app))
+                if text is None or "\nTree: full" not in text:
+                    return True
+                shown[app] = await asyncio.to_thread(shown_in, text)
+                self._labels.saw(text)  # not to the task's result checks: no step of the task showed this
+                # The driver writes the model only what is new since the last tree read, also by us. After a picture it
+                # writes the next one whole.
+                await self._looked(f"computer.app({app!r}).read(view=\"image\")")
+        for number in pressed.numbers:
+            where = {app.selector for site in sites if str(number) in _elements_of(site)
+                     for app in site.apps if isinstance(app, App)} & shown.keys() or shown.keys()
+            if any(number not in shown[app] or shown[app][number].risky for app in where):
+                return True
+        # Where the keyboard is not known, any dialog it may be in counts.
+        if any(one.enter and at.may_be_in(number, one.words)
+               for at in entered for buttons in shown.values() for number, one in buttons.items()):
+            return True
+        for name in pressed.named | pressed.may_be:
+            alike = [button for buttons in shown.values() for button in buttons.values()
+                     if _name_of(button.words) == _name_of(f"button {name}")]
+            if any(button.risky for button in alike):
+                return True
+            if name in pressed.named and not (alike if self._look else any(button.answers for button in alike)):
+                return ANSWER_NOT_SEEN.format(name=name) if self._look else True
+        if unclear and any(button.risky for buttons in shown.values() for button in buttons.values()):
+            return WRITE_THE_NUMBER
+        # Read just now, it may show something else at a number than when the step was planned.
+        return risky_element(self._labels.to_ask_about(code, numbers.possible))
 
     def reads_with(self, look: Callable[[str], Awaitable[Any]], told_app: Callable[[int], str | None],
                    session: Callable[[], object] = lambda: None) -> None:
@@ -960,29 +1078,35 @@ class Authorizer:
         """Whether this step may send input, by its own code or by a name that an earlier step left."""
         return is_input(code) or self._kept.used_by(code)
 
-    def _typed_into(self, reading: Reading, possible: Iterable[int] = ()) -> tuple[list[str], tuple[int, str] | None]:
-        """What the fields this types into are, by their labels as last seen; and the reported focus, while it stands. Text
-        for no element goes to the last one clicked before it in the same app, or to that focus."""
-        fields, focus = [], self._focus
-        clicked: tuple[object, set] | None = None  # the apps of the last click, and its elements
+    def _keys_go(self, reading: Reading) -> tuple[list[tuple[Site, Keyboard]], Keyboard]:
+        """Where the keyboard is at each input of this step that types or presses a key, and after the step."""
+        # The code may move the keyboard by itself, or close a window: then a dialog is judged wherever it is.
+        at, going = Keyboard(risky=True) if reading.refocuses else self._keyboard, []
         for site in sorted(reading.sites, key=lambda site: site.place):
-            refs = {element.ref for element in site.elements}
-            moves = site.method == "press_key" and site.text is not None and len(site.text) != 1  # Tab, or a shortcut
-            if site.method in TYPES and not moves:
-                if not refs and clicked is not None:
-                    refs = clicked[1] if clicked[0] == site.apps else set()
-                elif not refs and focus is not None and not any(
-                        isinstance(app, App) and ":" not in app.selector
-                        and app.selector.casefold() != focus[1].casefold() for app in site.apps):
-                    refs = {focus[0]}
-                for ref in map(str, refs):
+            refs = frozenset(_elements_of(site))
+            apps = names(app.selector for app in site.apps if isinstance(app, App) and ":" not in app.selector)
+            if site.method in TYPES:
+                if refs or at.apps and apps and not at.apps & apps:
+                    at = Keyboard(refs, apps, bool(refs))
+                if site.method != "press_key":
+                    at = at._replace(apps=at.apps or apps, risky=bool(site.text) and risky_words(site.text))
+                going.append((site, at))
+                if site.method == "press_key" and site.text is not None and len(site.text) != 1 and chord(site.text) not in EDITS:
+                    at = at._replace(sure=False)  # Tab goes to another field, but not to another dialog
+            elif site.method not in ("scroll", "set_value"):
+                at = Keyboard(refs, apps, True) if refs and site.method == "click" else Keyboard()
+        return going, Keyboard(risky=True) if reading.refocuses else at
+
+    def _typed_into(self, going: list[tuple[Site, Keyboard]], possible: Iterable[int] = ()) -> list[str]:
+        """What the fields this types into are, by their labels as last seen."""
+        fields = []
+        for site, at in going:
+            if at.sure and (site.method != "press_key" or site.text is None or len(site.text) == 1):
+                for ref in at.refs:
                     # A name of the code's may stand for any number the code has.
                     numbers = [int(ref)] if ref.isdecimal() else possible if ref.isidentifier() else ()
                     fields += map(self._labels.now, numbers)
-            if moves or site.method not in TYPES and site.method != "scroll":
-                # The keyboard is where the click was, or anywhere.
-                clicked, focus = (site.apps, refs if site.method in ("click", "focus") else set()), None
-        return fields, focus
+        return fields
 
     def counts_as_drag(self, code: str) -> bool:
         """Whether this step may drag, by its own code or by a name left when an earlier step kept a drag for later."""
@@ -1010,15 +1134,19 @@ class Authorizer:
         if self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
                             always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True
-        return (await self._runs_command(code))[1] is not None
+        reading, command = await self._runs_command(code)
+        read = reading or CodeApps().read(code, self._app_name)
+        return command is not None or bool(await self._answers(code, element_numbers(code), read, self._keys_go(read)[0]))
 
     def saw(self, result, *, added: bool = False) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
         self._labels.saw(result)
         text = result_text(result)
+        if "Tree: full" in text:
+            self._last_read = text
         if (focus := reported_focus(text)) is not None:
             app = _APP_SHOWN.search(text)
-            self._focus = focus, app[1] if app else ""
+            self._keyboard = Keyboard(frozenset({str(focus)}), names([app[1]] if app else ()), True, self._keyboard.risky)
         if self.app_request:
             self.app_blocker = app_blocker(self.app_request, result)
         if self._commands is not None:

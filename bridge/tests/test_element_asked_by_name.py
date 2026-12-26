@@ -46,7 +46,6 @@ async def test_a_button_is_asked_about_by_its_name_as_by_its_number(name, writte
     'def press(name):\n    app.element(name).click()\npress("Confirm")',
     'role = "button"\napp.element([{"role": role, "name": "Confirm"}]).click()',
     'path = [{"role": "button", "name": "Confirm"}]\napp.element(path).click()',
-    'app.element("Open").click()\napp.element("Confirm").click()',
     'app.element("confirm").click()',  # the driver's lookup by the text in the picture ignores case
     'app.element("Con" + "firm").click()',
     'name = "Con"\napp.element(f"{name}firm").click()',
@@ -113,9 +112,9 @@ async def test_a_heading_of_the_same_name_does_not_stand_for_a_button_not_read_y
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("target", ["10", '"Confirm"'])
+@pytest.mark.parametrize("target", ["10", '"Send"'])
 async def test_the_agents_own_rail_asks_either_way(kind, target, monkeypatch):
-    shown = calculator().replace("10 button 8 ", "10 button Confirm ")
+    shown = calculator().replace("10 button 8 ", "10 button Send ")
     monkeypatch.setattr(test_call_target_check, "calculator", lambda: shown)
     notes, asked, _ = await in_a_session(kind, Desk(), monkeypatch, [("Continue", f"{CALC}.element({target}).click()")],
                                          answer=False, change="never")
