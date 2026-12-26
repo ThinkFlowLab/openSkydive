@@ -8,6 +8,7 @@ from contextlib import contextmanager
 MOVEABLE = 2
 TEXT = "text"
 CF_UNICODETEXT = 13
+NOT_KEPT = "ExcludeClipboardContentFromMonitorProcessing"  # with this, Windows leaves the text out of the history and the cloud
 OPENS_WITHIN_TRIES = 100
 F24, KEY_UP = 0x87, 2
 MESSAGES_ONLY = -3  # the parent of a window that is never shown

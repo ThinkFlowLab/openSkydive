@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
 from openskydive_bridge.foreground import WindowsShow  # noqa: E402
-from win_clipboard import TEXT, Clipboard, held_key, of_windows, text  # noqa: E402
+from win_clipboard import NOT_KEPT, TEXT, Clipboard, held_key, of_windows, text  # noqa: E402
 
 PROGRAMS = {"chrome": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
             "msedge": r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -160,24 +160,37 @@ def try_replace(desk: Desk, place: Place) -> list[str]:
     return [] if now == "new" else [f"the field shows {now!r}, the driver says {answer[:300]!r}"]
 
 
-def try_copy_meanwhile(desk: Desk, place: Place) -> list[str]:
-    """What the person copies while the driver pastes must stay on the clipboard."""
+def during_a_paste(desk: Desk, place: Place, act: Callable[[], None]) -> None:
+    """Pastes for A, and does ``act`` as soon as the clipboard has changed."""
     desk.clipboard.put(THEIRS)
     count, over = desk.clipboard.count(), threading.Event()
 
-    def person() -> None:
+    def another_program() -> None:
         while desk.clipboard.count() == count and not over.is_set():
             pass
-        desk.clipboard.put(NEWER)
+        act()
 
     with desk.at(place):
-        copying = threading.Thread(target=person)
-        copying.start()
+        acting = threading.Thread(target=another_program)
+        acting.start()
         desk.ask(ACTS["paste"])
     over.set()
-    copying.join()
+    acting.join()
     desk.clock.sleep(SETTLES_IN_S)
+
+
+def try_copy_meanwhile(desk: Desk, place: Place) -> list[str]:
+    """What the person copies while the driver pastes must stay on the clipboard."""
+    during_a_paste(desk, place, lambda: desk.clipboard.put(NEWER))
     return lost(desk.clipboard, NEWER)
+
+
+def try_mark(desk: Desk, place: Place) -> list[str]:
+    seen = {}
+    during_a_paste(desk, place, lambda: seen.update(desk.clipboard.take((TEXT, NOT_KEPT))))
+    if not seen.get(TEXT, b"").startswith(text("zz")):
+        return ["the driver's text was not seen on the clipboard"]
+    return [] if NOT_KEPT in seen else ["the driver's text was on the clipboard without the mark"]
 
 
 def trials(browser: str) -> Iterator[tuple[str, int, Callable[[Desk], list[str]]]]:
@@ -189,6 +202,7 @@ def trials(browser: str) -> Iterator[tuple[str, int, Callable[[Desk], list[str]]
             yield f"replacing A's text, {place.name}", 1, lambda desk, place=place: try_replace(desk, place)
     front = places(browser)[0]
     yield "a copy of the person's during a paste", MANY, lambda desk: try_copy_meanwhile(desk, front)
+    yield "the mark that keeps the driver's text out of the history", FEW, lambda desk: try_mark(desk, front)
 
 
 def try_all(desk: Desk) -> int:

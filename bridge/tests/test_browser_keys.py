@@ -11,8 +11,8 @@ import pytest
 
 from tests import live_path  # noqa: F401 - makes qa/live importable
 import browser_keys
-from browser_keys import ACTS, NEWER, THEIRS, Clock, Desk, Place, changed, commands, lost, nothing_sent, places, trials, try_act, try_all, try_copy_meanwhile, try_replace
-from win_clipboard import TEXT, text
+from browser_keys import ACTS, NEWER, THEIRS, Clock, Desk, Place, changed, commands, lost, nothing_sent, places, trials, try_act, try_all, try_copy_meanwhile, try_mark, try_replace
+from win_clipboard import NOT_KEPT, TEXT, text
 
 REFUSED = "key: another window takes the keys\nEffect: none\nmore"
 NOTHING = "paste: this window takes no paste now, so nothing was pasted; use type_text\nEffect: possible"
@@ -41,7 +41,7 @@ class World:
         self.gives, self.browser, self.board = gives, browser, Board()
         self.text, self.selected = {"A": "start", "B": "start"}, {"A": False, "B": False}
         self.front, self.used_last, self.key_down, self.shown, self.at = "", "", False, [], 0.0
-        self.restores = True
+        self.restores = self.marks = True
         self.desk = Desk(browser, self, self.board, self.show, self.held, Clock(lambda: self.at, self.sleep))
 
     def sleep(self, seconds: float) -> None:
@@ -95,9 +95,10 @@ class World:
     def _paste(self, words: str, window: str) -> str:
         receiver = self._receiver(words, window)
         theirs = self.board.there
-        self.board.put({TEXT: text(words)})
+        self.board.put({TEXT: text(words), **({NOT_KEPT: b"mark"} if self.marks else {})})
         mine = self.board.changes
         self._put(receiver, words)
+        time.sleep(0.005)  # a real paste takes a while, in which another program can look
         if self.restores and self.board.changes == mine:  # never over a newer copy
             self.board.put(theirs)
         return "dispatched"
@@ -128,7 +129,7 @@ def test_a_driver_that_keeps_to_the_window_passes_everywhere(browser, capsys):
     assert try_all(world.desk) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == f"PASS {browser}, ctrl+a for A, A in front: 1 of 1" and lines[3] == f"PASS {browser}, paste for A, A in front: 20 of 20"
-    assert len(lines) == (24 if browser == "firefox" else 23) and all(line.startswith("PASS") for line in lines)
+    assert len(lines) == (25 if browser == "firefox" else 24) and all(line.startswith("PASS") for line in lines)
 
 
 def test_firefox_alone_gives_keys_to_the_window_used_last():
@@ -201,6 +202,15 @@ def test_the_copy_comes_while_the_paste_runs_with_the_window_in_front_and_no_key
     world._paste = paste  # noqa: SLF001
     copy = next(trial for what, _, trial in trials("chrome") if what.startswith("a copy"))
     assert copy(world.desk) == [] and seen == [(True, False, "A")]
+
+
+def test_the_driver_s_text_must_be_marked_while_it_is_on_the_clipboard():
+    world = World(fixed)
+    assert try_mark(world.desk, FRONT) == []
+    world.marks = False
+    assert try_mark(world.desk, FRONT) == ["the driver's text was on the clipboard without the mark"]
+    world.gives = lambda world, what: None
+    assert try_mark(world.desk, FRONT) == ["the driver's text was not seen on the clipboard"]
 
 
 def test_only_the_driver_s_word_counts_as_nothing_sent():
