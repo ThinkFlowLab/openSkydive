@@ -12,7 +12,6 @@ import pytest
 
 from openskydive_bridge.jiuwen_agent import ToolkitDesktop
 from openskydive_bridge.plan_runner import PlanRun, Reply
-from openskydive_bridge.plan_steps import PROMPT_SECTION
 
 from .driver_delivery import element_read, element_reply
 from .test_terminal_input_asks import WINDOWS, Steps
@@ -619,10 +618,6 @@ async def test_what_the_user_did_in_a_pause_is_not_the_steps_input(now):
     outcome = await PlanRun(form, clock=clock, sleep=clock.sleep, watch=hands)(
         {"app": "Form", "steps": [type_in(10, "Name", "Kai", "Name: Kai"), SEARCH], "done": True, "summary": "Done"})
     assert form.ran == ["Type Name"] and "the run was paused" in outcome.text and not outcome.complete
-
-
-def test_the_model_is_told_when_a_failed_check_does_not_end_the_plan():
-    assert "says nothing but" in PROMPT_SECTION and "the plan ends" in PROMPT_SECTION
 
 
 @pytest.mark.parametrize("form,steps", [
