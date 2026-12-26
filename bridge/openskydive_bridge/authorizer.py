@@ -128,6 +128,7 @@ MENU_MAY_CLOSE = MENU_CLOSES + (" If the menu is closed already, press Escape fi
 _RIGHT_CLICK = re.compile(r"ClickOption\([^()\n]*[\"']right[\"']")
 _ESCAPE = re.compile(r"['\"]esc(?:ape)?['\"]", re.I)
 _A_MENU = re.compile(r"^(?:Menu|Popup) (?:for window\b|source \d+:)(?![^\n]*\(main\b)", re.M)
+_A_CHILD = re.compile(r'^Window \d+: "(?:[^"\\\n]|\\.)*" \((?![^()\n]*\bmodal\b)[^()\n]*\bparent=\d', re.M)
 _TREE_SHOWN = re.compile(r"^Tree: (?:full|diff|unchanged)", re.M)
 _AT_A_POINT = re.compile(r"\.click\([^\n]*\bat\s*=")
 WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (their numbers come from the screen's text "
@@ -670,8 +671,9 @@ class Authorizer:
         self._drags |= drags_held(code) if taking_over else set()
         if is_input(code):
             opens = _RIGHT_CLICK.search(code) is not None
-            self._menu_before, self._menu_in = self._menu_in, apps_of(code) if opens else set()
-            self._menu_closing = _closes_the_menu(code) if opens else ""
+            self._menu_before = set() if asked else self._menu_in
+            self._menu_in = apps_of(code) if opens else self._menu_before
+            self._menu_closing = _closes_the_menu(code) if self._menu_in & apps_of(code) else ""
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         if reading is not None:
@@ -985,10 +987,10 @@ class Authorizer:
     def _note_menu(self, said: str) -> None:
         last = said.rsplit("Action [", 1)[-1]
         read = _TREE_SHOWN.search(last) is not None
-        shown = _A_MENU.search(last if read else said) is not None
-        if did_nothing(said) or shown and not self._menu_in:
+        if did_nothing(said):
             self._menu_in = self._menu_before
-        elif "ComputerUseError" not in said and not shown and (self._menu_closing == "escape" or self._menu_closing == "click" and read):
+        elif "ComputerUseError" not in said and not _A_MENU.search(last if read else said) and (
+                self._menu_closing == "escape" or self._menu_closing == "click" and read and not _A_CHILD.search(last)):
             self._menu_in = set()
 
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:

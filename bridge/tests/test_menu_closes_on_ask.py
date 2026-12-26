@@ -106,6 +106,7 @@ async def test_a_point_is_asked_about_as_before_when_the_menu_is_gone_or_another
     assert await authorizer("Open the menu", RIGHT) is None
     if between:
         assert await authorizer("Close it", between) is None
+        authorizer.step_ended("tool_result", {"result": "Action [dispatched]: #1 Window 0 / key. Sent."})
     assert await authorizer("Delete the note", POINT.replace("Notes", app)) is None and len(questions) == 2
 
 
@@ -174,15 +175,46 @@ async def test_a_menu_is_open_while_the_last_read_of_the_step_shows_one(code, sa
     assert await authorizer("Delete the note", POINT) == (None if closed else MENU_MAY_CLOSE) and len(questions) == closed
 
 
-@pytest.mark.parametrize("then", [CLICK, "\napp.scroll(0, 3)", ESCAPE])
-@pytest.mark.parametrize("said, closed", [(f"{SENT}\n{HEADING}{WINDOW}", False), (f"{SENT}\n{SOURCE}{WINDOW}", False),
-                                          (f"{SENT}\n{TRAY}{WINDOW}", True), (SENT + WINDOW, True)])
-async def test_a_menu_stays_open_after_a_later_step_that_still_shows_it(then, said, closed):
+CHILD = 'Window 2: "Notes" (parent=0, not expanded); window=2'
+QUESTION = 'Window 1: "" (current, modal, parent=0); window=1'
+
+
+@pytest.mark.parametrize("then, said, closed", [
+    *[(then, f"{SENT}\n{shown}{WINDOW}", closed) for then in (CLICK, ESCAPE) for shown, closed in ((HEADING, False), (SOURCE, False), (TRAY, True), ("", True))],
+    (CLICK, f"{SENT}\n{CHILD}{WINDOW}", False), (ESCAPE, f"{SENT}\n{CHILD}{WINDOW}", True), (CLICK, f"{SENT}\n{QUESTION}{WINDOW}", True),
+    (CLICK, SENT, False), (CLICK, SENT + FAILED.replace("none", "possible") + WINDOW, False), (ESCAPE, SENT, True),
+    *[(f"\napp.{act}", SENT + WINDOW, False) for act in ("scroll(0, 3)", 'press_key("Down")', 'type_text("a")')],
+    ('\ncomputer.app("Mail").element(9).click()', SENT + WINDOW, False)])
+async def test_a_menu_stays_open_in_later_steps_until_escape_or_a_click_after_which_it_is_not_shown(then, said, closed):
     authorizer, _, questions = authorizer_for(confirm=True)
     for code, told in ((RIGHT, SENT + WINDOW), (RIGHT.partition("\n")[0] + then, said)):
         assert await authorizer("Look at the menu", code) is None
         authorizer.step_ended("tool_result", {"result": told})
     assert await authorizer("Delete the note", POINT) == (None if closed else MENU_MAY_CLOSE) and len(questions) == closed
+
+
+async def test_a_later_step_that_was_cut_off_did_not_surely_close_the_menu():
+    authorizer, _, questions = authorizer_for(confirm=True)
+    for code, kind in ((RIGHT, "tool_result"), (RIGHT.partition("\n")[0] + ESCAPE, "tool_cancelled")):
+        assert await authorizer("Look at the menu", code) is None
+        authorizer.step_ended(kind, {"result": SENT})
+    assert await authorizer("Delete the note", POINT) == MENU_MAY_CLOSE and questions == []
+
+
+async def test_a_step_in_another_app_did_not_surely_close_the_menu():
+    authorizer, _, questions = authorizer_for(confirm=True)
+    for code in (RIGHT, 'computer.app("Mail").element(9).click()'):
+        assert await authorizer("Look at the menu", code) is None
+        authorizer.step_ended("tool_result", {"result": SENT + WINDOW})
+    assert await authorizer("Delete the note", POINT) == MENU_MAY_CLOSE and questions == []
+
+
+async def test_the_answer_to_a_question_closed_the_menu():
+    authorizer, _, questions = authorizer_for(confirm=True)
+    for title, code in (("Look at the menu", RIGHT), ("Send the note", RIGHT.partition("\n")[0] + '\napp.press_key("cmd+Return")')):
+        assert await authorizer(title, code) is None
+        authorizer.step_ended("tool_result", {"result": SENT + WINDOW})
+    assert await authorizer("Delete the note", POINT) is None and len(questions) == 2
 
 
 async def test_a_menu_in_the_tree_with_no_right_click_before_it_refuses_nothing():
