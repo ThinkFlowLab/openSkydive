@@ -492,11 +492,47 @@ async def test_what_may_open_the_address_bar_and_typing_into_it_do_not_run_as_on
         assert note.startswith("Not run: a click or a shortcut") and run.questions == []
 
 
-@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "ctrl+l", "enter",
+@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "alt+d", "enter",
                                  "space", " ", "ctrl+z"])
 async def test_a_key_in_a_folder_that_may_delete_open_a_menu_or_start_a_file_is_asked_about(tmp_path, key):
     run = await task(tmp_path, False)
     assert await run.asked(f'computer.app(1).press_key("{key}", window=1)') == 1
+
+
+TO_ADDRESS = [step("key", "Go to the address", text="ctrl+l"), step("type", "Type it", text="cmd"),
+              step("key", "Open it", text="enter")]
+
+
+@pytest.mark.parametrize("plan", [False, True], ids=["in code", "run_plan"])
+@pytest.mark.parametrize("app, asks", [("explorer", [0, 1, 0]), ("chrome", [0, 0, 0]), ("WindowsTerminal", [1, 1, 0])])
+async def test_the_key_that_goes_to_the_address_asks_nothing_and_what_is_typed_there_does(tmp_path, app, asks, plan):
+    """In a terminal the key asks too. The Enter right after a line that was agreed to never does."""
+    run = Run(computer(tmp_path, app == "WindowsTerminal"))
+    system = run.step._commands._read._system  # noqa: SLF001
+    system._processes.append(CHROME)  # noqa: SLF001
+    system._windows.append(TAB)  # noqa: SLF001
+    window, asked = 1 if app == "explorer" else 0, []
+    for one in TO_ADDRESS:
+        before = len(run.questions)
+        if plan:
+            desktop = Desktop(run, "explorer")
+            desktop.tree = f'Window {window}: "x", App: "{app}"; window={window}\nTree: full\n\t3 list Items\n'
+            outcome = await PlanRun(desktop)({"app": app, "steps": [one | {"window": window}], "done": False, "summary": ""})
+            assert desktop.acted == 1, outcome.text
+        else:
+            sends = f'press_key("{one["text"]}"' if one["kind"] == "key" else f'type_text("{one["text"]}"'
+            assert await run.step(one["title"], f'computer.app("{app}").{sends}, window={window})') is None
+            run.step.step_ended("tool_result", {"result": ""})
+        asked.append(len(run.questions) - before)
+        if one["text"] == "ctrl+l" and app == "explorer":
+            system._open_lines = [FOLDER]  # noqa: SLF001 - the address bar is open now
+    assert asked == asks, run.questions
+
+
+async def test_the_key_that_goes_to_the_address_asks_nothing_where_it_may_be_open_already(tmp_path):
+    run = Run(computer(tmp_path, False, open_lines=[FOLDER]))
+    assert await run.asked('computer.app("explorer").press_key("ctrl+l", window=1)') == 0
+    assert await run.asked('computer.app("explorer").press_key("alt+d", window=1)') == 1
 
 
 async def test_the_whole_folder_in_one_step_asks_nothing_and_a_line_with_no_name_open_does(tmp_path):
