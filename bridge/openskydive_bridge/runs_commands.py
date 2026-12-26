@@ -119,6 +119,8 @@ _IN_FILES = _OPENS_NOTHING - {chord("ctrl+z"), chord("cmd+z")} | {chord(key) for
     "escape", "esc", "tab", "shift+tab", "backspace", "f5", "ctrl+n", "ctrl+t",
     *(before + key for before in ("", "shift+", "ctrl+") for key in ("left", "right", "up", "down", "home", "end",
                                                                      "pageup", "pagedown", "page_up", "page_down")))}
+# Puts the cursor into an address bar. It starts nothing itself: what is typed there is asked about, in a step of its own.
+_TO_THE_ADDRESS = frozenset({chord("ctrl+l")})
 # For the model, in place of a question: what is unclear here is how the call is written, which only it can change.
 MAY_HAVE_MOVED = ("Not run: a click or a shortcut in this call may move the keyboard to a place that runs what is "
                   "typed as a command, so openSkydive cannot tell where the text would go. Send the click or shortcut "
@@ -370,7 +372,7 @@ class CommandInput:
         if Kind.COMMANDS in kinds:
             return site.method != "click" or not self._only_focus(site)
         line = site.method in TYPES and Kind.LAUNCHER in kinds
-        if line and site.method == "press_key" and site.text is not None and chord(site.text) in _NAMES_A_FILE:
+        if line and site.method == "press_key" and site.text is not None and chord(site.text) in _NAMES_A_FILE | _TO_THE_ADDRESS:
             line = False  # no line starts from it
         return line or self._acts_on_files(site, reading, apps)
 
@@ -382,7 +384,7 @@ class CommandInput:
             key, enters = site.method == "press_key", _enters(site)
             if enters and self._ends_a_name(site, reading, apps):
                 return False
-            if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES):
+            if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES | _TO_THE_ADDRESS):
                 return False
         return self._to_files(self._targets(site, reading), apps, any)
 

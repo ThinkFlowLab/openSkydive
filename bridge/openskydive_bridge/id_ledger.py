@@ -27,8 +27,8 @@ from .window_frames import app_of  # the app a read's header names: ``App: "X".`
 
 STALE_IDS = ("Not run: this code names an element number, and no read of its app in the driver's current session was "
              "given to you before you wrote it. The driver's worker was reset since (a pause, a stop or a call cut at "
-             "its limit), or the app was not read yet, so the numbers you have may name other elements. Read the window "
-             "with app.read(full=True) and use only the numbers of that read.")
+             "its limit), or the app was not read yet in this task, so the numbers you have may name other elements. "
+             "Read the window with app.read(full=True) and use only the numbers of that read.")
 RENUMBERED_SAID = ("Discard all element numbers from before the reset. If this result includes the target window's "
                    "new full tree, use its numbers directly. Otherwise read it with app.read(full=True). "
                    "Plan only the remaining steps from the current state.")
@@ -67,6 +67,7 @@ _ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
 _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
 _ANY_APP = re.compile(r"computer\.app\b")
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
+_WINDOW_LINE = re.compile(r"^Window \d+\b", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
 _HEADER_ID = re.compile(r"""Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*"(?: \([^()]*\))?; computer\.app\('([^'\\\n]+)'\)""")
 _OTHER_PART = re.compile(r"""App: |Action \[|Element \d+:|Captured text |Scope: application menu|Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: """)
@@ -78,6 +79,11 @@ _LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the sessi
 def shows_window(text: str) -> bool:
     """Whether a read's result has the whole tree of a window."""
     return _TREE_WHOLE.search(text) is not None and _ERROR_LINE.search(text) is None
+
+
+def names_a_window(text: str) -> bool:
+    """Whether a read's result shows the app has a window: its tree, or the windows to choose from."""
+    return shows_window(text) or _WINDOW_LINE.search(text) is not None
 
 
 def ids_of_whole_reads(text: str) -> set:
@@ -213,6 +219,16 @@ class IdLedger:
         self.app_names.new_conversation()
         self._read = set()
         self._planned = self._planned and Planned(self.session, frozenset())  # ``labels`` stay: the numbers still name the same
+
+    def reads_left_out(self) -> None:
+        """A new task's model no longer has the windows that the tasks before it read: an element number of theirs is not
+        one it can know, though the driver still has it. ``labels`` stay, as in a new conversation.
+
+        A window number (``window=2``) is not refused. In one driver session it names the same window for good: the driver
+        counts them up and never gives one again (its session/windows.py), so an old one names its window or none. After
+        a reset the driver itself refuses input to a window that was not read since (``UNREAD``)."""
+        self._read = set()
+        self._planned = self._planned and Planned(self.session, frozenset())
 
     def only_old_numbers(self) -> bool:
         """Whether every number the conversation has, of an app, a window or an element, is of a driver session that ended."""
