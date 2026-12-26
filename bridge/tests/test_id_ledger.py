@@ -4,13 +4,15 @@ import asyncio
 import re
 import sys
 import types
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge import live_brain
-from openskydive_bridge.id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, WINDOW_FOR_KEYS,
-                                          IdLedger, apps_of,
+from openskydive_bridge.app_bindings import Bindings
+from openskydive_bridge.id_ledger import (_GIVE_TREE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ,
+                                          WINDOW_FOR_KEYS, IdLedger, apps_of,
                                           planning)
 from openskydive_bridge.real_agent import RealAgent
 
@@ -226,6 +228,166 @@ def test_a_whole_tree_counts_whichever_call_gave_it():
         ledger.given(code, given)
         ledger.plan()
         assert not ledger.current({("s", "explorer")})
+
+
+FOLDER = 'App: "explorer".\nWindow 7:; window=7\nTree: full\n1412 window This PC\n\t1531 list item Local Disk (C:)'
+NOTES = 'App: "Notes".\nTree: full\n1531 button Send'
+NOTES_CLICK = 'computer.app("Notes").element(1531).click()'
+FOLDER_CLICK = 'computer.app("explorer").element(1531).click()'
+# What an earlier call left: a handle, one of a call that failed, a text, a function and a method kept in a name.
+KEPT = Bindings()
+KEPT.ran('a = computer.app("explorer")\nold = clip()\nr = a.read\ndef look(app=None):\n    print((app or a).read())', 0, whole=True)
+KEPT.ran('u = computer.app("explorer")', 0, whole=False)
+
+
+def _after(code, *blocks, apps=(), names=None):
+    """The ledger after a reset and one call, whose result the driver sent as these blocks."""
+    ledger = IdLedger()
+    ledger.renew()
+    ledger.know_apps(apps)
+    ledger.given(code, "\n\n".join(blocks), KEPT.names(0) if names is None else names, list(blocks))
+    ledger.plan()
+    return ledger
+
+
+@pytest.mark.parametrize("code", [
+    'print(a.reopen())\ncomputer.app("Notes").press_key("a", window=1)',
+    'a.read(full=True)\ncomputer.app("Notes").press_key("a", window=1)',
+    'u.read(full=True)\ncomputer.app("Notes").press_key("a", window=1)',
+    'b = a\nn = computer.app("Notes")\nprint(b.read(full=True))',
+    'def show(app):\n    print(app.read(full=True))\nshow(a)\nn = computer.app("Notes")',
+    'print(a.element(1412).click())\nn = computer.app("Notes")'])
+def test_a_tree_read_through_an_earlier_handle_is_of_the_app_in_its_header_only(code):
+    # Review of #703: ``a`` was kept by an earlier call; after a reset the old numbers of Notes passed.
+    ledger = _after(code, FOLDER)
+    assert ledger.stale(NOTES_CLICK) and not ledger.stale(FOLDER_CLICK)
+
+
+@pytest.mark.parametrize("code", [
+    'print(old)\nn = computer.app("Notes")', "print(old)", "print(old.strip())", 'n = computer.app("Notes")\nprint(f"{old}")',
+    "import json\nprint(json.dumps(old))", 'print(computer.app("Notes").element(4).read_text())',
+    "print(computer.list_apps())\nprint(old)"])
+def test_a_tree_the_code_only_prints_is_not_the_drivers_answer(code):
+    for text in (FOLDER, NOTES, BY_ID.format(id="a1", tree="full", title="Home", name="explorer"), "Tree: full\n1531 button Next"):
+        ledger = _after(code, text)
+        assert ledger.stale(FOLDER_CLICK) and ledger.stale(NOTES_CLICK) and not ledger.has_read()
+
+
+@pytest.mark.parametrize("prints", ["print(old)", 'print(computer.app("explorer").element(4).read_text())'])
+@pytest.mark.parametrize("reads", ['computer.app("explorer").read()', "a.read()", "print(a.reopen())"])
+@pytest.mark.parametrize("first", [True, False])
+def test_a_printed_tree_of_an_app_the_code_did_not_use_counts_for_nothing_beside_a_real_one(prints, reads, first):
+    # Review of #721: Notes' old numbers passed, and File Explorer's, just read, were refused.
+    code, blocks = (f"{prints}\n{reads}", [NOTES, FOLDER]) if first else (f"{reads}\n{prints}", [FOLDER, NOTES])
+    ledger = _after(code, *blocks)
+    assert ledger.stale(NOTES_CLICK) and not ledger.stale(FOLDER_CLICK)
+
+
+def test_a_header_inside_a_block_is_text_the_code_printed():
+    ledger = _after('computer.app("Notes").press_key("a")\nprint(1, old)', "Action [dispatched]: #1 key.\n1 " + "\n" + NOTES)
+    assert ledger.stale(NOTES_CLICK)
+
+
+@pytest.mark.parametrize("apps", [(), [("Notes", 1), ("explorer", 1)]])
+def test_a_deferred_tree_gives_no_numbers_and_the_whole_one_beside_it_does(apps):
+    deferred = 'App: "Notes".\nTree: deferred (MCP text budget).'
+    code = 'computer.app("Notes").read()\ncomputer.app("explorer").read()'
+    for blocks in ([deferred, FOLDER], [FOLDER, deferred]):
+        ledger = _after(code, *blocks, apps=apps)
+        assert ledger.stale(NOTES_CLICK) and not ledger.stale(FOLDER_CLICK)
+        ledger = _after(code, "\n".join(blocks), apps=apps, names={})
+    both = _after(code, NOTES, FOLDER, apps=apps)
+    assert not both.stale(NOTES_CLICK) and not both.stale(FOLDER_CLICK)
+
+
+@pytest.mark.parametrize("code, only", [
+    ('look(computer.app("Notes"))', True), ("look()", False), ("r()", False), ('app = computer.app("Notes")\nr = app.read\nr()', True),
+    ('u.read()', False)])
+def test_a_read_by_an_earlier_function_or_a_kept_method_counts(code, only):
+    assert not _after(code, NOTES).stale(NOTES_CLICK)
+    assert _after(code, NOTES).stale(FOLDER_CLICK)
+    if not only:
+        assert not _after(code, FOLDER).stale(FOLDER_CLICK)
+
+
+@pytest.mark.parametrize("code", ["page = captured_observation_1.read_details()", "print(obs.read_details(length=6000).text[:6000])"])
+def test_a_deferred_tree_read_page_by_page_counts_for_the_app_the_page_names(code):
+    page = ('Captured details (same observation):\nCaptured interface metadata: {"application":"explorer","scope":"window"}\n'
+            "Tree: full\nAX: collected.\n1531 list item Local Disk (C:)")
+    ledger = _after(code, page)
+    assert not ledger.stale(FOLDER_CLICK) and ledger.stale(NOTES_CLICK)
+
+
+def test_a_handle_of_an_app_that_is_not_known_does_not_get_its_numbers_refused_beside_a_known_one():
+    ledger = _after('u.read()\ncomputer.app("Notes").read()', FOLDER, NOTES)
+    assert not ledger.stale(FOLDER_CLICK) and not ledger.stale(NOTES_CLICK)
+
+
+def test_two_pages_of_deferred_trees_in_one_text_count_for_both_apps():
+    page = 'Captured details (same observation):\nCaptured interface metadata: {{"application":"{}"}}\nTree: full\n1531 item x'
+    code = "captured_observation_1.read_details()\ncaptured_observation_2.read_details()"
+    ledger = _after(code, page.format("Notes") + "\n" + page.format("explorer"))
+    assert not ledger.stale(FOLDER_CLICK) and not ledger.stale(NOTES_CLICK)
+
+
+def test_every_driver_method_that_can_end_with_a_tree_is_known():
+    # The driver's own list of its methods, which the model is given.
+    agent = pytest.importorskip("computer_use_agent")
+    listed = (Path(agent.__file__).parents[1] / "interface_adapter" / "mcp" / "instructions.py").read_text(encoding="utf-8")
+    methods = set(re.findall(r"^    def (\w+)\((?:(?!^    def |^class ).)*?\) -> (?:ActionResult|Observation)\b", listed, re.M | re.S))
+    assert {"read", "click", "reopen", "perform", "release"} <= methods <= _GIVE_TREE
+
+
+def test_an_app_asked_for_by_its_id_is_the_one_of_the_header():
+    code = 'computer.app("application:a1").read(full=True)'
+    ledger = _after(code, BY_ID.format(id="application:a1", tree="full", title="Home", name="Notes"))
+    assert not ledger.stale('computer.app("application:a1").element(5).click()') and not ledger.stale(NOTES_CLICK)
+
+
+@pytest.mark.parametrize("call", ["look()", "r()"])
+def test_a_function_of_an_earlier_call_may_read_another_app_than_the_code_names(call):
+    ledger = _after(f'n = computer.app("Notes")\n{call}', FOLDER)
+    assert not ledger.stale(FOLDER_CLICK) and ledger.stale(NOTES_CLICK)
+
+
+def test_a_printed_tree_of_another_listed_app_is_not_of_the_app_the_code_acts_on():
+    ledger = _after('print(old)\ncomputer.app("Notes").press_key("a", window=1)', FOLDER, apps=[("Notes", 1), ("explorer", 1)])
+    assert ledger.stale(NOTES_CLICK) and ledger.stale(FOLDER_CLICK)
+
+
+@pytest.mark.parametrize("code", [
+    'app = computer.app("Calculator")\nprint(app.read(full=True))',
+    'app = computer.app("Calculator")\nobs = app.read(full=True)\nprint(obs.text, old)',
+    'print(computer.app("Calculator").element(3).click())',
+    'e = computer.app("Calculator").element("List")\nprint(e.read())',
+    'def show(app):\n    print(app.read(full=True))\nshow(computer.app("Calculator"))',
+    'look(computer.app("Calculator"))',
+    'app = computer.app("Calculator")\nprint(app.element(number).click(option))',
+    'def press(app, n):\n    print(app.element(n).click())\npress(computer.app("Calculator"), number)',
+    'for app in [computer.app("Calculator")]:\n    app.read(full=True)',
+    'import time\napp = computer.app("Calculator")\ntime.sleep(1)\ntry:\n    app.reopen()\nexcept Exception as e:\n    print("ERR", e)',
+    'if (app := computer.app("Calculator")):\n    app.read(full=True)'])
+@pytest.mark.parametrize("head", ['App: "计算器".\n', 'Window 0: "计算器", App: "计算器"\n', "Window 0\n"])
+def test_a_tree_of_the_app_the_code_names_counts_for_that_name_too(code, head):
+    ledger = _after(code, head + "Tree: full\n5 button x")  # the header may name it in another language
+    assert not ledger.stale('computer.app("Calculator").element(5).click()')
+    assert ledger.stale('computer.app("Notes").element(5).click()')
+
+
+async def test_the_agent_gives_the_ledger_the_blocks_and_the_handles_of_earlier_calls():
+    agent, _ = agent_with(RenumberingDriver())
+    agent._bindings.ran('a = computer.app("explorer")', agent.session, whole=True)
+
+    async def call(name, inputs):
+        blocks = [{"type": "text", "text": NOTES}, {"type": "text", "text": FOLDER}]
+        return SimpleNamespace(success=True, error=None, data={
+            "content": f"{NOTES}\n\n{FOLDER}", "mcp_result": {"content": blocks}})
+
+    toolkit = SimpleNamespace(call=call, connection=SimpleNamespace(call=call))
+    agent._refresh_apps(toolkit)
+    await toolkit.call("computer_use", {"title": "t", "code": "print(old)\na.read()"})
+    agent.ledger.plan()
+    assert agent.ledger.stale(NOTES_CLICK) and not agent.ledger.stale(FOLDER_CLICK)
 
 
 def test_an_apps_list_names_the_number_of_an_app_read_by_its_name():
