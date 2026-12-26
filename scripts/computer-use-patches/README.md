@@ -165,6 +165,23 @@ Each patch's note says what it does in full. In short:
 - `0065-press-a-shortcut-in-the-app-in-front-on-windows.patch`: a shortcut such as Ctrl+S reaches a Windows app that is in
   front, such as Notepad. The key is posted to that window only, and the driver marks its modifier as held in that window's
   own input queue, as it already did for an app behind another.
+- `0066-apply-a-number-typed-into-a-number-field.patch`: on Linux a plain number that replaces the text of a number field
+  by element number becomes its value, or the answer says that it did not.
+- `0067-choose-a-list-item-by-its-number.patch`: on Linux a click by number on an item of a list of a web page in a
+  Chromium program chooses it by its own action.
+- `0068-close-the-shell-overview-before-input-to-a-program.patch`: on Linux input to a window of a program closes the
+  overview of GNOME Shell first, if it is open.
+- `0069-keep-the-number-of-a-spreadsheet-cell.patch`: on Linux a LibreOffice Calc cell keeps its element number from one
+  read to the next and after a pause, so it can still be clicked, and unchanged cells are not sent again.
+- `0070-click-spreadsheet-cells-and-past-tooltips.patch`: on Linux a LibreOffice Calc cell can be clicked by number, and
+  so can a target that a tooltip covers. Needs 0021.
+- `0071-leave-closed-menus-out-of-a-window-read.patch`: on Linux a window read lists a closed menu without its items, and
+  at most 32 cells of a spreadsheet: the first selected ones, then the first on screen. In LibreOffice Calc this
+  halves the text.
+- `0072-act-on-controls-under-a-windows-second-root.patch`: on Linux LibreOffice's toolbar buttons can be clicked by
+  number.
+- `0073-aim-again-when-a-control-moves-before-the-click.patch`: on Linux a click by number reaches a control whose bounds
+  the program corrects only when the pointer moves in its window, as LibreOffice Calc does after its start.
 
 ## Adding a patch
 

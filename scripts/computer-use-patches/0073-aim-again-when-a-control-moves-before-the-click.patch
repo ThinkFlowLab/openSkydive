@@ -1,0 +1,538 @@
+What: on Linux, the first click by number in a freshly opened LibreOffice Calc missed or was refused. Calc 7.3
+  reports its controls 25 pixels too high (the height of its menu bar) until the pointer moves inside its window.
+  Measured on GNOME with the pointer outside the window: the first motion only enters the window and corrects nothing,
+  so a click by number on the tab of the second sheet selected a cell above it, a click on cell C2 selected C1, and
+  both were reported as sent. With the pointer already in the window the motion corrects the bounds, the frozen point
+  is outside the tab, and the click was refused ("The previously selected click point left the visible control").
+  Two changes:
+  1. When the pointer comes from outside the target's window, it moves to the pixel beside the point first and, 20 ms
+  later, to the point, so that the check before the press sees the corrected bounds. Without a wait Calc corrected
+  them in 2 of 6 starts, with 5 to 40 ms in 24 of 24.
+  2. When the point has left the control before any press, the driver reads the bounds again, chooses a new point and
+  goes on, once. The control must be the same object with the same role and name, also just before the press. If it
+  moves again, is covered, closed or another one, the click is refused.
+  A press is never repeated: after the first button event, also one without a reply, nothing is aimed again.
+Default behaviour changed: yes, on Linux, for clicks by number: one more pointer motion when the pointer comes from
+  outside the window, and one more aim instead of a refusal when the control moved. Clicks at a point, drags and
+  scrolls are as before.
+Systems: Linux only.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit clicks such a control upstream.
+Tests: tests/regression/background/test_linux_click_hit_geometry.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/click/passes/dispatch_pointer_click.py b/os_adapter/linux/src/computer_use_linux/control/click/passes/dispatch_pointer_click.py
+index 28ed02e4..bf17a62f 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/click/passes/dispatch_pointer_click.py
++++ b/os_adapter/linux/src/computer_use_linux/control/click/passes/dispatch_pointer_click.py
+@@ -3,7 +3,7 @@
+ 
+ """One fixed XTest train, with native final guards and owned-input release."""
+ 
+-from computer_use_linux.system.x11_pointer import PointerCallbacks
++from computer_use_linux.system.x11_pointer import PointerCallbacks, PointerLeftControl
+ 
+ 
+ def dispatch_pointer_click(operation, plan, ledger, ctx, diagnostics):
+@@ -41,7 +41,7 @@ def dispatch_pointer_click(operation, plan, ledger, ctx, diagnostics):
+             operation.dispatched = True
+         ledger.event(phase, kind, detail, cleanup=cleanup)
+ 
+-    with diagnostics.stage("xtestSequenceAndOwnedRelease"):
++    def send():
+         unit.desktop.pointer_sequence(
+             "click",
+             (),
+@@ -51,8 +51,23 @@ def dispatch_pointer_click(operation, plan, ledger, ctx, diagnostics):
+                 validate=lambda: unit.guard(operation, contract, ctx),
+                 event_progress=progress,
+                 freeze_points=freeze_points,
++                approach=(lambda point: unit.approach(contract, point)) if contract.get("elementPointer") else None,
+             ),
+         )
++
++    with diagnostics.stage("xtestSequenceAndOwnedRelease"):
++        try:
++            send()
++        except PointerLeftControl:
++            if ledger.dispatch != "notDispatched":
++                raise
++            unit.aim_again(contract, ctx)
++            try:
++                send()
++            except PointerLeftControl as error:
++                if ledger.dispatch != "notDispatched":
++                    raise
++                raise PointerLeftControl("The control moved away from the pointer twice; no click was sent.") from error
+         ledger.requested_complete = True
+     with diagnostics.stage("postDispatchState"):
+         ctx.check()
+@@ -66,5 +81,5 @@ CONTRACT = {
+     "effects": ("QUERY", "DISPATCH", "RESOURCE"),
+     "borrows": ("operation", "plan", "ledger", "ctx", "diagnostics"),
+     "writes": ("operation input journal", "owned pointer state"),
+-    "failure_boundary": "never replay; the sequencer releases owned input even after target loss",
++    "failure_boundary": "one more aim before the first press, no replay; the sequencer releases owned input even after target loss",
+ }
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py b/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
+index 32cd416a..e6decdf1 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
+@@ -16,6 +16,7 @@ from typing import Any, NamedTuple
+ 
+ from computer_use_linux.contracts.protocol import Failure, require
+ from computer_use_linux.control.native_pointer import NativePointer, PointerRouteState
++from computer_use_linux.system.x11_pointer import PointerLeftControl
+ 
+ 
+ class ElementPointerTarget(NamedTuple):
+@@ -91,18 +92,15 @@ class NativeElementPointer(NativePointer):
+             right > left and bottom > top, "The selected control is outside its working window.", "input_unavailable"
+         )
+         # AT-SPI SCREEN and XTEST share integer screen pixels. Only an element
+-        # click may choose among its own pixels, and only before the first motion.
++        # click may choose among its own pixels, and only before the first press.
+         min_x, min_y = math.ceil(left), math.ceil(top)
+         max_x, max_y = math.ceil(right) - 1, math.ceil(bottom) - 1
+         require(
+             min_x <= max_x and min_y <= max_y, "The visible control region has no usable pixel.", "input_unavailable"
+         )
+         if fixed_point is not None:
+-            require(
+-                min_x <= fixed_point[0] <= max_x and min_y <= fixed_point[1] <= max_y,
+-                "The previously selected click point left the visible control.",
+-                "input_unavailable",
+-            )
++            if not (min_x <= fixed_point[0] <= max_x and min_y <= fixed_point[1] <= max_y):
++                raise PointerLeftControl("The previously selected click point left the visible control.")
+             return (fixed_point,)
+         mid_x, mid_y = (min_x + max_x + 1) // 2, (min_y + max_y + 1) // 2
+         points = ((mid_x, mid_y),)
+@@ -727,12 +725,14 @@ class NativeElementPointer(NativePointer):
+                 )
+             )
+         )
++        clicking = operation.intent["kind"] == "click"
+         identifier = operation.contract(
+             "pointer_sequence",
+             target,
+             within,
+             object=self.ax.native_key(obj),
+             role=role,
++            name=self._optional_fact(ctx, "Accessible", "get_name", obj) if clicking else None,
+             supported=supported,
+             elementPointer=True,
+             revealTarget=reveal,
+@@ -778,6 +778,9 @@ class NativeElementPointer(NativePointer):
+     def guard(self, operation, contract, ctx, *, during_drag=False):
+         require(not during_drag, "Element pointer input does not support dragging.", "invalid_request")
+         points, frame, selected, native, _ = self._sample(operation, contract, ctx)
++        if contract.get("aimedAgain") and not operation.dispatched:
++            target = contract["target"]
++            self._require_name(self.store.get(target["node"], target["surface"]).obj, contract, ctx)
+         self.desktop.require_hit(selected, points[0])
+         if operation.intent["kind"] == "click":
+             # The event train already owns this absolute pixel after its motion.
+@@ -793,6 +796,21 @@ class NativeElementPointer(NativePointer):
+             )
+         return points, selected, native
+ 
++    def approach(self, contract, point):
++        return self.desktop.approach(self.directory.surfaces[contract["target"]["surface"]], point)
++
++    def aim_again(self, contract, ctx):
++        self._require_name(self._bound_target(contract, ctx).obj, contract, ctx)
++        contract.update(gesture=None, aimedAgain=True)
++
++    def _require_name(self, obj, contract, ctx):
++        name = self._optional_fact(ctx, "Accessible", "get_name", obj)
++        require(
++            isinstance(name, str) and name == contract["name"],
++            "The control moved and its name changed or is unknown; no click was sent.",
++            "stale_target",
++        )
++
+     def click_state(self, operation, contract, ctx) -> PointerRouteState:
+         points, _, selected, native, exact = self._sample(operation, contract, ctx, preparing=True)
+         return PointerRouteState(points, selected, native, exact and self._route(selected, points[0]))
+diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
+index 8a616a3a..dfac9062 100644
+--- a/os_adapter/linux/src/computer_use_linux/system/x11.py
++++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
+@@ -349,6 +349,20 @@ class X11:
+             window = child
+         raise PointerPlacementChanged("Target point is covered or outside its window; no click was sent.")
+ 
++    def _hits(self, instance, point):
++        try:
++            self.require_hit(instance, point)
++        except (PointerPlacementChanged, self.bad_window_error):
++            return False
++        return True
++
++    def approach(self, instance, point):
++        pointer = self.root.query_pointer()
++        if self._hits(instance, (pointer.root_x, pointer.root_y)):
++            return ()
++        x, y = point
++        return next((((near, y),) for near in (x - 1, x + 1) if near >= 0 and self._hits(instance, (near, y))), ())
++
+     def require_idle_input(self):
+         keys = self.d.query_keymap()
+         if any(value for value in keys):
+@@ -786,6 +800,10 @@ class X11:
+         try:
+             ctx.sent()
+             before_dispatch()
++            if callbacks.approach is not None:
++                for x, y in callbacks.approach(plan["points"][0]):
++                    send(self.xlib.MotionNotify, x=x, y=y)
++                    ctx.pause(0.02)
+             send(self.xlib.MotionNotify, x=plan["points"][0][0], y=plan["points"][0][1])
+             if kind == "drag":
+                 validate()
+diff --git a/os_adapter/linux/src/computer_use_linux/system/x11_pointer.py b/os_adapter/linux/src/computer_use_linux/system/x11_pointer.py
+index 39ec14be..e32f3726 100644
+--- a/os_adapter/linux/src/computer_use_linux/system/x11_pointer.py
++++ b/os_adapter/linux/src/computer_use_linux/system/x11_pointer.py
+@@ -16,6 +16,11 @@ class PointerPlacementChanged(Failure):
+         super().__init__(detail, "stale_target")
+ 
+ 
++class PointerLeftControl(Failure):
++    def __init__(self, detail):
++        super().__init__(detail, "input_unavailable")
++
++
+ def _noop() -> None:
+     """Leave an optional pointer sequence hook inactive."""
+ 
+@@ -28,3 +33,4 @@ class PointerCallbacks:
+     scroll_step_complete: Callable[[], None] = _noop
+     event_progress: Callable[..., None] | None = None
+     freeze_points: Callable[[], tuple[tuple[float, float], ...]] | None = None
++    approach: Callable[[tuple[float, float]], tuple[tuple[float, float], ...]] | None = None
+diff --git a/tests/regression/background/test_linux_click_hit_geometry.py b/tests/regression/background/test_linux_click_hit_geometry.py
+index 9cfea3d1..79f1db17 100644
+--- a/tests/regression/background/test_linux_click_hit_geometry.py
++++ b/tests/regression/background/test_linux_click_hit_geometry.py
+@@ -20,6 +20,7 @@ def click(monkeypatch):
+     from computer_use_linux.objects.native_accessibility import Space
+     from computer_use_linux.runtime.native_operation import NativeOperation
+     from computer_use_linux.system.x11 import X11
++    from computer_use_linux.system.x11_pointer import PointerPlacementChanged
+ 
+     target = {"session": "s", "surface": "w", "instance": "i", "rootWindow": "w", "capture": None, "node": "A"}
+     deadline = time.monotonic() + 4
+@@ -34,11 +35,15 @@ def click(monkeypatch):
+     )
+     desktop = X11.__new__(X11)
+     desktop.can_input = desktop.allow_global_input = True
++    desktop.bad_window_error = KeyError
+     desktop.keys, desktop.buttons = set(), set()
+     desktop.xlib = SimpleNamespace(MotionNotify=6, ButtonPress=4, ButtonRelease=5)
+     desktop.require_idle_input = lambda: None
+     desktop.release = lambda **kwargs: None
+-    desktop.root = SimpleNamespace(get_geometry=lambda: SimpleNamespace(width=1024, height=768))
++    desktop.root = SimpleNamespace(
++        get_geometry=lambda: SimpleNamespace(width=1024, height=768),
++        query_pointer=lambda: SimpleNamespace(root_x=state.pointer[0], root_y=state.pointer[1]),
++    )
+     desktop.validate = lambda _: SimpleNamespace(
+         mapped=True, override_redirect=False, accessible="root", rect=(0, 0, 400, 300)
+     )
+@@ -60,7 +65,11 @@ def click(monkeypatch):
+         offer=None,
+         allow_global_input=True,
+         count=1,
++        button="left",
+         after_release=lambda: None,
++        name="Sheet2",
++        pointer=(1, 1),
++        role="push button",
+         accessible_at=lambda point: "A",
+         window_at=lambda point: "w",
+         hover=lambda: None,
+@@ -71,7 +80,7 @@ def click(monkeypatch):
+ 
+     def require_window_hit(_window, point):
+         if state.window_at(point) != "w":
+-            raise Failure("Window is covered.", "input_unavailable")
++            raise PointerPlacementChanged("Window is covered.")
+ 
+     def send(kind, detail, x, y):
+         if kind == desktop.xlib.MotionNotify:
+@@ -113,7 +122,7 @@ def click(monkeypatch):
+         state.on_read()
+         if not state.target_exists:
+             raise Failure("The retained object was destroyed.", "stale_target")
+-        return "A", states, ["Component"], "push button", True
++        return "A", states, ["Component"], state.role, True
+ 
+     def provider_call(interface, method, obj, *args):
+         override = state.provider_overrides.get((interface, method, obj))
+@@ -142,6 +151,8 @@ def click(monkeypatch):
+             return ["Component"]
+         if method == "get_role_name":
+             return "panel"
++        if method == "get_name":
++            return state.name
+         if method == "get_accessible_at_point":
+             if obj == "root":
+                 state.sampled.append(args[:2])
+@@ -154,7 +165,7 @@ def click(monkeypatch):
+     element.target.call = provider_call
+ 
+     def run():
+-        operation.intent["parameters"]["count"] = state.count
++        operation.intent["parameters"].update(count=state.count, button=state.button)
+         desktop.allow_global_input = state.allow_global_input
+         facts = element.inspect(operation, target, (), ctx)
+         (primitive,) = project_click_offers(operation, facts)["primitives"]
+@@ -173,6 +184,7 @@ def click(monkeypatch):
+         state.receipt = receipt
+         return receipt["errorCode"]
+ 
++    state.desktop = desktop
+     return state, run
+ 
+ 
+@@ -196,7 +208,7 @@ def test_element_click_keeps_frozen_pixel_when_hover_resizes_and_changes_center(
+     assert state.sampled[-1] == (50, 10)
+ 
+ 
+-@pytest.mark.parametrize("change", ["replace_object", "cover_with_sibling", "cover_with_window", "leave_bounds"])
++@pytest.mark.parametrize("change", ["replace_object", "cover_with_sibling", "cover_with_window"])
+ def test_element_click_checks_original_pixel_after_hover_and_never_retargets(click, change):
+     state, run = click
+ 
+@@ -205,16 +217,209 @@ def test_element_click_checks_original_pixel_after_hover_and_never_retargets(cli
+             state.target_exists = False
+         elif change == "cover_with_sibling":
+             state.accessible_at = lambda p: "B" if p == (50, 10) else "A"
+-        elif change == "cover_with_window":
++        else:
+             state.window_at = lambda p: "other" if p == (50, 10) else "w"
++
++    state.hover = hover
++    assert run() is not None
++    assert state.events == [("move", (50, 10))]
++
++
++def moves(state):
++    return [event for event in state.events if event[0] == "move"]
++
++
++def move_by(state, *steps):
++    left = list(steps)
++
++    def hover():
++        if left:
++            state.bounds.y += left.pop(0)
++
++    state.hover = hover
++
++
++@pytest.mark.parametrize("button", ["left", "right", "middle"])
++@pytest.mark.parametrize("count", [1, 2])
++def test_a_control_that_moves_under_the_pointer_is_clicked_at_its_new_place(click, button, count):
++    state, run = click
++    state.button, state.count = button, count
++    move_by(state, 25)
++    assert run() is None
++    pair = [("down", "w", "A"), ("up", "w", "A")]
++    assert state.events == [("move", (50, 10)), ("move", (50, 35)), *pair * count]
++    assert state.receipt["dispatch"] == "dispatched"
++
++
++def test_a_pointer_from_outside_the_window_moves_twice_inside_it_before_the_click(click):
++    state, run = click
++    state.pointer = (-5, 5)
++    state.window_at = lambda point: "w" if point[0] >= 0 else "other"
++    times = []
++
++    def hover():
++        times.append(time.monotonic())
++        if state.point == (50, 10) and times[-1] - times[0] >= 0.02:
++            state.bounds.y = 25
++            state.pointer = state.point
++
++    state.hover = hover
++    assert run() is None
++    pair = [("down", "w", "A"), ("up", "w", "A")]
++    assert state.events == [("move", (49, 10)), ("move", (50, 10)), ("move", (50, 35)), *pair]
++
++
++@pytest.mark.parametrize("left, expected", [(50, [(51, 10), (50, 10)]), (49, [(49, 10), (50, 10)])])
++def test_the_step_into_a_window_stays_inside_it(click, left, expected):
++    state, run = click
++    state.pointer = (-5, 5)
++    state.window_at = lambda point: "w" if point[0] >= left else "other"
++    state.accessible_at = lambda point: "A" if point == (50, 10) else "B"
++    assert run() is None
++    assert [event[1] for event in moves(state)] == expected
++
++
++def test_a_control_that_moves_twice_is_refused_without_a_click(click):
++    state, run = click
++    move_by(state, 25, 25, 25)
++    assert run() == "input_unavailable"
++    assert state.events == [("move", (50, 10)), ("move", (50, 35))]
++    assert state.receipt["dispatch"] == "notDispatched"
++    assert "no click was sent" in state.receipt["detail"]
++
++
++@pytest.mark.parametrize("change", ["name", "no_name", "role", "object", "closed_window"])
++def test_a_control_that_moves_and_is_another_one_is_refused(click, change):
++    state, run = click
++
++    def hover():
++        state.bounds.y = 25
++        if change == "name":
++            state.name = "Sheet3"
++        elif change == "no_name":
++            state.name = None
++        elif change == "role":
++            state.role = "menu item"
++        elif change == "object":
++            state.target_exists = False
+         else:
+-            state.bounds.x = 100
++            state.desktop.validate = closed
++
++    def closed(_):
++        from computer_use_linux.contracts.protocol import Failure
++
++        raise Failure("The window closed.", "stale_target")
++
++    state.hover = hover
++    assert run() == "stale_target"
++    assert {event[0] for event in state.events} == {"move"}
++    assert len(moves(state)) == 1
++    assert state.receipt["dispatch"] == "notDispatched"
++    assert state.receipt["retryReason"] is None
++
++
++def test_a_control_that_gets_another_name_after_the_second_motion_is_refused(click):
++    state, run = click
++
++    def hover():
++        if state.bounds.y:
++            state.name = "Sheet3"
++        state.bounds.y = 25
++
++    state.hover = hover
++    assert run() == "stale_target"
++    assert state.events == [("move", (50, 10)), ("move", (50, 35))]
++
++
++def test_a_name_that_the_first_press_changes_does_not_stop_a_double_click(click):
++    state, run = click
++    state.count = 2
++    move_by(state, 25)
++    state.after_release = lambda: setattr(state, "name", "Pause")
++    assert run() is None
++    pair = [("down", "w", "A"), ("up", "w", "A")]
++    assert state.events == [("move", (50, 10)), ("move", (50, 35)), *pair * 2]
++
++
++def test_a_window_that_ends_under_the_pointer_does_not_stop_the_click(click):
++    state, run = click
++    state.pointer = (-5, 5)
++
++    def window_at(point):
++        if point == (-5, 5):
++            raise KeyError("BadWindow")
++        return "w"
++
++    state.window_at = window_at
++    assert run() is None
++    assert [event[1] for event in moves(state)] == [(49, 10), (50, 10)]
++
++
++def test_the_step_into_a_window_stays_on_the_screen(click):
++    state, run = click
++    state.pointer = (900, 5)
++    state.window_at = lambda point: "w" if point[0] < 400 else "other"
++    state.bounds.x, state.bounds.width = 0, 1
++    assert run() is None
++    assert [event[1] for event in moves(state)] == [(1, 10), (0, 10)]
++
++
++@pytest.mark.parametrize("cover", ["accessible_at", "window_at"])
++def test_a_control_covered_at_its_new_place_is_refused(click, cover):
++    state, run = click
++
++    def hover():
++        state.bounds.y = 25
++        setattr(state, cover, lambda point: "B")
+ 
+     state.hover = hover
+     assert run() is not None
+     assert state.events == [("move", (50, 10))]
+ 
+ 
++@pytest.mark.parametrize("after", [1, 2])
++def test_a_control_that_moves_after_a_press_gets_no_other_press(click, after):
++    state, run = click
++    state.count = 2
++    releases = []
++
++    def released():
++        releases.append(1)
++        if len(releases) == after:
++            state.bounds.y = 25
++
++    state.after_release = released
++    assert (run() is None) == (after == 2)
++    pair = [("down", "w", "A"), ("up", "w", "A")]
++    assert state.events == [("move", (50, 10)), *pair * after]
++    assert state.receipt["dispatch"] == ("partial" if after == 1 else "dispatched")
++
++
++def test_a_control_that_moves_again_between_the_presses_gets_no_third_place(click):
++    state, run = click
++    state.count = 2
++    move_by(state, 25)
++    state.after_release = lambda: setattr(state.bounds, "y", 60)
++    assert run() == "input_unavailable"
++    assert state.events == [("move", (50, 10)), ("move", (50, 35)), ("down", "w", "A"), ("up", "w", "A")]
++    assert state.receipt["dispatch"] == "partial"
++
++
++def test_a_lost_reply_to_the_press_is_not_sent_again(click):
++    state, run = click
++    from computer_use_linux.system.x11_pointer import PointerLeftControl
++
++    def lost(kind, detail, x, y):
++        state.events.append(kind)
++        if kind == 4:
++            raise PointerLeftControl("lost")
++
++    state.desktop._event = lost
++    assert run() is not None
++    assert state.events == [6, 4]
++    assert state.receipt["dispatch"] == "unknown"
++
++
+ def test_fully_covered_element_has_no_ready_click(click):
+     state, run = click
+     state.accessible_at = lambda p: "B"
+diff --git a/tests/regression/test_linux_write_preparation.py b/tests/regression/test_linux_write_preparation.py
+index 7581e16b..0542d286 100644
+--- a/tests/regression/test_linux_write_preparation.py
++++ b/tests/regression/test_linux_write_preparation.py
+@@ -31,7 +31,11 @@ def scene(native_pointer_module):
+     unit.desktop = SimpleNamespace(can_input=True, require_idle_input=Mock())
+     unit.directory = SimpleNamespace(surfaces={"surface": selected})
+     unit.store = SimpleNamespace(get=lambda *_: SimpleNamespace(obj="target"), keep=lambda _, obj: obj, pins=set())
+-    unit.target = SimpleNamespace(validate_scope=Mock(), context=lambda *args: {"primitives": args[2], "input": {}})
++    unit.target = SimpleNamespace(
++        validate_scope=Mock(),
++        context=lambda *args: {"primitives": args[2], "input": {}},
++        call=Mock(return_value="Name"),
++    )
+     unit.read_target = lambda *_: module.ElementPointerTarget(
+         current.object, None, (), "canvas", True, selected, native
+     )

@@ -1,0 +1,900 @@
+What: on Linux, a read of a window lists each closed menu of a menu bar as one element, without its items. In an empty
+  LibreOffice Calc window 409 of 565 elements read were items of closed menus. They took most of the time and of the
+  text, and used up the read's budget before it reached the sheet's cells. The menu says how many items it has; reading
+  the menu's element, or opening it, shows them. An open menu is read as before.
+  A menu counts as closed only when all its items were read and none is marked as on screen or has a place there (the
+  items of an open GIMP menu have only a place); otherwise it is read as before.
+  Of a table that manages its own cells and has more than a million of them (a spreadsheet), a read of a window has at
+  most 32 cells, each once: the first 16 selected ones, then the first on screen. With frozen rows or columns LibreOffice
+  gives a table for each part; the parts share the 32. Only when the program does not say which cells are on screen, those
+  among the first of the table that are marked so. The read says that there may be more. A cell on screen is now also
+  found when it has no TableCell interface (LibreOffice 7.3), through the table; rows hidden by a filter are passed over.
+  The time to arrange the text grows faster than the number of cells: with 128 selected it took 10 s and more.
+  A shorter table or list is read as before, also when it is slow. A search by name still looks at every item and cell.
+  Measured with LibreOffice Calc 7.3 (Ubuntu 22.04), a sheet of 200 x 12 numbers: 72,000 characters without a cell before,
+  34,000 with 32 cells after, both in about 3 s. With all cells selected 76,600 characters in 12 s before, 33,800 in 3 s
+  after. Also tried with Calc 24.2 and 26.2 on an earlier version of the driver patches.
+Default behaviour changed: yes, on Linux. An item of a closed menu has no element number in a window read; it takes a
+  read of the menu, or opening it, first.
+Systems: Linux only.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Needs: 0032 and 0069.
+Remove when: the pinned commit leaves closed menus out of a window read upstream.
+Test: tests/regression/test_linux_closed_menus.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+index 0d258702..d7a1286e 100644
+--- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
++++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+@@ -72,6 +72,12 @@ VALUE_NUMBERS = {
+ MAX_COUNT = 9007199254740991
+ STRING_LIMIT = 16384
+ WIRE_BUDGET = 2 * 1024 * 1024
++GRAPH_REFERENCES = 8000
++SELECTED_CELLS = 16
++SHEET_CELLS = 32
++LONGEST_LIST = 1_000_000
++SHEET_RELATIONS = ("Selection.selectedChildren", "Table.viewportCandidates", "children", "Table.cells")
++NO_PLACE = -(2**31)
+ # Seconds, and how many: a name read so shortly before an action still has to be there when it is sent.
+ NAME_SECONDS, NAMES_KEPT = 2.0, 64
+ _NO_RAW_RESULT = object()
+@@ -112,6 +118,7 @@ class NativeFacts:
+     def __init__(self, ax, store, session):
+         self.ax, self.store, self.session = ax, store, session
+         self.until = 0
++        self.sheets = {}
+         self.ahead = None  # only while one window is collected
+         self.roles = {}
+         self.wordings = {}  # see ReadAhead.learn
+@@ -745,7 +752,7 @@ class NativeFacts:
+             if relation_property == "Table.viewportCandidates":
+                 from computer_use_linux.read.native_table_viewport import TableViewport
+ 
+-                objects, total, gap, basis, detail = TableViewport(self).read(node.obj, limit, offset)
++                objects, total, gap, basis, detail = TableViewport(self).read(node.obj, limit, offset, node.ref in self.sheets)
+                 base["detail"] = detail
+             elif relation_property == "Table.cells":
+                 objects, total, gap, basis = self.table_cells(node.obj, limit, offset, failures=failures)
+@@ -811,6 +818,80 @@ class NativeFacts:
+                 **(dict(failure=status) if "rawResult" in status else {}),
+             )
+ 
++    def role(self, obj):
++        try:
++            return self.call("Accessible", "get_role_name", obj)
++        except (FieldUnavailable, self.ax.glib.Error):
++            return None
++
++    def shows_any(self, references, surface):
++        try:
++            for reference in references:
++                obj = self.store.get(reference, surface).obj
++                states = self.call("Accessible", "get_state_set", obj)
++                kind = self.ax.atspi.StateType
++                if states is None or states.contains(kind.SHOWING):
++                    return True
++                if states.contains(kind.VISIBLE):
++                    area = self.call("Component", "get_extents", obj, self.ax.atspi.CoordType.SCREEN)
++                    if area is None or area.x != NO_PLACE and area.width > 0 and area.height > 0:
++                        return True
++        except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
++            failure_status(error)
++            return True
++        return False
++
++    def is_sheet(self, obj, role):
++        try:
++            if role != "table":
++                return False
++            states = self.call("Accessible", "get_state_set", obj)
++            return (
++                states is not None
++                and states.contains(self.ax.atspi.StateType.MANAGES_DESCENDANTS)
++                and self.call("Accessible", "get_child_count", obj) > LONGEST_LIST
++            )
++        except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
++            failure_status(error)
++            return False
++
++    def sheet_parts(self, obj):
++        try:
++            holder = self.call("Accessible", "get_parent", obj)
++            whole = None if holder is None else self.call("Accessible", "get_parent", holder)
++            if whole is None:
++                return self.ax.native_key(obj), 1
++            count = 0
++            for index in range(min(self.call("Accessible", "get_child_count", whole), 64)):
++                part = self.call("Accessible", "get_child_at_index", whole, index)
++                if part is not None and self.call("Accessible", "get_child_count", part) > 0:
++                    table = self.call("Accessible", "get_child_at_index", part, 0)
++                    count += table is not None and self.is_sheet(table, self.role(table))
++            return self.ax.native_key(whole), max(count, 1)
++        except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
++            failure_status(error)
++            return self.ax.native_key(obj), 1
++
++    def shows(self, reference, surface):
++        try:
++            states = self.call("Accessible", "get_state_set", self.store.get(reference, surface).obj)
++            return states is None or states.contains(self.ax.atspi.StateType.SHOWING)
++        except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
++            failure_status(error)
++            return True
++
++    def place(self, reference, surface):
++        try:
++            obj = self.store.get(reference, surface).obj
++            parent = self.call("Accessible", "get_parent", obj)
++            if parent is None or self.role(parent) != "table":
++                return None
++            index = self.call("Accessible", "get_index_in_parent", obj)
++            return index if index is not None and index >= 0 else None
++        except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
++            failure_status(error)
++            return None
++
+     def collect(self, target, query, ctx):
+         if len(self.wordings) > 4096:
+             self.wordings.clear()
+@@ -826,7 +907,10 @@ class NativeFacts:
+         self.until = min(time.monotonic() + 5, ctx.deadline - 0.1)
+         root = self.store.get(target["node"], target["surface"])
+         nodes, relations, seen, unread, reasons = [], [], set(), set(), []
+-        edge_count, wire_size = 0, 0
++        edge_count, wire_size, bar_menus, placed = 0, 0, set(), {}
++        sheet_cells, sheet_parts, left_out = set(), {}, set()
++        sheets = self.sheets = {}
++        window_read = "Table.viewportCandidates" in query.get("followRelations", [])
+         pending = deque([(root.ref, 0)])
+         properties = list(RELATIONS) + [p for p in query.get("followRelations", []) if p not in RELATIONS]
+         followed = set(("children", "labelled-by", "label-for")) | set(query.get("followRelations", []))
+@@ -862,9 +946,18 @@ class NativeFacts:
+                 self.roles[ref] = collected.get("values", {}).get("role")
+                 nodes.append(collected)
+                 wire_size += len(json.dumps(collected, ensure_ascii=True))
+-                for property_name in properties:
++                order = properties
++                if window_read and page is None and self.is_sheet(node.obj, self.roles[ref]):
++                    sheet, parts = self.sheet_parts(node.obj)
++                    waiting = sheet_parts.setdefault(sheet, parts)
++                    sheet_parts[sheet] = max(waiting - 1, 0)
++                    sheets[ref] = dict(sheet=sheet, last=waiting <= 1, chosen=0, seen=False)
++                    room = len(sheet_cells) + (SHEET_CELLS - len(sheet_cells)) // max(waiting, 1)
++                    order = [p for p in SHEET_RELATIONS if p in properties]
++                    order += [p for p in properties if p not in order]
++                for property_name in order:
+                     # Global graph limits include relation-only references.
+-                    remaining = min(8000 - len(retained), 24000 - edge_count)
++                    remaining = min(GRAPH_REFERENCES - len(retained), 24000 - edge_count)
+                     if remaining <= 0:
+                         edge = dict(
+                             source=ref,
+@@ -878,13 +971,36 @@ class NativeFacts:
+                         selected = (
+                             page if page is not None and ref == root.ref and property_name == page["property"] else {}
+                         )
++                        most = 128
++                        if ref in sheets and property_name in SHEET_RELATIONS:
++                            most = SHEET_CELLS
++                            if property_name == "Selection.selectedChildren":
++                                most = SELECTED_CELLS
++                            elif property_name != "Table.viewportCandidates":
++                                most = 0 if sheets[ref]["seen"] else 128
+                         edge = self.relation(
+                             node,
+                             property_name,
+-                            limit=min(remaining, selected.get("limit", 128)),
++                            limit=min(remaining, selected.get("limit", most)),
+                             cursor=selected.get("cursor"),
+                             retain=retained,
+                         )
++                        if ref in sheets and property_name == "Selection.selectedChildren":
++                            sheets[ref]["chosen"] = edge.get("total") or 0
++                        elif ref in sheets and property_name == "Table.viewportCandidates":
++                            sheets[ref]["seen"] = bool(edge["targets"])
++                    if window_read and property_name == "children" and edge["targets"]:
++                        role = self.roles.get(ref) or self.role(node.obj)
++                        if (
++                            ref in bar_menus
++                            and role == "menu"
++                            and edge["state"] == "complete"
++                            and not self.shows_any(edge["targets"], node.surface)
++                        ):
++                            edge.update(targets=[], state="partial", detail="Closed menu; open it to read its items.")
++                            edge.pop("cursor", None)
++                        elif role == "menu bar" or ref in bar_menus:
++                            bar_menus.update(edge["targets"])
+                     relations.append(edge)
+                     edge_count += len(edge["targets"])
+                     wire_size += len(json.dumps(edge, ensure_ascii=True))
+@@ -892,6 +1008,21 @@ class NativeFacts:
+                     is_page = page is not None and ref == root.ref and property_name == page["property"]
+                     if depth < query["maxDepth"] and (property_name in followed or is_page):
+                         children = [(child, depth + 1) for child in edge["targets"] if child not in seen]
++                        if ref in sheets and property_name in SHEET_RELATIONS:
++                            found, children = children, []
++                            chosen = property_name == "Selection.selectedChildren"
++                            space = SHEET_CELLS if chosen else room
++                            anywhere = chosen and sheets[ref]["last"]
++                            for child, level in found:
++                                if len(sheet_cells) >= space or not (anywhere or self.shows(child, node.surface)):
++                                    left_out.add(child)
++                                    continue
++                                place = (sheets[ref]["sheet"], self.place(child, node.surface))
++                                if place[1] is None or placed.setdefault(place, child) == child:
++                                    children.append((child, level))
++                                    sheet_cells.add(child)
++                                else:
++                                    left_out.add(child)
+                         if property_name in ("Selection.selectedChildren", "Table.viewportCandidates") and not is_page:
+                             # Selected objects can lie far beyond the bounded
+                             # children prefix; observe them before that prefix.
+@@ -901,7 +1032,15 @@ class NativeFacts:
+                 if len(nodes) % 32 == 0:
+                     self.ax.pump()
+         unread.difference_update(seen)
+-        if unread:
++        if sheets:
++            chosen = max(sheet["chosen"] for sheet in sheets.values())
++            more = " or more" if chosen >= 2**31 - 1 else ""
++            reasons.append(
++                f"A table has more than a million cells{f', {chosen}{more} of them selected' if chosen else ''}; "
++                f"this read has at most {SHEET_CELLS}: the first selected ones, then the first on screen. "
++                "Others on screen may be missing."
++            )
++        if unread - left_out:
+             reasons.append("Related objects remain unread within this node/depth/time budget.")
+         if time.monotonic() >= self.until:
+             reasons.append("Native collection time budget exhausted.")
+diff --git a/os_adapter/linux/src/computer_use_linux/read/native_table_viewport.py b/os_adapter/linux/src/computer_use_linux/read/native_table_viewport.py
+index 6fbf024d..a3330cdb 100644
+--- a/os_adapter/linux/src/computer_use_linux/read/native_table_viewport.py
++++ b/os_adapter/linux/src/computer_use_linux/read/native_table_viewport.py
+@@ -59,9 +59,10 @@ class TableViewport:
+ 
+     def position(self, cell, table, shape):
+         interfaces = self.facts.interfaces(cell, {})
+-        if "TableCell" not in interfaces or "Component" not in interfaces:
++        if "Component" not in interfaces:
+             return None
+-        if not self.same(self.call("TableCell", "get_table", cell), table):
++        named = "TableCell" in interfaces
++        if not self.same(self.call(*(("TableCell", "get_table") if named else ("Accessible", "get_parent")), cell), table):
+             return None
+         # AT-SPI defines TableCell positions only for VISIBLE + SHOWING cells.
+         # These flags are necessary for coordinates, but do not by themselves
+@@ -71,7 +72,7 @@ class TableViewport:
+             not states.contains(getattr(self.ax.atspi.StateType, name)) for name in ("VISIBLE", "SHOWING")
+         ):
+             return None
+-        span = self.call("TableCell", "get_row_column_span", cell)
++        span = self.call("TableCell", "get_row_column_span", cell) if named else self.slot(cell, table)
+         # Exact types preserve scalar validation and identity contracts.
+         # pylint: disable-next=unidiomatic-typecheck
+         if not isinstance(span, (list, tuple)) or len(span) != 4 or any(type(v) is not int for v in span):
+@@ -82,6 +83,14 @@ class TableViewport:
+             return None
+         return tuple(span)
+ 
++    def slot(self, cell, table):
++        index = self.call("Accessible", "get_index_in_parent", cell)
++        row, column = (self.call("Table", f"get_{side}_at_index", table, index) for side in ("row", "column"))
++        return row, column, *(self.call("Table", f"get_{side}_extent_at", table, row, column) for side in ("row", "column"))
++
++    def is_cell(self, obj, interfaces):
++        return "TableCell" in interfaces or self.facts.role(obj) == "table cell"
++
+     def anchor(self, table, point, shape, frame):
+         current, seen = table, set()
+         # Providers may hit an intermediate container rather than the cell.
+@@ -92,7 +101,7 @@ class TableViewport:
+                 break
+             seen.add(key)
+             interfaces = self.facts.interfaces(current, {})
+-            if "TableCell" in interfaces:
++            if self.is_cell(current, interfaces):
+                 span = self.position(current, table, shape)
+                 return span if span is not None and self.intersects(self.rect(current), frame) else None
+             if "Component" not in interfaces:
+@@ -110,7 +119,7 @@ class TableViewport:
+             if key in seen or self.same(current, table):
+                 break
+             seen.add(key)
+-            if "TableCell" in self.facts.interfaces(current, {}):
++            if self.is_cell(current, self.facts.interfaces(current, {})):
+                 span = self.position(current, table, shape)
+                 return span if span is not None and self.intersects(self.rect(current), frame) else None
+             current = self.call("Accessible", "get_parent", current)
+@@ -146,7 +155,28 @@ class TableViewport:
+         self.notes.append("Viewport boundary sampling reached its 64-cell budget.")
+         return row, column
+ 
+-    def read(self, table, limit, offset=0) -> TableViewportRead:
++    def shows(self, cell):
++        states = self.call("Accessible", "get_state_set", cell)
++        return states is None or states.contains(self.ax.atspi.StateType.SHOWING)
++
++    def showing(self, table, limit, region):
++        top, left, bottom, right = region
++        objects, looks = [], 0
++        for row in range(top, bottom + 1):
++            ends = [self.cell(table, row, column) for column in (left, right)]
++            looks += 2
++            if None not in ends and not any(self.shows(cell) for cell in ends):
++                continue
++            for column in range(left, right + 1):
++                if len(objects) >= limit or looks >= 1024:
++                    return objects
++                looks += 1
++                cell = self.cell(table, row, column)
++                if cell is not None and self.shows(cell):
++                    objects.append(cell)
++        return objects
++
++    def read(self, table, limit, offset=0, showing=False) -> TableViewportRead:
+         from computer_use_linux.contracts.protocol import Failure
+         from computer_use_linux.read.native_facts import FieldUnavailable, failure_status
+ 
+@@ -194,7 +224,10 @@ class TableViewport:
+             detail += " " + " ".join(dict.fromkeys(self.notes))
+         objects, gap = [], ""
+         try:
+-            for index in range(offset, min(total, offset + limit)):
++            if showing:
++                objects = self.showing(table, limit, region)
++                total = len(objects)
++            for index in range(offset, 0 if showing else min(total, offset + limit)):
+                 row, column = divmod(index, right - left + 1)
+                 cell = self.cell(table, top + row, left + column)
+                 if cell is None:
+diff --git a/tests/regression/test_linux_closed_menus.py b/tests/regression/test_linux_closed_menus.py
+new file mode 100644
+index 00000000..36ad7ef7
+--- /dev/null
++++ b/tests/regression/test_linux_closed_menus.py
+@@ -0,0 +1,542 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++import threading
++import time
++from contextlib import nullcontext
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++
++LONG = 2**30
++SELECTED = "Selection.selectedChildren"
++MANAGED = ("SHOWING", "MANAGES_DESCENDANTS")
++BUDGET = "Related objects remain unread within this node/depth/time budget."
++
++
++def said(selected=0, more=""):
++    chosen = f", {selected}{more} of them selected" if selected else ""
++    return (
++        f"A table has more than a million cells{chosen}; this read has at most 32: the first selected ones, "
++        "then the first on screen. Others on screen may be missing."
++    )
++
++
++class States(set):
++    def contains(self, flag):
++        return flag in self
++
++
++class Node:
++    def __init__(self, ref, role, children=(), states=("SHOWING",), place=-1):
++        self.ref, self.role, self.children, self.states = ref, role, list(children), States(states)
++        self.obj, self.surface, self.place, self.parent = self, "surface", place, None
++        self.area = SimpleNamespace(x=-(2**31), y=-(2**31), width=1, height=1)
++        for child in self.children:
++            child.parent = self
++
++
++def menu(ref, *children, states=("SHOWING",)):
++    return Node(ref, "menu", children, states)
++
++
++def item(ref, states=()):
++    return Node(ref, "menu item", (), states)
++
++
++@pytest.fixture
++def collect():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        facts = importlib.import_module("computer_use_linux.read.native_facts")
++        protocol = importlib.import_module("computer_use_linux.contracts.protocol")
++
++    def run(root, window=True, page=None, unread=None, most=100, fails=None, **edges):
++        nodes, pending = {}, [root]
++        rows = edges.pop("rows", LONG if root.role in ("table", "list box") else 0)
++        while pending:
++            node = pending.pop()
++            nodes[node.ref] = node
++            pending.extend(node.children)
++        ctx = protocol.Request(time.monotonic() + 5, threading.Event())
++
++        def states(obj):
++            if obj.ref == unread:
++                raise RuntimeError if fails is None else protocol.Failure("stopped", fails)
++            return obj.states
++
++        api = SimpleNamespace(
++            get_role_name=lambda obj: obj.role,
++            get_state_set=states,
++            get_child_at_index=lambda obj, index: obj.children[index],
++            get_index_in_parent=lambda obj: obj.place,
++            get_parent=lambda obj: obj.parent,
++            get_child_count=lambda obj: rows if obj.role in ("table", "list box") and rows else len(obj.children),
++        )
++        flags = SimpleNamespace(SHOWING="SHOWING", VISIBLE="VISIBLE", MANAGES_DESCENDANTS="MANAGES_DESCENDANTS")
++        ax = SimpleNamespace(
++            ctx=ctx,
++            pump=lambda: None,
++            native_key=id,
++            call=lambda method, *args: method(*args),
++            glib=SimpleNamespace(Error=RuntimeError),
++            atspi=SimpleNamespace(
++                Accessible=api,
++                Component=SimpleNamespace(get_extents=lambda obj, _: obj.area),
++                CoordType=SimpleNamespace(SCREEN=0),
++                StateType=flags,
++            ),
++        )
++        store = SimpleNamespace(get=lambda ref, _: nodes[ref], retaining=lambda: nullcontext(set()))
++        reader = facts.NativeFacts(ax, store, "session")
++        reader.node = lambda node, fields: {"ref": node.ref, "values": {"role": node.role}}
++        run.limits, run.sheets = {}, {}
++
++        def relation(node, name, limit, **_):
++            run.limits[node.ref, name] = limit
++            run.sheets[node.ref, name] = node.ref in reader.sheets
++            given = [child.ref for child in node.children]
++            targets = given if name == "children" or name == "Table.cells" and node.role == "table" else []
++            total = rows if node.role in ("table", "list box") and name == "children" and rows else len(targets)
++            edge = {"source": node.ref, "property": name, "targets": targets, "state": "complete", "total": total}
++            given = edges.get(node.ref if name == "children" else f"{node.ref}_{name}".replace(".", "_"), {})
++            edge.update({"total": max(total, len(given.get("targets", ())))}, **given)
++            return {**edge, "targets": edge["targets"][:limit]}
++
++        reader.relation = relation
++        relations = [SELECTED, "Table.cells"] + ["Table.viewportCandidates"] * window
++        query = {"fields": [], "maxNodes": most, "maxDepth": 20, "followRelations": relations}
++        if page:
++            query["relationPage"] = {"property": page, "limit": 90}
++        result = reader.collect({"node": root.ref, "surface": "surface"}, query, ctx)
++        run.reasons = result["stopReasons"]
++        found = {edge["source"]: edge for edge in result["relations"] if edge["property"] == "children"}
++        return [node["ref"] for node in result["nodes"]], found
++
++    return run
++
++
++def test_a_closed_menu_is_listed_without_its_items(collect):
++    refs, edges = collect(Node("bar", "menu bar", [menu("file", item("open"), menu("recent", item("a"), states=()))]))
++    assert refs == ["bar", "file"]
++    assert edges["file"]["state"] == "partial"
++    assert edges["file"]["targets"] == []
++    assert edges["file"]["detail"] == "Closed menu; open it to read its items."
++
++
++@pytest.mark.parametrize("known", (False, True))
++def test_a_menu_with_an_item_of_unknown_state_is_not_taken_for_closed(collect, known):
++    unclear = item("open")
++    unclear.states = States() if known else None
++    refs, _ = collect(Node("bar", "menu bar", [menu("file", unclear)]), unread="open" if known else None)
++    assert refs == ["bar", "file", "open"]
++
++
++def placed(ref, area, states=("VISIBLE",)):
++    child = item(ref, states)
++    child.area = area and SimpleNamespace(**dict(zip(("x", "y", "width", "height"), area)))
++    return child
++
++
++@pytest.mark.parametrize("area", ((344, 91, 216, 25), (-900, 10, 216, 25), None))
++def test_a_menu_whose_items_have_a_place_is_open_though_none_is_marked_as_on_screen(collect, area):
++    refs, _ = collect(Node("bar", "menu bar", [menu("file", item("tear-off"), placed("open", area))]))
++    assert refs == ["bar", "file", "tear-off", "open"]
++
++
++@pytest.mark.parametrize(
++    "area, states", (((-(2**31), -(2**31), 1, 1), ("VISIBLE",)), ((0, 0, 0, 0), ("VISIBLE",)), ((9, 9, 9, 9), ()))
++)
++def test_a_menu_whose_items_have_no_place_on_screen_is_closed(collect, area, states):
++    refs, _ = collect(Node("bar", "menu bar", [menu("file", placed("open", area, states))]))
++    assert refs == ["bar", "file"]
++
++
++def test_an_open_menu_shows_its_items_but_not_a_closed_submenu(collect):
++    shown = ("SHOWING",)
++    refs, _ = collect(
++        Node("bar", "menu bar", [menu("file", item("open", shown), menu("recent", item("a"), states=shown))])
++    )
++    assert refs == ["bar", "file", "open", "recent"]
++
++
++def test_a_menu_read_by_itself_shows_its_items(collect):
++    refs, edges = collect(menu("file", item("open"), item("save")))
++    assert refs == ["file", "open", "save"]
++    assert edges["file"]["state"] == "complete"
++
++
++def test_a_menu_outside_a_menu_bar_is_unchanged(collect):
++    refs, _ = collect(Node("frame", "frame", [menu("popup", item("open"))]))
++    assert refs == ["frame", "popup", "open"]
++
++
++def test_only_the_visible_members_of_a_managed_table_are_followed(collect):
++    cells = [Node("A1", "table cell"), Node("ZZ1", "table cell", states=())]
++    refs, edges = collect(Node("sheet", "table", cells, MANAGED))
++    assert refs == ["sheet", "A1"]
++    assert edges["sheet"]["targets"] == ["A1", "ZZ1"]
++
++
++def cells(count, shown=None):
++    return [Node(f"r{n}", "table cell", (), ("SHOWING",) if shown is None or n < shown else (), place=n) for n in range(count)]
++
++
++@pytest.mark.parametrize("total, read", ((30, 30), (1_000_000, 30), (1_000_001, 10)))
++def test_only_a_table_too_long_to_be_read_whole_loses_the_rows_off_screen(collect, total, read):
++    refs, _ = collect(Node("sheet", "table", cells(30, 10), MANAGED), rows=total)
++    assert len(refs) == 1 + read
++    assert collect.reasons == ([said()] if read == 10 else [])
++
++
++def test_a_page_of_a_table_that_was_asked_for_is_read_whole(collect):
++    refs, _ = collect(Node("sheet", "table", cells(30, 10), MANAGED), page="children")
++    assert len(refs) == 31 and collect.reasons == []
++
++
++def test_an_ordinary_table_keeps_its_hidden_members(collect):
++    cells = [Node("A1", "table cell"), Node("ZZ1", "table cell", states=())]
++    refs, _ = collect(Node("table", "table", cells))
++    assert refs == ["table", "A1", "ZZ1"]
++
++
++@pytest.mark.parametrize("more", [{"cursor": "128"}, {"detail": "Read failed."}])
++def test_a_menu_whose_items_were_not_all_read_is_not_taken_for_closed(collect, more):
++    edge = {"state": "partial", **more}
++    refs, edges = collect(Node("bar", "menu bar", [menu("file", item("open"))]), file=edge)
++    assert refs == ["bar", "file", "open"]
++    assert edges["file"].items() >= edge.items()
++
++
++def test_a_search_still_gets_the_items_of_closed_menus(collect):
++    refs, edges = collect(Node("bar", "menu bar", [menu("file", item("open"))]), window=False)
++    assert refs == ["bar", "file", "open"]
++    assert edges["file"]["state"] == "complete"
++
++
++def test_a_search_still_gets_the_cells_that_are_off_screen(collect):
++    cells = [Node("A1", "table cell"), Node("ZZ1", "table cell", states=())]
++    refs, _ = collect(Node("sheet", "table", cells, MANAGED), window=False)
++    assert refs == ["sheet", "A1", "ZZ1"]
++
++
++@pytest.mark.parametrize("targets", [[], ["ZZ1"]])
++def test_the_table_interface_gives_the_visible_cells_that_the_children_do_not(collect, targets):
++    cells = [Node("A1", "table cell"), Node("ZZ1", "table cell", states=())]
++    refs, _ = collect(
++        Node("sheet", "table", cells, MANAGED),
++        sheet={"targets": targets, "state": "partial"},
++    )
++    assert refs == ["sheet", "A1"]
++
++
++def test_a_managed_list_keeps_its_hidden_rows(collect):
++    rows = [Node("one", "list item"), Node("two", "list item", states=())]
++    refs, _ = collect(Node("list", "list box", rows, MANAGED))
++    assert refs == ["list", "one", "two"]
++
++
++@pytest.mark.parametrize("first", [["head"], ["A1"]])
++def test_visible_cells_beside_the_visible_children_are_followed(collect, first):
++    cells = [Node("head", "table column header", place=0)]
++    cells += [Node(ref, "table cell", place=place) for ref, place in (("A1", 1), ("B1", 2))]
++    refs, _ = collect(
++        Node("sheet", "table", cells, MANAGED), sheet={"targets": first, "state": "partial"}
++    )
++    assert sorted(refs) == ["A1", "B1", "head", "sheet"]
++
++
++def test_a_cell_that_comes_as_a_new_object_the_second_time_is_read_once(collect):
++    cells = [Node(ref, "table cell", place=place) for ref, place in (("A1", 1), ("A1 again", 1), ("B1", 2))]
++    refs, _ = collect(
++        Node("sheet", "table", cells, MANAGED),
++        sheet={"targets": ["A1"]},
++        sheet_Table_cells={"targets": ["A1 again", "B1"]},
++    )
++    assert refs == ["sheet", "A1", "B1"]
++    assert collect.reasons == [said()]
++
++
++@pytest.mark.parametrize("again", ["A1", "A1 again"])
++def test_a_cell_that_the_budget_left_unread_is_still_reported(collect, again):
++    cells = [Node(ref, "table cell", place=1) for ref in ("A1", "A1 again")]
++    refs, _ = collect(
++        Node("sheet", "table", cells, MANAGED),
++        most=1,
++        sheet={"targets": ["A1"]},
++        sheet_Table_cells={"targets": [again]},
++    )
++    assert refs == ["sheet"]
++    assert collect.reasons == [said(), BUDGET]
++
++
++@pytest.mark.parametrize("known", (False, True))
++def test_a_cell_of_unknown_state_is_read(collect, known):
++    unclear = Node("B1", "table cell", states=())
++    unclear.states = States() if known else None
++    cells = [Node("A1", "table cell"), unclear]
++    sheet = Node("sheet", "table", cells, MANAGED)
++    refs, _ = collect(sheet, unread="B1" if known else None)
++    assert refs == ["sheet", "A1", "B1"]
++
++
++def test_a_closed_menu_offers_no_next_page(collect):
++    _, edges = collect(Node("bar", "menu bar", [menu("file", item("open"))]), file={"cursor": "1"})
++    assert edges["file"]["targets"] == [] and "cursor" not in edges["file"]
++
++
++def test_cells_of_different_rows_with_the_same_index_are_all_read(collect):
++    rows = [
++        Node(f"row{n}", "table row", [Node(f"r{n}c{m}", "table cell", place=m) for m in range(2)], place=n)
++        for n in range(2)
++    ]
++    cells = [cell.ref for row in rows for cell in row.children]
++    refs, _ = collect(
++        Node("sheet", "table", rows, MANAGED),
++        sheet={"targets": [], "state": "partial"},
++        sheet_Table_cells={"targets": cells},
++    )
++    assert refs == ["sheet", *cells]
++
++
++def test_a_long_table_gives_the_cells_on_screen_and_not_the_first_ones_of_the_table(collect):
++    given = {"sheet_Table_viewportCandidates": {"targets": ["r20", "r21"]}}
++    refs, _ = collect(Node("sheet", "table", cells(30), MANAGED), **given)
++    assert refs == ["sheet", "r20", "r21"]
++    assert (collect.limits["sheet", "children"], collect.limits["sheet", "Table.cells"]) == (0, 0)
++    assert collect.limits["sheet", "Table.viewportCandidates"] == 32
++    assert collect.reasons == [said()]
++
++
++@pytest.mark.parametrize("selected", (0, 3, 16, 40))
++@pytest.mark.parametrize("seen", (0, 60))
++def test_a_long_table_gives_at_most_32_cells_the_selected_ones_among_them(collect, selected, seen):
++    given = {"sheet_Selection_selectedChildren": {"targets": [f"r{n}" for n in range(60, 60 + selected)], "total": selected}}
++    given["sheet_Table_viewportCandidates"] = {"targets": [f"r{n}" for n in range(seen)]}
++    refs, _ = collect(Node("sheet", "table", cells(100), MANAGED), **given)
++    chosen = [f"r{n}" for n in range(60, 60 + min(selected, 16))]
++    assert len(refs) == 33 and set(chosen) <= set(refs)
++    assert set(refs[1:]) == {*chosen, *(f"r{n}" for n in range(32 - len(chosen)))}
++    assert collect.reasons == [said(selected)]
++
++
++def test_a_selected_cell_that_is_on_screen_takes_one_place(collect):
++    both = [f"r{n}" for n in range(16)]
++    given = {"sheet_Selection_selectedChildren": {"targets": both}}
++    given["sheet_Table_viewportCandidates"] = {"targets": [f"r{n}" for n in range(60)]}
++    refs, _ = collect(Node("sheet", "table", cells(100), MANAGED), **given)
++    assert sorted(refs[1:]) == sorted(f"r{n}" for n in range(32))
++
++
++def test_a_selected_cell_off_screen_is_read(collect):
++    refs, _ = collect(
++        Node("sheet", "table", cells(9, 2), MANAGED), sheet_Selection_selectedChildren={"targets": ["r8"]}
++    )
++    assert refs == ["sheet", "r8", "r0", "r1"]
++
++
++@pytest.mark.parametrize("how", ({"rows": 30}, {"rows": 1_000_000}, {"window": False}, {"page": SELECTED}))
++def test_a_shorter_table_a_search_and_a_page_that_was_asked_for_are_read_as_before(collect, how):
++    collect(Node("sheet", "table", cells(3), MANAGED), **how)
++    assert collect.limits["sheet", SELECTED] == (90 if "page" in how else 128)
++    assert collect.limits["sheet", "children"] == 128 and collect.reasons == []
++
++
++def test_a_table_that_does_not_manage_its_cells_and_a_long_list_are_read_as_before(collect):
++    for node in (Node("table", "table", cells(3)), Node("list", "list box", cells(3), MANAGED)):
++        refs, _ = collect(node)
++        assert len(refs) == 4 and collect.limits[node.ref, "children"] == 128 and collect.reasons == []
++
++
++@pytest.mark.parametrize("broken", (SELECTED, "Table.viewportCandidates", "children", "Table.cells"))
++def test_a_part_of_a_long_table_that_could_not_be_read_does_not_fail_the_read(collect, broken):
++    key = "sheet" if broken == "children" else f"sheet_{broken}".replace(".", "_")
++    refs, _ = collect(Node("sheet", "table", cells(3), MANAGED), **{key: {"targets": [], "total": None}})
++    assert len(refs) == 4
++
++
++def divided(*parts):
++    tables = []
++    for number, shown in enumerate(parts):
++        grid = cells(100, 0)
++        for cell in grid:
++            cell.ref = f"p{number}{cell.ref}"
++            cell.states = States(("SHOWING",) if cell.place in shown else ())
++        tables.append(Node(f"part{number}", "table", grid, MANAGED))
++    given = {f"{t.ref}_Table_viewportCandidates": {"targets": [c.ref for c in t.children if c.states]} for t in tables}
++    others = [Node("empty", "panel"), Node("tabs", "panel", [Node("tab", "page tab")])]
++    return Node("sheet", "panel", [Node(f"holder{n}", "panel", [t]) for n, t in enumerate(tables)] + others), given
++
++
++def places(refs, part):
++    return [int(ref.split("r")[1]) for ref in refs if ref.startswith(f"p{part}r")]
++
++
++@pytest.mark.parametrize("selected", (0, 100))
++def test_the_parts_of_a_divided_sheet_share_the_32_cells(collect, selected):
++    root, given = divided(range(50), range(50, 100))
++    if selected:
++        for n in (0, 1):
++            given[f"part{n}_Selection_selectedChildren"] = {"targets": [f"p{n}r{k}" for k in range(16)], "total": selected}
++    refs, _ = collect(root, rows=LONG, **given)
++    assert places(refs, 0) == list(range(16)) and places(refs, 1) == list(range(50, 66))
++    assert collect.reasons == [said(selected)]
++
++
++def test_a_cell_of_a_divided_sheet_is_read_in_the_part_that_shows_it(collect):
++    root, given = divided([0], [1, 2, 3], range(4, 100))
++    for n in range(3):
++        given[f"part{n}_Selection_selectedChildren"] = {"targets": [f"p{n}r{k}" for k in (0, 1, 98)]}
++    refs, _ = collect(root, rows=LONG, **given)
++    assert places(refs, 0) == [0] and sorted(places(refs, 1)) == [1, 2, 3]
++    assert sorted(places(refs, 2)) == [*range(4, 31), 98]
++
++
++def test_a_selected_cell_that_no_part_shows_is_read_once(collect):
++    root, given = divided([0], [1, 2])
++    for n in range(2):
++        given[f"part{n}_Selection_selectedChildren"] = {"targets": [f"p{n}r90"], "total": n + 1}
++    refs, _ = collect(root, rows=LONG, **given)
++    assert collect.reasons == [said(2)]
++    assert places(refs, 0) == [0] and sorted(places(refs, 1)) == [1, 2, 90]
++
++
++def test_the_selected_cells_on_screen_take_the_room_of_the_later_parts(collect):
++    root, given = divided(range(60, 90), [], range(16), range(50, 60))
++    for n in range(4):
++        given[f"part{n}_Selection_selectedChildren"] = {"targets": [f"p{n}r{k}" for k in [*range(15), 90]]}
++    refs, _ = collect(root, rows=LONG, **given)
++    assert len(places(refs, 0)) == 8 and places(refs, 2) == list(range(15))
++    assert sorted(places(refs, 3)) == [*range(50, 58), 90]
++
++
++def test_the_selected_cells_of_four_full_parts_are_at_most_32(collect):
++    root, given = divided(*(range(n, n + 16) for n in (0, 16, 32, 48)))
++    for n in range(4):
++        given[f"part{n}_Selection_selectedChildren"] = {"targets": [f"p{n}r{k}" for k in range(n * 16, n * 16 + 16)]}
++    refs, _ = collect(root, rows=LONG, **given)
++    assert [len(places(refs, n)) for n in range(4)] == [16, 16, 0, 0]
++
++
++@pytest.mark.parametrize("rows", (LONG, 3))
++def test_a_read_tells_the_viewport_which_table_is_a_sheet(collect, rows):
++    collect(Node("sheet", "table", cells(3), MANAGED), rows=rows)
++    assert collect.sheets["sheet", "Table.viewportCandidates"] is (rows == LONG)
++
++
++def test_a_number_that_the_program_cannot_count_further_is_not_given_as_exact(collect):
++    collect(Node("sheet", "table", cells(3), MANAGED), sheet_Selection_selectedChildren={"targets": [], "total": 2**31 - 1})
++    assert collect.reasons == [said(2**31 - 1, " or more")]
++
++
++def test_a_long_table_keeps_its_other_relations(collect):
++    collect(Node("sheet", "table", cells(3), MANAGED))
++    long = {name for ref, name in collect.limits if ref == "sheet"}
++    collect(Node("sheet", "table", cells(3), MANAGED), rows=3)
++    assert long == {name for ref, name in collect.limits if ref == "sheet"} and len(long) > 4
++
++
++def test_a_read_that_is_stopped_while_a_menu_is_looked_at_ends(collect):
++    with pytest.raises(Exception, match="stopped"):
++        collect(Node("bar", "menu bar", [menu("file", item("open"))]), unread="open", fails="cancelled")
++
++
++def test_a_submenu_of_another_role_is_read_as_before(collect):
++    refs, _ = collect(Node("bar", "menu bar", [Node("file", "menu item", [item("open")])]))
++    assert refs == ["bar", "file", "open"]
++
++
++@pytest.mark.parametrize("ours", (True, False))
++@pytest.mark.parametrize("named", (True, False))
++def test_a_cell_on_screen_is_found_with_and_without_the_interface_of_a_cell(named, ours):
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        viewport = importlib.import_module("computer_use_linux.read.native_table_viewport")
++    table = SimpleNamespace(name="table", area=(0, 0, 40, 30))
++    grid = {
++        (row, column): SimpleNamespace(name=(row, column), area=((column - 2) * 20, (row - 5) * 10, 20, 10))
++        for row in range(4, 9)
++        for column in range(1, 5)
++    }
++
++    def at(_, row, column):
++        return grid[row, column]
++
++    def hit(_, x, y, __):
++        return grid[y // 10 + 5, x // 20 + 2]
++
++    calls = {
++        ("Component", "get_extents"): lambda obj, _: SimpleNamespace(**dict(zip(("x", "y", "width", "height"), obj.area))),
++        ("Component", "get_accessible_at_point"): hit,
++        ("Accessible", "get_state_set"): lambda _: States(("VISIBLE", "SHOWING")),
++        ("Table", "get_accessible_at"): at,
++    }
++    if named:
++        calls["TableCell", "get_table"] = lambda _: table if ours else grid
++        calls["TableCell", "get_row_column_span"] = lambda cell: (*cell.name, 1, 1)
++    else:
++        calls["Accessible", "get_parent"] = lambda _: table if ours else grid
++        calls["Accessible", "get_index_in_parent"] = lambda cell: cell.name[0] * 100 + cell.name[1]
++        calls["Table", "get_row_at_index"] = lambda _, index: index // 100
++        calls["Table", "get_column_at_index"] = lambda _, index: index % 100
++        calls["Table", "get_row_extent_at"] = calls["Table", "get_column_extent_at"] = lambda *_: 1
++    kinds = SimpleNamespace(VISIBLE="VISIBLE", SHOWING="SHOWING")
++    facts = SimpleNamespace(
++        ax=SimpleNamespace(
++            native_key=id,
++            glib=SimpleNamespace(Error=RuntimeError),
++            atspi=SimpleNamespace(CoordType=SimpleNamespace(SCREEN=0), StateType=kinds),
++        ),
++        call=lambda interface, method, *args: calls[interface, method](*args),
++        interfaces=lambda obj, _: {"Component", "Table"} if obj is table else {"Component", *["TableCell"] * named},
++        require_interface=lambda *_: None,
++        table_dimensions=lambda _: (1000, 100),
++        role=lambda obj: "table" if obj is table else "table cell",
++    )
++    if not ours:
++        with pytest.raises(Exception, match="did not identify a TableCell"):
++            viewport.TableViewport(facts).read(table, 32)
++        return
++    found = viewport.TableViewport(facts).read(table, 32)
++    assert [cell.name for cell in found.objects] == [(row, column) for row in (5, 6, 7) for column in (2, 3)]
++    hidden, asked = {(6, 1), (6, 2), (6, 3), (6, 4), (7, 1), (7, 3)}, []
++
++    def states(cell):
++        asked.append(cell.name)
++        return States(() if cell.name in hidden else ("VISIBLE", "SHOWING"))
++
++    calls["Accessible", "get_state_set"] = states
++    shown = [(5, 1), (5, 2), (5, 3), (5, 4), (7, 2), (7, 4)]
++    for most in (1, 32):
++        found = viewport.TableViewport(facts).showing(table, most, (5, 1, 7, 4))
++        assert [cell.name for cell in found] == shown[:most]
++    assert (6, 1) in asked and (6, 2) not in asked
++    hidden.clear()
++    hidden.update({(6, 2), (6, 3)})
++    for showing, rows in ((True, (5, 7)), (False, (5, 6, 7))):
++        found = viewport.TableViewport(facts).read(table, 32, 0, showing)
++        assert [cell.name for cell in found.objects] == [(row, column) for row in rows for column in (2, 3)]
++        assert found.total == len(found.objects)
++
++
++@pytest.mark.parametrize("long", (True, False))
++def test_only_a_sheet_is_read_without_its_hidden_rows(long):
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        facts = importlib.import_module("computer_use_linux.read.native_facts")
++        viewport = importlib.import_module("computer_use_linux.read.native_table_viewport")
++    ax = SimpleNamespace(glib=SimpleNamespace(Error=RuntimeError))
++    reader, asked = facts.NativeFacts(ax, SimpleNamespace(pages={}), "session"), []
++    reader.sheets = {"sheet": {}} if long else {}
++
++    def read(_, table, limit, offset, showing):
++        asked.append(showing)
++        raise facts.FieldUnavailable("error", "enough")
++
++    with patch.object(viewport.TableViewport, "read", read):
++        reader.relation(SimpleNamespace(ref="sheet", obj=None, surface="surface"), "Table.viewportCandidates")
++    assert asked == [long]
