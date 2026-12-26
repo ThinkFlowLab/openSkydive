@@ -25,12 +25,15 @@ from .instant import (
     InstantStep,
     InstantTiming,
     abort_message,
+    turn_step,
 )
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
+from .pointer import image_size
 from .run_log import RunLog
 
 
+NOT_THE_PAGE = "a control has the keyboard"  # why a step was not sent; the request then goes to the agent
 # The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
 NOT_FOUND = frozenset({"missing", "incomplete"})
 
@@ -117,12 +120,14 @@ def _name_app(authorize: Authorize, step: InstantStep) -> None:
 
 
 class WindowNotFound(Exception):
-    """The driver lists no such window or refused the key, so nothing was sent and the request can go to the agent."""
+    """The driver lists no such window or refused the key, or a control would take it: nothing was sent and the agent can have it."""
 
 
 def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
     """``WindowNotFound`` only when the driver says that it sent nothing and the script never came past its key press."""
     lines = [line.strip() for line in _joined_text(content).splitlines()]
+    if step.turn is not None:
+        return WindowNotFound("unseen")  # a look sends nothing
     if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
     log_words("An instant command failed", " ".join(lines))
@@ -138,7 +143,7 @@ def _not_sent(step: InstantStep, note: str) -> str:
     if note in (INTERRUPTED, STEERED_NOTE):
         return _worded(step, Message("done.interrupted"), "未执行：快捷键发送前任务被中断。")
     log_words("An instant command was not run", note)
-    return _worded(step, Message("done.notSent", title=step.title), f"未执行：{step.title}。快捷键没有发送。")
+    return _worded(step, Message("done.notSent", title=step.command_title), f"未执行：{step.command_title}。快捷键没有发送。")
 
 
 def _worded(step: InstantStep, message: Message, chinese: str) -> Message:
@@ -146,7 +151,7 @@ def _worded(step: InstantStep, message: Message, chinese: str) -> Message:
 
 
 def _unsure(step: InstantStep) -> Message:
-    return _worded(step, Message("failed.instantUnsure", title=step.title), f"此命令可能已执行，也可能没有：{step.title}。")
+    return _worded(step, Message("failed.instantUnsure", title=step.command_title), f"此命令可能已执行，也可能没有：{step.command_title}。")
 
 
 def _kind(said: str) -> str | None:
@@ -175,6 +180,7 @@ class InstantAgent:
         mode: str = "act",
         scope_kind: str = "every_app",
         recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
+        keys_scroll_the_page: Callable[[], Awaitable[bool]] | None = None,
         started_at: float | None = None,
         target_lookup_ms: float = 0.0,
         build_step_ms: float = 0.0,
@@ -192,6 +198,7 @@ class InstantAgent:
         self._mode = mode
         self._scope_kind = scope_kind
         self._recheck_target = recheck_target
+        self._keys_scroll_the_page = keys_scroll_the_page
         self._worker = worker if worker is not None else Worker()
         self._started_at = started_at
         self._target_lookup_ms = round(target_lookup_ms, 1)
@@ -274,20 +281,50 @@ class InstantAgent:
         async def look() -> str | None:
             await authorize.real_keys_next()
             found = self._recheck_target() if self._recheck_target is not None else None
-            return await found if inspect.isawaitable(found) else found
+            refused = await found if inspect.isawaitable(found) else found
+            if refused is None and self._step.needs_the_page and not await self._keys_scroll():
+                return NOT_THE_PAGE
+            return refused
 
         return look
 
+    async def _keys_scroll(self) -> bool:
+        return self._keys_scroll_the_page is not None and await self._keys_scroll_the_page()
+
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         try:
-            return await self._run_step(on_event, authorize)
+            return await self._run_steps(on_event, authorize)
         except WindowNotFound as error:
             if self._hand_over is None:
                 return self._worker.told(abort_message(str(error), cjk=self._step.cjk))
             self._handed_over = True
         return await self._hand_over(conversation_id, on_event, authorize)
 
-    async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str:
+    async def _run_steps(self, on_event: OnEvent, authorize: Authorize) -> str:
+        """The one step, or a look at the window and then the turn of the wheel. A turn that the driver refused is made once more
+        after a new look."""
+        looked_again = False
+        while True:
+            try:
+                ended = await self._run_step(on_event, authorize)
+            except WindowNotFound:
+                if self._step.look is None or looked_again:
+                    raise
+                self._step, looked_again = self._step.look, True
+                continue
+            if isinstance(ended, str):
+                return ended
+            self._step = ended
+
+    def _turn(self, content: tuple[Mapping[str, Any], ...], binding: tuple[int, int] | None) -> InstantStep:
+        """The turn of the wheel, in the picture that this look gave out."""
+        picture = image_size({"content": content})
+        if binding is None or picture is None:
+            raise WindowNotFound("unseen")
+        return turn_step(self._step, *binding, picture)
+
+    async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
+        """Runs ``self._step``: what the person is told, or the step that comes after it."""
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
         start_holds = self._holds_epoch() if self._holds_epoch is not None else None
@@ -350,6 +387,8 @@ class InstantAgent:
                     return step.shown_summary(self._mode)
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
+                if execution.note == NOT_THE_PAGE:
+                    raise WindowNotFound("not_the_page")
                 return _not_sent(step, execution.note)
 
             if execution.uncertain:
@@ -380,6 +419,9 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 elif self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
+            if step.turn is not None:
+                outcome = "looked"
+                return self._turn(execution.content, binding)
             if kind == "verified":
                 outcome = "verified"
                 return self._worker.told(step.verified_summary)

@@ -35,6 +35,7 @@ class Shows(Protocol):
     def window(self) -> Window: ...
     def others(self) -> list[tuple]: ...
     def back_to_the_page(self) -> None: ...
+    def give_the_keyboard(self, control: str) -> None: ...
 
 
 class Counts(Protocol):
@@ -147,6 +148,8 @@ class Session:
 
     def say(self, step: Step) -> dict:
         """Sends one command and says what came of it."""
+        if step.keyboard_in:
+            self.browser.give_the_keyboard(step.keyboard_in)
         before, others, asked = self.browser.window(), self.browser.others(), len(self.model.requests)
         began = self.clock.now()
         for line in lines_for(step, self._last):
@@ -161,12 +164,13 @@ class Session:
 
         found = self.settled(step, before, look)
         self._last = step.words, summary
-        return {"words": step.words, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
+        return {"words": step.words, "keyboard_in": step.keyboard_in, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
                 "model_calls": len(self.model.requests) - asked, "front": asdict(self.browser.window().front)}
 
 
 def told(number: int, row: dict) -> str:
-    return (f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {row['words']!r} ({row['mode']}) {row['seconds']:.2f} s: "
+    keyboard = f", keyboard in: {row['keyboard_in']}" if row["keyboard_in"] else ""
+    return (f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {row['words']!r} ({row['mode']}{keyboard}) {row['seconds']:.2f} s: "
             f"{'; '.join(row['faults']) or row['said']}")
 
 

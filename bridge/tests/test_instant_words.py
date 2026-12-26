@@ -11,7 +11,7 @@ import pytest
 
 from openskydive_bridge import authorizer, driver_patches, session as session_mod
 from openskydive_bridge.commands import ALL
-from openskydive_bridge.commands.shortcut import shown_keys
+from openskydive_bridge.commands.shortcut import chord_of, shown_keys
 from openskydive_bridge.instant import Target, plan
 from openskydive_bridge.instant_agent import InstantAgent
 from openskydive_bridge.messages import Message
@@ -92,11 +92,8 @@ async def test_what_the_driver_needs_from_the_person_is_still_said():
     ("win32", "new tab", "Press Ctrl+T to open a new tab."),
     ("darwin", "新建标签页", "按 Cmd+T 可新建标签页。"),
     ("win32", "新建标签页", "按 Ctrl+T 可新建标签页。"),
-    ("darwin", "scroll down a little", "Press ↓ 4 times to scroll down a little."),
-    ("darwin", "scroll down", "Press Page Down (Fn+↓) to scroll down."),
-    ("win32", "scroll down", "Press Page Down to scroll down."),
-    ("darwin", "向上滚动", "按 Page Up (Fn+↑) 可向上滚动。"),
-    ("darwin", "向下滚动一点", "按 4 次 ↓ 可向下滚动一点。"),
+    ("win32", "scroll to the top", "Press Home to scroll to the top."),
+    ("win32", "滚动到底部", "按 End 可滚动到底部。"),
 ))
 async def test_guide_says_which_keys_to_press_on_this_system(platform, words, said, monkeypatch):
     monkeypatch.setattr(session_mod, "PLATFORM", platform)
@@ -111,14 +108,12 @@ async def test_a_dry_run_keeps_its_sentence():
 
 
 def test_keys_are_written_as_on_the_keyboard():
-    written = {keys: shown_keys(keys, "win32") for command in ALL.values() for keys in command.keys.values() if "+" not in keys or len(keys) > 6}
+    written = {keys: shown_keys(keys) for command in ALL.values() for way in command.keys.values() if (keys := chord_of(way)) and ("+" not in keys or len(keys) > 6)}
     assert written == {
         "ctrl+tab": "Ctrl+Tab", "ctrl+shift+tab": "Ctrl+Shift+Tab", "cmd+shift+t": "Cmd+Shift+T", "ctrl+shift+t": "Ctrl+Shift+T",
         "alt+left": "Alt+←", "alt+right": "Alt+→", "cmd+shift+h": "Cmd+Shift+H", "alt+home": "Alt+Home", "cmd+shift+j": "Cmd+Shift+J",
-        "pagedown": "Page Down", "pageup": "Page Up", "down": "↓", "up": "↑", "home": "Home", "end": "End", "cmd+down": "Cmd+↓",
-        "cmd+shift+z": "Cmd+Shift+Z"}
-    assert [shown_keys(keys, "darwin") for keys in ("cmd+[", "ctrl+-", "cmd+=", "cmd+up", "home", "end")] == [
-        "Cmd+[", "Ctrl+-", "Cmd+=", "Cmd+↑", "Home (Fn+←)", "End (Fn+→)"]
+        "home": "Home", "end": "End", "cmd+shift+z": "Cmd+Shift+Z"}
+    assert [shown_keys(keys) for keys in ("cmd+[", "ctrl+-", "cmd+=")] == ["Cmd+[", "Ctrl+-", "Cmd+="]
 
 
 class Reads:
