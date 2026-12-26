@@ -66,7 +66,7 @@ Check the context of ambiguous matches. For omitted content, follow the driver's
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "saw_element",
-                    "may_look", "admitted", "before_dispatch", "pressed_unasked")
+                    "may_look", "asks", "admitted", "before_dispatch", "pressed_unasked")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -382,7 +382,8 @@ class JiuwenAgent(RealAgent):
         return ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=bounded_call, saw=self._saw,
                               saw_element=self._saw_element, look=self._looked, undispatched=self._not_dispatched,
                               judges=self._marks(), renewed=self._driver_renewed,
-                              quick_clicks=driver_options.plan_quick_clicks(self._env))
+                              quick_clicks=driver_options.plan_quick_clicks(self._env),
+                              asks=self._part("asks", None))
 
     async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
                      repeat: object | None = None, probe: bool = False, preview: str | None = None,
@@ -467,8 +468,9 @@ class ToolkitDesktop:
     """
 
     def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None,
-                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks=""):
+                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks="", asks=None):
         self._toolkit = toolkit
+        self.asks = asks  # whether the bridge would ask about a step (Authorizer.asks), or None
         self.quick_clicks = quick_clicks  # what a plan's click may say (driver_options.plan_quick_clicks)
         # Counts a driver session that the connection is about to replace (RealAgent._driver_renewed): a read here may
         # be the call that sets the reset off.

@@ -512,6 +512,58 @@ def _acts(connection: Connection) -> list[str]:
             and "computer.list_apps(" not in inputs["code"]]
 
 
+class FolderDriver:
+    """File Explorer on Windows, delivered as the driver does: app.reopen() opens a folder window and ends with its whole
+    tree, and a double click on the drive shows the drive, where the item pressed is gone (12-26)."""
+
+    HEAD = 'App: "explorer".\nWindow 6: "Program Manager" (modal unknown, not expanded); window=6\n'
+    PLACES = {"This PC": '1412 window This PC\n\t1442 toolbar "Address: This PC"\n\t1531 list item (selectable) Local Disk (C:)\n',
+              "C:": '1412 window "C:\\\\"\n\t1442 toolbar "Address: C:\\\\"\n\t1610 list item (selectable) Windows\n'}
+
+    def __init__(self):
+        self.place, self.delivery = "This PC", Delivery()
+
+    def tree(self) -> str:
+        return f"{self.HEAD}Tree: full\nWindow 7:; window=7\n{self.PLACES[self.place]}"
+
+    def __call__(self, name: str, inputs: dict) -> str:
+        code = inputs.get("code", "")
+        if ".reopen()" in code:
+            return "Action [dispatched]: #1 application:b3 / reopen.\n" + self.delivery.deliver(self.tree(), full=True)
+        if ".element(1531).click(ClickOption(count=2)" in code:
+            self.place = "C:"
+            return self.delivery.receipt("Element 1531", "click", self.tree())
+        if (number := element_read(code)) is not None:
+            return element_reply(self.tree(), number) or "ComputerUseError: stale_target"
+        if ".read(" in code:
+            return self.delivery.read(code, self.tree())
+        return "app=7 window=7 'This PC' (foreground app)" if "list_windows(" in code else "ok"
+
+
+async def test_a_plan_on_the_numbers_of_a_reopened_window_runs_and_ends_the_task(needs_computer_use):
+    # Opening the C drive took 9 model calls: a plan like this one was refused as written before a reset, and the model then
+    # opened the drive with computer_use, which has no `done`.
+    model = ScriptedModel([
+        tool_reply(("computer_use", {"title": "Open a folder window", "code": 'print(computer.app("explorer").reopen())'})),
+        tool_reply(("run_plan", {"app": "explorer", "done": True, "summary": "The C drive is open.", "steps": [
+            {"kind": "double_click", "title": "Open the C drive", "element": 1531, "label": "Local Disk (C:)",
+             "expect": {"kind": "tree_text", "text": '"Address: C:'}}]})),
+        text_reply("another call")])
+    connection = Connection(FolderDriver())
+
+    async def allow(title, code):
+        return None
+
+    agent = _agent(model, connection)
+    try:
+        answer = await agent.run("Open the C drive", "p1", lambda kind, data: None, allow)
+    finally:
+        await agent.close()
+        model.close()
+    assert answer == "The C drive is open." and len(model.requests) == 2
+    assert sum("count=2" in code for code in _acts(connection)) == 1
+
+
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
     model = ScriptedModel([tool_reply(("run_plan", {
         "app": "Calculator", "steps": [_press(9, "7", "7"), _press(12, "乘"), _press(10, "8"), _press(24, "等于", "56")],
