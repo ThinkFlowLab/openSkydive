@@ -2141,7 +2141,8 @@ class LiveBrain:
         if not self._opens_a_menu(self._args.get(ids[at]) or {}, text_of(parts_of(self._rest[at].get("content"))), before):
             return False
         since = self._rest[at + 1:]
-        items = set(_menu_lines(text_of(parts_of(self._rest[at].get("content")))))
+        opening = text_of(parts_of(self._rest[at].get("content")))
+        items = set(_menu_lines(opening)) - (before.keys() if _TREE_WHOLE.search(opening) else set())
         listed = bool(items)
         for call_id, m in zip(ids[at + 1:], since):
             text = text_of(parts_of(m.get("content")))
@@ -2161,7 +2162,8 @@ class LiveBrain:
         number = args.get("element")
         if is_right(args) or type(number) is not int or number not in before or not went_through(text):
             return is_right(args) and went_through(text)
-        added = [sign for n, (sign, _) in _menu_lines(text).items() if n != number]
+        whole = _TREE_WHOLE.search(text) is not None
+        added = ["+" if whole else sign for n, (sign, _) in _menu_lines(text).items() if n != number and not (whole and n in before)]
         return bool(added) if before[number][1] == "menu" else "+" in added
 
     def _objection(self, answer: str) -> str | None:
