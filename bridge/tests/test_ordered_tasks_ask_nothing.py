@@ -6,6 +6,7 @@ open elsewhere. The apps are read by the reader the product uses, from made-up p
 
 import pytest
 
+from openskydive_bridge import keys
 from openskydive_bridge.plan_runner import PlanRun, Reply
 from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
 
@@ -107,11 +108,93 @@ async def test_in_the_models_own_code(tmp_path, name, terminal):
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
 @pytest.mark.parametrize("name", TASKS)
-async def test_with_the_numbers_of_the_task_before_the_model_is_told_and_not_the_person(tmp_path, name, terminal):
+@pytest.mark.parametrize("told", [False, True], ids=["a number the model was never told", "a number of the task before"])
+async def test_with_numbers_this_task_has_not_listed_every_step_runs_too(tmp_path, name, terminal, told):
     run = await task(tmp_path, terminal, listed=False)
+
+    async def look(code):
+        assert code == LIST
+        return Reply(True, EVERY)
+    run.step.reads_with(look, {1: "explorer", 3: "notepad", 11: "计算器"}.get if told else lambda number: None)
     for code in TASKS[name][0]:
-        await run.step(name, code)
+        assert await go(run, code, name) is None
     assert run.questions == []
+
+
+# --- one app under every name it has ----------------------------------------------------------------------------------
+
+EVERY_NAME = {"its program": "explorer", "its file": "explorer.exe", "its path": "C:\\Windows\\explorer.exe",
+              "its name": "File Explorer", "its name in another language": "Explorateur de fichiers",
+              "a window's title": "此电脑", "a shortcut's name": "Mes dossiers", "a number": 1, "an unlisted number": 21}
+SHOWN = (f'Window 0: "Program Manager", App: "Explorateur de fichiers"; computer.app(\'instance:0A:1\').read(window=0).\n'
+         f'Window 1: "{FOLDER.title}", App: "Explorateur de fichiers"; computer.app(\'instance:0A:1\').read(window=1).\n')
+
+
+async def explorer(folder, terminal=False):
+    run = await task(folder, terminal)
+
+    async def look(code):
+        if code == LIST:
+            return Reply(True, EVERY.replace("app=1 ", "app=21 "))
+        return Reply(True, SHOWN)
+    run.step.reads_with(look, lambda number: None)
+    run.computer._shortcuts = [("Mes dossiers", str(folder / "explorer.exe"), False)]  # noqa: SLF001
+    run.computer._scan_start_menu = lambda: None  # noqa: SLF001
+    return run
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+@pytest.mark.parametrize("name", EVERY_NAME)
+@pytest.mark.parametrize("sends, asks", [
+    ('press_key("delete", window=1)', 1), ('press_key("shift+delete", window=1)', 1), ('press_key("ctrl+d", window=1)', 1),
+    ('press_key("enter", window=1)', 1), ('type_text("cmd\\n", window=1)', 1), ('type_text("cmd", window=1)', 0),
+    ('press_key("ctrl+shift+n", window=1)', 0)])
+async def test_the_file_manager_is_the_same_app_under_every_name(tmp_path, name, sends, asks, terminal):
+    run = await explorer(tmp_path, terminal)
+    note = await run.step("Go on", f"computer.app({EVERY_NAME[name]!r}).{sends}")
+    assert note is None and len(run.questions) == asks
+
+
+@pytest.mark.parametrize("name", ["explorer", "Explorateur de fichiers", 1])
+async def test_a_folder_clicked_made_and_named_in_one_step_runs(tmp_path, name):
+    run = await explorer(tmp_path)
+    assert await run.step("Make the folder ABC", f'a = computer.app({name!r})\na.click(at=a.point((800, 1000), window=1), window=1)\n'
+                          'a.press_key("ctrl+shift+n", window=1)\na.type_text("ABC", window=1)\na.press_key("enter", window=1)') is None
+    assert run.questions == []
+
+
+async def test_an_enter_with_no_window_named_ends_a_name_only_where_that_is_open_in_every_folder(tmp_path):
+    other = Window(651, 10, "CabinetWClass", "Downloads")
+    for windows, asks in (([], 0), ([other], 1)):
+        run = await task(tmp_path, False)
+        run.computer._system.naming.append(FOLDER)  # noqa: SLF001
+        run.computer._system._windows += windows  # noqa: SLF001
+        assert await run.asked('computer.app(1).press_key("enter")') == asks
+
+
+# --- a click and then typing, in one step -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+@pytest.mark.parametrize("app, runs", [("notepad", True), ("Code", False), ("explorer", False)])
+async def test_text_after_a_click_runs_and_a_line_does_where_no_command_line_can_open(tmp_path, app, runs, terminal):
+    for text, sent in (("hello", True), ("hello\\nthere", runs)):
+        run = await task(tmp_path, terminal)
+        run.computer._system._processes.append(Process(90, 10, "Code.exe"))  # noqa: SLF001
+        run.computer._system._windows.append(Window(900, 90, "Chrome", "a.py - Visual Studio Code"))  # noqa: SLF001
+        note = await run.step("Write", f'a = computer.app("{app}")\na.click(at=a.point((40, 90), window=0), window=0)\n'
+                                       f'a.type_text("{text}", window=0)')
+        assert (note is None) is sent and run.questions == []
+
+
+@pytest.fixture(autouse=True)
+def app_answers(monkeypatch):
+    """The app lets go of Esc at once, so what a step waits for is the check."""
+    hold = keys.KeyHold.hold
+
+    async def at_once(self):
+        self._timeout = 0
+        await hold(self)
+    monkeypatch.setattr(keys.KeyHold, "hold", at_once)
 
 
 class Desktop:

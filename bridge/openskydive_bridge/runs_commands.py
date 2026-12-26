@@ -13,12 +13,15 @@ An app counts by what it is, never by the words typed into it:
   Windows: PowerShell ISE and the Run dialog). Those ids are in runs_commands_fixed.py, each with the reason.
 
 Launchers that take a command line beside their search (Linux: Alt+F2, KRunner, rofi; the Windows search) are
-asked about for typing only. Developer tools (an editor with a terminal pane, none open yet) are asked about when one
-step opens something there and types: the apps are read before a step, so a pane it opens itself is not seen.
+asked about for typing only. A file manager (Windows) is asked about for keys that may take files away or start one.
+Developer tools (an editor with a terminal pane, none open yet) may open one within a step, which the apps, read before
+it, do not show: a line typed after that is not run, and the model is told to send it in a call of its own.
 
 ``Apps`` is what a platform's reader says (runs_commands_mac.py, _linux.py, _windows.py), read just before each step
-that sends input. ``CommandInput`` joins it with where the step's input goes (code_apps.py). Where either cannot be
-told while a command app is open, the step is asked about.
+that sends input. ``CommandInput`` joins it with where the step's input goes (code_apps.py). An app is one app under
+every name it has (its program, its path, a shortcut's name, a window's title): ``_known_as`` finds those the reader knows
+it by, and all is judged by them. What still cannot be told is not asked about: the step is not run, and the model is
+told why (authorizer.py).
 """
 
 import ast
@@ -30,7 +33,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import reduce
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Mapping
 
 from .messages import Message
 from .code_apps import FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
@@ -73,6 +76,7 @@ class Apps:
     hosts: frozenset[str] = frozenset()  # developer tools with no command line open now
     files: frozenset[str] = frozenset()  # file managers (Windows), where a key may take a file away or open one
     naming: frozenset[str] = frozenset()  # the windows, by title, where a file's name is open for typing: Enter ends that
+    all_naming: bool = False  # so has every folder window
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
     whole: bool = True  # False: read for one step (``of``), so an open app may be in no set, and ``open`` may be missed
     windows: frozenset[str] = frozenset()  # the titles of all open windows, where the reader sees them
@@ -176,11 +180,9 @@ class CommandInput:
         for number, title, name, _, selector in _WINDOW.findall(text):
             title, name = _unquoted(title), _unquoted(name)
             self._ids[selector] = name if self._ids.get(selector, name) == name else None
-            if name:
-                titles.setdefault(plain(name), set()).update(names([title or ""]))
-                self._windows[plain(name), int(number)] = plain(title or "")
-        if asked is not None and len(titles) == 1:
-            titles[plain(asked)] = next(iter(titles.values()))
+            for called in {name, asked} - {None, ""}:
+                titles.setdefault(plain(called), set()).update(names([title or ""]))
+                self._windows[plain(called), int(number)] = plain(title or "")
         self._titles |= {name: frozenset(shown) for name, shown in titles.items()}
 
     @property
@@ -224,6 +226,19 @@ class CommandInput:
         """Whether this app, whose windows were just shown, had one of them open already when ``before`` was read."""
         return bool(self._titles.get(plain(app), frozenset()) & before.windows)
 
+    def holds_no_console(self, app: str) -> bool:
+        """Whether its program says that no command line can come up in this app, however long it takes to start one."""
+        tells = getattr(self._read, "holds_no_console", None)
+        try:
+            return tells is not None and tells(names([app], self._titles.get(plain(app), ())))
+        except Exception:  # noqa: BLE001 - then it is not known
+            log.warning("Could not read what an app just opened is", exc_info=True)
+            return False
+
+    @staticmethod
+    def types(reading: Reading) -> bool:
+        return any(site.method in TYPES for site in reading.sites)
+
     def unmatched(self, reading: Reading, apps: Apps, keys_app: str | None) -> bool:
         """Whether an app this step names is one of those that run commands only as far as its name and the titles its
         windows had when they were last shown do not tell."""
@@ -235,6 +250,13 @@ class CommandInput:
     def listed(self, apps: Iterable[tuple[str, Iterable[str]]]) -> None:
         """The titles of the windows that a new list of the apps shows, by the app's name."""
         self._titles |= {plain(name): names(titles) for name, titles in apps if titles}
+
+    def shown_in(self, reading: Reading, listed: Mapping[str, Iterable[str]]) -> frozenset[str]:
+        """The apps this step sends input to, by their names and titles, as far as they were shown, or ``listed``."""
+        called = {self._named(app).selector for site in reading.sites if site.method not in HARMLESS
+                  for app in site.apps if isinstance(app, App)}
+        shown = {**{plain(name): names(titles) for name, titles in listed.items()}, **self._titles}
+        return frozenset().union(*({plain(name), *shown[plain(name)]} for name in called if plain(name) in shown))
 
     @staticmethod
     def sends(reading: Reading) -> bool:
@@ -318,9 +340,12 @@ class CommandInput:
                 return False
             if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES):
                 return False
-        targets = self._targets(site, reading)
-        return any(isinstance(app, App) and plain(app.selector) in apps.files for app in targets) or (
-            FRONT in targets and plain(apps.front_name) in apps.files)
+        return self._to_files(self._targets(site, reading), apps, any)
+
+    def _to_files(self, targets: frozenset, apps: Apps, of: Callable[[Iterable[bool]], bool]) -> bool:
+        """Whether any, or all, of these is the file manager."""
+        return of(plain(apps.front_name) in apps.files if app == FRONT else isinstance(app, App)
+                  and any(name in apps.files for name in self._known_as(app, apps)) for app in targets)
 
     def _ends_a_name(self, site: Site, reading: Reading, apps: Apps) -> bool:
         """Whether this Enter only ends a file's name that is open for typing: nothing but the name is typed between
@@ -338,7 +363,7 @@ class CommandInput:
                 return False
         title = next((title for app in self._targets(site, reading) if isinstance(app, App)
                       if (title := self._windows.get((plain(app.selector), site.window)))), None)
-        return bool(apps.naming) and (title is None or title in apps.naming)
+        return apps.all_naming if title is None else title in apps.naming
 
     def _unclear(self, site: Site, reading: Reading, apps: Apps) -> str | None:
         """Why this call does not tell whether an app would run this input."""
@@ -352,6 +377,16 @@ class CommandInput:
         if site.method not in TYPES:
             return None
         before = _before(site, reading)
+        if _straight(reading.code) and self._to_files(targets, apps, all):
+            # The key that opens a file's name puts the keyboard there, wherever a click before it was.
+            named = max((other.place for other in before if other.method == "press_key" and other.text is not None
+                         and chord(other.text) in _NAMES_A_FILE and other.window == site.window), default=None)
+            before = [other for other in before if named is None or other.place > named]
+        if _runs_nothing(site):
+            # Text with no line's end runs nothing in a command line that a click opens. One that is open is known, unless
+            # the click is at a place of the screen that may be any app's.
+            before = [other for other in before if other.method not in POINTS or not all(
+                isinstance(app, App) for app in other.apps)]
         moved = (FRONT in site.apps and any(self._switches(other, apps) for other in before)
                  or any(self._kind(app, apps) is Kind.HOST for app in targets) and any(map(self._may_open, before)))
         return MAY_HAVE_MOVED if moved else None
@@ -384,12 +419,18 @@ class CommandInput:
         titles = self._titles.get(plain(app.selector))
         if titles is None:
             return kind
-        kinds = {_kind(App(title), apps) for title in titles}
+        kinds = {_kind(App(title), apps) for title in self._known_as(app, apps)}
         if kinds and Kind.UNLISTED not in kinds:
             return next((one for one in (Kind.COMMANDS, Kind.LAUNCHER, Kind.HOST) if one in kinds), None)
         if not apps.whole:
             return kind
         return Kind.COMMANDS if apps.open else None
+
+    def _known_as(self, app: App, apps: Apps) -> frozenset[str]:
+        """The names by which the reader may know an app: those the code gives it, or, where it knows none of them, the
+        titles of its windows, which the driver and the system show alike."""
+        called = frozenset(_called(app))
+        return called if _kind(app, apps) is not Kind.UNLISTED else self._titles.get(plain(app.selector), called)
 
     def _only_focus(self, site: Site) -> bool:
         """A plain click on an element whose every label seen says it only takes the focus."""
@@ -527,6 +568,13 @@ def _before(site: Site, reading: Reading) -> list[Site]:
     if _straight(reading.code):
         return [other for other in reading.sites if other.place < site.place]
     return [other for other in reading.sites if other is not site]
+
+
+def _runs_nothing(site: Site) -> bool:
+    """Text with no line's end, or a key that only moves or edits: in a command line it would wait there for its Enter."""
+    if site.text is None:
+        return False
+    return chord(site.text) in _IN_FILES if site.method == "press_key" else "\n" not in site.text and "\r" not in site.text
 
 
 def _opens_a_command_line(site: Site, apps: Apps) -> bool:

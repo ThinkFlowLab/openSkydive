@@ -69,9 +69,12 @@ earlier list, and reads an app that is not in any list, which opens it if it is 
 what the step names; the other open apps are read in the background. It does not ask you what it cannot tell. The step
 is not run, and the agent is told why, when the code names no app, when text is typed after a click or a shortcut of
 the same step that may open a terminal pane or an address bar, when an app cannot be found or its number now means
-another app, and when Windows does not say within ten seconds what the app is. In the last case the agent is told to
-try once more and then to say which step was not done. openSkydive does ask when reading the open apps fails, and when
-an open app is not in any list while a terminal is open.
+another app, and when Windows does not say within ten seconds what the app is. Plain text without a line break is
+typed after a click, as it runs nothing by itself. An app that the step had to open first gets its input in the next
+step if it may start a command line. After three steps in a row that were not run, the agent is told to stop trying and
+say which one was not done; if the task ends without it, openSkydive says so itself. A pause also ends these reads at
+once. openSkydive does ask when reading the open apps fails, and when an open app is not in any list while a terminal
+is open.
 
 On Windows, a program that has a console but shows only a window of its own does not count as an open terminal while
 the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N, Ctrl+T and Ctrl+S are not asked about, except in a

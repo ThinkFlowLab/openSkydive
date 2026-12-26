@@ -14,6 +14,9 @@ An app counts when one of these is true now:
 - its program is one named in runs_commands_fixed.py, by its file's name or by the names in its file (a portable copy
   is often renamed): PowerShell ISE shows none of the signs above.
 
+An app that a step has just opened shows its window before it starts its shell, by any time. So what counts there is
+whether its program can open a pseudo console at all (``_no_console``).
+
 A console program that shows only a window of its own (openSkydive's driver, a debug build of openSkydive, a helper with an
 overlay) is no terminal the person has open: a console on the screen is a window of the console's class. So it is not
 counted as an open one when a step's app cannot be told. Its name still counts, and so does its window in front.
@@ -30,6 +33,7 @@ Everything is read through ctypes, with no permission, and nothing is written. A
 
 import ctypes
 import logging
+import mmap
 import os
 import re
 import struct
@@ -52,6 +56,7 @@ CONSOLE_PROGRAM = 3  # IMAGE_SUBSYSTEM_WINDOWS_CUI
 START_MENUS = tuple(os.path.join(os.environ.get(root, ""), "Microsoft", "Windows", "Start Menu", "Programs")
                     for root in ("PROGRAMDATA", "APPDATA"))
 ANSI = "mbcs" if os.name == "nt" else "utf-8"  # the computer's own code page, which older texts in a file are in
+MAX_BESIDE = 20_000  # files beside a program that are looked through by name
 RESCAN = 60.0  # seconds the list of shortcuts is kept; an app installed since is asked about
 
 
@@ -70,6 +75,7 @@ class Window:
     title: str = ""
 
 
+WINDOWS_FOLDERS = ("CabinetWClass", "ExploreWClass")
 DRAWN_PARTS = "DesktopChildSiteBridge"  # in the class of a window whose parts are drawn, with no window of their own
 
 
@@ -155,6 +161,16 @@ class WindowsApps:
         self._read_behind()
         return self._steady(wanted, front)
 
+    def holds_no_console(self, wanted: frozenset[str]) -> bool:
+        """Whether the programs of the open apps of these names cannot open a command line: for an app just opened, whose
+        shell may start long after its window."""
+        system = self._system
+        windows = system.windows()
+        paths = {path for pid in {window.pid for window in windows} if wanted & names(
+            [path := system.path(pid), stem(path)], [system.app_id(pid)],
+            _titles(window for window in windows if window.pid == pid))}
+        return bool(paths) and all(self._file(_no_console, path) for path in paths)
+
     def _read_behind(self) -> None:
         """Get to know the other programs with a window, and the Start menu, with no step waiting."""
         if self._behind is None or not self._behind.is_alive():
@@ -233,11 +249,16 @@ class WindowsApps:
             return (window.pid in commands or window.kind.casefold() in WINDOWS_TERMINAL_WINDOWS
                     or window.kind == WINDOWS_DIALOG and window in lines)
 
+        shortcuts: dict[str, set[str]] = {}  # by the program they start: names of that app too
+        for name, program, _ in self._shortcuts:
+            shortcuts.setdefault(program.casefold(), set()).add(name)
+
         def named(pid: int) -> frozenset[str]:
+            """Every name of the app but its windows' titles."""
             if pid not in processes:
                 return frozenset()
-            return names([processes[pid].program, stem(processes[pid].program)], of_file(system.about, pid) or (),
-                         [system.app_id(pid)] if pid in shown else ())
+            return names([processes[pid].program, stem(processes[pid].program), paths[pid]], of_file(system.about, pid) or (),
+                         shortcuts.get(paths[pid].casefold(), ()), [system.app_id(pid)] if pid in shown else ())
 
         run_now = [window for window in windows if runs(window)]
         own_windows = {window.pid for window in run_now if kinds.get(window.pid) == CONSOLE_PROGRAM} - sessions - {
@@ -267,10 +288,12 @@ class WindowsApps:
                             *map(named, launchers)),
             hosts=hosts,
             naming=_titles(window for window, field in fields.items() if field is Field.NAME),
+            all_naming=Field.NAME in fields.values() and all(
+                field is Field.NAME for window, field in fields.items() if window.kind in WINDOWS_FOLDERS),
             files=names(WINDOWS_EXPLORER, *map(named, explorers),
                         _titles(w for w in windows if w.pid in explorers and w.kind != WINDOWS_DIALOG)),
             others=names(menu[False], _titles(w for w in others if w.pid in quiet),
-                         *map(named, quiet)) - hosts,
+                         *map(named, quiet)) - hosts - running,
             whole=self._scanned is not None and shown & paths.keys() <= told,
             windows=names(window.title for window in windows),
             open=bool(sessions or [window for window in run_now if window.pid not in own_windows]),
@@ -356,6 +379,26 @@ def _target(link: str) -> str | None:
         return shortcut(Path(link).read_bytes())
     except (OSError, ValueError, struct.error):
         return None
+
+
+def _no_console(path: str) -> bool:
+    """Whether neither a program's file nor one beside it has what opens a pseudo console: Windows' own call for it, or
+    winpty. A program finds that call by its name, which is therefore in its file, or in that of a library with it."""
+    try:
+        with open(path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            if any(data.find(name.encode(form)) >= 0 for name in ("CreatePseudoConsole", "winpty") for form in ("ascii", "utf-16-le")):
+                return False
+        folder = os.path.dirname(path)
+        if os.path.normcase(path).startswith(os.path.normcase(os.path.join(os.environ.get("SYSTEMROOT", ""), "")) or "?"):
+            return True  # Windows' own folder has the libraries of everything
+        seen = 0
+        for _, folders, files in os.walk(folder):
+            seen += len(folders) + len(files)
+            if seen > MAX_BESIDE or any(re.search(r"conpty|winpty|node-pty|openconsole", name, re.I) for name in folders + files):
+                return False
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def _above(process: Process, processes: dict[int, Process], launchers: set[int]) -> Iterator[int]:
@@ -491,7 +534,7 @@ class System:
             return Field.NAME
         known = not any(DRAWN_PARTS in kind for kind in kinds.values()) and any(
             kind == "Address Band Root" and self._user.IsWindowVisible(handle) for handle, kind in kinds.items())
-        folder = window.kind in ("CabinetWClass", "ExploreWClass")
+        folder = window.kind in WINDOWS_FOLDERS
         return Field.LINE if folder and not known and not self._in_files(about.focus) else None
 
     def _in_files(self, handle: int | None) -> bool:

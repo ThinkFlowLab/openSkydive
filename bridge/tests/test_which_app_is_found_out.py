@@ -10,15 +10,18 @@ import time
 
 import pytest
 
-from openskydive_bridge import authorizer, keys
+from openskydive_bridge import authorizer
+from openskydive_bridge.arbiter import pause_button, stop
 from openskydive_bridge.plan_runner import PlanRun, Reply
 from openskydive_bridge.real_agent import RealAgent
+from openskydive_bridge.runs_commands import MAY_HAVE_MOVED, Apps
 from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
 
 from .test_harmless_asks import Run
 from .test_ordered_tasks_ask_nothing import (
-    CALCULATOR, EVERY, FOLDER, LIST, SHELL, SUM, TASKS, TERMINAL, Desktop, go)
+    CALCULATOR, EVERY, FOLDER, LIST, SHELL, SUM, TASKS, TERMINAL, Desktop, app_answers, go)  # noqa: F401
 from .test_runs_commands_windows import CONSOLE, DESKTOP, EXPLORER, GUI, NOTE, NOTEPAD, Fake
+from .test_session import Overlay, Scripted
 
 QUICK = 0.3  # seconds a step may wait for the check at the most
 WAIT = 30.0
@@ -61,18 +64,6 @@ async def computer(tmp_path):  # async: it lets go before the loop waits for its
     yield build
     for fake in made:
         fake.go_on.set()
-
-
-@pytest.fixture(autouse=True)
-def app_answers(monkeypatch):
-    """The app lets go of Esc at once, so what a step waits for is the check."""
-    hold = keys.KeyHold.hold
-
-    async def at_once(self):
-        self._timeout = 0
-        await hold(self)
-    monkeypatch.setattr(keys.KeyHold, "hold", at_once)
-    monkeypatch.setattr(authorizer, "NEW_APP_S", 0.02)
 
 
 async def listed(run):
@@ -148,7 +139,7 @@ async def test_a_number_of_the_task_before_is_looked_up_and_the_step_runs(comput
 
 @pytest.mark.parametrize("told, answer", [
     ("Paint", (True, EVERY)),  # the number is another app's now
-    (None, (True, EVERY)),  # the model never saw it
+    (None, (True, "[app=1 'explorer' (running)]")),  # no app has it
     ("notepad", (True, "[app=1 'explorer' (running)]")), ("notepad", (False, "Error")), ("notepad", "Not allowed here")])
 async def test_a_number_that_is_not_surely_the_app_the_model_means_goes_back_to_the_model(computer, told, answer):
     run = computer()
@@ -244,16 +235,74 @@ async def test_an_editor_whose_name_only_its_file_tells_is_asked_about_while_its
     assert await run.asked(f'computer.app("{name}").type_text("dir")') == 1
 
 
-async def test_a_terminal_that_starts_its_shell_after_its_window_is_asked_about(computer, monkeypatch):
+@pytest.mark.parametrize("text", ["dir", "dir\\n"])
+@pytest.mark.parametrize("sign", ["its file", "a library beside it"])
+async def test_an_app_just_opened_that_can_start_a_command_line_gets_no_input_before_that_is_seen(computer, tmp_path, sign, text):
+    """However long the shell takes after the window: its program tells, not the time."""
     run = computer(stuck=False)
-    shown = opened(run, Process(95, 10, "warp.exe"), Window(950, 95, "Warp", "Warp"), "Warp")
+    system = run.computer._system  # noqa: SLF001
+    looks_with(run, opened(run, Process(95, 10, "warp.exe"), Window(950, 95, "Warp", "Warp"), "Warp"))
+    if sign == "its file":
+        path = system.path
 
-    async def later(seconds):
-        run.computer._system._processes.append(Process(96, 95, "conhost.exe"))  # noqa: SLF001
-        run.computer._system._lines[96] = "conhost.exe --headless --signal 0x5a4"  # noqa: SLF001
-    looks_with(run, shown)
-    monkeypatch.setattr(authorizer.asyncio, "sleep", later)
-    assert await run.asked('computer.app("Warp").type_text("dir")') == 1
+        def with_the_call(pid):
+            found = path(pid)
+            if pid == 95:
+                with open(found, "ab") as file:
+                    file.write(b"\0CreatePseudoConsole\0")
+            return found
+        system.path = with_the_call
+    else:
+        (tmp_path / "resources" / "node-pty").mkdir(parents=True)
+    code = f'computer.app("Warp").type_text("{text}")'
+    note = await run.step("Go on", code)
+    assert note == authorizer.JUST_OPENED.format(app="Warp") and run.questions == []
+    system._processes.append(Process(96, 95, "conhost.exe"))  # noqa: SLF001
+    system._lines[96] = "conhost.exe --headless --signal 0x5a4"  # noqa: SLF001
+    assert await run.asked(code) == 1
+
+
+@pytest.mark.parametrize("ends", ["a pause", "a stop"])
+async def test_a_read_of_the_check_ends_at_once_with_a_pause(computer, ends):
+    run, cut = computer(), []
+
+    async def look(code):
+        try:
+            await asyncio.sleep(WAIT)
+        except asyncio.CancelledError:
+            cut.append(code)
+            raise
+    run.step.reads_with(look, lambda number: None)
+    step = asyncio.create_task(run.step("Go on", 'computer.app("Paint").type_text("1")'))
+    await asyncio.sleep(0.05)
+    began = time.monotonic()
+    run.arbiter.signal(pause_button("Paused.") if ends == "a pause" else stop())
+    assert await asyncio.wait_for(step, 5) == authorizer.INTERRUPTED
+    assert time.monotonic() - began < QUICK and len(cut) == 1 and run.questions == []
+
+
+async def test_after_three_steps_not_run_the_model_is_told_to_say_so_and_the_person_is(computer):
+    run = await listed(computer())
+    code = 'computer.app("explorer").click(at=p)\ncomputer.app("explorer").type_text("x\\n", window=1)'
+    notes = [await run.step("Rename the file", code) for _ in range(3)]
+    assert ["tell the user which step" in note for note in notes] == [False, False, True] and run.questions == []
+    assert "Rename the file" in run.step.not_done()
+    assert await go(run, 'computer.app(3).type_text("1")') is None  # another app: that step is still not done
+    assert run.step.not_done()
+    assert await go(run, 'computer.app(1).press_key("f5", window=1)') is None
+    assert run.step.not_done() is None
+
+
+async def test_a_step_not_run_is_done_by_the_same_app_under_another_name_and_ends_with_a_new_instruction(computer):
+    run = await listed(computer())
+    looks_with(run, lambda code: (False, "Error: no such app"))
+    assert (await run.step("Add", 'computer.app("Rechner").type_text("1")')).startswith("Not run: openSkydive could not read")
+    assert run.step.not_done()
+    assert await go(run, f'computer.app("计算器").type_text("1")') is None
+    assert run.step.not_done() is None
+    await run.step("Add", 'computer.app("Rechner").type_text("1")')
+    run.step._confirmations.withdraw()  # noqa: SLF001
+    assert run.step.not_done() is None
 
 
 async def test_an_app_the_driver_shows_under_another_name_is_read_once(computer):
@@ -269,7 +318,6 @@ async def test_an_app_the_driver_shows_under_another_name_is_read_once(computer)
 async def test_an_open_app_under_another_name_is_not_waited_for(computer, monkeypatch, terminal):
     """Its window was there before the look, so no command line of its own can be about to start. Nor is a tree read,
     which would change what the driver tells the model as new."""
-    monkeypatch.setattr(authorizer, "NEW_APP_S", 5.0)
     run = computer(terminal)
     looks = looks_with(run, lambda code: (True, 'Window 0: "计算器", App: "计算器"; '
                                                 "computer.app('instance:0A:1').read(window=0).\n"))
@@ -328,3 +376,19 @@ async def test_an_enter_where_a_name_is_open_already_ends_it_only_in_that_window
     assert await asked('a.type_text("ABC\\n", window=1)') == 0
     assert await asked('a.press_key("enter", window=0)') == 1
     assert await asked('a.press_key("escape", window=1)\na.press_key("enter", window=1)') == 1
+
+
+@pytest.mark.parametrize("then, ends", [((), "failed"), (('computer.app("Code").press_key("f5")',), "done")])
+async def test_the_task_does_not_end_as_done_with_a_step_that_was_never_sent(then, ends):
+    async def run(on_event, authorize):
+        authorize.saw('Window 0: "a.py", App: "Code"; computer.app(\'instance:0A:1\').read(window=0).\n')
+        assert await authorize("Write the note", 'a = computer.app("Code")\na.click(at=p)\na.type_text("x\\n")') == MAY_HAVE_MOVED
+        for code in then:
+            assert await authorize("Write the note", code) is None
+        return "All done"
+    overlay = Overlay(Scripted(run), confirm=False)
+    overlay.session._runs_commands = lambda: Apps(hosts=frozenset({"code"}))  # noqa: SLF001
+    await overlay.start()
+    await overlay.until(ends)
+    if ends == "failed":
+        assert "Write the note" in overlay.events[-1].fields["reason"]

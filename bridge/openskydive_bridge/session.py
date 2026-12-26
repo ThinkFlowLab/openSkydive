@@ -1193,6 +1193,9 @@ class Session:
             if not run.ended and authorize.outcome and (reason := authorize.outcome.failure()):
                 run.incomplete(reason)
                 return
+            if not run.ended and self._mode == "act" and (reason := authorize.not_done()):
+                run.incomplete(reason)
+                return
             run.done(summary)
             if not stopped and not ended_before and run.ended and self._run is run:
                 self._last_request = run.asked_for  # ended by itself, with its answer

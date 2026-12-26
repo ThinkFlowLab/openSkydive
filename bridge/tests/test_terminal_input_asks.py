@@ -698,7 +698,6 @@ async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_abou
 
 async def test_an_open_app_under_another_name_is_looked_up_once_for_all_steps(monkeypatch):
     """A Linux browser in a drawing task: each look costs a second, and moves what the driver tells the model as new."""
-    monkeypatch.setattr(authorizer, "NEW_APP_S", 0.0)
     steps, looks = in_terminal(), []
 
     async def look(read):
