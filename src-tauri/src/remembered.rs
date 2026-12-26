@@ -52,7 +52,7 @@ impl Entries for Remembered {
         let read = self.entries.read(name);
         *known = match &read {
             Ok(text) => text.clone().map(Ok),
-            Err(why) => (why.code() == Some("core.chatgpt.keychainRefused")).then(|| Err(why.clone())),
+            Err(why) => chatgpt::is_refusal(why).then(|| Err(why.clone())),
         };
         read
     }

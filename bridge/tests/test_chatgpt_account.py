@@ -464,3 +464,8 @@ def test_the_address_to_open_is_told_while_the_program_waits():
             assert "login_hint=j%C3%BCrgen%40example.com" in told[0]
         finally:
             waiting.kill()
+
+
+def test_an_address_that_does_not_answer_is_given_up_long_before_the_app_ends_the_helper():
+    with chatgpt_account.client(chatgpt_account.ISSUER) as http:
+        assert (http.timeout.connect, http.timeout.read) == (10.0, 30.0)

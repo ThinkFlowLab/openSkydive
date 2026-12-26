@@ -42,7 +42,7 @@ TOLD = {
     "server_is_overloaded": "unavailable", "slow_down": "unavailable", "rate_limit_exceeded": "unavailable",
     "server_error": "unavailable", "service_unavailable_error": "unavailable",
 }
-STATUSES = {401: "notAccepted", 403: "notAllowed", **dict.fromkeys((500, 502, 503, 504), "unavailable")}  # for an answer without one of those codes
+STATUSES = {401: "notAccepted", 403: "notAllowed", 408: "unavailable", 500: "unavailable"}  # for an answer without one of those codes
 _CODE = re.compile(r"[\w.-]{1,80}")
 Json = dict[str, object]
 
@@ -66,7 +66,7 @@ class Refused(RuntimeError):
 
 
 class BrokeOff(ConnectionError):
-    """There was no connection, or it ended before the answer did. The driver makes a stream again after such an error."""
+    """There was no connection, or it ended before the answer did."""
 
 
 def refusal(status: int, body: object, model: str) -> RuntimeError:
@@ -77,7 +77,7 @@ def refusal(status: int, body: object, model: str) -> RuntimeError:
         case _:
             code = kind = param = ""
     _LOG.warning("OpenAI refused a call on the ChatGPT plan: HTTP %d, code %s", status, code if _CODE.fullmatch(code) else "none")
-    told = TOLD.get(code) or TOLD.get(kind) or STATUSES.get(status)
+    told = TOLD.get(code) or TOLD.get(kind) or STATUSES.get(min(status, 500))  # all from 500 on are the server's
     return PlanRefused(told, model, param or code) if told else Refused(status, body)
 
 
@@ -137,17 +137,18 @@ class ChatGPTClient(OpenAIModelClient):
 
     async def invoke(self, messages: object, **asked: object) -> AssistantMessage:
         """Nothing of a reply is given before it is whole, so that a call which broke off can be made again."""
-        tries = _Tries(self._access, lost_too=True)
+        tries = _Tries(self._access)
         while True:
             token = self._token = await self._access.token()
             try:
                 return await super().invoke(messages, **asked)
             except Exception as error:  # noqa: BLE001 - raised again unless one more try may help
-                await tries.after(error, token)
+                failed = error
+            await tries.after(failed, token)
 
     async def stream(self, messages: object, **asked: object) -> AsyncIterator[AssistantMessageChunk]:
-        """The driver makes a stream again whose connection was lost before its first piece (install_stream_retry)."""
-        tries = _Tries(self._access, lost_too=False)
+        """Made again only before its first piece."""
+        tries = _Tries(self._access)
         while True:
             token = self._token = await self._access.token()
             begun = False
@@ -159,7 +160,8 @@ class ChatGPTClient(OpenAIModelClient):
             except Exception as error:  # noqa: BLE001 - as above
                 if begun:
                     raise
-                await tries.after(error, token)
+                failed = error
+            await tries.after(failed, token)
 
     def _resolved_api_key(self) -> str:
         return self._token
@@ -184,28 +186,25 @@ class ChatGPTClient(OpenAIModelClient):
 class _Tries:
     """Whether a call that failed is made once more: with another token after a refused one, and after a wait."""
 
-    def __init__(self, access: PlanAccess, lost_too: bool):
+    def __init__(self, access: PlanAccess):
         self._access = access
-        self._lost_too = lost_too
         self._waits = iter(WAITS_S)
         self._replaced = False
 
     async def after(self, error: Exception, token: str) -> None:
-        """Returns when it is to be made again."""
+        """Returns when it is to be made again. Called with no error at hand, which would be the cause of the one raised here."""
         told = next((cause.told for cause in causes(error) if isinstance(cause, PlanRefused)), "")
         if told == "notAccepted" and not self._replaced:
             self._replaced = True
             return self._access.refused(token)
-        if told != "unavailable" and not (self._lost_too and _lost(error)):
+        lost = next((cause for cause in causes(error) if isinstance(cause, BrokeOff)), None)
+        if told != "unavailable" and lost is None:
             raise error
         wait = next(self._waits, None)
-        if wait is None:
-            raise error
-        await asyncio.sleep(wait)
-
-
-def _lost(error: Exception) -> bool:
-    return any(isinstance(cause, BrokeOff) for cause in causes(error))
+        if wait is not None:
+            return await asyncio.sleep(wait)
+        # The driver has three tries of its own for a lost connection (install_stream_retry), and knows one by its class.
+        raise error if lost is None else RuntimeError(lost.args[0])
 
 
 def conversation(messages: list[Json]) -> tuple[str, list[Json]]:

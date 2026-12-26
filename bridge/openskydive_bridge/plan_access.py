@@ -7,7 +7,7 @@ from itertools import count
 from .messages import Message
 from .protocol import Command, Event
 
-FRESH_S = 120  # a call may take this long; the app renews a token from 300 s before its end (chatgpt.rs)
+FRESH_S = 300  # the app renews from here (chatgpt.rs), and gives the old token while OpenAI cannot be reached
 SLOW_S = 2.0  # from here a person is told: macOS may be asking them about the keychain, or OpenAI is slow to renew
 WAIT_S = 130.0  # longer than a renewal in the app may take (chatgpt.rs); a stop ends the wait at once, a pause does not
 

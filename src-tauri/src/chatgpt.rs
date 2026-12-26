@@ -26,7 +26,7 @@ pub const ENTRY: &str = "OPENSKYDIVE_CHATGPT";
 const PART: usize = 1000;
 /// OpenAI allows a renewal only near a token's end (`earliest_refresh_at`): about its last 6 minutes on 2026-12-26.
 const RENEW_BEFORE_S: u64 = 300;
-/// The bridge asks again from here (`plan_access.py`), so a token with less left is of no use to it.
+/// A model call may take this long. The bridge asks from `RENEW_BEFORE_S` on (`plan_access.py`) and takes what is left meanwhile.
 const OF_USE_S: u64 = 120;
 pub const USAGE_PAGE: &str = "https://chatgpt.com/settings/usage";
 const SIGN_IN_PAGE: &str = "https://auth.openai.com/api/accounts/authorize?";
@@ -122,14 +122,6 @@ struct Record {
     not_before: u64,
 }
 
-#[derive(PartialEq)]
-enum Stage {
-    Good,
-    /// To be renewed, and still of use when that fails.
-    Ending,
-    Over,
-}
-
 impl Record {
     /// What OpenAI does not say about the plan stays as it was.
     fn with(self, tokens: Tokens) -> Self {
@@ -137,14 +129,10 @@ impl Record {
         Self { refresh: Some(refresh_token), access: Some(access_token), expires_at, not_before, plan: plan.or(self.plan), ..self }
     }
 
-    /// Counted back from the token's end, which this computer's clock gave, so a clock that is ahead renews no earlier. One that
-    /// is behind makes the time to renew shorter; a token that ends in a call comes back as refused.
-    fn stage(&self, now: u64) -> Stage {
-        match self.expires_at.saturating_sub(now) {
-            left if left > RENEW_BEFORE_S.min(self.expires_at.saturating_sub(self.not_before)) => Stage::Good,
-            left if left >= OF_USE_S => Stage::Ending,
-            _ => Stage::Over,
-        }
+    /// Whether its token needs no renewal yet. Counted back from the token's end, which this computer's clock gave, so a clock that is
+    /// ahead renews no earlier. One that is behind makes the time to renew shorter; a token that ends in a call comes back as refused.
+    fn is_good(&self, now: u64) -> bool {
+        self.expires_at.saturating_sub(now) > RENEW_BEFORE_S.min(self.expires_at.saturating_sub(self.not_before))
     }
 }
 
@@ -166,6 +154,7 @@ struct Tokens {
 }
 
 /// Not `Debug`: a token is in no log.
+#[derive(Clone)]
 pub struct Access {
     pub token: String,
     pub expires_at: u64,
@@ -210,6 +199,8 @@ pub struct Plan {
     /// How often a sign-in was cancelled. One that began before the last time keeps nothing.
     cancelled: AtomicU64,
     unkept: Mutex<Option<Unkept>>,
+    /// The token that is given on, without a look at the keychain, after that could not be used for a renewal.
+    left_alone: Mutex<Option<Access>>,
     /// The sign-ins under way, each as what `cancelled` was when it began. A cancelled one takes a moment to end.
     signing_in: Mutex<Vec<u64>>,
 }
@@ -239,8 +230,8 @@ fn parsed(entries: &dyn Entries) -> Result<Option<Record>, Said> {
 
 impl Plan {
     pub fn new(entries: Arc<dyn Entries>, helper: Arc<dyn Asks>, lock: PathBuf, now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
-        let unkept = Mutex::default();
-        Self { entries, helper, lock, now: Box::new(now), cancelled: AtomicU64::default(), unkept, signing_in: Mutex::default() }
+        let (unkept, left_alone) = Default::default();
+        Self { entries, helper, lock, now: Box::new(now), cancelled: AtomicU64::default(), unkept, left_alone, signing_in: Mutex::default() }
     }
 
     /// None for text that is no record.
@@ -258,6 +249,7 @@ impl Plan {
     pub fn status(&self, again: bool) -> Result<Status, Said> {
         if again {
             self.entries.ask_again(ENTRY);
+            *self.left_alone.lock().unwrap() = None;
         }
         let kept = self.known()?;
         let waiting = self.signing_in.lock().unwrap().iter().any(|begun| !self.is_over(*begun));
@@ -356,16 +348,41 @@ impl Plan {
     /// A token for one model call. `refused` is the end of the one that OpenAI refused, or 0: another call may have had it
     /// renewed already.
     pub fn access(&self, refused: u64) -> Result<Access, Said> {
+        if let Some(old) = self.given_on(refused) {
+            return Ok(old);
+        }
         self.entries.ask_again(ENTRY);
         let _turn = self.turn()?;
+        if let Some(old) = self.given_on(refused) {
+            return Ok(old); // another call has had the answer meanwhile
+        }
+        *self.left_alone.lock().unwrap() = None;
         let saved = self.keep_the_unkept();
         let record = self.usable()?;
-        match (self.kept_access(&record, refused)?, record.stage((self.now)())) {
-            (Some(access), Stage::Good) => Ok(access),
-            (kept, stage) => saved.map_err(Failed::from).and_then(|()| self.renewed(refused)).or_else(|failed| match kept {
-                Some(access) if stage == Stage::Ending && !failed.ended => Ok(access),
-                _ => Err(failed.why),
-            }),
+        match self.kept_access(&record, refused)? {
+            Some(access) if record.is_good((self.now)()) => Ok(access),
+            kept => saved.map_err(Failed::from).and_then(|()| self.renewed(refused)).or_else(|failed| self.old_one(kept, failed)),
+        }
+    }
+
+    /// The token of `left_alone`, while it is of use.
+    fn given_on(&self, refused: u64) -> Option<Access> {
+        let left = self.left_alone.lock().unwrap().clone();
+        left.filter(|old| old.expires_at != refused && self.helps(old))
+    }
+
+    fn helps(&self, access: &Access) -> bool {
+        access.expires_at.saturating_sub((self.now)()) >= OF_USE_S
+    }
+
+    /// In place of a renewal that failed. Judged only now: OpenAI may have been asked for two minutes.
+    fn old_one(&self, kept: Option<Access>, failed: Failed) -> Result<Access, Said> {
+        match kept.filter(|access| !failed.ended && self.helps(access)) {
+            Some(access) => {
+                *self.left_alone.lock().unwrap() = is_of_the_keychain(&failed.why).then(|| access.clone());
+                Ok(access)
+            }
+            None => Err(failed.why),
         }
     }
 
@@ -428,13 +445,15 @@ impl Plan {
         self.asked(&request, &mut |_| ()).is_ok_and(|answer| answer["revoked"] == true)
     }
 
-    /// Only once the keychain has answered: OpenAI ends the token that it replaces, and the new one has to be kept.
+    /// Only once the keychain has given the sign-in and taken it again: OpenAI ends the token that it replaces, and the new one has
+    /// to be kept. On a Mac a person can allow the one and refuse the other.
     fn renewed(&self, refused: u64) -> Result<Access, Failed> {
         self.entries.forget();
         let record = self.usable()?;
-        if let (Some(access), Stage::Good) = (self.kept_access(&record, refused)?, record.stage((self.now)())) {
+        if let Some(access) = self.kept_access(&record, refused)?.filter(|_| record.is_good((self.now)())) {
             return Ok(access); // another program has renewed it
         }
+        self.entries.write(ENTRY, &json!(record).to_string())?;
         let request = json!({ "do": "renew", "client_id": record.client_id, "refresh_token": record.refresh });
         let answer = self.asked(&request, &mut |_| ()).map_err(|failed| match failed.ended.then(|| self.forget(record.clone())) {
             Some(Err(why)) => Failed { why, ended: true },
@@ -460,8 +479,7 @@ impl Plan {
 
     /// Tried twice, unless the person refused.
     fn save(&self, unkept: Unkept) -> Result<(), Said> {
-        let refused = |why: &Said| why.code() == Some("core.chatgpt.keychainRefused");
-        let kept = self.keep(&unkept.next).or_else(|why| if refused(&why) { Err(why) } else { self.keep(&unkept.next) });
+        let kept = self.keep(&unkept.next).or_else(|why| if is_refusal(&why) { Err(why) } else { self.keep(&unkept.next) });
         *self.unkept.lock().unwrap() = kept.is_err().then_some(unkept);
         kept.inspect_err(|why| eprintln!("openSkydive: a renewed ChatGPT sign-in is not in the keychain yet: {why}"))
     }
@@ -517,16 +535,21 @@ impl Plan {
     fn write(&self, record: &Record) -> Result<(), Said> {
         self.entries.write(ENTRY, &json!(record).to_string())?;
         *self.unkept.lock().unwrap() = None;
+        *self.left_alone.lock().unwrap() = None;
         Ok(())
     }
 
-    /// Waits until no renewal is under way, for this long at most: one that is cut off loses the sign-in.
+    /// For the end of the program. Waits until no renewal is under way, for this long at most: one that is cut off loses the sign-in.
+    /// Saving one that is only in memory comes on top, and on a Mac that can wait for the person.
     pub fn settle(&self, patience: Duration) {
         let until = Instant::now() + patience;
         let busy = || crate::one_copy::open(&self.lock).is_ok_and(|file| file.try_lock().is_err());
         let patient = || !until.saturating_duration_since(Instant::now()).is_zero();
         while self.lock.exists() && busy() && patient() {
             std::thread::sleep(Duration::from_millis(50));
+        }
+        if self.unkept.lock().unwrap().is_some() && !busy() {
+            let _ = self.turn().and_then(|_turn| self.keep_the_unkept()); // the last chance: it is only in memory
         }
     }
 
@@ -542,6 +565,15 @@ impl Plan {
             said!("core.chatgpt.noLock")
         })
     }
+}
+
+fn is_of_the_keychain(why: &Said) -> bool {
+    is_refusal(why) || why.code() == Some("core.chatgpt.keychain")
+}
+
+/// macOS asked the person, and they did not allow it.
+pub fn is_refusal(why: &Said) -> bool {
+    why.code() == Some("core.chatgpt.keychainRefused")
 }
 
 fn part_name(number: usize) -> String {

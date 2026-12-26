@@ -253,7 +253,7 @@ async def test_a_reply_that_an_overloaded_server_ends_is_asked_for_again(plan, e
 
 
 @BOTH
-@pytest.mark.parametrize("status", [500, 502, 503, 504])
+@pytest.mark.parametrize("status", [408, 500, 502, 503, 504, 520, 529])
 async def test_a_server_that_fails_before_the_reply_is_asked_again(plan, status, stream):
     model, openai, _ = plan(refused(status, "a_new_code"), httpx.Response(status, text="<html>"), answered(text_event("Whole"), DONE))
     assert (await ask(model, stream=stream)).content == "Whole" and len(openai.sent) == 3
@@ -349,11 +349,13 @@ async def test_a_stream_that_was_shown_in_part_is_not_asked_for_again(plan, cut)
     assert (await failure(model, stream=True)).code.startswith("chatgpt.") and len(openai.sent) == 1
 
 
-async def test_a_stream_whose_connection_is_lost_leaves_the_next_try_to_the_driver(plan):
-    model, openai, _ = plan(httpx.ConnectError("no route"))
-    with pytest.raises(Exception, match="could not reach OpenAI"):
-        [chunk async for chunk in chatgpt_client.ChatGPTClient.stream(model._client, [UserMessage(content="Go")])]  # without the driver's
-    assert len(openai.sent) == 1
+@BOTH
+async def test_a_call_is_made_three_times_at_most_whatever_fails_each_time(plan, stream):
+    """The driver makes a stream again whose connection was lost, with tries of its own (install_stream_retry)."""
+    busy, lost = refused(503, "a_new_code"), httpx.ConnectError("no route")
+    for failures, told in (((busy, busy, lost), "chatgpt.unreached"), ((lost, lost, lost), "chatgpt.unreached"), ((lost, busy, busy), "chatgpt.unavailable")):
+        model, openai, _ = plan(*failures)
+        assert ((await failure(model, stream)).code, len(openai.sent)) == (told, 3)
 
 
 @BOTH
