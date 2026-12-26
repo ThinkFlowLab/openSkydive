@@ -669,9 +669,6 @@ async def test_text_on_the_screen_cannot_give_a_terminals_id_another_name(names_
 
 
 async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_about_while_no_terminal_is_open(monkeypatch):
-    # The apps are read after the wait for a new app: that wait is not one in which another may have opened unseen.
-    monkeypatch.setattr(authorizer, "NEW_APP_S", 0.4)
-    monkeypatch.setattr(authorizer, "LOOK_AGAIN_S", 0.3)
     steps = in_terminal()
     code = 'app = computer.app("Google Chrome for Testing")\napp.element(7).type_text("milk")'
     assert await steps.step("Fill it in", code) == NOT_OPEN  # may be a closed terminal that this opens
@@ -687,4 +684,23 @@ async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_abou
         return Reply(True, window("Google Chrome for Testing", "application:0123456789abcdef0123456789abcdef"))
     steps.authorize.reads_with(look, lambda number: None)
     assert isinstance(await steps.step("Fill it in", code), Call) and len(steps.questions) == 1
-    assert looks == ["computer.app('Google Chrome for Testing').read()"]  # it is there now, and no terminal is
+    assert looks == []  # it was open while no terminal was, so it is none
+
+
+async def test_an_open_app_under_another_name_is_looked_up_once_for_all_steps(monkeypatch):
+    """A Linux browser in a drawing task: each look costs a second, and moves what the driver tells the model as new."""
+    monkeypatch.setattr(authorizer, "NEW_APP_S", 0.0)
+    steps, looks = in_terminal(), []
+
+    async def look(read):
+        looks.append(read)
+        return Reply(True, window("Google Chrome for Testing", "application:0123456789abcdef0123456789abcdef"))
+    steps.authorize.reads_with(look, lambda number: None)
+    assert isinstance(await steps.step("Open it", 'app = computer.app("Google Chrome for Testing")\napp.read()'), Call)
+    for code in ("app.click(at=app.point((28, 173), window=0))", "app.drag(app.point((139, 653)), app.point((426, 827)))",
+                 "app.click(at=app.point((28, 85), window=0))"):
+        assert isinstance(await steps.step("Draw", code), Call)
+    assert len(looks) == 1 and steps.questions == []
+    steps.apps = TERMINAL_OPEN  # one of its names may be that terminal's
+    await steps.step("Type", 'app.type_text("milk")')
+    assert len(steps.questions) == 1

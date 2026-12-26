@@ -154,6 +154,7 @@ class CommandInput:
         # last read. The system lists the window under the same title, so it tells what the app is.
         self._titles: dict[str, frozenset[str]] = {}
         self._windows: dict[tuple[str, int], str] = {}  # the title of an app's window, by the app's name and its number
+        self._no_terminal: set[str] = set()  # apps in no list that were open while none that runs commands was
         self._just_seen = False  # its windows were read within this step, so their titles are those of now
         self._keys_app: str | None = None
         self._front_told = True
@@ -372,9 +373,13 @@ class CommandInput:
         kinds = {_kind(App(title), apps) for title in titles}
         if kinds and Kind.UNLISTED not in kinds:
             return next((one for one in (Kind.COMMANDS, Kind.LAUNCHER, Kind.HOST) if one in kinds), None)
-        if not apps.whole or not self._just_seen:
+        name = plain(app.selector)
+        if not apps.whole or not self._just_seen and (apps.open or name not in self._no_terminal):
             return kind
-        return Kind.COMMANDS if apps.open else None
+        if apps.open:
+            return Kind.COMMANDS
+        self._no_terminal.add(name)
+        return None
 
     def _only_focus(self, site: Site) -> bool:
         """A plain click on an element whose every label seen says it only takes the focus."""
