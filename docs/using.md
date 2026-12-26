@@ -285,7 +285,7 @@ These commands run on your computer without calling a model when the window in f
 The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results. Right after a task
 that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page` go to the model too, because they can mean what it did or said.
 
-`bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back` and `go forward` do not ask, as when you press the button yourself. A page that does not warn can lose what
+`bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
 
 Scrolling presses the page's own keys (Page Down, the arrows, Home and End). In a text field, a list or a slider that has the
