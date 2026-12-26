@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Callable, Mapping
 from uuid import uuid4
@@ -16,6 +17,7 @@ from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_la
 from .foreground import Foreground, Shower
 from .messages import Message
 from .gate import (
+    SECRET,
     Decision,
     Gate,
     OutOfScope,
@@ -30,7 +32,7 @@ from .gate import (
     takes_over_input,
     used_global_input,
 )
-from .code_apps import Reading
+from .code_apps import TYPES, CodeApps, Reading
 from .element_labels import ElementLabels, result_text
 from .element_numbers import element_numbers
 from .hands_off import OWN_SLACK, HandsOff, may_drag
@@ -568,6 +570,7 @@ class Authorizer:
         looked = time.monotonic()
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
         numbers = element_numbers(code, names)
+        risky = risky or self._types_a_password(code, numbers.possible)
         decision = self._gate.check(title, code, taking_over, risky=risky,
                                     label=self._labels.to_ask_about(code, numbers.possible),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
@@ -765,6 +768,16 @@ class Authorizer:
     def counts_as_input(self, code: str) -> bool:
         """Whether this step may send input, by its own code or by a name that an earlier step left."""
         return is_input(code) or self._kept.used_by(code)
+
+    def _types_a_password(self, code: str, possible: Iterable[int]) -> bool:
+        """Whether this types into an element last seen as a password field: asked about by the field, not by the title,
+        as in run_plan."""
+        typed_into = {element.ref for site in CodeApps().read(code).sites if site.method in TYPES
+                      for element in site.elements}
+        numbers = {int(ref) for ref in typed_into if ref.isdecimal()}
+        if any(ref.isidentifier() for ref in typed_into):  # a number kept in a name
+            numbers |= set(possible)
+        return any(SECRET.search(self._labels.now(number)) for number in numbers)
 
     def counts_as_drag(self, code: str) -> bool:
         """Whether this step may drag, by its own code or by a name left when an earlier step kept a drag for later."""

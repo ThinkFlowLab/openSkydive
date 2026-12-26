@@ -40,6 +40,7 @@ from typing import Any
 
 from .gate import _role_and_name, risky_element
 from .tree_lines import HEADING, LEAD, Columns, columns_of, elements_on, shared_roles
+from .typed_text import without_typed_text
 
 _ELEMENT = re.compile(r"\.element\(\s*(\d+)\s*\)")
 MAX_TEXT = 2_000_000  # a result larger than this is not read for labels
@@ -215,6 +216,10 @@ class ElementLabels:
         """Every label this element number had in the trees seen so far."""
         return self._risky.get(number, []) + self._words.get(number, [])
 
+    def now(self, number: int) -> str:
+        """The label this element number had when last seen, unless it was one the gate asks about."""
+        return next(iter(self._words.get(number, [])), "")
+
     def around(self, number: int) -> int | None:
         """The button last seen with ``number`` as the text inside it, in whichever app."""
         latest = chain(((n, words[-1]) for n, words in reversed(self._risky.items())),
@@ -228,7 +233,8 @@ class ElementLabels:
 
     def to_ask_about(self, code: str, possible: Iterable[int] = ()) -> str:
         """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
-        element_numbers.py): one question too many is safe."""
+        element_numbers.py): one question too many is safe. Text that is only typed names no element."""
+        code = without_typed_text("", code)[1]
         names, unsaid = _names(code)
         named = self._named(names)
         # Which element is not said: any that a tree showed, so one that is asked about is enough.
