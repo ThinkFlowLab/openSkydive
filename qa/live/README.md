@@ -153,9 +153,9 @@ bridge/.venv/bin/python qa/live/slow_click.py --out DIR
 ```
 
 A page adds a mug on each click, and the realtime brain is asked for exactly one. The first click shows at once, shows 0.7 s after
-the brain's first look has ended (measured on this computer), or gets lost. The page counts the mugs. A stand-in on this computer takes
-the model's place and clicks again while the latest picture shows no mug: no model, no key. It sends real clicks, so hands
-off while it runs, about two minutes. The `slow-click` workflow runs it on GitHub's desktops. Exit code: 0 one mug each time, 1 not, 2 a
+the brain's first look has ended (measured on this computer), or gets lost. The page counts the mugs. The button moves each time and
+looks different under the pointer. A stand-in on this computer takes the model's place and clicks again while the latest picture shows
+no mug: no model, no key. It sends real clicks, so hands off while it runs, about two minutes. The `slow-click` workflow runs it on GitHub's desktops. Exit code: 0 one mug each time, 1 not, 2 a
 trial did not work. It says nothing about the cloud agent, whose model gets the driver's own words.
 
 ## Instant commands in a real browser (macOS, Windows)
