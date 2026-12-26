@@ -62,7 +62,7 @@ stay, and the request tells the model so, and to read a window again when it nee
 agent ended with is a new task too. A pause that goes on and a new instruction for the running task are not. Element
 numbers of an earlier task are refused, as after a reset, and the window is read again. This changes the cached
 prompt once per task, from the last task's messages on. A realtime brain keeps its own conversation and is not
-changed. In a made-up run of nine tasks, the last model call went from 197,178 characters and 9 pictures to 37,715
+changed. In a made-up run of nine tasks, the last model call went from 196,658 characters and 9 pictures to 37,994
 and 1. The seconds that this saves were not measured.
 
 What an action's reply shows of its window: the whole window when nothing of it was given before in the task, when the
