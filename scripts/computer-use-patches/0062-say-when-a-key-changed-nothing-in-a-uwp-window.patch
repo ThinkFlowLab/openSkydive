@@ -1,0 +1,352 @@
+What: a key sent to a UWP window (such as the Windows Calculator) no longer reads as taken when nothing in the window
+  changed. Such a window accepts the posted messages of every key, but may do nothing with a key that writes no character
+  (Enter, Escape, Delete). The receipt was "The original window's input queue accepted the key messages" either way, and
+  the model took the key for pressed. The driver now reads the window's accessible controls once before the key and
+  compares them after it, until something differs, for at most 0.3 s. Something differs: the receipt is as before. Nothing
+  does: it says that the window may not have taken the key. The window does not answer within 0.2 s for one request, shows
+  nothing to compare, has a password field, or a text field has the focus (a key may only move the caret): it says that
+  this cannot be told. Both add that the key may still take effect later or outside the window, and that this alone is no
+  reason to press it again. The driver sends the key once in every case. This does not make such a window take the key.
+Privacy: what is read is compared in memory only, never logged or returned. A password field is left out before its value
+  is asked for.
+Default behaviour changed: yes, for keys to a window of the class Windows.UI.Core.CoreWindow: the receipt above, and two
+  reads of the window. Text, replacements and every other kind of window are as before.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0061)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the driver sends such a window keys that it takes, or says itself that a key had no effect.
+Test: tests/native/windows/WindowKeyboardTests.cs (KeyWithoutEffect)
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..611f09b1283eee0021fdbd6a526fb45337922caa
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs
+@@ -0,0 +1,47 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++
++namespace ComputerUse.Windows
++{
++    // A UWP content window takes characters from its queue, but often not a
++    // key such as Enter or Escape that writes nothing. It accepts the message
++    // either way, so only the window itself shows whether the key did anything.
++    internal interface INativeWindowKeyEffect
++    {
++        // null: another kind of window, whose receipt stays as it is. Else
++        // whether the window differs from what it was before the key; that is
++        // null when it cannot be told.
++        Func<bool?> ObserveKey(Request request);
++    }
++
++    internal static class KeyEffect
++    {
++        internal const int ShownWithinMs = 300;
++        // No change so far is no proof: a send that answers late, or a copy,
++        // did take the key, and a second press would do it twice.
++        const string Late =
++            "It may still take effect later, or outside this window. Do not press it again because of this message alone: " +
++            "read what is open now to see what it did.";
++        // The caller looks for these words.
++        internal const string NotShown =
++            "Dispatched the key, but the window may not have taken it. " +
++            "Nothing that could be read in the window changed. " + Late;
++        internal const string Unknown =
++            "Dispatched the key. Whether the window took it cannot be told. " + Late;
++
++        // One look when the change is already there, which is the usual case.
++        // The key is never sent again.
++        internal static string Receipt(Func<bool?> differs, string accepted, Request request)
++        {
++            double until = Math.Min(Wire.Now + ShownWithinMs, request.Deadline - 200);
++            while (true)
++            {
++                bool? changed = differs();
++                if (changed != false) return changed == true ? accepted : Unknown;
++                if (Wire.Now >= until) return NotShown;
++                request.Wait(30);
++            }
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index 9a7b3f51be5df3ddbe17e3082ca0af60e3f16dcd..268d5779dcb55987a82eaffc3b88767b070f6aa7 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -478,6 +478,7 @@ namespace ComputerUse.Windows
+             string unitName = "command";
+             bool unicodeEntered = false;
+             TextRoute route = null;
++            Func<bool?> differs = null;
+             bool queuedText = false;
+             Exception stopped = null;
+             NativeWindowKey key = null;
+@@ -692,6 +693,8 @@ namespace ComputerUse.Windows
+                         planned = key.Characters.Length + (key.CharacterOnly ? 0 : 2);
+                         if (!key.CharacterOnly)
+                         {
++                            var effect = paste == null && !clearRange ? receiver as INativeWindowKeyEffect : null;
++                            differs = effect == null ? null : effect.ObserveKey(r);
+                             activate(key);
+                             if (clearRange) selectAll();
+                             var pair = receiver as INativeWindowKeyboardPair;
+@@ -737,6 +740,8 @@ namespace ComputerUse.Windows
+                     result["detail"] = nothingShown ? QueuedText.NotShown : queuedText ? QueuedText.Accepted : paste != null ? paste.Observe() : !attempted ? "Empty text required no input." :
+                         key != null && key.Queued ? "The original window's input queue accepted the key messages." :
+                         "Dispatched the addressed keyboard messages. Read the window to verify their effect.";
++                if (differs != null && attempted)
++                    result["detail"] = KeyEffect.Receipt(differs, (string)result["detail"], r);
+                 r.Check();
+             }
+             catch (Exception error)
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowContent.cs b/os_adapter/windows/Sources/Control/NativeWindowContent.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..00da6b2c43fa304c168d615e92f09745d944938f
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/NativeWindowContent.cs
+@@ -0,0 +1,130 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++using System.Windows.Automation;
++using UIA = NativeUIA;
++
++namespace ComputerUse.Windows
++{
++    // What one window without child windows shows, as its accessible controls
++    // say it. It is only compared here: it is never logged or sent anywhere,
++    // and a password field is left out before its value is asked for.
++    internal sealed class NativeWindowContent
++    {
++        const int BudgetMs = 200, MostControls = 4096;
++        // Name, type, focus, enabled, place, whether it is off the screen,
++        // value, range value, toggle, selection and expansion.
++        const int ControlTypeId = 30003, NameId = 30005, FocusId = 30008, PasswordId = 30019, ControlId = 30016, ValueId = 30045;
++        static readonly int[] Fields = { NameId, ControlTypeId, FocusId, 30010, 30001, 30022, ValueId, 30047, 30086, 30079, 30070 };
++
++        readonly IntPtr window;
++        readonly List<string> controls = new List<string>();
++        readonly HashSet<IntPtr> windows = new HashSet<IntPtr>();
++        // A key can act without a sign of it: it moves the caret of a text
++        // field, or writes in one whose content is not read.
++        bool silent;
++
++        NativeWindowContent(IntPtr window) { this.window = window; }
++
++        // A window that does not answer may not hold up the key for the two
++        // seconds that UI Automation waits for a connection.
++        sealed class Budget : IDisposable
++        {
++            readonly UIA.IUIAutomation2 client = (UIA.IUIAutomation2)UiaClient.Current;
++            readonly uint connection;
++            readonly IDisposable transaction;
++            internal Budget()
++            {
++                connection = client.ConnectionTimeout;
++                client.ConnectionTimeout = BudgetMs;
++                transaction = UiaClient.TransactionBudget(BudgetMs);
++            }
++
++            public void Dispose()
++            {
++                transaction.Dispose();
++                client.ConnectionTimeout = connection;
++            }
++        }
++
++        // null: the window did not answer in time, or shows nothing to compare.
++        internal static NativeWindowContent Read(IntPtr window, Request request)
++        {
++            request.Check();
++            if (request.Deadline - Wire.Now < 1000) return null;
++            var read = new NativeWindowContent(window);
++            try
++            {
++                using (new Budget())
++                {
++                    var host = UiaElement.FromHandle(window);
++                    if (host == null) return null;
++                    var shown = UiaClient.Call(() => UiaClient.Current.CreateAndCondition(
++                        Condition(ControlId, true), Condition(PasswordId, false)));
++                    var found = UiaClient.Call(() => host.Native.FindAllBuildCache(
++                        (UIA.TreeScope)(1 | 4), shown, UiaClient.Cache(Fields)));
++                    if (found == null || found.Length > MostControls) return null;
++                    bool said = false;
++                    for (int i = 0; i < found.Length; i++)
++                    {
++                        var control = found.GetElement(i);
++                        var values = Fields.Select(field => control.GetCachedPropertyValue(field)).ToArray();
++                        said |= !String.IsNullOrEmpty(values[0] as string) || !String.IsNullOrEmpty(values[6] as string);
++                        if (Equals(values[2], true))
++                            read.silent |= Equals(values[1], ControlType.Edit.Id) || Equals(values[1], ControlType.Document.Id);
++                        read.controls.Add(String.Join("\n", values.Select(Text)));
++                    }
++                    if (!said) return null;
++                }
++                uint pid = Native.PID(window);
++                Native.EnumWindows((handle, unused) => {
++                    if (Native.IsWindowVisible(handle) && Native.PID(handle) == pid) read.windows.Add(handle);
++                    return true;
++                }, IntPtr.Zero);
++            }
++            catch (Failure) { request.Check(); return null; }
++            catch (Exception) { request.Check(); return null; } // Whatever its provider throws, the key is not judged by it.
++            request.Check();
++            return read;
++        }
++
++        static UIA.IUIAutomationCondition Condition(int property, bool value)
++        {
++            return UiaClient.Call(() => UiaClient.Current.CreatePropertyCondition(property, value));
++        }
++
++        static string Text(object value)
++        {
++            var numbers = value as double[];
++            return numbers == null ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)
++                                   : String.Join(",", numbers.Select(x => x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
++        }
++
++        internal bool? Differs(Request request)
++        {
++            // The key closed the window.
++            if (!Native.IsWindow(window) || !Native.IsWindowVisible(window)) return true;
++            var now = Read(window, request);
++            if (now == null) return Native.IsWindow(window) ? (bool?)null : true;
++            if (!windows.SetEquals(now.windows) || !controls.SequenceEqual(now.controls)) return true;
++            return silent || now.silent || HasPassword(request) ? (bool?)null : false;
++        }
++
++        // Only asked when nothing else changed: the key may have written there.
++        bool HasPassword(Request request)
++        {
++            try
++            {
++                using (new Budget())
++                {
++                    var host = UiaElement.FromHandle(window);
++                    var password = Condition(PasswordId, true);
++                    return host == null || UiaClient.Call(() => host.Native.FindFirst((UIA.TreeScope)(1 | 4), password)) != null;
++                }
++            }
++            catch (Exception) { request.Check(); return true; }
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index cf75378778567b37045759c5d5b37735ca7d71f0..1aff2a58900a114c24518f838a4f17dbb73468ca 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -295,7 +295,7 @@ namespace ComputerUse.Windows
+                                         INativeWindowPasteReceiver, INativeWindowShortcut, INativeWindowTextContinuation,
+                                         INativeClipboardWindow, INativeWindowActivation, INativeWindowRangeReplacement,
+                                         INativeWindowKeyboardPreparation, INativeWindowUnicodeText, INativeWindowPasteMenu,
+-                                        INativeWindowQueuedText
++                                        INativeWindowQueuedText, INativeWindowKeyEffect
+         {
+             readonly NativeUiaKeyboard owner;
+             DirectedInputClient pair;
+@@ -912,6 +912,13 @@ namespace ComputerUse.Windows
+                 return new TextRoute { Queued = queuedText, Changed = () => before.Differs(request) };
+             }
+ 
++            public Func<bool?> ObserveKey(Request request)
++            {
++                if (menuQueue || Native.Class(recipient.Handle) != PointerDelivery.SystemInputClass) return null;
++                var before = NativeWindowContent.Read(recipient.Handle, request);
++                return () => before == null ? null : before.Differs(request);
++            }
++
+             bool TextQueueReady()
+             {
+                 return QueueMatches() && OwnsMenu(root.Handle) == false;
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index 053a6a1f7dfa7c9785c567e70fe572c2ac998567..1fc49ff5e5ce1ab6ff368386e4336e9ee4f48ce0 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -19,6 +19,7 @@
+     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
+     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowQueuedText.cs" />
++    <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyEffect.cs" />
+     <Compile Include="$(NativeSources)/Control/VirtualInput/**/*.cs" />
+     <Compile Include="$(NativeSources)/Runtime/NativeTargetLayer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeDragSession.cs" />
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index 594d2faa659ad1e8a01ca99707665c860b8d0807..20d8f7db16b3e373e90d6cb4620463ffd85e47dd 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -10,7 +10,7 @@ namespace ComputerUse.Windows
+     internal sealed class WindowKeyboardTests : INativeWindowKeyboardReceiver, INativeWindowKeyboardProvider,
+         INativeWindowShortcut, INativeWindowTextContinuation, INativeWindowActivation, INativeWindowRangeReplacement,
+         INativeWindowKeyboardPair, INativeWindowCommands, INativeAddressedKeyboardProvider, INativeWindowPasteReceiver,
+-        INativeWindowUnicodeText, INativeWindowQueuedText
++        INativeWindowUnicodeText, INativeWindowQueuedText, INativeWindowKeyEffect
+     {
+         // shownAfter: the window shows a change once it has this many characters. -1: it has no text to compare.
+         bool queuesText;
+@@ -24,6 +24,52 @@ namespace ComputerUse.Windows
+             return new TextRoute { Queued = queuesText,
+                                    Changed = () => shownAfter < 0 ? (bool?)null : messages.Count >= shownAfter };
+         }
++        // What a UWP content window shows at each look after a key; the last one stays. null: another kind of window.
++        bool?[] looks;
++        int looked, observations;
++        public Func<bool?> ObserveKey(Request request)
++        {
++            Check(messages.Count == 0 && reserved == null);
++            observations++;
++            if (looks == null) return null;
++            looked = 0;
++            return () => {
++                Check(messages.Count != 0);
++                return looks[Math.Min(looked++, looks.Length - 1)];
++            };
++        }
++
++        static void KeyWithoutEffect()
++        {
++            Func<WindowKeyboardTests, string, string> press = (window, key) => {
++                var result = window.Dispatch("key", key, true);
++                window.Expect(0x100, 0x101); // Once, whatever the window shows.
++                Check(Equals(result["dispatch"], "dispatched"));
++                AssertProgress(result, "keyEvent", 2, 2, false, null);
++                return (string)result["detail"];
++            };
++            foreach (string key in new[] { "Return", "Escape" })
++            {
++                string accepted = press(new WindowKeyboardTests(), key); // Another kind of window: as before.
++                Check(accepted == (key == "Return" ? "The original window's input queue accepted the key messages."
++                    : "Dispatched the addressed keyboard messages. Read the window to verify their effect."));
++                Check(press(new WindowKeyboardTests { looks = new bool?[] { true } }, key) == accepted);
++                Check(press(new WindowKeyboardTests { looks = new bool?[] { false, false, true } }, key) == accepted);
++                Check(press(new WindowKeyboardTests { looks = new bool?[] { false } }, key) == KeyEffect.NotShown);
++                Check(press(new WindowKeyboardTests { looks = new bool?[] { null } }, key) == KeyEffect.Unknown);
++                Check(press(new WindowKeyboardTests { looks = new bool?[] { false, null } }, key) == KeyEffect.Unknown);
++            }
++            // Neither may read as a request to press the key again.
++            foreach (string doubt in new[] { KeyEffect.NotShown, KeyEffect.Unknown })
++                Check(doubt.Contains("may still take effect later, or outside this window") &&
++                      doubt.Contains("Do not press it again because of this message alone") && !doubt.Contains("before pressing"));
++            // Text and a replacement have checks of their own.
++            var text = new WindowKeyboardTests { looks = new bool?[] { false } };
++            text.Dispatch("insert", "5");
++            text.Dispatch("replace", "");
++            Check(text.observations == 0);
++        }
++
+         // A window without a text field takes characters in its own message loop.
+         static void QueuedCharacters()
+         {
+@@ -210,6 +256,7 @@ namespace ComputerUse.Windows
+             probe.Expect(0x102, 0x102, 0x102, 0x102, 0x102);
+             Check(probe.values.SequenceEqual(new[] { 0x7532, 13, 0x4e59, 0xd83d, 0xde00 }));
+             QueuedCharacters();
++            KeyWithoutEffect();
+             var lineProbe = new WindowKeyboardTests { acceptsUnicode = true };
+             lineProbe.Dispatch("insert", "sentence");
+             Check(lineProbe.unicodeQueries == 0);

@@ -49,7 +49,7 @@ const api: SettingsApi = {
   installUpdate: async () => {},
   cancelInstall: async () => {},
   onInstall: () => {},
-  openUpdate: async () => {},
+  openUpdate: async () => {}, openReleaseNotes: async () => {},
   openRepository: async () => {},
   appNotes: async () => {
     if (notesRefused !== null) throw new Error(notesRefused);

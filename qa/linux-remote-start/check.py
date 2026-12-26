@@ -87,7 +87,8 @@ def main() -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix="openskydive-home-"))
-    (home / "settings.json").write_text(json.dumps({"mcpEnabled": True}))
+    # Later than any version, so no notice of an update opens.
+    (home / "settings.json").write_text(json.dumps({"mcpEnabled": True, "lastVersion": "999.0.0"}))
     mcp_file = home / "mcp.json"
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
     env.update(OPENSKYDIVE_FAKE="1", OPENSKYDIVE_HOME=str(home), OPENSKYDIVE_MCP_FILE=str(mcp_file),

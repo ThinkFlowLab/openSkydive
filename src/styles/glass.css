@@ -669,6 +669,12 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .saved-model strong { font-weight: 600; }
 .alert { color: #b42318; font-weight: 500; scroll-margin: 16px; }
 .ok { color: #1a7f37; }
+.updated { display: grid; grid-template-columns: 1fr auto; justify-items: start; gap: 2px 12px; margin: 0 0 18px; padding: 12px 14px; font-size: 13px; color: #25603a; background: #e9f6ec; border: 1px solid #b5dfc0; border-radius: 8px; }
+.updated strong { color: #14532d; }
+.updated p { grid-column: 1 / -1; margin: 0; }
+.updated .alert { color: #b42318; }
+.pane .updated .btn { height: auto; margin: 4px 0 0; padding: 0; }
+.updated .close { padding: 0 4px; font: inherit; font-size: 16px; line-height: 1; color: inherit; background: none; border: 0; cursor: pointer; }
 .warn { color: #9a6700; }
 .checklist li { margin: 8px 0; font-size: 13px; }
 .history { list-style: none; padding: 0; margin: 0; }
