@@ -19,7 +19,7 @@ def test_private_mode_keeps_it_off_whatever_the_environment_says(monkeypatch, ch
     pytest.importorskip("computer_use_agent")
     monkeypatch.setenv("OPENSKYDIVE_AGENT", chosen)
     monkeypatch.delenv(SWITCH, raising=False) if outside is None else monkeypatch.setenv(SWITCH, outside)
-    agent = bridge_main._agent(bridge_main._arguments(list(argv)), None)  # noqa: SLF001
+    agent = bridge_main._agent(bridge_main._arguments(list(argv)), None, None)  # noqa: SLF001
     assert agent._config().mcp_config().env.get(SWITCH) == expected  # noqa: SLF001
 
 

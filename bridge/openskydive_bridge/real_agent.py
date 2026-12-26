@@ -23,6 +23,7 @@ from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBER
                         WINDOW_FOR_KEYS, IdLedger, names_a_window, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
+    CHATGPT,
     DROP_OUTDATED_THINKING,
     THINKING_BINDING_BETA,
     ModelSettings,
@@ -35,6 +36,7 @@ from .model_config import (
 from . import driver_patches, model_proxy
 from .messages import Message
 from .driver_warm import CONNECT_AND_LIST, CONNECT_ONLY, CONNECT_TITLE, Warmth
+from .plan_access import PlanAccess
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
 from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
@@ -95,9 +97,11 @@ class RealAgent:
     # Whether the model is asked again only once a pause is over: what a call cut by a pause may then say of it.
     _asks_after_pause = False
 
-    def __init__(self, env: Mapping[str, str], *, other_apps: bool = False):
-        """``other_apps``: the model may be told of apps besides the one it works in (never in Private mode)."""
+    def __init__(self, env: Mapping[str, str], *, other_apps: bool = False, plan_access: PlanAccess | None = None):
+        """``other_apps``: the model may be told of apps besides the one it works in (never in Private mode).
+        ``plan_access``: where the token of a ChatGPT plan comes from."""
         self._env = env
+        self._plan_access = plan_access
         self._other_apps = other_apps
         self._screenshots = ScreenshotBudget()
         self._agent = None
@@ -755,6 +759,10 @@ class RealAgent:
         headers, thinking = None, {}
         # Only when set: the other providers' config stays as it was, whatever fields this openJiuwen accepts.
         profile = {"endpoint_profile": settings.endpoint_profile} if settings.endpoint_profile else {}
+        if settings.provider == CHATGPT:
+            from . import chatgpt_client  # noqa: F401 - registers CHATGPT_CLIENT
+
+            profile["api_mode"] = "responses"
         if not settings.marks_caching:
             profile["openrouter_enable_explicit_prompt_caching"] = False
         if settings.client_provider == ANTHROPIC_CLIENT and checks_thinking_history(settings.model):
@@ -770,6 +778,9 @@ class RealAgent:
         )
         if settings.provider == "openai":
             _ask_as_openai_takes(model._client, settings)
+        if settings.provider == CHATGPT:
+            assert self._plan_access is not None, "nothing gives this agent the plan's token"
+            model._client.use(self._plan_access)
         model_proxy.give_to(UrlUtils)
         _reach(model._client, settings.api_base, settings.through_gateway)
         install_stream_retry(model)

@@ -33,8 +33,8 @@ def runtime(reason: str | None) -> doctor.Importer:
     modules = {"computer_use.paths": paths, log_config.__name__: log_config}
     for module_name, name in doctor.JIUWEN_BUILD:
         setattr(modules.setdefault(module_name, ModuleType(module_name)), name, object())
-    module_name, class_name = doctor.GEMINI_BASE
-    base = type(class_name, (), {method: lambda self: None for method in doctor.GEMINI_OVERRIDES})
+    module_name, class_name = doctor.OPENAI_BASE
+    base = type(class_name, (), {method: lambda self: None for methods in doctor.OVERRIDES.values() for method in methods})
     setattr(modules.setdefault(module_name, ModuleType(module_name)), class_name, base)
     return lambda name: modules[name] if name in modules else ModuleType(name)
 
@@ -201,31 +201,34 @@ def test_the_names_checked_are_the_ones_the_jiuwen_agent_imports_from_openjiuwen
     assert imported == set(doctor.JIUWEN_BUILD)
 
 
-def test_a_method_the_gemini_client_overrides_that_a_release_renamed_is_named() -> None:
+@pytest.mark.parametrize(("method", "client"), [("_parse_stream_chunk", "Gemini"), ("_resolved_api_key", "ChatGPT")])
+def test_a_method_a_client_overrides_that_a_release_renamed_is_named(method: str, client: str) -> None:
     """Without it the Gemini client would leave Google's thought signatures unsent, and Google refuses every task
     after its first tool call (issue 240). The check names the method instead."""
-    module_name, class_name = doctor.GEMINI_BASE
+    module_name, class_name = doctor.OPENAI_BASE
     renamed = ModuleType(module_name)
-    setattr(renamed, class_name, type(class_name, (), {"_parse_response": lambda self: None,
-                                                       "_build_request_params": lambda self: None}))
+    known = {name: lambda self: None for methods in doctor.OVERRIDES.values() for name in methods if name != method}
+    setattr(renamed, class_name, type(class_name, (), known))
 
     def load(name: str) -> ModuleType:
         return renamed if name == module_name else READY(name)
 
     assert doctor.runtime_problem(load) == (
-        "ImportError: openJiuwen's OpenAIModelClient has no _parse_stream_chunk, which the Gemini client overrides "
-        "(in openjiuwen.core.foundation.llm.OpenAIModelClient._parse_stream_chunk)")
+        f"ImportError: openJiuwen's OpenAIModelClient has no {method}, which the {client} client overrides "
+        f"(in openjiuwen.core.foundation.llm.OpenAIModelClient.{method})")
 
 
-def test_the_methods_checked_are_the_ones_the_gemini_client_overrides() -> None:
+def test_the_methods_checked_are_the_ones_the_clients_override() -> None:
     pytest.importorskip("openjiuwen")
+    from openskydive_bridge.chatgpt_client import ChatGPTClient
     from openskydive_bridge.gemini_client import GeminiOpenAIClient
 
-    module_name, class_name = doctor.GEMINI_BASE
+    module_name, class_name = doctor.OPENAI_BASE
     base = getattr(importlib.import_module(module_name), class_name)
-    overridden = {name for name, value in vars(GeminiOpenAIClient).items()
-                  if callable(value) and name in vars(base) and not name.startswith("__")}
-    assert overridden == set(doctor.GEMINI_OVERRIDES)
+    for name, client in (("Gemini", GeminiOpenAIClient), ("ChatGPT", ChatGPTClient)):
+        overridden = {method for method, value in vars(client).items()
+                      if callable(value) and method in vars(base) and not method.startswith("__")}
+        assert overridden == set(doctor.OVERRIDES[name])
 
 
 def test_openjiuwen_logs_go_to_the_root_logger_before_the_agent_loads() -> None:
