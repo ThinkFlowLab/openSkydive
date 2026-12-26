@@ -4069,6 +4069,61 @@ def test_only_a_window_that_is_not_listed_marks_a_step_as_one_that_may_submit():
     assert b._click_args(1, point)["title"] == "Confirm (may submit)"
 
 
+def _not_listed_shop(*replies):
+    b = brain([[act(1, "look", app=1)], *replies])
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    ask(b, history)
+    tree = "Tree: full\n0 window Shop\n\t7 button Confirm\n\t8 button Next"
+    b._labels.saw(tree)
+    b._keep_tree(1, tree)
+    return b, history + result("c1", NO_TREE, png(100, 100))
+
+
+def test_a_click_that_may_submit_in_a_window_not_listed_waits_for_the_newest_picture():
+    clicks = [act(2, "click", app=1, at=[100, 100], title="Next"), act(3, "click", app=1, at=[500, 500], title="Confirm")]
+    b, history = _not_listed_shop(clicks, [act(4, "apps")])
+    calls = ask(b, history).calls
+    assert len(calls) == 1 and "Confirm" not in calls[0]["args"]["title"] and calls[0]["args"]["code"].count(".click(") == 1
+
+
+def test_clicks_that_ask_nothing_in_a_window_not_listed_still_go_together():
+    clicks = [act(2, "click", app=1, at=[100, 100], title="Next"), act(3, "click", app=1, at=[500, 500], title="Close")]
+    b, history = _not_listed_shop(clicks, [act(4, "apps")])
+    assert "".join(c["args"]["code"] for c in ask(b, history).calls).count(".click(") == 2
+
+
+def test_a_right_click_in_a_window_not_listed_is_asked_about_as_a_right_click():
+    b, history = _not_listed_shop([act(4, "apps")])
+    ask(b, history)
+    clicked = b._click_args(1, {"app": 1, "at": [500, 500], "title": "Right-click Confirm", "right": True})
+    assert clicked["title"] == "Right-click Confirm (may submit)" and clicked["right"] is True
+
+
+@pytest.mark.parametrize("texts, outdated", [
+    (["Tree: full\n6 button Confirm\n7 button Next", NO_TREE], True), ([NO_TREE, "Tree: full\n6 button Confirm\n7 button Next"], False)])
+def test_the_last_window_of_a_result_says_whether_its_elements_are_listed(texts, outdated):
+    b = brain([])
+    b._sizes[1] = (100, 100)
+    b._labels.saw("\n".join(texts))
+    b._keep_tree(1, "\n".join(texts))
+    assert [bool(b._asks({"name": "click", "args": b._click_args(1, {"app": 1, "at": [500, 500], "title": "Confirm"})}))] == [True]
+    point = {"app": 1, "at": [500, 500], "title": "Next"}
+    assert ("element" not in b._click_args(1, point)) is outdated
+
+
+def test_the_picture_of_an_opened_window_too_large_to_list_can_be_pointed_in():
+    b, history = _open_then([act(2, "click", app=67, title="Click there", at=[500, 500])], [act(3, "apps")],
+                            said='Window 3, App: "gnome-terminal-server"\n' + NO_TREE, listing=FOUND)
+    click = ask(b, history).calls[0]
+    assert click["id"] == "c2" and b._sizes[67] == (100, 100) and "window=3" in click["args"]["code"]
+
+
+def test_the_picture_of_an_opened_app_that_names_no_window_and_lists_nothing_is_not_pointed_in():
+    said = 'App: "gnome-terminal-server"\n' + NO_TREE.split("Image 2.1")[0]
+    b, _ = _open_then([act(2, "apps")], said=said, listing=FOUND)
+    assert 67 not in b._sizes
+
+
 def test_a_long_title_is_cut_before_it_is_marked():
     name = "Confirm " + "the order of the green chair " * 6
     b = brain([])
@@ -4250,6 +4305,36 @@ def test_what_may_be_used_or_named_is_not_taken_for_an_empty_element(line):
 def test_how_much_of_a_list_was_read_stays():
     said = "\t\tChildren: 3/10 read; partial: 7 more"
     assert _slimmed("\t5 list Files", said) == ["\t5 list Files", said]
+
+
+UNREAD = "Children: 0/31 read; partial: later"
+
+
+@pytest.mark.parametrize("role", ["list", "list box", "table", "tree", "tree table", "outline", "grid", "browser", "list (focusable)"])
+def test_a_named_list_whose_rows_were_not_read_does_not_look_empty(role):
+    assert _slimmed(f"\t5 {role} Messages", "\t\t" + UNREAD, "\t6 button Go") == [
+        f"\t5 {role} Messages", "\t\tChildren: 0/31 read", "\t6 button Go"]
+
+
+@pytest.mark.parametrize("line", ["5 list", "5 list (focusable)", "5 list item Mail", "5 tree item Mail", "5 menu File", "5 button List"])
+def test_rows_not_read_are_said_only_of_a_named_list(line):
+    assert _slimmed("\t" + line, "\t\t" + UNREAD, "\t6 button Go") == ["\t" + line, "\t6 button Go"]
+
+
+def test_an_empty_list_and_a_note_on_another_element_say_nothing_of_rows():
+    assert _slimmed("\t5 list Messages", "\t\t" + UNREAD.replace("31", "0"), "\t\tElement 6: " + UNREAD) == ["\t5 list Messages"]
+    assert _slimmed("\t5 list Messages", "\t\tElement 5: " + UNREAD) == ["\t5 list Messages", "\t\tElement 5: Children: 0/31 read"]
+
+
+def test_rows_not_read_of_the_element_below_a_list_are_not_the_list_s():
+    assert _slimmed("\t5 list Messages", "\t6 button Go", "\t\t" + UNREAD) == ["\t5 list Messages", "\t6 button Go"]
+
+
+def test_a_list_that_changed_says_too_that_its_rows_were_not_read():
+    said = live_brain.slim("Tree: diff\n+\t5 list Messages\n+\t\t" + UNREAD)
+    assert said.splitlines() == ["Tree: diff", "+\t5 list Messages", "+\t\tChildren: 0/31 read"]
+    said = live_brain.slim("Tree: diff\n+\t5 list (hidden) Messages\n+\t\t" + UNREAD)
+    assert said.splitlines() == ["Tree: diff"]
 
 
 def test_an_action_of_an_element_written_on_another_ones_line_is_kept():
@@ -4755,6 +4840,14 @@ def _done_after_typing(said, looks, **typed):
     ({"text": "Анна", "enter": True}, "Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.\nAction [dispatched]: #2 Window 0 / Element 4 / key. Sent.", False, False)])
 def test_text_that_may_not_be_in_and_an_enter_not_pressed_are_not_taken_for_done(on_linux, looks, typed, said, unlooked, looked):
     assert _done_after_typing(said, looks, **typed) is (looked if looks else unlooked)
+
+
+@pytest.mark.parametrize("kept", [False, True])
+def test_a_look_that_the_model_was_not_given_does_not_show_it_the_text(kept):
+    b = brain([])
+    b._names, b._args = {"c1": "type", "c2": "look"}, {"c1": {"app": 1, "text": "Анна", "element": 4}}
+    b._rest, b._kept_ids = result("c1", NOT_TAKEN) + result("c2", WHOLE), {"c2"} if kept else set()
+    assert b._last_stopped_early() is kept
 
 
 @pytest.mark.parametrize("text, enter, back", [("one\ntwo", True, True), ("one\ntwo", False, False), ("one", True, False)])

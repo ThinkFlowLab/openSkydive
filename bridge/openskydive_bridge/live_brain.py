@@ -456,6 +456,8 @@ _IDLE = re.compile(r"(?:(?:<unavailable>|showContextMenu|clickAncestor|[^,\[\"]*
 _ALIKE = re.compile(r"^(\t*)(?:(?:Elements|Items) \[.*\]:$|(Outline|(?:Visual |Visible )?[Rr]ecords)\b.*:)")
 _READ_NOTES = re.compile(r"^[+~ ]?\t*(?:Element \d+: )?(?:Children: (?:total unknown|0/\d+ read); partial: |Inspect subtree: app\.element\(|"
                          r"Reading order: starting at display line |Child coverage remains incomplete )")
+_UNREAD_ROWS = re.compile(r"^([+~ ]?\t*(?:Element (\d+): )?Children: 0/[1-9]\d* read); partial: ")
+_HOLDS_ROWS = re.compile(r"^(?:[A-Za-z ]+: )?(\d+) (?:browser|grid|list(?: box)?|outline|table|tree(?: table)?) (?!item\b|Minimum:|Selected children:|\([^()\n]*(?:hidden\b|\)$))\S")
 _CROP = re.compile(r"magnified crop|Point preview", re.I)
 # The driver's own advice in a result is for a model that writes code; this one does not.
 _DRIVER_ADVICE = re.compile(r"(?m)^(?:Image point for window|Preview this point|App click|Global click|"
@@ -698,13 +700,26 @@ def _slimmed(text: str) -> str:
     text = _NO_TREE.sub(WITHOUT_TREE, text)
     if _NO_SUCH_APP.match(text) and "Tree:" not in text:
         text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
-    lines = [line for line in text.splitlines() if not _READ_NOTES.match(line)]
+    lines = _without_notes(text.splitlines())
     if _DIFFERENCE.search(text):
         lines = [_worded(line) if _NUMBERED.match(line) else _BOILER.sub("", line).rstrip(", ") for line in lines
                  if not (line.startswith("+") and all(map(_hides, _parted(line[1:].lstrip("\t"), _ELEMENTS))))]
     else:
         lines = _whole(lines)
     return "\n".join(line for line in lines if line.strip())
+
+
+def _without_notes(lines: list[str]) -> list[str]:
+    out, owner = [], None
+    for line in lines:
+        numbered = _NUMBERED.match(line)
+        owner = _HOLDS_ROWS.match(numbered[3]) if numbered else owner
+        unread = _UNREAD_ROWS.match(line)
+        if unread and owner and unread[2] in (None, owner[1]):
+            out.append(unread[1])
+        elif not _READ_NOTES.match(line):
+            out.append(line)
+    return out
 
 
 def _still_in(older: str, tree: str) -> str:
@@ -1922,7 +1937,7 @@ class LiveBrain:
                 kept.pop(same[0], None)
             self._note_window("open", same[0], said)
             self._keep_tree(same[0], said)
-            size = picture_size(pictures[-1]) if pictures and known else None
+            size = picture_size(pictures[-1]) if pictures and (known or window is not None and _NO_TREE.search(said)) else None
             if size is not None:
                 self._sizes[same[0]] = size
                 self._looks[same[0]] = hashlib.sha256(pictures[-1].encode()).hexdigest()
@@ -2130,7 +2145,7 @@ class LiveBrain:
             group: list[dict] = []
             held: dict | None = None
             for c in acting:
-                asks = self._asks(c) or c["name"] == WATCH
+                asks = self._asks(c) or c["name"] == WATCH or self._asks_as_aimed(c)
                 if group and asks:
                     held = c
                     break
@@ -2505,7 +2520,7 @@ class LiveBrain:
         if is_right(args):
             plain = {**args, "title": " ".join(_RIGHT_SAID.sub("Click ", title).split()), "right": None}
             given = self._click_args(app, plain)
-            return {**given, "title": title if given["title"] == plain["title"] else given["title"], "right": True}
+            return {**given, "title": title if given["title"] == plain["title"] else STILL_ASKED.format(title=title[:90]), "right": True}
         missing = str(args.get("title"))
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
@@ -2561,6 +2576,14 @@ class LiveBrain:
         words = args["title"].split()
         return needs_confirmation(args["title"], args["code"], label=self._labels.of(args["code"])) or (
             bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS)
+
+    def _asks_as_aimed(self, call: dict) -> bool:
+        if call["name"] != "click":
+            return False
+        try:
+            return self._asks({**call, "args": self._click_args(self._app_of(call), call["args"])})
+        except Refused:
+            return False
 
     def _fuse(self, group: list[dict], calls: list[dict]) -> list[dict]:
         timed = self._unlisted and any(_needs_time(c) for c in calls[1:])
@@ -3002,7 +3025,10 @@ class LiveBrain:
             self._trees[app], self._trees_given[app], self._parts[app] = _slimmed(text), self._newest_given[app], part
             self._kept_trees.discard(app)
             (self._not_whole.discard if _whole_list(text) else self._not_whole.add)(app)
-            self._outdated.discard(app)
+            if _TREE_IS.findall(text)[-1].startswith("deferred"):
+                self._newest[app] = self._newest_given[app] = ""
+            else:
+                self._outdated.discard(app)
 
     def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
         """What ``find`` finds in the first of the app's lists that has it (``_lists``)."""
