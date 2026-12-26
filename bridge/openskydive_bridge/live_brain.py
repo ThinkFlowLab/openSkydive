@@ -615,10 +615,10 @@ _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 
 # An app with several windows: the driver names those it does not show before the one it does (tests/fixtures/
 # driver-two-windows), so the first number in the text is not the picture's.
-_SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)", re.M)
+_SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)\b", re.M)  # not "Image: window 704x558 px", its size
 _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
 # Every window number a result gives, however it words it ("Window 1: ...", "window=1", "Image: windows 0, 2").
-_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)")
+_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)\b")
 OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}. To work in one of them, call look with its "
                  "window number: a click in this picture cannot reach it.")
 
@@ -1044,7 +1044,7 @@ class QwenWire:
 def _picture_message(message: dict) -> bool:
     """The agent's message that hands back a read's picture, right after the read's result."""
     parts = parts_of(message.get("content"))
-    return message.get("role") == "user" and bool(pictures_of(parts)) and text_of(parts).startswith("Image loaded")
+    return message.get("role") == "user" and bool(pictures_of(parts)) and text_of(parts).startswith(("Image loaded", "Images loaded"))
 
 
 def _person_said(message: dict) -> str | None:
@@ -2381,7 +2381,7 @@ class LiveBrain:
             if _picture_message(m):
                 if self._quiet_last(new, m):
                     continue  # the picture after a group's earlier action
-                later += [("picture", (b64, app, not _CROP.search(text))) for b64 in self._pictures_to_send(new, m)]
+                later += [("picture", (b64, app, whole)) for b64, whole in self._pictures_to_send(new, m)]
                 continue
             if text:
                 later.append(("text", request_of(text)))
@@ -2467,12 +2467,15 @@ class LiveBrain:
         return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text
                 and text.lstrip().startswith(("ComputerUseError", "Not run")))
 
-    def _pictures_to_send(self, new: list[dict], message: dict) -> list[str]:
-        """Of a picture message: the last of a fused group's, and none of a look that is kept back."""
+    def _pictures_to_send(self, new: list[dict], message: dict) -> list[tuple[str, bool]]:
+        """Of a picture message: the last of a fused group's, and none of a look that is kept back. With each, whether it shows
+        the window as the call left it: not a crop, nor one before the last, which was taken right after the input."""
         if self._prior_result(new, message) in self._kept_ids:
             return []
-        pictures = pictures_of(parts_of(message.get("content")))
-        return pictures[-1:] if self._fused_last(new, message) else pictures
+        parts = parts_of(message.get("content"))
+        *before, last = pictures_of(parts)
+        left = (last, not _CROP.search(text_of(parts)))
+        return [left] if self._fused_last(new, message) else [*((b64, False) for b64 in before), left]
 
     def run_over(self) -> None:
         """The agent's run ended. What the brain read and the model was not yet told of stays here: the next run in this
