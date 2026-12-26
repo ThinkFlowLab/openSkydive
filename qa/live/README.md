@@ -154,7 +154,9 @@ bridge/.venv/bin/python qa/live/instant_browser.py --out DIR
 
 It opens a Chrome with a profile of its own, says the commands of `instant_commands.STEPS` through the bridge and asks Chrome what it
 shows after each. No model and no key: a stand-in counts the requests that would go to one. It presses real keys, so hands off
-while it runs. A new command gets a line in `STEPS`. The `instant-browser` workflow runs it on GitHub's desktops. On Linux it needs X11 and a window
+while it runs. It also changes the volume and mutes the sound, and puts
+both back when it ends, also after Ctrl+C or a request to end. Only a program that is killed leaves them changed. On a computer without a sound output it checks that those commands
+go to the model. A new command gets a line in `STEPS`. The `instant-browser` workflow runs it on GitHub's desktops. On Linux it needs X11 and a window
 manager, and in a container `--chrome-flag=--no-sandbox`.
 
 ## Background mode (macOS, Windows, Linux)

@@ -7,6 +7,7 @@ import pytest
 
 from openskydive_bridge import commands, session as session_mod
 from openskydive_bridge.commands.answers import converted, written
+from openskydive_bridge.commands.sound import Sound
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import answer, match
 from openskydive_bridge.protocol import Command
@@ -93,11 +94,13 @@ def test_no_sentence_is_both_a_shortcut_and_a_question():
 class Told:
     """A session that is told one request after another, with a browser in front."""
 
-    def __init__(self, *, mode: str = "act", scope: Scope = EveryApp(), confirm_all: bool = False, instant: bool = True) -> None:
+    def __init__(self, *, mode: str = "act", scope: Scope = EveryApp(), confirm_all: bool = False, instant: bool = True,
+                 sound: Sound | None = None) -> None:
         self._mode, self._events, self.kinds, self.said = mode, [], [], []
         self.planner, self.desktop = RecordingPlanner(), FakeDesktop()
         self.session = Session(self.planner, lambda _: None, confirm=True, confirm_all=confirm_all, scope=scope, instant=instant,
-                               driving=Driving(self.desktop, lambda _: None), instant_target=lambda: CHROME, now=clock)
+                               driving=Driving(self.desktop, lambda _: None), instant_target=lambda: CHROME, now=clock,
+                               sound=sound)
         self.session._emit = self.session._to_the_app(_auto_ack_keys(self.session, self._events))
 
     async def says(self, *requests: str) -> "Told":
@@ -106,7 +109,8 @@ class Told:
             await self.session.handle(Command("follow_up" if self.said else "start", {"task": "t", "text": words, "mode": self._mode}))
             ended = await _wait_for(self._events, "done", "failed", "incomplete")
             self.kinds += [event.type for event in self._events]
-            self.said.append(ended.fields.get("summary", ended.type))
+            self.said.append(ended.fields.get("summary") or ended.fields["reason"])
+            self.detail = ended.fields.get("detail")
         self.kept = [field.before for field in self.session._undo.fields]
         await self.session.close()
         return self

@@ -282,11 +282,16 @@ These commands run on your computer without calling a model. The first group wor
 - **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
 - **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
-These need no browser and no window, and run in every mode, also in Private mode:
+These need no browser and no window. The first three answer in every mode, also in Private mode:
 
 - **The time and the date**: `what time is it?`, `what day is it?`, `现在几点了`, `今天星期几`.
 - **Sums**: `what is 12 times 7?`, `100 divided by 8`, `15% of 80`, `12乘以7等于多少`, `80的15%是多少`. The result has six decimals at most.
 - **Units** of length, weight, time and temperature, and litres: `5 miles in km`, `20 celsius in fahrenheit`, `5公里是多少英里`.
+- **The sound**: `louder`, `quieter`, `turn it down`, `volume to 30`, `mute`, `unmute`, `大声点`, `小声一点`, `音量调到30`, `静音`, `取消静音`. `louder` and `quieter`
+  change it by 10 percent, and `mute` is the sound of the computer and not the microphone, as its answer says. In Private mode, and where openSkydive asks about every
+  step, the request goes to the model. So does it on a computer whose output has no volume of its own, and on Linux without `pactl` (the package
+  `pulseaudio-utils`). `turn it up`, `make it quieter` and `volume 3` go to the model right after a task that it did: they
+  can mean something in it. `volume to 3` does not.
 
 A number with a comma and more than two digits after it, such as `1,500`, goes to the model, because it can mean 1500 or one and a half. So do words
 that can mean something else than a sum, such as `3 - 5`, `24/7` or `1920x1080`; `what is 3 - 5`, `3 - 5 =` and `calculate 100/4` are sums. Right after

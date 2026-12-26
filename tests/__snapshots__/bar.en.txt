@@ -5942,10 +5942,59 @@ data-chip: Expand · K1
 + title: Switch to tab 7
 + Switch to tab 7
 
-## step.tab8
+## step.louder
 (as before, but)
 - title: Switch to tab 7
 - Switch to tab 7
++ title: Turn the volume up
++ Turn the volume up
+
+## step.quieter
+(as before, but)
+- title: Turn the volume up
+- Turn the volume up
++ title: Turn the volume down
++ Turn the volume down
+
+## step.volume
+(as before, but)
+- title: Turn the volume down
+- Turn the volume down
++ title: Set the volume
++ Set the volume
+
+## step.mute
+(as before, but)
+- title: Set the volume
+- Set the volume
++ title: Mute the sound
++ Mute the sound
+
+## step.unmute
+(as before, but)
+- title: Mute the sound
+- Mute the sound
++ title: Turn the sound on
++ Turn the sound on
+
+## step.volumeKeys
+(as before, but)
+- title: Turn the sound on
+- Turn the sound on
++ title: the volume keys
++ the volume keys
+
+## step.muteKey
+(as before, but)
+- title: the volume keys
+- the volume keys
++ title: the mute key
++ the mute key
+
+## step.tab8
+(as before, but)
+- title: the mute key
+- the mute key
 + title: Switch to tab 8
 + Switch to tab 8
 
@@ -6304,9 +6353,24 @@ data-chip: Collapse · K1
 - Switched to tab 7.
 + Switched to tab 8.
 
-## done.time
+## done.volume
 (as before, but)
 - Switched to tab 8.
++ The volume is at E1%.
+
+## done.muted
+(as before, but)
+- The volume is at E1%.
++ The computer's sound is muted. Your microphone is not.
+
+## done.unmuted
+(as before, but)
+- The computer's sound is muted. Your microphone is not.
++ The computer's sound is on. Your microphone did not change.
+
+## done.time
+(as before, but)
+- The computer's sound is on. Your microphone did not change.
 + It is E1.
 
 ## done.today1

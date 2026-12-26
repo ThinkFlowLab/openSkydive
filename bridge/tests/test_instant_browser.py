@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    STEPS, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolls, shows, tabs, text, zooms,
+    STEPS, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolls, shows, steps_here, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands  # noqa: E402
@@ -128,6 +128,13 @@ def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
     said = [step.words for step in STEPS if not step.asks_model and step.mode == "act"]
     assert {found.action for words in said if (found := match(words))} == commands.ALL.keys() - UNTRIED
     assert {found[0].action for words in said if (found := commands.question(words.casefold()))} == commands.QUESTIONS.keys()
+    assert {commands.change(step.words)[0].action for step in STEPS if step.sound} == commands.CHANGES.keys()
+
+
+def test_without_a_sound_output_the_commands_for_it_must_go_to_the_model():
+    assert steps_here(True) == STEPS
+    for here, step in zip(steps_here(False), STEPS, strict=True):
+        assert here == (replace(step, asks_model=True, says="") if step.sound else step)
     assert all(match(step.words) is None for step in STEPS if step.asks_model)
 
 
