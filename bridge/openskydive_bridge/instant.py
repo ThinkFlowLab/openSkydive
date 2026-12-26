@@ -400,6 +400,7 @@ def _build_every_app_code(
     verify_tab_change: bool,
     times: int,
     retry: bool,
+    surely: bool,
     skip_postwrite_observe: bool = False,
 ) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
@@ -456,7 +457,8 @@ def _build_every_app_code(
         "        if len(candidates) == 1:",
         "            row = candidates[0]",
         # On screen, a browser's window without a title counts too: Chrome has one while its address bar is in use.
-        "        elif expected_count in (len(candidates), len(cat.windows)):",
+        # What asks first can lose something, and does not go to a window that is only the likely one.
+        f"        elif expected_count in (len(candidates){'' if surely else ', len(cat.windows)'},):",
         "            if candidates[0].app_is_foreground is True:",
         "                row = candidates[0]",
         "            else:",
@@ -660,6 +662,7 @@ def build_step(
                 verify_tab_change=verify_tab,
                 times=intent.command.times,
                 retry=plat != "win32",
+                surely=normalize_chord(chord) in _RISKY_CHORDS,
                 skip_postwrite_observe=skip_observe,
             )
 

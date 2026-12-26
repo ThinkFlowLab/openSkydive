@@ -79,13 +79,14 @@ def test_a_command_for_some_browsers_is_none_in_the_others():
 
 @pytest.mark.parametrize("words, action", (
     ("go back", "go_back"), ("back", "go_back"), ("后退", "go_back"), ("返回上一页", "go_back"),
-    ("go forward", "go_forward"), ("前进", "go_forward"),
+    ("go forward", "go_forward"), ("前进", "go_forward"), ("forward", None),
     ("refresh the page", "reload"), ("reload", "reload"), ("刷新", "reload"), ("刷新页面", "reload"),
-    ("go to the home page", "home_page"), ("主页", "home_page"),
+    ("go to the browser's home page", "home_page"), ("浏览器主页", "home_page"), ("go to the home page", None), ("主页", None),
     ("go to the address bar", "address_bar"), ("地址栏", "address_bar"),
     ("find on this page", "find_on_page"), ("页内查找", "find_on_page"),
-    ("bookmark this page", "bookmark"), ("收藏这个网页", "bookmark"),
-    ("show my downloads", "downloads"), ("打开下载内容", "downloads"),
+    ("bookmark this page", "bookmark"), ("收藏这个网页", "bookmark"), ("收藏", None), ("添加书签", "bookmark"),
+    ("show the browser's downloads", "downloads"), ("open the downloads page", "downloads"), ("打开浏览器下载内容", "downloads"),
+    ("show my downloads", None), ("打开下载内容", None),
     ("open the history", "history"), ("打开历史记录", "history"),
     ("open a new tab", "new_tab"), ("新建标签页", "new_tab"), ("打开一个新的标签页", "new_tab"),
     ("close this tab", "close_tab"), ("关闭当前标签页", "close_tab"), ("关掉这个标签页", "close_tab"),
@@ -144,8 +145,8 @@ def test_only_closing_a_tab_asks_first():
 
 
 def test_a_browser_with_other_keys_for_it_gets_the_model():
-    assert plan("show the downloads", target=Target("Safari", window=7), scope=EveryApp(), platform="darwin") is None
-    assert plan("show the downloads", target=CHROME, scope=EveryApp(), platform="darwin") is not None
+    assert plan("show the downloads page", target=Target("Safari", window=7), scope=EveryApp(), platform="darwin") is None
+    assert plan("show the downloads page", target=CHROME, scope=EveryApp(), platform="darwin") is not None
 
 
 class Refusing:
@@ -261,3 +262,50 @@ def test_which_commands_are_proven_by_a_new_window_title():
     proven = {action for action, command in commands.ALL.items() if command.retitles}
     assert proven == {"next_tab", "prev_tab", "last_tab", "new_tab", "close_tab", "reopen_tab", "go_back", "go_forward", "home_page",
                       "downloads", "history", *(f"tab_{number}" for number in range(1, 9))}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before, words, at_once", (
+    ("write the summary", "copy that", False), ("write the summary", "undo that", False), ("write the summary", "undo", False),
+    ("write the summary", "bookmark it", False), ("write the summary", "scroll down", True),
+    ("select all", "copy that", True), ("zoom in", "undo", True),
+))
+async def test_words_that_can_mean_the_models_answer_go_to_it_right_after_its_turn(before, words, at_once):
+    events: list[Event] = []
+    planner, desktop = RecordingPlanner(), FakeDesktop()
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(), instant=True,
+                      instant_target=lambda: CHROME)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": before, "mode": "act"}))
+    await _wait_for(events, "done")
+    keys, asked = len(desktop.calls), len(planner.queries)
+    events.clear()
+    await session.handle(Command("follow_up", {"task": "t", "text": words, "mode": "act"}))
+    await _wait_for(events, "done")
+    await session.close()
+    assert (len(desktop.calls) - keys, len(planner.queries) - asked) == ((1, 0) if at_once else (0, 1))
+
+
+@pytest.mark.asyncio
+async def test_after_the_model_took_over_a_command_the_turn_is_the_models():
+    """The driver refused "zoom in", so the model did it: "undo" can mean what it did."""
+    events: list[Event] = []
+    planner, desktop = RecordingPlanner(), FakeDesktop(is_error=True, error_text=UNSENT)
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(), instant=True,
+                      instant_target=lambda: CHROME)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    for kind, words in (("start", "zoom in"), ("follow_up", "undo")):
+        events.clear()
+        await session.handle(Command(kind, {"task": "t", "text": words, "mode": "act"}))
+        await _wait_for(events, "done")
+    await session.close()
+    assert len(desktop.calls) == 1 and len(planner.queries) == 2
+
+
+def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one():
+    windows = listed(None, "One", "Other")
+    step = plan("close this tab", target=Target("Google Chrome", 7, title=None, visible_count=3), scope=EveryApp(), platform="darwin")
+    said, computer = io.StringIO(), SimpleNamespace(list_windows=lambda app_name: windows)
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
+    assert ABORT_PREFIX + "ambiguous" in said.getvalue().splitlines()

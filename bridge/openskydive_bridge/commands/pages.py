@@ -12,7 +12,7 @@ COMMANDS = (
     ),
     Shortcut(
         "go_forward",
-        sentence(r"(?:go )?forward(?: (?:a|one) page)?", r"前进|前进一页"),
+        sentence(r"go forward(?: (?:a|one) page)?|forward (?:a|one) page", r"前进|前进一页"),
         {"darwin": "cmd+]", "win32": "alt+right"},
         step="goForward", step_zh="前进一页", done="goForward", done_zh="已前进一页。",
         retitles=True,
@@ -25,7 +25,7 @@ COMMANDS = (
     ),
     Shortcut(
         "home_page",
-        sentence(r"(?:go to |open )?(?:the|my) home ?page", r"(?:打开|回到|去)?主页"),
+        sentence(r"(?:go to |open )?(?:the|my) browser(?:'s)? home ?page", r"(?:打开|回到|去)?浏览器(?:的)?主页"),
         {"darwin": "cmd+shift+h", "win32": "alt+home"},
         step="homePage", step_zh="打开主页", done="homePage", done_zh="已打开主页。",
         retitles=True,
@@ -45,13 +45,15 @@ COMMANDS = (
     ),
     Shortcut(
         "bookmark",
-        sentence(r"bookmark (?:this|the|this page|the page|it)|bookmark(?: this)? (?:page|tab|site)", r"(?:收藏|添加书签|把这页加入书签)(?:这个?(?:页面?|网页))?"),
+        sentence(r"bookmark (?:this|the|this page|the page|it)|bookmark(?: this)? (?:page|tab|site)", r"收藏(?:这个?|当前)?(?:页面?|网页)|把这页加入书签|(?:给这页)?添加书签"),
         ctrl_or_cmd("d"),
         step="bookmark", step_zh="收藏此页面", done="bookmark", done_zh="已收藏此页面。",
+        may_mean_the_answer=True,
+        only_in=CHROMIUM | {"safari", "safari technology preview", "firefox", "mozilla firefox"},  # Arc pins the tab with these keys
     ),
     Shortcut(
         "downloads",
-        sentence(r"(?:show|open|go to) (?:my |the )?downloads(?: page)?", r"(?:打开|显示|查看)下载(?:内容|页面?|记录)"),
+        sentence(r"(?:show|open|go to) (?:the )?(?:browser(?:'s)? downloads|downloads page)", r"(?:打开|显示|查看)(?:浏览器(?:的)?下载(?:内容|记录)?|下载(?:页面?|记录))"),
         {"darwin": "cmd+shift+j", "win32": "ctrl+j"},
         step="downloads", step_zh="显示下载内容", done="downloads", done_zh="已显示下载内容。",
         retitles=True,

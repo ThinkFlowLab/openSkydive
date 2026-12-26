@@ -170,7 +170,7 @@ STEPS = (
     Step("close this tab", tabs(-1, "Three"), asks=True),
     Step("关闭标签页", tabs(-1, "Two"), asks=True),
     Step("reopen the closed tab", tabs(+1, "Three")),
-    Step("show my downloads", tabs(+1, "Download history")),
+    Step("show the downloads page", tabs(+1, "Download history")),
     Step("open the history", tabs(+1, "History")),
     Step("tab one", shows("One")),
     Step("地址栏", leaves_the_page),

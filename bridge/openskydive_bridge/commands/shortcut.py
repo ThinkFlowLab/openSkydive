@@ -23,6 +23,7 @@ class Shortcut:
     done_zh: str
     retitles: bool = False  # it shows another page, so a new window title is the proof that it worked
     times: int = 1  # how often the keys are pressed
+    may_mean_the_answer: bool = False  # right after the model's turn, "copy that" can mean what it did or said
     only_in: frozenset[str] = frozenset()  # browsers, in lower case, where the keys mean this; empty: in all
 
     def runs_in(self, browser: str) -> bool:
