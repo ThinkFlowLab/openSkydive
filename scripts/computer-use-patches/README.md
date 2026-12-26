@@ -165,6 +165,8 @@ Each patch's note says what it does in full. In short:
 - `0065-press-a-shortcut-in-the-app-in-front-on-windows.patch`: a shortcut such as Ctrl+S reaches a Windows app that is in
   front, such as Notepad. The key is posted to that window only, and the driver marks its modifier as held in that window's
   own input queue, as it already did for an app behind another.
+- `0066-do-not-bring-back-the-old-clipboard-after-an-untaken-paste-on-linux.patch`: on Linux, when a program did not take
+  a pasted text in time, what was copied before does not return to the clipboard, where the program could paste it late.
 
 ## Adding a patch
 
