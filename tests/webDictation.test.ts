@@ -133,6 +133,14 @@ describe("dictation in the web view", () => {
     expect(resumed).toBe(1);
   });
 
+  it("holds the next sentence after it was deaf: its start may be missing", () => {
+    ends(1, { error: "network" });
+    vi.advanceTimersByTime(1000);
+    current?.onstart?.();
+    current?.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: "delete the second note" } }] });
+    expect(voice.held).toContain("its start may be missing");
+  });
+
   it.each<[string, OverlayState]>([
     ["turns the mic off", micOff],
     ["types", reduce(open, { type: "ui/typed", text: "open" })],

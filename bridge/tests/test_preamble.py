@@ -1,7 +1,7 @@
 import pytest
 
 from openskydive_bridge.id_ledger import WINDOW_FOR_KEYS
-from openskydive_bridge.preamble import mode_preamble, with_preamble
+from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, with_preamble
 
 
 def test_acting_asks_for_titles_that_name_risky_actions():
@@ -88,6 +88,38 @@ def test_mac_act_batches_predictable_steps_and_keeps_checks(monkeypatch):
     assert "run_plan" not in mode_preamble("act")
 
 
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
+@pytest.mark.parametrize("background", ("0", "1"))
+def test_on_windows_the_model_is_told_to_type_a_whole_entry_and_not_to_click_its_keys(
+        monkeypatch, platform, told, background):
+    """(Windows 12-25) Told only to group its button clicks, the model clicked a sum key by key."""
+    monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
+    monkeypatch.setenv("OPENSKYDIVE_BACKGROUND_INPUT", background)
+    prompt = mode_preamble("act")
+    assert ("type the whole entry at once" in prompt) is told
+    assert ("the one that completes it" in prompt) is told
+    if told:  # before the rule that groups clicks, for any window: no app is named
+        assert prompt.index("type the whole entry") < prompt.index("button clicks")
+        assert "calculator" not in prompt.lower()
+    for mode in ("dry", "guide"):
+        assert "type the whole entry" not in mode_preamble(mode)
+
+
+def test_the_plan_the_windows_prompt_describes_runs_without_a_question_about_the_focus():
+    from openskydive_bridge.plan_steps import read_plan, unchecked_then_focus
+
+    # The first lines as the driver writes them on Windows (log of 12-25).
+    tree = ("Window 0: \"Sums\", App: \"Sums\"; computer.app('application:1').read(window=0).\nCurrent window: unknown\n"
+            "Reported input window: unknown\nTree: full\n0 window Sums\n\t4 text 7\n\t9 button Clear")
+    plan = read_plan({"app": "Sums", "done": True, "summary": "39,483", "steps": [
+        {"kind": "click", "title": "Clear", "element": 9, "label": "button Clear", "expect": {"kind": "screen_change"}},
+        {"kind": "type", "title": "Type the sum", "window": 0, "text": "123*321=",
+         "expect": {"kind": "tree_text", "text": "text 39,483"}}]}, tree)
+    clear, typed = plan.steps
+    assert plan.done and not plan.cut and typed.text == "123*321="
+    assert not unchecked_then_focus([clear], typed) and typed.risk() is None
+
+
 @pytest.mark.parametrize("mode", ["act", "dry", "guide"])
 def test_the_model_is_told_what_its_code_may_import(mode):
     """(error retries 12-23) The driver's guide says to import SDK types from computer_use when needed, and code_check
@@ -111,3 +143,9 @@ def test_on_windows_the_model_is_told_to_name_the_window_its_keys_go_to(monkeypa
     # after it were refused.
     monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
     assert all((WINDOW_FOR_KEYS in mode_preamble(mode)) is told for mode in ("act", "dry", "guide"))
+
+
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
+def test_on_windows_the_model_is_told_which_number_of_a_button_to_act_on(monkeypatch, platform, told):
+    monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
+    assert all((TEXT_INSIDE in mode_preamble(mode)) is told for mode in ("act", "dry", "guide"))

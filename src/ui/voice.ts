@@ -1,5 +1,7 @@
 import { takesDictation, type OverlayState } from "../core/overlayState";
-import { fill, textIn, type UiText } from "../i18n";
+import { reasonOf, wordsIfAny, wordsOf, type Said } from "../core/said";
+import { fill, textIn, type UiLocale, type UiText } from "../i18n";
+import { SpeechConnection, watchSound, type SoundWatch } from "./speechConnection";
 import type { Language } from "../settings/api";
 
 /** A locale, or where to read the current one: "My language" can change while the bar is open. */
@@ -35,14 +37,17 @@ export interface SpeechSource {
    * `ended` hears listening that stopped on its own, with why. A lasting stop leaves the source unavailable; after a
    * passing one it stays available, and the next `start` tries again. `onSound` hears that the microphone is open and
    * quiet (false), when sound that may be speech begins (true) and ends, before there are words for it, and that nothing
-   * is heard now (null). `resumed` hears that it listens again after a stop that it got over by itself. `paused` hears that
-   * the recognizer begins anew: a sentence without a final result goes on in the texts that follow, which lack its words.
+   * is heard now (null). `resumed` hears that it listens again after a stop that it got over by itself, and whether
+   * words from before may be missing. `paused` hears that the recognizer begins anew: a sentence without a final
+   * result goes on in the texts that follow, which lack its words.
    */
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound?: (on: boolean | null) => void, resumed?: () => void, paused?: () => void): void;
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound?: (on: boolean | null) => void, resumed?: (missed: boolean) => void, paused?: () => void): void;
   /** Whether it calls `onSound`. */
   readonly tellsSound?: boolean;
   /** Whether a short pause already gives a final result: the person may go on with the same sentence. */
   readonly finishesEarly?: boolean;
+  /** Whether it goes on over pauses: the rest of a sentence that was held comes as a sentence of its own. */
+  readonly goesOn?: boolean;
   stop(): void;
   /** Checks again whether it works, after My language changed; a source that does not depend on it has none. */
   refresh?(): Promise<void>;
@@ -50,7 +55,7 @@ export interface SpeechSource {
 
 /** How `voice-ended` arrives from the app: `lasting` waits for a change in System Settings, `passing` may go away. */
 export interface VoiceStopped {
-  reason: string;
+  reason: Said;
   kind: "lasting" | "passing";
 }
 
@@ -60,6 +65,8 @@ export interface VoiceInfo {
   /** What the bar calls this listener; plain "dictation" without one. */
   readonly name?: string | undefined;
   readonly reason?: string | null;
+  /** The same, as the core said it. */
+  readonly why?: Said | null;
   readonly stopped?: string | null;
   /** Why dictated words are in the entry and do not run now, and what the person can do. */
   readonly held?: string | null;
@@ -172,6 +179,10 @@ export class VoiceLink {
   private sentence: Sentence | null = null;
   /** The note for the next finished sentence when its start may be missing: that one never runs by itself. */
   private lacksStart: Unsure | null = null;
+  /** Nothing was unsure before it was deaf: if no sound was missed, the next sentence is whole. */
+  private onlyDeaf = false;
+  /** The last sentence held for its start: what comes soon after it may be the rest of it. */
+  private cut: { at: number; why: Unsure } | null = null;
   private text: DictationText = textIn("en").dictation;
   private hears: Hearing = "nothing";
   /** Runs a finished sentence unless the person goes on with it. */
@@ -213,6 +224,7 @@ export class VoiceLink {
     this.note = null;
     this.forget();
     this.lacksStart = state.midSentence ? "cut" : null;
+    this.cut = null;
     this.hears = this.hearsAtFirst(wanted);
     if (session !== null) {
       const live = (): boolean => this.session === session;
@@ -222,7 +234,7 @@ export class VoiceLink {
         // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
         onlyWhile(live, (reason) => this.ended(reason)),
         onlyWhile(live, (on) => this.onSound(on)),
-        onlyWhile(live, () => this.sink.resumed?.()),
+        onlyWhile(live, (missed) => this.resumed(missed)),
         onlyWhile(live, () => this.paused()),
       );
     } else this.source.stop();
@@ -258,12 +270,23 @@ export class VoiceLink {
     const waiting = this.runs === undefined && sentence?.finished === "" ? null : sentence;
     this.forget();
     if (sentence !== null) this.sentence = { ...sentence, open: false, paused: false };
-    this.lacksStart = "deaf";
+    this.goesDeaf(sentence);
     this.onSound(null);
     this.sink.ended?.(reason);
     if (waiting === null) return;
     this.note = this.noteOn("stopped", waiting.text);
     this.sink.held?.(waiting.text);
+  }
+
+  private goesDeaf(sentence: Sentence | null): void {
+    if (this.lacksStart !== "deaf") this.onlyDeaf = this.lacksStart === null && sentence?.open !== true;
+    this.lacksStart = "deaf";
+  }
+
+  private resumed(missed: boolean): void {
+    this.onlyDeaf &&= !missed;
+    if (this.onlyDeaf && this.lacksStart === "deaf") this.lacksStart = null;
+    this.sink.resumed?.();
   }
 
   private onSound(on: boolean | null): void {
@@ -307,6 +330,7 @@ export class VoiceLink {
     const rest = text.trim();
     if (rest === "") return this.noWords(final);
     this.note = null;
+    this.dropOldCut();
     const before = this.wordsBefore();
     if (before !== "" && this.waitedLong()) this.lacksStart ??= "paused";
     if (final) this.ends(joined(before, rest));
@@ -315,14 +339,27 @@ export class VoiceLink {
 
   private ends(said: string): void {
     const at = this.sentence !== null && plain(this.sentence.text) === plain(said) ? this.sentence.at : Date.now();
-    const { lacksStart } = this;
-    this.lacksStart = null;
+    const lacksStart = this.takeLacksStart();
     this.forget();
     if (lacksStart === null && !tooShortToRun(said)) return this.finish(said, at);
     this.note = this.noteOn(lacksStart ?? "held", said);
     // The note on a short task asks for more; the others ask for the whole sentence again.
     this.keep({ text: said, open: false, before: "", paused: lacksStart === null, finished: "", at, lastKept: at });
     this.sink.held?.(said);
+  }
+
+  /** Why the finished sentence may lack its start, or null; the next one is judged anew. */
+  private takeLacksStart(): Unsure | null {
+    const lacksStart = this.lacksStart ?? this.cut?.why ?? null;
+    this.lacksStart = null;
+    this.cut = lacksStart !== null && this.source.goesOn === true ? { at: Date.now(), why: lacksStart } : null;
+    return lacksStart;
+  }
+
+  /** Words that begin a sentence this late are not the rest of the one that was held. */
+  private dropOldCut(): void {
+    const goesOn = this.sentence?.open === true && this.sentence.text.trim() !== "";
+    if (!goesOn && this.cut !== null && Date.now() - this.cut.at > SURE_WORDS_MS) this.cut = null;
   }
 
   /** Why these words wait for the person, and what to do with them. */
@@ -381,11 +418,15 @@ interface RecognitionResult {
   isFinal: boolean;
   0: { transcript: string };
 }
+interface RecognitionEvent {
+  resultIndex: number;
+  results: ArrayLike<RecognitionResult>;
+}
 interface Recognition {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
-  onresult: ((event: { resultIndex: number; results: ArrayLike<RecognitionResult> }) => void) | null;
+  onresult: ((event: RecognitionEvent) => void) | null;
   /** It listens now. */
   onstart: (() => void) | null;
   onend: (() => void) | null;
@@ -401,10 +442,25 @@ interface Recognition {
 }
 type RecognitionClass = new () => Recognition;
 
+/** The final words of an event, or null, and the words after them that may still change. */
+function newWords({ resultIndex, results }: RecognitionEvent): { said: string | null; rest: string } {
+  // Results include previous finals as well as unchanged interim words.
+  let first = resultIndex ?? 0;
+  while (first > 0 && !results[first - 1]?.isFinal) first--;
+  const words = { said: null as string | null, rest: "" };
+  for (const result of Array.from(results).slice(first)) {
+    words.rest += result[0].transcript;
+    if (result.isFinal) [words.said, words.rest] = [(words.said ?? "") + words.rest, ""];
+  }
+  return words;
+}
+
 /** Trying these again would only ask the person, or the service, the same question. */
 const REFUSALS: readonly string[] = ["not-allowed", "service-not-allowed", "language-not-supported"];
 /** Shorter than a sound and the pause that ends it: a run this short without words did not listen. */
 const QUICK_END_MS = 500;
+/** The wait after the speech service refused a connection. */
+const REFUSED_WAIT_MS = 50;
 /** The waits after the first and the second failed run in a row; the third ends listening. */
 const WAITS_MS: readonly number[] = [1000, 3000];
 
@@ -450,12 +506,14 @@ class WebRuns {
 export class WebSpeechSource implements SpeechSource, VoiceInfo {
   readonly tellsSound = true;
   readonly finishesEarly = true;
+  readonly goesOn: boolean;
   private recognition: Recognition | null = null;
   private stoppedWhy: string | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  private readonly connection: SpeechConnection | null;
   private tell: {
     ended?: ((reason: string) => void) | undefined;
-    resumed?: (() => void) | undefined;
+    resumed?: ((missed: boolean) => void) | undefined;
     paused?: (() => void) | undefined;
   } = {};
   private sounds: (on: boolean | null) => void = () => {};
@@ -464,26 +522,21 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   constructor(
     scope: Record<string, unknown> = window as unknown as Record<string, unknown>,
     private readonly locale: Locale = () => navigator.language,
-    private readonly webView2 = false,
-    private readonly text: () => DictationText = () => textIn("en").dictation,
+    webView2 = false,
+    private readonly uiLocale: () => UiLocale = () => "en",
+    watch: () => SoundWatch = watchSound,
   ) {
+    this.goesOn = webView2;
+    this.connection = webView2 ? new SpeechConnection(watch, (missed) => this.connected(missed)) : null;
     this.Recognition = (scope["SpeechRecognition"] ?? scope["webkitSpeechRecognition"]) as RecognitionClass | undefined;
   }
 
+  private text(): DictationText {
+    return textIn(this.uiLocale()).dictation;
+  }
+
   get available(): boolean {
-    return this.Recognition !== undefined && this.reason === null;
-  }
-
-  get reason(): string | null {
-    return this.unavailable === null ? null : this.text()[this.unavailable];
-  }
-
-  /** Which text says why; the words follow the interface's language. */
-  private unavailable: "windowsUnavailable" | null = null;
-
-  private disable(reason: "windowsUnavailable"): void {
-    this.unavailable = reason;
-    this.stops(this.text()[reason]);
+    return this.Recognition !== undefined;
   }
 
   /** Why listening last stopped on its own, or null since it listens again. */
@@ -491,35 +544,31 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     return this.stoppedWhy;
   }
 
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}, resumed?: () => void, paused?: () => void): void {
-    if (this.Recognition === undefined || !this.available) return;
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}, resumed?: (missed: boolean) => void, paused?: () => void): void {
+    if (this.Recognition === undefined) return;
     this.stoppedWhy = null;
     this.tell = { ended, resumed, paused };
     this.sounds = onSound;
     const runs = new WebRuns();
     const recognition = new this.Recognition();
-    recognition.continuous = false;
+    // A new run needs a new connection, which WebView2 may not get while the person goes on.
+    recognition.continuous = this.goesOn;
     recognition.interimResults = true;
     recognition.lang = localeNow(this.locale);
     const live = (): boolean => this.recognition === recognition;
     recognition.onresult = (event) => {
       if (!live()) return;
       runs.hears();
-      let text = "";
-      let final = false;
-      // Results include previous finals as well as unchanged interim words.
-      let first = event.resultIndex ?? 0;
-      while (first > 0 && !event.results[first - 1]?.isFinal) first--;
-      for (let i = first; i < event.results.length; i++) {
-        const result = event.results[i] as RecognitionResult;
-        text += result[0].transcript;
-        final ||= result.isFinal;
-      }
-      onText(text, final);
+      this.connection?.isThrough();
+      const { said, rest } = newWords(event);
+      // First as words that may change: a final result with words after it is not the end, however late it comes.
+      if (said !== null && rest !== "") onText(said + rest, false);
+      if (said !== null) onText(said, true);
+      if (said === null || rest !== "") onText(rest, false);
     };
     recognition.onaudiostart = recognition.onsoundend = recognition.onspeechend = onlyWhile(live, () => this.sounds(false));
     recognition.onsoundstart = recognition.onspeechstart = onlyWhile(live, () => this.sounds(true));
-    recognition.onstart = onlyWhile(live, () => this.listens());
+    recognition.onstart = onlyWhile(live, () => this.runStarts());
     recognition.onerror = onlyWhile(live, ({ error }) => this.runFails(runs, error));
     recognition.onend = onlyWhile(live, () => this.runEnds(recognition, runs));
     this.recognition = recognition;
@@ -533,6 +582,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     } catch (error) {
       console.warn(`Voice did not start: ${String(error)}`);
       this.recognition = null;
+      this.connection?.close();
       this.stops(this.text().notStarted);
     }
   }
@@ -541,16 +591,13 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     runs.fails(error);
     // It ends without speech every few seconds and starts anew; after any other error it is deaf.
     if (error !== "no-speech") this.sounds(null);
-    // WebView2 can expose the constructor without a working browser speech service.
-    if (this.webView2 && error === "network") {
-      this.recognition = null;
-      this.disable("windowsUnavailable");
-      return;
-    }
     if (REFUSALS.includes(error)) this.giveUp(error);
   }
 
   private runEnds(recognition: Recognition, runs: WebRuns): void {
+    const refusal = this.connection?.ends(runs.error) ?? null;
+    if (refusal === "given up") return this.giveUp(runs.error);
+    if (refusal === "refused") return this.triesAgain(recognition, runs, REFUSED_WAIT_MS, this.text().connecting);
     const failures = runs.ends();
     if (failures === 0) {
       this.tell.paused?.();
@@ -558,12 +605,17 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     }
     const wait = WAITS_MS[failures - 1];
     if (wait === undefined) return this.giveUp(runs.error);
+    this.triesAgain(recognition, runs, wait, fill(this.text().tryingAgain, { reason: webReason(runs.error, this.text()) }));
+  }
+
+  private triesAgain(recognition: Recognition, runs: WebRuns, wait: number, why: string): void {
     this.retry = setTimeout(() => this.begin(recognition, runs), wait);
-    this.stops(fill(this.text().tryingAgain, { reason: webReason(runs.error, this.text()) }));
+    this.stops(why);
   }
 
   private giveUp(error: string): void {
     this.recognition = null;
+    this.connection?.close();
     this.stops(fill(this.text().tryAgain, { reason: webReason(error, this.text()) }));
   }
 
@@ -572,10 +624,20 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     this.tell.ended?.(reason);
   }
 
-  private listens(): void {
+  private runStarts(): void {
+    if (this.connection === null) this.listens(true);
+    else this.connection.opens();
+  }
+
+  private connected(missed: boolean): void {
+    if (missed) this.stops(this.text().connecting);
+    this.listens(missed);
+  }
+
+  private listens(missed: boolean): void {
     if (this.stoppedWhy === null) return;
     this.stoppedWhy = null;
-    this.tell.resumed?.();
+    this.tell.resumed?.(missed);
   }
 
   stop(): void {
@@ -583,6 +645,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     this.recognition = null;
     this.stoppedWhy = null;
     clearTimeout(this.retry);
+    this.connection?.close();
     recognition?.stop();
   }
 }
@@ -596,7 +659,7 @@ export interface VoiceShell {
 /** Whether the native listener works here, and if not, why (from `voice_status`). */
 export interface VoiceStatus {
   available: boolean;
-  reason: string | null;
+  reason: Said | null;
 }
 
 /**
@@ -605,18 +668,18 @@ export interface VoiceStatus {
  */
 export class NativeSpeechSource implements SpeechSource, VoiceInfo {
   get name(): string {
-    return this.text().name;
+    return textIn(this.uiLocale()).dictation.name;
   }
   readonly onDevice = true;
   readonly tellsSound = true;
   private unlisten: (() => void)[] = [];
-  private stoppedWhy: string | null = null;
+  private stoppedWhy: Said | null = null;
 
   constructor(
     private readonly shell: VoiceShell,
     private status: VoiceStatus,
     private readonly locale: Locale,
-    private readonly text: () => DictationText = () => textIn("en").dictation,
+    private readonly uiLocale: () => UiLocale = () => "en",
   ) {}
 
   get available(): boolean {
@@ -625,12 +688,16 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
 
   /** Why voice is not available, for the greyed-out mic. */
   get reason(): string | null {
+    return wordsIfAny(this.why, this.uiLocale());
+  }
+
+  get why(): Said | null {
     return this.status.reason;
   }
 
   /** Why listening last stopped on its own (Dictation off, no microphone), or null since it started again. */
   get stopped(): string | null {
-    return this.stoppedWhy;
+    return wordsIfAny(this.stoppedWhy, this.uiLocale());
   }
 
   start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}): void {
@@ -648,16 +715,17 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
         // Anything but a named passing stop is taken as lasting: greying the mic out is the safe side.
         if (kind !== "passing") this.status = { available: false, reason };
         this.stop();
-        ended?.(reason);
+        ended?.(wordsOf(reason, this.uiLocale()));
       }),
     ];
     const session = this.unlisten;
     this.shell.invoke("voice_start", { locale: localeNow(this.locale) }).catch((error: unknown) => {
-      console.warn(`Voice did not start: ${String(error)}`);
+      console.warn(`Voice did not start: ${reasonOf(error, "en")}`);
       if (this.unlisten !== session) return;
-      this.stoppedWhy = this.text().notStarted;
+      const { notStarted } = textIn(this.uiLocale()).dictation;
+      this.stoppedWhy = notStarted;
       this.stop();
-      ended?.(this.stoppedWhy);
+      ended?.(notStarted);
     });
   }
 
@@ -680,13 +748,13 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
 }
 
 /** The listener for this platform: the app's own on macOS, the webview's elsewhere. */
-export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: Locale, text: () => DictationText): Promise<SpeechSource & VoiceInfo> {
-  if (platform === "windows" && shell !== null) return new WebSpeechSource(undefined, locale, true, text);
-  if (platform !== "mac" || shell === null) return new WebSpeechSource(undefined, locale, false, text);
+export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: Locale, uiLocale: () => UiLocale): Promise<SpeechSource & VoiceInfo> {
+  if (platform === "windows" && shell !== null) return new WebSpeechSource(undefined, locale, true, uiLocale);
+  if (platform !== "mac" || shell === null) return new WebSpeechSource(undefined, locale, false, uiLocale);
   try {
     const status = (await shell.invoke("voice_status", { locale: localeNow(locale) })) as VoiceStatus;
-    return new NativeSpeechSource(shell, status, locale, text);
+    return new NativeSpeechSource(shell, status, locale, uiLocale);
   } catch (error) {
-    return new NativeSpeechSource(shell, { available: false, reason: String(error) }, locale, text);
+    return new NativeSpeechSource(shell, { available: false, reason: String(error) }, locale, uiLocale);
   }
 }

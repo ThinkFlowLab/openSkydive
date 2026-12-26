@@ -14,6 +14,7 @@ from pathlib import PurePosixPath
 from urllib.parse import unquote
 
 from .element_labels import MAX_TEXT, result_text
+from .messages import Message
 from .quoted_text import closed_quotes
 from .task_outcome import only_actions
 
@@ -118,12 +119,11 @@ class TextEditSave:
         paths = list(_paths(text))
         if 1 not in (len({posixpath.expanduser(path[0]) for path in paths}), len({path[0].lstrip("~") for path in paths})):
             return None
-        return cls(paths[0][0], set.intersection(*map(_places, paths)), bool(re.search(r"[\u4e00-\u9fff]", text)), text)
+        return cls(paths[0][0], set.intersection(*map(_places, paths)), text)
 
-    def __init__(self, path: str, places: set[str], chinese: bool, request: str):
+    def __init__(self, path: str, places: set[str], request: str):
         self.path = path  # as the person wrote it
         self.places = places
-        self.chinese = chinese
         self.body = _literal_body(request)
         self.shown: str | None = None  # the editor's text beside the last document path
         self.sheet = False
@@ -170,18 +170,15 @@ class TextEditSave:
                     return "Not run: use Cmd+Shift+G for the folder and only the filename in Save As."
         return None
 
-    def failure(self) -> str | None:
+    def failure(self) -> Message | None:
         if self.blocked:
-            return ("没有权限保存到指定位置。请提供一个可写的文件夹。" if self.chinese else
-                    "TextEdit denied permission to save here. Please choose a writable folder.")
+            return Message("failed.saveDenied")
         if self.revised or not self.sheet:
             return None
         if not self.verified:
-            return ("无法确认文件已保存到指定位置。请检查文件夹、文件名和扩展名。" if self.chinese else
-                    "Could not verify the save location. Check the folder, filename and extension.")
+            return Message("failed.savePlace")
         if not self._written():
-            return ("无法核实正文与要求完全一致，请检查大小写和内容。" if self.chinese else
-                    "Could not verify the exact text. Check the content and capitalization.")
+            return Message("failed.saveText")
         return None
 
     @property

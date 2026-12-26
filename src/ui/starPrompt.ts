@@ -1,4 +1,5 @@
 import { clicks, isRunning, taskMode, type OverlayState } from "../core/overlayState";
+import { reasonOf } from "../core/said";
 import { textIn, type UiLocale } from "../i18n";
 import { el } from "./dom";
 
@@ -24,7 +25,7 @@ export function repositoryLink(open: () => Promise<void>, locale: UiLocale): HTM
     try {
       await open();
     } catch (error) {
-      row.append(el("span", { role: "alert" }, [String(error)]));
+      row.append(el("span", { role: "alert" }, [reasonOf(error, locale)]));
     }
   };
   return row;

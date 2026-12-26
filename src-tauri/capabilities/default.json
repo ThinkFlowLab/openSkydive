@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "What the overlay and settings windows may ask the core to do",
-  "windows": ["bar", "ink", "settings", "mascot", "welcome"],
+  "windows": ["bar", "ink", "settings", "mascot", "welcome", "chip"],
   "permissions": ["core:default", "core:event:default", "core:window:default"]
 }

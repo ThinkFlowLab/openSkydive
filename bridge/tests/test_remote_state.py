@@ -161,8 +161,7 @@ def test_losing_the_app_leaves_a_finished_task_as_it_was():
 
 
 def test_events_that_are_not_about_progress_change_nothing():
-    state = after(event("thinking"), event("heard", text="Export", final=False), event("undone", summary="Moved back"),
-                  event("teleport"))
+    state = after(event("thinking"), event("heard", text="Export", final=False), event("teleport"))
     assert state.current.as_dict() == {"task": "t1", "phase": "working", "steps": []}
 
 

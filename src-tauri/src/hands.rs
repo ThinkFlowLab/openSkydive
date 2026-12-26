@@ -434,18 +434,16 @@ impl Hands {
 
     fn end_agreement(&mut self, host: &mut dyn Host) {
         let Some(busy) = self.busy.take() else { return };
-        let mut failures = Vec::new();
-        if let Err(error) = host.click_through(false) {
-            failures.push(format!("the bar may not take clicks ({error})"));
-        }
-        if let Err(error) = host.release_esc() {
-            failures.push(format!("Esc may still be held ({error})"));
-        }
+        let clicks = host.click_through(false).err().map(|error| said!("core.task.stuckClicks", error = error));
+        let esc = host.release_esc().err().map(|error| said!("core.task.stuckEsc", error = error));
+        let failed = match (clicks, esc) {
+            (Some(first), Some(second)) => Some(said!("core.task.stuckBoth", first = first, second = second)),
+            (clicks, esc) => clicks.or(esc),
+        };
         let mut line = hands_line(&busy.task, "free", &busy.agreement);
-        if !failures.is_empty() {
-            let message = failures.join("; ");
+        if let Some(message) = failed {
             host.log(&format!("could not undo the area agreement: {message}"));
-            line["notice"] = json!(format!("openSkydive could not be made clickable again: {message}. Restart it if it stays so."));
+            said!("core.task.stuck", message = message).put(&mut line, "notice");
         }
         if let Err(error) = host.show(&line.to_string()) {
             host.log(&format!("could not tell the overlay the area agreement is over: {error}"));
@@ -1074,6 +1072,7 @@ mod tests {
         let shown = host.shown.last().unwrap();
         assert_eq!(shown["state"], "free");
         assert!(shown["notice"].as_str().unwrap().contains("could not be made clickable again"));
+        assert_eq!(shown["say"]["notice"]["values"]["message"]["say"]["code"], "core.task.stuckClicks");
         assert!(host.logs.iter().any(|log| log.contains("could not undo")));
         // Esc was still let go.
         assert!(!host.esc_held);

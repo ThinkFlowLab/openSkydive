@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 pub const ACTIONS: [&str; 12] = [
     "toggle",
     "pause",
@@ -105,6 +107,28 @@ pub fn global_bindings(bindings: &Bindings) -> Bindings {
         .collect()
 }
 
+/// What the system did not give the app, for the bar and Settings to say.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyTrouble {
+    pub open: Option<OpenKeyLost>,
+    /// Esc, which stops a task when pressed twice.
+    pub stop: bool,
+}
+
+/// The key named for opening the bar does nothing. `instead`: the other one that does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpenKeyLost {
+    pub keys: String,
+    pub instead: Option<String>,
+}
+
+/// Whether the key named for opening the bar is among those the system `refused`. `second` is `second_open_key`.
+pub fn open_key_lost(bindings: &Bindings, second: Option<&str>, refused: &[String]) -> Option<OpenKeyLost> {
+    let is_refused = |keys: &str| refused.iter().any(|each| each == keys);
+    let keys = bindings.get("toggle").filter(|keys| is_refused(keys))?.clone();
+    Some(OpenKeyLost { keys, instead: second.filter(|keys| !is_refused(keys)).map(str::to_string) })
+}
+
 /// Defaults added or moved after people could set their own keys (Background took ⌘/Ctrl+2; Dry run and Guide moved
 /// to 3 and 4; History on Windows moved to Ctrl+Y). One of them whose keys a person already gave to another action gives way.
 const NEWER_DEFAULTS: [&str; 4] = ["modeBackground", "modeDry", "modeGuide", "history"];
@@ -203,6 +227,21 @@ mod tests {
             let changed = BTreeMap::from([(action.to_string(), keys.to_string())]);
             assert_eq!(second_open_key(Platform::Windows, &resolve(Platform::Windows, &changed)), None, "{action}");
         }
+    }
+
+    #[test]
+    fn a_refused_open_key_is_told_with_the_other_one_that_still_opens_the_bar() {
+        let lost = |platform, refused: &[&str]| {
+            let bindings = defaults(platform);
+            let refused: Vec<String> = refused.iter().map(|keys| keys.to_string()).collect();
+            open_key_lost(&bindings, second_open_key(platform, &bindings), &refused)
+        };
+        let told = |keys: &str, instead: Option<&str>| Some(OpenKeyLost { keys: keys.into(), instead: instead.map(Into::into) });
+        assert_eq!(lost(Platform::Windows, &[]), None);
+        assert_eq!(lost(Platform::Windows, &["Alt+Space"]), told("Alt+Space", Some("Ctrl+Shift+Space")));
+        assert_eq!(lost(Platform::Windows, &["Alt+Space", "Ctrl+Shift+Space"]), told("Alt+Space", None));
+        assert_eq!(lost(Platform::Windows, &["Ctrl+Shift+Space"]), None, "the key the bar names still opens it");
+        assert_eq!(lost(Platform::Mac, &["Alt+Space"]), told("Alt+Space", None));
     }
 
     #[test]

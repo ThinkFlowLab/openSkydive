@@ -3,14 +3,15 @@ import { chosenIn, initialState, isRunning, preferencesIn, voiceActive, type Cho
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
-import type { Platform } from "./core/shortcuts";
+import { readable, type Said } from "./core/said";
+import { NO_KEY_TROUBLE, type KeyTrouble, type Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, LocalModelStatus, Settings } from "./settings/api";
 import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
-import { resolveUiLocale, textIn, type UiLocale } from "./i18n";
+import { resolveUiLocale, type UiLocale } from "./i18n";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
@@ -20,11 +21,12 @@ import { changed } from "./settings/modelPicker";
 import { createWelcomeView, type WelcomeApi } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
+import { attachChips, createChipView, nameButtons, pageChip } from "./ui/chips";
 import { keepBarSized, type Room } from "./ui/barRoom";
 import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
-import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
+import { keyboardNow, PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { TalkReader } from "./ui/talk";
 import { createView, PAGE_SEEING } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
@@ -57,7 +59,7 @@ const voiceKeeperOn = (platform: string): VoiceKeeper | undefined => (voiceSetup
 const keepMode = async (mode: OverlayMode): Promise<void> => void (await tauriShell.invoke("keep_mode", { mode }));
 const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? keepMode : undefined);
 
-const unreadSettings = async (): Promise<string | null> => (await tauriShell.invoke("unread_settings")) as string | null;
+const unreadSettings = async (): Promise<Said | null> => (await tauriShell.invoke("unread_settings")) as Said | null;
 const unreadSettingsOn = (tauri: boolean): typeof unreadSettings | undefined => (tauri ? unreadSettings : undefined);
 
 const settingsNow = async (): Promise<Chosen> => chosenIn((await tauriShell.invoke("get_settings")) as Settings);
@@ -96,11 +98,6 @@ async function startBar(): Promise<void> {
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
   const demoForced = tauri && (await tauriShell.invoke("is_forced_demo")) === true;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
-  let appearance = settings?.appearance ?? "pill";
-  // The popover hangs from the tray icon; a bar at the top can be dragged.
-  const movable = (): boolean => appearance !== "popover";
-  const markMovable = (): void => void (document.documentElement.dataset["movable"] = String(movable()));
-  markMovable();
   const keys = await PanelKeys.load(await shortcutSource());
   const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
@@ -111,12 +108,12 @@ async function startBar(): Promise<void> {
   const locale = (): string => speechLocale(language, navigator.language);
   await endOldDictation(tauri);
   let uiLocale = uiLocaleOf(settings);
-  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale, () => textIn(uiLocale).dictation);
+  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale, () => uiLocale);
   let voice: VoiceLink | null = null;
   const show = createView(
     root,
     (intent) => controller?.handle(intent),
-    () => keys.labels(),
+    () => keys.labels(keyboardNow(document)),
     {
       get available() {
         return speech.available;
@@ -192,7 +189,6 @@ async function startBar(): Promise<void> {
     void listenJson<null>("voice-wanted", () => active.wantVoice());
     talk = new TalkReader(tauriVoiceSetup, settings as Settings, voiceSetupOn(platform) !== null, (picked) => active.setTalk(picked));
     listenJson<Settings>("settings-changed", (next) => {
-      appearance = next.appearance;
       uiLocale = uiLocaleOf(next);
       if (next.language !== language) {
         language = next.language;
@@ -202,7 +198,6 @@ async function startBar(): Promise<void> {
           redraw();
         });
       }
-      markMovable();
       active.handle({ type: "setPreferences", chosen: chosenIn(next) });
       talk.settings(next);
       void keys.reload().then(() => show(active.current));
@@ -211,13 +206,23 @@ async function startBar(): Promise<void> {
     });
     void active.tellUnreadSettings();
     refreshSetupGaps();
+    const hearTrouble = (trouble: KeyTrouble | null): void => {
+      keys.trouble = trouble ?? NO_KEY_TROUBLE;
+      active.setKeyTrouble(keys.trouble);
+    };
+    void listenJson<KeyTrouble>("key-trouble", hearTrouble).then(async () => hearTrouble((await tauriShell.invoke("key_trouble")) as KeyTrouble | null));
   }
   // Panel keys reach this window only while it has the keyboard; the global ones come as "shortcut" events.
   window.addEventListener("keydown", (event) => keys.press(event, active));
   window.addEventListener("keyup", (event) => keys.release(event));
   window.addEventListener("blur", () => keys.forget());
+  // The buttons name only keys that work, which changes with the keyboard. Drawn once the event is over: drawing moves the focus.
+  const nameKeys = (): void => queueMicrotask(redraw);
+  for (const type of ["focus", "blur"]) window.addEventListener(type, nameKeys);
+  for (const type of ["focusin", "focusout"]) root.addEventListener(type, nameKeys);
 
   if (tauri) {
+    nameButtons(root, platform, tauriShell, (told) => void listenJson<[number, number] | null>("bar-pointer", told));
     // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).
     void Promise.all([
       listenJson<RemoteRequest>("remote", (request) => {
@@ -235,7 +240,7 @@ async function startBar(): Promise<void> {
       const intent = routeShortcut(action, active.current);
       if (intent !== null) active.handle(intent);
     });
-    attachBarDrag(root, tauriShell, movable, (run) => requestAnimationFrame(run));
+    attachBarDrag(root, tauriShell, (run) => requestAnimationFrame(run));
     keepBarSized(root, {
       shell: tauriShell,
       page: window,
@@ -244,6 +249,7 @@ async function startBar(): Promise<void> {
       redraw,
     });
   } else {
+    attachChips(root, pageChip(root));
     window.addEventListener("keydown", (event) => {
       if (event.altKey && event.code === "Space") {
         event.preventDefault();
@@ -259,6 +265,10 @@ function startInk(): void {
   listenJson<OverlayState>("overlay-state", show);
 }
 
+function startChip(): void {
+  listenJson<string>("chip", createChipView(document.body));
+}
+
 function startMascot(): void {
   const show = createMascotView(root, tauriShell, (run) => requestAnimationFrame(run));
   show(initialState());
@@ -268,9 +278,9 @@ function startMascot(): void {
 async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   const settings = (await tauriShell.invoke("get_settings")) as Settings;
-  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language), () => textIn(resolveUiLocale(settings.uiLanguage)).dictation);
+  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language), () => uiLocaleOf(settings));
   const pane = params.get("pane");
-  const view = await createSettingsView(root, tauriSettingsApi(platform), pane === null ? "models" : pane, speech.available, speech.reason, speech.onDevice);
+  const view = await createSettingsView(root, tauriSettingsApi(platform), pane === null ? "models" : pane, speech.available, speech.why, speech.onDevice);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
   listenJson<Settings>("settings-changed", (next) => view.update(next));
   await listenJson<boolean>("voice-busy", (on) => view.voiceBusy(on));
@@ -281,50 +291,23 @@ async function startWelcome(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   await createWelcomeView(root, {
     platform: () => platform,
-    permissions: async () => {
-      try {
-        return (await tauriShell.invoke("permission_status")) as Awaited<ReturnType<WelcomeApi["permissions"]>>;
-      } catch (error) {
-        throw new Error(String(error));
-      }
-    },
-    openGuide: async () => void (await tauriShell.invoke("open_permission_guide")),
-    resetPermission: async (permission) => {
-      try {
-        await tauriShell.invoke("reset_permission", { permission });
-      } catch (error) {
-        throw new Error(String(error));
-      }
-    },
+    permissions: () => readable(tauriShell.invoke("permission_status") as ReturnType<WelcomeApi["permissions"]>),
+    openGuide: async () => void (await readable(tauriShell.invoke("open_permission_guide"))),
+    resetPermission: async (permission) => void (await readable(tauriShell.invoke("reset_permission", { permission }))),
     choice: async () => (await tauriShell.invoke("get_settings")) as Settings,
     keyStatus: async (provider, server) => (await tauriShell.invoke("key_status", { provider, server })) as KeyStatus,
-    storeKey: async (variable, key, server) => {
-      try {
-        await tauriShell.invoke("store_key", { variable, key, server });
-      } catch (error) {
-        throw new Error(String(error));
-      }
-    },
+    storeKey: async (variable, key, server) => void (await readable(tauriShell.invoke("store_key", { variable, key, server }))),
     saveModel: async (change) => {
-      try {
-        const settings = (await tauriShell.invoke("get_settings")) as Settings;
-        await tauriShell.invoke("save_settings", { settings: { ...settings, ...changed(settings, change) } });
-      } catch (error) {
-        throw new Error(String(error));
-      }
+      const settings = (await tauriShell.invoke("get_settings")) as Settings;
+      await readable(tauriShell.invoke("save_settings", { settings: { ...settings, ...changed(settings, change) } }));
     },
     openKeyPage,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
+    openKeyTrouble: async () => ((await tauriShell.invoke("key_trouble")) as KeyTrouble | null)?.open ?? null,
     voice: voiceSetupOn(platform),
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
-    checkSetup: async (online) => {
-      try {
-        return (await tauriShell.invoke("check_model_setup", { online })) as LocalModelStatus[];
-      } catch (error) {
-        throw new Error(String(error));
-      }
-    },
+    checkSetup: (online) => readable(tauriShell.invoke("check_model_setup", { online }) as Promise<LocalModelStatus[]>),
     dictation: platform === "mac" || new WebSpeechSource().available,
     close: (open) => void tauriShell.invoke("close_welcome", { open: open === true }),
   });
@@ -333,6 +316,7 @@ async function startWelcome(): Promise<void> {
 const views: Record<string, () => void | Promise<void>> = {
   bar: startBar,
   ink: startInk,
+  chip: startChip,
   mascot: startMascot,
   settings: startSettings,
   welcome: startWelcome,

@@ -37,11 +37,7 @@ export const shownRequest = (request: string, locale: UiLocale): string =>
 export const historyDate = (atMs: number, locale: UiLocale): string => new Date(atMs).toLocaleString(locale === "en" ? [] : locale);
 
 /** What voice could not pass on, with the words it quotes as a sentence. */
-export const alertText = (alert: string): string => {
-  const match = /^没听清，(任务已暂停，)?请再说一遍[:：]\s*(“.+”)$/u.exec(alert);
-  if (match) return `已听到${match[2]}，指令未执行。${match[1] ? "任务已暂停，请重说改动或手动继续。" : "请重说或输入完整指令。"}`;
-  return alert.replace(/“[^”]*”/g, inSentenceCase);
-};
+export const alertText = (alert: string): string => alert.replace(/“[^”]*”/g, inSentenceCase);
 
 /** How long a task took, as shown in History: 12000 ms is "12s", 65000 ms is "1m 5s". */
 function duration(ms: number, locale: UiLocale): string {

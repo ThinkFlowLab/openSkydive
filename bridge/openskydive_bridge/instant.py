@@ -44,6 +44,7 @@ from .foreground import (
     _value,
 )
 from .gate import keys_to_front, takes_over_input
+from .messages import Message
 from .plan_steps import _RISKY_CHORDS, normalize_chord
 from .scope import OneApp, Scope
 
@@ -395,20 +396,13 @@ def _chord(action: str, platform: str) -> str:
     }[action]
 
 
-_LABELS_EN: dict[str, tuple[str, str]] = {
-    "next_tab": ("Switch to next tab", "Switched to the next tab."),
-    "prev_tab": ("Switch to previous tab", "Switched to the previous tab."),
-    "zoom_in": ("Zoom in", "Zoomed in."),
-    "zoom_out": ("Zoom out", "Zoomed out."),
-    "zoom_reset": ("Reset zoom", "Reset zoom."),
-}
-
-_LABELS_ZH: dict[str, tuple[str, str]] = {
-    "next_tab": ("切换到下一个标签页", "已切换到下一个标签页。"),
-    "prev_tab": ("切换到上一个标签页", "已切换到上一个标签页。"),
-    "zoom_in": ("放大页面", "已放大。"),
-    "zoom_out": ("缩小页面", "已缩小。"),
-    "zoom_reset": ("恢复默认大小", "已恢复默认大小。"),
+# Each action's title and what is said once it was seen to work: the code in ``step`` and ``done``, and the words in Chinese.
+_LABELS: dict[str, tuple[str, str, str]] = {
+    "next_tab": ("nextTab", "切换到下一个标签页", "已切换到下一个标签页。"),
+    "prev_tab": ("previousTab", "切换到上一个标签页", "已切换到上一个标签页。"),
+    "zoom_in": ("zoomIn", "放大页面", "已放大。"),
+    "zoom_out": ("zoomOut", "缩小页面", "已缩小。"),
+    "zoom_reset": ("zoomReset", "恢复默认大小", "已恢复默认大小。"),
 }
 
 
@@ -418,18 +412,18 @@ def _use_zh(intent: Intent, language: str | None) -> bool:
     return intent.cjk
 
 
-def target_matches(bound: Target, current: Target | None, scope: Scope) -> str | None:
+def target_matches(bound: Target, current: Target | None, scope: Scope) -> Message | None:
     """Verify ``current`` still names the exact ``bound`` window, title, and scope; else return refusal note."""
     if current is None:
-        return "Not run: the target window could not be verified before sending the shortcut."
+        return Message("done.windowUnread")
     if current.app.casefold() != bound.app.casefold() or current.window != bound.window:
-        return "Not run: the target window changed before the shortcut was sent."
+        return Message("done.windowChanged")
     if bound.title is not None and current.title != bound.title:
-        return "Not run: the target window title changed before the shortcut was sent."
+        return Message("done.titleChanged")
     if bound.visible_count is not None and current.visible_count != bound.visible_count:
-        return "Not run: the browser windows changed before the shortcut was sent."
+        return Message("done.windowsChanged")
     if isinstance(scope, OneApp) and current.app.casefold() != scope.name.casefold():
-        return "Not run: Private mode shares another app than the target window."
+        return Message("done.otherApp")
     return None
 
 
@@ -607,21 +601,16 @@ def _build_one_app_code(app_name: str, chord: str, title: str | None) -> str:
     return "\n".join(lines)
 
 
-def abort_message(code: str, *, cjk: bool = False) -> str:
+def abort_message(code: str, *, cjk: bool = False) -> Message:
     """Human-readable refusal message for an in-script window-binding abort."""
-    if cjk:
-        return {
-            "incomplete": "未执行：窗口列表不完整，未能安全确认目标窗口。",
-            "missing": "未执行：目标浏览器窗口已不存在。",
-            "not_foreground": "未执行：浏览器已不在前台，已停止发送快捷键。",
-            "ambiguous": "未执行：检测到多个匹配窗口，无法唯一确定目标窗口。",
-        }.get(code, "未执行：未能确认目标浏览器窗口。")
-    return {
-        "incomplete": "Not run: browser window lookup was incomplete; nothing was sent.",
-        "missing": "Not run: the target browser window is no longer available.",
-        "not_foreground": "Not run: the target browser is no longer in the foreground; nothing was sent.",
-        "ambiguous": "Not run: multiple browser windows matched; could not bind the exact window safely.",
-    }.get(code, "Not run: could not verify the target browser window.")
+    name, chinese = {
+        "incomplete": ("incomplete", "未执行：窗口列表不完整，未能安全确认目标窗口。"),
+        "missing": ("missing", "未执行：目标浏览器窗口已不存在。"),
+        "not_foreground": ("notInFront", "未执行：浏览器已不在前台，已停止发送快捷键。"),
+        "ambiguous": ("ambiguous", "未执行：检测到多个匹配窗口，无法唯一确定目标窗口。"),
+    }.get(code, ("unsure", "未执行：未能确认目标浏览器窗口。"))
+    message = Message(f"done.{name}")
+    return message.worded(chinese) if cjk else message
 
 
 def build_step(
@@ -695,11 +684,16 @@ def build_step(
         return None
 
     zh = _use_zh(intent, language)
-    labels = _LABELS_ZH if zh else _LABELS_EN
-    title, verified_summary = labels[intent.action]
-    sent_summary = "已发送快捷键。" if zh else "Shortcut sent."
-    dry_summary = f"预览完成：{title}（未执行）。" if zh else f"Dry run: {title} (nothing clicked or pressed)."
-    skipped_summary = f"已跳过：{title}。" if zh else f"Skipped: {title}."
+    name, title_zh, verified_zh = _LABELS[intent.action]
+    title, verified_summary = Message(f"step.{name}"), Message(f"done.{name}")
+    if zh:
+        title, verified_summary = title.worded(title_zh), verified_summary.worded(verified_zh)
+    sent_summary = Message("done.shortcutSent")
+    dry_summary, skipped_summary = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    if zh:
+        sent_summary = sent_summary.worded("已发送快捷键。")
+        dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
+        skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
     risky = normalize_chord(chord) in _RISKY_CHORDS
 
     bound = Target(

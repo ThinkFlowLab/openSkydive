@@ -24,7 +24,7 @@ pub enum Ring {
     Blue,
     /// A dry run: nothing is clicked, so a paler edge.
     Dry,
-    /// Your move: paused, asking, or just undone.
+    /// Your move: paused or asking.
     Amber,
     #[default]
     None,

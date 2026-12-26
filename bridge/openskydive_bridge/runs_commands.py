@@ -29,8 +29,10 @@ import sys
 import unicodedata
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from functools import reduce
 from typing import Callable, Iterable
 
+from .messages import Message
 from .code_apps import FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
 
 log = logging.getLogger(__name__)
@@ -86,7 +88,7 @@ Reader = Callable[[], Apps]
 """Reads ``Apps``. Runs off the event loop, before every step that sends input: it must be quick (tens of ms)."""
 
 _ENTER = frozenset({"enter", "return"})
-NOT_SHOWN = "text that cannot be shown before it runs"
+NOT_SHOWN = Message("ask.hidden")
 # Shortcuts that paste: the question says that it does not show the clipboard's text (which is not read for it).
 _PASTES = frozenset({frozenset({"super", "v"}), frozenset({"ctrl", "v"}), frozenset({"ctrl", "shift", "v"}),
                      frozenset({"shift", "insert"})})
@@ -96,7 +98,7 @@ _WINDOW = re.compile(r'''^Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: ("(?:[^"\\]|\
                      r'''computer\.app\((['"])((?:instance|application):[^'"\s]+)\2\)\.read\(window=\d+\)\.$''', re.M)
 # Shortcuts that work on the text where it is. Any other may open something: a pane, a palette, a dialog.
 _EDITING = frozenset(chord(f"{one}+{key}") for one in ("cmd", "ctrl") for key in "acsvxz")
-SOME_APP = "an app that may run it as a command"
+SOME_APP = Message("ask.someApp")
 # Roles of an element that a click only puts the focus or the cursor in; any other (a button, a menu item) may act.
 _CLICK_IS_FOCUS = ("text area", "text field", "edit", "text entry", "text", "static text", "document", "scroll area",
                    "scroll pane", "group", "pane", "window", "terminal", "tab", "tab item", "radio button")
@@ -106,10 +108,15 @@ _CLICK_IS_FOCUS = ("text area", "text field", "edit", "text entry", "text", "sta
 class Found:
     """What a step would run, for the question about it."""
 
-    question: str | None  # the question's words in place of the step's title; None: the title, with ``note``
-    note: str
+    question: Message | None  # the question's words in place of the step's title; None: ``about`` the title
+    where: str
     sites: list[Site] = field(default_factory=list)
     more: bool = False  # the step sends other input too, which ``question`` does not tell of
+
+    def about(self, step: str) -> Message:
+        """The step's title with where it may run something that cannot be shown."""
+        note = Message("ask.inSomeApp", step=step) if self.where == SOME_APP else Message("ask.inApp", step=step, where=self.where)
+        return note if step else note.worded(note.strip())
 
 
 class CommandInput:
@@ -282,30 +289,35 @@ class CommandInput:
     def _question(self, sites: list[Site], reading: Reading, apps: Apps) -> Found:
         where = self._where(sites, reading, apps)
         typed = [site for site in sites if site.method in TYPES]
-        note = f"(in {where}, which can run commands; what would run is not shown here)"
-        if where == SOME_APP:
-            note = f"(in {SOME_APP}; what would run is not shown here)"
         if not typed:
-            return Found(None, note, sites)
+            return Found(None, where, sites)
         straight = _straight(reading.code, waits=True)
-        # A click may paste or press Run, a drop leaves its text or path there: neither can be shown.
-        more = "" if len(typed) == len(sites) else ", and what a click or a drop runs there, which is not shown here"
-        if not straight:
-            more += (" (the code decides whether and how often it runs)" if len(typed) == 1 else
-                     " (the code decides which of these run, how often and in what order)")
         if len(typed) == 1 and typed[0].method == "press_key" and typed[0].text is not None:
-            pasted = " and paste text that is not shown here" if chord(typed[0].text) in _PASTES else ""
-            return Found(f"Press {self._fit(typed[0].text)} in {where}{pasted}{more}", note, sites)
+            press = "ask.pressPaste" if chord(typed[0].text) in _PASTES else "ask.press"
+            question = Message(press, key=self._fit(typed[0].text), where=where)
+        else:
+            question = self._runs_what(typed, reading, apps, straight)
+        # A click may paste or press Run, a drop leaves its text or path there: neither can be shown.
+        if len(typed) != len(sites):
+            question = Message("ask.andClick", step=question)
+        if not straight:
+            question = Message("ask.codeDecides" if len(typed) == 1 else "ask.codeDecidesWhich", step=question)
+        if any(site.method == "paste" and len((site.text or "").splitlines()) > 1 for site in typed):
+            question = Message("ask.lineByLine", step=question)
+        return Found(question, where, sites)
+
+    def _runs_what(self, typed: list[Site], reading: Reading, apps: Apps, straight: bool) -> Message:
         groups: list[tuple[str, list[str | None]]] = []  # what goes to one app in a row, app by app
         for site in typed:
             place = self._where([site], reading, apps)
             if not groups or groups[-1][0] != place:
                 groups.append((place, []))
             groups[-1][1].append(_shown(site))
-        shown = "; then in ".join(f"{place}: {self._command(parts, straight)}" for place, parts in groups)
-        if any(site.method == "paste" and len((site.text or "").splitlines()) > 1 for site in typed):
-            more += " (some programs run each line at once, and that cannot be stopped midway)"
-        return Found(f"Run in {shown}{more}", note, sites)
+        (place, parts), *later = groups
+        question = Message("ask.run", where=place, what=self._command(parts, straight))
+        for place, parts in later:
+            question = Message("ask.runThen", before=question, where=place, what=self._command(parts, straight))
+        return question
 
     def _command(self, parts: list[str | None], straight: bool) -> str:
         """The texts typed in a row. As one command only where they are sure to be typed so, with nothing between."""
@@ -318,7 +330,7 @@ class CommandInput:
         if not straight and None in shown:  # in no order anyway
             shown = [part for part in shown if part] + [None]
         words = [NOT_SHOWN if part is None else f'"{self._fit(part)}"' for part in shown or [None]]
-        return (", then " if straight else ", ").join(words)
+        return reduce(lambda before, what: Message("ask.then" if straight else "ask.also", before=before, what=what), words)
 
     def _where(self, sites: list[Site], reading: Reading, apps: Apps) -> str:
         named = [app for site in sites for app in self._targets(site, reading)]

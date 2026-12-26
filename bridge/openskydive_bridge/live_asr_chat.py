@@ -23,6 +23,7 @@ import httpx
 from . import local_words
 from .live_port import ONE_HEARING, LiveEvent, OnEvent
 from .live_qwen import PROGRESS_NOTE, TaskRules
+from .messages import Message
 
 log = logging.getLogger(__name__)
 API_BASE_VARIABLE, CHAT_MODEL_VARIABLE = "OPENSKYDIVE_LIVE_CHAT_API_BASE", "OPENSKYDIVE_LIVE_CHAT_MODEL"
@@ -185,7 +186,7 @@ def _failure(error: Exception, server: Server) -> list[LiveEvent]:
     """The person is told what failed. A remote server may bill a request it took and gave no usable answer to."""
     refused = isinstance(error, (httpx.HTTPStatusError, httpx.ConnectError))
     why = f"HTTP {error.response.status_code}" if isinstance(error, httpx.HTTPStatusError) else type(error).__name__
-    closed = LiveEvent("closed", text=f"Your chat server gave no usable answer ({why})", reason=f"chat_error:{why}")
+    closed = LiveEvent("closed", text=Message("voiceLink.chatServer", why=why), reason=f"chat_error:{why}")
     return [closed] if refused or server.loopback else [LiveEvent("usage", usd=UNPRICED_REMOTE_USD), closed]
 
 

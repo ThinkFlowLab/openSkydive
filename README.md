@@ -422,7 +422,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **[Any model](docs/models.md).** OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio, or any
   OpenAI-compatible server.
 - **[MCP server](docs/mcp.md).** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
-- **[Your layout](docs/using.md#appearance).** The bar opens at the top of the screen or under the menu bar icon, and
+- **[Your layout](docs/using.md#appearance).** The bar opens at the top of the screen and goes where you drag it, and
   Glide the mascot sits in a corner until you turn it off.
 - **Local history.** Finished tasks are listed on your computer, with no screenshots. **History** in the panel shows
   each one in full and puts its request back in the box to edit.
@@ -527,7 +527,7 @@ fully on the Mac.
 ## What leaves your computer
 
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
-  in. Outside Private mode it also gets the names of running apps, and of installed apps when an app is not found.
+  in. Outside Private mode it also gets the names of running apps, on Windows of your default browser, and of installed apps when an app is not found.
   On Windows, also only outside Private mode, after each action that can open something it gets the names of up to three other apps that newly show
   a window, each with up to two window titles.
   With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address.

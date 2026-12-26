@@ -52,6 +52,7 @@ from typing import Any, Awaitable, Callable, Protocol
 from . import driver_options
 from .authorizer import Agreement
 from .hands_off import HandsOff
+from .messages import Message
 from .locate import MIN_SCORE, locate_with
 from .locate_model import Backend
 from .pixels import Unreadable, decode
@@ -432,10 +433,8 @@ class WatchAndClick:
         # The agreement: the bridge holds every click to this control's box (with AREA_SLACK), this app, the count and
         # the time, and keeps it until a pause, a stop, a new instruction, the loop's end or the task's.
         token = Agreement(app, allowed, most, float("inf"), self._clock, window=window[0])
-        question = (f"Click {quoted(target)} in {app} at ({x}, {y}), where the picture shows {asked.describe()}, "
-                    f"up to {most} times within {seconds:g} s. This is the local model's best candidate (it "
-                    "gives one even when the target is not there). It clicks only this control, in this place, "
-                    "and stops when it changes or you use the mouse or keyboard")
+        question = Message("ask.clickSame", target=quoted(target), app=app, x=x, y=y, shown=asked.describe(), most=most,
+                           seconds=f"{seconds:g}")
         note = await self._authorize(question, click_code(app, x, y, window[0]), always_ask=True, repeat=token)
         if note is not None:
             record.update(clicks=0, ended="refused")

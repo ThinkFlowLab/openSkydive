@@ -13,6 +13,7 @@ from collections.abc import Iterator, Mapping
 from urllib.request import getproxies
 
 from .live_port import INSTRUCTIONS, LiveEvent, ServerError
+from .messages import Message, sentence_of, with_says
 from .model_config import ConfigError
 from .realtime_backend import create_backend
 from .voice_refusal import NO_CREDIT, TOO_MANY, refusal
@@ -105,45 +106,39 @@ def _refused(provider: str, kind: str) -> str:
     """What is said of a refusal whose reason is known; "" for any other."""
     name = NAMES[provider]
     said = {
-        BAD_KEY: f"{name} refused the key. Paste a new one, or check that it may use this voice.",
-        NO_ACCESS: f"{name} refused access. Check the workspace ID, and that your key may use this voice.",
-        NO_CREDIT: refused_because(provider, NO_CREDIT) or f"Your {name} account has no credit left.",
-        TOO_MANY: f"{name} is limiting your requests. Wait a minute and try again.",
+        BAD_KEY: Message("voiceLink.badKey", provider=name),
+        NO_ACCESS: Message("voiceLink.noAccess", provider=name),
+        NO_CREDIT: refused_because(provider, NO_CREDIT) or Message("voiceLink.noCredit", provider=name),
+        TOO_MANY: Message("voiceLink.limited", provider=name),
     }
     return said.get(kind, "")
 
 
 def _unanswered(provider: str, causes: list[BaseException]) -> str:
-    proxied = any(getproxies().get(scheme) for scheme in ("socks", "https", "http", "all"))
-    places = ["the proxy this computer uses"] * proxied + ["the network"]
-    if any(isinstance(cause, TimeoutError) for cause in causes):
-        return f"{NAMES[provider]} did not answer in time. Check {_listed(places)}{',' * proxied} and try again."
-    if provider == "qwen":
-        places += ["the region", "the workspace ID"]
-    return f"Could not reach {NAMES[provider]}. Check {_listed(places)}."
-
-
-def _listed(places: list[str]) -> str:
-    return " and ".join(filter(None, (", ".join(places[:-1]), places[-1])))
+    proxied = "Proxy" if any(getproxies().get(scheme) for scheme in ("socks", "https", "http", "all")) else ""
+    late = any(isinstance(cause, TimeoutError) for cause in causes)
+    what = "late" if late else "unreachedRegion" if provider == "qwen" else "unreached"
+    return Message(f"voiceLink.{what}{proxied}", provider=NAMES[provider])
 
 
 def why(provider: str, error: Exception) -> str:
     if isinstance(error, ConfigError):
-        return str(error)
+        return sentence_of(error)
     causes = list(_causes(error))
     if known := _refused(provider, kind(provider, error)):
         return known
     code = next((code for cause in causes for code in _codes(cause) if code), "")
     if not code:
         return _unanswered(provider, causes)
-    shown = f" ({code})" if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", code) else ""
-    return f"{NAMES[provider]} refused the connection{shown}."
+    if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", code):
+        return Message("voiceLink.refusedCode", provider=NAMES[provider], code=code)
+    return Message("voiceLink.refused", provider=NAMES[provider])
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m openskydive_bridge.voice_check")
     parser.add_argument("provider", choices=[*sorted(NAMES), "qwen-omni"])
-    print(json.dumps({"problem": asyncio.run(problem(parser.parse_args(argv).provider, os.environ))}))
+    print(json.dumps(with_says({"problem": asyncio.run(problem(parser.parse_args(argv).provider, os.environ))}, str)))
     return 0
 
 

@@ -8,7 +8,6 @@ let empty: HTMLElement;
 let stop: HTMLButtonElement;
 let calls: Call[];
 let frames: (() => void)[];
-let movable: boolean;
 const nextFrame = (): void => frames.splice(0).forEach((run) => run());
 /** A pointer event; a move reports the main button held unless `buttons` says otherwise. */
 const pointer = (target: Element, type: string, screenX: number, screenY: number, buttons = type === "pointermove" ? 1 : 0): void => {
@@ -23,11 +22,9 @@ beforeEach(() => {
   stop = root.querySelector("button") as HTMLButtonElement;
   calls = [];
   frames = [];
-  movable = true;
   attachBarDrag(
     root,
     { invoke: async (command, args) => void calls.push([command, args]) },
-    () => movable,
     (run) => frames.push(run),
   );
 });
@@ -128,15 +125,6 @@ describe("dragging the bar", () => {
     expect(errors).toEqual([]);
     expect(names()).toEqual(["begin_bar_drag", "drag_bar", "end_bar_drag"]);
   });
-
-  it("does nothing in a style that cannot move", () => {
-    movable = false;
-    pointer(empty, "pointerdown", 100, 100);
-    pointer(root, "pointermove", 160, 100);
-    empty.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    nextFrame();
-    expect(calls).toEqual([]);
-  });
 });
 
 describe("resetting the bar", () => {
@@ -145,8 +133,29 @@ describe("resetting the bar", () => {
     expect(calls).toEqual([["reset_bar_spot", undefined]]);
   });
 
+  it("stays where it is when the first press of the double-click changed the bar", () => {
+    pointer(empty, "pointerdown", 100, 100);
+    empty.remove();
+    pointer(root, "pointerdown", 100, 100);
+    root.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(calls).toEqual([]);
+  });
+
   it("leaves a double-click on a button alone", () => {
     stop.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(calls).toEqual([]);
+  });
+});
+
+describe("a click on the bar", () => {
+  it.each([[160, false], [101, true]])("goes through where the pointer let go at %d, unless that ended a drag", (x, through) => {
+    const clicked: (string | null)[] = [];
+    for (const part of [empty, stop]) part.addEventListener("click", () => clicked.push(part.textContent));
+    pointer(empty, "pointerdown", 100, 100);
+    pointer(root, "pointermove", x, 100);
+    pointer(root, "pointerup", x, 100);
+    empty.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    stop.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(clicked).toEqual(through ? ["Working", "Stop"] : ["Stop"]);
   });
 });

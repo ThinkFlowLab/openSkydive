@@ -16,6 +16,7 @@ from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
 from .foreground import app_shower, bar_in_front_reader, desktop_foreground
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
+from .messages import sentence_of
 from .pointer import desktop_bounds, screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
@@ -87,7 +88,7 @@ def _agent(args, session):
     except ValueError as error:
         # A misspelt choice runs no agent, and says so on every task: it does not run the other agent without a word.
         print(f"openSkydive bridge: {error}", file=sys.stderr, flush=True)
-        return Refused(str(error))
+        return Refused(sentence_of(error))
     other_apps = args.private_app is None
     if jiuwen:
         return JiuwenAgent(_agent_env(args), session.brain if session else None, other_apps=other_apps)

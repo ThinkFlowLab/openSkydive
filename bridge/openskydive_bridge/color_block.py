@@ -20,6 +20,8 @@ from dataclasses import dataclass
 
 from PIL import ImageStat
 
+from .messages import Message
+
 TOLERANCE = 24  # per channel, from the point's colour, for a pixel to be in the block
 SPREAD = 18.0  # per channel standard deviation over the block's box
 COLOUR = 30  # per channel, the block's median from the swatch
@@ -60,7 +62,7 @@ class Block:
     def describe(self) -> str:
         width, height = self.size
         r, g, b = self.colour
-        return f"a block of about {width}x{height} px of colour #{r:02x}{g:02x}{b:02x}"
+        return Message("ask.block", width=width, height=height, colour=f"#{r:02x}{g:02x}{b:02x}")
 
 
 def grow(image, x: int, y: int, bound: Box) -> Block | Why:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Chosen, followedUp, handsPause, adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { type Chosen, followedUp, handsPause, adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, taskMode, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -175,10 +175,6 @@ describe("pause, confirm and undo", () => {
     expect(state).toMatchObject({ phase: "thinking", confirm: null });
   });
 
-  it("says what was undone", () => {
-    const state = reduce(working(), { type: "undone", task: "t1", summary: "Moved 3 files back to Downloads" });
-    expect(state).toMatchObject({ phase: "undone", message: "Moved 3 files back to Downloads" });
-  });
 });
 
 describe("a question that holds a command", () => {
@@ -186,10 +182,10 @@ describe("a question that holds a command", () => {
   const seen: OverlayInput = { type: "ui/partSeen", id: "c3", part: "question" };
   const working = (): OverlayState => reduce(submitted(), { type: "step", task: "t1", n: 1, title: "Look", dry: false });
 
-  it("opens the panel and cannot be allowed until all of it was in view there", () => {
-    const pill = { ...working(), view: "pill" as const };
-    const open = reduce(pill, ask);
-    expect(open.view).toBe("panel");
+  it("waits in the pill and cannot be allowed until all of it was in view in the panel", () => {
+    const asked = reduce({ ...working(), view: "pill" }, ask);
+    expect([asked.view, canAllow(asked), reduce(asked, { type: "ui/answer", allow: true })]).toEqual(["pill", false, asked]);
+    const open = reduce(asked, { type: "ui/open" });
     expect(canAllow(open)).toBe(false);
     expect(reduce(open, { type: "ui/answer", allow: true })).toBe(open);
     const read = reduce(open, seen);
@@ -217,7 +213,8 @@ describe("a question's picture", () => {
     reduce(submitted(), { type: "step", task: "t1", n: 1, title: "Watching the window", dry: false });
   const ask = (preview?: unknown): OverlayInput =>
     ({ type: "confirm", task: "t1", id: "c1", question: "Allow clicks in this area?", allow: "Allow", preview }) as OverlayInput;
-  const asked = (): OverlayState => reduce(working(), ask(PNG));
+  /** The person opens the bar for it. */
+  const asked = (preview: unknown = PNG): OverlayState => run([ask(preview), { type: "ui/open" }], working());
   const SEE_ALL: OverlayInput[] = [
     { type: "ui/partSeen", id: "c1", part: "picture" },
     { type: "ui/partSeen", id: "c1", part: "question" },
@@ -246,7 +243,7 @@ describe("a question's picture", () => {
     ["the parser's mark for one that may not be shown", ""],
     ["null", null],
   ])("drops %s, and asks without any way to allow", (_name, preview) => {
-    const state = reduce(working(), ask(preview));
+    const state = asked(preview);
     expect(state).toMatchObject({
       phase: "confirm",
       view: "panel",
@@ -272,7 +269,7 @@ describe("a question's picture", () => {
 
   it("waits until the picture, the question with its limits and the window's text have each been in view", () => {
     const withText = reduce(working(), { ...(ask(PNG) as object), screen_text: ["Row 3"] } as OverlayInput);
-    let state = reduce(withText, { type: "ui/pictureShown", id: "c1" });
+    let state = run([{ type: "ui/open" }, { type: "ui/pictureShown", id: "c1" }], withText);
     for (const part of ["picture", "question"] as const) {
       state = reduce(state, { type: "ui/partSeen", id: "c1", part });
       expect(canAllow(state)).toBe(false);
@@ -339,11 +336,11 @@ describe("a question's picture", () => {
     expect(run(inputs, asked()).view).toBe("pill");
   });
 
-  it("stays in the panel after it is answered when the panel was open before, or the person chose it since", () => {
+  it("stays in the panel after it is answered when the panel was open before, and goes back to the pill it was opened from", () => {
     const opened = reduce(working(), { type: "ui/open" });
     expect(reduce(reduce(opened, ask(PNG)), { type: "ui/answer", allow: false }).view).toBe("panel");
-    const chosen = run([{ type: "ui/close" }, { type: "ui/open" }, { type: "ui/answer", allow: false }], asked());
-    expect(chosen.view).toBe("panel");
+    const again = run([{ type: "ui/close" }, { type: "ui/open" }, { type: "ui/answer", allow: false }], asked());
+    expect(again.view).toBe("pill");
     const collapsed = run([{ type: "ui/close" }, { type: "ui/answer", allow: false }], asked());
     expect(collapsed.view).toBe("pill");
   });
@@ -370,10 +367,9 @@ describe("a question's picture", () => {
     expect(reduce(plain, { type: "ui/pictureFailed", id: "c1" })).toBe(plain);
   });
 
-  it("opens the panel for a question with a picture, and leaves the view alone for one without", () => {
-    expect(working().view).toBe("pill");
-    expect(asked().view).toBe("panel");
-    expect(reduce(working(), ask()).view).toBe("pill");
+  it("leaves the view alone, and lets only one without a picture be allowed in the pill", () => {
+    expect([working(), reduce(working(), ask(PNG)), reduce(working(), ask())].map(({ view }) => view)).toEqual(["pill", "pill", "pill"]);
+    expect(canAllow(reduce(working(), ask(PNG)))).toBe(false);
     expect(canAllow(reduce(working(), ask()))).toBe(true);
   });
 
@@ -398,7 +394,6 @@ describe("a question's picture", () => {
     ["the task fails", { type: "failed", task: "t1", reason: "The window closed", detail: "" }],
     ["the agent moves on without an answer", { type: "thinking", task: "t1" }],
     ["a step comes", { type: "step", task: "t1", n: 2, title: "Clicking", dry: false }],
-    ["an undo comes", { type: "undone", task: "t1", summary: "Undid it" }],
   ])("is let go when %s", (_name, input) => {
     const state = reduce(asked(), input);
     expect(state.confirm).toBeNull();
@@ -502,7 +497,7 @@ it("starts the next guide at its first pointer", () => {
 });
 
 it("goes by the pause setting its task began with: a change counts from the next one", () => {
-  const chosen = { sharing: { kind: "all" }, defaultView: "pill", pauseOnInput: false } as unknown as Chosen;
+  const chosen = { sharing: { kind: "all" }, pauseOnInput: false } as unknown as Chosen;
   const changed = reduce(submitted(), { type: "ui/setPreferences", chosen });
   expect([handsPause(initialState()), handsPause(submitted()), handsPause(changed)]).toEqual([true, true, true]);
   const next = run([{ type: "done", task: "t1", summary: "ok", steps: 1 }, { type: "ui/open" }, { type: "ui/submit", task: "t2", text: "More", at: 1 }], changed);
@@ -675,11 +670,6 @@ describe("two views: the pill and the panel", () => {
     expect(submitted()).toMatchObject({ view: "pill", focused: false });
   });
 
-  it("goes to the panel instead when that is the chosen view", () => {
-    const state = run([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "x", at: 0 }], initialState({ defaultView: "panel" }));
-    expect(state).toMatchObject({ view: "panel", focused: false });
-  });
-
   it("expands a running task into the panel and takes the keyboard when opened", () => {
     expect(reduce(submitted(), { type: "ui/open" })).toMatchObject({ phase: "thinking", view: "panel", focused: true });
   });
@@ -721,10 +711,6 @@ describe("two views: the pill and the panel", () => {
     expect(fresh.turns).toEqual([]);
   });
 
-  it("changes the chosen view from settings", () => {
-    const chosen = { defaultView: "panel", sharing: { kind: "all" } } as const;
-    expect(reduce(initialState(), { type: "ui/setPreferences", chosen }).defaultView).toBe("panel");
-  });
 });
 
 describe("preferences from settings", () => {
@@ -734,12 +720,18 @@ describe("preferences from settings", () => {
 });
 
 describe("a task that ran before the page was loaded", () => {
+  it("that ran a plan for real clicks, and the person's mode still plans", () => {
+    const shown = reduce(initialState({ mode: "dry" }), { type: "ui/pickUp", task: "t1", text: "Export", at: 0, fromAgent: false, mode: "act" });
+    expect([taskMode(shown), shown.mode]).toEqual(["act", "dry"]);
+    expect(reduce(reduce(shown, { type: "done", task: "t1", summary: "ok", steps: 1 }), { type: "ui/dismiss" }).mode).toBe("dry");
+  });
+
   const pickUp = { type: "ui/pickUp", task: "t1", text: "Export", at: 1_000, fromAgent: true, mode: "background" } as const;
 
   it("runs on the bar as it did, without taking the keyboard", () => {
-    const shown = reduce(initialState({ defaultView: "panel", sharing: { kind: "app", app: "Mail" } }), pickUp);
+    const shown = reduce(initialState({ sharing: { kind: "app", app: "Mail" } }), pickUp);
     expect(shown).toMatchObject({ phase: "thinking", task: "t1", request: "Export", mode: "act", agentsMode: "background", startedAt: 1_000 });
-    expect(shown).toMatchObject({ fromAgent: true, shared: "Mail", focused: false, view: "panel", followUp: false });
+    expect(shown).toMatchObject({ fromAgent: true, shared: "Mail", focused: false, view: "pill", followUp: false });
     expect(reduce(shown, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }).phase).toBe("working");
   });
 
@@ -774,10 +766,10 @@ describe("private mode", () => {
   describe("because the settings could not be read", () => {
     const unread = { type: "ui/settingsUnread", detail: "Private mode is on. A copy is kept." } as const;
 
-    it("says so in the panel until it is dismissed, without taking the keyboard", () => {
+    it("says so in the small bar until it is dismissed, without taking the keyboard", () => {
       const told = reduce(initialState({ sharing: { kind: "unpicked" } }), unread);
       const said = { phase: "failed", message: "Your settings could not be read", detail: unread.detail };
-      expect(told).toMatchObject({ ...said, view: "panel", focused: false, sharing: { kind: "unpicked" } });
+      expect(told).toMatchObject({ ...said, view: "pill", focused: false, sharing: { kind: "unpicked" } });
       expect(reduce(told, { type: "ui/settle" })).toMatchObject(said);
       expect(reduce(told, { type: "ui/dismiss" }).phase).toBe("idle");
       expect(submit(told).message).toBe("Pick the app to share");
@@ -785,7 +777,7 @@ describe("private mode", () => {
 
     it("keeps typed words and the keyboard where the person had them", () => {
       const typing = reduce(reduce(initialState(), { type: "ui/open" }), { type: "ui/typed", text: "Reply to" });
-      expect(reduce(typing, unread)).toMatchObject({ phase: "failed", draft: "Reply to", focused: true, invited: true });
+      expect(reduce(typing, unread)).toMatchObject({ phase: "failed", view: "panel", draft: "Reply to", focused: true, invited: true });
     });
 
     it("keeps the conversation a stopped task left to follow up", () => {
@@ -796,7 +788,7 @@ describe("private mode", () => {
   });
 
   it("keeps the app a task shares when the setting changes while it runs", () => {
-    const chosen = { defaultView: "pill", sharing: { kind: "all" } } as const;
+    const chosen = { sharing: { kind: "all" } } as const;
     const running = reduce(submit(initialState({ sharing: mail })), { type: "ui/setPreferences", chosen });
     expect(running.shared).toBe("Mail");
     const next = submit(reduce(running, { type: "ui/stop" }));
@@ -804,31 +796,29 @@ describe("private mode", () => {
   });
 
   it("starts from the stored settings, or from its own defaults when there are none", () => {
-    const stored = { micOn: false, defaultView: "panel", privateMode: true, privateApp: "Mail" } as const;
-    expect(preferencesIn(stored)).toEqual({ micOn: false, mode: "act", defaultView: "panel", sharing: mail, voiceApprovals: true, voicePictures: {} });
+    const stored = { micOn: false, privateMode: true, privateApp: "Mail" } as const;
+    expect(preferencesIn(stored)).toEqual({ micOn: false, mode: "act", sharing: mail, voiceApprovals: true, voicePictures: {} });
     expect(preferencesIn(null)).toEqual({});
   });
 
   it("starts in the mode the person last picked", () => {
-    const stored = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, mode: "dry" } as const;
+    const stored = { micOn: true, privateMode: false, privateApp: null, mode: "dry" } as const;
     expect(initialState(preferencesIn(stored)).mode).toBe("dry");
   });
 
   it("reads the setting: off shares every app, on with no pick shares none yet", () => {
     const sharing = (privateMode: boolean, privateApp: string | null) =>
-      chosenIn({ micOn: true, defaultView: "panel", privateMode, privateApp }).sharing;
+      chosenIn({ micOn: true, privateMode, privateApp }).sharing;
     expect(sharing(false, "Mail")).toEqual({ kind: "all" });
     expect(sharing(true, null)).toEqual({ kind: "unpicked" });
     expect(sharing(true, "")).toEqual({ kind: "unpicked" });
     expect(sharing(true, "Mail")).toEqual(mail);
-    expect(chosenIn({ micOn: true, defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
   });
 
   it("tracks Demo mode, forced Demo, and pauseOnInput across settings and task resets", () => {
     const demo = chosenIn({
       micOn: true,
-      defaultView: "pill",
-      privateMode: false,
+          privateMode: false,
       privateApp: null,
       pauseOnInput: false,
       model: { provider: "demo", model: "scripted" },
@@ -837,8 +827,7 @@ describe("private mode", () => {
     expect(demo.pauseOnInput).toBe(false);
     const real = chosenIn({
       micOn: true,
-      defaultView: "pill",
-      privateMode: false,
+          privateMode: false,
       privateApp: null,
       pauseOnInput: true,
       model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
@@ -854,8 +843,7 @@ describe("private mode", () => {
   it("tracks setupGaps and uiLocale across settings updates and resets to idle", () => {
     const zh = chosenIn({
       micOn: true,
-      defaultView: "pill",
-      privateMode: false,
+          privateMode: false,
       privateApp: null,
       uiLanguage: "zh-CN",
       language: "en",
@@ -1170,7 +1158,7 @@ describe("the request cloud voice queued", () => {
   it("keeps why voice ended when the next bridge says that voice is off", () => {
     const off = { type: "live_voice", on: false, connected: false, spent_usd: 0 } as const;
     const lost = "Voice stopped with the agent. Turn Cloud voice on again.";
-    const ended = run([voiceOn, { ...off, reason: lost }]);
+    const ended = run([voiceOn, { ...off, reason: lost, say: { reason: { code: "bar.said.voiceLost", values: {} } } }]);
     expect(reduce(ended, { ...off, reason: "" }).liveVoice.note).toBe(lost);
     expect(reduce(ended, { ...off, reason: "Not available." }).liveVoice.note).toBe("Not available.");
     expect(reduce(ended, voiceOn).liveVoice.note).toBe("");
@@ -1189,7 +1177,9 @@ describe("the request cloud voice queued", () => {
     expect(on.voiceNext).toBeNull();
     const queued = reduce(on, { type: "voice_queue", text: "open notes", count: 2 });
     expect(queued.voiceNext).toEqual({ text: "open notes", count: 2 });
-    expect(reduce(queued, { type: "voice_queue", text: "", count: 0 }).voiceNext).toBeNull();
+    for (const none of [{ text: "", count: 0 }, { text: "", count: 1 }, { text: "open notes", count: 0 }]) {
+      expect(reduce(queued, { type: "voice_queue", ...none }).voiceNext).toBeNull();
+    }
     expect(reduce(queued, { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "off" }).voiceNext).toBeNull();
   });
 
@@ -1329,7 +1319,6 @@ describe("the drawers", () => {
 
   it("do not open where no panel shows them", () => {
     expect(run([toggle("history")]).drawer).toBeNull();
-    expect(reduce(initialState({ defaultView: "panel" }), toggle("history")).drawer).toBeNull();
     expect(run([...started, toggle("history")]).drawer).toBeNull();
   });
 

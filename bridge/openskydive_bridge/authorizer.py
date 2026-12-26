@@ -12,7 +12,7 @@ from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
-from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
+from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, instruction, question_for, take_over_question
 from .foreground import Foreground, Shower
 from .messages import Message
 from .gate import (
@@ -138,7 +138,7 @@ INTERRUPTED = "Not run: the task was interrupted before this step started. Check
 # Code from the model may not use them: it would not see what its click did. The loop's clicks reach the
 # Authorizer with their agreement (``agreed_click`` allows observe="none" there); its background check's read is
 # the bridge's own look (``may_look``), which does not come here. run_plan's clicks come with ``quick``, and may be
-# only ``quick_element_click`` (settle="reported": the picture after it may be taken early).
+# only ``quick_element_click`` (observe="none": no picture after it; settle="reported": an early answer, on Linux).
 BRIDGE_ONLY = ("observe", "settle")
 BRIDGE_ONLY_NOTE = ("Not run: observe= and settle= are for openSkydive's own steps. Leave them out: "
                     "click, then read the result.")
@@ -353,8 +353,9 @@ def agreed_click(code: str) -> tuple[str | int, float, float, int] | None:
 
 
 def quick_element_click(code: str) -> bool:
-    """Whether the code is exactly ``computer.app(<app>).element(<number>).click(settle="reported")``: the click run_plan
-    writes for a step whose result nobody looks at (``plan_steps.step_code``)."""
+    """Whether the code is exactly ``computer.app(<app>).element(<number>).click(observe="none")``, or the same with
+    ``settle="reported"`` (on Linux): the click run_plan writes for a step whose result nobody looks at
+    (``plan_steps.step_code``)."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
@@ -366,7 +367,8 @@ def quick_element_click(code: str) -> bool:
                         func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
                         args=[ast.Constant(value=app)], keywords=[]), attr="element"),
                     args=[ast.Constant(value=number)], keywords=[]), attr="click"),
-                args=[], keywords=[ast.keyword(arg="settle", value=ast.Constant(value="reported"))]))]:
+                args=[], keywords=[ast.keyword(arg="observe", value=ast.Constant(value="none"))
+                                   | ast.keyword(arg="settle", value=ast.Constant(value="reported"))]))]:
             return type(app) in (str, int) and type(number) is int
     return False
 
@@ -514,7 +516,7 @@ class Authorizer:
         (mode and scope), without asking you, waiting, or noting anything.
 
         ``quick`` is run_plan's word that it wrote this click itself, whose picture nobody looks at: only
-        ``quick_element_click`` may then say settle=. It changes nothing else: the step is judged, asked about
+        ``quick_element_click`` may then say observe= or settle=. It changes nothing else: the step is judged, asked about
         and noted as any other.
 
         ``preview`` (with ``screen_text``, the text read from the window, and ``target``, the
@@ -707,12 +709,12 @@ class Authorizer:
         """The question's words: the command itself, not the model's title for it. What the step was to be asked about
         anyway (an overwrite, repeated clicking and its picture) stays in it, and so does the title of a step that sends
         other input too: a deletion next to the command, say."""
-        title = title.rstrip(".!?… ")
+        step = instruction(title)
         if command.question is None:
-            return f"{title} {command.note}".strip()
-        if shown is None and not command.more and not (self.outcome and self.outcome.asking):
+            return command.about(step)
+        if not step or shown is None and not command.more and not (self.outcome and self.outcome.asking):
             return command.question
-        return f"{title} — {command.question}" if title else command.question
+        return Message("ask.stepRuns", step=step, question=command.question)
 
     def code_ran(self, code: str, whole: bool) -> None:
         """This code ended in the driver's worker; ``whole``: it ran to its end, with no failure and no cut."""
@@ -780,6 +782,10 @@ class Authorizer:
     def labels_of(self, number: int) -> list[str]:
         """Every label an element number had in the trees this run has seen: what a call on it was planned on."""
         return self._labels.words(number)
+
+    def element_around(self, number: int) -> int | None:
+        """The element, a button say, last seen with this one as the text inside it."""
+        return self._labels.around(number)
 
     def saw_element(self, result) -> None:
         """A look of the bridge's own at one element, just before a step acts on it: its words go to the labels the

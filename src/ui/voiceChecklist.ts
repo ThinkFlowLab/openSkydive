@@ -1,5 +1,6 @@
 import type { VoiceProvider, VoiceSource } from "../core/protocol";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
+import { reasonOf, wordsOf, type Said } from "../core/said";
 import { counted, fill, textIn, type UiLocale, type UiText } from "../i18n";
 import { el, setShown, setText } from "./dom";
 
@@ -23,7 +24,7 @@ export interface QwenWorkspace {
 export interface VoiceModels {
   missingBytes: number;
   /** What a download cannot fix. */
-  problem: string | null;
+  problem: Said | null;
 }
 
 /** What setting up cloud voice needs from the core. Every call rejects with a message a person can read. */
@@ -86,8 +87,6 @@ export function pictureHints(source: CloudSource, locale: UiLocale): { task: str
   const streams = source.id === "gpt-live";
   return { task: fill(streams ? pictures.taskStream : pictures.task, { maker }), idle: fill(streams ? pictures.idleStream : pictures.idle, { maker }) };
 }
-
-export const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function action(label: string, onClick: () => void): HTMLButtonElement {
   const node = el("button", { type: "button", class: "btn" }, [label]);
@@ -208,7 +207,7 @@ export class VoiceChecklist {
     const asked = this.source;
     if (asked === null) return;
     const looked = Promise.all([this.api.key(asked.id as VoiceSource), asked.id === "qwen" ? this.api.workspace() : null]);
-    const key = await looked.then(([is, workspace]) => ({ is, workspace }), (error: unknown) => ({ failed: reasonOf(error) }));
+    const key = await looked.then(([is, workspace]) => ({ is, workspace }), (error: unknown) => ({ failed: reasonOf(error, this.locale) }));
     if (this.source !== asked) return;
     this.key = key;
     this.workspace = "workspace" in key ? key.workspace : null;
@@ -216,7 +215,7 @@ export class VoiceChecklist {
   }
 
   private async checkModels(): Promise<void> {
-    this.models = await this.api.models().then((is) => ({ is }), (failure: unknown) => ({ failed: reasonOf(failure) }));
+    this.models = await this.api.models().then((is) => ({ is }), (failure: unknown) => ({ failed: reasonOf(failure, this.locale) }));
     if (known(this.models)?.missingBytes === 0) this.downloadError = "";
     this.drawModels();
   }
@@ -309,7 +308,7 @@ export class VoiceChecklist {
       await make();
     } catch (error) {
       for (const box of boxes) box.disabled = false;
-      return this.source === asked ? reasonOf(error) : "";
+      return this.source === asked ? reasonOf(error, this.locale) : "";
     }
     if (this.source === asked) await this.checkKey();
     return "";
@@ -325,7 +324,7 @@ export class VoiceChecklist {
     if (this.models === null) return [];
     if ("failed" in this.models) return [this.models.failed];
     const { missingBytes, problem } = this.models.is;
-    if (problem !== null) return [problem];
+    if (problem !== null) return [wordsOf(problem, this.locale)];
     if (missingBytes === 0) return [this.text.modelsHere];
     const size = Math.round(missingBytes / 1e6);
     return [fill(this.text.needsModels, { size }), action(this.text.download, () => void this.download())];
@@ -337,7 +336,7 @@ export class VoiceChecklist {
       await this.api.download();
     } catch (error) {
       this.percent = null;
-      this.downloadError = reasonOf(error);
+      this.downloadError = reasonOf(error, this.locale);
       this.drawModels();
     }
   }

@@ -9,7 +9,7 @@ const working = ([
   { type: "ui/submit", task: "t1", text: "Export", at: 0 },
   { type: "step", task: "t1", n: 1, title: "x", dry: false },
 ] as OverlayInput[]).reduce(reduce, initialState());
-const done = reduce(working, { type: "done", task: "t1", summary: "Saved it", steps: 1 });
+const failed = reduce(working, { type: "failed", task: "t1", reason: "No answer", detail: "" });
 
 /** A key by its place on a US keyboard and the character this layout types there, with ⌘ on a Mac and Ctrl elsewhere. */
 const key = (platform: Platform, code: string, typed: string, more: KeyboardEventInit = {}): KeyboardEvent =>
@@ -44,9 +44,9 @@ describe.each(["mac", "windows"] as const)("a default shortcut on %s", (platform
     expect(await does(platform, key(platform, code, typed), working)).toEqual(expected);
   });
 
-  it("Dvorak L does not run a finished task again, and its R does", async () => {
-    expect(await does(platform, key(platform, "KeyR", "p"), done)).toBeNull();
-    expect(await does(platform, key(platform, "KeyO", "r"), done)).toEqual({ type: "retry" });
+  it("Dvorak L does not run a failed task again, and its R does", async () => {
+    expect(await does(platform, key(platform, "KeyR", "p"), failed)).toBeNull();
+    expect(await does(platform, key(platform, "KeyO", "r"), failed)).toEqual({ type: "retry" });
   });
 
   it("the mode keys are the number keys, also where these type other characters without Shift", async () => {
@@ -87,7 +87,7 @@ describe("a shortcut stored by an earlier version, by the key's place", () => {
   });
 
   it("wins over a default whose letter is on that key", async () => {
-    expect(await does("windows", key("windows", "KeyZ", "y"), done, { rerun: "Ctrl+Z" })).toEqual({ type: "retry" });
+    expect(await does("windows", key("windows", "KeyZ", "y"), failed, { rerun: "Ctrl+Z" })).toEqual({ type: "retry" });
     expect(await does("windows", key("windows", "KeyZ", "y"), working, { pause: "Ctrl+Z" })).toEqual({ type: "pause" });
   });
 
@@ -96,7 +96,7 @@ describe("a shortcut stored by an earlier version, by the key's place", () => {
   it.each([
     ["allow", ASKING],
     ["skip", ASKING],
-    ["rerun", done],
+    ["rerun", failed],
   ] as const)("that is %s gives way to another shortcut recorded for that key, by letter or by place", async (action, current) => {
     const old = { [action]: "Ctrl+Q" };
     const a = (): KeyboardEvent => key("windows", "KeyQ", "a");

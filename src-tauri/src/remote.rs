@@ -748,7 +748,7 @@ mod tests {
                 format!(r#"{{"dir":"event","type":"keys","task":"{task}","active":true}}"#),
                 format!(r#"{{"dir":"event","type":"hands","task":"{task}","state":"busy","agreement":"a1","until_ms":1}}"#),
                 format!(r#"{{"dir":"event","type":"hands","task":"{task}","state":"free","agreement":"a1"}}"#),
-                format!(r#"{{"dir":"event","type":"undone","task":"{task}","summary":"Moved 3 files back"}}"#),
+                format!(r#"{{"dir":"event","type":"teleport","task":"{task}","summary":"Moved 3 files back"}}"#),
                 format!(r#"{{"dir":"event","type":"steer","task":"{task}","state":"taken"}}"#),
                 format!(r#"{{"dir":"event","type":"steer","task":"{task}","state":"read"}}"#),
                 format!(r#"{{"dir":"event","type":"steer","task":"{task}","state":"not_taken"}}"#),

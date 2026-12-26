@@ -173,6 +173,10 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
    its text. Where English has `one` and `other` forms, add the forms your language needs (`few`, `many`).
    The app's own checks of a spoken answer know English and Chinese only: where a text tells people to say “yes”, “no” or
    “continue”, keep that word as it is.
+   A yes to a number that was read back also counts in the languages of `bridge/openskydive_bridge/spoken_yes.json`.
+   To add one, list what is a clear yes on its own under `yes`, and what only counts beside a yes (“ok”, “right”) under
+   `beside`. Leave out a word that means something else in another language there, and add cases to
+   `bridge/tests/test_spoken_yes.py`.
 2. Add the tag and the language's own name to `src/i18n/locales.json`, and the file to `TEXT` in `src/i18n/index.ts`.
 3. Add the language to `UiLanguage` in `src-tauri/src/settings.rs` and to `native_text` in `src-tauri/src/native_text.rs`,
    for the menus and window titles.
@@ -183,9 +187,22 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
 
 The bridge writes its sentences in English, in `bridge/openskydive_bridge/messages.json`, and sends each with its code
 (`Message` in `messages.py`). The pages show the translation under `bridge` in the language's file, and code compares the code,
-never the sentence. So far the reasons for a pause are there. The bridge's other words (voice alerts, failures, confirmation
-questions, the Demo's steps), the core's (setup checks, and its errors about dictation, voice setup, updates, settings, keys and
-notes) and the macOS permission prompts (`src-tauri/Info.plist`) are still in English or in the language spoken. Pages are laid out from left to right only.
+never the sentence. A value may be such a sentence itself: it then goes on in lower case after a word. A new sentence needs a code: a
+test of the bridge fails when one that a person reads goes out without. What cloud voice says aloud or on the bar is in the language
+spoken (`worded`), with the code of the same sentence for the page. The model's own words, such as the title of a step, have no code.
+
+The core's sentences are under `core` in the language files, in English too. `said!("core.setup.model.set", model = name)`
+(`src-tauri/src/said.rs`) makes the English sentence with its code and values, and a code that `en.json` lacks does not compile.
+The pages show it with `wordsOf` (`src/core/said.ts`). In an event, and in what the bridge's Python prints for the core, `say` names
+the code of each field beside the English (`Said::put`, `with_says`). `--doctor`, logs and other agents get the English.
+
+macOS asks for the microphone and speech recognition with the text in `src-tauri/macos/<tag>.lproj/InfoPlist.strings`, in the
+language of the system, or the one picked for openSkydive in System Settings. English is in `src-tauri/Info.plist`. Add the folder for
+your language to `src-tauri/tauri.macos.conf.json`; `cargo test --lib` names one that is missing.
+
+Still in English: in the setup check, the parts of the agent that do not load and why its helper cannot run; what a
+provider, the system or a library says, within a sentence of ours; two errors of opening a link on Windows (`open_link`
+in `update.rs`); and what the core tells other agents (`remote.rs`), as `--doctor` and MCP stay in English. Pages are laid out from left to right only.
 
 Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
 people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that

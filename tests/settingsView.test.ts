@@ -110,9 +110,9 @@ describe("setup checks", () => {
 
   it("reports Connection verified even with a Windows microphone warning, and keeps warnings visible independently", async () => {
     api.setupRows = [
-      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null },
-      { name: "model_reply", status: "ok", text: "Model reply: openrouter/qwen/qwen4-35b-a3b answered", fix: null },
-      { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null },
+      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null, tested: true },
+      { name: "model_reply", status: "ok", text: "Model reply: openrouter/qwen/qwen4-35b-a3b answered", fix: null, tested: true },
+      { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null, tested: true },
     ];
     await open("models");
     byLabel<HTMLInputElement>("Include connection tests").click();
@@ -127,8 +127,8 @@ describe("setup checks", () => {
   it("reports failed on a failed model probe and never counts a missing or skipped model probe as verified", async () => {
     await open("models");
     api.setupRows = [
-      { name: "model_reply", status: "missing", text: "Model reply: HTTP 404", fix: "Check model ID" },
-      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null },
+      { name: "model_reply", status: "missing", text: "Model reply: HTTP 404", fix: "Check model ID", tested: true },
+      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null, tested: true },
     ];
     byLabel<HTMLInputElement>("Include connection tests").click();
     button("Check setup").click();
@@ -137,8 +137,8 @@ describe("setup checks", () => {
 
     // Missing model_reply row must not count as verified.
     api.setupRows = [
-      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null },
-      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null },
+      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null, tested: true },
+      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null, tested: true },
     ];
     byLabel<HTMLInputElement>("Include connection tests").click();
     button("Check setup").click();
@@ -147,7 +147,7 @@ describe("setup checks", () => {
     expect(text()).not.toContain("Connection verified");
 
     // Skipped realtime probe ("not tested") must not count as verified.
-    api.setupRows = [{ name: "realtime", status: "ok", text: "Task model (gemini-live): Configured. Connection not tested.", fix: null }];
+    api.setupRows = [{ name: "realtime", status: "ok", text: "Task model (gemini-live): Configured. Connection not tested.", fix: null, tested: false }];
     byLabel<HTMLInputElement>("Include connection tests").click();
     button("Check setup").click();
     await flush();
@@ -381,6 +381,7 @@ describe("models", () => {
       status: "warn",
       text: "Fast local model: off: no local model backend: PyTorch is not installed (torch missing).",
       fix: "To turn on the fast local model, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app",
+      tested: true,
     };
     await open("models");
     const line = root.querySelector("[data-part=local-model]");
@@ -1169,40 +1170,12 @@ describe("how tasks run", () => {
 });
 
 describe("appearance", () => {
-  it("opens the bar at the top of the screen, with the mascot beside it", async () => {
+  it("shows the mascot until it is turned off, and asks for no place or size of the bar, which has one", async () => {
     await open("appearance");
-    expect(byLabel<HTMLInputElement>("Show mascot").checked).toBe(true);
-    expect(byLabel<HTMLInputElement>("Top of screen").checked).toBe(true);
-    expect(byLabel<HTMLInputElement>("Under the menu bar icon").checked).toBe(false);
-  });
-
-  it("turns the mascot off and leaves the bar where it is", async () => {
-    await open("appearance");
+    expect([byLabel<HTMLInputElement>("Show mascot").checked, root.querySelectorAll("input[type=radio]").length]).toEqual([true, 0]);
     change(byLabel("Show mascot"), false);
     await flush();
-    expect(api.saved.at(-1)).toMatchObject({ showMascot: false, appearance: "pill" });
-  });
-
-  it("moves the bar and leaves the mascot on", async () => {
-    await open("appearance");
-    change(byLabel("Under the menu bar icon"), true);
-    await flush();
-    expect(api.saved.at(-1)).toMatchObject({ showMascot: true, appearance: "popover" });
-  });
-
-  it("says on Linux that the bar opens at the top either way", async () => {
-    api.os = "linux";
-    await open("appearance");
-    expect(text()).toContain("On Linux the bar opens at the top of the screen either way.");
-  });
-
-  it("shows the current step unless you choose all steps, and says when that applies", async () => {
-    await open("appearance");
-    expect(byLabel<HTMLInputElement>("Current step").checked).toBe(true);
-    expect(text()).toContain("Applies to the next task you send.");
-    change(byLabel("All steps"), true);
-    await flush();
-    expect(api.saved.at(-1)?.defaultView).toBe("panel");
+    expect(api.saved.at(-1)).toMatchObject({ showMascot: false });
   });
 
   it("leaves My language on Automatic until you pick one, and saves a pick at once", async () => {
@@ -1349,7 +1322,7 @@ describe("start at login", () => {
     expect(box().disabled).toBe(true);
     expect(box().checked).toBe(false);
     expect(text()).toContain("The system cannot find the path specified. (os error 3)");
-    expect(byLabel<HTMLInputElement>("Top of screen").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Show mascot").checked).toBe(true);
     expect(byLabel<HTMLInputElement>("Microphone on when the bar opens").checked).toBe(true);
   });
 
@@ -1435,7 +1408,7 @@ describe("shortcuts", () => {
     expect(root.querySelector("[role=alert]")?.textContent).toBe("⌘P is used by Pause or resume and Microphone");
   });
 
-  it.each([["allow", "Allow a confirmation"], ["skip", "Skip a confirmation"], ["rerun", "Run again"]])(
+  it.each([["allow", "Allow a confirmation"], ["skip", "Skip a confirmation"], ["rerun", "Run a failed task again"]])(
     "refuses a key on which %s was set by its place in an earlier version",
     async (action, label) => {
       api.os = "windows";
@@ -1636,7 +1609,7 @@ describe("shortcuts", () => {
 
   it("shows shortcuts on the overlay's buttons until switched off", async () => {
     await open("shortcuts");
-    const box = byLabel<HTMLInputElement>("Show shortcuts on buttons");
+    const box = byLabel<HTMLInputElement>("Show shortcuts when you point at a button");
     expect(box.checked).toBe(true);
     change(box, false);
     await flush();
@@ -1958,16 +1931,6 @@ describe("a change that is refused or still being saved", () => {
     expect(root.querySelector("[role=alert]")).toBeNull();
   });
 
-  it.each([["appearance", "popover"], ["defaultView", "panel"]] as const)("puts the %s choice back and says why under it", async (name, picked) => {
-    await open("appearance");
-    api.rejectWith = "disk full";
-    const input = root.querySelector<HTMLInputElement>(`input[name=${name}][value=${picked}]`) as HTMLInputElement;
-    change(input, true);
-    await flush();
-    expect(shownIn(name)).toBe(DEFAULTS[name]);
-    expect(beside(input)).toBe("disk full");
-  });
-
   it("puts the shared app and the language back and says why under them", async () => {
     api.settings = { ...api.settings, privateMode: true, privateApp: "Mail" };
     await open("privacy");
@@ -2206,7 +2169,7 @@ it("shows Chinese Windows settings, optional billing and voice controls without 
   expect(text()).toContain("任务执行方式");
   expect(text()).toContain("可能产生费用");
   expect(text()).toContain(api.settings.model.model);
-  api.setupRows = [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+  api.setupRows = [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null, tested: true }];
   byLabel<HTMLInputElement>("同时测试连接").click();
   button("检查配置").click();
   await flush();

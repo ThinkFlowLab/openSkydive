@@ -329,8 +329,11 @@ fn clicks_that_wait_together_make_one_request_and_all_hear_its_end() {
 fn a_failed_check_reports_its_reason_each_time_and_a_working_one_clears_it() {
     let failed = || Err(network(28, "timed out"));
     let host = watched(&[true], &[0, 25, 50], vec![], vec![failed(), failed(), Ok((200, json("v0.1.0")))]);
-    let reason = LastCheck::Failed("could not reach GitHub: timed out".into());
-    assert_eq!(*host.checked.borrow(), vec![reason.clone(), reason, LastCheck::Done]);
+    let reason = LastCheck::Failed(network(28, "timed out").said());
+    assert_eq!(*host.checked.borrow(), vec![reason.clone(), reason.clone(), LastCheck::Done]);
+    let sent = serde_json::to_value(reason).unwrap();
+    assert_eq!(sent["failed"]["text"], "could not reach GitHub: timed out");
+    assert_eq!(sent["failed"]["say"], serde_json::json!({ "code": "core.update.unreachable", "values": { "detail": "timed out" } }));
 }
 
 #[test]

@@ -5,7 +5,12 @@ import ast
 import pytest
 
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
+from openskydive_bridge.plan_runner import refusal_kind
 from openskydive_bridge.plan_steps import (
+    check_is_input,
+    count_shown,
+    MAX_STEPS,
+    PROMPT_SECTION,
     InvalidStep,
     count_shown,
     element_label,
@@ -14,6 +19,7 @@ from openskydive_bridge.plan_steps import (
     labels_match,
     names_elements,
     read_plan,
+    read_step,
     risky_chord,
     step_code,
     none_on_screen,
@@ -98,6 +104,124 @@ def test_done_is_dropped_when_the_plan_was_cut():
     assert not read.done
 
 
+def test_done_written_in_the_last_step_is_the_plan_s():
+    last = step(element=95, label="9")
+    read = read_plan(plan(step(element=93, label="7"), {**last, "done": True, "summary": "It shows 9."}), CALC)
+    assert len(read.steps) == 2 and not read.cut and read.done and read.summary == "It shows 9."
+
+
+def test_the_plan_s_own_done_and_summary_count_before_the_last_step_s():
+    last = {**step(element=95, label="9"), "done": True, "summary": "a"}
+    read = read_plan(plan(last, done=False, summary="b"), CALC)
+    assert not read.done and read.summary == "b"
+
+
+def test_done_in_an_earlier_step_is_still_an_unknown_field():
+    read = read_plan(plan(step(element=93, label="7"), {**step(element=95, label="9"), "done": True},
+                          step(element=93, label="7")), CALC)
+    assert len(read.steps) == 1 and "unknown fields" in read.cut and not read.done
+
+
+@pytest.mark.parametrize("text, shown, times", [
+    ("Display is 1368", "15 text Display is 1,368", 1),
+    ("Display is 1,368", "15 text Display is 1368", 1),
+    ("1234567", "4 text 1,234,567", 1),
+    ("1368", "4 text 1,3685", 0), ("1368", "4 text 11,368", 0), ("1368", "4 text 1,36,8", 0),
+    ("1368", "4 text 1.368", 0),  # the decimal point of a smaller number
+    ("368", "4 text 1,368", 1), ("200", "4 text 100,200", 1),  # a short number is looked for as it stands
+    # the driver quotes a text that has a comma, and a check names the role with the number
+    ("text 1368", '4 text "1,368", Item status: ""', 1), ("text -1368", '4 text "-1,368"', 1),
+    ('text "1,368"', "4 text 1368", 1), ('text "1368"', '4 text "1,368"', 1), ('text "1,368"', '4 text "1,368"', 1),
+    ('text "1,368', '4 text "1,368"', 1),  # its closing quote left out
+    ("text 1368", '4 text "1,368.5"', 0), ("text 1368", '4 text "-1,368"', 0), ("text 1368", '4 text "1,3685"', 0),
+    ("text 1368", '4 text "1,368 items"', 0), ("text 1368", '4 text "11,368"', 0),
+])
+def test_a_number_is_found_with_its_digits_grouped_or_not(text, shown, times):
+    assert count_shown(text, shown) == times
+
+
+@pytest.mark.parametrize("gap", ["\u202f", "\u00a0", "\u2009"], ids=["narrow no-break", "no-break", "thin"])
+@pytest.mark.parametrize("text, shown, times", [
+    ("text 1368", "4 text \u200e1_368", 1), ("1368", "4 text 1_368", 1), ("text 1_368", "4 text 1368", 1),
+    ("text 1_368", '4 text "1,368"', 1), ("text 12345678901234", "4 text 12_345_678_901_234", 1),
+    ("text -1368", "4 text -1_368", 1), ("text 1368", "4 text -1_368", 0),
+    ("text 1368", "4 text 1_369", 0), ("1368", "4 text 11_368", 0),
+    ("136", "4 text 1_36", 0), ("1368", "4 text 13_68", 0), ("1368", "4 text 1_36_8", 0), ("1368", "4 text 1_3685", 0),
+    # numbers side by side, or groups of two kinds, are not one number
+    ("1368", "4 text 1_368_5", 0), ("51368", "4 text 5_1_368", 0), ("34567", "4 text 12_34_567", 0),
+    ("1234567", "4 text 1234_567", 0), ("1368500", "4 text 1,368_500", 0), ("1368500", "4 text 1_368,500", 0),
+    ("368500", "4 text 1_368,500", 0), ("1368", "4 text 1,368_500", 0),
+    # a decimal part
+    ("1368", "4 text 1_368,5", 0), ("1368", "4 text 1_368.5", 0), ("14159", "4 text 3,14_159", 0),
+    ("14159", "4 text 3.14_159", 0),
+    ("368", "4 text 1_368", 1),  # a short number is looked for as it stands
+])
+def test_a_number_is_found_with_a_narrow_or_fixed_space_between_its_groups(text, shown, times, gap):
+    assert count_shown(text.replace("_", gap), shown.replace("_", gap)) == times
+
+
+@pytest.mark.parametrize("shown", ["1 368", "1.368", "1\u202f368\u00a0500", "1\n368", "1\t368"])
+def test_an_ordinary_space_a_point_or_mixed_spaces_do_not_group_a_number(shown):
+    assert count_shown("1368", f"4 text {shown}") == 0
+    assert count_shown("1368500", f"4 text {shown}") == 0
+
+
+@pytest.mark.parametrize("typed, shown", [
+    ("1368", "1,368"), ("1,368", "1368"), ("1368", "1\u202f368"), ("1368", "1\u00a0368"), ("1368", "1\u2009368"),
+])
+def test_a_typed_number_shown_back_with_its_digits_grouped_is_still_the_plan_s_input(typed, shown):
+    typing = read_step({"kind": "type", "title": "t", "text": typed, "expect": {"kind": "none"}}, None)
+    for text in (typed, shown):
+        assert check_is_input(f"text {text}", [typing], "4 text 0", f"4 text {shown}")
+        assert check_is_input(f"text {text}", [typing], "4 text 0", '4 text "1,368", Item status: ""')
+
+
+@pytest.mark.parametrize("gap", ["\u202f", "\u00a0", "\u2009"], ids=["narrow no-break", "no-break", "thin"])
+@pytest.mark.parametrize("typed, text", [
+    ("1 368", "1368"), ("1 368", "1_368"), ("1_368,00", "1_368"), ("1_368,00", "1368"), ("1_368.00", "1_368"),
+    ("1.368", "1368"), ("1,368", "1_368"), ("add 1 368 here", "1368"),
+])
+def test_a_typed_number_the_app_groups_its_own_way_is_still_the_plan_s_input(typed, text, gap):
+    typing = read_step({"kind": "type", "title": "t", "text": typed.replace("_", gap), "expect": {"kind": "none"}}, None)
+    text, after = text.replace("_", gap), f"4 text field 1{gap}368"
+    for check in (text, f"text field {text}"):
+        assert count_shown(check, after) == 1
+        assert check_is_input(check, [typing], "4 text field", after)
+
+
+@pytest.mark.parametrize("text, after", [
+    ("text field 1368 €", "4 text field 1_368 €"), ("text field 1_368 €", "4 text field 1_368 €"),
+    ("text field 1368%", "4 text field 1_368%"), ("text Room 2 total 1368", "4 text Room 2 total 1_368"),
+])
+@pytest.mark.parametrize("gap", ["\u202f", "\u00a0", "\u2009"], ids=["narrow no-break", "no-break", "thin"])
+def test_a_typed_number_the_app_groups_and_writes_a_unit_after_is_still_the_plan_s_input(text, after, gap):
+    typing = read_step({"kind": "type", "title": "t", "text": "1 368", "expect": {"kind": "none"}}, None)
+    text, after = text.replace("_", gap), after.replace("_", gap)
+    assert count_shown(text, after) == 1
+    assert check_is_input(text, [typing], "4 text field", after)
+
+
+@pytest.mark.parametrize("pressed, result", [("75/10=", "7.5"), ("125/100=", "1.25"), ("3.5*10=", "35")])
+def test_a_result_with_the_digits_of_what_was_typed_still_proves_the_task(pressed, result):
+    keys = [read_step({"kind": "key", "title": "t", "text": key, "expect": {"kind": "none"}}, None) for key in pressed]
+    assert not check_is_input(f"text {result}", keys, "4 text 0", f"4 text {result}")
+
+
+def test_a_result_the_plan_did_not_type_still_proves_the_task():
+    keys = [read_step({"kind": "key", "title": "t", "text": key, "expect": {"kind": "none"}}, None) for key in "900+468="]
+    assert not check_is_input("text 1368", keys, "4 text 0", "4 text 1\u202f368")
+
+
+@pytest.mark.parametrize("text, after", [
+    ("text field 1,368", "4 text field 1,368"), ("text field 1368", "4 text field 1368"),
+    ("text field 1368", '4 text field "1,368"'), ("text field 1368", "4 text field 1\u202f368"),
+    ("text field 1\u202f368", "4 text field 1\u202f368"),
+])
+def test_a_number_pressed_key_by_key_with_its_comma_is_still_the_plan_s_input(text, after):
+    keys = [read_step({"kind": "key", "title": "t", "text": key, "expect": {"kind": "none"}}, None) for key in "1,368"]
+    assert check_is_input(text, keys, "4 text field 0", after)
+
+
 def test_a_toggle_click_must_be_checked_by_its_new_state():
     app = {"app": "Safari", "steps": [step(element=14, label="Apple")]}
     with pytest.raises(InvalidStep, match="tree_text"):
@@ -147,8 +271,120 @@ def test_a_step_that_cannot_run_as_written_is_refused(fields, message):
         read_plan(plan(step(**fields)), None)
 
 
-def test_a_plan_needs_an_app_and_one_to_twelve_steps():
-    for bad in ({"steps": [step(at=[1, 2])]}, plan(), plan(*[step(at=[1, 2])] * 13), "not json", ["x"]):
+def test_a_sum_of_three_numbers_fits_in_one_plan():
+    keys = ["Clear", *"123+456+789="]
+    assert len(read_plan(plan(*[step(at=[1, 2], title=key) for key in keys]), None).steps) == 13
+
+
+def test_the_model_is_told_how_many_steps_a_plan_takes():
+    assert f"at most {MAX_STEPS} steps" in " ".join(PROMPT_SECTION.split())
+
+
+ICONS = "1 window Calculator\n\t56 button Plus, Visual label: 57\n\t\t57 text (read-only) \ue948\n\t58 button Equals, Visual label: 59\n\t\t59 text (read-only) \ue94e\n"
+
+
+def _press(element, label):
+    return {"kind": "click", "title": "Press", "element": element, "label": label, "expect": "none"}
+
+
+@pytest.mark.parametrize("label", ["Plus", "button Plus", "Plus, Visual label: 57"])
+def test_the_number_of_a_buttons_own_icon_means_the_button(label):
+    assert read_step(_press(57, label), ICONS).element == 56
+    assert read_step(_press(56, label), ICONS).element == 56
+
+
+@pytest.mark.parametrize("element, label", [(57, "Equals"), (59, "Plus"), (58, "Plus")])
+def test_an_icon_or_button_of_another_name_is_refused(element, label):
+    with pytest.raises(InvalidStep):
+        read_step(_press(element, label), ICONS)
+
+
+# Windows Calculator's keys as the driver writes them, and one named by its digit (the classic Calculator's).
+KEYS = ("1 window Calculator\n\t63 button One, Visual label: 64\n\t\t64 text One\n\t75 button Seven, Visual label: 76\n"
+        "\t\t76 text Seven\n\t9 button 7\n\t38 button Clear, Visual label: 39\n")
+
+
+@pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("Tap 1", 9, "7"),
+                                                   ("Press the key 1", 75, "button Seven")])
+def test_a_step_titled_with_one_digit_presses_the_one_key_with_that_digit(title, element, label):
+    read = read_step({**_press(element, label), "title": title}, KEYS)
+    assert read.element == 63 and read.label == "button One, Visual label: 64"
+    assert "63" in read.corrected and str(element) in read.corrected
+
+
+@pytest.mark.parametrize("title, element, label, tree", [
+    ("Click the digit 7", 63, "One", KEYS),  # two keys are 7
+    ("Press 5", 63, "One", KEYS),  # no key is 5
+    ("Press 1", 75, "Seven", KEYS.replace("button One", "text One")),  # only a text is 1
+])
+def test_a_step_titled_with_one_digit_does_not_press_another(title, element, label, tree):
+    with pytest.raises(InvalidStep, match="titled") as refused:
+        read_step({**_press(element, label), "title": title}, tree)
+    assert refusal_kind(str(refused.value)) == "digit"
+
+
+def test_keys_listed_under_a_heading_are_buttons_too():
+    grouped = "1 window Pad\n\tElements [button]: 5 Seven | 6 Eight | 7 Nine | 8 One\n"
+    assert read_step({**_press(5, "Seven"), "title": "Press 1"}, grouped).element == 8
+    assert read_step({**_press(8, "One"), "title": "Press 1"}, grouped).element == 8
+
+
+def test_a_double_click_titled_with_one_digit_goes_to_that_key_too():
+    assert read_step({**_press(75, "Seven"), "kind": "double_click", "title": "Press 1"}, KEYS).element == 63
+
+
+@pytest.mark.parametrize("title, element, label", [
+    ("Enter 5", 4, "text field Address line 2"), ("Click 5", 6, "tab Sheet 2"), ("Enter 5", 7, "combo box Quantity 2"),
+    ("Click 5", 8, "button Room 2"),
+])
+def test_only_a_number_key_is_changed_to_the_key_its_title_names(title, element, label):
+    form = ("1 window Form\n\t4 text field Address line 2\n\t5 button 5\n\t6 tab Sheet 2\n\t7 combo box Quantity 2\n"
+            "\t8 button Room 2\n")
+    read = read_step({**_press(element, label), "title": title}, form)
+    assert read.element == element and not read.corrected
+
+
+@pytest.mark.parametrize("other", ["button Room 1", "button Delete row 1"])
+def test_a_button_whose_name_only_ends_in_the_digit_is_not_that_key(other):
+    with pytest.raises(InvalidStep, match="titled"):
+        read_step({**_press(75, "Seven"), "title": "Press 1"}, KEYS.replace("button One, Visual label: 64", other))
+
+
+@pytest.mark.parametrize("label", ["One", "8"])
+def test_a_label_that_is_not_its_element_s_is_refused_whatever_the_title_says(label):
+    with pytest.raises(InvalidStep, match="in the tree, not"):
+        read_step({**_press(75, label), "title": "Press 1"}, KEYS)
+
+
+@pytest.mark.parametrize("title, element, label", [("Press 1", 63, "One"), ("Press 7", 9, "7"), ("Press 1", 38, "Clear"),
+                                                   ("Press 12", 63, "One"), ("Clear 1 entry", 75, "Seven")])
+def test_a_title_that_names_the_key_or_no_single_digit_is_let_through(title, element, label):
+    assert read_step({**_press(element, label), "title": title}, KEYS).element == element
+
+
+def test_a_title_that_is_only_a_number_is_a_step_s_place_in_the_plan_and_changes_no_key():
+    # Steps titled "1", "2", "3" on a PIN pad whose element and label agree on another digit.
+    read = read_step({**_press(9, "7"), "title": "1"}, KEYS)
+    assert read.element == 9 and not read.corrected
+
+
+@pytest.mark.parametrize("title", ["Enter digit 1", "Press the digit 1", "Press number 1", "Tap button 1"])
+def test_a_title_that_can_mean_the_first_digit_of_a_code_is_refused_and_changes_no_key(title):
+    # "Enter digit 1" of the code 7...: the element and label are right, and 1 is its place in the code.
+    with pytest.raises(InvalidStep, match="can mean a place in a code") as refused:
+        read_step({**_press(9, "7"), "title": title}, KEYS)
+    assert refusal_kind(str(refused.value)) == "digit"
+    assert read_step({**_press(63, "One"), "title": title}, KEYS).element == 63
+
+
+def test_an_icon_two_buttons_claim_is_refused():
+    with pytest.raises(InvalidStep):
+        read_step(_press(57, "Plus"), ICONS + "\t60 button Plus, Visual label: 57\n")
+
+
+def test_a_plan_needs_an_app_and_no_more_steps_than_the_limit():
+    assert len(read_plan(plan(*[step(at=[1, 2])] * MAX_STEPS), None).steps) == MAX_STEPS
+    for bad in ({"steps": [step(at=[1, 2])]}, plan(), plan(*[step(at=[1, 2])] * (MAX_STEPS + 1)), "not json", ["x"]):
         with pytest.raises(InvalidStep):
             read_plan(bad, None)
     assert read_plan('{"app": "Calculator", "steps": [{"kind": "key", "title": "k", "text": "a", '
@@ -506,7 +742,7 @@ def test_a_type_step_with_a_lone_surrogate_is_refused_as_invalid_not_a_codec_err
     step now, and, like a step too long, it refuses the whole plan."""
     import json
 
-    from openskydive_bridge.plan_steps import read_step, type_length
+    from openskydive_bridge.plan_steps import type_length
 
     lone = json.loads('"a\\ud800b"')
     assert type_length(lone) == 3
@@ -520,7 +756,7 @@ def test_a_type_step_with_a_lone_surrogate_is_refused_as_invalid_not_a_codec_err
 
 
 def test_a_check_found_only_inside_typed_text_is_the_plans_input():
-    from openskydive_bridge.plan_steps import check_is_input, read_step
+    from openskydive_bridge.plan_steps import check_is_input
 
     typed = [read_step({"kind": "type", "title": "Name", "text": "Ada", "expect": {"kind": "none"}}, None)]
     before, after = 'text field Name, Value: ""', 'text field Name, Value: "Hello Ada!"'

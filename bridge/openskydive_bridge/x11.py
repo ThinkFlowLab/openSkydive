@@ -24,6 +24,8 @@ import threading
 import time
 from typing import Callable, Mapping, NamedTuple
 
+from .messages import Message
+
 log = logging.getLogger(__name__)
 
 SUCCESS = 0
@@ -66,9 +68,9 @@ def session_problem(env: Mapping[str, str] | None = None) -> str | None:
     """Why this is not an X11 session (Wayland, or no display), or None when it is."""
     env = os.environ if env is None else env
     if env.get("WAYLAND_DISPLAY") or env.get("XDG_SESSION_TYPE", "").casefold() == "wayland":
-        return "a Wayland session: which app is in front cannot be read there"
+        return Message("local.wayland")
     if not env.get("DISPLAY"):
-        return "no X11 display (DISPLAY is not set)"
+        return Message("local.noDisplay")
     return None
 
 

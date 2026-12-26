@@ -3,7 +3,7 @@ import { chosenIn, preferencesIn, takesDictation } from "../src/core/overlayStat
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { Controller } from "../src/ui/controller";
 
-const STORED = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null } as const;
+const STORED = { micOn: true, privateMode: false, privateApp: null } as const;
 
 let sent: AgentCommand[];
 let deliver: (event: AgentEvent) => void;
@@ -20,7 +20,7 @@ const startWith = (micOn: boolean): void => {
     preferences: preferencesIn({ ...STORED, micOn }),
   });
 };
-const settings = (changed: { micOn?: boolean; defaultView?: "panel" }): void =>
+const settings = (changed: { micOn?: boolean; pauseOnInput?: false }): void =>
   bar.handle({ type: "setPreferences", chosen: chosenIn({ ...STORED, ...changed }) });
 const opens = async (): Promise<void> => {
   bar.handle({ type: "open" });
@@ -102,7 +102,7 @@ it("a Cloud voice turned on by hand with the switch off stays on through other c
   bar.handle({ type: "open" });
   bar.handle({ type: "toggleLiveVoice", provider: "openai" });
   cloud(true);
-  settings({ micOn: false, defaultView: "panel" });
+  settings({ micOn: false, pauseOnInput: false });
   expect([bar.current.liveVoice.on, switchedOff()]).toEqual([true, []]);
 });
 
@@ -154,10 +154,10 @@ it("another change keeps a mic the person turned off in the panel", async () => 
   startWith(true);
   bar.handle({ type: "open" });
   bar.handle({ type: "toggleMic" });
-  settings({ defaultView: "panel" });
+  settings({ pauseOnInput: false });
   close();
   await opens();
-  expect([bar.current.defaultView, bar.current.micOn]).toEqual(["panel", false]);
+  expect([bar.current.pauseOnInput, bar.current.micOn]).toEqual([false, false]);
 });
 
 it("each change counts, also one that goes back", async () => {
@@ -165,7 +165,7 @@ it("each change counts, also one that goes back", async () => {
   settings({ micOn: false });
   settings({ micOn: true });
   settings({ micOn: false });
-  settings({ micOn: false, defaultView: "panel" });
+  settings({ micOn: false, pauseOnInput: false });
   await opens();
   expect(listens()).toEqual([false, 0]);
 });
@@ -175,7 +175,7 @@ it("another change leaves a Cloud voice that listens as it is", async () => {
   await opens();
   cloud(true);
   deliver({ type: "voice_listening" });
-  settings({ defaultView: "panel" });
+  settings({ pauseOnInput: false });
   expect(bar.current.liveVoice.listening).toBe(true);
 });
 
@@ -235,13 +235,13 @@ it.each(closes)("with the switch off, a click on the mic counts for that opening
 
 it("with the switch off, the shortcut starts no Cloud voice over dictation begun by a click", async () => {
   startWith(false);
-  bar.handle({ type: "setPreferences", chosen: chosenIn({ ...STORED, micOn: false, defaultView: "panel" }) });
+  bar.handle({ type: "setPreferences", chosen: chosenIn({ ...STORED, micOn: false, pauseOnInput: false }) });
   await opens();
   bar.handle({ type: "submit", text: "export the sheet" });
   deliver({ type: "done", task: "t1", summary: "Exported", steps: 1 });
+  await opens();
   bar.handle({ type: "toggleMic" });
-  bar.toggle();
-  await vi.advanceTimersByTimeAsync(0);
+  await opens();
   expect(listens()).toEqual([true, 0]);
 });
 
@@ -249,7 +249,7 @@ it("another change leaves dictation to take over when the bar's voice ends by it
   startWith(true);
   await opens();
   cloud(true);
-  settings({ defaultView: "panel" });
+  settings({ pauseOnInput: false });
   cloud(false);
   expect(listens()).toEqual([true, 1]);
 });

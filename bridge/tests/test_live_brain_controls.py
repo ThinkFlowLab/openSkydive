@@ -464,6 +464,8 @@ NO_MATCH = "ComputerUseError: [application]: Application selector has no unique 
 NO_VLC = NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE + restart.NAMES_NOTE.format(names="{names}") + restart.MAYBE_OPEN_NOTE
 OTHERS = "'Files' 1 window(s)\n'LibreOffice Calc' 0 window(s), also 'Calc'"
 WINDOWS = "ComputerUseError: [application]: No Windows launch entry matches vlc.\nEffect: none" + restart.NOT_FOUND_NOTE
+NOT_ALL = ("ComputerUseError: [application]: Windows execution alias lookup could not read an installed package manifest\nEffect: none"
+           + restart.NOT_ALL_SEARCHED_NOTE)
 INSTALLED = restart.INSTALLED_NOTE.format(names="'Notepad', 'Paint'", more="{more}")
 NOT_THERE = ["VLC could not be found.", "I closed it, but couldn't open VLC. Should I use another one instead?",
              "I could not play the song because VLC is not installed.", "VLC media player isn't installed on this computer. Please install it first.",
@@ -491,7 +493,7 @@ def _finish_after(texts, answer, last=OPEN_VLC):
 
 
 @pytest.mark.parametrize("text", [
-    NO_VLC.format(names=OTHERS), WINDOWS + INSTALLED.format(more=""),
+    NO_VLC.format(names=OTHERS), WINDOWS + INSTALLED.format(more=""), NOT_ALL + INSTALLED.format(more=""),
     "ComputerUseError: [application]: application not found: vlc\nEffect: none" + restart.NAMES_NOTE.format(names=OTHERS)])
 @pytest.mark.parametrize("answer", NOT_THERE)
 def test_an_answer_that_there_is_no_such_app_ends_the_task_at_once(answer, text):
@@ -503,7 +505,7 @@ def test_an_answer_that_there_is_no_such_app_ends_the_task_at_once(answer, text)
     NO_VLC.format(names=OTHERS + "\n'计算器' 0 window(s)"),
     NO_VLC.format(names=OTHERS + "\n" + restart.MORE_APPS), NO_MATCH + restart.NAMES_NOTE.format(names=OTHERS)
     + restart.closed_not_listed_note("linux"), WINDOWS + INSTALLED.format(more="\n3 more are not shown: the app may be one of them."),
-    NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE, WINDOWS, "ComputerUseError: [application]: launch failed\nEffect: none",
+    NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE, WINDOWS, NOT_ALL, "ComputerUseError: [application]: launch failed\nEffect: none",
     "ComputerUseError: [application]: launch failed\nEffect: none\n" + NO_VLC.format(names=OTHERS),
     "ComputerUseError: [application]: multiple running instances match vlc\nEffect: none" + restart.NAMES_NOTE.format(names=OTHERS)])
 def test_when_the_app_may_be_there_or_the_open_failed_otherwise_the_answer_is_sent_back(text):
@@ -977,3 +979,30 @@ def test_the_scroll_is_still_asked_for_once_after_a_step_in_a_menu():
     b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, element=41, title="Delete")], [act(6, "click", app=1, element=9, title="Delete selected")])
     call, held = after(b, history, OPENED, "Action [dispatched]: #1\nTree: unchanged")
     assert held and call["id"] == "c90"
+
+
+@pytest.mark.parametrize("numbers, done, back", [((5, 6), 0, True), ((5, 6), 1, False), ((5, 6, 5), 0, True), ((5, 6, 5), 1, True), ((5,), 0, False)])
+@pytest.mark.parametrize("clicked, refused", [(CLICKED, False), (NOT_IN_WINDOW, True)])
+def test_the_steps_after_a_control_drawn_anew_are_not_taken_for_done(numbers, done, back, clicked, refused):
+    rows = "Tree: full\n{} [ ] Tick box Select Garden Notes, Minimum: 0\n{} [ ] Tick box Select City News, Minimum: 0"
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": "Tick"} for n in numbers])],
+                *[[act(n, "finish", answer="Ticked")] for n in range(2, 7)]])
+    b._keep_tree(1, rows.format(5, 6))
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / Element 5 / click.\n" * done
+                      + "ComputerUseError: click: the original reference was retired")
+    history += result(ask(b, history).calls[0]["id"], rows.format(15, 16))
+    history += result(ask(b, history).calls[0]["id"], clicked)
+    assert ask(b, history).text == "Ticked"
+    assert [why for why in (REFUSED_LAST, live_brain.STOPPED_EARLY) if why in str(sent())] == [
+        REFUSED_LAST] * refused + [live_brain.STOPPED_EARLY] * (back and not refused)
+
+
+def test_the_steps_that_a_new_driver_session_dropped_are_not_taken_for_done():
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": 5, "title": "Tick"}] * 2)],
+                *[[act(n, "finish", answer="Ticked")] for n in range(2, 7)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
+    history += result(ask(b, history).calls[0]["id"], CLICKED + "\n" + RENUMBERED_SAID)
+    history += result(ask(b, history).calls[0]["id"], "Applications (1):\n[app=1 'Notes' (running)]")
+    history += result(ask(b, history).calls[0]["id"], "Window 0\nTree: full\n5 [x] checkbox Row")
+    assert ask(b, history).text == "Ticked" and live_brain.STOPPED_EARLY in str(sent())

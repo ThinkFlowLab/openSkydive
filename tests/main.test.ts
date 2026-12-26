@@ -16,7 +16,7 @@ class PageRecognition {
 const say = (transcript: string): void => PageRecognition.live?.onresult?.({ results: [{ isFinal: true, 0: { transcript } }] });
 const note = (): string | null | undefined => document.querySelector("[data-part=voice-note]")?.textContent;
 
-it("says at once that the mic is off after a short word was kept in the entry", async () => {
+it("takes the notice of a short word away once the mic is off", async () => {
   document.body.innerHTML = '<div id="root"></div>';
   Object.assign(window, { webkitSpeechRecognition: PageRecognition });
   await import("../src/main");
@@ -24,5 +24,5 @@ it("says at once that the mic is off after a short word was kept in the entry", 
   say("Export");
   expect(note()).toContain("That is short for a task");
   document.querySelector<HTMLElement>("[aria-label=Microphone]")?.click();
-  expect([PageRecognition.live, note()]).toEqual([null, "Not listening. The mic is off."]);
+  expect([PageRecognition.live, note()]).toEqual([null, ""]);
 });

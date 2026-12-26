@@ -16,7 +16,7 @@ in the mode you last picked. A task another agent asks for runs in the mode that
 mode while it runs. Your own mode is back when it ends. While the bar has the keyboard and its box is open or has
 words in it, another agent's task is turned down. Retry of an agent's Dry run or Guide keeps that mode; any other uses
 yours. Another agent can change your mode to Dry run or Guide with `set_mode`, but not from those to a mode that
-clicks. That change, or the one **Run it for real** makes, lasts until the app closes.
+clicks. That change lasts until the app closes. **Run it for real** runs that one task, and your mode stays Dry run.
 Background replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode
 since, the panel starts in Background.
 
@@ -51,7 +51,8 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 ### How sure is "asks first"?
 
 For most apps, openSkydive judges whether a step is risky only from the words the agent uses to describe it. This
-catches most risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
+catches most risky steps and misses some. Overwriting a file and closing without saving count as risky; a button that says
+only Replace does not, as in find and replace. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
 
@@ -83,15 +84,18 @@ reads it before its next step. Clicking and typing in the panel is using the mou
 usually pauses meanwhile, and goes on once it has your change. If you paused it with **Pause** or by voice, it stays
 paused until you resume it. A question open then is withdrawn and asked again
 only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
-to the box. Retry, a follow-up and the history keep the changes it read. Retry and Run again on a follow-up go on with
+to the box. Retry, a follow-up and the history keep the changes it read. Retry on a follow-up goes on with
 its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and
-says so: stop it, press **Follow up** and send the change.
+says so: stop it, open the bar, press **Follow up** and send the change.
 
-After you stop a task, opening the bar starts a new one that knows nothing of it. To go on from the stopped task,
-press **Follow up** while the bar says **Stopped**. It says so until you dismiss it or open the bar.
+**Stop** ends a task at once. **Resume**, the triangle that comes in its place, starts a new task that is told what the
+stopped one was asked, and to look at the screen first and go on from there. It runs in the mode the stopped task ran
+in, unless you picked another since. After a stopped **Run it for real** that is Act, and the button says so.
 
-After a task is done or failed, what you type or say next goes on from it: the box says *Following up on* and names it.
-Press **New task** there to start one that knows nothing of it.
+After a stop, what you type in the opened bar starts a new task that knows nothing of the stopped one. Press **Follow
+up** over the box to go on from it with your own words. After a task is done or failed it is the other way round: what
+you type or say next goes on from it, and **New task** starts one that knows nothing of it. The two switch back and forth
+until you send, and your words stay in the box.
 
 ## Windows direct input to controls (preview)
 
@@ -106,61 +110,76 @@ off by default and leaves your confirmation settings unchanged.
 
 | Action | macOS | Windows and Linux | Works |
 | --- | --- | --- | --- |
-| Open the panel / back to the pill | ⌥Space | Alt+Space (Linux: Ctrl+Shift+Space) | anywhere |
+| Open the bar / put it back | ⌥Space | Alt+Space (Linux: Ctrl+Shift+Space) | anywhere |
 | Stop | Esc Esc | Esc Esc | anywhere, while a task runs |
 | Pause / resume | ⌘P | Ctrl+P | in the panel |
 | Microphone | ⌘D | Ctrl+D | in the panel |
 | Act / Background / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
 | Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
-| Run again | ⌘R | Ctrl+R | in the panel |
+| Run a failed task again | ⌘R | Ctrl+R | in the panel |
 | History / Settings | ⌘Y / ⌘, | Ctrl+Y (Linux: Ctrl+H) / Ctrl+, | in the panel |
 
 On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
 
-Each button in the overlay shows its shortcut, and says what it does when you hover over it. The pill shows only the open key and Esc Esc, because the other keys
-work only while the panel has the keyboard.
+If another app has the key that opens the bar, the panel and Settings → Shortcuts say so, and name the other key that works,
+if there is one. If another app has Esc, the bar says *Esc Esc is off* while a task runs: use **Stop**. openSkydive asks
+the system for the open key as it starts and when you change it, and for Esc as a task starts.
+
+The bar's buttons are icons with no keys printed on them. Point at one to see its name, and its key if pressing it does
+something now: while another app has the keyboard, only the keys that work anywhere show. Click in the panel to give it
+the keyboard. On Windows, Ctrl+Y in the box does again what you undid, and Ctrl+Backspace there erases a word, so in the
+box they do not open the history or skip a question; click on the panel beside the box first. On Linux the system's tooltip says what a
+button does. The box has one main button: the microphone
+while it is empty, **Run** (the arrow up) once it has words. A microphone that listens stays beside it, so that you can turn it off.
 
 A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to
-**Stop** cannot allow a question that has just appeared. **Stop** itself takes a click at once; it ignores only the
-second click of a double-click on another button. Shortcuts do not have this wait. While a task is paused, **Pause** stays in its
+**Stop** cannot allow a question that has just appeared. The button is greyed out for that half second, and shakes with a
+yellow edge if you click it too early: click again. **Stop** itself takes a click at once; it ignores only the
+second click of a double-click on another button. Shortcuts do not have this wait. While a task is paused, **Pause** on Linux stays in its
 place, greyed out, and **Resume** is at the left of the other buttons.
 
+The arrow at the right end opens the bar and puts it back, as ⌥Space does. A task that runs goes on in the pill; one that
+ended is put away and stays in History.
+
 In the panel, a question or a failure scrolls into view by itself. The button that allows a question, and its key,
-work once the whole question has been in view for half a second. A question too long for the pill opens the panel.
+work once the whole question has been in view for half a second. A question with a picture or a
+command, or too long for the pill, says *Needs your OK* there: press **Review** to see all of it.
 
 While the agent thinks or works without Cloud voice, a crossed-out microphone on the pill says that nothing listens.
 The arrow beside it opens the steps, with a box to type a change.
 
-The bar shows **Pause** where your mouse does not already pause the task: in Background, Dry run and Guide, in Act with
-*Pause when I use the mouse or keyboard* off, in the demo, and always on Linux. ⌘P / Ctrl+P pauses in every mode.
+The bar shows a **Pause** button on Linux only. ⌘P / Ctrl+P in the opened bar pauses in every mode and on every system, and in Act
+so does your mouse or keyboard, unless you turned that off.
 
 A panel shortcut goes by the letter, digit or mark on the key. On a layout without Latin letters, and for a shortcut with
 ⌥ or Alt, it goes by where a US keyboard has that letter. A shortcut you changed in an earlier version stays on the key you
 pressed for it, until you set it again.
 
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
-Shortcuts → *Show shortcuts on buttons* hides the key caps.
+Shortcuts → *Show shortcuts when you point at a button* turns the keys off there.
 
 ## Appearance
 
-Settings → Appearance has three choices, each independent of the others:
+The bar opens at the top of the screen. Drag it by any empty part to where you want it, on any screen; it stays there.
+Double-click an empty part to send it back. When a step uses the shared mouse, its clicks pass through the bar for
+up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
+presses keys itself.
 
-- **Show mascot** (on by default): Glide the owl sits in the bottom-right corner and shows by its pose how the task is
-  going. Click it to open the bar, or drag it anywhere on the screen; it stays there. Right-click it and choose
-  **Hide until next start** to send it away until you open openSkydive again, or until you turn **Show mascot** off
-  and on. While the agent clicks and types, clicks pass through it.
-- **Bar position**: **Top of screen** (default) or **Under the menu bar icon** (**By the tray icon** on Windows). On
-  Linux the bar opens at the top either way. When a step uses the shared mouse, its clicks pass through the bar for
-  up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
-  presses keys itself.
-- **While a task runs**: what the bar shows, from the next task you send:
-  - **Current step** (default), the pill: one line that keeps its width while the task works or is paused. A question or a
-    failure is wider and takes as many lines as it needs, with its buttons under it. A few seconds after a task is
-    done or stopped, the pill folds to a small **Done** or **Stopped**; its arrow shows the rest.
-  - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
-    task ends, click the mic, there or on the pill, to say the follow-up. **Keep listening**, the arrows beside the mic, does that
-    after each task of yours, until you turn it or the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
-    listens, and a line under it why it does not. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
+**Settings → Appearance → Show mascot** (on by default): Glide the owl sits in the bottom-right corner and
+shows by its pose how the task is going. Click it to open the bar, or drag it anywhere on the screen; it stays there.
+Right-click it and choose **Hide until next start** to send it away until you open openSkydive again, or until you turn
+**Show mascot** off and on. While the agent clicks and types, clicks pass through it.
+
+The bar has two sizes:
+
+- **The pill**, while a task runs: one line that keeps its width while the task works or is paused. A question or a
+  failure is wider and takes as many lines as it needs, with its buttons under it. Nothing the agent sends makes it
+  larger than that. A few seconds after a task is done or stopped, the pill folds to a small **Done** or **Stopped**; its
+  arrow opens the bar.
+- **The panel**, once you open it: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
+  task ends, open the bar and click the mic to say the follow-up. **Settings → Voice → Keep listening** (off by default) does that
+  with dictation after each task of yours, until you turn the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
+  listens, and a line under it why it does not. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
 
 <table>
   <tr>
@@ -168,19 +187,20 @@ Settings → Appearance has three choices, each independent of the others:
     <th width="50%">Panel</th>
   </tr>
   <tr>
-    <td valign="top"><img src="../assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, a crossed-out microphone, an arrow that shows the steps, and Stop."></td>
+    <td valign="top"><img src="../assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, a crossed-out microphone, Stop, and an arrow that opens the bar."></td>
     <td valign="top"><img src="../assets/appearance/panel.png" width="100%" alt="The panel after the task: four ticked steps, the answer Saved Q3-revenue.pdf to Desktop, and a box to follow up."></td>
   </tr>
 </table>
 
-Press **⌥Space** to open the panel and type there, and again to go back to the pill. To start in the panel
-instead, choose **All steps** under "While a task runs".
+Press **⌥Space** to open the panel and type there, and again to put it back.
 
 The box grows with your request. **Enter** runs it and **Shift+Enter** starts a new line.
 
-**History** opens your finished tasks inside the panel. Click one to see its whole request and its result. **Edit and
+**History** opens your finished tasks inside the panel. Click one to see its whole request and its result. A result
+keeps the language the interface had when the task ended. **Edit and
 run again** puts the request back in the box and turns dictation off, so that it does not replace the request. Turn it
-on again with the microphone button: it listens once the box has no text you typed or put back. Cloud voice stays on, and a task you say to it still starts.
+on again with the microphone button: it listens once the box has no text you typed or put back. If it was on before, it is on again the next
+time you open the bar. Cloud voice stays on, and a task you say to it still starts.
 
 ### My language
 

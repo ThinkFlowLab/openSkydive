@@ -5,11 +5,11 @@ import re
 from itertools import count
 
 from .gate import risky_verb
+from .messages import Message
 
-PLAIN_QUESTION = "Continue?"
-PLAIN_ALLOW = "Allow"
-TAKE_OVER = "Take over your mouse and keyboard"
-TAKE_OVER_ALLOW = "Take over"
+PLAIN_QUESTION = Message("ask.goOn")
+PLAIN_ALLOW = Message("allow.allow")
+TAKE_OVER_ALLOW = Message("allow.takeOver")
 
 # Risky verbs as step titles often carry them, and as a question should.
 _INSTRUCTIONS = {
@@ -28,6 +28,8 @@ _INSTRUCTIONS = {
     "transferring": "Transfer",
     "confirming": "Confirm",
 }
+# The verbs a button shows in the interface's language; any other is the model's word.
+_ON_BUTTONS = {*_INSTRUCTIONS.values(), "Run", "Press", "Click", "Overwrite", "Save"}
 
 
 # These are written without spaces between words, or with the verb last: a title's first word need not be its verb.
@@ -40,22 +42,29 @@ def _verb_and_rest(title: str) -> tuple[str, str]:
     return _INSTRUCTIONS.get(first.lower(), first), rest.strip()
 
 
+def instruction(title: str) -> str:
+    """The title as an instruction, without the mark at its end. The bridge's own words are one already."""
+    return title if isinstance(title, Message) else " ".join(_verb_and_rest(title)).rstrip(".!?… ").strip()
+
+
 def question_for(title: str) -> str:
     """The step title turned into a question, such as "Send the reply?"."""
-    text = " ".join(_verb_and_rest(title)).rstrip(".!?… ").strip()
-    return f"{text}?" if text else PLAIN_QUESTION
+    step = instruction(title)
+    if isinstance(step, Message):
+        return Message("ask.question", step=step)
+    return f"{step}?" if step else PLAIN_QUESTION
 
 
-def take_over_question(title: str, keys_into: str | None = None) -> str:
+def take_over_question(title: str, keys_into: str | None = None) -> Message:
     """Asking for your mouse and keyboard for this step, such as "Take over your mouse and keyboard to click Save?".
 
     keys_into: the app in front, for a step whose keys go to whichever app that is.
     """
-    text = " ".join(_verb_and_rest(title)).rstrip(".!?… ").strip()
-    question = f"{TAKE_OVER} to {text[0].lower()}{text[1:]}?" if text else f"{TAKE_OVER}?"
-    if keys_into:
-        question += f" The keys go to {keys_into}, the app in front now."
-    return question
+    step = instruction(title)
+    if step and not isinstance(step, Message):
+        step = step[0].lower() + step[1:]
+    question = Message("ask.takeOver", step=step) if step else Message("ask.takeOverPlain")
+    return Message("ask.keysGoTo", question=question, app=keys_into) if keys_into else question
 
 
 def _known_verb(word: str) -> bool:
@@ -67,7 +76,8 @@ def allow_label(title: str) -> str:
     verb, _ = _verb_and_rest(title)
     if not verb or (_CJK.search(title) and not _known_verb(verb)):
         return PLAIN_ALLOW
-    return verb.capitalize()
+    label = verb.capitalize()
+    return Message(f"allow.{label.lower()}") if label in _ON_BUTTONS else label
 
 
 # What the model is told of a call a new instruction withdrew, in every mode: not run, and why.

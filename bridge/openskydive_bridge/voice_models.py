@@ -24,6 +24,7 @@ from urllib.request import urlopen
 import certifi  # comes with the agent; the bundled Python has no certificates of its own
 
 from openskydive_bridge.local_words import MODEL_DIR, model_dir
+from openskydive_bridge.messages import Message, sentence_of, with_says
 from openskydive_bridge.speech_detect import silero_path
 
 Open = Callable[[str], BinaryIO]
@@ -65,9 +66,9 @@ def problem() -> str | None:
     """What a download cannot fix: a path of the person's own with no model in it, or packages not installed."""
     for variable, found in (("OPENSKYDIVE_VOICE_MODEL", model_dir), ("OPENSKYDIVE_VAD_MODEL", silero_path)):
         if os.environ.get(variable) and found() is None:
-            return f"{variable} is set, but there is no speech model at its path."
+            return Message("setup.noVoiceModel", variable=variable)
     absent = [name for name in PACKAGES if importlib.util.find_spec(name) is None]
-    return f"Python packages are not installed: {', '.join(absent)}. See docs/live-voice.md." if absent else None
+    return Message("setup.noVoicePackages", names=", ".join(absent)) if absent else None
 
 
 def status() -> dict[str, int | str | None]:
@@ -87,7 +88,7 @@ def fetch(model: Download, open_: Open, target: Path, progress: Callable[[int], 
             done += len(chunk)
             progress(done)
     if digest.hexdigest() != model.sha256:
-        raise Refused("What GitHub sent is not the expected file, so it was not kept. Try again.")
+        raise Refused(Message("setup.notTheFile"))
 
 
 def put(model: Download, fetched: Path, work: Path) -> None:
@@ -132,7 +133,7 @@ def only_one() -> Iterator[None]:
         try:
             release = _hold(file)
         except (BlockingIOError, PermissionError):  # macOS and Linux, Windows
-            raise Refused("The speech models are already downloading.") from None
+            raise Refused(Message("setup.downloading")) from None
         try:
             yield
         finally:
@@ -174,7 +175,7 @@ def each_percent(say: Progress) -> Progress:
 
 
 def _print(line: dict) -> None:
-    print(json.dumps(line), flush=True)
+    print(json.dumps(with_says(line, str)), flush=True)
 
 
 def main(argv: list[str], open_: Open) -> int:
@@ -186,7 +187,7 @@ def main(argv: list[str], open_: Open) -> int:
     try:
         download(open_, each_percent(lambda done, total: _print({"done": done, "total": total})))
     except (Refused, OSError, tarfile.TarError) as error:
-        _print({"error": str(error)})
+        _print({"error": sentence_of(error)})
         return 1
     _print({"ok": True})
     return 0

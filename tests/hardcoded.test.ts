@@ -44,18 +44,20 @@ const AS_IT_IS: readonly RegExp[] = [
 
 /** What the screens' own scenarios say: requests, steps, answers, and the words of the agent, its bridge and the core. */
 const SCENARIO: readonly RegExp[] = [
+  /^↳ (export the report|sort the invoices|plan the trip|open the notes)$/, // what a request follows
   /^(export the report|sort the invoices|plan the trip|open the notes|as a pdf|sorted|saved|put back|step \d|mark \d( ·)?|maker\/m1|send( it\?)?|row|“the row”|why|Mail|Notes|Gone)$/,
   /^("?sort it"?|next one( \(\+2\))?|[A-Z]\d|[mn]\d|later_kind|[\w.-]+(\/[\w.-]*)+|gemini-live-1|qwen3\.8-omni-1)$/,
   /^((OpenAI|OpenRouter|Ollama|LM Studio) · )?(m\d|qwen\/qwen4-35b-a3b)( \((https:\/\/a\.test\/v1|OPENSKYDIVE_API_BASE)\))?$/, // the models the person connected
   /^(https?:\/\/(localhost:\d+|a\.test)\/v1|nowhere)$/, // their servers
-  /^(HTTP 40[14]|fine|hm|refused|skipped|timed out|microphone|not trusted|the runtime did not answer|The disk is full|Voice connection failed\.|Couldn't check permissions: .*|Fast local model: on .*)$/,
-  // ponytail: the bridge writes these in English or the language spoken. They need the bridge to say what happened, not how to say it.
-  /^('E1'|Didn't catch that: .*|已听到“改成蓝色”，指令未执行。.*)$/,
+  /^(settings-unreadable\.json|Permission denied \(os error 13\)|HTTP 40[14]|de-DE|0x80040154|fine|hm|refused|skipped|timed out|microphone|not trusted|the runtime did not answer|The disk is full|Voice connection failed\.|Couldn't check permissions: .*|Fast local model: on .*)$/,
+  /^('?E1'?|改成蓝色|1500|129312, 1231|“open the report from last week .*”|“حوّل ألفًا وخمسمئة إلى آنا”)$/, // what stands in a sentence of the bridge
 ];
 /** What no screen here shows, and why. */
 const SHOWN_ELSEWHERE: readonly string[] = [
   "native.", // the core's menus and titles: native_text.rs
   "dictation.", "bar.changedWhile", // languageSwitch.test.ts
+  "bar.buttons.pause", // Linux: view.test.ts
+  "bar.goOn", // what Resume asks the agent: oneArrow.test.ts
   "cloudVoice.waitsForQuiet", // the controller says it: micHandover.test.ts
   "bar.ask.scroll.", "bar.ask.turnOn.", "bar.ask.showAll", // need a page with a layout: view.test.ts
   "bar.ask.allSteps.one", // the button comes with two steps
@@ -67,7 +69,7 @@ const expected = (rest: string): boolean => [...AS_IT_IS, ...SCENARIO].some((kno
 /** Notes which texts the line shows, and gives what stands outside them. */
 function outsideMarks(line: string, shown: Set<string>): string {
   for (const [, id] of line.matchAll(/⟦(\d+):/g)) shown.add(drawn.keys.get(id!)!);
-  return line.replace(/⟦\d+:[^⟦⟧]*⟧/g, "\n").replace(/^(placeholder|title|aria-label|alt|data-dry): /, "");
+  return line.replace(/⟦\d+:[^⟦⟧]*⟧/g, "\n").replace(/^(placeholder|title|aria-label|data-chip|alt|data-dry): /, "");
 }
 
 beforeEach(() => {

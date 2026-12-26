@@ -321,10 +321,10 @@ describe("Controller", () => {
     );
 
     it("stays a plan when Private mode held it back and the person tries it again", () => {
-      remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+      remote.handle({ type: "setPreferences", chosen: { sharing: { kind: "unpicked" } } });
       agentRuns("act", "dry");
       expect(last().phase).toBe("failed");
-      remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+      remote.handle({ type: "setPreferences", chosen: { sharing: { kind: "all" } } });
       remote.handle({ type: "retry" });
       expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Export the ledger", mode: "dry" });
     });
@@ -414,11 +414,11 @@ describe("Controller", () => {
       );
 
       it("counts for a request Private mode held back, when the person tries it again", () => {
-        remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+        remote.handle({ type: "setPreferences", chosen: { sharing: { kind: "unpicked" } } });
         mine("dry");
         runs();
         asks("act");
-        remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+        remote.handle({ type: "setPreferences", chosen: { sharing: { kind: "all" } } });
         remote.handle({ type: "retry" });
         expect(transport.sent.at(-1)).toMatchObject({ type: "start", mode: "dry" });
       });
@@ -675,9 +675,10 @@ describe("Controller", () => {
       allow: "Allow",
       preview: "data:image/png;base64,iVBORw0KGgo=",
     });
-    expect(last().view).toBe("panel");
+    expect(last().view).toBe("pill");
     controller.handle({ type: "answer", allow: true });
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+    controller.handle({ type: "open" });
     controller.handle({ type: "picture", id: "c2", shown: true });
     // Drawn is not enough: the picture and the question must have been in the panel's visible area too.
     controller.handle({ type: "answer", allow: true });
@@ -686,7 +687,7 @@ describe("Controller", () => {
     controller.handle({ type: "seen", id: "c2", part: "question" });
     controller.handle({ type: "answer", allow: true });
     expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c2", allow: true });
-    // The question opened the panel over the pill: answering it goes back to the pill.
+    // Opened from the pill for this question: answering it goes back to the pill.
     expect(last().view).toBe("pill");
   });
 
@@ -988,7 +989,7 @@ describe("a request lost with a helper that restarted", () => {
 });
 
 describe("settings changed by hand before a retry", () => {
-  let chosen: { defaultView: "pill"; sharing: Sharing } | Error;
+  let chosen: { sharing: Sharing } | Error;
   const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
   beforeEach(() => {
     let id = 0;
@@ -1006,14 +1007,14 @@ describe("settings changed by hand before a retry", () => {
   const starts = (): number => transport.sent.filter((command) => command.type === "start").length;
 
   it("show on the bar with the task that is tried again", async () => {
-    chosen = { defaultView: "pill", sharing: { kind: "app", app: "Mail" } };
+    chosen = { sharing: { kind: "app", app: "Mail" } };
     controller.handle({ type: "retry" });
     await settle();
     expect(last()).toMatchObject({ phase: "thinking", task: "t2", shared: "Mail" });
   });
 
   it("hold the retry back when Private mode has no app picked by now", async () => {
-    chosen = { defaultView: "pill", sharing: { kind: "unpicked" } };
+    chosen = { sharing: { kind: "unpicked" } };
     controller.handle({ type: "retry" });
     await settle();
     expect(last()).toMatchObject({ phase: "failed", message: "Pick the app to share" });
@@ -1021,7 +1022,7 @@ describe("settings changed by hand before a retry", () => {
   });
 
   it("start one task when Retry is pressed twice, and none once the result was dismissed", async () => {
-    chosen = { defaultView: "pill", sharing: { kind: "all" } };
+    chosen = { sharing: { kind: "all" } };
     controller.handle({ type: "retry" });
     controller.handle({ type: "retry" });
     await settle();
@@ -1034,7 +1035,7 @@ describe("settings changed by hand before a retry", () => {
   });
 
   it("start nothing over a follow-up sent while they are asked for", async () => {
-    chosen = { defaultView: "pill", sharing: { kind: "all" } };
+    chosen = { sharing: { kind: "all" } };
     controller.handle({ type: "retry" });
     controller.handle({ type: "submit", text: "Try the other button" });
     await settle();
@@ -1049,7 +1050,7 @@ describe("settings changed by hand before a retry", () => {
       };
       asks({ type: "run_task", text: "Export the ledger", mode: theirs, request: "q1" });
       transport.deliver({ type: "failed", task: last().task as string, reason: "no", detail: "" });
-      chosen = { defaultView: "pill", sharing: { kind: "all" } };
+      chosen = { sharing: { kind: "all" } };
       controller.handle({ type: "retry" });
       asks({ type: "set_mode", mode: asked, request: "m1" });
       await settle();
@@ -1062,11 +1063,11 @@ describe("settings changed by hand before a retry", () => {
     transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
     const earlier = last().turns;
     expect(earlier).toHaveLength(1);
-    chosen = { defaultView: "pill", sharing: { kind: "unpicked" } };
+    chosen = { sharing: { kind: "unpicked" } };
     controller.handle({ type: "retry" });
     await settle();
     expect(last()).toMatchObject({ phase: "failed", message: "Pick the app to share", turns: earlier });
-    chosen = { defaultView: "pill", sharing: { kind: "app", app: "Mail" } };
+    chosen = { sharing: { kind: "app", app: "Mail" } };
     controller.handle({ type: "retry" });
     await settle();
     expect(last()).toMatchObject({ phase: "thinking", shared: "Mail", request: "Try the other button", turns: earlier });
@@ -1078,12 +1079,12 @@ describe("settings changed by hand before a retry", () => {
     const fromAgent = [{ type: "dismiss" }, { type: "open", remote: true }, { type: "submit", text: "Plan the export", mode: "dry", remote: "q1" }];
     for (const intent of fromAgent as Intent[]) controller.handle(intent);
     transport.deliver({ type: "failed", task: last().task ?? "", reason: "no", detail: "" });
-    chosen = { defaultView: "pill", sharing: { kind: "unpicked" } };
+    chosen = { sharing: { kind: "unpicked" } };
     controller.handle({ type: "retry" });
     await settle();
     expect(last()).toMatchObject({ phase: "failed", message: "Pick the app to share", mode: "act" });
     expect(starts()).toBe(2);
-    chosen = { defaultView: "pill", sharing: { kind: "app", app: "Mail" } };
+    chosen = { sharing: { kind: "app", app: "Mail" } };
     controller.handle({ type: "retry" });
     await settle();
     expect(starts()).toBe(3);
@@ -1109,7 +1110,7 @@ describe("a task tried again", () => {
     start();
     transport.deliver(done);
     controller.handle({ type: "retry" });
-    transport.deliver({ ...done, task: "t2" });
+    transport.deliver({ type: "failed", task: "t2", reason: "no", detail: "" });
     const byKey = routeShortcut("rerun", last());
     if (byKey !== null) controller.handle(byKey);
     expect(starts()).toEqual([
@@ -1130,9 +1131,9 @@ describe("a task tried again", () => {
   });
 
   it("names no task for a request that Private mode held back, so that the core is not sure of it", () => {
-    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+    controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "unpicked" } } });
     start();
-    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "all" } } });
     controller.handle({ type: "retry" });
     expect(starts()).toEqual([expect.objectContaining({ text: "Export this report", retry_of: "" })]);
   });
@@ -1182,7 +1183,7 @@ describe("a task tried again", () => {
     });
 
     it("that Private mode held back, keeps what it follows, and the core is not sure of it", () => {
-      const share = (sharing: Sharing): void => controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing } });
+      const share = (sharing: Sharing): void => controller.handle({ type: "setPreferences", chosen: { sharing } });
       share({ kind: "unpicked" });
       controller.handle({ type: "submit", text: "now delete it" });
       expect(last().phase).toBe("failed");
@@ -1194,10 +1195,10 @@ describe("a task tried again", () => {
 
     it("that Private mode holds back when it is tried again, keeps what it follows", () => {
       followUp("now delete it", failed);
-      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+      controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "unpicked" } } });
       controller.handle({ type: "retry" });
       expect(last().turns.map(({ request }) => request)).toEqual(["Find Ana's invoice in Downloads", "open it"]);
-      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+      controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "all" } } });
       controller.handle({ type: "retry" });
       expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "now delete it", previous_request: "open it", retry_of: "" });
     });
@@ -1216,11 +1217,11 @@ describe("a task tried again", () => {
   });
 
   it("lets the person follow up their own request after Private mode held another agent's back", () => {
-    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+    controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "unpicked" } } });
     controller.handle({ type: "open" });
     controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
     expect(last().phase).toBe("failed");
-    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "all" } } });
     controller.handle({ type: "submit", text: "Mine" });
     controller.handle({ type: "stop" });
     controller.handle({ type: "open", followUp: true });
@@ -1232,7 +1233,7 @@ describe("a task tried again", () => {
     controller.handle({ type: "open" });
     controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
     transport.deliver(done);
-    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+    controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "unpicked" } } });
     controller.handle({ type: "submit", text: "and send it" });
     expect(last()).toMatchObject({ phase: "failed", fromAgent: true });
   });
@@ -1249,7 +1250,7 @@ describe("a task tried again", () => {
 });
 
 describe("private mode with no app picked", () => {
-  const choose = (sharing: Sharing): void => controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing } });
+  const choose = (sharing: Sharing): void => controller.handle({ type: "setPreferences", chosen: { sharing } });
 
   it("sends nothing to the agent and opens the Privacy pane to pick one", () => {
     choose({ kind: "unpicked" });
@@ -1275,7 +1276,7 @@ describe("cloud voice", () => {
     controller.handle({ type: "open" });
     toPrivate();
     controller.handle(enable);
-    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "all" } } });
     controller.handle({ type: "submit", text: "Open Mail" });
     controller.handle(enable);
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
@@ -1346,7 +1347,7 @@ describe("cloud voice", () => {
 
   it("requests Qwen explicitly and reports the active provider", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "qwen", voice_answers: true });
     transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
     expect(last().liveVoice.provider).toBe("qwen");
   });
@@ -1354,7 +1355,7 @@ describe("cloud voice", () => {
   it("treats GPT Realtime (openai) as a full ear: pictures, answers, and spoken tasks and changes are taken", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "openai", screen: true, screenIdle: true, continuous: true });
     expect(transport.sent.at(-1)).toEqual({
-      type: "set_live_voice", on: true, voice_provider: "openai", voice_screen: true, voice_screen_idle: true, voice_answers: true,
+      type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "openai", voice_screen: true, voice_screen_idle: true, voice_answers: true,
     });
     transport.deliver({ type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0, reason: "" });
     expect(last().liveVoice.provider).toBe("openai");
@@ -1366,12 +1367,12 @@ describe("cloud voice", () => {
 
   it("keeps continuous audio out of Qwen and Gemini, and gives Gemini the same pictures and answers as Qwen", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen", screen: true, screenIdle: false, continuous: true });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_answers: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "qwen", voice_screen: true, voice_answers: true });
     controller.handle({ type: "toggleLiveVoice" }); // off again
     transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
     controller.handle({ type: "toggleLiveVoice", provider: "gemini", screen: true, screenIdle: true, continuous: true });
     expect(transport.sent.at(-1)).toEqual({
-      type: "set_live_voice", on: true, voice_provider: "gemini", voice_screen: true, voice_screen_idle: true, voice_answers: true,
+      type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "gemini", voice_screen: true, voice_screen_idle: true, voice_answers: true,
     });
   });
 
@@ -1382,7 +1383,7 @@ describe("cloud voice", () => {
   it("is off until the bridge says it is on, and the switch asks for the opposite of what is shown", () => {
     expect(last().liveVoice.on).toBe(false);
     controller.handle({ type: "toggleLiveVoice" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"] });
     expect(last().liveVoice.on).toBe(false);
     on();
     controller.handle({ type: "toggleLiveVoice" });
@@ -1508,7 +1509,7 @@ describe("cloud voice", () => {
 
   describe("spoken answers to a question", () => {
     const approvals = (voiceApprovals: boolean): void =>
-      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voiceApprovals } });
+      controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "all" }, voiceApprovals } });
     const qwenOn = (): void =>
       transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
     const asked = (id = "c1", preview?: string): void =>
@@ -1519,17 +1520,17 @@ describe("cloud voice", () => {
       approvals(false);
       controller.handle({ type: "open" });
       controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
-      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "qwen" });
       controller.handle({ type: "toggleLiveVoice" }); // off again
       approvals(true);
       controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
-      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "qwen", voice_answers: true });
       controller.handle({ type: "toggleLiveVoice" });
       controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
-      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "gemini", voice_answers: true });
       controller.handle({ type: "toggleLiveVoice" });
       controller.handle({ type: "toggleLiveVoice", provider: "openai" });
-      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "openai", voice_answers: true });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "openai", voice_answers: true });
     });
 
     it("answers the open question through GPT Realtime (openai) as through Qwen", () => {
@@ -1581,7 +1582,7 @@ describe("cloud voice", () => {
       start();
       qwenOn();
       asked();
-      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Notes" }, voiceApprovals: true } });
+      controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "app", app: "Notes" }, voiceApprovals: true } });
       transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
       transport.deliver({ type: "live_voice", voice_provider: "qwen", on: false, connected: false, spent_usd: 0, reason: "" });
       transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
@@ -1615,7 +1616,7 @@ describe("cloud voice", () => {
   });
 
   const toPrivate = (): void =>
-    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Notes" } } });
+    controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "app", app: "Notes" } } });
 
   it("Private mode asks the bridge to turn it off, and shows it on until the bridge says it is off", () => {
     on();
@@ -1630,7 +1631,7 @@ describe("cloud voice", () => {
     toPrivate();
     controller.handle({ type: "toggleLiveVoice" });
     expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
-    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    controller.handle({ type: "setPreferences", chosen: { sharing: { kind: "all" } } });
     start();
     controller.handle({ type: "toggleLiveVoice" });
     expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
@@ -1791,7 +1792,7 @@ describe("the drawers and a dry run's next step", () => {
     transport.deliver({ type: "done", task: "t1", summary: "Planned", steps: 1 });
     controller.handle({ type: "runForReal" });
     expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"], retry_of: "t1" });
-    expect(last().mode).toBe("act");
+    expect([taskMode(last()), last().mode]).toEqual(["act", "dry"]);
   });
 
   it("never runs for real what is not a finished dry run", () => {
@@ -1832,7 +1833,7 @@ describe("the voice that starts with the bar", () => {
 
   it("starts when the person opens the bar, without a picture of the screen", async () => {
     await opens();
-    expect(turnedOn()).toEqual([{ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true }]);
+    expect(turnedOn()).toEqual([{ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "gemini", voice_answers: true }]);
     expect(last().liveVoice.opening).toBe("gemini");
   });
 
@@ -2203,7 +2204,7 @@ describe("the mode kept for the next start", () => {
     transport.deliver({ type: "step", task: "t1", n: 1, title: "Clicking Export", dry: true });
     transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
     controller.handle({ type: "runForReal" });
-    expect([kept, last().mode]).toEqual([["dry"], "act"]);
+    expect([kept, last().mode]).toEqual([["dry"], "dry"]);
   });
 
   it("is still used now when it could not be saved, which the bar says", async () => {
@@ -2222,6 +2223,7 @@ it("only replaces a paused task on an explicit click for the current voice reque
   transport.deliver({ type: "voice_queue", text: "Open Notes", count: 1 });
   const before = transport.sent.length;
   controller.handle({ type: "replacePaused", task: "t1", text: "old" });
+  controller.handle({ type: "replacePaused", task: "t0", text: "Open Notes" });
   expect(transport.sent.length).toBe(before);
   controller.handle({ type: "replacePaused", task: "t1", text: "Open Notes" });
   expect(transport.sent.filter(c => c.type === "start")).toHaveLength(2);

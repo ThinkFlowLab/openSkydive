@@ -7,6 +7,9 @@ export const DOUBLE_CLICK_MS = 500;
 /** The longest gap a system can be set to allow between two presses of one burst. */
 const BURST_GAP_MS = 1000;
 
+/** How long a button shows that it took no click. */
+const MISSED_MS = 600;
+
 const buttonAt = (target: EventTarget | null): HTMLElement | null => (target instanceof Element ? target.closest("button") : null);
 
 /** Stop: a press nobody meant is cheap there, a lost one is not. */
@@ -34,8 +37,9 @@ export class Aim {
   private heldAt = { x: 0, y: 0 };
 
   constructor(
-    root: HTMLElement,
+    private readonly root: HTMLElement,
     readonly now: () => number,
+    private readonly after: (ms: number, run: () => void) => void,
   ) {
     root.addEventListener("mousedown", (event) => this.pressed(event));
     root.addEventListener("click", (event) => this.clicked(event), true);
@@ -45,6 +49,24 @@ export class Aim {
   /** The pill took the panel's place or the panel the pill's, so every button is in another's place. */
   swapped(): void {
     this.swappedAt = this.now();
+    this.settle(this.root, () => this.swappedAt);
+  }
+
+  /** Shows on `node` (`data-early`) that a pointer's click there does nothing yet, until it does. `since`: when it came there, asked again. */
+  settle(node: HTMLElement, since: () => number): void {
+    const from = since();
+    const left = from + AIMED_AFTER_MS - this.now();
+    if (left <= 0) return node.removeAttribute("data-early");
+    node.dataset["early"] = "true";
+    this.after(left, () => {
+      if (since() === from) node.removeAttribute("data-early");
+    });
+  }
+
+  /** Shows on the button that it took no click: the person presses again. */
+  missed(button: HTMLElement): void {
+    button.dataset["missed"] = "true";
+    this.after(MISSED_MS, () => button.removeAttribute("data-missed"));
   }
 
   /** Whether the click being handled was meant for a button in its place since `since`. */
@@ -83,6 +105,9 @@ export class Aim {
     const stops = actsAtOnce(buttonAt(event.target));
     this.aimedAt = event.detail === 0 || stops ? Infinity : Math.min(this.downAt - AIMED_AFTER_MS, this.burstAt);
     const strays = stops && this.strays && event.detail !== 0;
-    if (strays || !this.meantFor(this.swappedAt)) event.stopPropagation();
+    if (!strays && this.meantFor(this.swappedAt)) return;
+    event.stopImmediatePropagation(); // a click after a pointer capture is the root's own
+    const button = buttonAt(event.target);
+    if (button !== null) this.missed(button);
   }
 }

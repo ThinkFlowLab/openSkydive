@@ -40,6 +40,19 @@ test("a Chrome that ends while starting is reported with its exit code, without 
   assert.ok(Date.now() - began < 5000, "it waited for a Chrome that had ended");
 });
 
+test("two pages open at once are each driven by their own Chrome", { timeout: 80_000 }, async (t) => {
+  t.mock.method(Math, "random", () => 0.5); // the same pick for both, had the port been picked at random
+  const openPage = await openPageWith(t, "both", `exec "${REAL}" "$@"`);
+  const first = await openPage("data:text/html,<title>first</title>");
+  try {
+    const second = await openPage("data:text/html,<title>second</title>");
+    try {
+      assert.equal(await second.eval("document.title"), "second");
+      assert.equal(await first.eval("document.title"), "first");
+    } finally { await second.close(); }
+  } finally { await first.close(); }
+});
+
 // What a server would answer, one copy a read.
 const reads = (...copies) => Object.assign(async () => copies.shift(), { left: () => copies.length });
 const PAGE = { started_at: 2, ok: true };
