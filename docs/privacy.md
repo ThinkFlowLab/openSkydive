@@ -163,9 +163,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   Windows, voice depends on the microphone settings of the system.
 
 To ask before a command runs, openSkydive reads on your computer which apps are installed and running, and which of
-them have a command-line session. That list is not kept or sent. The question shows the app's name and the command, with known keys
-removed. With Cloud voice on, its provider can get these words as it does any other question's: to read them out, and
-to let you answer by voice.
+them have a command-line session: once when it starts, and before each step that sends input. That list is not kept or
+sent. The question shows the app's name and the command, with known keys removed. With Cloud voice on, its provider can
+get these words as it does any other question's: to read them out, and to let you answer by voice.
 
 ## Files openSkydive keeps on your computer
 
@@ -430,7 +430,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     bridge tells it every 60 s that it is still wanted (the rules again; no audio, nothing the model answers), since
     Google closes one idle for 120 s, and replaces it after 50 minutes.
   - *What Gemini says aloud:* while the panel's speaker button is on (its default), Google also gets the text of what
-    Gemini is to say: a finished task's result, and the question of a step that needs your OK, also with Approve
+    Gemini is to say: a finished task's result, why an instant command failed, and the question of a step that needs your OK, also with Approve
     confirmations by voice off. Up to 600 characters each. They can name what is in your apps. Muted, neither is sent.
   - *Where:* GPT Realtime (`voice_provider` `openai`), OpenAI's Realtime API, over one WebSocket to `api.openai.com`
     (`/v1/realtime`), with your `OPENAI_API_KEY` in the Authorization header only, billed to that key. The model is

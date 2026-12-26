@@ -409,6 +409,15 @@ def _presses(app: str, chord: str, rest: str, retry: bool) -> list[str]:
     return [*first, f"print({json.dumps(MARKER_PRESSED)})"]
 
 
+def _does(app: str, window: str, chord: str | None, observe: str, retry: bool) -> list[str]:
+    return [_look(app, window)] if chord is None else _presses(app, chord, f", window={window}{observe}", retry)
+
+
+# By whether it must be surely the window in front. macOS puts a small window of its own, with this title, on a window whose picture
+# was taken.
+_BROWSER_WINDOWS = {False: "[r for r in cat.windows if r.title != 'Window']", True: "list(cat.windows)"}
+
+
 def _look(app: str, window: str) -> str:
     return f'{app}.read(view="image", window={window})'
 
@@ -469,8 +478,7 @@ def _build_every_app_code(
         "        return False",
         "    row = None",
         "    abort = None",
-        # macOS puts a small window of its own, with this title, on a window whose picture was taken.
-        f"    own = {'list(cat.windows)' if surely else known}",
+        f"    own = {_BROWSER_WINDOWS[surely]}",
         "    if expected is not None:",
         "        rows = [r for r in cat.windows if matches_title(r.title, expected)]",
         "        if len(rows) == 0:",
@@ -501,7 +509,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        *_indented(does, " " * 8),
+        *_indented(_does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, retry), " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -640,10 +648,12 @@ def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Sco
     return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
 
 
-def _window_code(command: Shortcut, target: Target, title: str | None, platform: str, cached: tuple[int, int] | None, *, surely: bool,
-                 skip_observe: bool) -> str:
-    """The script for one window: the one an earlier command found, or else the one the driver lists."""
+def _window_code(command: Shortcut, target: Target, title: str | None, platform: str, shared_app: str | None, cached: tuple[int, int] | None, *,
+                 surely: bool, skip_observe: bool) -> str:
+    """The script for one window: the shared app's, the one an earlier command found, or else the one the driver lists."""
     chord, retry = chord_of(command.keys[platform]), platform != "win32"
+    if shared_app is not None:
+        return _build_one_app_code(shared_app, chord, title)
     if cached is not None:
         return _build_cached_every_app_code(
             target.listed_as,
@@ -698,6 +708,10 @@ def _only_to_the_app(code: str, scope: Scope) -> bool:
     return not (takes_over_input(code) or keys_to_front(code) or scope.refusal(code) is not None or code_check.check(code) is not None)
 
 
+def _is_risky(chord: str | None) -> bool:
+    return chord is not None and normalize_chord(chord) in _RISKY_CHORDS
+
+
 def _leaves_out_the_read(asked: bool | None) -> bool:
     return supports_press_key_observe_none() if asked is None else asked
 
@@ -731,15 +745,12 @@ def build_step(
 
     way = intent.command.keys[plat]
     chord = chord_of(way)
-    risky = chord is not None and normalize_chord(chord) in _RISKY_CHORDS
+    risky = _is_risky(chord)
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
     shared_app = app_name if isinstance(scope, OneApp) else None
     cached = cached_binding if chord is not None and shared_app is None else None
     skip_observe = chord is not None and shared_app is None and _leaves_out_the_read(skip_postwrite_observe)
-    if shared_app is not None:
-        code = _build_one_app_code(shared_app, chord, clean_title)
-    else:
-        code = _window_code(intent.command, target, clean_title, plat, cached, surely=risky, skip_observe=skip_observe)
+    code = _window_code(intent.command, target, clean_title, plat, shared_app, cached, surely=risky, skip_observe=skip_observe)
 
     if not _only_to_the_app(code, scope):
         return None

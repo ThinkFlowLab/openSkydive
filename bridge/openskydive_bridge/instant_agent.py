@@ -136,6 +136,8 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
 
 def _not_sent(step: InstantStep, note: str) -> str:
     """What the person is told of a step that was not run. A note without a code is written for a model."""
+    if note == NOT_THE_PAGE:
+        raise WindowNotFound("not_the_page")
     if isinstance(note, Message):
         return note
     if note == NOT_RUN["act"]:
@@ -212,6 +214,13 @@ class InstantAgent:
         self._steer_agent = steer
         self._tell_agent_hold = hold_changed
         self._handed_over = False
+        self._seen = ""  # the summary of a shortcut that was sent: the person sees what it did
+
+    def aloud(self, answer: str, failure: str) -> str:
+        """Nothing after a shortcut that was sent. Once the agent has the request, its answer, as after any task."""
+        if self._handed_over:
+            return answer
+        return failure or ("" if answer == self._seen else answer)
 
     def steer(self, text: str) -> bool:
         """A new instruction goes to the agent once it has the request; the one shortcut takes none."""
@@ -316,12 +325,16 @@ class InstantAgent:
                 return ended
             self._step = ended
 
-    def _turn(self, content: tuple[Mapping[str, Any], ...], binding: tuple[int, int] | None) -> InstantStep:
-        """The turn of the wheel, in the picture that this look gave out."""
-        picture = image_size({"content": content})
-        if binding is None or picture is None:
-            raise WindowNotFound("unseen")
-        return turn_step(self._step, *binding, picture)
+    def _ended(self, kind: str, content: tuple[Mapping[str, Any], ...], binding: tuple[int, int] | None) -> tuple[str, str | InstantStep]:
+        """How the step ended, and what the person is told or which step comes next: the turn of the wheel, in the picture of the look."""
+        step = self._step
+        if step.turn is not None:
+            picture = image_size({"content": content})
+            if binding is None or picture is None:
+                raise WindowNotFound("unseen")
+            return "looked", turn_step(step, *binding, picture)
+        outcome, self._seen = ("verified", step.verified_summary) if kind == "verified" else ("sent", step.sent_summary)
+        return outcome, self._worker.told(self._seen)
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
         """Runs ``self._step``: what the person is told, or the step that comes after it."""
@@ -387,8 +400,6 @@ class InstantAgent:
                     return step.shown_summary(self._mode)
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                if execution.note == NOT_THE_PAGE:
-                    raise WindowNotFound("not_the_page")
                 return _not_sent(step, execution.note)
 
             if execution.uncertain:
@@ -419,14 +430,8 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 elif self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-            if step.turn is not None:
-                outcome = "looked"
-                return self._turn(execution.content, binding)
-            if kind == "verified":
-                outcome = "verified"
-                return self._worker.told(step.verified_summary)
-            outcome = "sent"
-            return self._worker.told(step.sent_summary)
+            outcome, ended = self._ended(kind, execution.content, binding)
+            return ended
         finally:
             self._finish_timing(
                 started_at=started_at,

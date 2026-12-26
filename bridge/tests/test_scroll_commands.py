@@ -11,9 +11,9 @@ import pytest
 
 from openskydive_bridge import driver_patches, session as session_mod
 from openskydive_bridge.gate import keys_to_front, takes_over_input
-from openskydive_bridge.instant import Target
+from openskydive_bridge.instant import Target, _only_to_the_app
 from openskydive_bridge.protocol import Command, Event
-from openskydive_bridge.scope import OneApp
+from openskydive_bridge.scope import EveryApp, OneApp
 
 from .test_instant import FakeDesktop, RecordingPlanner, _chrome_session, _wait_for
 
@@ -287,3 +287,15 @@ async def test_the_look_at_the_keyboard_comes_after_the_bar_let_go_of_it(monkeyp
     await said.say("scroll to the top")
     assert order[:4] == ["bar", "bar", "free", "focus"] and said.desktop.real_keys == ["home"]
     await said.session.close()
+
+
+@pytest.mark.parametrize("code, scope, kept", (
+    ('computer.app("Mail").scroll("up", at=(1, 2), window=3)', EveryApp(), True),
+    ('computer.app("Mail").scroll("up", at=(1, 2), window=3)', OneApp("Mail"), True),
+    ('computer.app("Mail").scroll("up", at=(1, 2), window=3)', OneApp("Notes"), False),
+    ('computer.scroll("up", at=(1, 2))', EveryApp(), False),
+    ('computer.press_key("home")', EveryApp(), False),
+    ("import os", EveryApp(), False),
+))
+def test_a_script_reaches_only_its_app(code, scope, kept):
+    assert _only_to_the_app(code, scope) is kept

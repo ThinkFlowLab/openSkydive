@@ -48,6 +48,7 @@ class Run:
         self.last_step: tuple[int, str] | None = None  # the newest step shown: its number and title (cloud voice's progress)
         self._last_spot: tuple[float, float] | None = None
         self.ended = False
+        self.failure = ""  # why it failed, as the person was told
         self.asked_for = ""  # the user's own words; "" for a task another agent drives
 
     def say(self, kind: str, **fields: Any) -> None:
@@ -111,7 +112,7 @@ class Run:
                 self.last_step = (event.fields.get("n", 0), event.fields.get("title", ""))
             self._emit(event)
             if event.type == "failed":
-                self.ended = True
+                self.ended, self.failure = True, event.fields["reason"]
                 return
 
     def done(self, summary: str) -> None:
@@ -135,7 +136,8 @@ class Run:
     def _end(self, kind: str, **fields: Any) -> None:
         self.step_over()
         self.say(kind, **fields)
-        self.ended = True
+        if not self.ended:
+            self.ended, self.failure = True, fields.get("reason", "")
 
 
 def _code(data: Mapping[str, Any]) -> str:

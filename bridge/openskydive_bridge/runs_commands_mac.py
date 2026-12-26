@@ -52,9 +52,7 @@ class Bundle:
 def bundle(path: str) -> Bundle:
     """An app's names, in every language it has one, and what it says it is."""
     contents = Path(path, "Contents")
-    raw = _bytes(contents / "Info.plist")
-    table = _table(raw)
-    info = table or {}
+    info, unread = _own(contents / "Info.plist")
     shown = [info.get(key) for key in ("CFBundleName", "CFBundleDisplayName", "CFBundleIdentifier")]
     shown += _translated(contents / "Resources")
     types = info.get("CFBundleDocumentTypes")
@@ -62,7 +60,18 @@ def bundle(path: str) -> Bundle:
                 and _executables(kind) for kind in (types if isinstance(types, list) else []))
     return Bundle(path, next(iter(_strings(info.get("CFBundleIdentifier"))), ""),
                   names([path, Path(path).name], [n for n in shown if isinstance(n, str)]), shell,
-                  info.get("LSApplicationCategoryType") == "public.app-category.developer-tools", bool(raw) and table is None)
+                  info.get("LSApplicationCategoryType") == "public.app-category.developer-tools", unread)
+
+
+def _own(file: Path) -> tuple[dict, bool]:
+    """What an app's Info.plist says, and whether there is one that cannot be read."""
+    try:
+        table = _table(file.read_bytes())
+    except (FileNotFoundError, NotADirectoryError):  # an app without one, or a running program that is no bundle
+        return {}, False
+    except OSError:
+        return {}, True
+    return table or {}, table is None
 
 
 def _strings(value: object) -> list[str]:
@@ -229,7 +238,8 @@ class MacApps:
         except OSError:
             changed = 0.0
         known = self._bundles.get(path)
-        if known is None or known[0] != changed:
+        # A permission given later leaves the time of change as it was, so an unread app is read each time.
+        if known is None or known[0] != changed or known[1].unread:
             known = self._bundles[path] = (changed, bundle(path))
         return known[1]
 
