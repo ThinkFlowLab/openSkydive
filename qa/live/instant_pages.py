@@ -41,14 +41,14 @@ function give(title) {
   area.hidden = strip.hidden && title !== area.title;
   area.style.right = strip.hidden ? '' : '56px';
   document.body.style.height = title === 'a very long page' ? '500000px' : '5000px';
-  document.designMode = title === 'a page to write in' ? 'on' : 'off';
+  document.body.contentEditable = title === 'a page to write in';
   document.documentElement.style.overflow = area.hidden ? '' : 'hidden';
   lists.forEach(list => list.selectedIndex = 5);
   named('number').value = named('slider').value = 50;
   named('radio').checked = true;
   (area.hidden ? document.documentElement : area).scrollTop = 1500;
   document.activeElement.blur();
-  const holder = named(title.replace(' beside a strip', ''));
+  const holder = title === 'a page to write in' ? document.body : named(title.replace(' beside a strip', ''));
   holder?.focus({preventScroll: true});
   if (holder && !strip.hidden) held.append(holder);
   holder?.focus({preventScroll: true});

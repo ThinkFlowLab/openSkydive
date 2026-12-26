@@ -21,13 +21,12 @@ class Thing:
 
 
 PAGE, BUTTON, LINK, SLIDER, GROUP = 50030, 50000, 50005, 50015, 50026
-YES_OR_NO, NOT_SAID = 11, 13
 
 
 class Automation:
     """``kinds``: of the focused control and of what it lies in, from the inside out. ``fails``: the question that gets no answer."""
 
-    def __init__(self, *kinds: int, read_only: tuple[int, int] = (YES_OR_NO, 0xFFFF), fails: str = "") -> None:
+    def __init__(self, *kinds: int, fails: str = "") -> None:
         self.calls: list[object] = []
         self._fails = fails
         asks, looks = CFUNCTYPE(c_long, c_void_p, c_void_p), CFUNCTYPE(c_long, c_void_p, c_void_p, c_void_p)
@@ -48,17 +47,11 @@ class Automation:
                 return FAILED if fails == "kind" else 0
             return asks(answer)
 
-        def property_of(_: int, name: int, out: int) -> int:
-            assert name == 30046
-            words = cast(out, POINTER(ctypes.c_uint16))
-            words[0], words[4] = read_only
-            return FAILED if fails == "property" else 0
-
         def parent_of(_: int, element: int, out: int) -> int:
             place = [each.pointer for each in self._elements].index(element) + 1
             return self._gives("parent", self._elements[place] if place < len(self._elements) else None, out)
 
-        self._elements = [thing(f"element {n}", _10=looks(property_of), _21=kind_of(number)) for n, number in enumerate(kinds)]
+        self._elements = [thing(f"element {n}", _21=kind_of(number)) for n, number in enumerate(kinds)]
         self._walker = thing("walker", _3=looks(parent_of))
         self._root = thing("automation", _8=giving("focus", lambda: self._elements[0] if kinds else None), _14=giving("walker", lambda: self._walker))
 
@@ -102,31 +95,23 @@ def test_a_control_that_is_not_safe_is_named_and_everything_is_given_back(asked)
 
 
 @pytest.mark.parametrize("kinds, kind", (
-    ((BUTTON, PAGE), BUTTON), ((LINK, GROUP, GROUP, PAGE), LINK), ((BUTTON, GROUP), page_focus.ELSEWHERE), ((BUTTON,), page_focus.ELSEWHERE),
+    ((PAGE,), PAGE), ((BUTTON, PAGE), BUTTON), ((LINK, GROUP, GROUP, PAGE), LINK), ((BUTTON, GROUP), page_focus.ELSEWHERE), ((BUTTON,), page_focus.ELSEWHERE),
 ))
 def test_a_button_counts_only_inside_a_page(asked, kinds, kind):
     windows = Automation(*kinds)
     assert asked(windows) == kind
     assert sorted(call for call in windows.calls if str(call).endswith("released")) == sorted(
-        [*(f"element {n} released" for n in range(len(kinds))), "walker released", "automation released"])
+        [*(f"element {n} released" for n in range(len(kinds))), *["walker released"] * (kinds[0] != PAGE), "automation released"])
 
 
 def test_a_page_without_an_end_is_not_looked_through_for_ever(asked):
     assert asked(Automation(BUTTON, *[GROUP] * 150, PAGE)) == page_focus.ELSEWHERE
 
 
-@pytest.mark.parametrize("said, kind", (
-    ((YES_OR_NO, 0xFFFF), PAGE), ((YES_OR_NO, 0), page_focus.ELSEWHERE), ((NOT_SAID, 0xFFFF), page_focus.ELSEWHERE),
-), ids=("a page to read", "a page to write in", "it does not say"))
-def test_a_page_that_can_be_written_in_is_not_safe(asked, said, kind):
-    assert asked(Automation(PAGE, read_only=said)) == kind
-
-
 @pytest.mark.parametrize("windows, kind", (
     (Automation(), None), (Automation(BUTTON, PAGE, fails="focus"), None), (Automation(BUTTON, PAGE, fails="kind"), None),
     (Automation(BUTTON, PAGE, fails="walker"), None), (Automation(BUTTON, PAGE, fails="parent"), page_focus.ELSEWHERE),
-    (Automation(PAGE, fails="property"), page_focus.ELSEWHERE),
-), ids=("nothing", "focus", "kind", "walker", "parent", "property"))
+), ids=("nothing", "focus", "kind", "walker", "parent"))
 def test_what_windows_does_not_tell_is_never_safe(asked, windows, kind):
     assert asked(windows) == kind and windows.calls[-2:] == ["automation released", "ended"]
 
