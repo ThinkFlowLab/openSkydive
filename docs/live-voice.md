@@ -352,6 +352,11 @@ answers without a gap can still confuse playback.
      counts once the whole question has been in view. A yes before that allows nothing: the bar says so and brings the
      question into view. For a question longer than the panel, each such yes shows the next part. Then say yes again,
      or press the button.
+     A question that the small bar cannot show whole, or that names a command to run, opens the panel by itself while your
+     voice may answer it, so one yes is enough once you saw it. The panel does not take the keyboard, and closes after your answer.
+     If you make the bar small, it stays small. A no also counts while the task is paused, and the pause stays.
+     When a yes does not count, the bar says why at once. Saying the whole question back is no change to it: the question stays
+     open, and the bar asks for a plain yes or no. A yes said slowly does not count, however often: say it at your usual pace.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
    The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Waiting
    for** the provider or **Speaking**. While Gemini, GPT Realtime, OpenRouter or Qwen is not connected, it says
@@ -390,7 +395,8 @@ memory for the speaker (under 10 MB). A reply that would need more ends there, a
 with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When a new
 question card opens, the voice stops what it is saying, also an answer to a question of yours, and nothing on the screen says
 that it was cut: ask again for the rest. Gemini then reads the new question, unless its last reply is still being made; Qwen,
-GPT Realtime and OpenRouter only show it. The reading of a question also stops when its card closes. A number being read back is
+GPT Realtime and OpenRouter only show it. In Chinese the voice is told to say no "确认" of its own, so that your "确认" is not taken
+for its echo. A question that has the word itself is read out as it stands, with nothing said against the word. The reading of a question also stops when its card closes. A number being read back is
 heard to its end also when a card opens, and a yes then counts for the number. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
@@ -597,9 +603,13 @@ desktop agent still uses its own model and sharing settings.
   you repeat the app's own words within 0.5 s of its end, they are taken for its echo: say them again. An echo heard
   as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
+  At a question on screen, the bar says nothing only of the read-out itself, word for word, begun while it was heard: all of
+  the question, or what the voice says before it.
+  Other words near it are not acted on, but the bar asks for them again and the next yes does not count: they may be a change.
 - **A yes to a number read back** counts under the same conditions as a yes to a step: loud enough, the whole sentence,
   and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. The words that are a
-  yes are in `bridge/openskydive_bridge/spoken_yes.json`, for 13 languages; "ok" alone is none. Ukrainian "так" alone is
+  yes are in `bridge/openskydive_bridge/spoken_yes.json`, for 13 languages; "ok" alone is none. "确认执行", "我确认"
+  and "好" (or "好的"), as the whole sentence, count too when the voice model also takes it for a yes. Ukrainian "так" alone is
   none either, because in Russian it only means "so": say "так, вірно" or "підтверджую". In another language no word is
   a yes: press the button, or say "yes". The question is "is that right?", so "对", "是的", "没错", "correct" and "that's
   right" answer it too; they allow no step. It ends only the pause that the question made.

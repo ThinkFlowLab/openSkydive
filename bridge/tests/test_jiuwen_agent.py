@@ -478,7 +478,7 @@ class CalculatorDriver:
         self.display = "0"
         self.delivery = Delivery()
 
-    def __call__(self, name: str, inputs: dict) -> str:
+    def __call__(self, name: str, inputs: dict) -> str | list[str]:
         code = inputs.get("code", "")
         for key in ("7", "8", "9", "x", "="):
             number = CALC_KEYS[key][0]
@@ -489,7 +489,7 @@ class CalculatorDriver:
                 else:
                     sign = "×" if key == "x" else key
                     self.display = sign if self.display == "0" else self.display + sign
-                return self.delivery.receipt(f"Button {key}", "click", calculator(self.display))
+                return self.delivery.receipt_blocks(f"Button {key}", "click", calculator(self.display))
         if (number := element_read(code)) is not None:
             return element_reply(calculator(self.display), number) or "ComputerUseError: stale_target"
         if ".read(" in code:
@@ -526,13 +526,13 @@ class FolderDriver:
     def tree(self) -> str:
         return f"{self.HEAD}Tree: full\nWindow 7:; window=7\n{self.PLACES[self.place]}"
 
-    def __call__(self, name: str, inputs: dict) -> str:
+    def __call__(self, name: str, inputs: dict) -> str | list[str]:
         code = inputs.get("code", "")
         if ".reopen()" in code:
-            return "Action [dispatched]: #1 application:b3 / reopen.\n" + self.delivery.deliver(self.tree(), full=True)
+            return ["Action [dispatched]: #1 application:b3 / reopen.", self.delivery.deliver(self.tree(), full=True)]
         if ".element(1531).click(ClickOption(count=2)" in code:
             self.place = "C:"
-            return self.delivery.receipt("Element 1531", "click", self.tree())
+            return self.delivery.receipt_blocks("Element 1531", "click", self.tree())
         if (number := element_read(code)) is not None:
             return element_reply(self.tree(), number) or "ComputerUseError: stale_target"
         if ".read(" in code:
