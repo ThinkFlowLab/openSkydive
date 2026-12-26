@@ -133,7 +133,8 @@ def run(out: Path, extra: tuple[str, ...]) -> int:
         try:
             first, last = browser.window(), None
             for number, step in enumerate(STEPS, 1):
-                row = tried(step, bridge, browser, model, last, first, log)
+                row = {"film_from_s": round(len(film.frames) * FILM_EVERY_S, 2)}
+                row |= tried(step, bridge, browser, model, last, first, log)
                 small(ImageGrab.grab()).save(out / f"{number:02}.png")
                 failed += bool(row["faults"])
                 results.write(json.dumps(row, ensure_ascii=False) + "\n")
