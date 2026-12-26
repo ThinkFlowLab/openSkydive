@@ -9,7 +9,7 @@ import pytest
 from openskydive_bridge import live_brain, restart
 from openskydive_bridge.live_brain import GIVEN, KEPT_BACK, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
 
-from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent, unanswered
+from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, painted, pictures, png, preamble_act, result, sent, unanswered
 
 MAIL = "Mock Mail"
 TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
@@ -223,6 +223,21 @@ def test_done_right_after_a_click_that_changed_nothing_is_sent_back_once():
     history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.\nTree: unchanged", same)
     assert unanswered(b, history, same).text == "It was done before"
     assert ("output", "c3", MISSED) in sent()
+
+
+def test_a_click_that_the_brain_makes_again_is_waited_for_as_one_on_that_control():
+    rows = "Tree: full\n{} button Tick, Minimum: 0\n{} text field (text-input) Name"
+    group = [{"do": "click", "element": 5, "title": "Tick"}, {"do": "click", "element": 6, "title": "Name"}]
+    b = gemini([[act(0, "look", app=1)], [act(1, "steps", app=1, actions=group)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick it"}]
+    plain, pointed = painted((250, 250, 250), 60), painted((200, 200, 200), 60)
+    history += result(ask(b, history).calls[0]["id"], rows.format(5, 6), plain)
+    history += result(ask(b, history).calls[0]["id"], "ComputerUseError: click: the original reference was retired")
+    history += result(ask(b, history).calls[0]["id"], rows.format(15, 16), plain)
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / Element 15 / click.\nTree: unchanged", pointed)
+    history += result((wait := ask(b, history).calls[0]["id"]), "Tree: unchanged", pointed)
+    assert wait.startswith("osk_wait") and b.calls == 2
+    assert unanswered(b, history, pointed).calls[0]["id"] == "c2" and pictures() == [plain, plain, pointed]  # the look's, then the click's
 
 
 def test_a_box_drawn_anew_is_found_by_its_name_and_ticked_once_with_no_model_call_and_the_model_is_told():

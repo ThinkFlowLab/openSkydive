@@ -5,7 +5,7 @@ An app may answer after a second or two. Told before that that its click changed
 
 import base64
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 
 from .pixels import Unreadable, compare, decode
 from .tree_lines import elements_on
@@ -34,6 +34,13 @@ def changed_part(before: str, after: str) -> float:
         return 0.0
     left, top, right, bottom = change.bbox
     return (right - left) * (bottom - top) / (new.width * new.height)
+
+
+def worth_showing(before: str, taken: Sequence[str]) -> list[int]:
+    """Which of a window's pictures, taken one after another, to show to someone who has seen ``before``: each look that is
+    new, once, or the last picture when none is."""
+    news = [n for n, picture in enumerate(taken) if changed_part(before, picture)]
+    return [n for n in news if n + 1 not in news or changed_part(taken[n], taken[n + 1])] or list(range(len(taken)))[-1:]
 
 
 def _on(line: str) -> Iterator[tuple[str, str]]:
