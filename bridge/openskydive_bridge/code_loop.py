@@ -297,6 +297,15 @@ def _same_each_turn(call: ast.Call, varying: set[str]) -> bool:
     return "*" not in varying and not (_names(call) & varying)
 
 
+def _as_done(call: ast.Call) -> tuple[str, list[tuple[str, str]]]:
+    """What a call acts on and how, the same for each way to write it: an app's click takes its place and its option in
+    either order, by position or as ``at=`` and ``options=`` (driver patch 0055), and None as an option is none."""
+    given = [("", value) for value in call.args]
+    given += [("" if k.arg in ("at", "options") else str(k.arg), k.value) for k in call.keywords]
+    return ast.dump(call.func), sorted((name, ast.dump(value)) for name, value in given
+                                       if name or not (isinstance(value, ast.Constant) and value.value is None))
+
+
 def _repeats_in_sequence(body: list[ast.stmt]) -> bool:
     """Whether a list of statements clicks the same way twice in a row: the same call written again with no read and
     no other input between them (``app.click(at=p)`` seven times). Each branch of an if, a try or a with is a list of
@@ -312,7 +321,7 @@ def _repeats_in_sequence(body: list[ast.stmt]) -> bool:
                        key=lambda n: (n.lineno, n.col_offset))
         for call in calls:
             if _acts(call):
-                written = ast.dump(call)
+                written = _as_done(call)
                 if written == last:
                     return True
                 last = written
