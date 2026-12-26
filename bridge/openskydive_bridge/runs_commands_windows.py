@@ -66,6 +66,9 @@ class Window:
     title: str = ""
 
 
+DRAWN_PARTS = "DesktopChildSiteBridge"  # in the class of a window whose parts are drawn, with no window of their own
+
+
 class Field(Enum):
     """What one of Explorer's windows has open for typing."""
 
@@ -407,8 +410,8 @@ class System:
         """What one of Explorer's windows has open for typing. While a menu is open a letter chooses in it. Else only
         two fields start what they are given: the Run dialog's and that of a folder's address bar, which is hidden until
         a click or a key opens it. A name being changed has a field in the file list; the search box has none of this
-        kind. (Seen on Windows 10, 12-26, in a file dialog, which has the same parts.) Windows 11 draws its address bar
-        without such a field: there only the focus in the file list says that it is not open."""
+        kind. (Seen on Windows 10, 12-26, in a file dialog, which has the same parts.) Where the address bar is drawn
+        without such a field (Windows 11), only the focus in the file list says that it is not open."""
         about = self._focus(window.handle)
         if about is None or about.flags & 0x4:  # GUI_INMENUMODE
             return Field.LINE
@@ -424,10 +427,12 @@ class System:
                   if kind == "Edit" and self._user.IsWindowVisible(handle)]
         if not all(fields):
             return Field.LINE
+        if fields:  # the name closes when anything else takes the focus
+            return Field.NAME
+        known = not any(DRAWN_PARTS in kind for kind in kinds.values()) and any(
+            kind == "Address Band Root" and self._user.IsWindowVisible(handle) for handle, kind in kinds.items())
         folder = window.kind in ("CabinetWClass", "ExploreWClass")
-        if folder and "Address Band Root" not in kinds.values() and not self._in_files(about.focus):
-            return Field.LINE
-        return Field.NAME if fields else None
+        return Field.LINE if folder and not known and not self._in_files(about.focus) else None
 
     def _in_files(self, handle: int | None) -> bool:
         while handle:

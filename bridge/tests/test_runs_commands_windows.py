@@ -2,11 +2,12 @@
 
 import os
 import struct
+from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge.runs_commands import Kind, chord
-from openskydive_bridge.runs_commands_windows import Field, Process, Window, WindowsApps, shortcut, subsystem
+from openskydive_bridge.runs_commands_windows import Field, Process, System, Window, WindowsApps, shortcut, subsystem
 
 PANE = r'"\\?\C:\Windows\system32\conhost.exe" --headless --width 80 --height 30 --signal 0x5a4 --server 0x5a0'
 HELPER = r"\??\C:\Windows\system32\conhost.exe 0x4"
@@ -228,6 +229,53 @@ def test_a_folder_takes_a_command_only_while_its_address_bar_is_open(read):
     assert {"explorer", "文件资源管理器", "downloads"} <= opened.launchers - opened.hosts
     assert opened.front is Kind.LAUNCHER and not opened.open
     assert {"explorer", "downloads"} <= opened.files & closed.files
+
+
+class Parts(System):
+    """The parts of one window, by number: the class, the part it is in (0: the window), whether it is hidden."""
+
+    def __init__(self, parts, focus=0, menu=False):
+        self._parts = dict(enumerate(parts, 1))
+        self._Each, self._user = (lambda each: each), self
+        self._focus = lambda handle: SimpleNamespace(focus=focus, flags=4 if menu else 0)
+
+    def EnumChildWindows(self, handle, each, _):  # noqa: N802
+        for part in self._parts:
+            each(part, 0)
+
+    def IsWindowVisible(self, part):  # noqa: N802
+        return len(self._parts[part]) < 3
+
+    def GetParent(self, part):  # noqa: N802
+        return self._parts[part][1] if part in self._parts else 0
+
+    def _kind(self, part):
+        return self._parts[part][0] if part in self._parts else "CabinetWClass"
+
+
+FILES, BAND = ("SHELLDLL_DefView", 0), ("Address Band Root", 0)
+DRAWN = ("Microsoft.UI.Content.DesktopChildSiteBridge", 0)
+
+
+@pytest.mark.parametrize("parts, more, field", [
+    ([FILES, BAND, ("Edit", 2, "hidden")], {}, None),
+    ([FILES, BAND, ("Edit", 2)], {}, Field.LINE),
+    ([FILES, BAND, ("Edit", 1)], {}, Field.NAME),
+    ([FILES, BAND, ("Edit", 1), ("Edit", 2)], {}, Field.LINE),
+    ([FILES, BAND], {"menu": True}, Field.LINE),
+    ([FILES, DRAWN], {}, Field.LINE),  # where the focus is cannot be told
+    ([FILES, DRAWN], {"focus": 2}, Field.LINE),
+    ([FILES, DRAWN, BAND], {"focus": 2}, Field.LINE),
+    ([FILES, DRAWN], {"focus": 1}, None),
+    ([FILES, DRAWN, ("Edit", 1)], {}, Field.NAME),
+])
+def test_what_a_folder_has_open_for_typing(parts, more, field):
+    assert Parts(parts, **more).field(FOLDER) is field
+
+
+def test_the_run_dialog_has_a_field_for_a_line_and_the_desktop_has_none():
+    assert Parts([("ComboBox", 0), ("Edit", 1)]).field(Window(600, 10, "#32770", "Run")) is Field.LINE
+    assert Parts([FILES]).field(DESKTOP) is None and Parts([FILES, ("Edit", 1)]).field(DESKTOP) is Field.NAME
 
 
 def test_a_dialog_of_another_app_is_not_the_run_dialog(read):

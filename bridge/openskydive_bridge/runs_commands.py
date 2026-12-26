@@ -250,7 +250,10 @@ class CommandInput:
         kinds = {self._kind(app, apps) for app in self._targets(site, reading)}
         if Kind.COMMANDS in kinds:
             return site.method != "click" or not self._only_focus(site)
-        return site.method in TYPES and Kind.LAUNCHER in kinds or self._acts_on_files(site, reading, apps)
+        line = site.method in TYPES and Kind.LAUNCHER in kinds
+        if line and site.method == "press_key" and site.text is not None and chord(site.text) in _NAMES_A_FILE:
+            line = False  # no line starts from it
+        return line or self._acts_on_files(site, reading, apps)
 
     def _acts_on_files(self, site: Site, reading: Reading, apps: Apps) -> bool:
         """Input that may take files away in a file manager or start one, or that the code does not show."""

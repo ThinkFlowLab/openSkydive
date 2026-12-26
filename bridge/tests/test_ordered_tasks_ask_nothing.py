@@ -171,3 +171,11 @@ async def test_the_whole_folder_in_one_step_asks_nothing_and_a_line_with_no_name
     assert await run.asked('app = computer.app(1)\napp.press_key("ctrl+shift+n", window=1)\n'
                            'app.type_text("ABC\\n", window=1)') == 0
     assert await run.asked('computer.app(1).type_text("setup\\n", window=1)') == 1
+
+
+async def test_the_key_for_a_new_folder_asks_nothing_where_the_address_bar_cannot_be_told_from_the_files(tmp_path):
+    """Windows 11, with Explorer behind another window: a line typed there asks, but this key starts none."""
+    run = Run(computer(tmp_path, False, open_lines=[FOLDER]))
+    await run.step("List the apps", LIST)
+    run.step.step_ended("tool_result", {"result": EVERY})
+    assert await run.asked('computer.app(1).press_key("ctrl+shift+n", window=1)') == 0
