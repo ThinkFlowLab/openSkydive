@@ -62,6 +62,7 @@ const SHOWN_ELSEWHERE: readonly string[] = [
   "bar.ask.scroll.", "bar.ask.turnOn.", "bar.ask.showAll", // need a page with a layout: view.test.ts
   "bar.ask.allSteps.one", // the button comes with two steps
   "settings.unsavedChange", "settings.modes.qwenSetup.unavailable", // a change refused while the page goes: settingsView.test.ts
+  "bridge.chatgpt.", // the sign-in helper says them to the program that starts it (chatgpt_account.py); no window does
   "onboarding.keyKeychainNote", "voiceSetup.needsKey", // for a provider without a page for its keys; none is listed now
 ];
 const expected = (rest: string): boolean => [...AS_IT_IS, ...SCENARIO].some((known) => known.test(rest));

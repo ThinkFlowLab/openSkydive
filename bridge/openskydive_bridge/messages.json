@@ -74,6 +74,15 @@
     "nothingChanged": "nothing changed",
     "mayHaveChanged": "something may have changed; check the app"
   },
+  "chatgpt": {
+    "denied": "ChatGPT sign-in was cancelled in the browser.",
+    "late": "Nobody finished the ChatGPT sign-in in time. Try again.",
+    "unreached": "openSkydive could not reach OpenAI. Check your connection, then try again.",
+    "otherAccount": "That is another ChatGPT account. Sign out first to change accounts.",
+    "signInAgain": "Your ChatGPT sign-in has ended. Sign in again in Settings → Models.",
+    "refused": "OpenAI refused the request ({code}).",
+    "unchecked": "You were not signed in, because OpenAI's answer could not be verified."
+  },
   "voiceLink": {
     "failed": "Voice connection failed. {why}",
     "checkSettings": "Check your voice settings.",
