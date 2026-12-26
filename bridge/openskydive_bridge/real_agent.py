@@ -155,9 +155,9 @@ class RealAgent:
                 self._conversation = conversation_id
                 self.ledger.new_conversation()
                 self._worker.names_gone()  # nor were there names it knows
+            elif new_task and self._leaves_out_earlier():
+                self.ledger.reads_left_out()  # of the tasks before it: a new conversation has none
             self.ledger.began(new_task)
-            if new_task and self._leaves_out_earlier():
-                self.ledger.reads_left_out()
             keep_names_of = getattr(authorize, "keep_names_of", None)
             if keep_names_of is not None:
                 keep_names_of(self.ledger.labels, self.ledger.app_names)
