@@ -8,6 +8,7 @@ from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_runner import refusal_kind
 from openskydive_bridge.chords import risky_chord
 from openskydive_bridge.plan_steps import (
+    may_do_harm,
     Expect,
     Step,
     check_is_input,
@@ -817,3 +818,10 @@ FOCUSED = "Tree: full\n\t5 check box (on, replace-only, reports focus) Banana | 
 ])
 def test_a_check_leaves_out_the_focus_mark_the_driver_writes_after_a_role(text, tree, times):
     assert count_shown(text, tree) == times
+
+
+@pytest.mark.parametrize("kind, text, harm", (
+    ("key", "ctrl+s", True), ("key", "delete", True), ("key", "backspace", True), ("key", "", True), ("key", "a", False),
+    ("key", "+", False), ("key", "shift+8", False), ("key", "return", False), ("type", "ctrl+s", False), ("type", "delete", False)))
+def test_which_keys_of_a_plan_may_do_harm(kind, text, harm):
+    assert may_do_harm(Step(kind, "Go on", Expect(), text=text), "") is harm

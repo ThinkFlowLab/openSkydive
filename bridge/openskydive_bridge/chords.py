@@ -1,32 +1,37 @@
 """Key chords: how they are written, and which of them do something hard to take back."""
 
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from .messages import Message
+
 # Key chords that do something hard to take back, recognised from the chord alone, on any of the three
 # desktops (PR #6's executor/risk.py, which had only the macOS chords). A plain Return that submits is not
 # here: that needs the step's own risky flag or the gate's words.
 _MODIFIERS = {
-    "cmd": "super", "command": "super", "meta": "super", "super": "super", "win": "super",
+    "cmd": "super", "command": "super", "meta": "super", "super": "super", "win": "super", "windows": "super",
     "ctrl": "ctrl", "control": "ctrl", "alt": "alt", "option": "alt", "opt": "alt", "shift": "shift",
 }
 _KEY_NAMES = {"enter": "return", "esc": "escape", "del": "delete", "backspace": "backspace"}
-RISKY_CHORDS = {
-    "super+q": "quits the app",
-    "super+w": "closes the window or tab",
-    "super+alt+w": "closes all windows",
-    "super+return": "sends (mail, chat)",
-    "super+backspace": "deletes (moves to Trash, deletes a message or line)",
-    "super+delete": "deletes (moves to Trash, deletes a message or line)",
-    "super+shift+backspace": "empties the Trash",
-    "super+alt+shift+backspace": "empties the Trash without asking",
-    "super+shift+q": "logs out",
-    "super+alt+shift+q": "logs out without asking",
-    "super+ctrl+q": "locks the screen",
-    "super+alt+escape": "opens Force Quit",
-    "alt+f4": "closes the window",
-    "ctrl+w": "closes the window or tab",
-    "ctrl+q": "quits the app",
-    "ctrl+return": "sends (mail, chat)",
-    "shift+delete": "deletes without the Recycle Bin",
-}
+RISKY_CHORDS = {chord: Message(f"shortcut.{does}") for chord, does in {
+    "super+q": "quits",
+    "super+w": "closes",
+    "super+alt+w": "closesAll",
+    "super+return": "sends",
+    "super+backspace": "deletes",
+    "super+delete": "deletes",
+    "super+shift+backspace": "emptiesTrash",
+    "super+alt+shift+backspace": "emptiesTrashAtOnce",
+    "super+shift+q": "logsOut",
+    "super+alt+shift+q": "logsOutAtOnce",
+    "super+ctrl+q": "locks",
+    "super+alt+escape": "forceQuit",
+    "alt+f4": "closesWindow",
+    "ctrl+w": "closes",
+    "ctrl+q": "quits",
+    "ctrl+return": "sends",
+    "shift+delete": "deletesForGood",
+}.items()}
 _ORDER = ("super", "ctrl", "alt", "shift")
 # Chords with a modifier that only edit, select or move within what has the focus. Any other chord with
 # a modifier is asked about: a list of the dangerous ones is never complete (one more modifier, another
@@ -95,3 +100,34 @@ def risky_chord(chord: str) -> str | None:
         return None
     why = RISKY_CHORDS.get(name)
     return f"key {name} {why}" if why is not None else f"key {name} is a shortcut not known to be harmless"
+
+
+def what_it_does(chord: str) -> Message | None:
+    """What a chord of the table does; None for any other, and for one that cannot be read."""
+    return None if unreadable_chord(chord) else RISKY_CHORDS.get(normalize_chord(chord))
+
+
+@dataclass(frozen=True)
+class Pressed:
+    """The keys of a step that are asked about."""
+
+    known: tuple[str, ...]  # chords of the table, normalized
+    unknown: tuple[str, ...]  # as the code writes them: not a chord this can read
+    unread: bool  # the code does not show every key that it may press
+
+    def __bool__(self) -> bool:
+        return bool(self.known or self.unknown or self.unread)
+
+
+def asked_about(keys: Iterable[frozenset[str] | None]) -> Pressed:
+    """Those of these keys that are asked about; None stands for keys that the code does not show."""
+    each = list(keys)
+    written = sorted(set().union(*(some for some in each if some is not None)))
+    known = {normalize_chord(chord) for chord in written if what_it_does(chord) is not None}
+    return Pressed(tuple(sorted(known)), tuple(filter(unreadable_chord, written)), None in each)
+
+
+def shown_chord(name: str, platform: str) -> str:
+    """A normalized chord as a person knows it: Cmd+Enter on a Mac, Win+Enter on Windows."""
+    names = {"super": {"darwin": "Cmd", "win32": "Win"}.get(platform, "Super"), "return": "Enter", "escape": "Esc"}
+    return "+".join(names.get(part, part.capitalize()) for part in name.split("+"))

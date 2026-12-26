@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
-from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, instruction, question_for, take_over_question
+from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
 from .foreground import Foreground, Shower
 from .messages import Message
 from .gate import (
@@ -30,7 +30,8 @@ from .gate import (
     takes_over_input,
     used_global_input,
 )
-from .code_apps import Reading
+from .chords import Pressed, asked_about
+from .code_apps import CodeApps, Reading
 from .element_labels import ElementLabels, result_text
 from .element_numbers import element_numbers
 from .hands_off import OWN_SLACK, HandsOff, may_drag
@@ -511,7 +512,8 @@ class Authorizer:
         # The driver session (AppNames.session), when the step last allowed lists the apps: its result is read for them.
         self._listing: int | None = None
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
-        self._commands = (CommandInput(runs_commands, self.scrub, lambda number: self._labels.words(number))
+        self._code_apps = CodeApps()  # what the names that the steps leave in the worker stand for
+        self._commands = (CommandInput(runs_commands, self.scrub, lambda number: self._labels.words(number), self._code_apps)
                           if runs_commands is not None else None)
         self.keep_names_of(self._labels, self._apps)
         self._look: Callable[[str], Awaitable[Any]] | None = None  # a read of the bridge's own: see ``reads_with``
@@ -614,6 +616,8 @@ class Authorizer:
         if self.holds != looked_at:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
         untold, command = (command, None) if isinstance(command, str) else (None, command)
+        pressed = self._pressed(code, reading)
+        risky |= bool(pressed)
         numbers = element_numbers(code, names)
         apps = self._apps_of(code, names)
         decision = self._gate.check(title, code, taking_over, risky=risky,
@@ -650,7 +654,7 @@ class Authorizer:
         question = title if command is None else self._command_question(title, command, shown)
         if command is not None:
             shown = {**(shown or {}), "whole": True}  # the overlay allows it only once all of it was on screen
-        if asked and not await self._ask(question, taking_over, keys and not aimed_here, shown):
+        if asked and not await self._ask(question, taking_over, keys and not aimed_here, pressed, shown):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
@@ -693,6 +697,7 @@ class Authorizer:
         self._drags |= drags_held(code) if taking_over else set()
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
+        self._keep_names(code, reading)
         if reading is not None:
             self._commands.allowed(reading, command, self._moment)
             if self._commands.sends(reading):
@@ -711,6 +716,15 @@ class Authorizer:
     def _moment(self) -> tuple[int, int]:
         """The same until the run is held or gets a new instruction."""
         return self.holds, self._confirmations.withdrawals
+
+    def _pressed(self, code: str, reading: Reading | None) -> Pressed:
+        """The keys of this step that are asked about. ``reading``: the step as it was read already, if it was."""
+        return asked_about(site.keys for site in (reading or self._code_apps.read(code)).sites)
+
+    def _keep_names(self, code: str, reading: Reading | None) -> None:
+        """What the step may leave in the worker's names, where ``CommandInput`` does not note it."""
+        if reading is None:
+            self._code_apps.allowed(self._code_apps.read(code))
 
     def agreed_paste(self, code: str) -> str | None:
         """The text of several lines that this step pastes into an app that runs commands, when the person saw all of
@@ -909,8 +923,7 @@ class Authorizer:
 
     def code_ran(self, code: str, whole: bool) -> None:
         """This code ended in the driver's worker; ``whole``: it ran to its end, with no failure and no cut."""
-        if self._commands is not None:
-            self._commands.ran(code, whole)
+        (self._code_apps if self._commands is None else self._commands).ran(code, whole)
 
     def bring_forward_with(self, show: Shower | None) -> None:
         """From now on the app a step acts on is brought forward with ``show``."""
@@ -951,8 +964,7 @@ class Authorizer:
     def keep_names_in(self, kept: KeptNames) -> None:
         """The driver's worker that runs this run's steps: its names outlive the run when its reset is not confirmed."""
         self._kept = kept
-        if self._commands is not None:
-            self._commands.left_before(kept.may_send)
+        self._code_apps.left_before(kept.may_send)
 
     def keep_names_of(self, labels: ElementLabels, apps: AppNames) -> None:
         """What elements and apps are, kept with the driver's numbers (IdLedger): a number read in an earlier task still
@@ -1000,8 +1012,8 @@ class Authorizer:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         unsure = bool(self.outcome and self.outcome.asking)
-        if self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
-                            always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
+        if self._gate.check(title, code, taking_over, risky=bool(self._pressed(code, None)),
+                            label=self._labels.to_ask_about(code), always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True
         return (await self._runs_command(code))[1] is not None
 
@@ -1377,15 +1389,15 @@ class Authorizer:
         self._arbiter.signal(user_input(YOU_MOVED))
         await self._arbiter.admit()
 
-    async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None) -> bool:
+    async def _ask(self, title: str, taking_over: bool, keys: bool, pressed: Pressed, shown: dict | None = None) -> bool:
         request_id, answer = self._confirmations.open()
         outcome, withdrawn = self.outcome, self._confirmations.withdrawals
         if taking_over:
             into = self._name(self._keys_go_to) if keys else None
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
         else:
-            question, allow = question_for(title), allow_label(title)
-        self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
+            question, allow = question_for(title), allow_for(title, pressed)
+        self._run.say("confirm", id=request_id, question=naming_keys(question, pressed), allow=allow, **(shown or {}))
         try:
             yes = await answer
             if outcome and self._confirmations.withdrawals == withdrawn:  # a withdrawn question has no answer
