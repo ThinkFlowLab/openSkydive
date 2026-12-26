@@ -694,7 +694,9 @@ fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
 
 #[tauri::command]
 fn return_focus(core: tauri::State<'_, Core>) {
-    core.focus.lock().unwrap().restore();
+    if !core.focus.lock().unwrap().restore() {
+        eprintln!("openSkydive: the system did not give the keyboard back to the app you were in");
+    }
 }
 
 #[tauri::command]
