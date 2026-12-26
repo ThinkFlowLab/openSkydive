@@ -1,0 +1,407 @@
+What: a host can have the worker forget between calls, instead of ending it with computer_use_reset. A computer_use request
+  whose metadata has "computer-use-forget" (from the bundled client: the argument "_forget") runs no code. "variables"
+  drops every name that earlier code left, and the observations and pictures it took. "shown" drops the record of what
+  the model was shown, so that its next read gives a window whole and not what changed. The process, the
+  native connection and the app, window and element numbers stay, so the next call neither waits for a new worker nor
+  lists the applications from nothing.
+  The request fails, and the host must reset, while a drag is held, if code set or deleted an attribute of an object (such
+  a change outlives the names: computer.app = ...), if a thread or program that code started is still
+  running (as after any call, 0003), and with a worker that does not say what it forgot. A worker that has run nothing
+  has nothing to forget. What an element was when its number was given (0009) is kept on purpose: it only refuses actions
+  on an element that became another one.
+Default behaviour changed: no; nothing is forgotten unless a host asks. openSkydive asks at the end of a task that ended as
+  usual, and resets after a stop, a pause or a failure.
+Systems: the MCP client, session and worker (Python); used on macOS and Windows.
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its server and runtime differ where this patch
+  changes them, and it was not tried there. That driver answers the request with an error, so openSkydive resets it at the end
+  of every task, as before).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0056)
+Upstream: TODO
+Remove when: the pinned commit can drop a session's names without ending its worker.
+Test: tests/unit_tests/test_forget_between_calls.py
+
+diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+index 05c15bc..af8fca2 100644
+--- a/computer_use_agent/connection.py
++++ b/computer_use_agent/connection.py
+@@ -220,6 +220,12 @@ class McpConnection:
+             agreed = arguments.pop("_agreed_paste")
+             if name == "computer_use" and isinstance(agreed, str):
+                 meta["computer-use-agreed-paste"] = agreed
++        # And what the worker is to forget between calls (interface_adapter.mcp.between_calls), in a request with no code.
++        if isinstance(arguments, dict) and "_forget" in arguments:
++            arguments = dict(arguments)
++            forget = arguments.pop("_forget")
++            if name == "computer_use":
++                meta["computer-use-forget"] = forget
+         metadata = {"meta": meta} if meta else {}
+         self._active = asyncio.create_task(self.session.call_tool(name, arguments=arguments, **metadata))
+         try:
+diff --git a/computer_use_engine/client/execution.py b/computer_use_engine/client/execution.py
+index fe68adc..e7fee4a 100644
+--- a/computer_use_engine/client/execution.py
++++ b/computer_use_engine/client/execution.py
+@@ -220,6 +220,11 @@ class SessionExecutor:
+         if held is not None and held[1] == gesture_id:
+             self._held_drags.pop(id(controller))
+ 
++    @property
++    def holds_drag(self):
++        """Whether a script left a drag held for a later call."""
++        return bool(self._held_drags)
++
+     async def retire_held_drags(self):
+         """Release cancelled holds via the original bounded driver shutdown."""
+         async with self._resource_cleanup:
+diff --git a/interface_adapter/mcp/between_calls.py b/interface_adapter/mcp/between_calls.py
+new file mode 100644
+index 0000000..a26d737
+--- /dev/null
++++ b/interface_adapter/mcp/between_calls.py
+@@ -0,0 +1,52 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""What a host can have the worker forget between calls, without a reset (request metadata ``computer-use-forget``).
++
++A reset ends the worker, and with it the native connection, the numbers of apps, windows and elements, and what was read. A
++host whose task ended as usual needs less: ``variables``, the Python names its code left. ``shown``: what the host's model
++was given of each window, so that the next read is given whole and not as what changed since; for a host whose model no
++longer has the earlier reads.
++
++What each element number was last seen as (computer_use.session.element_baseline) is never forgotten here: it only refuses
++actions.
++"""
++
++import ast
++from contextvars import ContextVar
++
++META_KEY = "computer-use-forget"
++VARIABLES, SHOWN = "variables", "shown"
++KINDS = frozenset({VARIABLES, SHOWN})
++
++# In the MCP server: what the message being sent to the worker asks it to forget.
++FORGET: ContextVar[tuple[str, ...]] = ContextVar("computer_use_forget", default=())
++
++
++def kinds_of(value) -> tuple[str, ...]:
++    """The host's request, checked: a list of one or more of ``KINDS``."""
++    if not isinstance(value, list) or not value or any(not isinstance(kind, str) or kind not in KINDS for kind in value):
++        raise ValueError("Invalid request to forget")
++    return tuple(sorted(set(value)))
++
++
++def changes_objects(code: str) -> bool:
++    """Whether a script may have changed an object that outlives its names, by setting or deleting an attribute: of
++    ``computer``, a class or a module. Then forgetting its names is not enough, and only a new worker is without it."""
++    try:
++        nodes = list(ast.walk(ast.parse(code)))
++    except (SyntaxError, ValueError):
++        return False  # it did not run
++    return any(
++        isinstance(node, ast.Attribute) and (not isinstance(node.ctx, ast.Load) or node.attr in _SETTERS)
++        or isinstance(node, ast.Name) and node.id in _SETTERS
++        for node in nodes
++    )
++
++
++_SETTERS = frozenset({"setattr", "delattr", "vars", "exec", "eval", "__dict__", "__setattr__", "__delattr__"})
++
++
++def message_fields() -> dict:
++    asked = FORGET.get()
++    return {"forget": list(asked)} if asked else {}
+diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+index a0de42c..c7c1ffc 100644
+--- a/interface_adapter/mcp/runtime.py
++++ b/interface_adapter/mcp/runtime.py
+@@ -21,6 +21,7 @@ from collections import deque
+ from contextvars import ContextVar
+ from dataclasses import replace
+ 
++from . import between_calls
+ from . import leftover as _leftover
+ from itertools import pairwise
+ 
+@@ -153,6 +154,8 @@ class Runtime:
+             set_preview_handler(latest_preview_sink(preview))
+         with execution_scope(self.executor):
+             self.task_namespace = self.namespace()
++        self._objects_changed = False  # by a script that set an attribute: that outlives its names (between_calls.py)
++        self._computer = self.task_namespace["computer"]  # its connection and numbers outlive a task's names (forget)
+ 
+     @staticmethod
+     def guard():
+@@ -1135,6 +1138,10 @@ class Runtime:
+             computer = Computer(app_provider=library)
+         else:
+             computer = self.computer_factory()
++        return self.names(computer)
++
++    def names(self, computer):
++        """What a script finds before any script ran."""
+         namespace = dict(
+             __name__="__computer_use__",
+             __builtins__=self.script_builtins(),
+@@ -1145,6 +1152,29 @@ class Runtime:
+         )
+         return namespace
+ 
++    def forget(self, kinds):
++        """Forget ``kinds`` (between_calls.py) between calls. A drag still held and a changed object are not: only
++        a reset ends them."""
++        result = {"content": []}
++        if between_calls.VARIABLES in kinds:
++            if self.executor.holds_drag:
++                return {"isError": True, "content": [{"type": "text", "text": "A drag is still held."}]}
++            if self._objects_changed:
++                return {"isError": True, "content": [{"type": "text", "text": "A script changed an object's attributes."}]}
++            self.task_namespace = self.names(self._computer)
++            self._captured_observations.clear()
++            self._captured_images.clear()
++            self._captured_image_bytes = 0
++            self.presentation_images.clear()
++            self._offered_experiences.clear()
++        if between_calls.SHOWN in kinds:
++            self.presenter.close()
++            self.presenter = ObservationPresenter()
++        threads = _leftover.threads()
++        if threads or _leftover.OWNED:
++            result["leftover"] = {"threads": threads, "owned": sorted(_leftover.OWNED)}
++        return {**result, "forgot": list(kinds)}
++
+     async def prepare_native(self, timeout_ms=10000):
+         """Connect this worker's native backend before any task code runs.
+ 
+@@ -1245,6 +1275,13 @@ class Runtime:
+             result = dict(content=[dict(type="text", text="Execution runtime is closed.")], isError=True)
+             self.send(result)
+             return result
++        if message.get("code") is None and message.get("forget"):
++            try:
++                result = self.forget(message["forget"])
++            except Exception as error:  # noqa: BLE001 - the host resets the worker then
++                result = {"isError": True, "content": [{"type": "text", "text": f"Forgetting: {type(error).__name__}"}]}
++            self.send(result)
++            return result
+         if message.get("code") is None and message.get("activityScope"):
+             result = {"content": []}
+             try:
+@@ -1268,6 +1305,7 @@ class Runtime:
+             if self.task_namespace.get(name) is state:
+                 self.task_namespace.pop(name)
+         code, id_ = message["code"], message["executionId"]
++        self._objects_changed = self._objects_changed or between_calls.changes_objects(code)
+         run = Record(
+             id=id_,
+             active=True,
+diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
+index 6508f01..f8d8355 100644
+--- a/interface_adapter/mcp/server.py
++++ b/interface_adapter/mcp/server.py
+@@ -27,6 +27,7 @@ from .instructions import CODE_DESCRIPTION, DESCRIPTION, EXPERIENCE_HINT, RESET_
+ from .preview import PreviewStream
+ from .preview.resources import UI_MIME, UI_URI
+ from .preview.resources import register as register_preview
++from . import between_calls
+ from .session import ExecutionSession
+ 
+ _input = obj(dict(title=string(min=1, max=200).optional(), code=string(min=1, max=65536)))
+@@ -126,6 +127,12 @@ class ComputerUseServer:
+                 raise ValueError("Unknown tool: " + name)
+             context = self.server.request_context
+             metadata = context.meta.model_dump() if context.meta is not None else {}
++            if between_calls.META_KEY in metadata:
++                kinds = between_calls.kinds_of(metadata[between_calls.META_KEY])
++                if arguments:
++                    raise ValueError("A request to forget accepts no code")
++                forgotten = {"content": []} if self.session is None else await self.session.forget(kinds)
++                return types.CallToolResult.model_validate(forgotten)
+             activity = metadata.get("computer-use-activity-scope")
+             scope = None
+             if activity is not None:
+diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
+index bb7cf9c..0e09b72 100644
+--- a/interface_adapter/mcp/session.py
++++ b/interface_adapter/mcp/session.py
+@@ -17,6 +17,7 @@ from computer_use.native.preview import is_preview_event
+ from computer_use.session import agreed_paste, element_baseline
+ from computer_use.session.operations import env_milliseconds
+ 
++from . import between_calls
+ from .diagnostics import Journal
+ from .output import OutputBuffer, is_output
+ from .worker_lifecycle import (
+@@ -253,6 +254,24 @@ class ExecutionSession:
+         execution.add_done_callback(finished)
+         return execution
+ 
++    async def forget(self, kinds):
++        """Have the worker forget ``kinds`` (between_calls.py) while no call runs. An error: it may not have, and the host
++        should reset. A worker no call was sent to has nothing to forget."""
++        if self._resetting is not None:
++            await asyncio.shield(self._resetting)
++        if self._prestart is not None or self._idle_settings is not None or (self._child is None and not self._starting):
++            return {"content": []}
++        token = between_calls.FORGET.set(kinds)
++        try:
++            execution = self.execute(None)  # reads what to forget when it is sent, in a copy of this context
++        finally:
++            between_calls.FORGET.reset(token)
++        result = await execution
++        if not result.get("isError") and result.get("forgot") != list(kinds):
++            result = execution_error("The worker did not say what it forgot.")
++        self._journal.record({"kind": "forget", "what": list(kinds), "isError": bool(result.get("isError"))})
++        return {"content": result["content"], **({"isError": True} if result.get("isError") else {})}
++
+     def _worker_settings(self):
+         """What a worker is started with (_start): its environment and the session's own choices."""
+         return (
+@@ -476,6 +495,7 @@ class ExecutionSession:
+                         **({"activityScope": activity_scope} if activity_scope is not None else {}),
+                         **element_baseline.message_fields(),
+                         **agreed_paste.message_fields(),
++                        **between_calls.message_fields(),
+                     ),
+                 )
+                 await self._writer.drain()
+diff --git a/tests/unit_tests/test_forget_between_calls.py b/tests/unit_tests/test_forget_between_calls.py
+new file mode 100644
+index 0000000..d878f69
+--- /dev/null
++++ b/tests/unit_tests/test_forget_between_calls.py
+@@ -0,0 +1,134 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A worker told to forget between calls keeps its process, its connection and its numbers (between_calls.py)."""
++
++import asyncio
++from types import SimpleNamespace
++
++import pytest
++from computer_use_agent.connection import McpConnection
++from computer_use_mcp import between_calls
++from computer_use_mcp.runtime import Runtime
++from computer_use_mcp.server import ComputerUseServer
++from computer_use_mcp.session import ExecutionSession
++from mcp.shared.memory import create_connected_server_and_client_session
++
++
++async def text_of(session, code):
++    result = await session.execute(code)
++    return "".join(block.get("text", "") for block in result["content"])
++
++
++async def test_the_names_of_earlier_code_are_gone_and_the_worker_and_its_computer_stay():
++    session = ExecutionSession()
++    try:
++        before = await text_of(session, "import os, math\nsecret = 'left'\ndef f(): return secret\n"
++                                        "print(os.getpid(), id(computer))")
++        assert await session.forget(("variables",)) == {"content": []}
++        assert before == await text_of(session, "import os\nprint(os.getpid(), id(computer))")
++        for name in ("secret", "f", "math"):
++            assert "NameError" in await text_of(session, f"print({name})")
++        assert "42" in await text_of(session, "print_image, ClickOption, ComputerUseError\nprint(42)")
++    finally:
++        await session.close()
++
++
++async def test_code_that_replaced_computer_or_print_does_not_reach_the_next_task():
++    session = ExecutionSession()
++    try:
++        await session.execute("import os\nreal = id(computer)\ncomputer = None\nprint = lambda *a: None\n"
++                              "__builtins__['len'] = lambda x: 7")
++        assert await session.forget(("variables",)) == {"content": []}
++        assert "True 2" in await text_of(session, "print(computer is not None, len([1, 2]))")
++    finally:
++        await session.close()
++
++
++@pytest.mark.parametrize("code", (
++    "computer.app = lambda name: None", "type(computer).app = None", "setattr(computer, 'app', None)",
++    "import math\nmath.pi = 3", "for computer.app in [1]: pass", "computer.extra = 1\ndel computer.extra",
++    "computer.app = 1\nraise ValueError"))
++async def test_a_script_that_changed_an_object_s_attributes_needs_a_reset(code):
++    session = ExecutionSession()
++    try:
++        await session.execute(code)
++        await session.execute("print(1)")
++        assert (await session.forget(("variables",)))["isError"] is True
++        await session.reset()
++        await session.execute("print(1)")
++        assert await session.forget(("variables",)) == {"content": []}
++    finally:
++        await session.close()
++
++
++async def test_forgetting_what_was_shown_leaves_the_names():
++    session = ExecutionSession()
++    try:
++        await session.execute("kept = 5")
++        assert await session.forget(("shown",)) == {"content": []}
++        assert "5" in await text_of(session, "print(kept)")
++    finally:
++        await session.close()
++
++
++async def test_a_worker_no_call_used_has_nothing_to_forget_and_none_is_started():
++    session = ExecutionSession()
++    assert await session.forget(("shown", "variables")) == {"content": []}
++    assert session._child is None
++    await session.close()
++
++
++async def test_a_held_drag_is_not_forgotten_so_that_the_host_resets():
++    runtime = Runtime(lambda message: None, lambda: SimpleNamespace())
++    try:
++        names = runtime.task_namespace
++        runtime.executor._held_drags[1] = object()
++        assert runtime.forget(["variables"])["isError"] is True and runtime.task_namespace is names
++        runtime.executor._held_drags.clear()
++        assert runtime.forget(["variables"])["forgot"] == ["variables"] and runtime.task_namespace is not names
++    finally:
++        await runtime.close()
++
++
++async def test_what_the_model_was_shown_goes_with_a_new_presenter():
++    runtime = Runtime(lambda message: None, lambda: SimpleNamespace())
++    try:
++        shown = runtime.presenter
++        assert runtime.forget(["variables"])["forgot"] and runtime.presenter is shown
++        assert runtime.forget(["shown"])["forgot"] and runtime.presenter is not shown
++    finally:
++        await runtime.close()
++
++
++async def test_a_worker_that_does_not_say_what_it_forgot_is_an_error(monkeypatch):
++    session = ExecutionSession()
++    session._child = object()
++
++    async def older(code, **_):
++        return {"content": []}
++
++    monkeypatch.setattr(session, "execute", lambda code: asyncio.ensure_future(older(code)))
++    assert (await session.forget(("variables",)))["isError"] is True
++
++
++@pytest.mark.parametrize("value", (None, "variables", [], ["everything"], [1], [["variables"]]))
++def test_only_what_is_known_can_be_asked_for(value):
++    with pytest.raises(ValueError):
++        between_calls.kinds_of(value)
++
++
++async def test_a_client_s_request_reaches_the_worker_and_runs_no_code():
++    host = ComputerUseServer()
++    try:
++        async with create_connected_server_and_client_session(host.server) as client:
++            connection = object.__new__(McpConnection)
++            connection.session = client
++            assert not (await connection._invoke("computer_use", {"_forget": ["variables"]})).isError  # nothing ran yet
++            await connection._invoke("computer_use", {"code": "secret = 1"})
++            both = await connection._invoke("computer_use", {"_forget": ["variables"], "code": "print(secret)"})
++            assert both.isError and "accepts no code" in both.content[0].text
++            assert not (await connection._invoke("computer_use", {"_forget": ["variables", "shown"]})).isError
++            assert "NameError" in (await connection._invoke("computer_use", {"code": "print(secret)"})).content[0].text
++    finally:
++        await host.close()

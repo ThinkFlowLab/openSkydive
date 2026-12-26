@@ -256,7 +256,7 @@ def test_the_table_is_built_in_one_pass_and_kept_small():
         if collecting:
             gc.enable()
     assert took < 0.5
-    assert len(labels._words) == MAX_ELEMENTS
+    assert len(labels._task.words) == MAX_ELEMENTS
     assert all(len(w) <= MAX_LABEL for ws in tree_labels(tree).values() for w in ws)
 
 

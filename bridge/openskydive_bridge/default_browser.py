@@ -11,8 +11,11 @@ model was then told no name. If no single app opens by it, the driver says so an
 
 from __future__ import annotations
 
+import asyncio
 import sys
+import threading
 
+READ_S = 1.0  # far above the 30 ms it takes: only for a Windows that does not answer
 _IS_PROTOCOL, _PROGID = 0x1000, 20  # ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID
 
 
@@ -22,6 +25,22 @@ def name() -> str | None:
         return (found.pop() or None) if len(found) == 1 else None
     except Exception:  # noqa: BLE001 - the task goes on without the name
         return None
+
+
+_reading: threading.Thread | None = None  # a read that did not end in time
+
+
+async def in_time() -> str | None:
+    """``name``, read off the event loop, so that a pause or a stop is heard even if Windows never answers. None after
+    ``READ_S``, and while a read that did not end is still there: only one ever hangs, and it does not hold up the exit."""
+    global _reading
+    if _reading is not None and _reading.is_alive():
+        return None
+    found: list[str | None] = []
+    _reading = reading = threading.Thread(target=lambda: found.append(name()), name="default-browser", daemon=True)
+    reading.start()
+    await asyncio.to_thread(reading.join, READ_S)
+    return found[0] if found else None
 
 
 def _registered(scheme: str) -> str | None:

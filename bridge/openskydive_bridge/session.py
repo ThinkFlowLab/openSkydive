@@ -238,6 +238,7 @@ class Session:
         # The words of the last task, typed or said, once it ended by itself with its answer: a sentence said while it
         # ran may follow it (live_voice). "" after a stop, a failure, a driven task or a task that never began.
         self._last_request = ""
+        self._requests: list[str] = [""]  # the words of the newest task and of every change it took, typed or said
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant
         self._instant_target = instant_target
@@ -516,6 +517,7 @@ class Session:
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()
             self._change_checks(command.text)
+            self._requests.append(command.text)
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
@@ -705,6 +707,13 @@ class Session:
             if self._brain_must_stop():
                 self._run.failed(RuntimeError(BRAIN_PRIVATE))
                 await self._halt()
+        await self._forget_what_was_read(command.on)
+
+    async def _forget_what_was_read(self, private: bool) -> None:
+        """The driver of the app's agent is kept between tasks, with the windows they read: it begins anew."""
+        chosen = getattr(self._agent, "private_mode", None)
+        if callable(chosen):
+            await chosen(private)
 
     def _brain_must_stop(self) -> bool:
         """Whether a task runs with a realtime brain, which Private mode ends."""
@@ -851,6 +860,7 @@ class Session:
         return VoiceHands(
             running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
             last_request=lambda: self._last_request,
+            requests=lambda: self._requests,
             soft_hold=soft_hold,
             release_soft_hold=release_soft_hold,
             # The screen goes only when the user turned it on with voice, for a task that runs and is not paused,
@@ -1066,6 +1076,7 @@ class Session:
             self._task_hands_off.started()
         self._run = run
         run.asked_for = asked_for
+        self._requests = [asked_for]
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
@@ -1191,6 +1202,9 @@ class Session:
                 run.incomplete(reason)
                 return
             if not run.ended and authorize.outcome and (reason := authorize.outcome.failure()):
+                run.incomplete(reason)
+                return
+            if not run.ended and self._mode == "act" and (reason := authorize.not_done()):
                 run.incomplete(reason)
                 return
             run.done(summary)

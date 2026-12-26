@@ -272,3 +272,44 @@ async def test_a_command_told_here_is_not_in_what_a_later_connection_is_told():
     await app.session.close()
 
 
+
+
+class LateRecognizer:
+    """Stands for sherpa-onnx: writes a sentence's last syllable only once a second of silence came after it."""
+
+    def __init__(self):
+        self.silence = 0
+
+    def create_stream(self):
+        return self
+
+    def accept_waveform(self, _rate, samples):
+        self.silence = 0 if any(samples) else self.silence + len(samples)
+
+    def input_finished(self):
+        pass
+
+    def is_ready(self, _stream):
+        self.ready = not getattr(self, "ready", False)
+        return self.ready
+
+    def decode_stream(self, _stream):
+        pass
+
+    def get_result(self, _stream):
+        return "算一下十二乘以八" if self.silence >= 16000 else "算一下十二乘以"
+
+
+def test_the_last_syllable_of_a_sentence_is_written_down(monkeypatch, tmp_path):
+    np = pytest.importorskip("numpy")
+    from types import SimpleNamespace
+
+    from openskydive_bridge import local_words
+    monkeypatch.setitem(__import__("sys").modules, "sherpa_onnx", SimpleNamespace(
+        OnlineRecognizer=SimpleNamespace(from_transducer=lambda **_: LateRecognizer())))
+    for name in ("encoder.onnx", "decoder.onnx", "joiner.onnx"):
+        (tmp_path / name).touch()
+    spotter = local_words.SherpaSpotter(tmp_path)
+    spotter.begin()
+    spotter.accept(np.full(1600, 5000, np.int16).tobytes())
+    assert spotter.finish() == "算一下十二乘以八"

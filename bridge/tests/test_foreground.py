@@ -185,6 +185,11 @@ class FakeX:
         self.closed = True
 
 
+    def texts(self, window, name):
+        found = self.text(window, name)
+        return found.split("\0") if found else []
+
+
 def _x11(**changes):
     display = FakeX()
     for key, value in changes.items():
@@ -202,6 +207,16 @@ def test_on_x11_the_front_app_is_the_process_of_the_active_window():
     assert X11Front(FakeX(), host="desk").front() == 4242
     assert X11Front(FakeX(), host="desk.example.org").front() == 4242  # the short name is compared
     assert X11Front(_x11(WM_CLIENT_MACHINE=None), host="desk").front() == 4242  # not set: this machine's
+
+
+def test_on_x11_each_open_window_is_told_with_its_process_title_and_class():
+    from openskydive_bridge.foreground import X11Front
+
+    display = _x11(_NET_WM_NAME="Shop - Browser", WM_CLASS="browser\0Browser")
+    display.props |= {(FakeX.root, "_NET_CLIENT_LIST"): [ACTIVE, 7, 8], (7, "WM_NAME"): "no process", (8, "_NET_WM_PID"): [9]}
+    assert X11Front(display, host="desk").windows() == [(4242, ("Shop - Browser", "browser", "Browser")), (9, ("",))]
+    for broken in (FakeX(), FakeX(fails={"_NET_CLIENT_LIST": OSError("refused")})):
+        assert X11Front(broken, host="desk").windows() == []
 
 
 @pytest.mark.parametrize("display", [

@@ -106,7 +106,13 @@ def _agent(model: ScriptedModel, connection: Connection) -> JiuwenAgent:
     agent._agent = agent._build()
     agent._agent.toolkit.connection = connection
     # The scripted model's element numbers stand for a tree it read in this driver session (real_agent.STALE_IDS).
-    agent.ledger.given('computer.app("Calculator").read(full=True)', "Tree: full")
+    begin = agent.ledger.new_conversation
+
+    def read_in_this_conversation():
+        begin()
+        agent.ledger.given('computer.app("Calculator").read(full=True)', "Tree: full")
+
+    agent.ledger.new_conversation = read_in_this_conversation
     return agent
 
 

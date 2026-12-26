@@ -1,7 +1,9 @@
 """The default browser's name, given to the model with the app list on Windows only. No test reads this computer's own
 settings (conftest.py keeps every other test from it too)."""
 
+import asyncio
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -90,6 +92,34 @@ async def test_the_name_is_given_also_when_the_driver_lists_the_apps_at_once(mon
     windows_says(monkeypatch, "Google Chrome", "Google Chrome")
     monkeypatch.setattr(start_menu, "_read", lambda stop: time.sleep(0.2) or iter(["Google Chrome"]))
     assert "Google Chrome" in (await opened(monkeypatch, browser=READ_NAME))[0]
+
+
+async def test_a_windows_that_does_not_answer_holds_up_nothing_but_the_name(monkeypatch):
+    """On the event loop it held up everything, a pause and a stop too."""
+    answers, reads, ticks = threading.Event(), [], []
+
+    def stuck():
+        reads.append(1)
+        answers.wait(5)
+        return "Google Chrome"
+
+    async def tick():
+        while True:
+            ticks.append(1)
+            await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(default_browser, "READ_S", 0.2)
+    monkeypatch.setattr(default_browser, "name", stuck)
+    ticking = asyncio.ensure_future(tick())
+    try:
+        assert await default_browser.in_time() is None and len(ticks) >= 5
+        assert await default_browser.in_time() is None and reads == [1]  # no second one beside it
+        answers.set()
+        default_browser._reading.join(1)
+        assert await default_browser.in_time() == "Google Chrome"
+    finally:
+        answers.set()
+        ticking.cancel()
 
 
 async def test_an_unknown_default_leaves_the_request_as_it_was(monkeypatch):

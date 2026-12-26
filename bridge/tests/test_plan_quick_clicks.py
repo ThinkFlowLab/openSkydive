@@ -337,7 +337,7 @@ async def test_the_plans_word_is_kept_when_the_step_is_judged_again_after_a_wait
         looks.append(code)
         return object(), found[len(looks) - 1]
 
-    authorizer._commands = SimpleNamespace(allowed=lambda *_: None)
+    authorizer._commands = SimpleNamespace(allowed=lambda *_: None, sends=lambda reading: False)
     authorizer._runs_command = runs_command
     assert await authorizer("Press Next", QUICK, quick=True) is None
     assert len(looks) == 4

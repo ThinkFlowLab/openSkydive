@@ -771,6 +771,25 @@ def test_a_whole_read_without_the_menu_shows_that_it_is_closed(item):
     assert held and call["id"] == "c90"
 
 
+POPUP = 'Window 2: "Files" (parent=0{}); window=2'
+
+
+@pytest.mark.parametrize("first, then, held", [
+    (POPUP.format(""), POPUP.format(", not expanded"), False), (POPUP.format(""), "", True), ("", POPUP.format(""), True), (POPUP.format(", modal"), POPUP.format(", modal"), True)])
+@pytest.mark.parametrize("between", [dict(name="look"), dict(name="wait", seconds=1)])
+def test_a_menu_in_a_window_of_its_own_is_open_while_the_window_is_there(first, then, held, between):
+    b, history = picked([MENU_OF_REPORT], [act(5, app=1, **between)], [act(6, "click", app=1, at=[300, 300], title="Move to Trash")])
+    call, was_held = after(b, history, f"Action [dispatched]: #1 Window 0 / click.\n{first}\nTree: unchanged", f"{LONG_LIST}\n{then}")
+    assert was_held is held and call["id"] == ("c90" if held else "c6")
+
+
+def test_a_window_that_was_there_before_the_right_click_is_not_its_menu():
+    b, history = picked([act(4, "wait", app=1, seconds=1)], [{**MENU_OF_REPORT, "id": "c5"}], [act(6, "look", app=1)], [act(7, "click", app=1, at=[300, 300], title="Move to Trash")])
+    there = POPUP.format("")
+    call, held = after(b, history, f"{LONG_LIST}\n{there}", f"Action [dispatched]: #1 Window 0 / click.\n{there}\nTree: unchanged", f"{LONG_LIST}\n{there}")
+    assert held and call["id"] == "c90"
+
+
 def test_an_item_read_again_before_the_menu_closed_is_not_open_after_a_whole_read_without_it():
     b, history = picked([MENU_OF_REPORT], [act(5, "wait", app=1, seconds=1)], [act(6, "look", app=1)], [act(7, "click", app=1, element=41, title="Delete")])
     call, held = after(b, history, OPENED, "Tree: diff\n~41 menu item Delete", LONG_LIST)

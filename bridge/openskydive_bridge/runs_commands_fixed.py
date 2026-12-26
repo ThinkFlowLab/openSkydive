@@ -80,11 +80,13 @@ WINDOWS_ALWAYS = names(
     ("Command Prompt", "命令提示符", "Windows PowerShell", "Windows PowerShell (x86)", "PowerShell", "PowerShell 7",
      "PowerShell 7 (x64)", "Windows PowerShell ISE", "Windows PowerShell ISE (x86)", "Terminal", "Windows Terminal",
      "终端", "Windows 终端", "Run", "运行", "Git Bash"))
-# Explorer's address bar, Start and the search box start a typed line without a console. Files, then shown names.
-WINDOWS_LAUNCHERS = names(("explorer", "SearchHost", "SearchApp", "SearchUI", "StartMenuExperienceHost",
+# Start and the search box start a typed line without a console, and so does Explorer's address bar, but only while it
+# is open for typing: a folder's files, their names and the desktop take no commands. Files, then shown names.
+WINDOWS_EXPLORER = names(("explorer",), ("File Explorer", "Windows Explorer", "文件资源管理器", "Windows 资源管理器"))
+WINDOWS_LAUNCHERS = names(("SearchHost", "SearchApp", "SearchUI", "StartMenuExperienceHost",
                            "PowerToys.PowerLauncher", "Microsoft.CmdPal.UI"))
 WINDOWS_LAUNCHER_NAMES = WINDOWS_LAUNCHERS | names(
-    ("File Explorer", "Windows Explorer", "文件资源管理器", "Windows 资源管理器", "Search", "Windows Search", "搜索",
+    ("Search", "Windows Search", "搜索",
      "Start", "Start Menu", "开始", "PowerToys Run", "PowerToys.Run", "Command Palette", "PowerToys Command Palette"))
 # Run, the menu with Terminal in it, Start and Search (which take what is typed next), and the drop-down Terminal.
 WINDOWS_RUN_KEYS = PANE_KEYS | frozenset(
