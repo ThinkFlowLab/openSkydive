@@ -197,7 +197,7 @@ def ending(bridge: Bridge, tag: str, log) -> str:
             event = json.loads(bridge.q.get(timeout=left)[1])
         except queue.Empty:
             break
-        log.write(json.dumps({key: value for key, value in event.items() if key != "preview"}, ensure_ascii=False) + "\n")
+        log.write(json.dumps({key: value for key, value in event.items() if key != "preview"}) + "\n")
         if not belongs(event, tag):
             continue
         if event["type"] == "keys" and event.get("active"):
@@ -254,7 +254,7 @@ def run(out: Path, repeats: int) -> list[dict]:
             time.sleep(COMES_FORWARD_S)
             for row in trials(bridge, shop, shopper, repeats, log):
                 rows.append(row)
-                print(json.dumps(row), flush=True)
+                print(json.dumps(row))
         finally:
             bridge.close()
             browser.kill()
@@ -272,7 +272,7 @@ def main() -> int:
     out = chosen.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     rows = run(out, chosen.repeats)
-    (out / "trials.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    (out / "trials.json").write_text(json.dumps(rows), encoding="utf-8")
     return judge(rows)
 
 

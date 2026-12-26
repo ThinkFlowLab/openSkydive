@@ -204,7 +204,7 @@ def test_a_run_with_a_broken_trial_says_nothing(results, code):
 
 
 def test_the_first_look_ends_when_the_model_is_asked_next_after_the_click():
-    assert first_look_s([{"at": 10.0}, {"at": 14.0}], [8.0, 9.5, 11.5, 13.0]) == 1.5
+    assert first_look_s([{"at": 10.0}, {"at": 14.0}], [8.0, 10.0, 11.5, 13.0]) == 1.5
 
 
 class Played:
@@ -289,6 +289,13 @@ def test_a_page_that_does_not_open_ends_the_run_which_then_says_nothing(monkeypa
     with pytest.raises(SystemExit) as ended:
         Shop().begin(3, True, 0.0, False)
     assert ended.value.code == 2 and "trial 3" in capsys.readouterr().err
+
+
+def test_a_run_needs_a_folder_for_what_it_writes(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["slow_click.py"])
+    with pytest.raises(SystemExit):
+        slow_click.main()
+    assert "--out" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("more, code", [([], 0), ([True], 1)])
