@@ -218,6 +218,33 @@ A run in which the bridge reports `paused` (it saw mouse or keyboard input) is s
 not as a failure. Model calls go through `rec_proxy.py`, a local recording proxy to api.anthropic.com that logs
 timing and token usage, never request bodies or headers.
 
+## A test that talks in JSON lines
+
+[`job_lines.py`](job_lines.py) stands between such a test and the bridge. The test starts it, sends one goal a line, answers the
+questions about risky steps, and reads how each goal ended. The lines are in its docstring.
+
+It was written for [TerpPilot's benchmark](https://github.com/OnlyTerp/TerpPilot/blob/8f99bcdc7eff93220fd68fac7686eb121333f9cd/docs/BENCHMARK.md)
+of 48 everyday jobs in practice windows on Windows. The jobs, the windows, the scoring and the format of the lines are the work of OnlyTerp
+(Copyright 2026 OnlyTerp, [Apache License 2.0](https://github.com/OnlyTerp/TerpPilot/blob/8f99bcdc7eff93220fd68fac7686eb121333f9cd/LICENSE)).
+No part of that benchmark is in this repository: run it from its own checkout. Its authors have not checked or endorsed this adapter or any result made
+with it.
+
+```sh
+bridge/.venv/bin/python qa/live/job_lines.py --agent one --out DIR                       # one Gemini Live session
+bridge/.venv/bin/python qa/live/job_lines.py --agent cloud --out DIR --price 0.06 0.36   # the cloud agent
+```
+
+`DIR` must be new. It gets `jobs.jsonl`, with time, model calls, tokens, cost and questions for each goal, and each goal's events and
+[profile](../../docs/benchmarks.md#run-profiles). `null` as a cost means that it is not known. The bridge asks before steps in a window whose
+program can run commands, and before it takes over the mouse and keyboard. The adapter allows those questions itself and writes them down.
+The bridge's own checks stay as they are. A goal that is paused because somebody used the mouse or keyboard has `valid: false`.
+A goal that had to be stopped ends the bridge's process too, so that no late input reaches the next goal's windows.
+
+`provider_error: true` means that the model's provider ended the goal, for example because it was overloaded. The comparison shows such jobs apart.
+
+Exit codes: 0 the test closed its side, 1 it did so while it was asked something, 2 the model has no key here, 3 the same fault of the set-up
+twice in a row. The offline checks are in `bridge/tests/test_job_lines.py`.
+
 ## With a local model
 
 `bridge_task.py` alone needs no cloud key: it takes the provider and the model from the environment. Start Ollama with
