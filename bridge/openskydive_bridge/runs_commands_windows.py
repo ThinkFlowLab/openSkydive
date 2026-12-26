@@ -10,7 +10,8 @@ An app counts when one of these is true now:
   has a host started with a bare handle (``0x4``) for the helper itself, so it does not count. The app is the nearest
   program above the caller that shows a window: an editor starts its terminal from a process without one. A pseudo
   console used for something else than a pane looks the same, and counts;
-- it is a dialog of Explorer's: Run is one. Its other dialogs (a file's properties) have the same class and count too;
+- it is a dialog of Explorer's with a field for a line in it: Run is one, and a file's properties count too. One with
+  buttons only (whether to delete or replace files) is asked about for typing alone, as a launcher is (``Field``);
 - its program is one named in runs_commands_fixed.py, by its file's name or by the names in its file (a portable copy
   is often renamed): PowerShell ISE shows none of the signs above.
 
@@ -45,7 +46,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
 from .foreground import OWN_PROGRAM, PROCESS_QUERY_LIMITED_INFORMATION
-from .runs_commands import Apps, Kind, names, plain
+from .runs_commands import Apps, Kind, by_title, names, plain
 from .runs_commands_fixed import (
     WINDOWS_ALWAYS, WINDOWS_CONSOLE_HOSTS, WINDOWS_DIALOG, WINDOWS_EXPLORER, WINDOWS_HOSTS, WINDOWS_LAUNCHER_KEYS,
     WINDOWS_LAUNCHER_NAMES, WINDOWS_LAUNCHERS, WINDOWS_RUN_KEYS, WINDOWS_SWITCH_KEYS, WINDOWS_TERMINAL_WINDOWS)
@@ -89,6 +90,11 @@ class Field(Enum):
 
 def stem(program: str) -> str:
     return plain(program.replace("\\", "/").rsplit("/", 1)[-1])
+
+
+def _process(process: Process) -> str:
+    """Its name in ``Apps.windows``. The program is in it, since Windows gives an ended process's number to another."""
+    return f"process {process.pid} {process.program}"
 
 
 def subsystem(path: str) -> int | None:
@@ -210,7 +216,7 @@ class WindowsApps:
         def is_wanted(pid: int) -> bool:
             if wanted is None:
                 return pid in shown
-            called = names([processes[pid].program, stem(processes[pid].program), paths[pid]],
+            called = names([processes[pid].program, stem(processes[pid].program), paths[pid], _process(processes[pid])],
                            [system.app_id(pid)] if pid in shown else (),
                            _titles(window for window in windows if window.pid == pid))
             return bool(called & wanted) or front and in_front is not None and pid == in_front.pid
@@ -257,7 +263,7 @@ class WindowsApps:
             """Every name of the app but its windows' titles."""
             if pid not in processes:
                 return frozenset()
-            return names([processes[pid].program, stem(processes[pid].program), paths[pid]], of_file(system.about, pid) or (),
+            return names([processes[pid].program, stem(processes[pid].program), paths[pid], _process(processes[pid])], of_file(system.about, pid) or (),
                          shortcuts.get(paths[pid].casefold(), ()), [system.app_id(pid)] if pid in shown else ())
 
         run_now = [window for window in windows if runs(window)]
@@ -295,7 +301,7 @@ class WindowsApps:
             others=names(menu[False], _titles(w for w in others if w.pid in quiet),
                          *map(named, quiet)) - hosts - running,
             whole=self._scanned is not None and shown & paths.keys() <= told,
-            windows=names(window.title for window in windows),
+            windows=by_title((window.title, _process(processes[window.pid])) for window in windows if window.pid in processes),
             open=bool(sessions or [window for window in run_now if window.pid not in own_windows]),
             run_keys=WINDOWS_RUN_KEYS | {WINDOWS_LAUNCHER_KEYS[name] for name in WINDOWS_LAUNCHER_KEYS.keys()
                                  & {stem(processes[pid].program) for pid in launchers}},

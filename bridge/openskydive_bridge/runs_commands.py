@@ -35,6 +35,7 @@ from enum import Enum
 from functools import reduce
 from typing import Callable, Iterable, Mapping
 
+from .app_names import AppNames
 from .messages import Message
 from .code_apps import FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
 
@@ -79,7 +80,9 @@ class Apps:
     all_naming: bool = False  # so has every folder window
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
     whole: bool = True  # False: read for one step (``of``), so an open app may be in no set, and ``open`` may be missed
-    windows: frozenset[str] = frozenset()  # the titles of all open windows, where the reader sees them
+    # The titles of all open windows, where the reader sees them, each with a name for the process that has it. That name is
+    # in the sets above too: a title may change at any time, its process does not.
+    windows: Mapping[str, frozenset[str]] = field(default_factory=dict)
     open: bool = False  # an app in ``commands`` is open
     front: Kind | None = None  # what the app in front is
     front_known: bool = True  # False: it could not be told
@@ -130,6 +133,8 @@ SOME_APP = Message("ask.someApp")
 _CLICK_IS_FOCUS = ("text area", "text field", "edit", "text entry", "text", "static text", "document", "scroll area",
                    "scroll pane", "group", "pane", "window", "terminal", "tab", "tab item", "radio button")
 
+_FILES = ("list item", "tree item", "data item", "image")  # what a folder's window shows of its files
+
 
 @dataclass
 class Found:
@@ -154,10 +159,13 @@ class CommandInput:
         self._scrub = scrub
         self._words_of = words_of  # the labels an element number had
         self._apps = CodeApps()
-        self._ids: dict[str, str | None] = {}  # the driver's id of an open app: its name, None when two were given
+        self.names = AppNames()  # of the driver's ids; the Authorizer's own, where it has one
         # An open app by the driver's name for it, which the system may not know it by: the titles of its windows, as
         # last read. The system lists the window under the same title, so it tells what the app is.
         self._titles: dict[str, frozenset[str]] = {}
+        self._new: dict[str, bool] = {}  # those shown since the last look at the windows; whether for a step to that app
+        self._process: dict[str, frozenset[str]] = {}  # the process that had such a title then (``Apps.windows``)
+        self._unplaced: dict[str, frozenset[str]] = {}  # no window had it: every process with a window then
         self._windows: dict[tuple[str, int], str] = {}  # the title of an app's window, by the app's name and its number
         self._keys_app: str | None = None
         self._front_told = True
@@ -179,11 +187,39 @@ class CommandInput:
         titles: dict[str, set[str]] = {}
         for number, title, name, _, selector in _WINDOW.findall(text):
             title, name = _unquoted(title), _unquoted(name)
-            self._ids[selector] = name if self._ids.get(selector, name) == name else None
+            self.names.saw(selector, name)
             for called in {name, asked} - {None, ""}:
                 titles.setdefault(plain(called), set()).update(names([title or ""]))
                 self._windows[plain(called), int(number)] = plain(title or "")
-        self._titles |= {name: frozenset(shown) for name, shown in titles.items()}
+        self._show({name: frozenset(shown) for name, shown in titles.items()}, plain(asked) if asked else None)
+
+    def _show(self, titles: dict[str, frozenset[str]], asked: str | None = None) -> None:
+        self._titles |= titles
+        self._new |= {name: name == asked or self._new.get(name, False) for name in titles}
+
+    def _note(self, apps: Apps, keys_app: str | None) -> None:
+        """What the check goes by: the app keys go to, and which process each app is whose windows were just shown."""
+        self._keys_app, self._front_told = keys_app, apps.front_known
+        for name, asked in [*self._new.items()] if apps.windows else ():
+            process = frozenset().union(*(apps.windows.get(title, ()) for title in self._titles[name]))
+            if not process and not asked:
+                continue  # closed since, or its title changed: a look tells
+            self._process[name] = process
+            self._unplaced[name] = frozenset() if process else frozenset().union(*apps.windows.values())
+            del self._new[name]
+
+    def _lost(self, app: App, apps: Apps) -> bool:
+        """Whether nothing tells what this app is: no list has the name, and no window was shown of it, or none that is
+        still open."""
+        name = plain(app.selector)
+        titles = self._titles.get(name)
+        if _kind(app, apps) is not Kind.UNLISTED or apps == UNREAD or self.names.unsure(app.selector):
+            return False
+        if titles is None or not apps.windows:
+            return titles is None
+        if process := self._process.get(name) or self._unplaced.get(name):
+            return not process <= frozenset().union(*apps.windows.values())
+        return bool(titles) and not titles & apps.windows.keys()
 
     @property
     def reads_one(self) -> bool:
@@ -205,26 +241,26 @@ class CommandInput:
         self._keys_app, self._front_told = keys_app, False
         targets = frozenset().union(*(self._targets(site, reading) for site in reading.sites if site.method not in HARMLESS))
         named = {name for app in targets if isinstance(app, App) for name in _called(app)}
-        return frozenset(named.union(*(self._titles.get(name, ()) for name in named))), FRONT in targets
+        shown = (known.get(name, ()) for known in (self._titles, self._process) for name in named)
+        return frozenset(named.union(*shown)), FRONT in targets
 
     def told(self, reading: Reading, apps: Apps, keys_app: str | None) -> bool:
         """Whether these tell of every app this step's input may go to."""
-        self._keys_app, self._front_told = keys_app, apps.front_known
+        self._note(apps, keys_app)
         targets = {app for site in reading.sites if site.method not in HARMLESS for app in self._targets(site, reading)}
         return apps.whole or all(app == FRONT and apps.front_known or isinstance(app, App)
                                  and self._kind(app, apps) is not Kind.UNLISTED for app in targets)
 
     def not_found(self, reading: Reading, apps: Apps, keys_app: str | None) -> str | None:
-        """An app this step names that no list has and no window was shown of: closed, or open under another name."""
-        self._keys_app, self._front_told = keys_app, apps.front_known
+        """An app this step names that no list has and no open window was shown of: closed, or open under another name."""
+        self._note(apps, keys_app)
         return next((app.selector for site in reading.sites if site.method not in HARMLESS
                      for app in self._reached(site, reading)
-                     if isinstance(app, App) and self._kind(self._named(app), apps) is Kind.UNLISTED
-                     and self._titles.get(plain(self._named(app).selector)) is None), None)
+                     if isinstance(app, App) and self._lost(self._named(app), apps)), None)
 
     def was_open(self, app: str, before: Apps) -> bool:
         """Whether this app, whose windows were just shown, had one of them open already when ``before`` was read."""
-        return bool(self._titles.get(plain(app), frozenset()) & before.windows)
+        return bool(self._titles.get(plain(app), frozenset()) & before.windows.keys())
 
     def holds_no_console(self, app: str) -> bool:
         """Whether its program says that no command line can come up in this app, however long it takes to start one."""
@@ -242,21 +278,28 @@ class CommandInput:
     def unmatched(self, reading: Reading, apps: Apps, keys_app: str | None) -> bool:
         """Whether an app this step names is one of those that run commands only as far as its name and the titles its
         windows had when they were last shown do not tell."""
-        self._keys_app, self._front_told = keys_app, apps.front_known
+        self._note(apps, keys_app)
         return apps.open and apps != UNREAD and any(
             isinstance(app, App) and _kind(app, apps) is Kind.UNLISTED and self._kind(app, apps) is Kind.COMMANDS
+            and not self._process.get(plain(app.selector))
             for site in reading.sites if site.method not in HARMLESS for app in self._targets(site, reading))
 
     def listed(self, apps: Iterable[tuple[str, Iterable[str]]]) -> None:
         """The titles of the windows that a new list of the apps shows, by the app's name."""
-        self._titles |= {plain(name): names(titles) for name, titles in apps if titles}
+        self._show({plain(name): names(titles) for name, titles in apps if titles})
+
+    @staticmethod
+    def texts(reading: Reading) -> frozenset[str]:
+        """The lines of text this step types, whichever app they go to."""
+        return frozenset(line.strip() for site in reading.sites if site.method in TYPES and site.method != "press_key"
+                         for line in (site.text or "").splitlines() if line.strip())
 
     def shown_in(self, reading: Reading, listed: Mapping[str, Iterable[str]]) -> frozenset[str]:
-        """The apps this step sends input to, by their names and titles, as far as they were shown, or ``listed``."""
+        """The apps this step sends input to, by their names, titles and processes, as far as they were shown, or ``listed``."""
         called = {self._named(app).selector for site in reading.sites if site.method not in HARMLESS
                   for app in site.apps if isinstance(app, App)}
         shown = {**{plain(name): names(titles) for name, titles in listed.items()}, **self._titles}
-        return frozenset().union(*({plain(name), *shown[plain(name)]} for name in called if plain(name) in shown))
+        return frozenset().union(*({plain(name), *shown[plain(name)], *self._process.get(plain(name), ())} for name in called if plain(name) in shown))
 
     @staticmethod
     def sends(reading: Reading) -> bool:
@@ -266,7 +309,7 @@ class CommandInput:
         """What this step would run as a command, or None. A text says why the way the call is written does not tell:
         the step is not run then. ``moment`` changes when the run is held or steered.
         ``keys_app``: the app the Authorizer will put in front before keys sent through ``computer``."""
-        self._keys_app, self._front_told = keys_app, apps.front_known
+        self._note(apps, keys_app)
         opens = [site for site in reading.sites if _opens_a_command_line(site, apps)]
         sites = [site for site in reading.sites if self._runs(site, reading, apps)
                  or opens and site.method in TYPES and site not in opens]
@@ -305,7 +348,7 @@ class CommandInput:
         return frozenset(self._named(app) if isinstance(app, App) else app for app in self._reached(site, reading))
 
     def _named(self, app: App) -> App:
-        return App(self._ids.get(app.selector) or app.selector)
+        return App(self.names.of(app.selector) or app.selector)
 
     def _reached(self, site: Site, reading: Reading) -> frozenset:
         """Keys through ``computer`` may reach any app the code has in hand (reading one or giving it the focus may
@@ -384,9 +427,11 @@ class CommandInput:
             before = [other for other in before if named is None or other.place > named]
         if _runs_nothing(site):
             # Text with no line's end runs nothing in a command line that a click opens. One that is open is known, unless
-            # the click is at a place of the screen that may be any app's.
-            before = [other for other in before if other.method not in POINTS or not all(
-                isinstance(app, App) for app in other.apps)]
+            # the click is at a place of the screen that may be any app's. In a file manager it may choose from a menu, so
+            # there only a plain click goes before it.
+            files = self._to_files(targets, apps, any)
+            before = [other for other in before if other.method not in POINTS or files and not self._opens_no_menu(other)
+                      or not all(isinstance(app, App) for app in other.apps)]
         moved = (FRONT in site.apps and any(self._switches(other, apps) for other in before)
                  or any(self._kind(app, apps) is Kind.HOST for app in targets) and any(map(self._may_open, before)))
         return MAY_HAVE_MOVED if moved else None
@@ -414,10 +459,9 @@ class CommandInput:
         kind = _kind(app, apps)
         if kind is not Kind.UNLISTED:
             return kind
-        if apps == UNREAD or self._ids.get(app.selector, "") is None:  # the id was given two names
+        if apps == UNREAD or self.names.unsure(app.selector):  # the id was given two names
             return Kind.COMMANDS
-        titles = self._titles.get(plain(app.selector))
-        if titles is None:
+        if self._lost(app, apps):
             return kind
         kinds = {_kind(App(title), apps) for title in self._known_as(app, apps)}
         if kinds and Kind.UNLISTED not in kinds:
@@ -427,17 +471,28 @@ class CommandInput:
         return Kind.COMMANDS if apps.open else None
 
     def _known_as(self, app: App, apps: Apps) -> frozenset[str]:
-        """The names by which the reader may know an app: those the code gives it, or, where it knows none of them, the
-        titles of its windows, which the driver and the system show alike."""
-        called = frozenset(_called(app))
-        return called if _kind(app, apps) is not Kind.UNLISTED else self._titles.get(plain(app.selector), called)
+        """The names by which the reader may know an app: those the code gives it, or, where it knows none of them, its
+        process and the titles of its windows, which the driver and the system show alike."""
+        called, name = frozenset(_called(app)), plain(app.selector)
+        if _kind(app, apps) is not Kind.UNLISTED:
+            return called
+        titles = self._titles.get(name, called)
+        process = self._process.get(name)
+        return process | (titles & apps.windows.keys()) if process else titles
+
+    def _opens_no_menu(self, site: Site) -> bool:
+        """A plain click at a place, or on something that is no button."""
+        if site.method != "click" or not site.plain:
+            return False
+        words = self._words_of(site.element) if site.element is not None else []
+        return all(_role_of(label, _CLICK_IS_FOCUS + _FILES) for label in words) if words else not site.elements
 
     def _only_focus(self, site: Site) -> bool:
         """A plain click on an element whose every label seen says it only takes the focus."""
         if not site.plain:
             return False
         words = self._words_of(site.element) if site.element is not None else []
-        return bool(words) and all(_focus_role(label) for label in words)
+        return bool(words) and all(_role_of(label, _CLICK_IS_FOCUS) for label in words)
 
     @staticmethod
     def _one_app(sites: list[Site]) -> frozenset | None:
@@ -590,9 +645,9 @@ def _shown(site: Site) -> str | None:
     return "\n" if site.text.strip().casefold() in _ENTER else f"[{site.text}]"
 
 
-def _focus_role(label: str) -> bool:
+def _role_of(label: str, roles: tuple[str, ...]) -> bool:
     text = label.casefold()
-    return any(text == role or (text.startswith(role) and not text[len(role)].isalnum()) for role in _CLICK_IS_FOCUS)
+    return any(text == role or (text.startswith(role) and not text[len(role)].isalnum()) for role in roles)
 
 
 def _straight(code: str) -> bool:
@@ -624,6 +679,14 @@ def _only_reads(line: ast.stmt) -> bool:
 def names(*several: Iterable[str]) -> frozenset[str]:
     """Names as ``Apps`` holds them."""
     return frozenset(name for group in several for name in map(plain, group) if name)
+
+
+def by_title(windows: Iterable[tuple[str, str]]) -> dict[str, frozenset[str]]:
+    """``Apps.windows`` from the title of each open window and its process."""
+    found: dict[str, frozenset[str]] = {}
+    for title, process in windows:
+        found |= {name: found.get(name, frozenset()) | names([process]) for name in names([title])}
+    return found
 
 
 def command_apps_reader(platform: str | None = None) -> Reader:

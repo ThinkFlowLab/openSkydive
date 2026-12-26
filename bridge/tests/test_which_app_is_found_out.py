@@ -123,7 +123,10 @@ def looks_with(run, shown, told=lambda number: {1: "explorer", 3: "notepad", 11:
         looks.append(code)
         answer = shown(code)
         return answer if isinstance(answer, str) else Reply(*answer)
-    run.step.reads_with(look, told)
+    for number in (1, 3, 11):
+        if told(number):
+            run.step._apps.tell(number, told(number))  # noqa: SLF001
+    run.step.reads_with(look)
     return looks
 
 
@@ -204,19 +207,18 @@ async def test_the_agent_hands_a_run_its_look_and_the_names_the_model_was_given(
     agent, given = RealAgent({}), []
 
     class Authorize:
-        def reads_with(self, look, told_app, session):
-            given.extend((look, told_app, session))
+        def reads_with(self, look, renewed):
+            given.extend((look, renewed))
             raise RuntimeError("enough")
 
     agent.ledger.given(LIST, EVERY)
     agent._built = lambda: asyncio.sleep(0)  # noqa: SLF001
     with pytest.raises(RuntimeError, match="enough"):
         await agent.run("Go on", "c", lambda *_, **__: None, Authorize())
-    look, told, session = given
-    assert look == agent._bridge_look and told(3) == "notepad" and told(99) is None  # noqa: SLF001
-    before = session()
+    look, renewed = given
+    told = agent.ledger.app_names.told
+    assert look == agent._bridge_look and told(3) == "notepad" and told(99) is None and renewed == agent._driver_renewed  # noqa: SLF001
     agent.ledger.renew()
-    assert session() != before
     assert told(3) == "notepad"  # the model still has that number after a reset of the driver
     agent.ledger.new_conversation()
     assert told(3) is None
@@ -272,7 +274,7 @@ async def test_a_read_of_the_check_ends_at_once_with_a_pause(computer, ends):
         except asyncio.CancelledError:
             cut.append(code)
             raise
-    run.step.reads_with(look, lambda number: None)
+    run.step.reads_with(look)
     step = asyncio.create_task(run.step("Go on", 'computer.app("Paint").type_text("1")'))
     await asyncio.sleep(0.05)
     began = time.monotonic()
@@ -303,6 +305,77 @@ async def test_a_step_not_run_is_done_by_the_same_app_under_another_name_and_end
     await run.step("Add", 'computer.app("Rechner").type_text("1")')
     run.step._confirmations.withdraw()  # noqa: SLF001
     assert run.step.not_done() is None
+
+
+async def test_a_step_not_run_that_another_app_did_later_is_done(computer):
+    code = 'a = computer.app("explorer")\na.element(9).click()\na.type_text("first\\nsecond\\n", window=1)'
+    for later, done in (([("Write the note", 'computer.app(3).press_key("ctrl+v")')], True),  # the same title
+                        ([("Type", 'computer.app(3).type_text("first")'), ("Type", 'computer.app(3).type_text("second")')], True),
+                        ([("Type", 'computer.app(3).type_text("first")')], False),
+                        ([("Type", 'computer.app(3).type_text("something else")')], False)):
+        run = await listed(computer())
+        assert await run.step("Write the note", code) == MAY_HAVE_MOVED
+        for title, step in later:
+            assert await go(run, step, title) is None
+        assert (run.step.not_done() is None) == done, later
+
+
+FOO = Process(90, 10, "footerm.exe")
+
+
+def shown(name, title):
+    return f'Window 0: "{title}", App: "{name}"; computer.app(\'instance:0B:1\').read(window=0).\n'
+
+
+@pytest.mark.parametrize("before", ["only seen", "typed into"])
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+async def test_an_app_seen_and_closed_since_is_looked_at_again(computer, before, terminal):
+    """A terminal that no list has: what its window was says nothing once it is closed."""
+    window = Window(910, 90, "CASCADIA_HOSTING_WINDOW_CLASS", "me@desk")
+    run = computer(terminal, [FOO], [window], stuck=False)
+    system = run.computer._system  # noqa: SLF001
+    looks = looks_with(run, lambda code: (False, "Error: it is closed"))
+    run.step.saw(shown("Foo Term", "me@desk"))
+    code = 'computer.app("Foo Term").type_text("dir\\n")'
+    if before == "typed into":
+        assert await run.asked(code) == 1 and looks == []
+    system._processes.remove(FOO)  # noqa: SLF001
+    system._windows.remove(window)  # noqa: SLF001
+    run.questions.clear()
+    note = await run.step("Go on", code)
+    assert note == authorizer.NOT_READ.format(app="Foo Term") and len(looks) == 1 and run.questions == []
+
+    def opened(code):
+        system._processes.append(FOO)  # noqa: SLF001
+        system._windows.append(Window(911, 90, "CASCADIA_HOSTING_WINDOW_CLASS", "me@desk: ~"))  # noqa: SLF001
+        return True, shown("Foo Term", "me@desk: ~")
+    looks_with(run, opened)
+    assert await run.asked(code) == 1
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+async def test_an_app_by_an_alias_is_known_by_its_process_while_its_title_changes(computer, terminal):
+    photos, run = Process(90, 10, "PhotosApp.exe"), None
+    run = computer(terminal, [photos], [Window(910, 90, "Photo", "1.jpg")], stuck=False)
+    system = run.computer._system  # noqa: SLF001
+    looks = looks_with(run, lambda code: (True, shown("照片", system._windows[-1].title)))  # noqa: SLF001
+    step = 'computer.app("Photos").press_key("right")'
+    system._windows.append(system._windows.pop(next(i for i, w in enumerate(system._windows) if w.pid == 90)))  # noqa: SLF001
+    for n in range(2, 6):
+        assert await go(run, step) is None
+        system._windows[-1] = Window(910, 90, "Photo", f"{n}.jpg")  # noqa: SLF001
+    assert run.questions == [] and len(looks) == 1
+    # The same number, another program: it is looked at anew, and is a terminal now.
+    system._processes[system._processes.index(photos)] = FOO  # noqa: SLF001
+    system._windows[-1] = Window(910, 90, "CASCADIA_HOSTING_WINDOW_CLASS", "5.jpg")  # noqa: SLF001
+    assert await run.asked(step) == 1 and len(looks) == 2
+
+
+async def test_an_app_whose_title_the_system_shows_otherwise_is_read_once(computer):
+    run = computer(processes=[Process(90, 10, "odd.exe")], windows=[Window(910, 90, "Odd", "Odd one")], stuck=False)
+    looks = looks_with(run, lambda code: (True, shown("Odd", "Odd one (cut)")))
+    notes = [await go(run, 'computer.app("Strange").press_key("right")') for _ in range(3)]
+    assert run.questions == [] and len(looks) == 1, notes
 
 
 async def test_an_app_the_driver_shows_under_another_name_is_read_once(computer):
@@ -336,15 +409,16 @@ async def test_an_app_that_cannot_be_read_is_told_as_that(computer):
 
 
 async def test_a_number_ends_when_the_connection_resets_the_worker_by_itself(computer):
-    run, session = await listed(computer()), [0]
+    run, resets = await listed(computer()), []
     assert await go(run, 'computer.app(3).type_text("1")') is None
 
     async def look(code):
         return Reply(False, "")
-    run.step.reads_with(look, lambda number: "notepad", lambda: session[0])
+    apps = run.step._apps  # noqa: SLF001
+    run.step.reads_with(look, lambda: apps.renumbered(working=True) if resets.pop() else None)
+    resets += [True, False, False]
     await listed(run)
     assert await go(run, 'computer.app(3).type_text("1")') is None
-    session[0] = 1
     assert (await go(run, 'computer.app(3).type_text("1")')).startswith("Not run: app number 3")
 
 

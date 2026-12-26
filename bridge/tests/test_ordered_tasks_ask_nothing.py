@@ -8,6 +8,7 @@ import pytest
 
 from openskydive_bridge import keys
 from openskydive_bridge.plan_runner import PlanRun, Reply
+from openskydive_bridge.runs_commands import MAY_HAVE_MOVED
 from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
 
 from .test_harmless_asks import Run
@@ -115,7 +116,9 @@ async def test_with_numbers_this_task_has_not_listed_every_step_runs_too(tmp_pat
     async def look(code):
         assert code == LIST
         return Reply(True, EVERY)
-    run.step.reads_with(look, {1: "explorer", 3: "notepad", 11: "计算器"}.get if told else lambda number: None)
+    for number, called in ({1: "explorer", 3: "notepad", 11: "计算器"} if told else {}).items():
+        run.step._apps.tell(number, called)  # noqa: SLF001
+    run.step.reads_with(look)
     for code in TASKS[name][0]:
         assert await go(run, code, name) is None
     assert run.questions == []
@@ -137,7 +140,7 @@ async def explorer(folder, terminal=False):
         if code == LIST:
             return Reply(True, EVERY.replace("app=1 ", "app=21 "))
         return Reply(True, SHOWN)
-    run.step.reads_with(look, lambda number: None)
+    run.step.reads_with(look)
     run.computer._shortcuts = [("Mes dossiers", str(folder / "explorer.exe"), False)]  # noqa: SLF001
     run.computer._scan_start_menu = lambda: None  # noqa: SLF001
     return run
@@ -161,6 +164,34 @@ async def test_a_folder_clicked_made_and_named_in_one_step_runs(tmp_path, name):
     assert await run.step("Make the folder ABC", f'a = computer.app({name!r})\na.click(at=a.point((800, 1000), window=1), window=1)\n'
                           'a.press_key("ctrl+shift+n", window=1)\na.type_text("ABC", window=1)\na.press_key("enter", window=1)') is None
     assert run.questions == []
+
+
+CLICKS = {"right": ("options=ClickOption(button='right'), ", False), "middle": ("options=ClickOption(button='middle'), ", False),
+          "right by a word": ("button='right', ", False), "with a key": ("modifiers=['shift'], ", False), "plain": ("", True)}
+
+
+@pytest.mark.parametrize("through", ["app", "computer"])
+@pytest.mark.parametrize("click", CLICKS)
+async def test_a_letter_after_a_click_that_may_open_a_menu_is_not_typed_in_the_same_step(tmp_path, click, through):
+    """D is Delete in a file's menu. In a step of its own the open menu is seen, and it is asked about."""
+    options, runs = CLICKS[click]
+    run = await explorer(tmp_path)
+    note = await run.step("Go on", f'app = computer.app("explorer")\n{through}.click(at=app.point((800, 300), window=1), {options}'
+                                   'window=1)\napp.type_text("d", window=1)')
+    assert (note is None) == runs and (runs or note == MAY_HAVE_MOVED)
+    assert len(run.questions) == (runs and through == "computer")  # that one takes the mouse over
+    run.questions.clear()
+    run.computer._system._open_lines = [FOLDER]  # noqa: SLF001
+    assert await run.asked('computer.app("explorer").type_text("d", window=1)') == 1
+
+
+@pytest.mark.parametrize("words, runs", [("list item Report", True), ("button View", False), ("menu item Sort by", False), (None, False)])
+async def test_a_letter_after_a_click_on_an_element_is_typed_where_that_is_a_file(tmp_path, words, runs):
+    run = await explorer(tmp_path)
+    if words:
+        run.step.saw(f'Window 1: "x", App: "explorer"; window=1\nTree: full\n\t7 {words}\n')
+    note = await run.step("Go on", 'a = computer.app("explorer")\na.element(7).click()\na.type_text("d", window=1)')
+    assert note == (None if runs else MAY_HAVE_MOVED) and run.questions == []
 
 
 async def test_an_enter_with_no_window_named_ends_a_name_only_where_that_is_open_in_every_folder(tmp_path):

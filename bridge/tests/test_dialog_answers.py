@@ -40,7 +40,7 @@ def looking(shown):
     async def look(code):
         looks.append(code)
         return Reply(shown is not None, shown or "no answer")
-    run.step.reads_with(look, lambda number: None)
+    run.step.reads_with(look)
     return run, looks
 
 
@@ -268,7 +268,7 @@ async def test_two_apps_are_told_apart():
 
     async def look(code):
         return Reply(True, font if "Calculator" in code else delete)
-    run.step.reads_with(look, lambda number: None)
+    run.step.reads_with(look)
     run.step.saw(delete)
     run.step.saw(font)
     assert await run.asked(BY_NUMBER) == 1
@@ -303,7 +303,7 @@ async def test_a_pause_or_a_new_instruction_during_the_read_stops_the_step(chang
         else:
             run.step._confirmations.withdraw()  # noqa: SLF001
         return Reply(True, DIALOG.format(*FONT, "OK"))
-    run.step.reads_with(look, lambda number: None)
+    run.step.reads_with(look)
     assert note in await run.step("Go on", by_name("OK")) and run.questions == []
 
 

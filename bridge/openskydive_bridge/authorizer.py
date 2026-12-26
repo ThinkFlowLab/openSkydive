@@ -8,7 +8,7 @@ import os
 import re
 import time
 from collections.abc import Iterable
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping, NamedTuple
 from uuid import uuid4
 
@@ -46,6 +46,8 @@ from .textedit_save import TextEditSave
 from .plan_steps import read_code, reported_focus
 from .redact import Redactor
 from .run import Run
+from .app_bindings import bound_apps
+from .app_names import AppNames
 from .runs_commands import SOME_APP, Apps, CommandInput, Found, Reader, _shown, _straight, chord, names
 
 YOU_MOVED = Message("paused.byHands")
@@ -101,6 +103,9 @@ _LISTED = re.compile(
 _TITLE = re.compile(_QUOTED)
 
 
+_APP_SHOWN = re.compile(r'(?m)^(?:Window \d+[:,] .*?)?App: "([^"\n]+)"')
+
+
 def _apps_in(text: str) -> dict[int, tuple[str, tuple[str, ...], int | None]]:
     """The apps an app list shows, by number: name, window titles, and how many windows (None: not said)."""
     listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
@@ -110,9 +115,6 @@ def _apps_in(text: str) -> dict[int, tuple[str, tuple[str, ...], int | None]]:
             shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
             listed[int(number)] = (name, shown, int(count) if count else None)
     return listed
-
-
-_APP_SHOWN = re.compile(r'(?m)^(?:Window \d+[:,] .*?)?App: "([^"\n]+)"')
 
 
 def _bound_app(code: str) -> int | str | None:
@@ -462,6 +464,16 @@ def quick_element_click(code: str) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class _Undone:
+    """A step that was not run."""
+
+    title: str
+    apps: frozenset[str]  # those it was for
+    withdrawals: int  # the count then
+    texts: frozenset[str]  # what it was to type, of which nothing was typed since
+
+
 class Authorizer:
     """Applies the gate for one run, asking the user and honouring pause.
 
@@ -566,20 +578,18 @@ class Authorizer:
         # step's code, and whether it used global input.
         self._noting: tuple[concurrent.futures.Future, str, bool] | None = None
         self._show = show
-        # The apps the last app list showed, by number: name, window titles, and how many windows (None: not said).
-        self._listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
-        self._listed_in: object = None  # the driver session of that list (``_driver_session``): its numbers end with it
-        self._listing: object = None  # the driver session, when the step last allowed lists the apps: its result is read
+        self._apps = AppNames()  # what the driver's numbers and ids of apps stand for
+        # The driver session (AppNames.session), when the step last allowed lists the apps: its result is read for them.
+        self._listing: int | None = None
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
-        self._commands = (CommandInput(runs_commands, self.scrub, self._labels.words)
+        self._commands = (CommandInput(runs_commands, self.scrub, lambda number: self._labels.words(number))
                           if runs_commands is not None else None)
+        self.keep_names_of(self._labels, self._apps)
         self._look: Callable[[str], Awaitable[Any]] | None = None  # a read of the bridge's own: see ``reads_with``
-        self._told_app: Callable[[int], str | None] = lambda number: None
-        self._session: Callable[[], object] = lambda: None
+        self._renewed: Callable[[], None] = lambda: None
         self._apps_read: asyncio.Task | None = None  # the read of which apps run commands, on after its step gave up
         self._not_run_in_a_row = 0
-        # Steps not run (``_not_run``): the title, the apps they were for, and ``withdrawals`` then.
-        self._undone: list[tuple[str, frozenset[str], int]] = []
+        self._undone: list[_Undone] = []  # steps not run (``_not_run``)
         self._apps_read_at = 0.0  # when the last read of them began
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
@@ -670,6 +680,7 @@ class Authorizer:
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
         looked_at = self.holds
+        self._renewed()
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
         if self.holds != looked_at:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
@@ -678,8 +689,9 @@ class Authorizer:
         read = reading or CodeApps().read(code, self._app_name)
         going, keyboard = self._keys_go(read)
         risky = risky or any(map(SECRET.search, self._typed_into(going, numbers.possible)))
+        apps = self._apps_of(code, names)
         decision = self._gate.check(title, code, taking_over, risky=risky,
-                                    label=self._labels.to_ask_about(code, numbers.possible),
+                                    label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
             decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
@@ -704,7 +716,7 @@ class Authorizer:
             if answered:
                 decision = Decision.CONFIRM
         if decision is Decision.ALLOW and not numbers.known and self._gate.check(
-                title, code, taking_over, label=self._labels.asked_about(),
+                title, code, taking_over, label=self._labels.asked_about(apps),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
         if agreed and decision is Decision.CONFIRM:
@@ -770,10 +782,10 @@ class Authorizer:
         if reading is not None:
             self._commands.allowed(reading, command, self._moment)
             if self._commands.sends(reading):
-                self._ran_after(reading)
+                self._ran_after(title, reading)
         if asked and command is not None and (text := self._shown_paste(code, reading, command)) is not None:
             self._agreed_paste = code, text, self._moment
-        self._listing = self._driver_session if _lists_apps(code) else None
+        self._listing = self._apps.session if _lists_apps(code) else None
         if repeat is not None:
             if always_ask:
                 self._repeats[id(repeat)] = (repeat, self.holds)
@@ -807,15 +819,15 @@ class Authorizer:
             return None
         return text if command.question and SOME_APP not in command.question else None
 
-    @property
-    def _driver_session(self) -> object:
-        """The same while the driver's numbers mean the same. A held run and a reset of the worker, also one that the
-        connection makes by itself, each begin new ones."""
-        return self.holds, self._kept, self._kept.cleared, self._session()
-
     def _app_name(self, number: int) -> str | None:
-        listed = self._listed.get(number) if self._listed_in == self._driver_session else None
+        listed = self._apps.listed.get(number)
         return listed[0] if listed is not None else None
+
+    def _apps_of(self, code: str, names: dict | None) -> set[str] | None:
+        """The names of the apps this step binds, or None where one is not known."""
+        found = {self._app_name(app) if isinstance(app, int) else self._apps.of(app) or app
+                 for app in bound_apps(code, names) or (None,)}
+        return None if None in found else {name.casefold() for name in found}
 
     async def _runs_command(self, code: str) -> tuple[Reading | None, Found | str | None]:
         """Where this step's input goes, and what of it an app would run as a command. A text says why that cannot be
@@ -869,22 +881,26 @@ class Authorizer:
         if reading is None:
             return why
         self._not_run_in_a_row += 1
-        self._undone.append((title, self._shown_in(reading), self._confirmations.withdrawals))
+        self._undone.append(_Undone(title, self._shown_in(reading), self._confirmations.withdrawals, self._commands.texts(reading)))
         return why if self._not_run_in_a_row < TOO_OFTEN else why + GIVE_UP.format(count=self._not_run_in_a_row)
 
-    def _ran_after(self, reading: Reading) -> None:
-        """A step sent input: it stands for those not run before it, but for one that was surely for another app."""
+    def _ran_after(self, title: str, reading: Reading) -> None:
+        """A step sent input: it stands for those not run before it, but for one that was surely for another app. That one
+        is done there too when it has the same title, or all of its text was typed since."""
         self._not_run_in_a_row, to = 0, self._shown_in(reading)
-        self._undone = [step for step in self._undone if step[1] and to and not step[1] & to]
+        texts = self._commands.texts(reading)
+        left = [replace(step, texts=step.texts - texts) for step in self._undone
+                if step.apps and to and not step.apps & to and step.title != title and not (step.texts and step.texts <= texts)]
+        self._undone = left
 
     def _shown_in(self, reading: Reading) -> frozenset[str]:
         """The apps a step sends input to, by every name the driver showed them under. One it never showed may be no app."""
-        return self._commands.shown_in(reading, {name.strip().lower(): titles for name, titles, _ in self._listed.values()})
+        return self._commands.shown_in(reading, {name.strip().lower(): titles for name, titles, _ in self._apps.listed.values()})
 
     def not_done(self) -> Message | None:
         """What the person is told when the task ends and a step of it was never sent. A new instruction ends the steps
         planned before it."""
-        undone = [title for title, _, withdrawals in self._undone if withdrawals == self._confirmations.withdrawals]
+        undone = [step.title for step in self._undone if step.withdrawals == self._confirmations.withdrawals]
         if not undone:
             return None
         step = instruction(undone[0])
@@ -957,12 +973,11 @@ class Authorizer:
         # Read just now, it may show something else at a number than when the step was planned.
         return self._look is not None and risky_element(now.to_ask_about(code, numbers.possible))
 
-    def reads_with(self, look: Callable[[str], Awaitable[Any]], told_app: Callable[[int], str | None],
-                   session: Callable[[], object] = lambda: None) -> None:
+    def reads_with(self, look: Callable[[str], Awaitable[Any]], renewed: Callable[[], None] = lambda: None) -> None:
         """What finds out by itself which app a step means, in place of a question or of the model's next try. ``look``
-        reads with the driver (it asks ``may_look`` first); ``told_app``: the name the model last saw with an app
-        number, also before this task. ``session``: another value for each session of the driver's worker."""
-        self._look, self._told_app, self._session = look, told_app, session
+        reads with the driver (it asks ``may_look`` first). ``renewed`` has the numbers dropped (AppNames.renumbered) when
+        the connection began a new driver session by itself."""
+        self._look, self._renewed = look, renewed
 
     def _labels_at(self, ref: str) -> list[str]:
         """What an element shows that the code gives by its number or its text."""
@@ -996,17 +1011,15 @@ class Authorizer:
         """List the apps, for numbers this task has no app for. The input goes to the app that has the number now, and
         that is judged. Only where it still is the app the model was told of, if it was: after a reset of the driver a
         number may be another app's."""
-        told = {number: self._told_app(number) for number in numbers}
+        session, before = self._apps.session, self._apps.listed
         if (text := await self._looked(LIST_APPS)) is None:
             return False
-        before = self._listing, self._listed, self._listed_in
-        self._listing = self._driver_session
-        self._list(text)
-        self._listing = before[0]
+        self._list(text, session)
         now = {number: (self._app_name(number) or "").strip().lower() for number in numbers}
-        if all(now[number] and name in (None, now[number]) for number, name in told.items()):
+        if all(name and self._apps.told(number) in (None, name) for number, name in now.items()):
             return True
-        _, self._listed, self._listed_in = before
+        if session == self._apps.session:
+            self._apps.listed = before
         return False
 
     async def _step_apps(self, reading: Reading) -> tuple[Apps, str | None]:
@@ -1090,6 +1103,13 @@ class Authorizer:
         self._kept = kept
         if self._commands is not None:
             self._commands.left_before(kept.may_send)
+
+    def keep_names_of(self, labels: ElementLabels, apps: AppNames) -> None:
+        """What elements and apps are, kept with the driver's numbers (IdLedger): a number read in an earlier task still
+        names the same one, so a button read then is asked about now, and an app that is no terminal is not."""
+        self._labels, self._apps = labels, apps
+        if self._commands is not None:
+            self._commands.names = apps
 
     def _refused(self, outcome: TaskOutcome, title: str, code: str) -> str | None:
         """What the check says of a step, and, when it may use stored input, of each step that stored some under other words."""
@@ -1185,23 +1205,23 @@ class Authorizer:
         if self.save is not None:
             self.save.saw(result)
 
-    def _list(self, result: Any) -> None:
-        """Note the apps the app list in this result shows, by number. The first line for a number counts: text
+    def _list(self, result: Any, session: int) -> None:
+        """Note the apps the app list in this result shows, by number, unless the driver began anew since ``session``. The first line for a number counts: text
         further on (a window title, say) cannot rename it."""
-        if listed := _apps_in(result_text(result)):
-            self._listed, self._listed_in = listed, self._listing
+        if session == self._apps.session and (listed := _apps_in(result_text(result))):
+            self._apps.listed = listed
 
     def _app_of(self, code: str) -> tuple[str, tuple[str, ...]] | None:
         """The app the code binds first and its window titles: by number, as the last app list showed it; or by name.
         None for an app with no window to show, or one the gate's scope would not let a look reach (Private mode)."""
         bound = _bound_app(code)
         if isinstance(bound, int):
-            listed = self._listed.get(bound)
+            listed = self._apps.listed.get(bound)
             if listed is None or listed[2] == 0:
                 return None
             name, titles = listed[0], listed[1]
         elif isinstance(bound, str) and bound.strip():
-            titles = next((shown for name, shown, _ in self._listed.values() if name.casefold() == bound.casefold()), ())
+            titles = next((shown for name, shown, _ in self._apps.listed.values() if name.casefold() == bound.casefold()), ())
             name = bound
         else:
             return None
@@ -1329,7 +1349,7 @@ class Authorizer:
         if kind == "tool_result":
             self.saw(data.get("result"), added=data.get("added") is True)
             if self._listing is not None:
-                self._list(data.get("result"))
+                self._list(data.get("result"), self._listing)
         if kind == "tool_cancelled" and code is not None:
             self._may_still_send = True
             return

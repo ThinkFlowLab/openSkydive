@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable, Mapping
 
 from .foreground import x11_front
-from .runs_commands import Apps, Kind, names, plain
+from .runs_commands import Apps, Kind, by_title, names, plain
 from .runs_commands_fixed import LINUX_ALIASES, LINUX_LAUNCHERS, LINUX_RUN_KEYS, LINUX_SERVERS, LINUX_SWITCH_KEYS
 
 OWN_PROGRAM = "openskydive"
@@ -148,6 +148,11 @@ def data_dirs(env: Mapping[str, str] = os.environ) -> list[str]:
                                "/var/lib/flatpak/exports/share", "/var/lib/snapd/desktop"]))
 
 
+def _process(process: Process) -> str:
+    """Its name in ``Apps.windows``. The start is in it, since the system gives an ended process's number to another."""
+    return f"process {process.pid} {process.started}"
+
+
 def _above(pid: int, processes: dict[int, Process]) -> list[int]:
     """This process and those that started it, up to a command line: what was started from one is another app."""
     found: list[int] = []
@@ -201,7 +206,7 @@ class LinuxApps:
             launchers=launchers,
             hosts=hosts - launchers,
             others=others - commands - launchers - hosts,
-            windows=names(texts[0] for _, texts in windows),
+            windows=by_title((texts[0], _process(processes[pid])) for pid, texts in windows if pid in processes),
             open=bool(owners) or unread or any(one & terminals for one in called.values()),
             front=kind,
             front_known=title is not None,
@@ -292,7 +297,8 @@ class LinuxApps:
             # A window from a sandbox gives the id its process has inside, which here is a process of the system.
             if pid in processes and self._program_of(processes[pid])[0]:
                 # Most titles end with the app's name, for some the only place the driver's name for it shows.
-                titled.setdefault(pid, set()).update(texts, re.split(r"\s[-–—|]\s", texts[0])[-1:])
+                titled.setdefault(pid, set()).update(texts, re.split(r"\s[-–—|]\s", texts[0])[-1:],
+                                                      [_process(processes[pid])])
         # The window of an app whose helper gave the session its terminal, or that is itself a helper of such a one.
         running = {next((pid for pid in _above(owner, processes) if pid in titled), None) for owner in owners}
         kinds: dict[Kind | None, set[str]] = {None: set(), Kind.COMMANDS: set(), Kind.LAUNCHER: set(), Kind.HOST: set()}

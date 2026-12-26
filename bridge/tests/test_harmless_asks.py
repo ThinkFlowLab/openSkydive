@@ -76,9 +76,10 @@ async def test_a_number_ends_with_its_driver_session(number):
     await run.list_apps()
     run.arbiter.signal(pause_button("Paused"))
     run.arbiter.signal(resume_button())
+    run.step._apps.renumbered(working=True)  # noqa: SLF001
     assert "app number" in await run.step("Go on", TYPE.format(number))
     await run.list_apps()
-    run.step._kept.clear()  # noqa: SLF001 - as Worker.reset does, once the driver confirms it
+    run.step._apps.renumbered(working=True)  # noqa: SLF001 - as IdLedger.renew does with each reset
     assert "app number" in await run.step("Go on", TYPE.format(number))
     await run.list_apps()
     assert await run.asked(TYPE.format(number)) == (number == 4)
@@ -87,7 +88,7 @@ async def test_a_number_ends_with_its_driver_session(number):
 async def test_a_list_that_a_reset_overtook_gives_no_numbers():
     run = Run()
     assert await run.step("List the apps", LIST) is None
-    run.step._kept.clear()  # noqa: SLF001
+    run.step._apps.renumbered(working=True)  # noqa: SLF001
     run.step.step_ended("tool_result", {"result": LISTED})
     assert "app number" in await run.step("Go on", TYPE.format(3))
 
