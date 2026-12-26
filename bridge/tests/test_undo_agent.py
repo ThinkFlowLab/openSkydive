@@ -123,6 +123,16 @@ async def test_a_field_that_somebody_changed_is_left_alone(now, says):
     assert (ended.type, words(ended), box.text, said.desktop.typed) == ("failed", says, now, [])
 
 
+async def test_only_the_steps_that_put_something_back_are_shown():
+    boxes = [Box("Name", "Ada"), Box("City", "Rome")]
+    async with bar(shop(*boxes), [kept("x"), kept("y", "Rome", name="text field City", key=6)]) as said:
+        ended = await said.says()
+        assert [e.fields["title"] for e in said.events if e.type == "step"] == ['Put back the text in "City"', 'Put back the text in "Name"']
+        assert ended.fields["steps"] == 2
+        await said.says()
+        assert not [e for e in said.events if e.type == "step"]
+
+
 async def test_a_text_longer_than_the_one_written_is_a_change_however_it_begins():
     after = "a" * 4096
     async with bar(shop(Box("Name", after + "b")), [kept("Berlin", after)]) as said:
