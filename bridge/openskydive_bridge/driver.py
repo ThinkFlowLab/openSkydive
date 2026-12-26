@@ -116,13 +116,14 @@ async def run_step(
     *,
     known: dict[str, str] | None = None,
     risky: bool = False,
+    always_ask: bool = False,
     recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
     on_error: Callable[[], None] | None = None,
     timings: dict[str, float] | None = None,
     bridge_owned: bool = False,
     bindings: Bindings | None = None,
 ) -> StepExecution:
-    """Shared single-step desktop execution for Driver and InstantAgent.
+    """Shared single-step desktop execution for Driver, InstantAgent and UndoAgent.
 
     ``bindings``: the names earlier steps left in the worker, told to ``authorize`` and kept up to date here.
     """
@@ -133,6 +134,8 @@ async def run_step(
             auth_kwargs: dict[str, Any] = {}
             if risky:
                 auth_kwargs["risky"] = True
+            if always_ask:
+                auth_kwargs["always_ask"] = True
             if bridge_owned:
                 try:
                     sig = inspect.signature(authorize)

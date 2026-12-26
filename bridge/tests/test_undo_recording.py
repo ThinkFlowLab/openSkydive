@@ -29,6 +29,7 @@ Tree: full
 	| first line
 	| second line
 14 text field Comment, Value: """ + "long " * 60
+ID = "application:3a79bfb5e66145f18e04702898dbac7b"  # as the driver names an app that is open
 NAME = 'computer.app("Shop").element(5).type_text("Ada")'
 SAVE = 'computer.app("Shop").element(9).click()'
 
@@ -52,7 +53,7 @@ class Window:
         self.names = {"computer": self}
 
     def app(self, name):
-        if name not in ("Shop", 7):
+        if name not in ("Shop", 7, ID):
             raise LookupError(f"no running app answers to {name!r}")
         return SimpleNamespace(element=self._element, read=lambda **_: print(TREE), type_text=lambda text: self.did.append(("typed", 0)))
 
@@ -157,6 +158,16 @@ async def test_an_action_of_the_live_model_is_kept_under_the_app_s_name():
     task.authorize.keep_names_of(task.authorize._labels, task.agent.ledger.app_names)
     await task.step(translate("type", {"app": 7, "title": "Name", "text": "Ada", "element": 5}, None, read=False)["code"])
     assert task.kept == ADA and task.undo.fields[0].app == "Shop"
+
+
+@pytest.mark.parametrize("names, kept", [(["Shop"], ["Shop"]), (["Shop", "Notes"], [])], ids=["one app", "shown with two names"])
+async def test_an_app_named_by_the_driver_s_id_is_kept_by_the_name_that_another_driver_process_knows(names, kept):
+    task = Task(app=ID)
+    for name in names:
+        task.agent.ledger.app_names.saw(ID, name)
+    task.authorize.keep_names_of(task.authorize._labels, task.agent.ledger.app_names)
+    await task.step(f'computer.app("{ID}").element(5).type_text("Ada")')
+    assert [field.app for field in task.undo.fields] == kept and task.window.fields[5] == "Ada"
 
 
 async def test_an_app_whose_name_is_not_known_is_left_out():

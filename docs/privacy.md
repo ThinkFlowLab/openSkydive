@@ -223,16 +223,16 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
   or size, which can reach many gigabytes, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
   that folder.
-- **What a text field said before the agent typed into it** is kept in memory, so that a later version can put it back when you ask. For
+- **What a text field said before the agent typed into it** is kept in memory, so that “undo that” can put it back. For
   this, openSkydive reads the field once more just before the typing and again after it.
   - It reads only a field that it was shown, each time it still remembers, as empty or with one short line (the field's line, with its name, has under 200
     characters). A larger text area or a document is read only while it is empty.
   - It does not read a field with several lines or a longer text, one whose text it was not shown whole, one marked as a password field,
     or one named like one.
-  - The driver's own log above gets the text again with each of these reads (up to five for one typing step), up to 4,096 characters each time, and the driver never deletes that log. Neither
-    the model nor the run logs get them.
+  - The driver's own log above gets the text again with each of these reads (up to five for one typing step), up to 4,096 characters each time, and the driver never deletes that log. “Undo that”
+    reads the fields with the same name in that app and types the old text, and the log gets these texts too. Neither the model nor the run logs get them.
   - In memory it keeps at most 50 fields of your last request, with the old and the new text, the field's name, the app and the window
-    title, and the titles of the other steps. It forgets them when you make the next request that may act (a command that needs no model, such as “next tab”, does not count), when you turn Private mode on
+    title, and the titles of the other steps. It forgets a text once it is put back, and all of it when you make the next request that may act (a command that needs no model, such as “next tab”, does not count), when you turn Private mode on
     or off, when you quit, and 10 minutes after the request ended.
 - **What the driver keeps in memory:** on macOS and Windows the driver keeps running after a task that ended as usual, so
   that the next task starts at once. It holds the numbers it gave to apps, windows and elements, with what it read about
