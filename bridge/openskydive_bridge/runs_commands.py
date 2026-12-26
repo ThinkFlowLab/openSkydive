@@ -596,14 +596,29 @@ def _focus_role(label: str) -> bool:
 
 
 def _straight(code: str) -> bool:
-    """Whether every line of the code runs once, in order: no loop, branch or function."""
+    """Whether every line of the code runs once, in order: no loop, branch or function, but for reads that may fail."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return False
     repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) for line in tree.body)
+    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) for line in tree.body)
             and not any(isinstance(node, repeats) for node in ast.walk(tree)))
+
+
+CLOSED_SAID = " so the whole app is read."
+
+
+def _only_reads(line: ast.stmt) -> bool:
+    if not isinstance(line, ast.Try):
+        return False
+    inside = list(ast.walk(line))
+    return (all(isinstance(node, (ast.Try, ast.Expr, ast.If, ast.Raise)) for node in inside if isinstance(node, ast.stmt))
+            and any(isinstance(node, ast.Constant) and str(node.value).endswith(CLOSED_SAID) for node in inside)
+            and any(isinstance(node, ast.Raise) for node in inside) and not any(isinstance(node, ast.NamedExpr) for node in inside)
+            and all((isinstance(call.func, ast.Attribute) and call.func.attr == "read")
+                    or (isinstance(call.func, ast.Name) and call.func.id in ("print", "str"))
+                    for call in inside if isinstance(call, ast.Call)))
 
 
 def names(*several: Iterable[str]) -> frozenset[str]:

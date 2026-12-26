@@ -36,9 +36,9 @@ class HintRail(AgentRail):
     is made again; what the model signed or cached is lost, and the task goes on.
     """
 
-    def __init__(self, toolkit):
+    def __init__(self, toolkit, short_keypads: bool = True):
         super().__init__()
-        self._hints = ComputerUseRail(toolkit)
+        self._hints, self._short_keypads = ComputerUseRail(toolkit), short_keypads
         self.screen_keys = ScreenKeys()
         self._turn_begins = False
         self.compacted_turns = 0
@@ -51,7 +51,7 @@ class HintRail(AgentRail):
     async def after_tool_call(self, ctx):
         await self._hints.after_tool_call(ctx)
         message = getattr(ctx.inputs, "tool_msg", None)
-        if message is not None and isinstance(message.content, str):
+        if self._short_keypads and message is not None and isinstance(message.content, str):
             arguments = getattr(ctx.inputs, "tool_args", None)
             _rewrite(message, lambda parts: self.screen_keys.show(parts, ctx.inputs.tool_name, arguments))
 
