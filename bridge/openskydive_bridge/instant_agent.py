@@ -6,7 +6,7 @@ import asyncio
 import inspect
 import math
 import time
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from .agent_port import Authorize, OnEvent
 from .authorizer import NOT_RUN
@@ -103,6 +103,18 @@ class _WithRealKeys:
 
     async def call(self, title: str, code: str) -> Mapping[str, Any]:
         return await self._desktop.call(title, code, real_keys=self._chord)
+
+
+@runtime_checkable
+class NamesApps(Protocol):
+    """An authorize that judges a step by the app it is for (the bridge's Authorizer; a stand-in need not)."""
+
+    def app_is(self, number: int, name: str) -> None: ...
+
+
+def _name_app(authorize: Authorize, step: InstantStep) -> None:
+    if step.bound_app is not None and isinstance(authorize, NamesApps):
+        authorize.app_is(step.bound_app, step.target.app)
 
 
 class WindowNotFound(Exception):
@@ -263,6 +275,7 @@ class InstantAgent:
         )
         self._worker.set_reset(getattr(self._desktop, "reset", None))
         begin_run(authorize, self._worker)
+        _name_app(authorize, step)
         watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
         try:
             try:

@@ -31,6 +31,7 @@ from openskydive_bridge.instant import (
     target_matches,
 )
 from openskydive_bridge.protocol import Command, Event
+from openskydive_bridge.runs_commands import Apps
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
 
@@ -2823,3 +2824,47 @@ def test_windows_reads_the_browser_under_the_bar_with_its_program(monkeypatch, t
     monkeypatch.setattr(instant, "instant_window", lambda user32, window, cloaked: True)
     read = instant._win_target_reader()  # noqa: SLF001
     assert read is not None and read() == Target("Google Chrome", window=42, title=shown, program="chrome")
+
+
+
+TERMINAL_OPEN = Apps(commands=frozenset({"terminal"}), others=frozenset({"google chrome"}), open=True)
+
+
+@pytest.mark.asyncio
+async def test_a_command_in_a_row_reaches_the_browser_while_a_terminal_is_open(monkeypatch):
+    """The second one uses the window that the first one found, which its code names by the driver's number only."""
+    monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+    desktop, events = FakeDesktop(reply_text=f"{instant.BINDING_PREFIX}app_id=5 window_ref=2\n{MARKER_SENT}"), []
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, desktop, events, runs_commands=lambda: TERMINAL_OPEN)
+    await _said(session, events, "start", "zoom in")
+    second = await _said(session, events, "follow_up", "zoom in")
+    await session.close()
+    assert len(desktop.calls) == 2 and "computer.app(5)" in desktop.calls[1][1] and planner.queries == []
+    assert second.fields["summary"] == "Shortcut sent."
+
+
+@pytest.mark.asyncio
+async def test_a_command_in_a_row_is_asked_about_once_its_app_runs_commands(monkeypatch):
+    """The number stands for the app by its name, which is judged anew for each command."""
+    monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+    desktop, events = FakeDesktop(reply_text=f"{instant.BINDING_PREFIX}app_id=5 window_ref=2\n{MARKER_SENT}"), []
+    apps = [TERMINAL_OPEN]
+    session = _chrome_session(RecordingPlanner(), desktop, events, runs_commands=lambda: apps[0])
+    await _said(session, events, "start", "zoom in")
+    apps[0] = Apps(commands=frozenset({"terminal", "google chrome"}), open=True)
+    events.clear()
+    await session.handle(Command("follow_up", {"task": "t1", "text": "zoom in", "mode": "act"}))
+    question = await _wait_for(events, "confirm")
+    await session.close()
+    assert "Google Chrome" in question.fields["question"] and len(desktop.calls) == 1
+
+
+@pytest.mark.parametrize("cached, named", ((None, []), ((5, 2), [(5, "Google Chrome")]), ((0, 0), [(0, "Google Chrome")])))
+def test_only_a_number_from_an_earlier_command_is_named(cached, named):
+    step = build_step(match("zoom in"), target=Target("Google Chrome", window=101), scope=EveryApp(), platform="darwin",
+                      cached_binding=cached)
+    told = []
+    instant_agent._name_app(SimpleNamespace(app_is=lambda number, name: told.append((number, name))), step)
+    instant_agent._name_app(lambda title, code: None, step)  # a stand-in that judges no apps
+    assert told == named

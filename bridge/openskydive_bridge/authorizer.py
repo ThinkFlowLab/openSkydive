@@ -736,6 +736,10 @@ class Authorizer:
         listed = self._apps.listed.get(number)
         return listed[0] if listed is not None else None
 
+    def app_is(self, number: int, name: str) -> None:
+        """The driver's number for an app that an earlier task of the bridge's own found, for a step that says only the number."""
+        self._apps.listed = {**self._apps.listed, number: (name, (), None)}
+
     def _apps_of(self, code: str, names: dict | None) -> set[str] | None:
         """The names of the apps this step binds, or None where one is not known."""
         found = {self._app_name(app) if isinstance(app, int) else self._apps.of(app) or app

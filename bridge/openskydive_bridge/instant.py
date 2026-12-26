@@ -308,8 +308,12 @@ class InstantStep:
     cjk: bool = False
     risky: bool = False
     skip_postwrite_observe: bool = False
-    used_window_cache: bool = False
+    bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
     real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
+
+    @property
+    def used_window_cache(self) -> bool:
+        return self.bound_app is not None
 
     @property
     def summary(self) -> str:
@@ -672,7 +676,7 @@ def build_step(
 
     chord = _chord(intent.action, plat)
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
-    used_cache = False
+    bound_app: int | None = None
     skip_observe = False
     if isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title)
@@ -684,7 +688,7 @@ def build_step(
             else bool(skip_postwrite_observe)
         )
         if cached_binding is not None:
-            used_cache = True
+            bound_app = cached_binding[0]
             code = _build_cached_every_app_code(
                 target.listed_as,
                 chord,
@@ -746,7 +750,7 @@ def build_step(
         cjk=zh,
         risky=risky,
         skip_postwrite_observe=skip_observe,
-        used_window_cache=used_cache,
+        bound_app=bound_app,
         real_keys=_on_the_keyboard(chord, plat),
     )
 
