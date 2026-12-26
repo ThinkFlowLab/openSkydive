@@ -148,8 +148,6 @@ def test_a_click_that_shows_at_once_costs_no_further_read(windows):
     assert window.now == pytest.approx(look + THINKS_S + click)
 
 
-# ---- the stand-in and the judging ----------------------------------------------------------------------------------
-
 LISTED = {"role": "user", "content": f"app=2 'chrome' (running) · 1 window '{TITLE}'"}
 LOOKED = {"role": "tool", "content": "Tree: full\n\t4 text Mugs: 0\n\t5 button (focusable) Add a mug"}
 CLICK = {"app": 2, "title": "Add a mug", "element": 5}
@@ -194,8 +192,6 @@ def test_a_run_with_a_broken_trial_says_nothing(results, code):
 def test_the_first_look_ends_when_the_model_is_asked_next_after_the_click():
     assert first_look_s([{"at": 10.0}, {"at": 14.0}], [8.0, 9.5, 11.5, 13.0]) == 1.5
 
-
-# ---- the run, with a page and a bridge that are played ---------------------------------------------------------------
 
 class Played:
     """The browser and the bridge: each task clicks once, or again when the first click was lost, and asks the model once."""

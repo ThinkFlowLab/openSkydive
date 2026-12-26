@@ -53,8 +53,6 @@ FLAGS = ("--window-position=80,60", "--window-size=640,520", "--no-first-run", "
          "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
 
 
-# ---- the stand-in for the model ------------------------------------------------------------------------------------
-
 def _parts(messages: list[dict]) -> list[dict]:
     """What the model was given, in order, without its instructions."""
     contents = [m.get("content") for m in messages if m["role"] != "system"]
@@ -138,8 +136,6 @@ class _Answer(BaseHTTPRequestHandler):
         return
 
 
-# ---- the page and what came of a trial -----------------------------------------------------------------------------
-
 class Shop(DryPage):
     def __init__(self) -> None:
         super().__init__()
@@ -186,8 +182,6 @@ def judge(rows: list[dict]) -> int:
         return 2
     return 0 if results == {"right"} else 1
 
-
-# ---- the run -------------------------------------------------------------------------------------------------------
 
 def ending(bridge: Bridge, tag: str, log) -> str:
     """Runs the task to its end and says how it ended."""
