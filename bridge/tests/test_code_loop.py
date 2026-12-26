@@ -774,3 +774,30 @@ def test_the_refusal_names_only_the_tools_the_model_has():
 ])
 def test_one_click_each_a_new_target_each_turn_and_other_input_still_run(code):
     assert not clicks_repeatedly(code)
+
+@pytest.mark.parametrize("first", ("app.click(p)", "app.click(at=p)", "app.click(None, at=p)", "app.click(p, options=None)"))
+@pytest.mark.parametrize("second", ("app.click(p)", "app.click(at=p)"))
+def test_the_same_click_is_a_repeat_however_its_place_is_given(first, second):
+    """Driver patch 0055: a click takes its place by position or as at=."""
+    assert clicks_repeatedly(f"{first}\n{second}")
+    assert not clicks_repeatedly(f"{first}\napp.read()\n{second}")
+    assert not clicks_repeatedly(f"{first}\n{second.replace('p)', 'q)')}")
+
+
+@pytest.mark.parametrize("there, back", (
+    ("app.drag(a, b)", "app.drag(b, a)"),
+    ("computer.drag(a, b)", "computer.drag(b, a)"),
+    ("held.drag_point(a, b)", "held.drag_point(b, a)"),
+    ("computer.begin_drag(a, b)", "computer.begin_drag(b, a)"),
+    ("app.element(5).perform_action(a, b)", "app.element(5).perform_action(b, a)"),
+))
+def test_an_action_whose_arguments_have_an_order_is_a_repeat_only_in_the_same_order(there, back):
+    """Dragging there and back is two different steps."""
+    assert not clicks_repeatedly(f"{there}\n{back}")
+    assert clicks_repeatedly(f"{there}\n{there}")
+
+
+def test_a_double_click_is_a_repeat_in_either_order_and_is_not_the_single_one():
+    double = "app.click(p, ClickOption(count=2))"
+    assert clicks_repeatedly(f"{double}\napp.click(ClickOption(count=2), at=p)")
+    assert not clicks_repeatedly(f"app.click(p)\n{double}")
