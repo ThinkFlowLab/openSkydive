@@ -62,7 +62,7 @@ class BrokeOff(ConnectionError):
     """There was no connection, or it ended before the answer did. The driver makes a stream again after such an error."""
 
 
-def _refusal(status: int, body: object, model: str) -> RuntimeError:
+def refusal(status: int, body: object, model: str) -> RuntimeError:
     """``status``: 200 for a reply that OpenAI ended itself."""
     match body:
         case {"error": {"code": str(code)} as error}:
@@ -71,6 +71,16 @@ def _refusal(status: int, body: object, model: str) -> RuntimeError:
             told, what = None, ""
     told = told or STATUSES.get(status)
     return PlanRefused(told, model, what) if told else Refused(status, body)
+
+
+def refusal_in(event: Json, model: str) -> RuntimeError | None:
+    """Why OpenAI ended a reply that it had begun, when this event of the stream says so."""
+    match event.get("type"):
+        case "response.failed":
+            return refusal(200, event.get("response"), model)
+        case "error":
+            return refusal(200, event if isinstance(event.get("error"), dict) else {"error": event}, model)
+    return None
 
 
 class PlanTransport(OpenAIAccountResponsesTransport):
@@ -96,15 +106,11 @@ class PlanTransport(OpenAIAccountResponsesTransport):
         client = await self._get_client()
         async with client.stream("POST", self._responses_url(), json={**body, "stream": True}, headers=headers) as response:
             if response.status_code != 200:
-                raise _refusal(response.status_code, _json(await response.aread()), model)
+                raise refusal(response.status_code, _json(await response.aread()), model)
             async for event in events(response):
-                match event.get("type"):
-                    case "response.failed":
-                        raise _refusal(200, event.get("response"), model)
-                    case "error":
-                        raise _refusal(200, event if isinstance(event.get("error"), dict) else {"error": event}, model)
-                    case "response.completed" | "response.incomplete":
-                        ended = True
+                if (why := refusal_in(event, model)) is not None:
+                    raise why
+                ended = ended or event.get("type") in ("response.completed", "response.incomplete")
                 if (chunk := parser.parse(event)) is not None:
                     yield chunk
         if not ended:

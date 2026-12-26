@@ -45,6 +45,7 @@ CHATGPT = "chatgpt"
 CHATGPT_CLIENT = "ChatGPTPlan"
 CHATGPT_BASE = "https://api.openai.com/v1"
 CHATGPT_EFFORT = "low"
+CHATGPT_TOKEN_VARIABLE = "OPENSKYDIVE_CHATGPT_TOKEN"  # for the setup check alone: a task asks the app for its token (plan_access.py)
 # Provider anthropic is reached through openJiuwen's Anthropic client (the Messages API), which marks the
 # tools, the system prompt and the conversation for prompt caching: each step's call then reads the long
 # unchanged prefix from the cache.
@@ -80,7 +81,7 @@ _PROVIDERS: Mapping[str, tuple[str, str | None]] = {
 }
 CUSTOM = "custom"
 # Every variable that may hold a model key the bridge is given.
-KEY_VARIABLES = ("DASHSCOPE_API_KEY", "OPENSKYDIVE_LIVE_CHAT_API_KEY", *(key for listed in _LISTED if (key := listed["keyVariable"]) is not None))
+KEY_VARIABLES = ("DASHSCOPE_API_KEY", "OPENSKYDIVE_LIVE_CHAT_API_KEY", CHATGPT_TOKEN_VARIABLE, *(key for listed in _LISTED if (key := listed["keyVariable"]) is not None))
 
 
 class ConfigError(ValueError):
