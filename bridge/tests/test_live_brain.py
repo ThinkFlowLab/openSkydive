@@ -4372,14 +4372,16 @@ def test_a_new_task_after_one_that_could_not_connect_again_starts_clean_too(kept
     assert not b._trees and not b._sizes
 
 
-@pytest.mark.parametrize("renumbered, title", [("", "Confirm (may submit)"), (RENUMBERED_SAID + "\n", "Confirm")])
-def test_a_button_that_the_task_before_listed_is_still_asked_about_in_a_window_too_large_to_list(kept_driver, monkeypatch, renumbered, title):
+@pytest.mark.parametrize("shown, title", [
+    ("Tree: deferred (18000 elements).", "Confirm (may submit)"), ("Tree: unavailable", "Confirm (may submit)"), ("Tree: full\n0 window Sheet", "Confirm"),
+    (f"{RENUMBERED_SAID}\nTree: deferred (18000 elements).", "Confirm"), (f"{RENUMBERED_SAID}\nTree: unavailable", "Confirm")])
+def test_a_button_that_the_task_before_listed_is_still_asked_about_until_the_window_is_listed_again(kept_driver, monkeypatch, shown, title):
     monkeypatch.setitem(globals(), "SHEET", SHEET.replace("button Close", "button Confirm"))
     b, history = _second_task([act(4, "look", app=1)], [act(5, "apps")], [act(6, "apps")])
-    history += result(ask(b, history).calls[0]["id"], renumbered + 'Window 2: "Sheet", App: "Shop"\nTree: deferred (18000 elements).', png(100, 101))
+    history += result(ask(b, history).calls[0]["id"], f'Window 2: "Sheet", App: "Shop"\n{shown}', png(100, 101))
     ask(b, history)
     b._sizes[1] = (100, 100)
-    b._outdated.add(1)
+    b._outdated.update([1] * ("deferred" in shown))
     args = b._click_args(1, {"app": 1, "at": [500, 500], "title": "Confirm"})
     assert args["title"] == title and args.get("element") is None
 
