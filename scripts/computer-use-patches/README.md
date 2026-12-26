@@ -171,6 +171,9 @@ Each patch's note says what it does in full. In short:
 - `0067-send-a-browser-window-no-keys-that-another-takes-on-windows.patch`: on Windows Chrome and Edge drop keys for a window
   of theirs while another one is in front, and Firefox gives them to its window that was used last. Keys, text and pastes for
   such a window are refused before anything is sent.
+- `0068-keep-the-text-of-a-paste-out-of-the-clipboard-history-on-windows.patch`: on Windows the driver's own text is on the
+  clipboard for the moment of a paste. It is marked, so that Windows keeps it out of the clipboard history and of the person's
+  other devices.
 
 ## Adding a patch
 
