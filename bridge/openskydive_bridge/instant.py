@@ -449,8 +449,6 @@ def _build_every_app_code(
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
-    app, known = "computer.app(row.app_id)", "[r for r in cat.windows if r.title != 'Window']"
-    does = [_look(app, "row.window_ref")] if chord is None else _presses(app, chord, f", window=row.window_ref{obs_arg}", retry)
     lines = [
         "import time",
         "t0 = time.perf_counter()",
