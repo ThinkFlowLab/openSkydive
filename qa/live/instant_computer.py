@@ -96,7 +96,8 @@ def dark() -> bool:
 def screenshots() -> int:
     """How many saved pictures show a whole screen with something on it."""
     size = ImageGrab.grab(all_screens=True).size
-    pictures = map(Image.open, (Path.home() / "Pictures" / "Screenshots").glob("Screenshot *.png"))
+    # In the home folder where the person has no folder for pictures, as xdg-user-dir says.
+    pictures = map(Image.open, [file for folder in (Path.home(), Path.home() / "Pictures") for file in (folder / "Screenshots").glob("Screenshot *.png")])
     return sum(picture.size == size and len(picture.convert("RGB").getcolors(1 << 24) or ()) > 1 for picture in pictures)
 
 

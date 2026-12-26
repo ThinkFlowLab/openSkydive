@@ -18,20 +18,26 @@ _STATE = {"play": "Playing", "pause": "Paused"}
 _METHOD = {"play": "Play", "pause": "Pause", "next": "Next", "previous": "Previous"}
 
 
+def _those(states: dict[str, str], wanted: str) -> list[str]:
+    return [name for name, state in states.items() if state == wanted]
+
+
 class LinuxMedia:
     """dbus-send, which is part of D-Bus itself."""
 
     def ask(self, wish: Wish) -> bool:
         states = {name: self._read(name, "PlaybackStatus") for name in self._players()}
-        playing = [name for name, state in states.items() if state == "Playing"]
-        paused = [name for name, state in states.items() if state == "Paused"]
+        playing = _those(states, "Playing")
+        likely = playing or _those(states, "Paused") or list(states)
+        if not likely:
+            return False
         match wish:
             case "pause":
-                return bool(states) and all([self._told(name, wish) for name in playing])
+                return all([self._told(name, wish) for name in playing])
             case "play":
-                return bool(playing) or any(self._told(name, wish) for name in (paused or list(states))[:1])
+                return bool(playing) or self._told(likely[0], wish)
             case "next" | "previous":
-                return any(self._skipped(name, wish) for name in (playing or paused)[:1])
+                return self._skipped(likely[0], wish)
 
     def _skipped(self, name: str, wish: Wish) -> bool:
         if self._read(name, f"CanGo{_METHOD[wish]}") != "true":

@@ -1,10 +1,13 @@
 """Opening a website and searching one: which address each sentence opens, and which sentences are for the agent."""
 
+import sys
+import webbrowser
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from tests.test_local_commands import FakeSound, computer, run
 
+from openskydive_bridge import computer_browser
 from openskydive_bridge.commands.local import CannotDo
 from openskydive_bridge.commands.websites import SITES
 from openskydive_bridge.instant import match_local
@@ -108,3 +111,23 @@ def test_a_computer_without_a_browser_opens_nothing_and_says_so():
     command, heard, _ = match_local("open YouTube", None)
     with pytest.raises(CannotDo):
         command.do(heard, computer(FakeSound(), None))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for xdg-open")
+@pytest.mark.parametrize("script, took", (("exit 0", True), ("exit 3", False), ("exec sleep 5", True)))
+def test_linux_does_not_say_that_a_page_opens_when_nothing_took_it(monkeypatch, tmp_path, script, took):
+    tool = tmp_path / "xdg-open"
+    tool.write_text(f'#!/bin/sh\necho "$@" > {tmp_path}/asked\n{script}\n')
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setattr(computer_browser, "FAILS_WITHIN_S", 1.0)
+    assert computer_browser.page_opener("linux")("https://example.com/?q=%26") is took
+    assert (tmp_path / "asked").read_text() == "https://example.com/?q=%26\n"
+
+
+def test_other_systems_and_a_linux_without_the_tool_use_the_standard_library(monkeypatch):
+    monkeypatch.setattr(computer_browser.shutil, "which", lambda name: "/usr/bin/" + name)
+    assert computer_browser.page_opener("darwin") is computer_browser.page_opener("win32") is webbrowser.open
+    assert computer_browser.page_opener("linux") is not webbrowser.open
+    monkeypatch.setattr(computer_browser.shutil, "which", lambda name: None)
+    assert computer_browser.page_opener("linux") is webbrowser.open

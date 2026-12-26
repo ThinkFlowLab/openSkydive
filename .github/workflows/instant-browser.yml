@@ -52,6 +52,7 @@ jobs:
           XDG_CURRENT_DESKTOP: GNOME
         run: |
           sudo apt-get install -y -qq pulseaudio wmctrl gsettings-desktop-schemas dconf-gsettings-backend xdg-utils xdg-user-dirs
+          xdg-mime default google-chrome.desktop x-scheme-handler/https x-scheme-handler/http
           xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
             'openbox & pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink; sleep 1
              bridge/.venv/bin/python -u qa/live/instant_computer.py --no-sandbox --out "$RUNNER_TEMP/instant"'
