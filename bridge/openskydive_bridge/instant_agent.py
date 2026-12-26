@@ -23,9 +23,11 @@ from .instant import (
     InstantStep,
     InstantTiming,
     abort_message,
+    turn_step,
 )
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
+from .pointer import image_size
 from .run_log import RunLog
 
 
@@ -122,7 +124,8 @@ class WindowNotFound(Exception):
 def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
     """``WindowNotFound`` only when the driver says that it sent nothing and the script never came past its key press."""
     lines = [line.strip() for line in _joined_text(content).splitlines()]
-    log_words("An instant command failed", " ".join(lines))
+    if step.turn is not None:
+        return WindowNotFound("unseen")  # a look sends nothing
     if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
     return AgentFailed(step.failed_summary)
@@ -138,7 +141,8 @@ def _not_sent(step: InstantStep, note: str) -> str:
         message, chinese = Message("done.interrupted"), "未执行：快捷键发送前任务被暂停或更改。"
     else:
         log_words("An instant command was not run", note)
-        message, chinese = Message("done.notSent", title=step.title), f"未执行：{step.title}。快捷键没有发送。"
+        title = step.title if step.turn is None else step.turn.title
+        message, chinese = Message("done.notSent", title=title), f"未执行：{title}。快捷键没有发送。"
     return message.worded(chinese) if step.cjk else message
 
 
@@ -269,14 +273,38 @@ class InstantAgent:
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         try:
-            return await self._run_step(on_event, authorize)
+            return await self._run_steps(on_event, authorize)
         except WindowNotFound as error:
             if self._hand_over is None:
                 return self._worker.told(abort_message(str(error), cjk=self._step.cjk))
             self._handed_over = True
         return await self._hand_over(conversation_id, on_event, authorize)
 
-    async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str:
+    async def _run_steps(self, on_event: OnEvent, authorize: Authorize) -> str:
+        """The one step, or a look at the window and then the turn of the wheel. A turn that the driver refused is made once more
+        after a new look."""
+        looked_again = False
+        while True:
+            try:
+                ended = await self._run_step(on_event, authorize)
+            except WindowNotFound:
+                if self._step.look is None or looked_again:
+                    raise
+                self._step, looked_again = self._step.look, True
+                continue
+            if isinstance(ended, str):
+                return ended
+            self._step = ended
+
+    def _turn(self, content: tuple[Mapping[str, Any], ...], binding: tuple[int, int] | None) -> InstantStep:
+        """The turn of the wheel, in the picture that this look gave out."""
+        picture = image_size({"content": content})
+        if binding is None or picture is None:
+            raise WindowNotFound("unseen")
+        return turn_step(self._step, *binding, picture)
+
+    async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
+        """Runs ``self._step``: what the person is told, or the step that comes after it."""
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
         start_holds = self._holds_epoch() if self._holds_epoch is not None else None
@@ -370,6 +398,9 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 elif self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
+            if step.turn is not None:
+                outcome = "looked"
+                return self._turn(execution.content, binding)
             if kind == "verified":
                 outcome = "verified"
                 return self._worker.told(step.verified_summary)
