@@ -14,7 +14,7 @@ from openskydive_bridge import driver_patches, session as session_mod
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import Target, _only_to_the_app
 from openskydive_bridge.page_focus import PageFocus
-from openskydive_bridge.page_wheel import page_moved
+from openskydive_bridge.page_wheel import page_moved, picture_in
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
 
@@ -460,3 +460,15 @@ def test_only_a_change_over_enough_of_the_page_counts_as_moving(before, after, m
 
 def test_a_window_of_another_size_cannot_be_compared():
     assert page_moved(window_with(LINE), window_with(LINE, size=(900, 638)))
+
+
+def test_the_picture_of_the_window_is_not_the_one_of_a_small_window_over_it():
+    """Chrome shows its zoom in a window of its own, and the driver gives a picture of each."""
+    window, small = window_with(LINE), window_with(size=(332, 102))
+    for pictures in ((window, small), (small, window)):
+        assert picture_in([{"type": "text", "text": "Image 1"}, *({"type": "image", "data": data} for data in pictures)]) == window
+
+
+@pytest.mark.parametrize("content", ([], [{"type": "text", "text": "x"}], [{"type": "image", "data": "bm8gcGljdHVyZQ=="}]))
+def test_an_answer_without_a_picture_has_none(content):
+    assert picture_in(content) is None
