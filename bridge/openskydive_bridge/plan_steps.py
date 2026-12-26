@@ -1280,7 +1280,7 @@ def read_plan(data: object, tree: str | None) -> Plan:
     unsaid: list[tuple[int, InvalidStep]] = []  # the steps with no `expect` at all
     for number, item in enumerate(raw, 1):
         try:
-            if isinstance(item, dict) and item.get("expect") is None:
+            if isinstance(item, dict) and "expect" not in item:
                 try:
                     _expect(None)
                 except InvalidStep as error:
