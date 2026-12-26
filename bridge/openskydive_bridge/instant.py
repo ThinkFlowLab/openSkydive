@@ -158,6 +158,8 @@ class Target:
     ``visible_count`` is the number of on-screen normal windows of ``app`` observed in WindowServer
     Z-order when ``window`` was frontmost (macOS), allowing safe front-window binding when the
     bridge process itself lacks Screen Recording permission for window titles.
+    ``program`` is the program's file name without its ending (Windows). The driver finds every window by it, while the name
+    it shows for a window is the app's ID when a browser runs with a profile of its own.
     ``driver_window`` is an optional pre-resolved driver window ref (for callers/tests).
     """
 
@@ -166,6 +168,7 @@ class Target:
     title: str | None = None
     driver_window: int | None = None
     visible_count: int | None = None
+    program: str | None = None
 
 
 TargetReader = Callable[[], Target | None]
@@ -656,7 +659,7 @@ def build_step(
         if cached_binding is not None:
             used_cache = True
             code = _build_cached_every_app_code(
-                app_name,
+                target.program or app_name,
                 chord,
                 app_id=cached_binding[0],
                 window_ref=cached_binding[1],
@@ -666,7 +669,7 @@ def build_step(
             )
         else:
             code = _build_every_app_code(
-                app_name,
+                target.program or app_name,
                 chord,
                 clean_title,
                 visible_count=target.visible_count if plat == "darwin" else None,
@@ -702,6 +705,7 @@ def build_step(
         title=clean_title,
         driver_window=target.driver_window,
         visible_count=target.visible_count,
+        program=target.program,
     )
     return InstantStep(
         action=intent.action,
@@ -1031,14 +1035,14 @@ def _win_target_reader() -> TargetReader | None:
                 if name and name.casefold() != OWN_PROGRAM:
                     if not instant_window(user32, hwnd, is_cloaked):
                         return None
-                    return Target(app=_canonical(name), window=int(hwnd), title=_window_title(hwnd))
+                    return Target(app=_canonical(name), window=int(hwnd), title=_window_title(hwnd), program=name)
                 if name and name.casefold() == OWN_PROGRAM:
                     for win, title, prog in show._listed():
                         if prog.casefold() == OWN_PROGRAM or not instant_window(user32, win, is_cloaked):
                             continue
                         if not prog:
                             return None
-                        return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None))
+                        return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None), program=prog)
             return None
         except (OSError, AttributeError, ValueError, TypeError):
             return None

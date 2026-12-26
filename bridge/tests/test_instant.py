@@ -24,6 +24,7 @@ from openskydive_bridge.instant import (
     MARKER_SENT,
     MARKER_VERIFIED,
     Target,
+    build_step,
     is_browser,
     match,
     plan,
@@ -296,6 +297,26 @@ def test_build_step_uses_directed_driver_window_binding_and_checks_platform_and_
     # Non-browser or helper process -> falls back
     assert plan("zoom in", target=Target("Xcode", window=7), scope=EveryApp(), platform="darwin") is None
     assert plan("zoom in", target=Target("Google Chrome Helper", window=8), scope=EveryApp(), platform="darwin") is None
+
+
+@pytest.mark.parametrize("cached", (None, (3, 7)))
+def test_windows_finds_the_window_by_its_program(cached):
+    """A browser with a profile of its own has an app ID of its own, which the driver shows in place of the browser's name."""
+    chrome = Target("Google Chrome", window=42, title="Docs - Google Chrome", program="chrome")
+    step = build_step(match("next tab"), target=chrome, scope=EveryApp(), platform="win32", cached_binding=cached)
+    assert step is not None
+    assert 'computer.list_windows(app_name="chrome")' in step.code
+    assert "Google Chrome\")" not in step.code
+    assert step.target == chrome
+    assert target_matches(step.target, chrome, EveryApp()) is None
+
+
+def test_private_mode_keeps_the_name_that_was_shared():
+    chrome = Target("Google Chrome", window=42, title="Docs - Google Chrome", program="chrome")
+    step = plan("next tab", target=chrome, scope=OneApp("Google Chrome"), platform="win32")
+    assert step is not None
+    assert 'computer.app("Google Chrome")' in step.code
+    assert OneApp("Google Chrome").refusal(step.code) is None
 
 
 def test_private_mode_scope_and_target_matches():
