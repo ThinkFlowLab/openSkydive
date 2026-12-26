@@ -451,7 +451,7 @@ def _build_every_app_code(
     visible_count: int | None = None,
     verify_tab_change: bool,
     times: int,
-    skip_postwrite_observe: bool = False,
+    skip_postwrite_observe: bool,
 ) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
 
