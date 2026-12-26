@@ -122,14 +122,6 @@ struct Record {
     not_before: u64,
 }
 
-#[derive(PartialEq)]
-enum Stage {
-    Good,
-    /// To be renewed, and still of use when that fails.
-    Ending,
-    Over,
-}
-
 impl Record {
     /// What OpenAI does not say about the plan stays as it was.
     fn with(self, tokens: Tokens) -> Self {
@@ -137,14 +129,10 @@ impl Record {
         Self { refresh: Some(refresh_token), access: Some(access_token), expires_at, not_before, plan: plan.or(self.plan), ..self }
     }
 
-    /// Counted back from the token's end, which this computer's clock gave, so a clock that is ahead renews no earlier. One that
-    /// is behind makes the time to renew shorter; a token that ends in a call comes back as refused.
-    fn stage(&self, now: u64) -> Stage {
-        match self.expires_at.saturating_sub(now) {
-            left if left > RENEW_BEFORE_S.min(self.expires_at.saturating_sub(self.not_before)) => Stage::Good,
-            left if left >= OF_USE_S => Stage::Ending,
-            _ => Stage::Over,
-        }
+    /// Whether its token needs no renewal yet. Counted back from the token's end, which this computer's clock gave, so a clock that is
+    /// ahead renews no earlier. One that is behind makes the time to renew shorter; a token that ends in a call comes back as refused.
+    fn is_good(&self, now: u64) -> bool {
+        self.expires_at.saturating_sub(now) > RENEW_BEFORE_S.min(self.expires_at.saturating_sub(self.not_before))
     }
 }
 
@@ -360,24 +348,37 @@ impl Plan {
     /// A token for one model call. `refused` is the end of the one that OpenAI refused, or 0: another call may have had it
     /// renewed already.
     pub fn access(&self, refused: u64) -> Result<Access, Said> {
-        let helps = |old: &Access| old.expires_at != refused && old.expires_at >= (self.now)() + OF_USE_S;
-        if let Some(old) = self.left_alone.lock().unwrap().clone().filter(helps) {
+        if let Some(old) = self.given_on(refused) {
             return Ok(old);
         }
         self.entries.ask_again(ENTRY);
         let _turn = self.turn()?;
         let saved = self.keep_the_unkept();
         let record = self.usable()?;
-        match (self.kept_access(&record, refused)?, record.stage((self.now)())) {
-            (Some(access), Stage::Good) => Ok(access),
-            (kept, _) => saved.map_err(Failed::from).and_then(|()| self.renewed(refused)).or_else(|failed| match kept {
-                // Judged anew: OpenAI may have been asked for two minutes.
-                Some(access) if record.stage((self.now)()) != Stage::Over && !failed.ended => {
-                    *self.left_alone.lock().unwrap() = is_refusal(&failed.why).then(|| access.clone());
-                    Ok(access)
-                }
-                _ => Err(failed.why),
-            }),
+        match self.kept_access(&record, refused)? {
+            Some(access) if record.is_good((self.now)()) => Ok(access),
+            kept => saved.map_err(Failed::from).and_then(|()| self.renewed(refused)).or_else(|failed| self.old_one(kept, failed)),
+        }
+    }
+
+    /// The token that a person left as it is, while it is of use.
+    fn given_on(&self, refused: u64) -> Option<Access> {
+        let left = self.left_alone.lock().unwrap().clone();
+        left.filter(|old| old.expires_at != refused && self.helps(old))
+    }
+
+    fn helps(&self, access: &Access) -> bool {
+        access.expires_at.saturating_sub((self.now)()) >= OF_USE_S
+    }
+
+    /// In place of a renewal that failed. Judged only now: OpenAI may have been asked for two minutes.
+    fn old_one(&self, kept: Option<Access>, failed: Failed) -> Result<Access, Said> {
+        match kept.filter(|access| !failed.ended && self.helps(access)) {
+            Some(access) => {
+                *self.left_alone.lock().unwrap() = is_refusal(&failed.why).then(|| access.clone());
+                Ok(access)
+            }
+            None => Err(failed.why),
         }
     }
 
@@ -445,7 +446,7 @@ impl Plan {
     fn renewed(&self, refused: u64) -> Result<Access, Failed> {
         self.entries.forget();
         let record = self.usable()?;
-        if let (Some(access), Stage::Good) = (self.kept_access(&record, refused)?, record.stage((self.now)())) {
+        if let Some(access) = self.kept_access(&record, refused)?.filter(|_| record.is_good((self.now)())) {
             return Ok(access); // another program has renewed it
         }
         self.entries.write(ENTRY, &json!(record).to_string())?;
