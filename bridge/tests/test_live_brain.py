@@ -5377,6 +5377,25 @@ def test_a_point_in_a_question_is_not_made_a_button_of_the_window_behind_it(righ
     assert "at=app.point((74, 67), window=1)" in code and ".element(" not in code
 
 
+CHANGED = ('App: "Shop"\nImage: windows 1, 0\nTree: diff\nWindow 1: "Question" (current, modal, parent=0); window=1\n'
+           '{asked}Window 0: "Shop" (main); window=0\nBlocked by: 1\n{behind}')
+
+
+def test_a_point_in_a_question_is_judged_as_the_button_that_the_last_changes_added_behind_it():
+    then = CHANGED.format(asked="AX: unavailable; Image: collected.\n", behind="+\t33 button Save")
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], name="Cancel", then=then)
+    b.by_number = (given := []).append
+    assert ".element(" not in ask(b, history).calls[0]["args"]["code"]
+    assert ["app.element(33).click()" in code for code in given[-1].values()] == [True]
+
+
+def test_a_click_in_a_question_is_still_asked_about_for_the_button_behind_it_that_its_title_names():
+    then = CHANGED.format(asked="+\t31 button Go next\n", behind="")
+    b, history = _in_the_question([act(3, "click", app=1, title="Click Go next step", at=[750, 680])], name="Go next step (+$30)", then=then)
+    clicked = ask(b, history).calls[0]["args"]
+    assert "app.element(31).click(" in clicked["code"] and clicked["title"].endswith("(may submit)")
+
+
 def test_a_point_is_made_the_button_of_the_window_in_view_when_two_are_listed():
     b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], first=BOTH)
     assert "app.element(31).click(" in ask(b, history).calls[0]["args"]["code"]
