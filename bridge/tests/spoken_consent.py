@@ -35,12 +35,12 @@ class ReadsOut(Says):
 class Asked:
     """A task that waits at a question which the voice has begun to read aloud."""
 
-    def __init__(self, refuse=False, read=READ):
-        self.now, self.refuse, self.read = 100.0, refuse, read
+    def __init__(self, refuse=False, read=READ, step=STEP):
+        self.now, self.refuse, self.read, self.step = 100.0, refuse, read, step
 
     async def __aenter__(self):
         self.spotter = FakeSpotter("")
-        self.app = App(FakeAgent([(STEP, "app.element(5).click()")]), backend=ReadsOut, clock=lambda: self.now,
+        self.app = App(FakeAgent([(self.step, "app.element(5).click()")]), backend=ReadsOut, clock=lambda: self.now,
                        spotter=self.spotter)
         self.app.live.providers = {"gemini": self.app.live._factory}
         self.overlay = Overlay(self.app, refuse=self.refuse)

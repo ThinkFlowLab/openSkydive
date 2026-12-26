@@ -146,6 +146,8 @@ export interface ConfirmRequest {
   returnTo: View | null;
   /** The pill has no room for the whole of it, or it holds a command to be run (`whole`), which is read in the panel. */
   tall: boolean;
+  /** The person made the bar small on it: only a yes, or they, open it again. */
+  folded: boolean;
   /** How many spoken yeses came before the whole question was in view: each brings more of it there. */
   unseenYes: number;
 }
@@ -922,7 +924,8 @@ function close(state: OverlayState): OverlayState {
   // Words heard so far go, as in a closed prompt.
   const draft = withoutHeard(state);
   if (state.view === "panel" && !isRunning(state.phase)) return { ...toIdle(state), draft };
-  return { ...state, view: "pill", focused: false, invited: false, draft };
+  const confirm = state.confirm === null ? null : { ...state.confirm, folded: true };
+  return { ...state, view: "pill", focused: false, invited: false, draft, confirm };
 }
 
 function settled(state: OverlayState): OverlayState {
@@ -1074,6 +1077,9 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
     case "ui/reuse":
       return reuse(state, action.text);
     case "ui/answer":
+      // A no counts in a pause too: the step does not run, and the pause stays.
+      if (!action.allow && state.phase === "paused" && state.resumeTo === "confirm")
+        return { ...state, resumeTo: "thinking", confirm: null, ...viewAfterQuestion(state, state.confirm) };
       if (state.phase !== "confirm" || (action.allow && !canAllow(state))) return state;
       return { ...state, phase: "thinking", confirm: null, ...viewAfterQuestion(state, state.confirm) };
     case "ui/pictureShown":
@@ -1128,11 +1134,12 @@ const answeredAloud = ({ liveVoice, voiceApprovals, sharing }: OverlayState): bo
 
 /**
  * A question that may be allowed in the panel alone opens there when the person may answer it aloud: they may never touch
- * the bar, and a yes to a question on the pill could not count. It takes no keyboard, and goes back once answered.
+ * the bar, and a yes to a question on the pill could not count. It takes no keyboard, and goes back once answered. One that
+ * they made small stays so.
  */
 function shownToAnswer(state: OverlayState): OverlayState {
   const { confirm, view } = state;
-  if (confirm === null || view === "panel" || !panelOnly(confirm) || !answeredAloud(state)) return state;
+  if (confirm === null || view === "panel" || confirm.folded || !panelOnly(confirm) || !answeredAloud(state)) return state;
   return { ...state, view: "panel", confirm: { ...confirm, returnTo: view } };
 }
 
@@ -1176,6 +1183,7 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>): ConfirmRequ
     returnTo: null,
     tall: whole,
     unseenYes: 0,
+    folded: false,
   };
 }
 

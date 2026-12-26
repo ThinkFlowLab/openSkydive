@@ -1638,6 +1638,31 @@ describe("cloud voice", () => {
       expect(transport.sent.at(-1)).toMatchObject({ type: "answer", allow: true });
     });
 
+    it.each([["whole", { whole: true }], ["long", {}]])("stays small once the person folded it, for a question that is %s", (kind, more) => {
+      start();
+      qwenOn();
+      controller.handle({ type: "open" });
+      transport.deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send", ...more });
+      controller.handle({ type: "close" });
+      controller.handle({ type: "tallQuestion", id: "c1" }); // the pill finds that it has no room for it
+      expect(last().view).toBe("pill");
+      transport.deliver({ type: "confirm", task: "t1", id: "c2", question: "Send?", allow: "Send", ...more }); // the next one opens by itself
+      if (kind === "long") controller.handle({ type: "tallQuestion", id: "c2" });
+      expect(last().view).toBe("panel");
+    });
+
+    it("takes a no in a pause, which stays", () => {
+      start();
+      qwenOn();
+      asked();
+      transport.deliver({ type: "paused", task: "t1", reason: "Paused", resumable: true });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: false });
+      expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c1", allow: false });
+      expect([last().phase, last().confirm]).toEqual(["paused", null]);
+      transport.deliver({ type: "resumed", task: "t1" });
+      expect(last().phase).toBe("thinking");
+    });
+
     it("says at once why a yes waits: a pause, or new words on their way", () => {
       start();
       qwenOn();

@@ -350,7 +350,8 @@ answers without a gap can still confuse playback.
      or press the button.
      A question that the small bar cannot show whole, or that names a command to run, opens the panel by itself while your
      voice may answer it, so one yes is enough once you saw it. The panel does not take the keyboard, and closes after your answer.
-     When a yes does not count, the bar says why at once. Saying the question back is no change to it: the question stays
+     If you make the bar small, it stays small. A no also counts while the task is paused, and the pause stays.
+     When a yes does not count, the bar says why at once. Saying the whole question back is no change to it: the question stays
      open, and the bar asks for a plain yes or no.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
    The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Waiting

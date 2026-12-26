@@ -10,7 +10,7 @@ from openskydive_bridge.voice_decide import restates
 
 from .spoken_consent import JUST_AFTER, LATER, READ, STEP, TIMES, WHILE_READ, Asked
 
-RESTATED = "把新建文件夹重命名为123"
+RESTATED = "发送，把新建文件夹重命名为123"  # all of the question on screen
 
 
 @pytest.mark.parametrize("at", TIMES.values(), ids=TIMES)
@@ -54,10 +54,10 @@ async def test_a_yes_too_faint_to_count_is_told_so():
 
 
 @pytest.mark.parametrize("words, local", [
-    (f"确认{RESTATED}。", f"确认{RESTATED}"), (f"确认{RESTATED}。", "确认把新建文件夹重命名为一百二十"), (RESTATED, RESTATED),
-    (f"{RESTATED}，我同意。", f"{RESTATED}我同意"), (f"我确认要{RESTATED}。", "")])
-@pytest.mark.parametrize("kind", ["change", "request", "unclear"])
-async def test_the_question_said_back_changes_nothing_and_the_next_yes_counts(words, local, kind):
+    (f"确认{RESTATED}。", f"确认{RESTATED}"), (f"确认{RESTATED}。", "确认发送把新建文件夹重命名为一二三"), (RESTATED, RESTATED),
+    ("发送，把新建文件夹重命名为一二三", RESTATED), (f"{RESTATED}，同意。", "")])
+@pytest.mark.parametrize("kind", ["change", "request", "unclear", "question", "chat", "ack"])
+async def test_the_whole_question_said_back_changes_nothing_and_the_next_yes_counts(words, local, kind):
     async with Asked() as asked:
         await asked.says(words, at=LATER, kind=kind, local=local)
         app = asked.app
@@ -68,10 +68,40 @@ async def test_the_question_said_back_changes_nothing_and_the_next_yes_counts(wo
         assert asked.allowed == [True]
 
 
-async def test_the_question_on_screen_said_back_is_known_though_it_was_read_out_in_other_words():
-    async with Asked(read="May I send it?") as asked:
-        await asked.says(f"确认{RESTATED}。", at=LATER, kind="change")
-        assert asked.why == ["said_back"]
+@pytest.mark.parametrize("step, words, local", [
+    ("Delete all files except report.txt", "Delete all files", "DELETE ALL FILES"),
+    ("Send the email to Bob and Alice", "Send the email to Bob", "SEND THE EMAIL TO BOB"),
+    ("Send the reply to Bob", "Yes but don't send the reply to Bob", "YES BUT DON'T SEND THE REPLY TO BOB"),
+    ("Send the reply to Bob", "Send the reply to Bob", "DON'T SEND THE REPLY TO BOB"),
+    ("Send the reply to Bob", "Send the reply to Bob tomorrow", ""),
+    ("发送：把报告发送给张三和李四", "把报告发送给张三", "把报告发送给张三"),
+    ("发送：把报告发送给张三和李四", "发送，把报告发送给张三", ""),
+    (STEP, f"确认{RESTATED}。", "确认发送把新建文件夹重命名为一百二十"),
+    (STEP, "把新建文件夹重命名为123", "")])
+@pytest.mark.parametrize("kind", ["change", "request"])
+async def test_a_part_of_the_question_or_anything_beside_it_is_a_change(step, words, local, kind):
+    async with Asked(step=step, read=words) as asked:
+        await asked.says(words, at=LATER, kind=kind, local=local, seconds=1.5)
+        app = asked.app
+        assert "said_back" not in asked.why and ANSWER_ONLY_ZH not in asked.alerts and ANSWER_ONLY_EN not in asked.alerts
+        assert app.of("voice_steer") or app.of("voice_queue") or app.session._arbiter.paused
+
+
+@pytest.mark.parametrize("words", [READ, "把新建文件夹重命名为123", "要发送，把新建文件夹重命名为122吗", RESTATED])
+@pytest.mark.parametrize("kind", ["answer", "change", "request", "unclear", "question", "chat"])
+@pytest.mark.parametrize("at", [WHILE_READ, JUST_AFTER])
+async def test_the_apps_own_voice_heard_as_other_words_says_nothing_on_the_bar(words, kind, at):
+    async with Asked(read=READ + RESTATED) as asked:
+        await asked.says(words, at=at, kind=kind)
+        assert asked.allowed == [] and asked.alerts == [] and not asked.app.session._arbiter.paused
+
+
+async def test_a_no_in_a_pause_is_handed_on_and_the_step_does_not_run():
+    async with Asked() as asked:
+        asked.app.live._hands.pause()
+        await asked.says("不要。", at=LATER, answer="deny")
+        assert asked.allowed == [False] and asked.why == []
+        assert asked.app.session._open_question() is None and asked.app.session._arbiter.paused
 
 
 @pytest.mark.parametrize("words", ["把新建文件夹重命名为124", "不要把新建文件夹重命名为123", "把新建文件夹重命名为报告", "改成456"])
@@ -114,12 +144,12 @@ async def test_a_number_in_a_yes_is_the_same_however_the_recognizer_here_writes_
 
 
 @pytest.mark.parametrize("heard, question, same", [
-    ("允许把新建文件夹重命名为123", READ, True), ("把新建文件夹重命名为123", STEP, True), ("Yes, send the reply.", "Send the reply?", True),
-    ("把新建文件夹重命名为一二三", READ, True), ("把新建文件夹重命名为12", READ, False), ("把新建文件夹重命名为1234", READ, False),
-    ("把123重命名为新建文件夹", READ, False), ("不允许把新建文件夹重命名为123", READ, False), ("删除这个文件", "不删除这个文件？", False),
-    ("delete the file", "Do not delete the file?", False), ("Send the reply to Bob", "Send the reply?", False),
-    ("Don't send the reply", "Send the reply?", False), ("改成1.5元", "改成15元？", False), ("确认", READ, False), ("", READ, False),
-    ("把新建文件夹重命名为123", "", False)])
+    (f"允许{RESTATED}", STEP, True), (RESTATED, STEP, True), ("Yes, send the reply.", "Send the reply?", True), ("发送把新建文件夹重命名为一二三", STEP, True),
+    ("Do not delete the file", "Do not delete the file?", True), ("把新建文件夹重命名为123", STEP, False), ("发送把新建文件夹重命名为12", STEP, False),
+    ("发送把新建文件夹重命名为1234", STEP, False), (f"不允许{RESTATED}", STEP, False), (f"确认后{RESTATED}", STEP, False), (f"是{RESTATED}", STEP, False),
+    ("删除这个文件", "不删除这个文件？", False), ("delete the file", "Do not delete the file?", False), ("Ne supprime pas le fichier", "Supprime le fichier?", False),
+    ("Nicht senden die Mail", "Senden die Mail?", False), ("Send the reply to Bob", "Send the reply?", False), ("Don't send the reply", "Send the reply?", False),
+    ("改成1.5元", "改成15元？", False), ("删除C#文件", "删除C++文件？", False), ("删除C文件", "删除C++文件？", False), ("确认", STEP, False), ("", STEP, False), (RESTATED, "", False)])
 def test_what_only_says_the_question_back(heard, question, same):
     assert restates(heard, question) is same
 

@@ -13,7 +13,6 @@ or the overlay's button.
 
 from __future__ import annotations
 
-import difflib
 import functools
 import re
 import unicodedata
@@ -21,7 +20,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import (before_a_yes, has_sum, in_digits, is_english_yes, is_foreign_go_on, is_yes, joined_signs, plus_to_compare,
+from .voice_numbers import (before_a_yes, has_sum, in_digits, is_english_yes, is_foreign_go_on, is_no, is_yes, joined_signs, plus_to_compare,
                             quote_differs, reads_two_ways, signs_kept, sums_to_compare, to_compare)
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
@@ -327,17 +326,7 @@ def _one_writing(text: str) -> str:
     return _same_script(to_compare(in_digits(text)))
 
 
-_RESTATED_MIN = 4  # characters of the question; fewer may be anything
 _NEGATED = re.compile(r"(?:[不别別勿没沒未]|not|dont|never)$")
-
-
-def _only_a_yes(words: str) -> bool:
-    """Whether what stands beside a restated question is nothing, or a word or two with a yes in them ("我确认要")."""
-    if not words:
-        return True
-    if syllables(words) > HOLD_MAX_SYLLABLES or _NEGATION.search(words) or any(c.isdigit() for c in words):
-        return False
-    return any(is_yes(words[start:end]) for start in range(len(words)) for end in range(start + 1, len(words) + 1))
 
 
 def short_yes(words: str) -> bool:
@@ -349,20 +338,46 @@ def short_yes(words: str) -> bool:
             and not _NEGATED.search(before))
 
 
+def _symbols(text: str) -> Counter[str]:
+    """The signs that ``_one_writing`` leaves out and that may tell two things apart ("C#", "C++")."""
+    return Counter(c for c in unicodedata.normalize("NFKC", text) if c in "#%&@*/\\" or unicodedata.category(c).startswith("S"))
+
+
 def restates(heard: str, question: str) -> bool:
-    """Whether a sentence only says the question on screen back, alone or beside a yes ("确认把文件夹重命名为123"): it asks
-    for nothing that is not asked about already. One unbroken stretch of the question, with the same numbers: another
-    word, another order, another number or a no makes it the user's own."""
+    """Whether a sentence is the whole question on screen, word for word, alone or beside a plain yes ("确认，把文件夹重命名为
+    123"): it asks for nothing that is not asked about already. A part of the question is a change ("Delete all files" of
+    "Delete all files except report.txt"), and so is anything beside it, a no in any language too."""
     words, asked = _one_writing(heard), _one_writing(question)
-    same = difflib.SequenceMatcher(None, words, asked, autojunk=False).find_longest_match()
-    start, end = same.b, same.b + same.size
-    if same.size < _RESTATED_MIN or 2 * same.size < len(words) or _NEGATED.search(asked[:start]):
+    if not asked or asked not in words or _symbols(heard) != _symbols(question):
         return False
-    if asked[start].isdigit() and asked[:start][-1:].isdigit() or asked[end - 1].isdigit() and asked[end:end + 1].isdigit():
-        return False  # "12" out of "123"
     if _signs_differ(to_compare(in_digits(heard)), to_compare(in_digits(question))):
         return False
-    return _only_a_yes(words[:same.a]) and _only_a_yes(words[same.a + same.size:])
+    before, _, after = words.partition(asked)
+    beside = before + after
+    # One character may be a part of what follows it ("是", "对").
+    return not beside or not (before and after) and len(beside) > 1 and is_yes(beside)
+
+
+def heard_the_same(local: str, heard: str) -> bool:
+    """Whether what this computer heard of a sentence (if anything) has no other number and no more words than the cloud's."""
+    if not local.strip():
+        return True
+    ours, theirs = (_one_writing(text) for text in (local, heard))
+    numbers = ["".join(re.findall(r"\d", text)) for text in (ours, theirs)]
+    more = syllables(to_compare(in_digits(local))) > syllables(to_compare(in_digits(heard)))
+    return numbers[0] == numbers[1] and not more
+
+
+def speaks_for_itself(heard: str, app_said: Iterable[str]) -> bool:
+    """Whether words said over the app's voice, or just after it, are surely the user's answer and not that voice misheard:
+    a yes or a no and nothing else, or a yes at their start that the app did not say."""
+    if is_yes(heard) or is_no(heard) or short_yes(heard):
+        return True
+    said = [_same_script(text) for text in app_said]
+    ends = [word.end() for word in re.finditer(rf"{_CJK.pattern}|{_EN.pattern}", heard)][:HOLD_MAX_SYLLABLES]
+    starts = [heard[:end] for end in ends]
+    return any((is_yes(start) or short_yes(start)) and len(_plain(start)) > 1 and not any(_same_script(start) in text for text in said)
+               for start in starts)
 
 
 def _asks(text: str) -> bool:

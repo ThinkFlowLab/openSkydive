@@ -441,6 +441,22 @@ describe("a spoken yes to a question in the panel", () => {
     });
   });
 
+  it("stays folded on a question too long for the small bar, until a yes asks for more of it", () => {
+    block = { top: 0, height: 120 };
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Send the totals" });
+    transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
+    controller.handle({ type: "open" });
+    transport.deliver({ ...question, question: "Send the totals of every month to the whole team? ".repeat(12) } as AgentEvent);
+    pass(0);
+    controller.handle({ type: "close" });
+    controller.handle({ type: "tallQuestion", id: "c1" }); // jsdom measures no text; the bar itself says so
+    pass(SEEN_AFTER_MS);
+    expect(current.view).toBe("pill");
+    yes();
+    expect([current.view, answers()]).toEqual(["panel", []]);
+  });
+
   it("is told at once each time, for its own full time", () => {
     block = { top: 800, height: 120 };
     ask();
