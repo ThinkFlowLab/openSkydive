@@ -5,13 +5,14 @@ What: a key sent to a UWP window (such as the Windows Calculator) no longer read
   compares them after it, until something differs, for at most 0.3 s. Something differs: the receipt is as before. Nothing
   does: it says that the window may not have taken the key. The window does not answer within 0.2 s for one request, shows
   nothing to compare, has a password field, or a text field has the focus (a key may only move the caret): it says that
-  this cannot be told. The key is sent once in every case. This does not make such a window take the key.
+  this cannot be told. Both add that the key may still take effect later or outside the window, and that this alone is no
+  reason to press it again. The driver sends the key once in every case. This does not make such a window take the key.
 Privacy: what is read is compared in memory only, never logged or returned. A password field is left out before its value
   is asked for.
 Default behaviour changed: yes, for keys to a window of the class Windows.UI.Core.CoreWindow: the receipt above, and two
   reads of the window. Text, replacements and every other kind of window are as before.
 Systems: Windows.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0058 and 0061)
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0061)
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
 Upstream: TODO
 Remove when: the driver sends such a window keys that it takes, or says itself that a key had no effect.
@@ -19,10 +20,10 @@ Test: tests/native/windows/WindowKeyboardTests.cs (KeyWithoutEffect)
 
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b072decbe8ddf1932ec618e7082c2e7648722a4d
+index 0000000000000000000000000000000000000000..611f09b1283eee0021fdbd6a526fb45337922caa
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,47 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -43,13 +44,17 @@ index 0000000000000000000000000000000000000000..b072decbe8ddf1932ec618e7082c2e76
 +    internal static class KeyEffect
 +    {
 +        internal const int ShownWithinMs = 300;
++        // No change so far is no proof: a send that answers late, or a copy,
++        // did take the key, and a second press would do it twice.
++        const string Late =
++            "It may still take effect later, or outside this window. Do not press it again because of this message alone: " +
++            "read what is open now to see what it did.";
 +        // The caller looks for these words.
 +        internal const string NotShown =
 +            "Dispatched the key, but the window may not have taken it. " +
-+            "Nothing that could be read in the window changed. Read the window before pressing it again.";
++            "Nothing that could be read in the window changed. " + Late;
 +        internal const string Unknown =
-+            "Dispatched the key. Whether the window took it cannot be told. " +
-+            "Read the window before pressing it again.";
++            "Dispatched the key. Whether the window took it cannot be told. " + Late;
 +
 +        // One look when the change is already there, which is the usual case.
 +        // The key is never sent again.
@@ -260,10 +265,10 @@ index cf75378778567b37045759c5d5b37735ca7d71f0..1aff2a58900a114c24518f838a4f17db
              {
                  return QueueMatches() && OwnsMenu(root.Handle) == false;
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index 5aba58263687900d49bb14b05ddb42887d0456f6..d39a4661e30e41a68b576ba08a99d63d3e81404d 100644
+index 053a6a1f7dfa7c9785c567e70fe572c2ac998567..1fc49ff5e5ce1ab6ff368386e4336e9ee4f48ce0 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
-@@ -17,6 +17,7 @@
+@@ -19,6 +19,7 @@
      <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
      <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
      <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowQueuedText.cs" />
@@ -272,7 +277,7 @@ index 5aba58263687900d49bb14b05ddb42887d0456f6..d39a4661e30e41a68b576ba08a99d63d
      <Compile Include="$(NativeSources)/Runtime/NativeTargetLayer.cs" />
      <Compile Include="$(NativeSources)/Control/NativeDragSession.cs" />
 diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
-index 594d2faa659ad1e8a01ca99707665c860b8d0807..3ebfbc65d986409b2ce4b50c80f6da0072649647 100644
+index 594d2faa659ad1e8a01ca99707665c860b8d0807..20d8f7db16b3e373e90d6cb4620463ffd85e47dd 100644
 --- a/tests/native/windows/WindowKeyboardTests.cs
 +++ b/tests/native/windows/WindowKeyboardTests.cs
 @@ -10,7 +10,7 @@ namespace ComputerUse.Windows
@@ -284,7 +289,7 @@ index 594d2faa659ad1e8a01ca99707665c860b8d0807..3ebfbc65d986409b2ce4b50c80f6da00
      {
          // shownAfter: the window shows a change once it has this many characters. -1: it has no text to compare.
          bool queuesText;
-@@ -24,6 +24,48 @@ namespace ComputerUse.Windows
+@@ -24,6 +24,52 @@ namespace ComputerUse.Windows
              return new TextRoute { Queued = queuesText,
                                     Changed = () => shownAfter < 0 ? (bool?)null : messages.Count >= shownAfter };
          }
@@ -323,6 +328,10 @@ index 594d2faa659ad1e8a01ca99707665c860b8d0807..3ebfbc65d986409b2ce4b50c80f6da00
 +                Check(press(new WindowKeyboardTests { looks = new bool?[] { null } }, key) == KeyEffect.Unknown);
 +                Check(press(new WindowKeyboardTests { looks = new bool?[] { false, null } }, key) == KeyEffect.Unknown);
 +            }
++            // Neither may read as a request to press the key again.
++            foreach (string doubt in new[] { KeyEffect.NotShown, KeyEffect.Unknown })
++                Check(doubt.Contains("may still take effect later, or outside this window") &&
++                      doubt.Contains("Do not press it again because of this message alone") && !doubt.Contains("before pressing"));
 +            // Text and a replacement have checks of their own.
 +            var text = new WindowKeyboardTests { looks = new bool?[] { false } };
 +            text.Dispatch("insert", "5");
@@ -333,7 +342,7 @@ index 594d2faa659ad1e8a01ca99707665c860b8d0807..3ebfbc65d986409b2ce4b50c80f6da00
          // A window without a text field takes characters in its own message loop.
          static void QueuedCharacters()
          {
-@@ -210,6 +252,7 @@ namespace ComputerUse.Windows
+@@ -210,6 +256,7 @@ namespace ComputerUse.Windows
              probe.Expect(0x102, 0x102, 0x102, 0x102, 0x102);
              Check(probe.values.SequenceEqual(new[] { 0x7532, 13, 0x4e59, 0xd83d, 0xde00 }));
              QueuedCharacters();
