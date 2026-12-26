@@ -397,11 +397,11 @@ class CommandInput:
             return other.method in ("type_text", "paste") and other.text is not None and not re.search(r"[\r\n]", other.text)
 
         lines = (site.text or "").splitlines() if site.method != "press_key" else []
-        if not _straight(reading.code) or len(lines) > 1:  # the second line's Enter opens something
+        if not reading.ordered or len(lines) > 1:  # the second line's Enter opens something
             return False
         for other in sorted(_before(site, reading), key=lambda other: other.place, reverse=True):
             if other.method == "press_key" and other.text is not None and chord(other.text) in _NAMES_A_FILE:
-                return other.window == site.window
+                return other.window == site.window and site.surely_after(other)
             if other.method not in HARMLESS and not types_it(other):
                 return False
         title = next((title for app in self._targets(site, reading) if isinstance(app, App)
@@ -420,10 +420,11 @@ class CommandInput:
         if site.method not in TYPES:
             return None
         before = _before(site, reading)
-        if _straight(reading.code) and self._to_files(targets, apps, all):
+        if reading.ordered and self._to_files(targets, apps, all):
             # The key that opens a file's name puts the keyboard there, wherever a click before it was.
             named = max((other.place for other in before if other.method == "press_key" and other.text is not None
-                         and chord(other.text) in _NAMES_A_FILE and other.window == site.window), default=None)
+                         and chord(other.text) in _NAMES_A_FILE and other.window == site.window and site.surely_after(other)),
+                        default=None)
             before = [other for other in before if named is None or other.place > named]
         if _runs_nothing(site):
             # Text with no line's end runs nothing in a command line that a click opens. One that is open is known, unless
@@ -505,7 +506,7 @@ class CommandInput:
         """The place, when all a step does is type text it shows, with no line break, into it."""
         quiet = all(site.method in ("type_text", "paste") and site.text is not None
                     and "\n" not in site.text and "\r" not in site.text for site in sites)
-        app = self._one_app(sites) if quiet and _straight(reading.code) else None
+        app = self._one_app(sites) if quiet and _straight(reading) else None
         places = {_Place(app, site.elements, site.window) for site in sites} if app is not None else set()
         place = next(iter(places)) if len(places) == 1 else None
         return place if place and len(place.elements) <= 1 and place.window != UNKNOWN else None
@@ -514,7 +515,7 @@ class CommandInput:
         """Only Enter, where the text is: in the same window, and in its element or in no other."""
         enter = (len(sites) == 1 and sites[0].method == "press_key" and sites[0].text is not None
                  and sites[0].text.strip().casefold() in _ENTER)
-        return (enter and _straight(reading.code) and not reading.refocuses and self._one_app(sites) == typed.app
+        return (enter and _straight(reading) and not reading.refocuses and self._one_app(sites) == typed.app
                 and sites[0].window == typed.window and sites[0].elements in (frozenset(), typed.elements))
 
     # --- the question
@@ -524,7 +525,7 @@ class CommandInput:
         typed = [site for site in sites if site.method in TYPES]
         if not typed:
             return Found(None, where, sites)
-        straight = _straight(reading.code)
+        straight = _straight(reading)
         if len(typed) == 1 and typed[0].method == "press_key" and typed[0].text is not None:
             press = "ask.pressPaste" if chord(typed[0].text) in _PASTES else "ask.press"
             question = Message(press, key=self._fit(typed[0].text), where=where)
@@ -620,7 +621,7 @@ class _Place:
 
 def _before(site: Site, reading: Reading) -> list[Site]:
     """The input that may come before this one: by its place in the code, or any where that is not the order."""
-    if _straight(reading.code):
+    if reading.ordered:
         return [other for other in reading.sites if other.place < site.place]
     return [other for other in reading.sites if other is not site]
 
@@ -650,15 +651,16 @@ def _role_of(label: str, roles: tuple[str, ...]) -> bool:
     return any(text == role or (text.startswith(role) and not text[len(role)].isalnum()) for role in roles)
 
 
-def _straight(code: str) -> bool:
-    """Whether every line of the code runs once, in order: no loop, branch or function, but for reads that may fail."""
-    try:
-        tree = ast.parse(code)
-    except (SyntaxError, ValueError):
-        return False
-    repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) for line in tree.body)
-            and not any(isinstance(node, repeats) for node in ast.walk(tree)))
+def _straight(reading: Reading) -> bool:
+    """Whether all the input of a step that ran to its end was sent, once and in order, and nothing in it hides that
+    something failed: the window with the text may have closed. What the code does with what it read does not count."""
+    return reading.whole and not _hides_a_failure(ast.parse(reading.code))
+
+
+def _hides_a_failure(node: ast.AST) -> bool:
+    if isinstance(node, (ast.Try, ast.TryStar)):
+        return not _only_reads(node)
+    return isinstance(node, (ast.With, ast.AsyncWith)) or any(map(_hides_a_failure, ast.iter_child_nodes(node)))
 
 
 CLOSED_SAID = " so the whole app is read."
@@ -668,9 +670,10 @@ def _only_reads(line: ast.stmt) -> bool:
     if not isinstance(line, ast.Try):
         return False
     inside = list(ast.walk(line))
+    more = (ast.NamedExpr, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
     return (all(isinstance(node, (ast.Try, ast.Expr, ast.If, ast.Raise)) for node in inside if isinstance(node, ast.stmt))
             and any(isinstance(node, ast.Constant) and str(node.value).endswith(CLOSED_SAID) for node in inside)
-            and any(isinstance(node, ast.Raise) for node in inside) and not any(isinstance(node, ast.NamedExpr) for node in inside)
+            and any(isinstance(node, ast.Raise) for node in inside) and not any(isinstance(node, more) for node in inside)
             and all((isinstance(call.func, ast.Attribute) and call.func.attr == "read")
                     or (isinstance(call.func, ast.Name) and call.func.id in ("print", "str"))
                     for call in inside if isinstance(call, ast.Call)))

@@ -108,6 +108,11 @@ class Site:
     elements: Values = _NONE  # every element it may act on, also one a name holds
     window: object = None  # the window the call names; ``UNKNOWN`` when that is not a plain number
     plain: bool = False  # a left click, once
+    path: tuple[int, ...] = ()  # the branches of the code it is in, from the outside in: () runs whenever the code does
+
+    def surely_after(self, other: "Site") -> bool:
+        """Whether the other has run whenever this does. Only where the reading is ``ordered``."""
+        return other.place < self.place and self.path[:len(other.path)] == other.path
 
 
 @dataclass
@@ -119,6 +124,8 @@ class Reading:
     named: Values = _NONE  # every app the code has in hand, whether or not input is sent through it
     refocuses: bool = False  # it may move the focus or close something
     holders: frozenset[str] = frozenset()  # names that may stand for a list or an object others hold too
+    ordered: bool = False  # each input runs once at most, in the order of the sites, whatever else the code does
+    whole: bool = False  # and none of them is in a branch: where the code runs to its end, each has run
 
 
 class CodeApps:
@@ -189,8 +196,12 @@ class _Reader:
         for _ in range(2):
             for function in list(self.functions):
                 self.function(function, final=True)
+        order = _Order(tree, {node for node, _ in self.sites})
+        for (node, _), site in self.sites.items():
+            site.path = order.paths.get(node, ())
         return Reading(code, sorted(self.sites.values(), key=lambda s: s.place), self.env,
-                       _both(self.env, self.ever), self.in_play, self.refocuses, frozenset(self.holders))
+                       _both(self.env, self.ever), self.in_play, self.refocuses, frozenset(self.holders),
+                       order.known, order.known and not any(order.paths.values()))
 
     # --- statements
 
@@ -571,6 +582,88 @@ class _Reader:
             apps.add(App(name) if name else UNNAMED)
         read = all(isinstance(v, (_Text, _Number, App)) or v in _IS_APP for v in values)
         return frozenset(apps) if apps and read else frozenset(apps) | {UNNAMED}
+
+
+class _Order:
+    """When the input in some code runs. What the code does with the text it has read tells nothing about that: a loop, a
+    branch or a function counts only where it holds input.
+
+    ``known``: each input runs once at most, in the order it is written. ``paths``: the branches each one is in."""
+
+    def __init__(self, tree: ast.Module, sites: set[int]) -> None:
+        self.paths: dict[int, tuple[int, ...]] = {}
+        self.known = True
+        called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+        self._input = sites | {id(node) for node in ast.walk(tree) if isinstance(node, ast.Attribute) and node.attr in INPUT_METHODS}
+        # An input method that is kept or handed on, not called where it is taken: any loop or function may call it.
+        self._kept = not self._input <= called
+        self._branches = 0
+        self._walk(tree, ())
+
+    def _holds(self, *nodes: ast.AST | None) -> bool:
+        return any(id(part) in self._input for node in nodes if node is not None for part in ast.walk(node))
+
+    def _branch(self, body: Iterable[ast.AST], path: tuple[int, ...]) -> None:
+        self._branches += 1
+        path = (*path, self._branches)
+        for node in body:
+            self._walk(node, path)
+
+    def _walk(self, node: ast.AST, path: tuple[int, ...]) -> None:
+        if id(node) in self._input:
+            self.paths[id(node)] = path
+        match node:
+            case ast.For() | ast.AsyncFor() | ast.While():
+                self.known &= not (self._kept or self._holds(node))
+            case (ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef() | ast.Lambda()
+                  | ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp()):
+                # Its body may run later than where it is written, so it must not change what an input sends either.
+                self.known &= not (self._kept or self._holds(node) or any(map(_gives_outside, ast.walk(node))))
+            case ast.If(test=test, body=body, orelse=orelse):
+                self._walk(test, path)
+                self._branch(body, path)
+                self._branch(orelse, path)
+                return
+            case ast.IfExp(test=test, body=body, orelse=orelse):  # the test runs first and is written second
+                self.known &= not self._holds(test)
+                self._branch([body], path)
+                self._branch([orelse], path)
+                return
+            case ast.BoolOp(values=[first, *others]) | ast.Compare(left=first, comparators=others):
+                self._walk(first, path)
+                self._branch(others, path)
+                return
+            case ast.Try() | ast.TryStar():
+                self._branch(node.body, path)
+                for handler in node.handlers:
+                    self._branch([handler], path)
+                self._branch(node.orelse, path)
+                self._branch(node.finalbody, path)
+                return
+            case ast.With(items=items, body=body) | ast.AsyncWith(items=items, body=body):
+                for item in items:
+                    self._walk(item, path)
+                self._branch(body, path)  # it may end early, and the code go on after it
+                return
+            case ast.Match(subject=subject, cases=cases):
+                self._walk(subject, path)
+                for case in cases:
+                    self._branch([case], path)
+                return
+            case ast.Assign(targets=targets):  # the value runs before the place it goes to
+                self.known &= not self._holds(*targets)
+            case ast.AnnAssign(target=target):
+                self.known &= not self._holds(target)
+            case ast.Call(func=function) if id(function) in self._input:  # what it is given runs before it
+                self.known &= not self._holds(*_arguments(node))
+        for part in ast.iter_child_nodes(node):
+            self._walk(part, path)
+
+
+def _gives_outside(node: ast.AST) -> bool:
+    """Whether this may change, from inside a function or a comprehension, what a name or a list outside it holds."""
+    return (isinstance(node, (ast.Global, ast.Nonlocal, ast.NamedExpr))
+            or isinstance(node, ast.Attribute) and node.attr in _ADDS)
 
 
 # What puts a value into a container: the methods of Python's own, and the functions of heapq and bisect.
