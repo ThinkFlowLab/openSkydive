@@ -5283,3 +5283,13 @@ def test_after_a_drop_a_look_with_no_list_counts_only_with_a_picture_and_no_erro
     history += result("c1", "w", png(10, 10)) + result(look["id"], said, *[png(10, 11)][:pictures])
     assert ask(b, history).calls[0]["id"] == "c2"
     assert (said in str(sent(1)).replace("\\n", "\n")) is kept and (b._windows.get(1) == 3) is kept
+
+
+@pytest.mark.parametrize("behind, front, title", [("Close Tab", "Close Tab", "Click Close Tab"), ("Move to Trash", "Move to Trash", "Move to Trash"),
+                                                  ("Go next (+$30)", "Go next", "Click Go next")])
+def test_a_number_the_model_gave_is_not_changed_for_a_button_of_that_name_in_the_window_in_view(behind, front, title):
+    both = ('App: "Editor"\nImage: windows 0, 1\nTree: full\nWindow 0: "a.txt" (main); window=0\n\t4 button %s\n'
+            'Window 1: "b.txt" (parent=0); window=1\n\t12 button %s') % (behind, front)
+    after = 'App: "Editor"\nImage: Window 1\nTree: diff\nWindow 1: "b.txt"; window=1\n~\t13 text Ready'
+    b, history = _in_the_question([act(3, "click", app=1, element=4, title=title)], first=both, then=after)
+    assert "app.element(4).click(" in ask(b, history).calls[0]["args"]["code"]

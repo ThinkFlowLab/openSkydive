@@ -409,6 +409,8 @@ VLC = "Select VLC media player"
     (NOT_IN_WINDOW.replace("\nEffect: none", ' The page says "Effect: none"'), False),
     ("Not run: the user said no.", False), (NOT_RUN["act"], False), (NOT_RUN["dry"], False), (NOT_RUN["guide"], False),
     (f"{STEERED_NOTE} More.", False),
+    ("Not run: element 364 now shows 'button You are already subscribed', not 'menu item VLC media player' as when it was last read.", True),
+    ("Not run: that digit is already present. Re-read the display and continue from the next requested input.", True),
     ("Not run: element 364 is no longer in the app (read just before this call). Read the app again.", True),
     ("Not run: element 364 now shows 'button Send', not 'menu item VLC media player' as when it was last read.", True),
     (MENU_CLOSES, True), (CHECK_FAILED, True),

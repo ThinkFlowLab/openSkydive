@@ -34,7 +34,11 @@ _ACTIONS = {
     "overwrite": r'覆盖|\boverwrite\b',
 }
 _BUTTON = re.compile(r'(?:^|\b(\d{1,8}) )(?:button|按钮|menu item) ([^,|\n]{1,80})', re.I | re.M)
-_PRESS = re.compile(r'^\s*(?:点击|按下|选择|(?:click|press|choose|select|tap|hit)\b)\s*(?:on\s+)?(?:the\s+)?[“"\x27]?', re.I)
+_NAMES_A_BUTTON = re.compile(
+    r"\s*(?:(?:点击|单击|双击|按下|选择|确认)|(?:double[- ])?(?:click|press|choose|select|tap|hit|push|pick|confirm|go to)\b)?:?\s*(?:on\s+)?(?:the\s+)?"
+    r"(?:button\s+|按钮\s*)?[^\w\s]*(?P<name>(?:save|submit|send|overwrite|replace)(?: (?:as|all|now|anyway))?(?: (?:and|&) \w+)?"
+    r"|保存|另存为|存储|提交|发送|覆盖|替换|取代)(?P<rest>并\w+)?[^\w\s]*"
+    r"(?:\s+(?:the\s+)?(?:button|file|document|changes|message|form))?(?:\s*(?:按钮|文件|文档|消息))?[^\w\s]*\s*", re.I)
 _VERB = "(?:" + "|".join(_ACTIONS.values()) + ")"
 _CLICK = r'\s*(?:点击?|按下|click)?\s*[“"]?'
 # A single negation can govern several actions: "不要提交或发送", "don't save or submit".
@@ -605,7 +609,8 @@ class TaskOutcome:
                     arg = str(node.args[0].value)
                     actions.update(self.actions.get(arg) or _actions(arg, self.save_requested))
                 elif node.func.attr == "click" and not _right(node) and any(word.arg == "at" for word in node.keywords):
-                    actions.update(_actions(_PRESS.sub("", title), self.save_requested))
+                    named = _NAMES_A_BUTTON.fullmatch(title)
+                    actions.update(_actions(named["name"], self.save_requested) if named else ())
                 elif node.func.attr == "press_key":
                     key = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "key"), None)
                     if isinstance(key, ast.Constant) and _SAVE_KEY.fullmatch(str(key.value)):

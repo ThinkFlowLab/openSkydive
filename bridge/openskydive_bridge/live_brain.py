@@ -2334,8 +2334,8 @@ class LiveBrain:
 
     def _last_did_nothing(self) -> bool:
         said = next(iter(self._actions_done()), ("", ""))[1].lstrip()
-        return did_nothing(said) or said.startswith("Not run") and not (
-            said.startswith((NOT_RUN["dry"], "Not run: the user ", INTERRUPTED)) or " already " in said.split(". ")[0])
+        return did_nothing(said) or said.startswith("Not run") and not said.startswith(
+            (NOT_RUN["dry"], "Not run: the user ", INTERRUPTED, "Not run: the requested expression and result are already", "Not run: the checkbox already"))
 
     def _last_stopped_early(self) -> bool:
         call_id, text = next(iter(self._actions_done()), ("", ""))
@@ -2597,7 +2597,8 @@ class LiveBrain:
         aimed = args.get("element") is not None or args.get("at") is not None
         lists, seen = self._lists(app)[:2 if aimed else None], self._windows.get(app, 0)
         view = self._in_view.get(app, [seen])
-        of_seen = lists if not aimed or seen is None else ["\n".join(line for n in view for line in _lines_of_window(tree, n)) for tree in lists]
+        by_point = args.get("at") is not None and args.get("element") is None
+        of_seen = lists if not by_point or seen is None else ["\n".join(line for n in view for line in _lines_of_window(tree, n)) for tree in lists]
         titled = (_as_titled(args, tree) for tree in of_seen)
         found = next((given for given in titled if given != args), args)
         number = found.get("element")

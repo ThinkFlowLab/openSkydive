@@ -1069,3 +1069,22 @@ def test_a_click_by_point_is_judged_by_the_button_its_title_names(request_, titl
     outcome = TaskOutcome(request_)
     why = outcome.refusal(f"app = computer.app(1)\n{code}", "", title)
     assert (why is None if said is None else said in why) and outcome.asking == asking
+
+
+AT_A_POINT = "app = computer.app(1)\napp.click(at=app.point((75, 68), window=1))"
+
+
+@pytest.mark.parametrize("title", [
+    "Save", "Click Save", "Tap on Save", "Confirm Save", "Push Save", "Pick Save", "Go to Save", "Double-click Save", "Click button Save", "Click: Save", "Click [Save]",
+    "Click «Save»", "Choose 'Save'", "Click the “Save” button", "Click Save As…", "Click Save and close", "Save the file", "点击保存", "点击“保存”按钮", "保存并关闭", "点击保存文件"])
+def test_a_title_that_names_the_button_to_save_is_judged_as_that_button(title):
+    outcome = TaskOutcome("Fix the typo in note.txt, don't save it")
+    assert "did not request save" in outcome.refusal(AT_A_POINT, "", title) and outcome.failure() is not None
+
+
+@pytest.mark.parametrize("title", [
+    "Save dialog: click Cancel", "Save question: choose Don't Save", "Choose Don't Save", "Click Save as type", "Click the save location list", "点击保存类型", "选择保存位置", "不保存",
+    "Send to back", "Click Saved searches", "Close without saving"])
+def test_a_title_that_only_speaks_of_saving_is_no_button_to_save(title):
+    outcome = TaskOutcome("Fix the typo in note.txt, don't save it")
+    assert outcome.refusal(AT_A_POINT, "", title) is None and not outcome.asking and outcome.failure() is None
