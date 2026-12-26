@@ -26,7 +26,7 @@ pub const ENTRY: &str = "OPENSKYDIVE_CHATGPT";
 const PART: usize = 1000;
 /// OpenAI allows a renewal only near a token's end (`earliest_refresh_at`): about its last 6 minutes on 2026-12-26.
 const RENEW_BEFORE_S: u64 = 300;
-/// The bridge asks again from here (`plan_access.py`), so a token with less left is of no use to it.
+/// A model call may take this long. The bridge asks from `RENEW_BEFORE_S` on (`plan_access.py`) and takes what is left meanwhile.
 const OF_USE_S: u64 = 120;
 pub const USAGE_PAGE: &str = "https://chatgpt.com/settings/usage";
 const SIGN_IN_PAGE: &str = "https://auth.openai.com/api/accounts/authorize?";
@@ -428,13 +428,15 @@ impl Plan {
         self.asked(&request, &mut |_| ()).is_ok_and(|answer| answer["revoked"] == true)
     }
 
-    /// Only once the keychain has answered: OpenAI ends the token that it replaces, and the new one has to be kept.
+    /// Only once the keychain has given the sign-in and taken it again: OpenAI ends the token that it replaces, and the new one has
+    /// to be kept. On a Mac a person can allow the one and refuse the other.
     fn renewed(&self, refused: u64) -> Result<Access, Failed> {
         self.entries.forget();
         let record = self.usable()?;
         if let (Some(access), Stage::Good) = (self.kept_access(&record, refused)?, record.stage((self.now)())) {
             return Ok(access); // another program has renewed it
         }
+        self.entries.write(ENTRY, &json!(record).to_string())?;
         let request = json!({ "do": "renew", "client_id": record.client_id, "refresh_token": record.refresh });
         let answer = self.asked(&request, &mut |_| ()).map_err(|failed| match failed.ended.then(|| self.forget(record.clone())) {
             Some(Err(why)) => Failed { why, ended: true },
@@ -520,13 +522,16 @@ impl Plan {
         Ok(())
     }
 
-    /// Waits until no renewal is under way, for this long at most: one that is cut off loses the sign-in.
+    /// For the end of the program. Waits until no renewal is under way, for this long at most: one that is cut off loses the sign-in.
     pub fn settle(&self, patience: Duration) {
         let until = Instant::now() + patience;
         let busy = || crate::one_copy::open(&self.lock).is_ok_and(|file| file.try_lock().is_err());
         let patient = || !until.saturating_duration_since(Instant::now()).is_zero();
         while self.lock.exists() && busy() && patient() {
             std::thread::sleep(Duration::from_millis(50));
+        }
+        if self.unkept.lock().unwrap().is_some() && !busy() {
+            let _ = self.turn().and_then(|_turn| self.keep_the_unkept()); // the last chance: it is only in memory
         }
     }
 

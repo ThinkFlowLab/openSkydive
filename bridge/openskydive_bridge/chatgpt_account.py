@@ -45,6 +45,7 @@ SCOPES = f"openid profile email offline_access resource.invoke {PLAN_SCOPE}"
 CALLBACK_PATH = "/auth/callback"
 SIGN_IN_S = 600.0  # OpenAI asks for at least 10 minutes
 HTTP_S = 30.0
+CONNECT_S = 10.0  # for each address of OpenAI: the app ends a helper after 120 s, and a renewal that is cut off can lose the sign-in
 QUIET_S = 5.0  # a browser opens connections ahead and may send nothing on them
 LEEWAY_S = 5.0
 SIGN_OUT_WAITS_S = (0.0, 1.0, 2.0)
@@ -340,7 +341,7 @@ def client(address: str) -> httpx.Client:
     # ponytail: one proxy choice for both of OpenAI's hosts; choose per host if someone's proxy leaves out only one of them.
     try:
         return httpx.Client(proxy=None if direct(address) else proxy_of(address), trust_env=False, follow_redirects=False,
-                            timeout=HTTP_S, verify=trusted)
+                            timeout=httpx.Timeout(HTTP_S, connect=CONNECT_S), verify=trusted)
     except (ValueError, httpx.InvalidURL):  # a kind of proxy httpx has no way for
         raise _unreached() from None
 

@@ -55,9 +55,9 @@ async def test_a_token_near_its_end_is_asked_for_again():
     [first] = await asking(app)
     app.answer(0)
     await first
-    app.now = NOW + 3600 - 121
+    app.now = NOW + 3600 - 301
     assert await app.access.token() == TOKEN and len(app.asked) == 1
-    app.now = NOW + 3600 - 120
+    app.now = NOW + 3600 - 300  # the app renews from here, and gives the old one while OpenAI cannot be reached
     [second] = await asking(app)
     app.answer(1, token="fake-token-2", lasts=100)  # all that the app has: still good for this call
     assert await second == "fake-token-2" and len(app.asked) == 2

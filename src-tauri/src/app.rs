@@ -1659,9 +1659,15 @@ fn session_line(name: &'static str, about: impl Fn(Said) -> Said, opened: Option
     }
 }
 
+/// The person wants to talk with this voice now, so macOS may ask once more about a key that they refused.
+fn ask_for_voice_keys(source: VoiceSource) {
+    voice_setup::needs(source).iter().for_each(|name| KEYCHAIN.ask_again(name));
+}
+
 /// Opens one session with the voice in use and closes it. Rejects with why none opened.
 #[tauri::command]
 async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), Said> {
+    ask_for_voice_keys(source);
     let settings = app.state::<Core>().store.load();
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1693,6 +1699,7 @@ fn voice_busy(core: tauri::State<'_, Core>) -> bool {
 /// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
 #[tauri::command]
 fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), Said> {
+    source.into_iter().for_each(ask_for_voice_keys);
     let settings = core.store.load().with_voice_on(source)?;
     keep_settings(app, core, settings)
 }
