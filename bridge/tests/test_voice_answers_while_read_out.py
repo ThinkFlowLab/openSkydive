@@ -7,10 +7,11 @@ import pytest
 
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import (AFTER_READING, ANSWER_AGAIN, NO_REPLY_EN, SAME_AS_READ, SAY_QUESTION, TOO_BRIEF, TOO_QUIET_EN,
+from openskydive_bridge.live_voice import (AFTER_READING, ANSWER_AGAIN, ANSWER_AGAIN_ZH, NO_REPLY_EN, NOT_ANSWERED, SAME_AS_READ, SAY_QUESTION, TOO_BRIEF, TOO_QUIET_EN,
                                            UNFINISHED_EN)
 from openskydive_bridge.protocol import Event
 from openskydive_bridge.speech_detect import SpeechDetector
+from openskydive_bridge.voice_decide import TOO_SOON
 
 from .test_live_voice import App, ear, silence, tone
 from .test_live_voice_answer import SEND, FakeQwen, Overlay, until
@@ -43,7 +44,7 @@ class Here:
         return self.pieces
 
 
-async def read_out(grave=False, seconds=4, text=READ_OUT, pieces=()):
+async def read_out(grave=False, seconds=4, text=READ_OUT, pieces=(), said=None):
     """A step's question is on screen, and the app is reading it out."""
     here = Here()
     app = App(FakeAgent([SEND]), backend=Reads, spotter=here, detector=SpeechDetector())
@@ -60,7 +61,8 @@ async def read_out(grave=False, seconds=4, text=READ_OUT, pieces=()):
     here.pieces = list(pieces)
     app.live.say(SAY_QUESTION, text, "打开记事本", app.session._confirmations.pending("c1"))
     await app.live._saying
-    await app.backend.says(LiveEvent("said", text=text), *[LiveEvent("audio", data=LOUD)] * seconds)
+    written = text if said is None else said
+    await app.backend.says(*([LiveEvent("said", text=written)] if written else []), *[LiveEvent("audio", data=LOUD)] * seconds)
     assert not seconds or app.live._heard_of.reads_card
     return app, here
 
@@ -204,6 +206,49 @@ async def test_the_app_s_own_word_coming_back_allows_nothing_and_is_told(why, op
     await app.session.close()
 
 
+# --- the app's own voice before its transcript is there ------------------------------------------------------------------------
+async def read_as(said, pieces, text=READ_OUT, words="允许", began_after=0.5, grave=False, whole=True):
+    """The app reads ``text`` out; ``said`` is what its transcript has when the word comes back."""
+    app, here = await read_out(grave=grave, pieces=pieces, text=text, said=said)
+    reading = app.live._played[app.live._heard_of.n]
+    reading.whole = whole
+    clock = app.live._clock
+    shift = reading.parts[0][1] + began_after - clock()
+    app.live._clock = lambda: clock() + shift
+    await says(app, here, words, allow(words))
+    return app
+
+
+@pytest.mark.parametrize("said, why", [("", "late"), ("请", "not all there"), ("点新建前要问您", "written otherwise")])
+async def test_the_app_s_own_yes_comes_back_before_its_transcript_and_allows_nothing(said, why):
+    app = await read_as(said, SAID_AT)
+    assert not answered(app) and alerts(app) == [SAME_AS_READ.code], why
+    await app.session.close()
+
+
+# The voice said the question in other words than it was given, so neither its text nor its transcript has the word yet.
+@pytest.mark.parametrize("said", ["", "请您"])
+@pytest.mark.parametrize("pieces, whole, counts", [
+    (SAID_AT, True, False), ([], True, False), (SAID_AT, False, False), ([("请", 0.3), ("您", 0.5), ("看", 0.9)], True, True)])
+async def test_a_question_said_in_other_words_is_looked_for_in_its_audio(said, pieces, whole, counts):
+    app = await read_as(said, pieces, text="Click New in Notepad?", whole=whole)
+    assert answered(app) == [True] * counts and alerts(app) == ([] if counts else [SAME_AS_READ.code])
+    await app.session.close()
+
+
+async def test_the_user_s_yes_counts_at_once_while_the_transcript_is_still_coming():
+    app = await read_as("请", [], words="同意")
+    assert answered(app) == [True] and not alerts(app)
+    await app.session.close()
+
+
+async def test_a_no_waits_for_no_transcript():
+    app, here = await read_out(said="")
+    await says(app, here, "不要", ear("answer", "不要", answer="deny"))
+    assert answered(app) == [False]
+    await app.session.close()
+
+
 async def test_an_echo_after_the_speaker_was_away_allows_nothing():
     app, here = await read_out(pieces=SAID_AT)
     clock = app.live._clock
@@ -314,6 +359,73 @@ async def test_words_that_the_model_took_for_no_answer_are_told(kind):
     await quiet_now(app)
     await says(app, here, "go for that", *([ear(kind, "go for that")] if kind else []), ms=900)
     assert not answered(app) and alerts(app) == [ANSWER_AGAIN.code]
+    await app.session.close()
+
+
+# What the model calls a mere sound of listening ("ack") though the words are a plain yes or no. A no is taken as one: it lets
+# nothing happen. A yes is never taken on the app's own reading of it, but the bar says so.
+@pytest.mark.parametrize("reading", [True, False])
+@pytest.mark.parametrize("grave", [True, False])
+@pytest.mark.parametrize("words, chinese", [("ok", False), ("yes", False), ("好的", True), ("同意", True)])
+async def test_a_yes_that_the_model_calls_a_sound_allows_nothing_and_is_told(words, chinese, grave, reading):
+    app, here = await read_out(grave=grave)
+    if not reading:
+        await quiet_now(app)
+    await says(app, here, words, ear("ack", words), ms=900)
+    code, zh = (AFTER_READING, NOT_ANSWERED[TOO_SOON][1]) if reading and grave else (ANSWER_AGAIN, ANSWER_AGAIN_ZH)
+    assert not answered(app) and app.session._open_question() is not None and alerts(app) == [code.code]
+    assert app.of("voice_alert")[0].fields["text"] == (zh if chinese else code)
+    await quiet_now(app)
+    await says(app, here, words, allow(words), ms=900)
+    assert answered(app) == [True]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("ms", [300, 900])
+@pytest.mark.parametrize("reading", [True, False])
+@pytest.mark.parametrize("grave", [True, False])
+@pytest.mark.parametrize("words", ["不要", "不行", "no", "don't"])
+async def test_a_no_that_the_model_calls_a_sound_is_a_no(words, grave, reading, ms):
+    app, here = await read_out(grave=grave)
+    if not reading:
+        await quiet_now(app)
+    await says(app, here, words, ear("ack", words), ms=ms)
+    assert answered(app) == [False] and not alerts(app)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words", ["ok", "好的"])
+async def test_a_short_yes_over_the_reading_that_the_model_calls_a_sound_is_told(words):
+    app, here = await read_out()
+    await says(app, here, words, ear("ack", words))
+    assert not answered(app) and alerts(app) == [ANSWER_AGAIN.code]
+    await app.session.close()
+
+
+async def test_a_yes_called_a_sound_is_told_also_when_the_model_says_something():
+    app, here = await read_out()
+    await quiet_now(app)
+    await says(app, here, "好的", ear("ack", "好的"), LiveEvent("said", text="嗯。"), LiveEvent("audio", data=LOUD), ms=900)
+    assert not answered(app) and alerts(app) == [ANSWER_AGAIN.code]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("here_, cloud", [("no way", "no"), ("不要停下来", "不要"), ("不要", "")])
+async def test_a_no_called_a_sound_that_this_computer_heard_otherwise_answers_nothing_and_is_told(here_, cloud):
+    app, here = await read_out()
+    await quiet_now(app)
+    await says(app, here, here_, ear("ack", cloud), ms=900, cloud=cloud)
+    assert not answered(app) and alerts(app) == [UNFINISHED_EN.code]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words", ["嗯", "mm-hmm", "哦", "知道了", "I see", "嗯，不要紧"])
+@pytest.mark.parametrize("grave", [True, False])
+async def test_any_other_sound_of_listening_says_nothing(words, grave):
+    app, here = await read_out(grave=grave)
+    await quiet_now(app)
+    await says(app, here, words, ear("ack", words), ms=900)
+    assert not answered(app) and not alerts(app)
     await app.session.close()
 
 

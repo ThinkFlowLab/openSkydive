@@ -233,7 +233,7 @@ async def test_a_yes_over_the_reading_is_for_the_question_being_read():
     app = await reading(clock)
     app.session._asked_grave = False
     await more(app, clock, READING, packet_ms=200)
-    await app.backend.says(LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("said", text=app.of("confirm")[0].fields["question"]), LiveEvent("turn_done"))
     await app.speak("可以的没问题")
     await app.backend.says(ear("answer", "可以的没问题", answer="allow"), LiveEvent("turn_done"))
     assert [e.fields["id"] for e in app.of("voice_answer")] == [app.of("confirm")[0].fields["id"]]

@@ -588,7 +588,12 @@ desktop agent still uses its own model and sharing settings.
   echo. **Nothing in the bridge sets `grave` yet, so every question takes the strict rules for now.** A no, a pause and a stop
   count at any time, and going on after a pause takes the strict rules at every question. What remains: a bystander who clearly says "同意" at a harmless question is taken for you.
 - **Why an answer did not count is told at once**, on the bar: too faint, too short to be sure of, the app's own words, before
-  the question was read out, maybe not all of it heard, no reply, or no clear yes or no. A hum says nothing.
+  the question was read out, maybe not all of it heard, no reply, or no clear yes or no. A hum says nothing. A plain yes
+  ("好的", "ok") that the voice model calls a mere sound of listening allows nothing, and the bar asks for it again. A plain
+  no that it calls so is a no: the step is not done.
+- **The app's own words are known in three ways:** the transcript of its voice, the text it was given to read out, and, for a yes
+  where the transcript is missing or says something else than that text, its audio, looked through by this computer's
+  recognizer. If that finds nothing to go by, the yes does not count.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
   voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app
