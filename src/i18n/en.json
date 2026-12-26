@@ -416,6 +416,13 @@
       "hide": "Hide"
     },
     "tooltip": "{name}: {help}",
+    "keyTrouble": {
+      "open": "{keys} does not open the bar. Another app may be using it.",
+      "openInstead": "{keys} does not open the bar. Another app may be using it. Press {instead} instead.",
+      "stop": "Esc Esc cannot stop this task. Another app may be using Esc. Use the Stop button.",
+      "stopShort": "Esc Esc is off",
+      "change": "Change shortcut"
+    },
     "changedWhile": "Changed while it ran: {request}",
     "dryStep": "· dry run"
   },

@@ -14,6 +14,7 @@ const api: WelcomeApi = {
   choice: async () => ({ model: { provider: "openrouter", model: "" }, customAddress: null, serverAddresses: {}, taskModel: "configured", privateMode: false }),
   watchSettings: () => {},
   openShortcut: async () => "Alt+Space",
+  openKeyTrouble: async () => null,
   recheckKeys: async () => {},
   keyStatus: async (provider) => {
     const variable = PROVIDER_LIST.find(({ id }) => id === provider)?.keyVariable ?? null;

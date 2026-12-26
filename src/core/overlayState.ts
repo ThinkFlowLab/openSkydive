@@ -4,6 +4,7 @@ import { wordsOf } from "./bridgeWords";
 import { fill, resolveUiLocale, textIn, type UiLocale } from "../i18n";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
+import { NO_KEY_TROUBLE, type KeyTrouble } from "./shortcuts";
 
 export type Phase =
   | "idle"
@@ -334,6 +335,8 @@ export interface OverlayState {
   inputPauses: boolean;
   /** Prerequisites missing for running real tasks, read from the Rust core. */
   setupGaps: SetupGaps;
+  /** The global keys that do not work, read from the Rust core. */
+  keyTrouble: KeyTrouble;
   /** UI language for onboarding banners, starter prompts, and recovery guidance. */
   uiLocale: UiLocale;
 }
@@ -457,6 +460,7 @@ export type UiAction =
   | GuideAction
   | { type: "ui/setPreferences"; chosen: Chosen }
   | { type: "ui/setupGaps"; gaps: SetupGaps }
+  | { type: "ui/keyTrouble"; trouble: KeyTrouble }
   | { type: "ui/tick"; at: number }
   /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes if it offers no Resume. */
   | { type: "ui/settle" }
@@ -471,7 +475,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "keepListening" | "micAtOpen" | "mode" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput" | "setupGaps" | "uiLocale">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "keepListening" | "micAtOpen" | "mode" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput" | "setupGaps" | "keyTrouble" | "uiLocale">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   return {
@@ -523,6 +527,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     pauseOnInput: true,
     inputPauses: true,
     setupGaps: NO_SETUP_GAPS,
+    keyTrouble: NO_KEY_TROUBLE,
     uiLocale: "en",
     keepListening: false,
     ...preferences,
@@ -556,6 +561,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
   demoForced: state.demoForced,
   pauseOnInput: state.pauseOnInput,
   setupGaps: state.setupGaps,
+  keyTrouble: state.keyTrouble,
   uiLocale: state.uiLocale,
   micAtOpen: state.micAtOpen,
   micTaken: state.micTaken,
@@ -1031,6 +1037,8 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
       return staysQuiet(state, setPreferences(state, action.chosen));
     case "ui/setupGaps":
       return { ...state, setupGaps: action.gaps };
+    case "ui/keyTrouble":
+      return { ...state, keyTrouble: action.trouble };
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
       return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;

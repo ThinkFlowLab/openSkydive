@@ -2,7 +2,7 @@ import type { Permissions } from "../src/welcome/permissionsPage";
 import type { WelcomeApi } from "../src/welcome/welcomeView";
 import type { ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
-import type { Platform } from "../src/core/shortcuts";
+import type { KeyTrouble, Platform } from "../src/core/shortcuts";
 import type { KeyStatus, LocalModelStatus, Settings } from "../src/settings/api";
 import type { TaskChoice } from "../src/settings/inUse";
 import type { ModelChange, ModelChoice } from "../src/settings/modelPicker";
@@ -79,6 +79,8 @@ export class FakeWelcomeApi implements WelcomeApi {
     if (customAddress !== undefined) this.customAddress = customAddress;
   };
   openShortcut = async (): Promise<string> => "Alt+Space";
+  openTrouble: KeyTrouble["open"] = null;
+  openKeyTrouble = async (): Promise<KeyTrouble["open"]> => this.openTrouble;
   close = (openBar?: boolean): void => {
     this.closed = true;
     this.openedBar = openBar;

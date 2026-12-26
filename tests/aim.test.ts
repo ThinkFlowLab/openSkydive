@@ -481,3 +481,80 @@ describe("a finished task", () => {
     expect(intents).toEqual([{ type: "open" }]);
   });
 });
+
+describe("a button that takes no click yet", () => {
+  const early = (within?: string): string[] => buttons(within).filter((each) => each.matches("[data-early] *, [data-early]") && !each.matches("[data-at-once]")).map(nameOf);
+  /** The clock of the bar and its timers go on together. */
+  let waiting: { at: number; run: () => void }[];
+  const pass = (ms: number): void => {
+    now += ms;
+    const due = waiting.filter(({ at }) => at <= now);
+    waiting = waiting.filter(({ at }) => at > now);
+    for (const { run } of due) run();
+  };
+  beforeEach(() => {
+    waiting = [];
+    root.replaceChildren();
+    const after = (ms: number, run: () => void): void => void waiting.push({ at: now + ms, run });
+    show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, true, async () => [], { ...PAGE_SEEING, now: () => now, after });
+  });
+
+  it("shows it, and shows when it does", () => {
+    show(state([...started, step]));
+    pass(1000);
+    expect(early()).toEqual([]);
+    show(state([...started, step, question("c1")]));
+    expect(early()).toEqual(["Send", "Skip"]);
+    pass(499);
+    expect(early()).toEqual(["Send", "Skip"]);
+    pass(1);
+    expect(early()).toEqual([]);
+    click(button("Send"));
+    expect(intents).toEqual([{ type: "answer", allow: true }]);
+  });
+
+  it("is never Stop, and is every other button once the panel takes the pill's place", () => {
+    show(state([...started, step]));
+    pass(1000);
+    show(state([...started, step, inPanel]));
+    expect(button("Stop", "[data-part=panel]").dataset["atOnce"]).toBe("true");
+    expect(early("[data-part=panel]")).toContain("Settings");
+    pass(500);
+    expect(early("[data-part=panel]")).toEqual([]);
+  });
+
+  it("says for a moment that it took no click", () => {
+    show(state([...started, step]));
+    pass(1000);
+    show(state([...started, step, question("c1")]));
+    pass(200);
+    click(button("Send"));
+    expect(button("Send").dataset["missed"]).toBe("true");
+    pass(1000);
+    expect(button("Send").dataset["missed"]).toBeUndefined();
+    click(button("Send"));
+    expect(button("Send").dataset["missed"]).toBeUndefined();
+    expect(intents).toEqual([{ type: "answer", allow: true }]);
+  });
+
+  it("says so for a click on the bar that has just opened too", () => {
+    show(state([...started, step]));
+    pass(1000);
+    show(state([...started, step, inPanel]));
+    click(button("Settings", "[data-part=panel]"));
+    expect(button("Settings", "[data-part=panel]").dataset["missed"]).toBe("true");
+    expect(intents).toEqual([]);
+  });
+
+  it("starts over when it moves", () => {
+    show(state([...started, step, question("c1")]));
+    pass(300);
+    const row = root.querySelector("[data-part=pill] .actions") as HTMLElement;
+    row.getBoundingClientRect = () => new DOMRect(0, 40, 100, 32);
+    show(state([...started, step, question("c1"), { type: "ui/tick", at: 1_000 }]));
+    pass(300);
+    expect(early()).toContain("Send");
+    pass(200);
+    expect(early()).toEqual([]);
+  });
+});

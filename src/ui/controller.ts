@@ -28,6 +28,7 @@ import {
   type VoicePictures,
 } from "../core/overlayState";
 import { reasonOf, wordsOf, type Said } from "../core/said";
+import type { KeyTrouble } from "../core/shortcuts";
 import { textIn } from "../i18n";
 import { OVERLAY_UI, agentMode, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
@@ -230,6 +231,11 @@ export class Controller {
   /** Updates which prerequisites are missing for running real tasks, as reported by the core. */
   setSetupGaps(gaps: SetupGaps): void {
     this.apply({ type: "ui/setupGaps", gaps });
+  }
+
+  /** Which global keys do not work, as reported by the core. */
+  setKeyTrouble(trouble: KeyTrouble): void {
+    this.apply({ type: "ui/keyTrouble", trouble });
   }
 
   /** The person turned a voice on by hand, picked one in Settings or ticked it there to start with the bar: that ends an earlier stop. */
