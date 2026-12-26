@@ -41,7 +41,7 @@ from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
 from .app_names import AppNames
-from .runs_commands import SOME_APP, TYPES, Apps, CommandInput, Found, Reader, _shown, _straight
+from .runs_commands import TYPES, Apps, CommandInput, Found, Reader, _shown, _straight
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -733,7 +733,7 @@ class Authorizer:
         text = pastes[0].text
         if text is None or "\n" not in text or self.scrub(text) != text:
             return None
-        return text if command.question and SOME_APP not in command.question else None
+        return text if command.question and not command.unsure else None
 
     def _app_name(self, number: int) -> str | None:
         listed = self._apps.listed.get(number)
