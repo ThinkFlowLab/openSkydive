@@ -122,6 +122,7 @@ class InstantAgent:
         holds_epoch: Callable[[], int] | None = None,
         hand_over: Callable[[str, OnEvent, Authorize], Awaitable[str]] | None = None,
         steer: Callable[[str], bool] | None = None,
+        hold_changed: Callable[[str, str], None] | None = None,
     ):
         self._step = step
         self._desktop = desktop
@@ -139,11 +140,17 @@ class InstantAgent:
         self._holds_epoch = holds_epoch
         self._hand_over = hand_over
         self._steer_agent = steer
+        self._tell_agent_hold = hold_changed
         self._handed_over = False
 
     def steer(self, text: str) -> bool:
         """A new instruction goes to the agent once it has the request; the one shortcut takes none."""
         return self._handed_over and self._steer_agent is not None and self._steer_agent(text)
+
+    def hold_changed(self, event: str, by: str) -> None:
+        """A pause or a resume, for the agent's run log once it has the request."""
+        if self._handed_over and self._tell_agent_hold is not None:
+            self._tell_agent_hold(event, by)
 
     def _finish_timing(
         self,
