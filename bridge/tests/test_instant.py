@@ -1363,20 +1363,93 @@ async def test_the_model_hears_once_of_a_command_that_ran_between_two_of_its_tur
 
 
 @pytest.mark.asyncio
-async def test_a_follow_up_to_a_task_of_an_earlier_bridge_runs_a_command_and_keeps_the_recap_for_the_model():
-    """The bridge can start anew between two turns, after a model change for example."""
+async def test_the_model_hears_of_a_task_of_an_earlier_bridge_also_when_a_command_came_first():
+    """The bridge can start anew between two turns, and a request after a Stop comes as a new task."""
     events: list[Event] = []
     desktop = FakeDesktop()
     planner = RecordingPlanner()
     session = _chrome_session(planner, desktop, events)
     await _said(session, events, "follow_up", "next tab", previous_request="open docs", previous_summary="Opened.")
     assert (len(desktop.calls), planner.queries) == (1, [])
+    await _said(session, events, "follow_up", "sum it up", previous_request="next tab", previous_summary="Shortcut sent.")
+    query = planner.queries[0]
+    assert (query.count("open docs"), query.count("next tab")) == (1, 1)
+    assert query.index("open docs") < query.index("next tab") < query.index("sum it up")
     await session.close()
 
-    session = _chrome_session(planner, desktop, events)
-    await _said(session, events, "follow_up", "sum it up", previous_request="open docs", previous_summary="Opened.")
+
+@pytest.mark.asyncio
+async def test_the_model_hears_of_every_command_since_its_last_turn_once_and_in_order():
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, FakeDesktop(), events)
+    await _said(session, events, "start", "open docs")
+    await _said(session, events, "follow_up", "next tab", previous_request="open docs", previous_summary="Opened.")
+    await _said(session, events, "follow_up", "zoom in", previous_request="next tab", previous_summary="Shortcut sent.")
+    await _said(session, events, "follow_up", "sum it up", previous_request="zoom in", previous_summary="Shortcut sent.")
+    await _said(session, events, "follow_up", "shorter", previous_request="sum it up", previous_summary="Done.")
+    query = planner.queries[1]
+    assert "open docs" not in query, "the model did that one itself"
+    assert (query.count("next tab"), query.count("zoom in"), query.count("Carry on from there.")) == (1, 1, 1)
+    assert query.index("next tab") < query.index("zoom in") < query.index("sum it up")
+    assert "Earlier in this task" not in planner.queries[2]
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_the_model_hears_of_a_limited_number_of_commands_the_newest_ones():
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, FakeDesktop(), events)
+    turns = session_mod.UNHEARD_MOST + 2
+    await _said(session, events, "start", "next tab")
+    for n in range(1, turns):
+        await _said(session, events, "follow_up", "next tab", previous_request="next tab", previous_summary=f"end {n}.")
+    await _said(session, events, "follow_up", "sum it up", previous_request="next tab", previous_summary=f"end {turns}.")
+    assert planner.queries[0].count("Earlier in this task") == session_mod.UNHEARD_MOST
+    assert '"end 2."' not in planner.queries[0] and '"end 3."' in planner.queries[0]
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["dry", "guide"])
+async def test_a_follow_up_command_sends_nothing_in_dry_run_and_guide(mode):
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events)
+    await _said(session, events, "start", "next tab")
+    await session.handle(Command("set_mode", {"mode": mode}))
+    await _said(session, events, "follow_up", "next tab")
     assert len(desktop.calls) == 1
-    assert planner.queries[0].count("open docs") == 1
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("halt", ["pause", "stop"])
+async def test_a_pause_or_a_stop_before_a_follow_up_command_is_sent_holds_it_back(halt):
+    """It arrives while the bridge looks up the window in front, just before the shortcut would go."""
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    looks: list[int] = []
+    loop = asyncio.get_running_loop()
+
+    def window() -> Target:
+        looks.append(1)
+        if len(looks) == 4:  # each command looks twice: this is the last look of the second one
+            loop.call_soon_threadsafe(session.arrived, Command(halt, {"task": "t1"}))
+            time.sleep(0.05)
+        return Target("Google Chrome", window=101, title="Docs")
+
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events, instant_target=window)
+    await _said(session, events, "start", "next tab")
+    events.clear()
+    await session.handle(Command("follow_up", {"task": "t1", "text": "next tab", "mode": "act"}))
+    async with asyncio.timeout(5):
+        while len(looks) < 4:
+            await asyncio.sleep(0.005)
+    await asyncio.sleep(0.1)
+    assert len(desktop.calls) == 1
+    await session.handle(Command("stop", {"task": "t1"}))
     await session.close()
 
 

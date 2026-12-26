@@ -1,7 +1,7 @@
 """Zero-model Instant fast path for finalized, strictly unambiguous browser tab and zoom commands.
 
 Scope of the first milestone (#417):
-- Matches only fresh, finalized requests on verified app/platform pairs (English and Chinese
+- Matches only finalized requests on verified app/platform pairs (English and Chinese
   browser tab switching and zoom commands).
 - Binds a concrete ``Target(app, window)`` before choosing the shortcut and rechecks it after
   any confirmation or pause: switching even between two windows of the same browser aborts

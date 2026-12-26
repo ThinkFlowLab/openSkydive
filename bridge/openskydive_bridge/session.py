@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -51,7 +52,9 @@ WATCH_EVERY = 0.25  # how often to look for your mouse and keyboard while the ag
 # The Linux driver may bring an app forward and use the real mouse and keyboard for its input, and its receipt does not say so.
 APP_INPUT_TAKES_OVER = sys.platform.startswith("linux")
 DEFAULT_MODE = "act"
-RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
+RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}".'
+CARRY_ON = " Carry on from there.\n\n"
+UNHEARD_MOST = 10  # turns of a task that the model gets a recap of at once: the newest ones
 PAUSED_BY_USER = Message("paused.byButton")
 DRIVING_OFF = Message("failed.notDriven")
 NO_LIVE_VOICE = Message("voiceOff.notSetUp")
@@ -68,14 +71,14 @@ VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send i
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
 
-def _with_recap(command: Command, text: str) -> str:
-    """The follow-up, after what the app says the task asked for and how it ended, when it says."""
+def _recap(command: Command) -> str:
+    """What the app says the turn before this one asked for and how it ended; "" when it does not say."""
     request = command.fields.get("previous_request")
     summary = command.fields.get("previous_summary")
     if not isinstance(request, str) or not request.strip():
-        return text
+        return ""
     summary = summary.strip() if isinstance(summary, str) and summary.strip() else "no summary"
-    return RECAP.format(request=request.strip(), summary=summary) + "\n\n" + text
+    return RECAP.format(request=request.strip(), summary=summary)
 
 
 UI_PICTURES = "confirm_picture"  # the overlay shows a question's picture, and allows nothing without it
@@ -245,7 +248,8 @@ class Session:
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
-        self._instant_tasks: set[str] = set()  # tasks whose last turn InstantAgent ran, not yet seen by the planner
+        # The recaps of the turns that the planner has not seen, for each task whose last turn is one of them.
+        self._unheard: dict[str, deque[str]] = {}
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
@@ -385,7 +389,7 @@ class Session:
         self._instant_cache = None
 
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
-        """Match a fresh finalized request and bind its concrete target window; None falls back to the planner."""
+        """Match a finalized request and bind its concrete target window; None falls back to the planner."""
         intent = instant_mod.match(command.text)
         if intent is None:
             return None
@@ -438,7 +442,7 @@ class Session:
         build_step_ms: float = 0.0,
     ) -> None:
         self._asked_for = command.text
-        self._instant_tasks.add(command.task)
+        self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
 
         async def recheck() -> str | None:
             if self._private:
@@ -547,17 +551,15 @@ class Session:
 
     async def _next_turn(self, command: Command) -> None:
         """A request that follows a finished task."""
-        known = command.task in self._conversations
-        self._conversations.setdefault(command.task, uuid4().hex)
+        if command.task not in self._conversations:  # a bridge started since, for example after a model change
+            self._conversations[command.task] = uuid4().hex
+            self._unheard[command.task] = deque(maxlen=UNHEARD_MOST)
+        if command.task in self._unheard and (recap := _recap(command)):
+            self._unheard[command.task].append(recap)
         if await self._without_model(command):
             return
-        text = command.text
-        if not known or command.task in self._instant_tasks:
-            # A bridge started after the task began (for example after a model change), or a last turn that
-            # ran locally via InstantAgent: the planner has not seen it, so include the recap once.
-            self._instant_tasks.discard(command.task)
-            text = _with_recap(command, text)
-        await self._ask(command, text)
+        recaps = self._unheard.pop(command.task, ())
+        await self._ask(command, "\n".join(recaps) + CARRY_ON + command.text if recaps else command.text)
 
     def _go_on_after_typing(self) -> None:
         """Sending a typed change hands the desk back, as Resume does, when typing it is what paused the task. A pause
