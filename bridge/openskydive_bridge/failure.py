@@ -10,6 +10,7 @@ import sys
 from collections.abc import Iterator
 
 from .messages import Message, sentence_of
+from .openjiuwen_shapes import AgentFailed
 from .redact import Redactor
 
 PLAIN_FAILURE = Message("failed.agentStopped")
@@ -139,6 +140,8 @@ def _in_detail(reason: Message, text: str, said: str) -> Message:
 
 
 def reason_for(error: BaseException) -> str:
+    if isinstance(error, AgentFailed) and isinstance(told := sentence_of(error), Message):
+        return told  # an agent chose this sentence: what a driver or a library said below it picks no other
     if is_payload_too_large(error):
         return Message("failed.tooLarge")
     said = _said(error)

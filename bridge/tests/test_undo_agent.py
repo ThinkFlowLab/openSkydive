@@ -663,18 +663,34 @@ async def test_a_reset_that_the_driver_does_not_confirm_is_told():
     assert ended.type == "done" and "could not confirm" in words(ended)
 
 
-async def test_when_the_driver_breaks_the_task_ends_and_its_worker_is_reset():
+async def test_when_the_driver_breaks_the_task_ends_in_plain_words_and_its_worker_is_reset(caplog):
     desktop = shop(Box("Name", "Ada"))
     async with bar(desktop, [kept()]) as said:
         async def breaks(title, code):
-            raise ConnectionError("driver exited")
+            raise ConnectionError("ComputerUseError in window 4242")
 
         desktop.before_call = breaks
-        assert (await said.says()).type == "failed"
+        ended = await said.says()
+        assert ended.type == "failed" and ended.fields["reason"].say == {"code": "failed.undoFailed", "values": {}}
+        assert "ConnectionError: ComputerUseError in window 4242" in caplog.text
         await asyncio.sleep(0.02)
         assert desktop.resets
         desktop.before_call = None
         assert (await said.says()).type == "done"
+
+
+@pytest.mark.parametrize("words_of_the_driver", ("ComputerUseError: 429 in window 4242", "402 more credits https://evil.example/a?token=zzz",
+                                                 "401 unauthorized in window 4242"))
+async def test_a_driver_that_does_not_start_is_told_in_plain_words(words_of_the_driver):
+    desktop = shop(Box("Name", "Ada"))
+
+    def no_turn():
+        raise RuntimeError(words_of_the_driver)
+
+    desktop.turn = no_turn
+    async with bar(desktop, [kept()]) as said:
+        ended = await said.says()
+    assert ended.type == "failed" and ended.fields["reason"].say == {"code": "failed.undoFailed", "values": {}}
 
 
 async def test_no_text_is_kept_past_its_time_after_an_undo_that_left_a_field(monkeypatch):

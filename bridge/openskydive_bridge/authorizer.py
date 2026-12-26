@@ -400,6 +400,7 @@ class _Undone:
     apps: frozenset[str]  # those it was for
     withdrawals: int  # the count then
     texts: frozenset[str]  # what it was to type, of which nothing was typed since
+    late: bool  # what its app is was not known in time
 
 
 class Authorizer:
@@ -796,7 +797,8 @@ class Authorizer:
     def _not_run(self, title: str, reading: Reading, why: str) -> str:
         """``why`` for the model, and the step for the person, should the task end without it."""
         self._not_run_in_a_row += 1
-        self._undone.append(_Undone(title, self._shown_in(reading), self._confirmations.withdrawals, self._commands.texts(reading)))
+        self._undone.append(_Undone(title, self._shown_in(reading), self._confirmations.withdrawals, self._commands.texts(reading),
+                                    why == APPS_NOT_READ))
         return why if self._not_run_in_a_row < TOO_OFTEN else why + GIVE_UP.format(count=self._not_run_in_a_row)
 
     def _ran_after(self, title: str, reading: Reading) -> None:
@@ -815,11 +817,12 @@ class Authorizer:
     def not_done(self) -> Message | None:
         """What the person is told when the task ends and a step of it was never sent. A new instruction ends the steps
         planned before it."""
-        undone = [step.title for step in self._undone if step.withdrawals == self._confirmations.withdrawals]
+        undone = [step for step in self._undone if step.withdrawals == self._confirmations.withdrawals]
         if not undone:
             return None
-        step = instruction(undone[0])
-        return Message("failed.stepNotSent", step=step) if step else Message("failed.stepNotSentPlain")
+        if step := instruction(undone[0].title):
+            return Message("failed.appNotReadInTime" if undone[0].late else "failed.stepNotSent", step=step)
+        return Message("failed.stepNotSentPlain")
 
     def reads_with(self, look: Callable[[str], Awaitable[Any]], renewed: Callable[[], None] = lambda: None) -> None:
         """What finds out by itself which app a step means, in place of a question or of the model's next try. ``look``
