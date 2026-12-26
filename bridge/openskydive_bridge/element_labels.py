@@ -70,6 +70,8 @@ _LISTED_ONLY = re.compile(r"\((?:[^()\n]*, )?(?:outside read scope|not expanded)
 _SUPPLEMENT = re.compile(r"\((?:[^()\n]*, )?App-level supplement[,)]")
 _TREE_LINE = re.compile(r"^Tree: ")
 
+_READS = re.compile(r"^(?=Tree: )", re.M)
+
 
 class _Labels:
     """One number's labels: the latest PER_ELEMENT ordinary ones, oldest first, and the risky ones apart."""
@@ -189,11 +191,14 @@ class ElementLabels:
         if "Tree:" not in text or len(text) > MAX_TEXT:
             return
         windows = "" if element else without_element_reads(text)  # where a menu can be seen whole
-        for number, labels in _tree_labels(text).items():
+        shown = _tree_labels(text)
+        reads = _READS.split(text)
+        for number, labels in chain.from_iterable(each.items() for each in ([shown] if len(reads) < 3 else map(_tree_labels, reads))):
             self._newest.pop(number, None)
             self._newest[number] = "\n".join(labels.all())
             if len(self._newest) > MAX_ELEMENTS:
                 self._newest.popitem(last=False)
+        for number, labels in shown.items():
             if labels.ordinary:
                 earlier = self._words.pop(number, [])
                 latest = labels.ordinary[::-1]

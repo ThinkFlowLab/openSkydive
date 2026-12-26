@@ -298,3 +298,10 @@ def test_a_plain_sighting_keeps_a_risky_label():
         start = 2 + r * 4000
         reads.append("Tree: full\n\t1 text note\n" + "".join(f"\t{n} button Remove\n" for n in range(start, start + 4000)))
     assert _clicks_first(reads, 1)
+
+
+@pytest.mark.parametrize("first, then", [("取消", "完成"), ("完成", "取消")])
+def test_the_newest_name_is_that_of_the_last_read_of_a_result_with_several(first, then):
+    labels = ElementLabels()
+    labels.saw(f"Window 0: \"A\"\nTree: full\n\t4 button {first}\n\t5 button Send\nWindow 0: \"A\"\nTree: diff\n\t4 button {then}\n")
+    assert labels.newest("app.element(4).click()") == f"button {then}" and "button Send" in labels.newest("app.element(5).click()")
