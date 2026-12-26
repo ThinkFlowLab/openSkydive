@@ -6,7 +6,7 @@ import io
 import pytest
 from PIL import Image
 
-from openskydive_bridge.late_answer import changed_part, controls, lists_news
+from openskydive_bridge.late_answer import changed_part, controls, lists_news, worth_showing
 
 from .driver_fixtures import CHROME_FORM
 
@@ -43,6 +43,13 @@ def window(*boxes: tuple[int, int, int, int], size=(200, 100)) -> str:
         picture.paste((200, 200, 200), box)
     picture.save(out, "PNG")
     return base64.b64encode(out.getvalue()).decode()
+
+
+@pytest.mark.parametrize("taken, shown", [
+    ("AAA", [2]), ("AAB", [2]), ("BBB", [2]), ("BBA", [1]), ("ABA", [1]), ("BAB", [0, 2]), ("BCC", [0, 2]), ("BCA", [0, 1]), ("", [])])
+def test_each_look_that_is_new_is_shown_once_and_the_last_one_when_none_is(taken, shown):
+    looks = {"A": window(), "B": window((50, 30, 90, 50)), "C": window((20, 30, 60, 50))}
+    assert worth_showing(looks["A"], [looks[look] for look in taken]) == shown
 
 
 @pytest.mark.parametrize("after, part", [
