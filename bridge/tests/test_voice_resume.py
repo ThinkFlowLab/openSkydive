@@ -1,12 +1,14 @@
 """A paused task needs a clear, complete request to resume (#288)."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
 
 
-from openskydive_bridge.live_voice import (QUIET_PAUSED_EN, RESUME, SAY_AGAIN, STOPPED_AFTER, TOO_QUIET_EN,
+from openskydive_bridge.live_port import ONE_HEARING
+from openskydive_bridge.live_voice import (QUIET_PAUSED_EN, LiveVoice, RESUME, SAY_AGAIN, STOPPED_AFTER, TOO_QUIET_EN,
                                            UNDELIVERED_EN)
 from openskydive_bridge.arbiter import user_input
 
@@ -21,6 +23,9 @@ def ear(kind, evidence, **more):
 
 class CommittedBackend(FakeBackend):
     transcribes_committed_audio_only = True
+
+
+APP_SAYS = "Task paused. Say continue or press Resume."
 
 
 async def paused_app():
@@ -311,15 +316,16 @@ async def test_a_mouse_pause_with_nothing_lost_goes_on():
 @pytest.mark.parametrize("not_the_users", ["echo", "faint"])
 @pytest.mark.parametrize("paused_by", [paused_app, hands_paused_app])
 @pytest.mark.parametrize("called", [True, False])
-async def test_the_apps_echo_or_a_faint_sentence_is_no_lost_change(not_the_users, paused_by, called, monkeypatch):
+async def test_the_apps_echo_or_a_faint_sentence_is_no_lost_change(not_the_users, paused_by, called):
     app = await paused_by()
     try:
         said = "I opened the second row"
         if not_the_users == "echo":
-            monkeypatch.setattr(app.live, "_echo", lambda turn: "SECOND" in turn.local_words)
+            app.live._app_said = {1: "OK. I opened the second row."}
         app.live._spotter = FakeSpotter(said.upper())
         await spoken(app)
         app.live._pending[0].faint = not_the_users == "faint"
+        app.live._pending[0].near_playback = not_the_users == "echo"
         await app.backend.says(LiveEvent("heard", text=said), *([ear("change", said)] if called else []),
                                LiveEvent("turn_done"))
         await sentence(app, "CONTINUE", LiveEvent("heard", text="Continue."), ear("resume", "Continue."))
@@ -604,14 +610,15 @@ async def running_app():
 @pytest.mark.parametrize("events", [(ear("resume", "continue"),), (LiveEvent("heard", text="continue"), ear("resume", "continue")),
                                     (LiveEvent("heard", text="task paused say continue or press resume"),),
                                     (ear("change", "press resume"),)])
-async def test_nothing_the_apps_echo_or_faint_speech_says_blocks_a_later_continue(make, not_the_users, events, monkeypatch):
+async def test_nothing_the_apps_echo_or_faint_speech_says_blocks_a_later_continue(make, not_the_users, events):
     app = await make()
     try:
         if not_the_users == "echo":
-            monkeypatch.setattr(app.live, "_echo", lambda turn: "PRESS" in turn.local_words)
+            app.live._app_said = {1: APP_SAYS}
         app.live._spotter = FakeSpotter("TASK PAUSED SAY CONTINUE OR PRESS RESUME")
         await spoken(app)
         app.live._pending[0].faint = not_the_users == "faint"
+        app.live._pending[0].near_playback = not_the_users == "echo"
         await app.backend.says(*events, LiveEvent("turn_done"))
         await sentence(app, *CLEAR_CONTINUE)
         assert holder(app) is None
@@ -655,3 +662,49 @@ async def test_a_knock_in_a_mouse_pause_adds_no_second_pause_to_the_panel(faint)
         assert (holder(app) is None) is faint
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("make", [paused_app, hands_paused_app, running_app])
+@pytest.mark.parametrize("local, cloud, app_says", [
+    ("DON'T CONTINUE USE THE SECOND ROW OF THE TABLE", "continue", APP_SAYS),
+    ("CONTINUE", "don't continue, use the second row of the table", APP_SAYS),
+    ("禁止继续，改成500", "继续", "任务已暂停，要继续吗"),
+])
+@pytest.mark.parametrize("kind", ["resume", None])
+async def test_a_change_cut_short_to_the_apps_own_words_is_not_taken_for_its_echo(make, local, cloud, app_says, kind):
+    app = await make()
+    try:
+        app.live._app_said = {1: app_says}
+        app.live._spotter = FakeSpotter(local)
+        await spoken(app)
+        app.live._pending[0].near_playback = True
+        quote = "继续" if "继续" in cloud else "continue"
+        await app.backend.says(LiveEvent("heard", text=cloud), *([ear(kind, quote)] if kind else []), LiveEvent("turn_done"))
+        assert app.of("voice_alert")
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is not None
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("make", [paused_app, running_app])
+@pytest.mark.parametrize("faint", [True, False])
+async def test_continue_is_no_yes_to_a_number_read_back_however_faint_the_request_was(make, faint):
+    app = await make()
+    try:
+        app.live.sound, app.live._hands.steer = True, takes_changes
+        words = "change the amount to 48250"
+        app.live._spotter = FakeSpotter(words.upper())
+        await spoken(app)
+        app.live._pending[0].faint = faint
+        await app.backend.says(LiveEvent("heard", text=words, reason=ONE_HEARING), ear("change", words),
+                               LiveEvent("turn_done"), LiveEvent("turn_done"))
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) == "voice"
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("cloud, local, short", [("继续", "请你继续", True), ("继续", "请你继续吧", False), ("请你继续吧", "", False)])
+def test_a_sentence_is_as_long_as_the_longer_of_its_two_hearings(cloud, local, short):
+    assert LiveVoice._a_word_or_two(SimpleNamespace(heard=[cloud], local_words=local)) is short

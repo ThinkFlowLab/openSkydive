@@ -3186,7 +3186,7 @@ class LiveVoice:
             self._tell_not_sent(self._unchecked.words)
         self._ask_number(_Number(turn.n, turn.task_epoch, name, words, paused, question, corrections=turn.corrections))
         if self._hands.running():
-            self._block_continue(turn)  # "continue" is no yes
+            self._unsettled.append(turn)  # "continue" is no yes, however faint the request was
         return True
 
     def _with_instead(self, turn: _Turn | None, args: dict) -> dict:
@@ -3615,11 +3615,20 @@ class LiveVoice:
         return self._echoes(turn, " ".join(turn.heard))
 
     def _echoes(self, turn: _Turn, words: str) -> bool:
+        return turn.near_playback and vd.echoes(words, turn.local_words, self._sounded_by(turn))
+
+    def _only_echo(self, turn: _Turn) -> bool:
+        """Whether every hearing of it is the app's words, so that nothing of the user's is lost with it. One hearing may
+        cut the user's sentence short to them: "don't continue, use the second row" as "continue"."""
+        hearings = [words for words in (" ".join(turn.heard), turn.local_words) if words.strip()]
+        said = self._sounded_by(turn)
+        return turn.near_playback and bool(hearings) and all(vd.echoes(words, "", said) for words in hearings)
+
+    def _sounded_by(self, turn: _Turn) -> list[str]:
         """A reply counts whole once it sounded before the sentence ended: its text does not say when each word is spoken.
         One that no sound is known of counts too."""
         by = turn.ended or self._clock()
-        heard = [text for key, text in self._app_said.items() if self._sounded.get(key, -math.inf) <= by]
-        return turn.near_playback and vd.echoes(words, turn.local_words, heard)
+        return [text for key, text in self._app_said.items() if self._sounded.get(key, -math.inf) <= by]
 
     def _state(self, turn: _Turn) -> vd.State:
         h = self._hands
@@ -4129,13 +4138,18 @@ class LiveVoice:
     def _block_continue(self, turn: "_Turn") -> None:
         """"continue" alone does not go on until what this sentence said is said again and taken, or Resume is pressed.
         The app's own echo and speech too faint to count block nothing (the user's decision, 2026-12-23)."""
-        if not (turn.faint or turn.go_on is not None or self._echo(turn) or (turn.cut_off and self._a_word_or_two(turn))):
+        if not (turn.faint or turn.go_on is not None or self._only_echo(turn) or (turn.cut_off and self._a_word_or_two(turn))):
             self._unsettled.append(turn)
 
     @staticmethod
     def _a_word_or_two(turn: "_Turn") -> bool:
         """Too short for a change to say again, such as "继续", or a sound with no words."""
-        return vd.syllables(" ".join(turn.heard) or turn.local_words) <= vd.HOLD_MAX_SYLLABLES
+        return vd.syllables(LiveVoice._longer_hearing(turn)) <= vd.HOLD_MAX_SYLLABLES
+
+    @staticmethod
+    def _longer_hearing(turn: "_Turn") -> str:
+        """The other one may have cut the sentence short."""
+        return max(" ".join(turn.heard), turn.local_words, key=vd.syllables)
 
     def _lost_while_paused(self, turn: "_Turn") -> "_Turn | None":
         """The sentence that reached nobody, once this one ended in a pause voice can undo: this one, or one it was
@@ -4148,18 +4162,23 @@ class LiveVoice:
         """Whether it asked for something that was not taken, or the ear made no call for it. The app's own echo loses
         nothing, and a refused "continue" may simply be said again. Faint speech or a few words ("hmm") are no loss when
         the ear could not place them, nor with no call in your hands' pause: they paused nothing."""
-        if any((turn.asked, turn.asks_nothing, turn.duplicate_paused, self._echo(turn))):
+        if any((turn.asked, turn.asks_nothing, turn.duplicate_paused, self._only_echo(turn))):
             return False
         if turn.intents and turn.intents != ["unclear"]:
-            return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+            return self._asked_for_what_was_not_taken(turn)
         if turn.delivery_note:  # even a short committed change ("改成汇编") can be lost
             return True
         no_loss = turn.intents or self._hands.paused_by_hands()
         return not self._handled(turn) and not (no_loss and self._is_slight(turn))
 
+    def _asked_for_what_was_not_taken(self, turn: "_Turn") -> bool:
+        if RESUME not in turn.done and self._more_than_continue(turn, self._longer_hearing(turn)):
+            return True
+        return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+
     @staticmethod
     def _is_slight(turn: "_Turn") -> bool:
-        words = " ".join(turn.heard) or turn.local_words
+        words = LiveVoice._longer_hearing(turn)
         return turn.faint or (0 < vd.syllables(words) <= vd.HOLD_MAX_SYLLABLES and not corrects_number(words))
 
     def _remember_lost(self, turn: "_Turn") -> None:
@@ -4175,12 +4194,16 @@ class LiveVoice:
     @staticmethod
     def _more_heard_here(turn: "_Turn", heard: str) -> bool:
         """Whether this machine heard clearly more than the cloud did: its transcript or, with none, the quote that a
-        resume rests on. The quote may leave out a polite word or two ("yes please continue")."""
-        if heard:
-            return vd.more_said(turn.local_words, heard)
+        resume rests on."""
+        return vd.more_said(turn.local_words, heard) if heard else LiveVoice._more_than_continue(turn, turn.local_words)
+
+    @staticmethod
+    def _more_than_continue(turn: "_Turn", words: str) -> bool:
+        """Whether ``words`` say clearly more than the quote a resume rests on, which may leave out a polite word or two
+        ("yes please continue")."""
         ear = turn.intent or {}
         quote = str(ear.get("evidence") or "") if ear.get("kind") == RESUME else ""
-        return bool(quote) and vd.syllables(turn.local_words) >= vd.syllables(quote) + 3
+        return bool(quote) and vd.syllables(words) >= vd.syllables(quote) + 3
 
     def _undelivered(self, said: "_Turn", ended: "_Turn") -> None:
         """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words."""
