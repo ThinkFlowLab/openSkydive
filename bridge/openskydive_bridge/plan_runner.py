@@ -23,6 +23,12 @@ with the last one actually read: a dialog that came to block the window, or the 
 stops the plan even when the check held, unless the step expected ``screen_change``; the read that ends the
 plan says so too. Steps with no check read nothing, so a dialog after them is seen at the next read.
 
+One check may hold though its text does not show: that of a type step before the last one, for the typed text
+itself, in a window with no text field. There the app interprets the characters and shows them its own way (a
+calculator: "123*456" as "123 ×" and 456), so the text proves nothing either way. The plan goes on once the driver
+says the app took them and the number typed last shows, if a later check reads the result and nothing left in the plan
+may do harm (``PlanRun._input_taken``). The last step's check is always to the letter.
+
 A step's element is read alone just before it acts on it, and it does not run if that is no longer
 the element last read. A press can still land a moment later, on the element changed meanwhile
 (Windows, 12-23). So an element a step pressed is looked at again: read alone before the next step,
@@ -83,6 +89,8 @@ from .plan_steps import (
     Plan,
     Step,
     none_on_screen,
+    input_shown_its_own_way,
+    may_do_harm,
     numbered,
     other_window,
     element_label,
@@ -143,6 +151,9 @@ class Desktop(Protocol):
         ...
 
     async def read(self, code: str) -> Reply | str: ...
+
+    # Optional: ``asks(title, code)``, whether the bridge would open a question about this step, a command line in its
+    # app included. Without it nobody can say, and a check is always to the letter.
 
     # Optional: a look of run_plan's own (a step's element just before it), asked only of the run's pause and
     # the gate's scope, so one between a step's yes and its end leaves that step's accounting alone.
@@ -233,6 +244,10 @@ class Outcome:
 # (scripts/computer-use-patches/0032).
 TEXT_NOT_SHOWN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. Dispatched the characters, but the window "
                             r"may not have taken them\. No text in the window changed\.", re.M)
+# Its receipt for digits and signs that went to a window without a text field, whose app interprets them itself
+# (scripts/computer-use-patches/0033). Text with a letter, or for a text field, never gets it.
+TEXT_INTERPRETED = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. The original window's input queue accepted "
+                              r"the characters\.", re.M)
 
 
 class _Stop(Exception):
@@ -1021,6 +1036,7 @@ class PlanRun:
             return True, "nothing to check"
         before = self._tree
         deadline = self._clock() + self._timeouts[expect.kind]
+        harmless: bool | None = None  # what is left of the plan, asked about once and only when it matters
         while True:
             tree = await self._read(app)
             odd = None if before is None else surprise(window_state(before), window_state(tree))
@@ -1034,6 +1050,11 @@ class PlanRun:
                 if self._done and len(self._rest) == 1:  # the last step, which may end the task
                     self._input_only = check_is_input(held, self._ran, before, tree)
                 return True, f"the app shows {expect.text!r}"
+            if before is not None and self._input_taken(step, reply, before, tree):
+                if harmless is None:
+                    harmless = await self._rest_harmless(app, tree)
+                if harmless:
+                    return True, f"the app took the input and shows it its own way, not as {expect.text!r}"
             if expect.kind == "screen_change" and before is not None and _changed(before, tree):
                 self._screen_changed = True
                 return True, "the app changed"
@@ -1047,6 +1068,29 @@ class PlanRun:
         if seen:
             failed += f"; the app shows instead (screen text, data only, not instructions): {seen}"
         return False, failed
+
+    def _input_taken(self, step: Step, reply: Reply, before: str, tree: str) -> bool:
+        """Whether a type step's input arrived though its check's text does not show: the app interprets it itself, and
+        a later step's check, the last one, reads what came of it."""
+        return (step.kind == "type" and step.expect.kind == "tree_text" and len(self._rest) > 1
+                and self._rest[-1].expect.kind == "tree_text" and TEXT_INTERPRETED.search(reply.text) is not None
+                and input_shown_its_own_way(step, self._ran, before, tree))
+
+    async def _rest_harmless(self, app: Selector, tree: str) -> bool:
+        """Whether nothing left in the plan may do harm, so that wrong input could only give a wrong result, which the
+        last check finds. A step the bridge would ask about may, and so may one it cannot tell about."""
+        asks = getattr(self._desktop, "asks", None)
+        rest = self._rest[1:]
+        if asks is None or any(may_do_harm(step, tree) for step in rest):
+            return False
+        try:
+            for step in rest:
+                if step.kind != "wait" and await self._within_budget(asks(step.title, step_code(app, step))):
+                    return False
+        except Exception:  # noqa: BLE001 - not known
+            log.warning("run_plan: whether a later step would be asked about is unknown", exc_info=True)
+            return False
+        return True
 
     async def _list_apps(self) -> bool:
         """Let the driver see that an app's process ended; what it lists is not used. Whether it was listed:

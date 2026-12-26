@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
 from .element_labels import tree_labels
-from .gate import _ROLES
+from .gate import _ROLES, risky_element, risky_words
 from .tree_lines import elements_on
 
 TOOL = "run_plan"
@@ -607,6 +607,56 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     typed, runs = [*typed, *map(_joined, typed)], [*runs, *map(_joined, runs)]  # the app may add a unit: "1 368 €"
     hidden_after = count_shown(text, after, (typed, runs))
     return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
+
+
+_ENTRY_NUMBER = re.compile(r"(?<![0-9A-Za-z.,])\d+(?:[.,]\d+)*(?![0-9A-Za-z])")
+_ICON = re.compile(r", Visual label: \d+")  # the number of another element, as the driver writes it
+
+
+def _entry_numbers(text: str) -> list[str]:
+    """The whole numbers in a text, without the marks between groups of digits and with a point as decimal mark."""
+    return [number.replace(",", ".") for number in _ENTRY_NUMBER.findall(_ungrouped(visible(text)))]
+
+
+def _entry_form(text: str) -> str:
+    """A sum without its spaces, each sign only by its place: an app writes its own sign for the one typed."""
+    return re.sub(r"[^\w\s]", "?", "".join(visible(text).split()))
+
+
+def input_shown_its_own_way(step: Step, steps, before: str, after: str) -> bool:
+    """Whether a type step's check asks only for what the steps typed, and the app shows that this input arrived, though
+    not to the letter: the last number typed shows, whole, more often than before the step. ("123*456" is "123 ×" and
+    456 on a calculator; the numbers before the last may be added up already.) Only for text that the app itself
+    interprets, which the driver's receipt says; a text field shows what is typed. The check may begin with the word
+    the tree writes before the text ("text 123*456")."""
+    numbers = _entry_numbers(step.text or "")
+    if not numbers or not step.expect.text:
+        return False
+    word, _, rest = visible(step.expect.text).strip().partition(" ")
+    check = visible(step.expect.text)
+    if rest and word.isalpha():
+        shown = [e.words for line in after.splitlines() for e in elements_on(line) if e.words.split()[:1] == [word]]
+        if not any(numbers[-1] in _entry_numbers(words) for words in shown):
+            return False
+        check = rest
+    typed = "".join(s.text or "" for s in steps if s.kind == "type")
+    if not _entry_numbers(check) or _entry_form(check) not in _entry_form(typed):
+        return False
+    old, new = (_entry_numbers(_ICON.sub("", words_of(tree))).count(numbers[-1]) for tree in (before, after))
+    return new > old
+
+
+def may_do_harm(step: Step, tree: str) -> bool:
+    """Whether a step may do something hard to take back, as far as the step and the tree say: what it is marked or
+    named, what its element is called, a point nobody can name, any shortcut (Ctrl+S overwrites), a key that deletes.
+    What the app does with a plain Return, a terminal say, only the bridge knows (``Desktop.asks``)."""
+    if step.kind == "wait":
+        return False
+    labels = [step.label or "", *(tree_labels(tree).get(step.element, []) if step.element is not None else [])]
+    if step.at is not None or step.risk() or risky_words(step.title) or risky_element("\n".join(labels)):
+        return True
+    name = _key_name(step) if step.kind == "key" else ""
+    return step.kind == "key" and (not name or name in _DELETES or ("+" in name and not _typing(name)))
 
 
 def has_secret_field(tree: str | None) -> bool:
