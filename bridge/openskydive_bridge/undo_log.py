@@ -74,6 +74,7 @@ class UndoLog:
         self.others: list[str] = []  # titles of calls that sent other input
         self.stopped = False  # a read failed or was slow: no more are made for this request
         self.dropped = False  # there was more than fits
+        self.undone = False  # an undo ran to its end: ``fields`` are those that it could not put back
 
     def add(self, field: Field) -> None:
         """Keep a field. Typed into again with nothing in between, it keeps the text from before the first time."""
@@ -89,6 +90,15 @@ class UndoLog:
 
     def did_more(self, title: str) -> None:
         self._keep(self.others, title)
+
+    @property
+    def typed(self) -> bool:
+        """Whether the request typed into a field, also one whose text was not kept."""
+        return bool(self.fields or self.not_kept or self.undone)
+
+    def answered(self) -> None:
+        """An undo told about everything here. Only a field that it could not put back is tried again."""
+        self.not_kept, self.others, self.dropped, self.undone = [], [], False, True
 
     def _keep(self, entries: list, entry: object) -> None:
         if len(entries) < MAX_FIELDS:
