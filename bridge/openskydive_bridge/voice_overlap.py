@@ -1,7 +1,9 @@
-"""Short listener responses during audible speech. Never grants permission to run or resume a task."""
+"""Short listener responses during audible speech. Nothing here grants permission to run or resume a task: the one short sound
+that may allow a step is told in ``LiveVoice._too_brief``."""
 from __future__ import annotations
 
 from array import array
+from collections.abc import Callable
 from math import ceil
 
 from .voice_decide import hold
@@ -27,6 +29,52 @@ def possible_ack(text: str, speech_s: float, final: bool = False) -> bool:
 
 def faint_audio(pcm: bytes) -> bool:
     return all(abs(s) < 1024 for s in memoryview(pcm).cast("h"))
+
+
+# A word of the app that comes back through the microphone is heard to begin at most this long after the recognizer writes
+# it down in the app's own audio: 0.5 s for the speakers (``ECHO_TAIL_S``) and 0.5 s for how exact the two times are.
+ECHO_LATEST_S = 1.0
+WRITTEN_LATE_S = 0.5  # the recognizer writes a word down up to this long after it began
+TIMED_MOST_S = 8.0  # a longer reply is not looked through: it takes about a quarter of its length
+
+
+class Played:
+    """The audio of one reply and when each part of it was heard, by the clock ``Overlap`` keeps."""
+
+    def __init__(self):
+        self.pcm = bytearray()
+        self.parts: list[tuple[int, float]] = []  # (the byte it begins at, when it is heard)
+        self.whole = True
+
+    def add(self, pcm: bytes, at: float) -> None:
+        if len(self.pcm) + len(pcm) > TIMED_MOST_S * 48000:
+            self.whole = False
+            self.pcm.clear()
+        elif self.whole:
+            self.parts.append((len(self.pcm), at))
+            self.pcm += pcm
+
+    def heard_at(self, second: float) -> float:
+        byte = max(0.0, second) * 48000
+        begin, at = next((part for part in reversed(self.parts) if part[0] <= byte), self.parts[0])
+        return at + (byte - begin) / 48000
+
+
+def times_said(words: str, pieces: list[tuple[str, float]], plain: Callable[[str], str]) -> list[float]:
+    """When each of the places that say ``words`` begins, in a recording written down piece by piece. ``plain`` is how both
+    are compared."""
+    text, at = "", []
+    for piece, second in pieces:
+        piece = plain(piece)
+        text += piece
+        at += [second] * len(piece)
+    starts = (i for i in range(len(text)) if text.startswith(words, i))
+    return [at[i] for i in starts]
+
+
+def could_be_echo(said_at: float, began: float, ended: float) -> bool:
+    """Whether speech from ``began`` to ``ended`` can be a word that the app said at ``said_at`` coming back."""
+    return said_at - WRITTEN_LATE_S <= ended and began <= said_at + ECHO_LATEST_S
 
 
 class Overlap:

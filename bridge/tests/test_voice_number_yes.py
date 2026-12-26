@@ -452,7 +452,7 @@ class OneByOneSteered(OneByOne):
 @pytest.mark.parametrize("queued", [[], ["open the calendar"]], ids=["nothing queued", "a request queued"])
 @pytest.mark.parametrize("words, calls, told", [
     *(("yes", calls, True) for calls in ([ALLOW], [ear("ack", "yes")], [ear("change", "yes")], [ear("request", "yes")], [])),
-    ("可以", [ear("ack", "可以")], True), ("what now", [ear("chat", "what now")], False)])
+    ("可以", [ear("ack", "可以")], True), ("what now", [ear("chat", "what now")], True)])
 async def test_a_yes_said_as_the_task_ends_is_told_what_was_not_sent(words, calls, told, queued):
     agent = OneByOneSteered()
     app = App(agent, backend=Responds)
@@ -504,7 +504,7 @@ async def test_the_question_is_heard_alone_and_a_yes_over_it_counts_for_the_numb
     await app.session.close()
 
 
-async def test_a_yes_to_the_number_allows_no_step_that_waits_on_screen():
+async def test_a_yes_beside_a_step_that_waits_on_screen_is_for_neither():
     class Speaks(FakeQwen, Responds):
         pass
 
@@ -515,7 +515,8 @@ async def test_a_yes_to_the_number_allows_no_step_that_waits_on_screen():
     assert app.live._unchecked is not None and app.session._open_question() is not None
     await app.speak("yes")
     await app.backend.says(ALLOW, LiveEvent("turn_done"))
-    assert app.of("voice_answer") == [] and [e.fields["text"] for e in app.of("voice_steer")] == [PAY]
+    assert app.of("voice_answer") == [] == app.of("voice_steer")
+    assert app.of("voice_alert")[-1].fields["text"].code == "voiceSaid.twoQuestions" and app.live._unchecked is not None
     await app.session.close()
 
 

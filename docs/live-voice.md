@@ -487,7 +487,7 @@ desktop agent still uses its own model and sharing settings.
 | Resume | lets go of a pause made by voice or by your mouse or keyboard, when the ear's resume quotes words you said ("继续", "continue", "好了，你继续做吧"); never of the pause button, a stop or an open question. No grace after it: the touch that paused the task is forgiven, and any later one pauses again at once |
 | Steer | a follow-up to the running task, in your words (the transcript), whatever words the model put in its call; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
 | Start a task | your words (the transcript, never the model's text) go to the overlay, which submits them at once exactly as typed text; said while a task runs, they wait and start when it ends by itself (`voice_queue`) |
-| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini, GPT Realtime and OpenRouter; read when you turn Cloud voice on). While a question is on screen the ear's `intent` may say kind answer (allow or deny), with your words quoted. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is the ear's, checked here: the words it quotes must be your whole sentence, and not a question; what the ear makes of them decides allow or deny ("批准粘贴", "可以。", "好", "OK", "嗯，可以" are allows, a bare "嗯" is not; "跳过" denies). A part of the sentence ("可以" out of "不可以", "好" out of "好像不太对") or a question ("可以吗？") answers nothing; nor does a yes from Gemini whose words do not fill the time you spoke, or, in Chinese and English, one that this computer's recognizer did not hear too, because Gemini sends a transcript in pieces without marking the last ("yes" out of "yes, but wait until tomorrow"; the same holds for "continue"). The bar then says that it may not have heard all of it, and the buttons still work; otherwise nothing is answered, and the question stays open, listening, for your next sentence (or its buttons). When a sentence you said at the question was lost with the connection, the bar says so, and a yes does not allow the step until a change was taken or the lost words were said again and understood; after a lost word or two, one yes is held back, and the bar says which words were lost. The buttons and a no work as ever. Risky cards will also need the card's tail number (a later RFC, behind its own switch). Otherwise **no**: click on the screen |
+| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini, GPT Realtime and OpenRouter; read when you turn Cloud voice on). While a question is on screen the ear's `intent` may say kind answer (allow or deny), with your words quoted. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is the ear's, checked here: the words it quotes must be your whole sentence, and not a question; what the ear makes of them decides allow or deny ("批准粘贴", "可以。", "好", "OK", "嗯，可以" are allows, a bare "嗯" is not; "跳过" denies). A part of the sentence ("可以" out of "不可以", "好" out of "好像不太对") or a question ("可以吗？") answers nothing; nor does a yes from Gemini whose words do not fill the time you spoke, or, in Chinese and English, one that this computer's recognizer did not hear too, because Gemini sends a transcript in pieces without marking the last ("yes" out of "yes, but wait until tomorrow"; the same holds for "continue"). The bar then says that it may not have heard all of it, and the buttons still work; otherwise nothing is answered, and the question stays open, listening, for your next sentence (or its buttons). When a sentence you said at the question was lost with the connection, the bar says so, and a yes does not allow the step until a change was taken or the lost words were said again and understood; after a lost word or two, one yes is held back, and the bar says which words were lost. The buttons and a no work as ever. A yes said while the app still speaks counts only for a question that is known not to be about paying, sending or deleting (the user's decision, 2026-12-26; see *How much a yes needs* below). Whenever an answer does not count, the bar says why at once. Risky cards will also need the card's tail number (a later RFC, behind its own switch). Otherwise **no**: click on the screen |
 | Pick a choice | **no**: there is no tool for it. Click on the screen |
 
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
@@ -564,13 +564,36 @@ desktop agent still uses its own model and sharing settings.
   table above and cuts the answer. With no reply the task stays paused, and the bar says so. A sound this
   short that the ear takes for a change or a new request may still be a hum or a stop: nothing is sent, the task pauses,
   and the bar asks you to say it again. A real short change ("rot", "蓝色") must be repeated too, best as a longer
-  sentence or once the app has stopped talking. "Continue" alone does not go on before that. Such a sound never allows a
-  step, never ends a pause that was there before it, and never completes a request that waits for its rest. If you
+  sentence or once the app has stopped talking. "Continue" alone does not go on before that. Such a sound allows a
+  step only as the next item says, never ends a pause that was there before it, and never completes a request that waits
+  for its rest. If you
   press Resume before the ear has answered, only a pause or a stop pauses the task again. While the app
   asks which one you mean over a running task, the question goes on, the task is paused, and the next sentence that is
   no hum answers it. The same goes for a sound this short while a number read back waits: nothing is sent, and the question
   stays with its buttons. With nothing running or waiting, the sound stays on this machine. Longer speech cuts the answer at
   once, and the ear decides what it was.
+- **How much a yes needs depends on the question** (the user's decision, 2026-12-26). A question is harmless when it is known
+  not to be about paying, sending or deleting (`grave` on the bridge's own `confirm` event is `false`). Any other, and one
+  nobody judged, takes the strict rules.
+
+  | | Harmless question | Any other question |
+  |---|---|---|
+  | While the app still speaks | counts, also under 0.6 s | waits until the app is silent, or a click |
+  | How loud | -34 dBFS, as a request | -28 dBFS in two blocks |
+  | Longer than its words take | counts, if it says nothing but yes, and this computer heard words and no more than the ear | does not count (Gemini) |
+  | A word or two lost before it | counts, unless they were a no | one yes is held back |
+
+  Under 0.6 s over the app's voice, this computer must have heard words too, and they must say nothing but yes ("同意",
+  "好", "ok"; not "嗯"). For every question the ear must call the sentence a yes, both hearings must agree, and it must be no
+  echo. **Nothing in the bridge sets `grave` yet, so every question takes the strict rules for now.** A no, a pause and a stop
+  count at any time, and going on after a pause takes the strict rules at every question. What remains: a bystander who clearly says "同意" at a harmless question is taken for you.
+- **Why an answer did not count is told at once**, on the bar: too faint, too short to be sure of, the app's own words, before
+  the question was read out, maybe not all of it heard, no reply, or no clear yes or no. A hum says nothing. A plain yes
+  ("好的", "ok") that the voice model calls a mere sound of listening allows nothing, and the bar asks for it again. A plain
+  no that it calls so is a no: the step is not done.
+- **The app's own words are known in three ways:** the transcript of its voice, the text it was given to read out, and, for a yes
+  where the transcript is missing or says something else than that text, its audio, looked through by this computer's
+  recognizer. If that finds nothing to go by, the yes does not count.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
   voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app
@@ -583,7 +606,10 @@ desktop agent still uses its own model and sharing settings.
   joins no request, drops no queued one, does not go on or exit; the task stays paused and the bar asks you to say it
   again. Anything else is your own speech, said over the app's voice or not: a quick "红色那个" to "哪一个？", or a
   new request while it talks, is handled at once (the user's decision, 2026-12-22). A pause ("停") always pauses. If
-  you repeat the app's own words within 0.5 s of its end, they are taken for its echo: say them again. An echo heard
+  you repeat the app's own words within 0.5 s of its end, they are taken for its echo: say them again. One thing is looked
+  at more closely: an answer to the question on screen ("允许" over "请允许…"). The app finds in its own audio when it said that word. If
+  that was more than 1 s before you began, at each place it said it, the answer is yours. In any doubt it stays an echo: a
+  place that was not found, or a reply over 8 s. The audio of the last two replies is kept for this in memory only. An echo heard
   as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
 - **A yes to a number read back** counts under the same conditions as a yes to a step: loud enough, the whole sentence,
@@ -612,7 +638,9 @@ desktop agent still uses its own model and sharing settings.
   that needs your OK still asks. After an answer the app cannot place, such as a yes in a language that is not in the file,
   or any other words that are no clear yes ("wrong", "is that right"), nothing is sent and only its buttons answer it: a yes said
   later may be for something else. A yes said while a step's question is on screen too
-  counts for neither of them: the bar asks you to press a button. A no, a stop, another request or change, Resume, the
+  counts for neither of them, however often it is said ("好的", "ok", "嗯" too): the bar names both and asks you to answer the step
+  with its buttons first. A page without buttons for the number takes a spoken yes to it after that, and is told of every
+  number that was given up. A no, a stop, another request or change, Resume, the
   end of the task, voice going off, or 2 minutes without an answer end the question, and the bar says what was not sent
   (not when you switch voice off yourself). The end of the question settles only that number. A change that did not get
   through before it or at it, such as "no, 1900" that the model could not place, stays lost as in item 7 above: the bar says

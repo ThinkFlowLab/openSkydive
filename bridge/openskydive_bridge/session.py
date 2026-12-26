@@ -234,6 +234,7 @@ class Session:
         self._voice_screen = self._voice_screen_idle = False
         # The Settings switch "Approve confirmations by voice", given with the overlay's switch (on by default in Settings): off here until the overlay says it is on.
         self._voice_answers = False
+        self._asked_grave = True  # whether the question on screen may be about paying, sending or deleting
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
         # The words of the last task, typed or said, once it ended by itself with its answer: a sentence said while it
         # ran may follow it (live_voice). "" after a stop, a failure, a driven task or a task that never began.
@@ -290,6 +291,11 @@ class Session:
             if self._app_is_gone:
                 return
             if event.type == "confirm":  # the question on screen now, which voice may be told of (``_open_question``)
+                # ``grave`` is for voice alone and goes no further: only a plain False says that the step pays, sends and
+                # deletes nothing.
+                self._asked_grave = event.fields.get("grave", True) is not False
+                if "grave" in event.fields:
+                    event = Event(event.type, {k: v for k, v in event.fields.items() if k != "grave"})
                 self._asked = (event.fields.get("task", ""), event.fields.get("id", ""), event.fields.get("question", ""))
             try:
                 emit(event)
@@ -877,6 +883,7 @@ class Session:
             picture=self._voice_picture,
             progress=progress,
             question=self._open_question,
+            grave=lambda: self._asked_grave,
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,

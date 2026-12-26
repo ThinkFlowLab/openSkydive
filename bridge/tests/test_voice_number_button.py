@@ -258,15 +258,19 @@ async def beside_a_card(answers=True):
     return app
 
 
-async def test_a_yes_said_beside_a_steps_question_is_for_neither_and_a_second_one_is_for_the_step():
+async def test_a_yes_said_beside_a_steps_question_is_for_neither_however_often():
     app = await beside_a_card()
     await app.speak("yes")
     await app.backend.says(allows(True, "yes"), LiveEvent("turn_done"))
     assert not app.of("voice_answer") and not app.of("voice_steer") and waits(app)
-    assert alert(app).code == "voiceSaid.numberWaits"  # the bar shows the step's question, and this under it
+    assert alert(app).code == "voiceSaid.twoQuestions"
     await app.speak("yes")
     await app.backend.says(allows(True, "yes"), LiveEvent("turn_done"))
-    assert [e.fields["allow"] for e in app.of("voice_answer")] == [True] and not app.of("voice_steer") and is_open(app)
+    assert not app.of("voice_answer") and not app.of("voice_steer") and is_open(app)
+    app.live.answer_number(shown(app)["id"], False)  # only the step waits now
+    await app.speak("yes")
+    await app.backend.says(allows(True, "yes"), LiveEvent("turn_done"))
+    assert [e.fields["allow"] for e in app.of("voice_answer")] == [True] and not app.of("voice_steer")
     await app.session.close()
 
 
@@ -728,7 +732,7 @@ async def test_a_yes_settles_what_was_lost_before_it():
 
 
 # --- pages without the button -------------------------------------------------------------------------------------
-async def test_a_page_that_does_not_show_it_gets_todays_notice():
+async def test_a_page_that_does_not_show_it_gets_it_as_a_notice():
     app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW), backend=Responds)
     await app.voice_on(ui=["confirm_picture"])
     await app.start()
@@ -736,8 +740,9 @@ async def test_a_page_that_does_not_show_it_gets_todays_notice():
     assert not app.of("voice_number") and alert(app) == read_back(PAY)
     told = len(app.of("voice_alert"))
     await says(app, "Evet.", "", ear("ack", "Evet."))
+    assert alert(app).startswith(NOT_SENT) and len(app.of("voice_alert")) == told + 1  # never given up in silence
     await says(app, "yes", "yes", ear("ack", "yes"))
-    assert not app.of("voice_number") and len(app.of("voice_alert")) == told
+    assert not app.of("voice_number") and len(app.of("voice_alert")) == told + 1
     await app.session.close()
 
 
@@ -746,7 +751,7 @@ async def test_a_page_that_does_not_show_it_is_told_to_say_a_lost_answer_again()
     await app.voice_on()
     await asks(app, name="start_task")
     await says(app, "Evet.", "")
-    assert alert(app).code == "voiceSaid.sayAgain"
+    assert [e.fields["text"].code for e in app.of("voice_alert")][-2:] == ["voiceSaid.sayAgain", "voiceSaid.notSent"]
     await app.session.close()
 
 
