@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from openskydive_bridge import code_check, code_loop, instant, session as session_mod
+from openskydive_bridge import code_check, code_loop, instant, instant_agent, session as session_mod
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import (
@@ -317,14 +317,6 @@ def test_windows_finds_the_window_by_its_program(cached):
     assert target_matches(step.target, chrome, EveryApp()) is None
 
 
-def test_private_mode_keeps_the_name_that_was_shared():
-    chrome = Target("Google Chrome", window=42, title="Docs - Google Chrome", program="chrome")
-    step = plan("next tab", target=chrome, scope=OneApp("Google Chrome"), platform="win32")
-    assert step is not None
-    assert 'computer.app("Google Chrome")' in step.code
-    assert OneApp("Google Chrome").refusal(step.code) is None
-
-
 @pytest.mark.parametrize("cached", (None, (3, 7)))
 @pytest.mark.parametrize("words", ("next tab", "zoom in"))
 def test_windows_asks_the_driver_for_real_keys(words, cached):
@@ -354,10 +346,47 @@ def test_windows_leaves_it_to_the_agent_where_real_keys_cannot_go(monkeypatch, c
     assert built("win32") is None and built("darwin") is not None
 
 
-def test_private_mode_does_not_ask_for_real_keys():
+def test_private_mode_uses_no_real_keys_and_leaves_it_to_the_agent_on_windows():
     chrome = Target("Google Chrome", window=42, title="Docs - Google Chrome", program="chrome")
-    step = plan("next tab", target=chrome, scope=OneApp("Google Chrome"), platform="win32")
-    assert step is not None and not step.real_keys and "real_keys" not in step.code
+    assert plan("next tab", target=chrome, scope=OneApp("Google Chrome"), platform="win32") is None
+    step = plan("next tab", target=chrome, scope=OneApp("Google Chrome"), platform="darwin")
+    assert step is not None and 'computer.app("Google Chrome")' in step.code and not step.real_keys
+
+
+REFUSED = "real keys go only to a browser window that is in front; the key was not sent\nEffect: none"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("told, for_the_agent", ((REFUSED, True), ("driver exited", False)))
+async def test_a_key_that_the_driver_did_not_send_is_for_the_agent(told, for_the_agent):
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, FakeDesktop(is_error=True, error_text=told), events)
+    await session.handle(Command("start", {"task": "t", "text": "next tab", "mode": "act"}))
+    await _wait_for(events, "done" if for_the_agent else "failed")
+    await session.close()
+    assert len(planner.queries) == int(for_the_agent)
+
+
+@pytest.mark.parametrize("told, sent_nothing", (
+    (REFUSED, True),
+    ("key sent, the window went away\nEffect: possible", False),
+    (f"{instant.MARKER_PRESSED}\nthe list of windows failed\nEffect: none", False),
+))
+def test_only_a_key_that_was_never_sent_goes_to_the_agent(told, sent_nothing):
+    step = plan("next tab", target=Target("Safari", window=7), scope=EveryApp(), platform="darwin")
+    failure = instant_agent._failure(step, ({"type": "text", "text": told},))
+    assert isinstance(failure, instant_agent.WindowNotFound) is sent_nothing
+
+
+@pytest.mark.parametrize("cached", (None, (3, 7)))
+@pytest.mark.parametrize("words", ("next tab", "zoom in"))
+def test_the_script_says_that_it_pressed_right_after_the_press(words, cached):
+    chrome = Target("Google Chrome", window=42, title="Docs - Google Chrome", program="chrome")
+    step = build_step(match(words), target=chrome, scope=EveryApp(), platform="win32", cached_binding=cached)
+    lines = [line.strip() for line in step.code.splitlines()]
+    press = next(n for n, line in enumerate(lines) if ".press_key(" in line)
+    assert lines[press + 1] == f'print("{instant.MARKER_PRESSED}")'
 
 
 def test_private_mode_scope_and_target_matches():

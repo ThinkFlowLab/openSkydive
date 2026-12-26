@@ -62,6 +62,8 @@ MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
 WINDOW_CACHE_TTL_S = 15.0
+MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
+NOTHING_SENT = "Effect: none"  # in the driver's errors
 
 
 @functools.cache
@@ -526,6 +528,7 @@ def _build_every_app_code(
         "    else:",
         "        t1 = time.perf_counter()",
         f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{options})",
+        f"        print({json.dumps(MARKER_PRESSED)})",
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -582,6 +585,7 @@ def _build_cached_every_app_code(
             "import time",
             "t1 = time.perf_counter()",
             f"computer.app({aid}).press_key({chord_lit}, window={wref}{options})",
+            f"print({json.dumps(MARKER_PRESSED)})",
             "input_ms = (time.perf_counter() - t1) * 1000.0",
             f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
             f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
@@ -593,6 +597,7 @@ def _build_cached_every_app_code(
         f"before = {before_lit}",
         "t1 = time.perf_counter()",
         f"computer.app({aid}).press_key({chord_lit}, window={wref}{options})",
+        f"print({json.dumps(MARKER_PRESSED)})",
         "input_ms = (time.perf_counter() - t1) * 1000.0",
         "t2 = time.perf_counter()",
         f"after = computer.list_windows(app_name={app_lit})",
@@ -642,17 +647,14 @@ def abort_message(code: str, *, cjk: bool = False) -> Message:
     return message.worded(chinese) if cjk else message
 
 
-def _needs_real_keys(platform: str, scope: Scope) -> bool:
-    return platform == "win32" and not isinstance(scope, OneApp)
-
-
 def _takes_shortcuts(app_name: str, platform: str, scope: Scope) -> bool:
-    """False where the driver's messages would press a plain Tab in a browser that is in front."""
+    """False where the driver's messages would press a plain Tab in a browser that is in front: on Windows without real keys,
+    which Private mode does not use."""
     if not is_browser(app_name):
         return False
-    if not _needs_real_keys(platform, scope):
+    if platform != "win32":
         return True
-    return supports_press_key_real_keys() and not background_input(system=platform)
+    return not isinstance(scope, OneApp) and supports_press_key_real_keys() and not background_input(system=platform)
 
 
 def build_step(
@@ -686,7 +688,7 @@ def build_step(
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
     used_cache = False
     skip_observe = False
-    real_keys = _needs_real_keys(plat, scope)
+    real_keys = plat == "win32"
     if isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title)
     else:

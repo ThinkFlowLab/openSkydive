@@ -14,7 +14,9 @@ from .driver import Desktop, run_step
 from .instant import (
     ABORT_PREFIX,
     BINDING_PREFIX,
+    MARKER_PRESSED,
     MARKER_VERIFIED,
+    NOTHING_SENT,
     TIMING_PREFIX,
     InstantStep,
     InstantTiming,
@@ -93,7 +95,15 @@ def _parse_script_timings(content: tuple[Mapping[str, Any], ...]) -> dict[str, f
 
 
 class WindowNotFound(Exception):
-    """The driver lists no such window, so nothing was sent and the request can go to the agent."""
+    """The driver lists no such window or refused the key, so nothing was sent and the request can go to the agent."""
+
+
+def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
+    """``WindowNotFound`` only when the driver says that it sent nothing and the script never came past its key press."""
+    told = _joined_text(content)
+    if MARKER_PRESSED in step.code and NOTHING_SENT in told and MARKER_PRESSED not in told.splitlines():
+        return WindowNotFound("refused")
+    return AgentFailed(_error_text(content))
 
 
 class InstantAgent:
@@ -281,7 +291,7 @@ class InstantAgent:
                 outcome = "error"
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                raise AgentFailed(_error_text(execution.content))
+                raise _failure(step, execution.content)
 
             script_timings = _parse_script_timings(execution.content)
             kind, code = _parse_outcome(execution.content)
