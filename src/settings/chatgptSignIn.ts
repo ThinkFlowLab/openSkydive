@@ -21,7 +21,8 @@ export interface PlanModel {
 }
 
 export interface ChatGPTApi {
-  status(): Promise<PlanStatus>;
+  /** `again`: the person wants it read although they refused the keychain before. */
+  status(again: boolean): Promise<PlanStatus>;
   /** Opens the browser and waits for the person; false when it was cancelled. `another`: not the account from before. */
   signIn(another: boolean): Promise<boolean>;
   cancel(): Promise<void>;
@@ -58,6 +59,8 @@ export class ChatGPTSignIn {
   private busy: "signing in" | "signing out" | null = null;
   /** Whether there is anything to show yet: the status was read, or something was begun. */
   private known = false;
+  /** Whether the keychain gave no answer the last time. */
+  private unread = false;
   /** Whether the last sign-out was not confirmed. */
   private unconfirmed = false;
   /** Whether this was the person's first sign-in: OpenAI asks for a note then. */
@@ -73,8 +76,8 @@ export class ChatGPTSignIn {
   open(): void {
     this.node.replaceChildren(this.status, this.body, this.error);
     this.node.hidden = false;
-    this.api.watch(() => void this.read());
-    void this.read();
+    this.api.watch(() => void this.read(false));
+    void this.read(false);
   }
 
   /** Takes the panel off the page; a sign-in begun here that still waits for the browser ends. Nothing that comes later is shown. */
@@ -83,7 +86,7 @@ export class ChatGPTSignIn {
     this.api.watch(() => {});
     this.asked = {};
     this.now = OUT;
-    this.known = false;
+    this.known = this.unread = false;
     this.node.hidden = true;
     this.body.replaceChildren();
     setText(this.status, "");
@@ -100,21 +103,29 @@ export class ChatGPTSignIn {
     return this.busy === "signing in" || this.now.waiting;
   }
 
-  private async read(): Promise<void> {
+  private async read(again: boolean): Promise<void> {
     if (this.node.hidden) return;
     const mine = (this.asked = {});
     try {
-      const now = await this.api.status();
+      const now = await this.api.status(again);
       if (mine === this.asked) this.take(now);
     } catch (failure) {
-      if (mine === this.asked) this.fail(failure);
+      if (mine !== this.asked) return;
+      this.unread = true;
+      this.fail(failure);
     }
+  }
+
+  private readAgain(): void {
+    setText(this.error, "");
+    void this.read(true);
   }
 
   private take(now: PlanStatus): void {
     const before = this.now;
     this.now = now;
     this.known = true;
+    this.unread = false;
     this.draw();
     if (before.signedIn === now.signedIn && before.plan === now.plan && before.email === now.email) return;
     setText(this.error, "");
@@ -170,7 +181,7 @@ export class ChatGPTSignIn {
       this.busy = null;
       this.fail(failure);
     }
-    await this.read();
+    await this.read(false);
   }
 
   private button(label: string, kind: string, pressed: () => void): HTMLButtonElement {
@@ -185,6 +196,7 @@ export class ChatGPTSignIn {
     const about = el("p", { class: "hint" }, [copy.about]);
     if (this.waits()) return ["", copy.waiting, [this.button(copy.cancel, "btn", () => this.cancel())]];
     if (this.busy === "signing out") return ["", copy.signingOut, []];
+    if (this.unread) return ["", "", [about, this.button(textIn(this.options.locale).onboarding.tryAgain, "btn primary", () => this.readAgain())]];
     const signIn = this.button(copy.continue, "btn primary", () => this.signIn(false));
     const signOut = this.button(copy.signOut, "btn", () => this.signOut());
     if (!now.signedIn) {

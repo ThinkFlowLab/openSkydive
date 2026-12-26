@@ -105,7 +105,7 @@ describe("ChatGPT plan in the model fields", () => {
     await open();
     const all = root.querySelector("form")!.textContent ?? "";
     expect(all.indexOf("no API key")).toBeGreaterThan(-1);
-    expect(all.indexOf("no API key")).toBeLessThan(all.indexOf("Continue with ChatGPT"));
+    expect(all.indexOf("no API key")).toBeLessThan(all.indexOf("Try again"));
     expect([...root.querySelectorAll("[role=alert]")].filter(visible).map((each) => each.textContent).filter((each) => each !== "")).toEqual(["The keychain is locked"]);
   });
 

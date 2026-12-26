@@ -107,9 +107,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   for this sign-in to the app. It writes nothing to a file. It also contacts `auth.openai.com` to renew and to
   sign out, and asks `api.openai.com` which models your plan offers.
   An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
-  The app keeps the sign-in in the system keychain, in entries whose names begin with
-  `OPENSKYDIVE_CHATGPT_`: the account, the token that renews the sign-in for 30 days, and the token for the next hour. The
-  bridge gets only the last one, when a model call needs it. Signing out deletes the tokens, the email address and the account number.
+  The app keeps the sign-in in the system keychain, in the entry `OPENSKYDIVE_CHATGPT`: the account, the token that renews the
+  sign-in for 30 days, and the token for the next hour. On Windows the last one has entries of its own, `OPENSKYDIVE_CHATGPT_0` and on.
+  The app reads the sign-in once and keeps it in memory until it ends. The file `chatgpt.changed` in the settings folder has a random word
+  that tells other copies of the app to read it again. The
+  bridge gets only the token for the next hour, when a model call needs it. Signing out deletes the tokens, the email address and the account number.
   The random ID of this computer and OpenAI's ID for the sign-in stay for the next one.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
   gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with

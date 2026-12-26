@@ -20,7 +20,8 @@ export class FakeChatGPT implements ChatGPTApi {
     this.heard();
   }
   finish = (): void => (this.becomes(this.signedIn), this.end(true));
-  status = async (): Promise<PlanStatus> => {
+  status = async (again: boolean): Promise<PlanStatus> => {
+    if (again) this.calls.push("read again");
     if (this.unreadable !== null) throw this.unreadable;
     return this.now;
   };

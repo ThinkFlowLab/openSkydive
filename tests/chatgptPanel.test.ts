@@ -184,10 +184,17 @@ describe("the ChatGPT sign-in", () => {
     expect(error()).toBe("");
   });
 
-  it("offers the sign-in also when the keychain cannot be read", async () => {
-    plan.unreadable = new CoreError("The keychain is locked");
+  it("offers to try again when the keychain cannot be read, and asks the person anew only then", async () => {
+    plan.unreadable = new CoreError("macOS did not allow it");
     await open();
-    expect([error(), buttons()]).toEqual(["The keychain is locked", ["Continue with ChatGPT"]]);
+    plan.becomes({});
+    await flush();
+    expect([error(), buttons(), plan.calls]).toEqual(["macOS did not allow it", ["Try again"], []]);
+    await press("Try again");
+    expect([error(), buttons(), plan.calls]).toEqual(["macOS did not allow it", ["Try again"], ["read again"]]);
+    plan.unreadable = null;
+    await press("Try again");
+    expect([error(), buttons()]).toEqual(["", ["Continue with ChatGPT"]]);
   });
 
   it("offers nothing until it knows how the sign-in stands, also when it is opened again", async () => {

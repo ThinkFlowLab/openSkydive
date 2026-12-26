@@ -2,6 +2,7 @@
 //! Keys are never written to a file of ours.
 
 use crate::providers::{self, ADDRESS_VARIABLE, PROVIDERS};
+use crate::remembered::KEYCHAIN;
 use crate::said::Said;
 use crate::settings::Settings;
 
@@ -127,12 +128,14 @@ pub struct SystemVault;
 
 impl KeyVault for SystemVault {
     fn get(&self, variable: &str) -> Option<String> {
-        keyring::Entry::new(SERVICE, variable).ok()?.get_password().ok()
+        KEYCHAIN.look_up(variable)
     }
 
     fn set(&self, variable: &str, key: &str) -> Result<(), Said> {
         let entry = keyring::Entry::new(SERVICE, variable).map_err(|e| Said::from(e.to_string()))?;
-        entry.set_password(key).map_err(|e| e.to_string().into())
+        entry.set_password(key).map_err(|e| Said::from(e.to_string()))?;
+        KEYCHAIN.written(variable, key);
+        Ok(())
     }
 }
 
