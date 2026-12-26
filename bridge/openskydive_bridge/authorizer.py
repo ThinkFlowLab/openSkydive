@@ -37,6 +37,7 @@ from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
+from .read_ahead import ahead
 from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
@@ -96,6 +97,7 @@ _LISTED = re.compile(
 _TITLE = re.compile(_QUOTED)
 
 
+@ahead
 def _apps_in(text: str) -> dict[int, tuple[str, tuple[str, ...], int | None]]:
     """The apps an app list shows, by number: name, window titles, and how many windows (None: not said)."""
     listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
@@ -619,7 +621,8 @@ class Authorizer:
         untold, command = (command, None) if isinstance(command, str) else (None, command)
         numbers = element_numbers(code, names)
         apps = self._apps_of(code, names)
-        decision = self._gate.check(title, code, taking_over, risky=risky,
+        not_read = self._labels.not_read(code, numbers.possible, numbers.known)
+        decision = self._gate.check(title, code, taking_over, risky=risky or not_read,
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
@@ -992,7 +995,7 @@ class Authorizer:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         unsure = bool(self.outcome and self.outcome.asking)
-        if self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
+        if self._gate.check(title, code, taking_over, risky=self._labels.not_read(code), label=self._labels.to_ask_about(code),
                             always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True
         return (await self._runs_command(code))[1] is not None

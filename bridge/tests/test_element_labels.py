@@ -353,19 +353,27 @@ def _a_page(pick: random.Random) -> str:
     return "\n".join(lines)
 
 
+def _all_kept(labels: ElementLabels) -> tuple:
+    """Everything the answers for a step are made from, in the order it is let go."""
+    return ([list(table.items()) for table in (labels._task.words, labels._task.risky)], list(labels._menu),
+            sorted(labels._app.items()), labels._apps, labels.highest)
+
+
 @pytest.mark.parametrize("seed", range(4))
 def test_ranges_kept_as_ranges_give_the_labels_that_writing_out_every_number_gives(monkeypatch, seed):
     pick = random.Random(seed)
-    for _ in range(100):
+    for turn in range(100):
         pages, kept = [_a_page(pick) for _ in range(3)], []
+        table = pick.randint(1, 40) if turn % 2 else 5_000  # a small one lets numbers go
+        monkeypatch.setattr(element_labels, "MAX_ELEMENTS", table)
+        monkeypatch.setattr(element_labels, "MAX_RISKY", 2 * table)
         for many in (10**9, 0):
             monkeypatch.setattr(element_labels, "MANY_IN_SETS", many)
             labels = ElementLabels()
             for page in pages:
                 labels.saw(page)
             shown = tree_labels(pages[0])
-            kept.append(([labels.of(f"app.element({n}).click()") for n in range(130)],
-                         {n: list(shown[n]) for n in sorted(shown)}))
+            kept.append((_all_kept(labels), {n: list(shown[n]) for n in sorted(shown)}))
         assert kept[0] == kept[1]
 
 

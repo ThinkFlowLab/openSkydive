@@ -43,12 +43,17 @@ async def on_a_thread(work: Callable[..., T], *given: Any) -> T:
         gone.set()
 
 
+def go_on() -> None:
+    """Ends the work here once nobody waits for its result any more."""
+    gone = _given_up.get()
+    if gone is not None and gone.is_set():
+        raise GivenUp
+
+
 def while_wanted(parts: Iterable[T]) -> Iterator[T]:
     """These parts of a long text, one by one, until nobody waits for the result any more."""
-    gone = _given_up.get()
     for part in parts:
-        if gone is not None and gone.is_set():
-            raise GivenUp
+        go_on()
         yield part
 
 

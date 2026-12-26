@@ -12,11 +12,32 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cached_property
 from typing import Generic, NamedTuple, TypeVar
 
+from .read_ahead import go_on
 from .tree_lines import MAX_DIGITS, Span
 
 T = TypeVar("T")
 _NUMBER = re.compile(rf"(?<!\d)\d{{1,{MAX_DIGITS}}}(?!\d)")
 _KEEP_HELD = 8  # so many units found to have a label already: which have it is kept from then on
+
+
+class TooMuch(Exception):
+    """A text would take more work than any window's does (``Work``)."""
+
+
+class Work:
+    """What reading one tree has taken, in steps of some millionths of a second and some hundred bytes. How a text
+    makes its reading long is up to whoever writes it: every loop counts here, so none goes on past ``most``."""
+
+    def __init__(self, most: int):
+        self._left, self._look_at = most, most
+
+    def take(self, steps: int = 1) -> None:
+        self._left -= steps
+        if self._left < self._look_at:
+            if self._left < 0:
+                raise TooMuch
+            self._look_at = self._left - 1_000
+            go_on()
 
 
 class Units:
@@ -67,13 +88,15 @@ class Label(NamedTuple):
 class Roles:
     """The role each unit was given last."""
 
-    def __init__(self):
+    def __init__(self, work: Work):
+        self._work = work
         self._starts, self._roles = [0], [""]  # each role goes for the units up to the next start
         self.changes = 0
 
     def give(self, first: int, end: int, role: str) -> None:
         after = self.of(end)
         low, high = bisect_left(self._starts, first), bisect_right(self._starts, end)
+        self._work.take(1 + (len(self._starts) - low) // 5_000)  # what stands after it is moved
         self._starts[low:high], self._roles[low:high] = [first, end], [role, after]
         self.changes += 1
 
@@ -116,7 +139,7 @@ def units_of(first: int, bits: int) -> Iterator[int]:
         at = written.find("1", at + 1)
 
 
-def first_labels(lines: Iterable[list[Label]], most: int, units: Units, settled: Marked | None = None,
+def first_labels(lines: Iterable[list[Label]], most: int, units: Units, work: Work, settled: Marked | None = None,
                  but: Mapping[int, object] | None = None) -> dict[int, list[str]]:
     """The first ``most`` different labels of each unit in these lines, but not for the units in ``but`` (of them, those
     that are in a set are in ``settled`` too)."""
@@ -125,6 +148,7 @@ def first_labels(lines: Iterable[list[Label]], most: int, units: Units, settled:
     held: dict[str, Marked] = {}  # by label: units that have it, or need no more
     for line in lines:
         for first, end, words, _ in line:
+            work.take()
             if end == first + 1:
                 if first in but:
                     continue
@@ -139,6 +163,7 @@ def first_labels(lines: Iterable[list[Label]], most: int, units: Units, settled:
                 wanting &= held[words].missing(first, end)
             if not wanting:
                 continue
+            work.take(wanting.bit_count())
             had = 0
             full = 0
             for unit in units_of(first, wanting):
