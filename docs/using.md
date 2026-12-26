@@ -87,15 +87,16 @@ once. openSkydive does ask when reading the open apps fails, and when an open ap
 is open.
 
 On Windows, a program that has a console but shows only a window of its own does not count as an open terminal while
-the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N, Ctrl+T and Ctrl+S are not asked about, except in a
-terminal; other shortcuts that may do more than edit or move still are.
+the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N, Ctrl+T, Ctrl+S and Ctrl+L are not asked about,
+except in a terminal; other shortcuts that may do more than edit or move still are.
 
 On Linux, several lines are pasted into a terminal only when the question showed all of them and you allowed it. Some
 terminal programs run each line as soon as it arrives, and openSkydive cannot stop that midway; the question says so.
 
 On Windows and Linux, search boxes and launchers ask only about what is typed or pasted into them. File Explorer on
 Windows does so while its address bar, one of its menus or one of its dialogs is open. Otherwise it asks only
-about keys that may delete or start a file, undo something or open a menu, so making and naming a folder does not ask.
+about keys that may delete or start a file, undo something or open a menu, so making and naming a folder does not ask,
+and neither does Ctrl+L, which only goes to the address bar: what is typed there does.
 Not covered: Spotlight, a terminal inside a web page or a remote desktop, an app that runs code typed into its own
 window without a terminal (such as IDLE, RStudio or a database tool), and opening a script file by double-clicking it.
 

@@ -15,12 +15,12 @@ from typing import Any, Callable, Mapping, NamedTuple
 from . import code_loop
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import CLEARED_SAID, NAMES_GONE_SAID, Cut, Worker, begin_run, limited, reset_when_held
+from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Aim, Bindings, resolve
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
 from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ,
-                        WINDOW_FOR_KEYS, IdLedger, one_app, plan_app, shows_window)
+                        WINDOW_FOR_KEYS, IdLedger, names_a_window, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -157,6 +157,10 @@ class RealAgent:
                 self._conversation = conversation_id
                 self.ledger.new_conversation()
                 self._worker.names_gone()  # nor were there names it knows
+                self._worker.windows_left_out = False
+            elif new_task and self._leaves_out_earlier():
+                self.ledger.reads_left_out()  # of the tasks before it: a new conversation has none
+                self._worker.windows_left_out = True
             self.ledger.began(new_task)
             keep_names_of = getattr(authorize, "keep_names_of", None)
             if keep_names_of is not None:
@@ -180,7 +184,7 @@ class RealAgent:
                     if old_numbers and not self.ledger.has_read():
                         query = OLD_NUMBERS_NOTE + query
                     elif names_gone and not self.ledger.only_old_numbers():
-                        query = f"{NAMES_GONE_SAID}\n\n{query}"
+                        query = f"{self._worker.names_note()}\n\n{query}"
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
                         and self._clock() - carried[1] <= open_first.CARRY_S):
@@ -302,9 +306,12 @@ class RealAgent:
                    **({"opened": True, "only": hint.only} if opening else {}),
                    **({"cut": True} if preparing.cut else {}), **seen)
         content = _content(output)
+        opened = ok and (sys.platform != "win32" or names_a_window(content))
         if opening and content.strip():
-            content += (open_first.OPENED_NOTE if ok else open_first.UNFINISHED_NOTE).format(app=app)
-        if opening and ok and hint.only:
+            note = (open_first.OPENED_NOTE if opened else open_first.NO_WINDOW_NOTE if ok else
+                    open_first.UNFINISHED_NOTE)
+            content += note.format(app=app)
+        if opening and opened and hint.only:
             self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
         # A reply with nothing in it is not given: some providers refuse an empty tool result.
@@ -325,6 +332,10 @@ class RealAgent:
     def _gives_apps(self) -> bool:
         """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent."""
         return True
+
+    def _leaves_out_earlier(self) -> bool:
+        """Whether a new task's model no longer has the windows that earlier tasks read (earlier_tasks.py)."""
+        return False
 
     async def _task_ended(self) -> None:
         """A task ended as usual: the driver is kept for the next one, without what this one's code left in it."""
@@ -664,7 +675,7 @@ class RealAgent:
         told = not plan_step and self.ledger.notice()
         if not isinstance(outcome, Cut):
             note = self._worker.cleared_note()
-            if told and note == NAMES_GONE_SAID:
+            if told and note is not None and note.startswith(NAMES_GONE):
                 note = CLEARED_SAID  # a new connection meanwhile: the numbers are gone too
             if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
                 self._pictures.given(code, names_before, outcome, session)

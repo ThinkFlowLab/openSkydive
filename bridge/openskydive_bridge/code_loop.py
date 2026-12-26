@@ -479,8 +479,9 @@ CLEARED_SAID = ("Note: the computer_use worker was reset before this call (after
                 "task): Python variables, functions and imports from earlier calls are gone; define again what the "
                 "code uses.")
 # After a task that ended as usual, whose worker is kept for the next one.
-NAMES_GONE_SAID = ("Note: Python variables, functions and imports from before this request are gone; define again what the "
-                   "code uses. App, window and element numbers you were given are as they were.")
+NAMES_GONE = ("Note: Python variables, functions and imports from before this request are gone; define again what the "
+              "code uses.")
+NAMES_GONE_SAID = f"{NAMES_GONE} App, window and element numbers you were given are as they were."
 # A reset the driver did not confirm (review 12-18: it was silent): the model is told with its next call, the user
 # with the task's summary, and the next call first tries the reset again.
 NOT_CLEARED_SAID = ("Note: the driver did not confirm that the computer_use worker was reset (after a pause, a stop "
@@ -697,6 +698,7 @@ class Worker:
         self._keeps = True  # False once Private mode was chosen: nothing read before stays (``let_go``)
         self._due = False  # to be reset when the call under way ends
         self._names_gone = False  # after ``end_task``, not yet said to the model
+        self.windows_left_out = False  # the model of this task no longer has the windows of the ones before it
         self._newest: object | None = None  # the newest reset asked for: only it can confirm that the worker is a new one
         self._started = 0  # calls started in this worker, to tell whether one ran while a reset was under way
         self.idle = False  # the reset under way ends a worker no task used (driver_warm.py): the model is told nothing
@@ -756,9 +758,14 @@ class Worker:
         self._keeps = True
 
     def names_gone(self) -> bool:
-        """Whether the model is still to be told that its names are gone (NAMES_GONE_SAID), once."""
+        """Whether the model is still to be told that its names are gone (``names_note``), once."""
         gone, self._names_gone = self._names_gone, False
         return gone
+
+    def names_note(self) -> str:
+        """What it is told of them. Where the windows that its numbers came from were left out of the conversation
+        (earlier_tasks.py), that note says what holds for the numbers, so this one does not."""
+        return NAMES_GONE if self.windows_left_out else NAMES_GONE_SAID
 
     async def reset(self) -> Any:
         """The driver's reset, as ``limited`` asks for it: a worker it reset is fresh, and the imports earlier calls
@@ -859,7 +866,7 @@ class Worker:
             self._told_model = True
             return NOT_CLEARED_SAID
         if not self._cleared:
-            return NAMES_GONE_SAID if self.names_gone() else None
+            return self.names_note() if self.names_gone() else None
         self._cleared = False
         return CLEARED_SAID
 
