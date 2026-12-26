@@ -30,6 +30,8 @@ Choose **Use workspace from environment** to keep both values and add only a key
 **Save** stores a pasted key in the system keychain. A matching environment variable takes priority; for a
 custom server, only when it is the one in `OPENSKYDIVE_API_BASE`.
 
+**ChatGPT plan** has no key: [sign in with your ChatGPT account](chatgpt-plan.md).
+
 **Ollama** and **LM Studio** start with their address on this computer. To use one that runs on another computer, change
 **Address**. An empty box means the address on this computer again.
 
@@ -55,7 +57,7 @@ a bridge you run on its own) is started with it. Set in your shell profile alone
 menu, it does nothing: the key and the requests go straight to the provider.
 
 The address serves whichever provider with a key is chosen: when you choose another, change it
-or unset it, or that provider's key goes there too. Ollama, LM Studio and Custom server keep their own address.
+or unset it, or that provider's key goes there too. Ollama, LM Studio and Custom server keep their own address, and a ChatGPT plan always goes to OpenAI.
 Cloud voice, Streaming, Qwen Omni and the local Qwen brain do not use the gateway: they go to their own addresses, with the same key
 where the provider is the same. For Gemini Live, `OPENSKYDIVE_GEMINI_URL` names another one ([live voice](live-voice.md)).
 
@@ -64,6 +66,7 @@ where the provider is the same. For Gemini Live, `OPENSKYDIVE_GEMINI_URL` names 
 | OpenRouter (default) | `qwen/qwen4-35b-a3b` | `OPENROUTER_API_KEY` |
 | Anthropic | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
 | OpenAI | `gpt-6.1-terra` | `OPENAI_API_KEY` |
+| [ChatGPT plan](chatgpt-plan.md) | `gpt-6.1-terra`, or the first model your plan offers | none; you sign in |
 | Google | `gemini-4-hydrogen` | `GEMINI_API_KEY` |
 | DeepSeek | `deepseek-flash` | `DEEPSEEK_API_KEY` |
 | Ollama, on this computer | `qwen3.5:9b` | none |
@@ -79,10 +82,11 @@ or more characters, with a digit, after `Bearer`, after `sk-`, or after a name s
 
 ## OpenAI models
 
-openSkydive uses OpenAI's Chat Completions API. From GPT-5.4 on, that API calls tools only with reasoning off, so
+With an OpenAI key, openSkydive uses the Chat Completions API. From GPT-5.4 on, that API calls tools only with reasoning off, so
 openSkydive turns reasoning off for these models. On 2026-12-24, `gpt-6.1-terra` and `gpt-6-luna` read pictures and
 called tools this way, and so did the older `gpt-4.1-mini`, which has no reasoning. A model that cannot turn reasoning
-off, such as GPT-6.1 Sol or GPT-6 Astra, does not work here yet.
+off, such as GPT-6.1 Sol or GPT-6 Astra, does not work with an OpenAI key yet. On a [ChatGPT plan](chatgpt-plan.md), `gpt-6.3-astra` answered with
+function calls in our test.
 
 A gateway in front of OpenAI must accept `max_completion_tokens`. A **Custom server** is sent `max_tokens`: for OpenAI's
 own API, choose **OpenAI**.
