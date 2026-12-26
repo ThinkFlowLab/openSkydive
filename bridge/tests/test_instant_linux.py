@@ -134,6 +134,9 @@ class Display:
         self._of = {"_NET_SUPPORTED": [5], "_NET_ACTIVE_WINDOW": [9], "_NET_WM_PID": [42], "WM_CLASS": ["google-chrome", "Google-chrome"],
                     "_NET_WM_NAME": [HI], **changed}
 
+    def now_active(self, pid: int) -> None:
+        self._of["_NET_WM_PID"] = [pid]
+
     def atom(self, name: str) -> int:
         return 5
 
@@ -162,6 +165,23 @@ def test_the_window_in_front_comes_with_its_class_and_title(monkeypatch):
 def test_what_the_window_does_not_say_is_unknown(monkeypatch, changed, class_and_title):
     target = in_front(monkeypatch, **changed)
     assert (target.program, target.title) == class_and_title
+
+
+@pytest.mark.parametrize("looks, found", ((1, True), (11, True), (12, False), (10_000, False)))
+def test_the_bar_is_given_time_to_hand_the_keyboard_back(monkeypatch, looks, found):
+    """The app gives it back as the request begins; a browser that does not get it is no target."""
+    display, slept = Display(_NET_WM_PID=[7]), []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) == looks:
+            display.now_active(42)
+
+    monkeypatch.setattr("time.sleep", sleep)
+    monkeypatch.setattr(x11, "open_display", lambda: display)
+    monkeypatch.setattr(instant, "_linux_program", {7: "openskydive", 42: "chrome"}.get)
+    assert instant.desktop_target_reader("linux", None)() == (CHROME if found else None)
+    assert sum(slept) < session_mod.TARGET_READ_TIMEOUT_S
 
 
 @pytest.mark.parametrize("program, changed", (

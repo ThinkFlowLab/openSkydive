@@ -5,7 +5,7 @@ pub trait FrontApp {
     type Handle: Copy;
     /// The app in front, unless it is this one.
     fn frontmost(&self) -> Option<Self::Handle>;
-    /// Whether that app has the keyboard now.
+    /// Whether that app has the keyboard now, or on Linux was given it: the window manager does that a moment later.
     fn activate(&self, handle: Self::Handle) -> bool;
     /// The app's name as the person sees it, where the platform says.
     fn name(&self, handle: Self::Handle) -> Option<String>;
@@ -48,6 +48,8 @@ impl<P: FrontApp> FocusMemo<P> {
 pub type SystemFocus = FocusMemo<platform::System>;
 
 pub fn system_focus() -> SystemFocus {
+    #[cfg(target_os = "linux")]
+    platform::watch();
     FocusMemo::new(platform::System)
 }
 
@@ -210,20 +212,130 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+/// Whether a window on the workspace `on` is on the one that is `shown`. A window without one is on them all, as is one that says so.
+#[cfg(any(target_os = "linux", test))]
+fn on_this_workspace(on: Option<u32>, shown: Option<u32>) -> bool {
+    on.is_none() || on == Some(u32::MAX) || on == shown
+}
+
+#[cfg(target_os = "linux")]
 mod platform {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use x11rb::connection::Connection;
+    use x11rb::errors::{ReplyError, ReplyOrIdError};
+    use x11rb::protocol::xproto::{
+        AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt, EventMask, Window,
+    };
+    use x11rb::protocol::Event;
+    use x11rb::rust_connection::RustConnection;
+
+    use crate::doctor::{linux_session, LinuxSession};
+
+    /// The window of another app that was active last, or 0. A click on the bar makes the bar the active one before anybody asks.
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    /// The value for a request that a person made, as a taskbar's is: window managers may refuse an app that asks for itself.
+    const ASKED_BY_THE_PERSON: u32 = 2;
+
+    x11rb::atom_manager! {
+        Atoms: AtomsCookie {
+            _NET_ACTIVE_WINDOW, _NET_CURRENT_DESKTOP, _NET_WM_DESKTOP, _NET_WM_PID, _NET_WM_STATE, _NET_WM_STATE_HIDDEN,
+        }
+    }
+
+    struct Screen {
+        connection: RustConnection,
+        root: Window,
+        atoms: Atoms,
+    }
+
+    impl Screen {
+        fn open() -> Result<Self, Box<dyn std::error::Error>> {
+            let (connection, number) = x11rb::connect(None)?;
+            let root = connection.setup().roots[number].root;
+            let atoms = Atoms::new(&connection)?.reply()?;
+            Ok(Self { connection, root, atoms })
+        }
+
+        /// The numbers in a property of the window; none when it has no such property, an error when it is gone.
+        fn numbers(&self, window: Window, property: u32) -> Result<Vec<u32>, ReplyError> {
+            let found = self.connection.get_property(false, window, property, AtomEnum::ANY, 0, 1024)?.reply()?;
+            Ok(found.value32().map(Iterator::collect).unwrap_or_default())
+        }
+
+        /// The active window, unless it is one of ours.
+        fn active(&self) -> Result<Option<Window>, ReplyError> {
+            let Some(&window) = self.numbers(self.root, self.atoms._NET_ACTIVE_WINDOW)?.first().filter(|&&window| window != 0) else {
+                return Ok(None);
+            };
+            let ours = self.numbers(window, self.atoms._NET_WM_PID)?.first() == Some(&std::process::id());
+            Ok((!ours).then_some(window))
+        }
+
+        /// Keeps ``LAST`` until the connection ends.
+        fn watch(&self) -> Result<(), ReplyOrIdError> {
+            let changes = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+            self.connection.change_window_attributes(self.root, &changes)?.check()?;
+            loop {
+                if let Ok(Some(window)) = self.active() {
+                    LAST.store(window, Ordering::Relaxed);
+                }
+                while !matches!(self.connection.wait_for_event()?, Event::PropertyNotify(change) if change.atom == self.atoms._NET_ACTIVE_WINDOW) {}
+            }
+        }
+
+        fn activate(&self, window: Window) -> Result<bool, ReplyError> {
+            let state = self.numbers(window, self.atoms._NET_WM_STATE)?;
+            let on = self.numbers(window, self.atoms._NET_WM_DESKTOP)?;
+            let shown = self.numbers(self.root, self.atoms._NET_CURRENT_DESKTOP)?;
+            if state.contains(&self.atoms._NET_WM_STATE_HIDDEN) || !super::on_this_workspace(on.first().copied(), shown.first().copied()) {
+                return Ok(false);
+            }
+            let request = ClientMessageEvent::new(32, window, self.atoms._NET_ACTIVE_WINDOW, [ASKED_BY_THE_PERSON, x11rb::CURRENT_TIME, 0, 0, 0]);
+            let to_the_manager = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+            self.connection.send_event(false, self.root, to_the_manager, request)?.check()?;
+            Ok(true)
+        }
+    }
+
+    /// Whether the desktop is one where the active window can be told: not under Wayland, whose own windows X does not know.
+    fn on_x11() -> bool {
+        let var = |name: &str| std::env::var(name).ok();
+        let (session, wayland, display) = (var("XDG_SESSION_TYPE"), var("WAYLAND_DISPLAY"), var("DISPLAY"));
+        matches!(linux_session(session.as_deref(), wayland.as_deref(), display.as_deref()), LinuxSession::X11)
+    }
+
+    fn keep_last() {
+        let watched = Screen::open().and_then(|screen| Ok(screen.watch()?));
+        LAST.store(0, Ordering::Relaxed);
+        if let Err(error) = watched {
+            eprintln!("openSkydive: cannot tell which app has the keyboard: {error}");
+        }
+    }
+
+    /// From here on the app that was active last is known.
+    pub fn watch() {
+        if on_x11() {
+            std::thread::spawn(keep_last);
+        }
+    }
+
     #[derive(Clone, Copy)]
     pub struct System;
 
     impl super::FrontApp for System {
-        type Handle = ();
-        fn frontmost(&self) -> Option<()> {
-            None
+        type Handle = Window;
+
+        fn frontmost(&self) -> Option<Window> {
+            Some(LAST.load(Ordering::Relaxed)).filter(|&window| window != 0)
         }
-        fn activate(&self, _: ()) -> bool {
-            true
+
+        /// Not a window that was closed or minimized since, nor one on another workspace.
+        fn activate(&self, window: Window) -> bool {
+            Screen::open().is_ok_and(|screen| screen.activate(window).unwrap_or(false))
         }
-        fn name(&self, _: ()) -> Option<String> {
+
+        fn name(&self, _: Window) -> Option<String> {
             None
         }
     }
@@ -331,6 +443,13 @@ mod tests {
             memo.remember();
             *desk.front.borrow_mut() = None;
             assert_eq!(memo.restore(), !refuses);
+        }
+    }
+
+    #[test]
+    fn a_window_on_another_workspace_is_told_from_one_that_is_here() {
+        for (on, shown, here) in [(Some(0), Some(0), true), (Some(1), Some(0), false), (Some(u32::MAX), Some(3), true), (None, Some(3), true), (Some(1), None, false)] {
+            assert_eq!(on_this_workspace(on, shown), here, "{on:?} {shown:?}");
         }
     }
 

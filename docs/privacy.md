@@ -216,6 +216,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   keyboard was used, which mouse buttons are down and how far the wheel has turned, to tell your input from the agent's.
   It does not listen to your keys and cannot learn here which key it was. It keeps only the last answer, in memory; it is
   not logged and not sent. The same setting turns it off.
+- **Which window you were in last (Linux with X11):** while it runs, openSkydive keeps the number that the X server gives the active window, to
+  give the keyboard back to it after you used the bar. It is kept in memory only, not logged and not sent.
 - **When your keyboard and mouse were used (macOS):** each time a task starts or goes on, also one started aloud or by
   another agent, openSkydive asks macOS how long ago the left mouse button and the keyboard were last used, to tell whether a
   click of yours did it. After such a click it asks the same of keys, mouse buttons and the wheel, for up to 8 seconds, so

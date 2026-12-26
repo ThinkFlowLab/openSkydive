@@ -288,9 +288,10 @@ that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark th
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
 
-On Linux the commands need an X11 session, and a browser that shows the title of its window. While openSkydive's own bar has the keyboard, as
-right after you typed the request there, and in Private mode, the request goes to the model. So it does with a browser that runs with accessibility on,
-as for a screen reader: the driver then names its window in another way. In Background mode each command asks first.
+On Linux the commands need an X11 session, and a browser that shows the title of its window. A command that you type into the bar is for the
+window you were in before. When that window was minimized meanwhile or is on another workspace, and in Private mode, the request goes to the
+model. So it does with a browser that runs with accessibility on, as for a screen reader: the driver then names its window in another way. In
+Background mode each command asks first.
 
 Scrolling presses the page's own keys (Page Down, the arrows, Home and End). In a text field, a list or a slider that has the
 keyboard, they move there or change its value, and the page does not scroll. On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`

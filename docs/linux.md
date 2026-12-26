@@ -32,6 +32,8 @@ apps run there, and on macOS so does the permission check. The check of patch 00
 
 What differs on Linux:
 
+- When you send a request from the bar, openSkydive asks the window manager to give the keyboard back to the window you were in, as on the
+  other systems. It does not when that window was minimized meanwhile or is on another workspace.
 - In Background mode, openSkydive asks before every step that clicks or types. The Linux driver may bring the app to the
   front and use the real mouse and keyboard for such a step, and does not say so beforehand.
 - The overlay can appear in the agent's screenshots. Tauri can't hide a window from screen capture on Linux.

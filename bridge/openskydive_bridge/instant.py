@@ -22,12 +22,13 @@ import re
 import socket
 import subprocess
 import sys
+import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import code_check, commands, driver_patches
+from . import code_check, commands, driver_patches, x11
 from .commands.shortcut import Shortcut, shown_keys
 from .driver_options import background_input
 from .foreground import (
@@ -62,6 +63,7 @@ TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
 WINDOW_CACHE_TTL_S = 15.0
 RETRY_AFTER_S = 0.3
+BAR_LOOKS_EVERY_S = 0.025  # ten times, within the time that Session gives a target reader
 MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
 NOTHING_SENT = "Effect: none"  # a line of its own in the driver's errors
 
@@ -1102,9 +1104,28 @@ def _linux_program(pid: int) -> str | None:
         return None
 
 
-def _linux_target_reader() -> TargetReader | None:
-    from . import x11
+def _active_x11_window(display: x11.Display, local_host: str) -> Target | None:
+    try:
+        active = display.cardinals(display.root, "_NET_ACTIVE_WINDOW")
+        if not active or not active[0]:
+            return None
+        win_id = int(active[0])
+        machine = display.text(win_id, "WM_CLIENT_MACHINE")
+        if machine is not None and _short_host(machine) != local_host:
+            return None
+        pids = display.cardinals(win_id, "_NET_WM_PID")
+        if not pids or not (0 < pids[0] < 2 ** 31):
+            return None
+        name = _linux_program(int(pids[0]))
+        if name is None:
+            return None
+        return Target(app=name, window=win_id, title="".join(display.texts(win_id, "_NET_WM_NAME")).strip() or None,
+                      program=next(reversed(display.texts(win_id, "WM_CLASS")), None))
+    except (OSError, ValueError):
+        return None
 
+
+def _linux_target_reader() -> TargetReader | None:
     display = x11.open_display()
     if display is None:
         return None
@@ -1118,24 +1139,13 @@ def _linux_target_reader() -> TargetReader | None:
     local_host = _short_host(socket.gethostname())
 
     def read() -> Target | None:
-        try:
-            active = display.cardinals(display.root, "_NET_ACTIVE_WINDOW")
-            if not active or not active[0]:
-                return None
-            win_id = int(active[0])
-            machine = display.text(win_id, "WM_CLIENT_MACHINE")
-            if machine is not None and _short_host(machine) != local_host:
-                return None
-            pids = display.cardinals(win_id, "_NET_WM_PID")
-            if not pids or not (0 < pids[0] < 2 ** 31):
-                return None
-            name = _linux_program(int(pids[0]))
-            if name is None or name.casefold() == OWN_PROGRAM:
-                return None
-            return Target(app=name, window=win_id, title="".join(display.texts(win_id, "_NET_WM_NAME")).strip() or None,
-                          program=next(reversed(display.texts(win_id, "WM_CLASS")), None))
-        except (OSError, ValueError):
-            return None
+        """The active window. The app gives the keyboard back as a typed request begins, so its own bar is waited out."""
+        for wait in (0.0, *[BAR_LOOKS_EVERY_S] * 10):
+            time.sleep(wait)
+            target = _active_x11_window(display, local_host)
+            if target is None or target.app.casefold() != OWN_PROGRAM:
+                return target
+        return None
 
     return read
 
