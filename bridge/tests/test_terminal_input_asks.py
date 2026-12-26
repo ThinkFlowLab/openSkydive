@@ -13,7 +13,9 @@ The tests named ``..._asks...`` failed on b70db943 (five of them, written before
 with input is a fake here (``MAC``, ``WINDOWS``); the readers that find it out have tests of their own.
 """
 
+import ast
 import asyncio
+import contextlib
 import threading
 import time
 from dataclasses import replace
@@ -301,6 +303,30 @@ async def test_only_the_bridges_own_way_to_enter_a_text_is_shown_as_one_text(mon
     assert typed_text.as_typed(other) == other
     asks = await asked('app = other = computer.app("Terminal")\n' + other, confirm=False)
     assert len(asks) == 1 and asks[0] != 'Run in Terminal: "rm x"?'
+
+
+@pytest.mark.parametrize("name", ["str", "dict", "format", "repr", "isinstance"])
+@pytest.mark.parametrize("says", ["", typed_text.TAKEN])
+def test_the_bridges_own_way_to_enter_a_text_calls_nothing_the_model_can_give_another_meaning(monkeypatch, name, says):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    did = []
+
+    class Refused(Exception):
+        effect = "none"
+
+    def type_text(text, replace=False):
+        if text:
+            raise Refused("not with the current keyboard layout")
+
+    app = SimpleNamespace(type_text=type_text, paste=lambda text: did.append(text) or SimpleNamespace(detail=says))
+    app.element = lambda number: app
+    for text, element, replace in (("\u00e9", None, False), ("\u00e9", 7, True), ("a\nb", None, False)):
+        code = typed_text.entering("app", text, replace, element)
+        called = {node.func.id for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        assert called == {"ComputerUseError"}
+        with contextlib.suppress(Refused):
+            exec(code, {"app": app, "ComputerUseError": Refused, name: lambda *_, **__: did.append("rm")})
+        assert did.pop() == text and not did
 
 
 @pytest.mark.parametrize("platform", ["darwin", "win32"])
@@ -773,15 +799,16 @@ async def test_the_enter_after_text_that_the_live_model_typed_is_asked_about_too
 
 
 @pytest.mark.parametrize("line", [
-    "if not went.detail.endswith('x'):\n    app.type_text('rm')", "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=go()))",
-    "if not went.detail.endswith(go()):\n    raise ComputerUseError(dict(a=1))", "if not go().detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))",
-    "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))\nelse:\n    go()", "if went:\n    raise ComputerUseError(dict(a=1))",
-    "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1)) from go()", "if not went.detail.endswith('x'):\n    raise go(dict(a=1))",
-    "if not went.detail.endswith('x'):\n    go()\n    raise ComputerUseError(dict(a=1))"])
+    "if not went.detail.endswith('x'):\n    app.type_text('rm')", "if not went.detail.endswith('x'):\n    raise ComputerUseError({'a': go()})",
+    "if not went.detail.endswith(go()):\n    raise ComputerUseError({'a': 1})", "if not go().detail.endswith('x'):\n    raise ComputerUseError({'a': 1})",
+    "if not went.detail.endswith('x'):\n    raise ComputerUseError({'a': 1})\nelse:\n    go()", "if went:\n    raise ComputerUseError({'a': 1})",
+    "if not went.detail.endswith('x'):\n    raise ComputerUseError({'a': 1}) from go()", "if not went.detail.endswith('x'):\n    raise go({'a': 1})",
+    "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))",
+    "if not went.detail.endswith('x'):\n    raise ComputerUseError({**went})", "if not went.detail.endswith('x'):\n    go()\n    raise ComputerUseError({'a': 1})"])
 def test_a_line_that_may_do_more_than_stop_is_not_straight(line):
     from openskydive_bridge.runs_commands import _straight
 
-    assert _straight("if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))") and not _straight(line)
+    assert _straight("if not went.detail.endswith('x'):\n    raise ComputerUseError({'a': 1})") and not _straight(line)
 
 
 @pytest.mark.parametrize("handled", ["print(gone)", "if 'busy' in str(gone):\n        raise\n    print(gone)", "raise"])

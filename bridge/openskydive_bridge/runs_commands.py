@@ -418,9 +418,9 @@ def _only_stops(line: ast.stmt) -> bool:
     match line:
         case ast.If(test=ast.UnaryOp(op=ast.Not(), operand=ast.Call(
                         func=ast.Attribute(value=ast.Attribute(value=ast.Name(), attr="detail"), attr="endswith"), args=[ast.Constant()], keywords=[])),
-                    body=[ast.Raise(exc=ast.Call(func=ast.Name(id="ComputerUseError"), args=[ast.Call(
-                        func=ast.Name(id="dict"), args=[], keywords=said)], keywords=[]), cause=None)], orelse=[]):
-            return all(isinstance(word.value, ast.Constant) for word in said)
+                    body=[ast.Raise(exc=ast.Call(func=ast.Name(id="ComputerUseError"), args=[ast.Dict(keys=keys, values=values)],
+                                                 keywords=[]), cause=None)], orelse=[]):
+            return all(isinstance(word, ast.Constant) for word in (*keys, *values))
     return False
 
 
