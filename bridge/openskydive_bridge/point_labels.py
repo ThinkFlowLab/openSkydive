@@ -9,10 +9,8 @@ The driver takes a written point in its newest picture of the app, which this re
 picture given to the model shows, the app or one window; nothing is read without such a picture, and the call does not run
 when the windows in the new one or its size differ.
 
-A text that cannot be read (no recognition on this computer, a failed or slow read, no text there) leaves the call as it
-was judged without this check. Not covered: an app or a point that the code does not write out, an app written another way
-than in the call that gave the picture, a window that no picture of that call shows, a call after one with a picture for
-each of several windows, a text that an earlier click of the call changes, ``run_plan``, and a sign with no words.
+A text that cannot be read (no recognition on this computer, a failed read, no text there) leaves the call as it was
+judged without this check. After a read cut short, the task goes on without it. docs/using.md lists what is not covered.
 """
 
 import asyncio
@@ -27,7 +25,7 @@ from .point_check import check_code, new_mark, parse, text_at
 from .screen_text import Recognizer, filled
 from .window_frames import Frame, _field, frame_from_result
 
-# Seconds for all of one call's reads. A read cut short costs the worker its names, so this is well over a usual read.
+# Seconds for all of one call's reads. A read cut short costs the worker its names and pictures: the call's click fails.
 READ_TIMEOUT = 8.0
 MOVED = ("Not run: the app's window is not the one, or not the size, in the picture you were last given, so the point may be "
          "somewhere else now. Read the app again with a picture and take the point from it.")
@@ -132,11 +130,13 @@ class GivenPictures:
 
 
 class PointLabels:
-    """``given``: the last pictures the model has of an app. ``recognize``: reads the text where the driver cannot."""
+    """``given``: the last pictures the model has of an app. ``recognize``: reads the text where the driver cannot.
+    ``cut_short``: told of a read that ``READ_TIMEOUT`` ended."""
 
     def __init__(self, look: Look, given: Callable[[int | str], list[Seen]], recognize: Recognizer | None,
-                 mark: Callable[..., None], clock: Callable[[], float]):
-        self._look, self._given, self._recognize, self._mark, self._clock = look, given, recognize, mark, clock
+                 mark: Callable[..., None], clock: Callable[[], float], cut_short: Callable[[], None]):
+        self._look, self._given, self._recognize, self._mark = look, given, recognize, mark
+        self._clock, self._cut_short = clock, cut_short
 
     async def before(self, aims: list[Aim]) -> tuple[str | None, dict[Aim, str]]:
         """Why the call may not run, or None and the text under each point that could be read."""
@@ -146,7 +146,7 @@ class PointLabels:
                 for app in dict.fromkeys(aim.app for aim in aims):
                     await self._read(app, [aim for aim in aims if aim.app == app], texts, left)
         except TimeoutError:  # what was read until then counts
-            pass
+            self._cut_short()
         moved = bool(left)
         self._mark("click_point", points=len(aims), read=len(texts), moved=moved,
                    ms=round((self._clock() - started) * 1000, 1))

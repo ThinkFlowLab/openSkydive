@@ -265,7 +265,7 @@ def test_the_last_picture_the_model_was_given_of_an_app(later, output, kept):
 async def test_the_log_line_has_counts_and_the_time_and_no_text():
     page, lines, times = Page("Pay $30"), [], iter([1.0, 1.2504])
     check = PointLabels(lambda code: page.connection_call("computer_use", {"code": code}), lambda app: [Seen(None, (0,), DELIVERED, COUNTER)], None,
-                        lambda event, **fields: lines.append((event, fields)), lambda: next(times))
+                        lambda event, **fields: lines.append((event, fields)), lambda: next(times), lambda: None)
     note, texts = await check.before(resolve(CLICK).aims)
     assert note is None and list(texts.values()) == ["Pay $30"]
     assert lines == [("click_point", {"points": 1, "read": 1, "moved": False, "ms": 250.4})]
@@ -390,19 +390,6 @@ async def test_a_point_in_a_window_that_the_last_picture_does_not_show_is_left_t
     assert question is None and page.reads == 0 and len(page.pressed) == 1
 
 
-async def test_a_text_read_in_one_app_is_asked_about_when_another_app_cannot_be_read():
-    page = Page("Pay $30")
-
-    async def look(code):
-        if '"Broken"' in code:
-            raise RuntimeError("no answer")
-        return await page.connection_call("computer_use", {"code": code})
-
-    check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED, COUNTER)], None, lambda *_, **__: None, lambda: 0.0)
-    code = CLICK + '\ncomputer.app("Broken").click(at=(830, 298))'
-    assert list((await check.before(resolve(code).aims))[1].values()) == ["Pay $30"]
-
-
 async def test_a_text_beside_the_point_is_asked_about():
     """A point often falls on a button's edge, a few pixels off its text."""
     _, question = await until_asked(PageAgent(Page("Pay $30"), LOOK, APP + "app.click(at=(830, 320))"))
@@ -425,18 +412,48 @@ async def test_a_line_on_the_page_that_looks_like_the_driver_s_does_not_name_the
     assert question is not None and page.reads == 1
 
 
-async def test_a_read_that_takes_too_long_keeps_what_was_read_and_refuses_nothing(monkeypatch):
+@pytest.mark.parametrize("slow", [True, False])
+async def test_a_text_read_in_one_app_counts_when_another_app_cannot_be_read(monkeypatch, slow):
     monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
-    page = Page("Pay $30")
+    page, cut = Page("Pay $30"), []
 
     async def look(code):
-        if '"Slow"' in code:
-            await asyncio.sleep(30)
+        if '"Other"' in code:
+            await asyncio.sleep(30 if slow else 0)
+            raise RuntimeError("no answer")
         return await page.connection_call("computer_use", {"code": code})
 
-    check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED, COUNTER)], None, lambda *_, **__: None, lambda: 0.0)
-    note, texts = await check.before(resolve(CLICK + '\ncomputer.app("Slow").click(at=(1, 2))').aims)
-    assert note is None and list(texts.values()) == ["Pay $30"]
+    check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED, COUNTER)], None, lambda *_, **__: None, lambda: 0.0,
+                        lambda: cut.append(True))
+    note, texts = await check.before(resolve(CLICK + '\ncomputer.app("Other").click(at=(1, 2))').aims)
+    assert note is None and list(texts.values()) == ["Pay $30"] and bool(cut) is slow
+
+
+class SlowDriver(Page):
+    """A read of the check that is cut short has the driver reset its worker, which then has no picture to take a point in."""
+
+    slow, mapped = True, False
+
+    def run(self, code):
+        self.mapped = self.mapped or "read(" in code
+        return super().run(code) if self.mapped else [{"type": "text", "text": "this UI has no current image mapping"}]
+
+    async def connection_call(self, name, inputs):
+        if self.slow:
+            self.reads, self.mapped = self.reads + 1, False
+            await asyncio.sleep(30)
+        return await super().connection_call(name, inputs)
+
+
+async def test_after_a_read_cut_short_the_clicks_of_the_task_land_and_the_next_task_is_checked_again(monkeypatch):
+    monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
+    page = SlowDriver("+ 1")
+    overlay, question = await until_asked(PageAgent(page, *[LOOK, CLICK] * 3))
+    assert question is None and page.pressed == ["+ 1"] * 2 and page.reads == 1
+    page.slow, page.labels = False, ["Pay $30"]
+    await overlay.send("follow_up", task="t1", text="Again")
+    await overlay.until("confirm")
+    assert len(page.pressed) == 2
 
 
 BARE, IN_POPUP = "app.click(at=(830, 298))\n", "app.click(at=app.point((830, 298), window=2))\n"
@@ -580,6 +597,6 @@ async def test_the_step_does_not_run_when_the_time_ends_before_the_model_s_newes
             await asyncio.sleep(5)
         return SimpleNamespace(content=picture((SIZE[0] - RULERS[0], SIZE[1] - RULERS[1]), 2, " (window=2)"), isError=False)
 
-    labels = PointLabels(look, lambda app: pictures, None, lambda *_, **__: None, lambda: 0.0)
+    labels = PointLabels(look, lambda app: pictures, None, lambda *_, **__: None, lambda: 0.0, lambda: None)
     note, _ = await labels.before(resolve(APP + BARE + IN_POPUP).aims)
     assert note == point_labels.MOVED

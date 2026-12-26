@@ -39,7 +39,7 @@ from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, a
 from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
 from .restart import Refresher, with_apps
-from .point_labels import GivenPictures, PointLabels, to_ask_about
+from .point_labels import GivenPictures, PointLabels, Seen, to_ask_about
 from .screen_text import recognizer
 from .screenshot_budget import ScreenshotBudget
 
@@ -130,6 +130,7 @@ class RealAgent:
         self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
         self._conversation: str | None = None  # the last run's
         self._pictures = GivenPictures()
+        self._unchecked_task: Authorize | None = None  # the task whose clicks at a point are no longer read: one read was cut short
         self._bindings = Bindings()  # the app handles earlier calls left in the worker (app_bindings.py)
         self._denied = False  # macOS denied the driver a permission in this task
         self._takes_agreed: bool | None = None  # whether the driver has patch 0047
@@ -550,8 +551,13 @@ class RealAgent:
         recognize = recognizer()
         if recognize is None and sys.platform.startswith("linux"):
             return None
-        return PointLabels(self._bridge_result, lambda app: self._pictures.of(app, self.session), recognize, self._mark,
-                           time.monotonic)
+        return PointLabels(self._bridge_result, self._pictures_of, recognize, self._mark, time.monotonic, self._leave_unchecked)
+
+    def _pictures_of(self, app: int | str) -> list[Seen]:
+        return [] if self._authorize is self._unchecked_task else self._pictures.of(app, self.session)
+
+    def _leave_unchecked(self) -> None:
+        self._unchecked_task = self._authorize
 
     async def _bridge_look(self, code: str, *, judged: bool = False, given: bool = False):
         """A read of the bridge's own on the driver connection, not a step: asked only of ``_may_look``. ``judged``:

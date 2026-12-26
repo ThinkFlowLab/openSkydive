@@ -61,6 +61,7 @@ openSkydive reads the text there, or up to 24 pixels beside it, on your computer
 risky, such as a price. It does not ask in these cases:
 
 - The text cannot be read. On Linux this needs the `local-ocr` extra.
+- One such read took longer than 8 seconds: the clicks of that task are not read any more.
 - The button shows only a picture.
 - The step's code does not write out the point or the app, names the app in another way than the last look did, or is a `run_plan` step.
 - The last pictures the agent was given do not show that window, or there was a separate one for each of several windows.
