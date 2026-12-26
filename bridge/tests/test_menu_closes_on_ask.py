@@ -127,14 +127,49 @@ async def test_after_a_right_click_what_is_not_a_point_is_asked_about_as_before(
     assert len(questions) == 1
 
 
-@pytest.mark.parametrize("then, closed", [
-    ('\napp.press_key("Escape")', True), ('\napp.element(41).click()', True), ('; app.press_key("Escape")', True),
-    ('\nimport time\ntime.sleep(0.5)\napp.read(window=0)', False), ('\n' + RIGHT.partition("\n")[2], False),
-    ('\napp.press_key("Escape")\n' + RIGHT.partition("\n")[2], False)])
-async def test_a_menu_that_the_same_step_closed_again_is_not_open(then, closed):
+SENT = "Action [dispatched]: #1 Window 0 / Element 4 / click. Sent."
+WINDOW = '\nWindow 0: "Notes"; window=0\nTree: full\n\t4 row Paris\n'
+CLICK, ESCAPE, AGAIN = "\napp.element(41).click()", '\napp.press_key("Escape")', "\n" + RIGHT.partition("\n")[2]
+FAILED = "\nComputerUseError: click [Window 0 / Element 41]: element reference expired\nEffect: none"
+BY_NAME = 'app = computer.app("Notes")\nright = ClickOption(button="right")\napp.element(4).click(right)'
+
+
+@pytest.mark.parametrize("code, said, closed", [
+    (RIGHT + ESCAPE, SENT, True), (RIGHT + "; " + ESCAPE.strip(), SENT, True), (RIGHT + ESCAPE.replace("Escape", "esc"), SENT, True),
+    (RIGHT + "\nimport time\ntime.sleep(0.5)" + CLICK, SENT + WINDOW, True), (RIGHT + CLICK, SENT + WINDOW, True),
+    (RIGHT + CLICK, SENT + WINDOW.replace("full", "diff"), True), (BY_NAME + ESCAPE, SENT, True),
+    (BY_NAME + CLICK, SENT + WINDOW, True),
+    (RIGHT, SENT + WINDOW, False), (BY_NAME, SENT + WINDOW, False), (BY_NAME.replace("app.element(4).click(right)", "app.click(right, at=app.point((3, 4), window=0))"), SENT + WINDOW, False),
+    (RIGHT + "\nimport time\ntime.sleep(0.5)\napp.read(window=0)", SENT + WINDOW, False), (RIGHT + AGAIN, SENT + WINDOW, False),
+    (RIGHT + ESCAPE + AGAIN, SENT + WINDOW, False), (BY_NAME + ESCAPE + "\napp.element(5).click(right)", SENT + WINDOW, False),
+    (RIGHT + CLICK, SENT + FAILED, False), (RIGHT + CLICK, SENT + FAILED.replace("none", "possible") + WINDOW, False), (RIGHT + ESCAPE, SENT + FAILED, False),
+    (RIGHT + CLICK, SENT + "\n" + TREE, False), (RIGHT + CLICK, SENT + '\nMenu for window=0: "" (outside read scope)' + WINDOW, False),
+    (RIGHT + CLICK, SENT, False), (RIGHT + CLICK, SENT + "\nTree: unavailable", False), (RIGHT + CLICK, SENT + "\nTree: deferred (18000 elements).", False),
+    (RIGHT + "\napp.scroll(0, 3)", SENT + WINDOW, False), (RIGHT + '\napp.type_text("a")', SENT + WINDOW, False),
+    (RIGHT + '\napp.press_key("Down")', SENT + WINDOW, False), (RIGHT + '\napp.type_text("Escape")', SENT + WINDOW, False),
+    (RIGHT + '\ncomputer.app("Mail").press_key("Escape")', SENT + WINDOW, False), (RIGHT + '\ncomputer.app("Mail").element(9).click()', SENT + WINDOW, False),
+    (RIGHT + '\nif app:\n    app.press_key("Escape")', SENT + WINDOW, False), (RIGHT + '\nkey = "Escape"\napp.press_key(key)', SENT + WINDOW, False)])
+async def test_the_same_step_closed_the_menu_only_by_escape_or_by_a_click_after_which_no_menu_is_shown(code, said, closed):
     authorizer, _, questions = authorizer_for(confirm=True)
-    assert await authorizer("Look at the menu", RIGHT + then) is None
+    assert await authorizer("Look at the menu", code) is None
+    authorizer.step_ended("tool_result", {"result": said})
     assert await authorizer("Delete the note", POINT) == (None if closed else MENU_MAY_CLOSE) and len(questions) == closed
+
+
+async def test_the_menu_stays_open_when_the_step_after_it_did_nothing():
+    authorizer, _, questions = authorizer_for(confirm=True)
+    for code, said in ((RIGHT, SENT), (POINT, FAILED)):
+        assert await authorizer("Pin the note", code) is None
+        authorizer.step_ended("tool_result", {"result": said})
+    assert await authorizer("Delete the note", POINT) == MENU_MAY_CLOSE and questions == []
+
+
+@pytest.mark.parametrize("kind", ["tool_cancelled", "tool_failed"])
+async def test_a_step_that_was_cut_off_did_not_surely_close_the_menu(kind):
+    authorizer, _, questions = authorizer_for(confirm=True)
+    assert await authorizer("Look at the menu", RIGHT + ESCAPE) is None
+    authorizer.step_ended(kind, {"result": SENT})
+    assert await authorizer("Delete the note", POINT) == MENU_MAY_CLOSE and questions == []
 
 
 GONE = "ComputerUseError: click [Window 0 / Element 4]: element reference expired\nEffect: none"

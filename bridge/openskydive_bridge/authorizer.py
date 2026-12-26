@@ -125,6 +125,9 @@ MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu c
                "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
 MENU_MAY_CLOSE = MENU_CLOSES + " If the menu is closed already, press Escape first."
 _RIGHT_CLICK = re.compile(r"ClickOption\([^()\n]*[\"']right[\"']")
+_ESCAPE = re.compile(r"['\"]esc(?:ape)?['\"]", re.I)
+_A_MENU = re.compile(r"^(?:Menu|Popup) for window\b", re.M)
+_TREE_SHOWN = re.compile(r"^Tree: (?:full|diff|unchanged)", re.M)
 _AT_A_POINT = re.compile(r"\.click\([^\n]*\bat\s*=")
 WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (their numbers come from the screen's text "
                     "or from an earlier call), and the app shows buttons the user must be asked about. Write each "
@@ -373,9 +376,22 @@ def quick_element_click(code: str) -> bool:
     return False
 
 
-def _ends_with_a_right_click(code: str) -> bool:
-    _, *after = _RIGHT_CLICK.split(code)
-    return bool(after) and not is_input("".join(re.split(r"[;\n]", after[-1], maxsplit=1)[1:]).strip())
+def _closes_the_menu(code: str) -> str:
+    """How a step with a right click may have closed its menu again: "escape", "click", or "" when that is not sure."""
+    if not _straight(code, waits=True) or len(apps_of(code)) != 1:
+        return ""
+    tree = ast.parse(code)
+    calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and is_input(ast.unparse(node))), key=lambda call: (call.end_lineno, call.end_col_offset))
+    options = {ast.unparse(target) for line in tree.body if isinstance(line, ast.Assign) and _RIGHT_CLICK.search(ast.unparse(line.value))
+               for target in line.targets}
+    after: list[str] = []
+    for call in calls:
+        given = [ast.unparse(value) for value in (*call.args, *(word.value for word in call.keywords))]
+        right = any(_RIGHT_CLICK.search(value) or value in options for value in given)
+        after = [] if right else [*after, "click" if call.func.attr == "click" else
+                                  "escape" if call.func.attr == "press_key" and given and _ESCAPE.fullmatch(given[0]) else ""]
+    return "escape" if "escape" in after else "click" if "click" in after else ""
 
 
 class Authorizer:
@@ -468,6 +484,7 @@ class Authorizer:
         self.app_request = self.app_blocker = ""
         self._menu_in: set = set()
         self._menu_before: set | None = None
+        self._menu_closing = ""
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -651,8 +668,9 @@ class Authorizer:
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         if is_input(code):
-            opens = _ends_with_a_right_click(code)
-            self._menu_before, self._menu_in = (self._menu_in, apps_of(code)) if opens else (None, set())
+            opens = _RIGHT_CLICK.search(code) is not None
+            self._menu_before, self._menu_in = self._menu_in, apps_of(code) if opens else set()
+            self._menu_closing = _closes_the_menu(code) if opens else ""
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         if reading is not None:
@@ -963,14 +981,21 @@ class Authorizer:
         """How many times this run has been held so far (paused, or stopped): work can tell it was."""
         return self._arbiter.epoch
 
+    def _note_menu(self, said: str) -> None:
+        if did_nothing(said):
+            self._menu_in = self._menu_before
+        elif "ComputerUseError" not in said and (self._menu_closing == "escape" or self._menu_closing == "click"
+                                                 and _TREE_SHOWN.search(said) and not _A_MENU.search(said)):
+            self._menu_in = set()
+
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""
         code, self._step = self._step, None
         if code is not None:
             self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
-        if self._menu_before is not None and kind == "tool_result" and did_nothing(result_text(data.get("result"))):
-            self._menu_in = self._menu_before
-        self._menu_before = None
+        if kind == "tool_result" and self._menu_before is not None:
+            self._note_menu(result_text(data.get("result")))
+        self._menu_before, self._menu_closing = None, ""
         if kind == "tool_result":
             self.saw(data.get("result"), added=data.get("added") is True)
             if self._listing:
