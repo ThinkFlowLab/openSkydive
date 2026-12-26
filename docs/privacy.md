@@ -214,7 +214,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
-  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. On Windows, with
+  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. It also holds what some
+  fields said just before and just after the agent typed into them (the next entry says which). On Windows, with
   Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said.
   On Windows it gets the same entry when you open the bar and no task runs, with voice on or off; that one also holds that list of the running apps, without window titles. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
@@ -225,6 +226,17 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
   or size, which can reach many gigabytes, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
   that folder.
+- **What a text field said before the agent typed into it** is kept in memory, so that “undo that” can put it back. For
+  this, openSkydive reads the field once more just before the typing and again after it.
+  - It reads only a field that it was shown, each time it still remembers, as empty or with one short line (the field's line, with its name, has under 200
+    characters). A larger text area or a document is read only while it is empty.
+  - It does not read a field with several lines or a longer text, one whose text it was not shown whole, one marked as a password field,
+    or one named like one.
+  - The driver's own log above gets the text again with each of these reads (up to five for one typing step), up to 4,096 characters each time, and the driver never deletes that log. “Undo that”
+    reads the fields with the same name in that app and types the old text, and the log gets these texts too. Neither the model nor the run logs get them.
+  - In memory it keeps at most 50 fields of your last request, with the old and the new text, the field's name, the app and the window
+    title, and the titles of the other steps. It forgets a text once it is put back, and all of it when you make the next request that may act (a command that needs no model, such as “next tab”, does not count), when you turn Private mode on
+    or off, when you quit, and 10 minutes after the request ended (an undo that is still going on then finishes first).
 - **What the driver keeps in memory:** on macOS and Windows the driver keeps running after a task that ended as usual, so
   that the next task starts at once. It holds the numbers it gave to apps, windows and elements, with what it read about
   them, and openSkydive keeps what these showed. What the task's code stored and the pictures it took are dropped. The rest

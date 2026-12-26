@@ -9,16 +9,26 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import code_check, commands
+from openskydive_bridge import code_check, commands, driver_patches
 from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
+from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import (
-    ABORT_PREFIX, MARKER_SENT, MARKER_VERIFIED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan,
+    ABORT_PREFIX, MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan,
 )
 from openskydive_bridge.plan_steps import unreadable_chord
+from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.session import Session
+from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
 
 MESSAGES = json.loads(Path(commands.__file__).parents[1].joinpath("messages.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(autouse=True)
+def _driver_with_real_keys(monkeypatch):
+    """These tests build Windows steps on every system, also beside a driver that has no patch 0063."""
+    monkeypatch.setattr(driver_patches, "offers_real_keys", lambda: True)
 
 
 @pytest.fixture(params=commands.ALL.values(), ids=lambda command: command.action)
@@ -119,7 +129,7 @@ def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, plat
     step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
     assert step is not None
     sent = [line.strip() for line in step.code.splitlines() if ".press_key(" in line]
-    assert len(sent) == command.times and len(set(sent)) == 1
+    assert len(sent) == command.times and len(set(sent)) == 1  # the first of them may be tried twice (_presses)
     assert json.dumps(command.keys[platform]) in sent[0] and "window=" in sent[0]
     assert not takes_over_input(step.code) and not keys_to_front(step.code) and code_check.check(step.code) is None
 
@@ -206,3 +216,96 @@ def test_an_app_the_linux_driver_cannot_read_gets_no_key():
 ))
 def test_linux_needs_the_class_and_the_title_and_has_no_private_mode(target, scope):
     assert plan("next tab", target=target, scope=scope, platform="linux") is None
+
+
+class Refusing:
+    """A browser window whose driver refuses the first presses, saying each time whether anything was sent."""
+
+    def __init__(self, *errors: str) -> None:
+        self._errors, self.sent, self.tried = list(errors), 0, 0
+
+    def press_key(self, keys: str, **_: object) -> None:
+        self.tried += 1
+        if self._errors and (error := self._errors.pop(0)):
+            raise RuntimeError(error)
+        self.sent += 1
+
+
+UNSENT, PERHAPS = "context is not ready\nEffect: none", "lost the window\nEffect: possible"
+
+
+def pressed(words: str, *errors: str) -> tuple[Refusing, str, str]:
+    """(the window, what the script printed, its error)"""
+    step = build_step(match(words), target=CHROME, scope=EveryApp(), platform="darwin", cached_binding=(3, 4))
+    window, said, error = Refusing(*errors), io.StringIO(), ""
+    computer = SimpleNamespace(app=lambda ref: window, list_windows=lambda app_name: SimpleNamespace(windows=(), stop_reasons=()))
+    with contextlib.redirect_stdout(said):
+        try:
+            exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
+        except RuntimeError as raised:
+            error = str(raised)
+    return window, said.getvalue(), error
+
+
+@pytest.fixture(autouse=True)
+def no_waits(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+
+
+def test_a_first_press_that_sent_nothing_is_tried_once_more():
+    window, said, error = pressed("zoom in", UNSENT)
+    assert (window.sent, error) == (1, "") and MARKER_PRESSED in said.splitlines()
+
+
+@pytest.mark.parametrize("words, errors, tried", (
+    ("zoom in", (UNSENT, UNSENT), 2),
+    ("zoom in", (PERHAPS,), 1),
+    ("scroll down a little", ("", UNSENT), 2),
+))
+def test_a_press_that_may_have_been_sent_is_never_sent_again(words, errors, tried):
+    window, _, error = pressed(words, *errors)
+    assert (window.tried, error) == (tried, errors[-1])
+
+
+@pytest.mark.parametrize("told, handed_over", ((UNSENT, True), ("driver exited", False)))
+@pytest.mark.asyncio
+async def test_the_agent_gets_the_request_only_when_nothing_was_sent(told, handed_over):
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(FakeDesktop(is_error=True, error_text=told), lambda _: None),
+                      scope=EveryApp(), instant=True, instant_target=lambda: CHROME)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": "zoom in", "mode": "act"}))
+    await _wait_for(events, "done" if handed_over else "failed")
+    await session.close()
+    assert len(planner.queries) == int(handed_over)
+
+
+def listed(*titles: str | None, front: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(stop_reasons=(), windows=tuple(
+        SimpleNamespace(app_id=5, window_ref=ref, title=title, app_is_foreground=front) for ref, title in enumerate(titles, 1)))
+
+
+@pytest.mark.parametrize("catalogue, count, sent_to", (
+    (listed("One", "Other"), 2, 1),
+    (listed(None, "One", "Other"), 3, 2),  # the address bar's own window lies over its browser window
+    (listed("One", "Other"), 3, None),  # a window on screen that the driver does not list
+    (listed(None, "One", "Other"), 4, None),
+    (listed(None, "One", "Other"), None, None),
+    (listed(None, "One", "Other", front=False), 3, None),
+))
+def test_a_mac_window_whose_title_is_not_known_is_the_first_one_with_a_title(catalogue, count, sent_to):
+    step = plan("tab 2", target=Target("Google Chrome", 7, title=None, visible_count=count), scope=EveryApp(), platform="darwin")
+    sent, said = [], io.StringIO()
+    app = SimpleNamespace(press_key=lambda keys, *, window, **_: sent.append(window))
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: catalogue)})  # noqa: S102 - our own code
+    assert sent == ([] if sent_to is None else [sent_to])
+    assert (ABORT_PREFIX in said.getvalue()) is (sent_to is None)
+
+
+def test_windows_never_tries_a_press_again():
+    """The permission for the real keyboard ends with the first try; the driver's messages would press the key without Ctrl."""
+    for cached in (None, (3, 4)):
+        step = build_step(match("next tab"), target=CHROME, scope=EveryApp(), platform="win32", cached_binding=cached)
+        assert step.real_keys == "ctrl+tab" and step.code.count(".press_key(") == 1 and "for last in" not in step.code
