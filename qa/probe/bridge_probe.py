@@ -49,7 +49,7 @@ def tried(browser: Browser, out: Path, label: str, private: str | None, prints_n
     model.close()
     for line in (out / f"{label}.bridge.stderr.log").read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith("TOLD"):
-            print("FACT", label, line[:600], flush=True)
+            print("FACT", label, line[:2500], flush=True)
 
 
 def main() -> None:
@@ -58,12 +58,16 @@ def main() -> None:
     out = Path(sys.argv[1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     bridge_task.subprocess = SimpleNamespace(Popen=start, PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT)
-    browser = Browser((), Clock(time.monotonic, time.sleep))
-    words = ("reset zoom", "scroll down", "scroll up")
-    tried(browser, out, "no-log-folder", None, False, words)
-    tried(browser, out, "log-folder", None, True, words)
-    tried(browser, out, "private", "Google Chrome", True, words)
-    browser.close()
+    for label, before in (("first-1", False), ("first-2", False), ("after-import", True)):
+        if before:
+            had = dict(os.environ)
+            import computer_use  # noqa: F401 - what it changes in the environment that the bridge gets
+            from computer_use import Computer  # noqa: F401
+
+            print("FACT environment after the import", {k: v for k, v in os.environ.items() if had.get(k) != v}, flush=True)
+        browser = Browser((), Clock(time.monotonic, time.sleep))
+        tried(browser, out, label, None, True, ("reset zoom", "scroll down", "scroll down", "tab 2", "scroll down", "scroll up"))
+        browser.close()
     os._exit(0)
 
 

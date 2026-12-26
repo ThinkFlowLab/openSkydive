@@ -4,6 +4,21 @@ import sys
 
 from openskydive_bridge import __main__ as bridge, instant, session
 
+unsent = instant._unless_unsent
+instant._unless_unsent = lambda refused: ["print('TOLD first try', repr(str(error)))", *unsent(refused)]
+from openskydive_bridge import instant_agent  # noqa: E402
+
+parse = instant_agent._joined_text
+
+
+def told_text(content):
+    text = parse(content)
+    if "TOLD first try" in text or "Effect: " in text:
+        print("TOLD driver " + repr(text)[:3000], file=sys.stderr, flush=True)
+    return text
+
+
+instant_agent._joined_text = told_text
 build, step = instant.build_step, session.Session._instant_step
 
 
