@@ -1,19 +1,16 @@
-What: what an action's reply says of its window is never longer than it has to be.
-  (1) The changes of a read (Tree: diff) that take more than 4,000 characters are compared with the whole window, which is
+What: the changes of a read (Tree: diff) that take more than 4,000 characters are compared with the whole window, which is
   given instead when it is not longer. After a page load the changes name every new element and every element that is gone.
   Shorter changes stay changes, and so do long ones that are shorter than the window. The window given whole is the base of
   the next changes, as after any whole read.
-  (2) When code reads a window whole (full=True) after an action in the same call, the action's own observation of that
-  window gives its receipt and its picture, and no longer its tree: the later one has all of it. Before, both came when the
-  earlier one had a picture. A tree that the later read does not cover stays, and so does a read that the code asked for.
   When a tree is whole and when it is what changed is otherwise as before: whole on the first read of a window, when nothing
-  given before can be compared with it, and whenever full=True asks for it.
-Default behaviour changed: yes, as (1) and (2) say. No action, receipt, picture or element number is left out.
-Systems: the MCP worker and the read engine's delivery (Python); all three.
+  given before can be compared with it, and whenever full=True asks for it. An action's own observation is given as before
+  beside a whole read in the same call: it may show a message that was gone again by then.
+Default behaviour changed: yes, as said. No action, receipt, picture or element number is left out.
+Systems: the read engine's delivery (Python); all three.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0058)
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
 Upstream: TODO
-Remove when: the pinned commit delivers no tree twice in one call and no changes longer than the window.
+Remove when: the pinned commit gives no changes longer than the window.
 Test: tests/unit_tests/test_text_after_an_action.py
 
 diff --git a/computer_use_engine/interaction/read/delivery/diff/pipeline.py b/computer_use_engine/interaction/read/delivery/diff/pipeline.py
@@ -78,87 +75,16 @@ index 3736e835132b585b39201c1f8e0b326f4a89ddb2..479223eea0b40d0ed637e9054e230fa7
  
      async def _arun(self, value: PlannedDelivery, control: Control) -> str:
          return self._run(value, control)
-diff --git a/interface_adapter/mcp/output.py b/interface_adapter/mcp/output.py
-index c95fb67f4e9772bd1cb38ff1b98e10834a42eef9..237aa49e7e2c2751303b51e2a050285cd5a122f6 100644
---- a/interface_adapter/mcp/output.py
-+++ b/interface_adapter/mcp/output.py
-@@ -459,7 +459,8 @@ class ObservationOutput:
-         self._pending.pop(key, None)
-         self._pending[key] = observation
- 
--    def superseded(self, previous, observation, incoming):
-+    def superseded(self, previous, observation, incoming, *, images=True):
-+        """Whether a later capture has all that an earlier automatic one has; without ``images``, all of its text."""
-         trees = self.presenter.trees(previous)
-         if previous.get("explicitRead") or previous.get("full") or previous["state"].get("preparation"):
-             return False
-@@ -497,7 +498,7 @@ class ObservationOutput:
-         elif self.presenter.key(previous) != self.presenter.key(observation) or previous["view"] != observation["view"]:
-             return False
-         png = previous["state"].get("screenshot")
--        if png is None:
-+        if png is None or not images:
-             return True
-         replacement = observation["state"].get("screenshot")
-         if replacement is png:
-diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index c7c1ffc05a02b73b2d53e30f812e24ab20b1ba9b..eb2a5d1bc89d0e1e6dd4285f6863cf872646494e 100644
---- a/interface_adapter/mcp/runtime.py
-+++ b/interface_adapter/mcp/runtime.py
-@@ -243,6 +243,15 @@ class Runtime:
-                     and run["observations"].superseded(previous["observation"], observation, incoming)
-                 ):
-                     previous["superseded"] = True
-+                elif (
-+                    # A whole tree read after an action gives again what the action's own observation says of the window:
-+                    # only that one's picture is not in it.
-+                    observation.get("full")
-+                    and not previous["pinned"]
-+                    and not previous["superseded"]
-+                    and run["observations"].superseded(previous["observation"], observation, incoming, images=False)
-+                ):
-+                    previous["pictureOnly"] = True
-             entry = {
-                 "kind": "observation",
-                 "observation": observation,
-@@ -296,7 +305,9 @@ class Runtime:
-                         if run["output"].admits(block, reserved=reserved):
-                             self.emit(block)
-                     elif not entry["superseded"]:
--                        self.publish_observation(run, entry["observation"], reserved)
-+                        self.publish_observation(
-+                            run, entry["observation"], reserved, picture_only=entry.get("pictureOnly", False)
-+                        )
-             except Exception as error:  # noqa: BLE001 - retain later receipts, then rethrow the rendering failure
-                 # Rendering an earlier capture must not erase receipts for
-                 # later inputs which already completed in the script.
-@@ -323,7 +334,15 @@ class Runtime:
-             f"\nContinue with {name}.read_details(cursor=page.next) when page.next is set."
-         )
- 
--    def publish_observation(self, run, observation, reserved):
-+    def publish_observation(self, run, observation, reserved, *, picture_only=False):
-+        if picture_only:
-+            # Its tree is not delivered: it is no baseline, and the picture's caption names its window itself.
-+            delivery = observation.get("imageDelivery")
-+            if delivery is not None:
-+                self.emit_image(
-+                    delivery, captured_after_action=observation.get("capturedAfterAction"), reserved=reserved,
-+                )
-+            return
-         gap = observation.get("presentationGap")
-         text = gap or self.presenter.text(observation)
-         delivery = observation.get("imageDelivery")
 diff --git a/tests/unit_tests/test_text_after_an_action.py b/tests/unit_tests/test_text_after_an_action.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..532b8c58f35802f7f8713491a0484122528521cd
+index 0000000000000000000000000000000000000000..5c7fc25cea4a5ca2e3780ef9be631a9d346c47a3
 --- /dev/null
 +++ b/tests/unit_tests/test_text_after_an_action.py
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,132 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
-+"""What an action's reply says of its window: what changed, once, and never more than the whole window."""
++"""What an action's reply says of its window: what changed, and never more than the whole window."""
 +
 +import importlib.util
 +import inspect
@@ -271,12 +197,11 @@ index 0000000000000000000000000000000000000000..532b8c58f35802f7f8713491a0484122
 +    assert "Tree: diff" in text(await call("rows('New', 1)"))
 +
 +
-+async def test_a_whole_read_after_an_action_is_not_given_after_its_changes_too(call):
++async def test_what_an_action_showed_only_for_a_moment_stays_beside_a_whole_read_after_it(call):
++    """An error that is gone again when the code reads the window is said nowhere else."""
 +    await call("observe('Before')")
-+    content = await call("pictured('After')\nobserve('After', full=True, explicit_read=True)")
-+    said = text(content)
-+    assert "Tree: diff" not in said and said.count("After") == 1 and "Unchanged unrelated control" in said
-+    assert [block["type"] for block in content].count("image") == 1  # the action's picture stays
++    said = text(await call("pictured('Error: could not save')\nobserve('After', full=True, explicit_read=True)"))
++    assert "Error: could not save" in said and "After" in said and "Unchanged unrelated control" in said
 +
 +
 +async def test_changes_stay_where_the_whole_read_after_them_does_not_have_them(call):

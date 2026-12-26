@@ -66,7 +66,6 @@ PLANNED_BEFORE = ("Not run: a call before this one in your reply failed, and ope
 _ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
 _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
 _ANY_APP = re.compile(r"computer\.app\b")
-_READ = re.compile(r"\.read\(")
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
 _HEADER_ID = re.compile(r"""Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*"(?: \([^()]*\))?; computer\.app\('([^'\\\n]+)'\)""")
@@ -261,8 +260,10 @@ class IdLedger:
         return all(self._same({app}) & read or ("id", app[1]) in planned.read for app in apps)
 
     def given(self, code: str, text: str) -> None:
-        """A result given to the model: a read that went through, of a whole tree (asked for, or as the session's first
-        read gives it), makes that app's numbers this session's. An apps list names the session's app numbers."""
+        """A result given to the model: a whole tree in it makes that app's numbers this session's, whichever call gave
+        it. A read is not the only one: ``app.reopen()`` ends with the tree of the window it opened (12-26). It cannot be
+        an earlier session's tree, printed again: the code's names end with the session. An apps list names the session's
+        app numbers."""
         self._shown = self._shown or bool(text.strip())
         if text.lstrip()[:200].startswith(_FAILED):
             return
@@ -270,7 +271,7 @@ class IdLedger:
             for number, name in _LISTED.findall(text):
                 self._names[("n", int(number))] = ("s", name.strip().lower())
                 self.app_names.tell(int(number), name)
-        if not _READ.search(code) or not shows_window(text):
+        if not shows_window(text):
             return  # only a whole tree the model was given makes the numbers it shows the model's
         self._read |= ids_of_whole_reads(text)
         apps = apps_of(code)
