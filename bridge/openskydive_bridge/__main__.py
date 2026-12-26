@@ -80,7 +80,7 @@ def _one_session(args):
     return OneSession(env)
 
 
-def _agent(args, session):
+def _agent(args, session, plan_access):
     if args.fake:
         return FakeAgent(DEMO_SCRIPT, step_delay=args.step_delay)
     from .jiuwen_agent import JiuwenAgent, chosen
@@ -93,10 +93,10 @@ def _agent(args, session):
         return Refused(sentence_of(error))
     other_apps = args.private_app is None
     if jiuwen:
-        return JiuwenAgent(_agent_env(args), session.brain if session else None, other_apps=other_apps)
+        return JiuwenAgent(_agent_env(args), session.brain if session else None, other_apps=other_apps, plan_access=plan_access)
     from .real_agent import RealAgent
 
-    return RealAgent(os.environ, other_apps=other_apps)
+    return RealAgent(os.environ, other_apps=other_apps, plan_access=plan_access)
 
 
 def _agent_env(args):
@@ -238,7 +238,8 @@ async def _run(args, redactor: Redactor) -> None:
         print(encode_reply(step, redactor.scrub), file=events, flush=True)
 
     one_session = _one_session(args)
-    agent = _agent(args, one_session)
+    plan_access = PlanAccess(write, time.time)
+    agent = _agent(args, one_session, plan_access)
     desktop = _desktop(args)
     live_voice = _live_voice(args, one_session)
     foreground = None if args.fake else desktop_foreground()
@@ -264,7 +265,7 @@ async def _run(args, redactor: Redactor) -> None:
         instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
         instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
         run_log_folder=None if args.fake else _run_log_folder(),
-        plan_access=PlanAccess(write, time.time),
+        plan_access=plan_access,
     )
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.

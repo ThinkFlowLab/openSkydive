@@ -60,11 +60,12 @@ JIUWEN_BUILD = (
     ("openjiuwen.harness.factory", "apply_deep_agent_parts"),
     ("openjiuwen.harness.factory", "resolve_deep_agent_parts"),
 )
-# The class gemini_client.GeminiOpenAIClient extends and the methods it overrides. A release that renamed one would
-# leave Google's thought signatures unsent, and Google would refuse every Gemini task after its first tool call.
-# tests/test_doctor.py keeps this list in step with the client.
-GEMINI_BASE = ("openjiuwen.core.foundation.llm", "OpenAIModelClient")
-GEMINI_OVERRIDES = ("_parse_response", "_parse_stream_chunk", "_build_request_params")
+# The class that gemini_client.GeminiOpenAIClient and chatgpt_client.ChatGPTClient extend, and the methods they override. A
+# release that renamed one would leave Google's thought signatures unsent, and Google would refuse every Gemini task after its
+# first tool call; a ChatGPT plan's pictures and token would be missing. tests/test_doctor.py keeps these in step with the clients.
+OPENAI_BASE = ("openjiuwen.core.foundation.llm", "OpenAIModelClient")
+OVERRIDES = {"Gemini": ("_parse_response", "_parse_stream_chunk", "_build_request_params"),
+             "ChatGPT": ("invoke", "stream", "_resolved_api_key", "_build_responses_request_body", "_make_responses_transport")}
 PING_TIMEOUT = 20.0
 PING_MAX_TOKENS = 16
 
@@ -104,7 +105,7 @@ def runtime_problem(load: Importer) -> str | None:
         module = _load(module_name, load, failures)
         if module is not None and not hasattr(module, name):
             failures[f"{module_name}.{name}"] = f"ImportError: cannot import name '{name}' from '{module_name}'"
-    _check_gemini_base(load, failures)
+    _check_openai_base(load, failures)
     if failures:
         return _describe(failures)
     if (python := driver_patches.driver_python()) is not None:
@@ -118,8 +119,8 @@ def runtime_problem(load: Importer) -> str | None:
     return Message("setup.helperUnusable", why=reason) if reason else None
 
 
-def _check_gemini_base(load: Importer, failures: dict[str, str]) -> None:
-    module_name, class_name = GEMINI_BASE
+def _check_openai_base(load: Importer, failures: dict[str, str]) -> None:
+    module_name, class_name = OPENAI_BASE
     module = _load(module_name, load, failures)
     if module is None:
         return
@@ -127,10 +128,10 @@ def _check_gemini_base(load: Importer, failures: dict[str, str]) -> None:
     if base is None:
         failures[f"{module_name}.{class_name}"] = f"ImportError: cannot import name '{class_name}' from '{module_name}'"
         return
-    for method in GEMINI_OVERRIDES:
+    for client, method in ((client, method) for client, methods in OVERRIDES.items() for method in methods):
         if not callable(getattr(base, method, None)):
             failures[f"{module_name}.{class_name}.{method}"] = (
-                f"ImportError: openJiuwen's {class_name} has no {method}, which the Gemini client overrides")
+                f"ImportError: openJiuwen's {class_name} has no {method}, which the {client} client overrides")
 
 
 def import_failures(packages: tuple[str, ...], load: Importer) -> dict[str, str]:

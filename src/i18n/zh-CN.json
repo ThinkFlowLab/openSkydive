@@ -961,7 +961,15 @@
       "otherAccount": "这是另一个 ChatGPT 账户。要更换账户，请先退出登录。",
       "noAnswer": "应用未能及时提供你的 ChatGPT 登录信息。请重试。",
       "signInAgain": "你的 ChatGPT 登录已失效。请在“设置 → 模型”中重新登录。",
+      "notAccepted": "OpenAI 未接受你的 ChatGPT 登录。请重试，或在“设置 → 模型”中重新登录。",
       "refused": "OpenAI 拒绝了请求（{code}）。",
+      "limit": "已达到用量上限。你的 ChatGPT 套餐目前没有可供 openSkydive 使用的额度。请在 ChatGPT 的设置中查看用量。",
+      "notEligible": "此 ChatGPT 账户不能在其他应用中使用套餐。",
+      "notAllowed": "OpenAI 不允许在此处使用套餐。这可能取决于你所在的国家或地区，或你的工作空间。",
+      "planOff": "你的 ChatGPT 账户尚未允许 openSkydive 使用套餐。",
+      "unavailable": "ChatGPT 套餐目前无法使用。请过几分钟再试。",
+      "unsupported": "{model} 无法通过 ChatGPT 套餐完成此操作（{what}）。请在“设置 → 模型”中选择其他模型。",
+      "brokeOff": "模型回答时，与 OpenAI 的连接中断了。请重试。",
       "unchecked": "登录未成功，因为无法验证 OpenAI 的回应。"
     },
     "voiceLink": {

@@ -241,7 +241,7 @@ def test_the_setup_check_asks_the_other_python(monkeypatch, tmp_path):
         return pytest.fail("the bridge's own helper was asked") if name == "computer_use.paths" else MODULE
 
     monkeypatch.setattr(doctor, "import_failures", lambda packages, load: {})
-    monkeypatch.setattr(doctor, "_check_gemini_base", lambda load, failures: None)
+    monkeypatch.setattr(doctor, "_check_openai_base", lambda load, failures: None)
     monkeypatch.setattr(doctor, "JIUWEN_BUILD", ())
     pytest.importorskip("computer_use_agent")
     monkeypatch.setenv("DISPLAY", ":7")

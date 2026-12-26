@@ -47,6 +47,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | OpenAI | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
   | Google | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
   | DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+  | A ChatGPT plan (`chatgpt`, not offered in the app) | `https://api.openai.com/v1`, never the gateway | the sign-in described below, and no key |
   | Ollama | `http://localhost:11434/v1` (your computer), or the address you enter | none |
   | LM Studio | `http://localhost:1234/v1` (your computer), or the address you enter | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
