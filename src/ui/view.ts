@@ -20,7 +20,7 @@ import {
   guideComplete,
   handsPause,
   guideFinished,
-  hasSetupGaps,
+  showsSetupGaps,
   isDemoActive,
   isRunning,
   offered,
@@ -1736,9 +1736,9 @@ class Panel {
     setShown(this.keyTrouble, line !== "");
   }
 
-  private updateSetupBanner(state: OverlayState, demo: boolean, t: OnboardingText): void {
+  private updateSetupBanner(state: OverlayState, t: OnboardingText): void {
     const gaps = state.setupGaps;
-    const show = !demo && hasSetupGaps(gaps) && !isRunning(state.phase) && state.phase !== "confirm";
+    const show = showsSetupGaps(state);
     setShown(this.setupBanner, show);
     if (!show) return;
     const perms = listed([
@@ -1971,7 +1971,7 @@ class Panel {
     setText(this.demoSwitch, t.switchRealModel);
     setShown(this.demoSwitch, !state.demoForced);
     setShown(this.demoBanner, demo && !isRunning(state.phase) && state.phase !== "confirm");
-    this.updateSetupBanner(state, demo, t);
+    this.updateSetupBanner(state, t);
     this.updateKeyTrouble(state);
     this.fillStarters(state.uiLocale);
     this.updateStarters(state);
