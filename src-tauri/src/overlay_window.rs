@@ -1,4 +1,5 @@
-//! Shows a window and leaves the keyboard where it is.
+//! Shows the overlay's windows, and lets clicks through them. The one place that does either, so that tao, which keeps
+//! what a window is, and Windows never differ about it.
 //!
 //! tao (0.38) shows a window on Windows with SW_SHOW, which activates it, whatever `focused(false)` and
 //! `focusable(false)` said when it was built. Showing it behind tao's back is no way out: tao then takes it for hidden,
@@ -23,6 +24,91 @@ pub fn show(win: &Window) -> tauri::Result<()> {
         })
     }
 }
+
+/// Shows `win` and gives it the keyboard.
+pub fn show_with_keyboard(win: &Window) -> tauri::Result<()> {
+    win.show()?;
+    win.set_focus()
+}
+
+/// Lets clicks through `win` to what is under it, or takes them again. It stays drawn either way.
+pub fn pass_clicks(win: &Window, on: bool) -> tauri::Result<()> {
+    win.set_ignore_cursor_events(on)?;
+    // Queued behind the change, which makes the layer.
+    #[cfg(windows)]
+    if on {
+        let layered = win.clone();
+        win.run_on_main_thread(move || opaque_layer(&layered))?;
+    }
+    Ok(())
+}
+
+/// Shows a window that never takes the mouse.
+pub fn show_passing_clicks(win: &Window) -> tauri::Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    pass_clicks(win, true)?;
+    show(win)?;
+    // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
+    #[cfg(target_os = "linux")]
+    {
+        pass_clicks(win, true)?;
+        pass_every_click(win);
+    }
+    Ok(())
+}
+
+/// Windows: click-through makes a window layered (WS_EX_LAYERED), and a layered window that was never given its
+/// layer's opacity is not drawn at all: it is there, takes no clicks, and shows nothing. Clear parts stay clear.
+#[cfg(windows)]
+fn opaque_layer(win: &Window) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA};
+    if let Ok(hwnd) = win.hwnd() {
+        // SAFETY: the handle is this live window's; the call only sets its layer's opacity.
+        unsafe { SetLayeredWindowAttributes(hwnd.0 as _, 0, 255, LWA_ALPHA) };
+    }
+}
+
+/// On top of tao's click-through, which is set first and stays if this fails: an empty input shape, so the X server
+/// sends the window no click at all. tao's leaves the top-left pixel taking clicks (its "empty" shape is 1 by 1 px);
+/// an empty one is also what the screen stream's helper looks for before it lets an edge strip lie over the window
+/// it streams (`--own-pid` in bridge/native/screen-stream-linux). Should this not apply, the helper counts the strip
+/// as over the window, as before.
+#[cfg(target_os = "linux")]
+fn pass_every_click(win: &Window) {
+    let again = win.clone();
+    let queued = win.run_on_main_thread(move || {
+        // At idle priority: after the show and tao's click-through, queued before this on the main loop, so that
+        // neither runs after it (tao's would put its 1 by 1 px shape back).
+        gtk::glib::idle_add_local_once(move || {
+            use gtk::prelude::WidgetExt;
+            match again.gtk_window().ok().and_then(|gtk| gtk.window()) {
+                Some(window) => window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0),
+                None => eprintln!("openSkydive: {} has no X window to give an empty input shape", again.label()),
+            }
+        });
+    });
+    if let Err(error) = queued {
+        eprintln!("openSkydive: could not give {} an empty input shape: {error}", win.label());
+    }
+}
+
+/// Openbox reads a click-through shape only when it changes after the window manager takes the window, which is
+/// after `show` returns, so its frame would catch every click: set the shape again on the resize that follows.
+#[cfg(target_os = "linux")]
+pub fn keep_passing_clicks(win: &Window) {
+    let again = win.clone();
+    win.on_window_event(move |event| {
+        if let tauri::WindowEvent::Resized(_) = event {
+            if again.is_visible().unwrap_or(false) {
+                let _ = pass_clicks(&again, true);
+                pass_every_click(&again);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn keep_passing_clicks(_win: &Window) {}
 
 /// While it lives, no window of this thread is activated.
 #[cfg(windows)]
@@ -75,7 +161,8 @@ mod tests {
         UI::{
             Input::KeyboardAndMouse::{GetActiveWindow, SetActiveWindow},
             WindowsAndMessaging::{
-                DispatchMessageW, GetWindowLongPtrW, IsWindowVisible, PeekMessageW, GWL_EXSTYLE, MSG, PM_REMOVE, WS_EX_TRANSPARENT,
+                DispatchMessageW, GetLayeredWindowAttributes, GetWindowLongPtrW, IsWindowVisible, PeekMessageW, GWL_EXSTYLE, LWA_ALPHA, MSG,
+                PM_REMOVE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
             },
         },
     };
@@ -127,6 +214,18 @@ mod tests {
         unsafe { GetWindowLongPtrW(handle(win), GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0 }
     }
 
+    /// Whether Windows draws it: a layered window is not drawn until its layer has an opacity.
+    fn is_drawn(win: &Window) -> bool {
+        let (mut alpha, mut flags) = (0, 0);
+        // SAFETY: a live window's style, and two valid places to write to.
+        unsafe {
+            GetWindowLongPtrW(handle(win), GWL_EXSTYLE) as u32 & WS_EX_LAYERED == 0
+                || (GetLayeredWindowAttributes(handle(win), std::ptr::null_mut(), &mut alpha, &mut flags) != 0
+                    && alpha == 255
+                    && flags & LWA_ALPHA != 0)
+        }
+    }
+
     /// The window that has the keyboard, among this thread's.
     fn has_keyboard(win: &Window) -> bool {
         // SAFETY: only asks.
@@ -163,12 +262,27 @@ mod tests {
             show(&mascot).unwrap();
             assert!(on_screen(&mascot));
             for passes in [true, false, true] {
-                mascot.set_ignore_cursor_events(passes).unwrap();
+                pass_clicks(&mascot, passes).unwrap();
                 assert_eq!((on_screen(&mascot), passes_clicks(&mascot)), (true, passes));
             }
             mascot.hide().unwrap();
-            mascot.set_ignore_cursor_events(false).unwrap();
+            pass_clicks(&mascot, false).unwrap();
             assert_eq!((on_screen(&mascot), passes_clicks(&mascot)), (false, false));
+        });
+    }
+
+    #[test]
+    fn a_window_that_lets_clicks_through_is_still_drawn_each_time() {
+        unseen("drawn", |app| {
+            let bar = window(app, "bar", true);
+            show(&bar).unwrap();
+            for passes in [true, false, true] {
+                pass_clicks(&bar, passes).unwrap();
+                assert_eq!((passes_clicks(&bar), is_drawn(&bar)), (passes, true));
+            }
+            let ink = window(app, "ink", false);
+            show_passing_clicks(&ink).unwrap();
+            assert!(on_screen(&ink) && passes_clicks(&ink) && is_drawn(&ink));
         });
     }
 
@@ -180,7 +294,7 @@ mod tests {
                 let win = window(app, label, focusable);
                 show(&win).unwrap();
                 assert!(on_screen(&win), "{label}");
-                win.set_ignore_cursor_events(true).unwrap();
+                pass_clicks(&win, true).unwrap();
                 assert!(on_screen(&win) && has_keyboard(&typed_in), "{label}");
             }
         });
