@@ -2,8 +2,10 @@
 
 import http
 import json
+import signal
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -16,10 +18,12 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException  # noqa
 from websockets.http11 import Response  # noqa: E402
 from websockets.sync.server import serve  # noqa: E402
 
+from openskydive_bridge.commands.sound import Level  # noqa: E402
 from tests import live_path  # noqa: E402, F401 - makes qa/live importable
+from tests.test_sound import FakeSound  # noqa: E402
 import instant_browser  # noqa: E402
 import instant_pages  # noqa: E402
-from instant_commands import STEPS, Tab, Window  # noqa: E402
+from instant_commands import STEPS, Tab, Window, steps_here  # noqa: E402
 from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
 
@@ -223,6 +227,33 @@ def test_what_does_not_open_ends_the_run_and_chrome(monkeypatch, never, said):
     assert said in str(ended.value) and "within 25 s" in str(ended.value)
 
 
+@pytest.fixture
+def interruptible():
+    """As in a terminal: a program that a shell starts in the background ignores Ctrl+C from the beginning."""
+    earlier = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, earlier)
+
+
+@pytest.mark.usefixtures("interruptible")
+@pytest.mark.parametrize("ends", (lambda: signal.raise_signal(signal.SIGTERM), lambda: signal.raise_signal(signal.SIGINT)))
+def test_an_interrupted_run_puts_the_sound_back_whatever_comes_next(ends):
+    sound = FakeSound(50, True)
+    puts_back = sound.set_percent
+
+    def interrupted(wanted: int, now: int) -> None:
+        ends()  # once more, while it is put back
+        puts_back(wanted, now)
+
+    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    with pytest.raises((SystemExit, KeyboardInterrupt)):
+        with instant_browser.put_back(sound, sound.now):
+            sound.now, sound.set_percent = Level(80, False), interrupted
+            ends()
+            time.sleep(1)
+    assert sound.now == Level(50, True) and (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before
+
+
 class Parts:
     """Stands for the bridge, the model, the browser and the film in ``instant_browser.run``."""
 
@@ -263,23 +294,36 @@ class Parts:
 NO_BOOKMARK = "FAIL 'bookmark this page': Chrome quit with 0 bookmark(s) in its file\n"
 
 
+@pytest.mark.usefixtures("interruptible")
+@pytest.mark.parametrize("has_sound", (True, False))
 @pytest.mark.parametrize("failed, kept, count, said, code", (
     ([], 1, 0, "", 0), (["next tab"], 1, 1, "", 1), (["next tab", "next tab", "paste"], 1, 3, "", 1),
     ([], 0, 1, NO_BOOKMARK, 1), (["paste"], 0, 2, NO_BOOKMARK, 1), (["bookmark this page"], 0, 1, NO_BOOKMARK, 1),
 ))
-def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, kept, count, said, code):
-    parts = Parts(kept)
+def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, kept, count, said, code, has_sound):
+    parts, tried, sound = Parts(kept), [], FakeSound(50, True, "" if has_sound else "reading")
+    monkeypatch.setattr(instant_browser, "computer_sound", lambda platform: sound)
+
+    def say_all(_session: object, steps: tuple, *_: object) -> list[str]:
+        tried.append(steps)
+        sound.now = Level(30, False)
+        return list(failed)
+
     for name, part in (("Browser", "browser"), ("Bridge", "bridge"), ("ScriptedModel", "model"), ("Film", "film"), ("Session", "session")):
         monkeypatch.setattr(instant_browser, name, parts.part(part))
     monkeypatch.setattr(instant_browser.os, "environ", {})
-    monkeypatch.setattr(instant_browser, "say_all", lambda *given: list(failed))
+    monkeypatch.setattr(instant_browser, "say_all", say_all)
     out = tmp_path / "a" / "b"
     monkeypatch.setattr(instant_browser.sys, "argv", ["x", "--out", str(out), "--chrome-flag=--no-sandbox"])
     assert instant_browser.main() == code
     assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", "session", "said reset zoom",
-                          "browser quits", "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
+                          "bridge closed", "browser quits", "browser closed", "model closed", "film saved as film.gif"]
     assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
-    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{len(STEPS) - count} of {len(STEPS)} commands did what they say\n"
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    assert tried == [steps_here(has_sound)] and sound.now == (Level(50, True) if has_sound else Level(30, False))
+    told = "" if has_sound else "no sound output (no output): the commands for it must go to the model\n"
+    assert capsys.readouterr().out == (f"{told}warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}"
+                                       f"{len(STEPS) - count} of {len(STEPS)} commands did what they say\n")
     assert instant_browser.main() == code  # into the same folder
 
 

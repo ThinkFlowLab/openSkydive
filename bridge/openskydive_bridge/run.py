@@ -100,9 +100,9 @@ class Run:
         if kind == "steer_read":  # the agent's model has the new instruction (Steering.on_read)
             self.say("steer", state="read")
             return
+        self._acted = self._acted or self._acts(kind, data)
         if kind == "tool_call":
             self._last_code = _code(data)
-            self._acted = self._acted or self.sends_input(data)
         if kind == "tool_result":
             self._pointer.saw(self._last_code, data.get("result"))
         if kind in CALL_ENDED:
@@ -114,6 +114,10 @@ class Run:
             if event.type == "failed":
                 self.ended, self.failure = True, event.fields["reason"]
                 return
+
+    def _acts(self, kind: str, data: Mapping[str, Any]) -> bool:
+        """Whether this event may change something: "acted" is that of an agent without tool calls (``SoundAgent``)."""
+        return kind == "acted" or (kind == "tool_call" and self.sends_input(data))
 
     def done(self, summary: str) -> None:
         self._end("done", summary=summary, steps=self._mapper.steps)
