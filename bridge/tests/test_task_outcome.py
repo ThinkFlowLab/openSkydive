@@ -12,6 +12,7 @@ from openskydive_bridge.task_outcome import TaskOutcome
 
 from openskydive_bridge import task_outcome
 
+from .test_always_ask import authorizer_for
 from .test_session import Overlay, Scripted
 
 FORM = 'Window 0, App: "Form".\nTree: full\n'
@@ -979,6 +980,22 @@ def test_a_button_counts_by_the_name_it_has_now():
         check.refusal(code, labels.of(code), "关闭", labels.newest(code))
         check.saw(f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "Form".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu')
         assert (check.failure() is None) is met
+
+
+@pytest.mark.parametrize("names, met", [(["取消"], False), (["取消", "完成"], True)])
+async def test_a_click_by_point_on_a_listed_button_counts_by_the_name_that_button_has_now(names, met):
+    point = "app.click(at=app.point((500, 500), window=2))"
+    check, labels = TaskOutcome("勾选加急"), ElementLabels()
+    authorize, _, _ = authorizer_for(confirm=True)
+    authorize.outcome, authorize._labels = check, labels
+    for name in names:
+        tree = f'Window 0, App: "Form".\nTree: full\n9 [x] checkbox 加急 | 4 button {name}'
+        check.saw(tree)
+        labels.saw(tree)
+    labels.stand_for({point: "app.element(4).click()"})
+    assert await authorize("关闭", point) is None
+    check.saw(f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "Form".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu')
+    assert (check.failure() is None) is met
 
 
 @pytest.mark.parametrize("request_text, good, bad", [("勾选加急", "9 [x] checkbox 加急", "9 [ ] checkbox 加急"),
