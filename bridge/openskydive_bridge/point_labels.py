@@ -123,7 +123,7 @@ class GivenPictures:
         if "image" not in [_field(block, "type") for block in blocks]:
             return
         apps = bound_apps(code, names)
-        known = {app for app in apps if app is not None}
+        known = set(apps) - {None}
         shown = _pictures(blocks) if len(apps) == 1 else []
         # One that is not written out may be any of them, and so may one with no caption.
         others = self._last if apps == known and shown and shown[-1].app else {}
