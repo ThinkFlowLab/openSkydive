@@ -13,6 +13,7 @@ or the overlay's button.
 
 from __future__ import annotations
 
+import difflib
 import functools
 import re
 import unicodedata
@@ -20,8 +21,8 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import (has_sum, in_digits, is_english_yes, is_foreign_go_on, joined_signs, plus_to_compare, quote_differs,
-                            reads_two_ways, signs_kept, sums_to_compare, to_compare)
+from .voice_numbers import (has_sum, in_digits, is_english_yes, is_foreign_go_on, is_yes, joined_signs, plus_to_compare,
+                            quote_differs, reads_two_ways, signs_kept, sums_to_compare, to_compare)
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
 PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
@@ -322,14 +323,48 @@ def echoes(heard: str, local: str, app_said: Iterable[str]) -> bool:
     return False
 
 
+def _one_writing(text: str) -> str:
+    return _same_script(to_compare(in_digits(text)))
+
+
+_RESTATED_MIN = 4  # characters of the question; fewer may be anything
+_NEGATED = re.compile(r"(?:[不别別勿没沒未]|not|dont|never)$")
+
+
+def _only_a_yes(words: str) -> bool:
+    """Whether what stands beside a restated question is nothing, or a word or two with a yes in them ("我确认要")."""
+    if not words:
+        return True
+    if syllables(words) > HOLD_MAX_SYLLABLES or _NEGATION.search(words) or any(c.isdigit() for c in words):
+        return False
+    return any(is_yes(words[start:end]) for start in range(len(words)) for end in range(start + 1, len(words) + 1))
+
+
+def restates(heard: str, question: str) -> bool:
+    """Whether a sentence only says the question on screen back, alone or beside a yes ("确认把文件夹重命名为123"): it asks
+    for nothing that is not asked about already. One unbroken stretch of the question, with the same numbers: another
+    word, another order, another number or a no makes it the user's own."""
+    words, asked = _one_writing(heard), _one_writing(question)
+    same = difflib.SequenceMatcher(None, words, asked, autojunk=False).find_longest_match()
+    start, end = same.b, same.b + same.size
+    if same.size < _RESTATED_MIN or 2 * same.size < len(words) or _NEGATED.search(asked[:start]):
+        return False
+    if asked[start].isdigit() and asked[:start][-1:].isdigit() or asked[end - 1].isdigit() and asked[end:end + 1].isdigit():
+        return False  # "12" out of "123"
+    if _signs_differ(to_compare(in_digits(heard)), to_compare(in_digits(question))):
+        return False
+    return _only_a_yes(words[:same.a]) and _only_a_yes(words[same.a + same.size:])
+
+
 def _asks(text: str) -> bool:
     """A question mark, in any script (NFKC folds the full-width one)."""
     return any(q in unicodedata.normalize("NFKC", text) for q in "?؟¿")
 
 
 def _agrees(heard: Heard) -> bool:
-    """Whether what this computer heard (if anything) is within the cloud's transcript and asks nothing."""
-    return not heard.local.strip() or (_same_script(heard.local) in _same_script(heard.transcript)
+    """Whether what this computer heard (if anything) is within the cloud's transcript, a number written either way
+    ("一二三", "123"), and asks nothing."""
+    return not heard.local.strip() or (_one_writing(heard.local) in _one_writing(heard.transcript)
                                        and not _asks(heard.local))
 
 

@@ -1589,6 +1589,70 @@ describe("cloud voice", () => {
       expect(transport.sent.some((c) => c.type === "answer")).toBe(false);
     });
 
+    it.each([["whole", { whole: true }], ["with a picture", { preview: "data:image/png;base64,iVBORw0KGgo=" }]])("opens a question that is answered in the panel (%s), so that one yes after it was seen counts", (_, more) => {
+      start();
+      qwenOn();
+      transport.deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send", ...more });
+      expect([last().view, last().focused]).toEqual(["panel", false]);
+      controller.handle({ type: "picture", id: "c1", shown: true });
+      controller.handle({ type: "seen", id: "c1", part: "picture" });
+      controller.handle({ type: "seen", id: "c1", part: "question" });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c1", allow: true });
+      expect(last().view).toBe("pill");
+    });
+
+    it("opens a question that the pill has no room for, and leaves one it shows whole where it is", () => {
+      start();
+      qwenOn();
+      asked();
+      expect(last().view).toBe("pill");
+      controller.handle({ type: "tallQuestion", id: "c1" });
+      expect(last().view).toBe("panel");
+    });
+
+    it.each<[string, () => void]>([
+      ["approving by voice off", () => approvals(false)],
+      ["cloud voice off", () => transport.deliver({ type: "live_voice", voice_provider: "qwen", on: false, connected: false, spent_usd: 0, reason: "" })],
+      ["a voice that takes no answers", () => transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0, reason: "" })],
+    ])("grows for no question with %s", (_, set) => {
+      start();
+      qwenOn();
+      set();
+      transport.deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send", whole: true });
+      expect(last().view).toBe("pill");
+    });
+
+    it("opens again on a yes after the person folded the bar, and takes the next one", () => {
+      start();
+      qwenOn();
+      transport.deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send", whole: true });
+      controller.handle({ type: "seen", id: "c1", part: "question" });
+      controller.handle({ type: "close" });
+      const yes = (): void => transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      yes();
+      expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+      expect([last().view, last().voiceAlert]).toEqual(["panel", expect.stringContaining("say yes again")]);
+      controller.handle({ type: "seen", id: "c1", part: "question" });
+      yes();
+      expect(transport.sent.at(-1)).toMatchObject({ type: "answer", allow: true });
+    });
+
+    it("says at once why a yes waits: a pause, or new words on their way", () => {
+      start();
+      qwenOn();
+      asked();
+      const yes = (): void => transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      transport.deliver({ type: "paused", task: "t1", reason: "Paused", resumable: true });
+      yes();
+      expect(last().voiceAlert).toBe("Not allowed yet: the task is paused. Say “continue”, then answer the question");
+      transport.deliver({ type: "resumed", task: "t1" });
+      transport.deliver({ type: "voice_steer", task: "t1", text: "use my work email" });
+      yes();
+      expect(last().voiceAlert).toBe("Not allowed yet: your new instruction is still on its way to the agent. Say yes again in a moment");
+      expect(transport.sent.some((c) => c.type === "answer")).toBe(false);
+    });
+
     it("allows nothing the button could not: not before the picture is seen, nor while new words are sent", () => {
       approvals(true);
       start();

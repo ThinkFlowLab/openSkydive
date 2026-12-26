@@ -1858,6 +1858,36 @@ data-chip: Expand · K1
 + title: Not allowed: the question's picture cannot be shown. Say no or press Skip
 + Not allowed: the question's picture cannot be shown. Say no or press Skip
 
+## a yes behind new words
+(as before, but)
+- title: Needs your OK
+- Needs your OK
+- title: Not allowed: the question's picture cannot be shown. Say no or press Skip
+- Not allowed: the question's picture cannot be shown. Say no or press Skip
+- title: Review: Shows the whole question. You can allow it there.
+- Review
++ title: send it?
++ send it?
++ title: Not allowed yet: your new instruction is still on its way to the agent. Say yes again in a moment
++ Not allowed yet: your new instruction is still on its way to the agent. Say yes again in a moment
++ title: send
++ send
+
+## a yes while paused
+title: Cloud voice on
+Cloud voice on
+title: Not allowed yet: the task is paused. Say “continue”, then answer the question
+Not allowed yet: the task is paused. Say “continue”, then answer the question
+title: Resume: Goes on from where it was.
+aria-label: Resume
+data-chip: Resume
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
 ## clicks go through
 title: Clicking in the area: press Esc to stop (moving the mouse also stops it)
 Clicking in the area: press Esc to stop (moving the mouse also stops it)
@@ -4686,10 +4716,31 @@ data-chip: Expand · K1
 + title: say yes or no: the question is still open
 + say yes or no: the question is still open
 
-## voiceSaid.yesOrNoClick
+## voiceSaid.answerEcho
 (as before, but)
 - title: say yes or no: the question is still open
 - say yes or no: the question is still open
++ title: Not taken as your answer: the same words were just read out. Say it again now, or use the buttons
++ Not taken as your answer: the same words were just read out. Say it again now, or use the buttons
+
+## voiceSaid.answerOverVoice
+(as before, but)
+- title: Not taken as your answer: the same words were just read out. Say it again now, or use the buttons
+- Not taken as your answer: the same words were just read out. Say it again now, or use the buttons
++ title: Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
++ Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
+
+## voiceSaid.answerOnly
+(as before, but)
+- title: Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
+- Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
++ title: Not taken as your answer. Say only “yes” or “no”, or use the buttons
++ Not taken as your answer. Say only “yes” or “no”, or use the buttons
+
+## voiceSaid.yesOrNoClick
+(as before, but)
+- title: Not taken as your answer. Say only “yes” or “no”, or use the buttons
+- Not taken as your answer. Say only “yes” or “no”, or use the buttons
 + title: say yes or no, or click on the screen
 + say yes or no, or click on the screen
 

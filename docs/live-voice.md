@@ -348,6 +348,10 @@ answers without a gap can still confuse playback.
      counts once the whole question has been in view. A yes before that allows nothing: the bar says so and brings the
      question into view. For a question longer than the panel, each such yes shows the next part. Then say yes again,
      or press the button.
+     A question that the small bar cannot show whole, or that names a command to run, opens the panel by itself while your
+     voice may answer it, so one yes is enough once you saw it. The panel does not take the keyboard, and closes after your answer.
+     When a yes does not count, the bar says why at once. Saying the question back is no change to it: the question stays
+     open, and the bar asks for a plain yes or no.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
    The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Waiting
    for** the provider or **Speaking**. While Gemini, GPT Realtime, OpenRouter or Qwen is not connected, it says
