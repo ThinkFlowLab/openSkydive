@@ -4118,6 +4118,23 @@ def test_the_picture_of_an_opened_window_too_large_to_list_can_be_pointed_in():
     assert click["id"] == "c2" and b._sizes[67] == (100, 100) and "window=3" in click["args"]["code"]
 
 
+@pytest.mark.parametrize("opened", [False, True])
+@pytest.mark.parametrize("after", ["", "\nTree: unchanged", "\nTree: diff\n+\t15 button Later"])
+def test_a_number_is_not_held_against_a_list_of_a_window_that_is_no_longer_shown(opened, after):
+    start = act(1, "open", app_name="Terminal", title="Open Terminal") if opened else act(1, "look", app=67)
+    b = brain([[start], [act(2, "key", app=67, key="Tab", title="Go on")], *[[act(n, "finish", answer="The total is 1234")] for n in range(3, 8)]])
+    b._list(RUNNING if opened else FOUND)
+    b._windows[67] = 0
+    b._keep_tree(67, "Tree: full\n0 window Sheet\n\t14 text Total 1235")
+    history = [SYSTEM, {"role": "user", "content": "What is the total?"}]
+    history += result(ask(b, history).calls[0]["id"], 'Window 3, App: "gnome-terminal-server"\n' + NO_TREE, png(100, 100))
+    if opened:
+        history += result(ask(b, history).calls[0]["id"], FOUND)
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 3 / key. Sent." + after, png(100, 101))
+    assert ask(b, history).text == "The total is 1234"
+    assert "The app is right and your answer is not" not in str(sent())
+
+
 def test_a_button_listed_before_its_app_opened_a_window_too_large_to_list_is_still_asked_about():
     b, history = _open_then([act(2, "click", app=67, title="Click Confirm", at=[500, 500])], [act(3, "apps")],
                             said='Window 3, App: "gnome-terminal-server"\n' + NO_TREE, listing=FOUND)
@@ -4342,8 +4359,17 @@ def test_rows_not_read_of_a_list_beside_another_element_are_said_too():
     assert _slimmed(line, "\t\tElement 4: " + UNREAD) == [line]
 
 
+def test_many_notes_below_one_long_line_take_no_time():
+    line = "\t" + " | ".join(f"{n} list Row {n}" for n in range(3000))
+    started = time.monotonic()
+    shown = live_brain._without_notes([line, *(f"\t\tElement {n}: {UNREAD}" for n in range(3000))])
+    assert len(shown) == 3001 and time.monotonic() - started < 2
+
+
 def test_rows_not_read_of_the_element_below_a_list_are_not_the_list_s():
     assert _slimmed("\t5 list Messages", "\t6 button Go", "\t\t" + UNREAD) == ["\t5 list Messages", "\t6 button Go"]
+    kept = ["\t5 list Messages", "\t\tChildren: 0/31 read", "\t6 button Go"]
+    assert _slimmed("\t5 list Messages", "\t\t" + UNREAD, "\t6 button Go", "\t\t" + UNREAD) == kept
 
 
 def test_a_list_that_changed_says_too_that_its_rows_were_not_read():
@@ -4869,7 +4895,8 @@ CUT_TYPING = "ComputerUseError: typeText [Window 0 / Element 4]: the typing stop
 @pytest.mark.parametrize("looks", [0, 1])
 @pytest.mark.parametrize("typed, said, unlooked, looked", [
     ({"text": "Bob", "enter": True}, f"{_line(4, 'typeText')}\n{NO_ENTER}", True, True), ({"text": "Анна", "enter": True}, f"{PASTED}\n{NO_ENTER}", True, True),
-    ({"text": "Анна", "replace": True}, LEFT_EMPTY, True, True), ({"text": "Bob"}, CUT_TYPING, True, False), ({"text": "Bob"}, f"{_line(4, 'typeText')}\n{READ_FAILED}", False, False)])
+    ({"text": "Анна", "replace": True}, LEFT_EMPTY, True, True), ({"text": "Bob"}, CUT_TYPING, True, False),
+    ({"text": "Bob", "enter": True}, f"{_line(4, 'typeText')}\nComputerUseError: working window lifetime ended\nEffect: none", True, True), ({"text": "Bob"}, f"{_line(4, 'typeText')}\n{READ_FAILED}", False, False)])
 def test_a_text_that_was_put_in_only_in_part_is_not_taken_for_done(on_linux, looks, typed, said, unlooked, looked):
     assert _done_after_typing(said, looks, **typed) is (looked if looks else unlooked)
 

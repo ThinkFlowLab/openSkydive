@@ -711,12 +711,14 @@ def _slimmed(text: str) -> str:
 
 
 def _without_notes(lines: list[str]) -> list[str]:
-    out, above = [], ""
+    out, above, lists = [], "", None
     for line in lines:
-        numbered = _NUMBERED.match(line)
-        above = numbered[3] if numbered else above
+        if (numbered := _NUMBERED.match(line)) is not None:
+            above, lists = numbered[3], None
         unread = _UNREAD_ROWS.match(line)
-        if unread and any(unread[2] in (None, held[1]) for held in map(_HOLDS_ROWS.match, _parted(above, _ELEMENTS)) if held):
+        if unread and lists is None:
+            lists = {held[1] for held in map(_HOLDS_ROWS.match, _parted(above, _ELEMENTS)) if held}
+        if unread and lists and (unread[2] is None or unread[2] in lists):
             out.append(unread[1])
         elif not _READ_NOTES.match(line):
             out.append(line)
@@ -2291,10 +2293,10 @@ class LiveBrain:
         if _HAS_CLOSED.search(text) or "ComputerUseError" not in text:
             return False
         failed = _FAILED_STEP.search(text)
-        undone = failed is not None and failed[1] in _INPUTS
+        undone = failed is not None and failed[1] in _INPUTS or self._ran(text, steps) < len(steps)
         if call_id not in self._fused:
             return bool(typed) and undone and (unseen or not _MAYBE.search(text))
-        return _WINDOW_GONE.search(text) is not None or undone or self._ran(text, steps) < len(steps)
+        return undone or _WINDOW_GONE.search(text) is not None
 
     def _looked_after(self, call_id: str) -> bool:
         since = itertools.takewhile(lambda m: m.get("tool_call_id") != call_id, reversed(self._rest))
@@ -2397,7 +2399,7 @@ class LiveBrain:
             return None
         typed = self._typed()
         full = _TREE_WHOLE.search(self._last_result) is not None
-        tree = self._last_result if full else f"{self._last_result}\n{self._trees.get(self._shown_app, '')}"
+        tree = self._last_result if full else f"{self._last_result}\n{'' if self._shown_app in self._outdated else self._trees.get(self._shown_app, '')}"
         whole = len(_slimmed(tree)) <= RESULT_KEEP and _whole_list(tree) and (full or self._shown_app not in self._not_whole)
         near = _long_numbers(_ELEMENT_NUMBER.sub("", _APP_KEY.sub("", self._last_result)))
         lost = {n for n in missing if any(_one_lost(n, m) for m in near)} if whole or not full else set()
