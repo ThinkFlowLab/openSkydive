@@ -1202,7 +1202,10 @@
       "mute": "静音",
       "unmute": "取消静音",
       "answer": "回答",
-      "press": "按下“{name}”"
+      "press": "按下“{name}”",
+      "tick": "勾选“{name}”",
+      "untick": "取消勾选“{name}”",
+      "showTab": "切换到标签页“{name}”"
     },
     "done": {
       "done": "已完成",
@@ -1272,7 +1275,14 @@
       "date": "今天是 {date}。",
       "result": "{result}。",
       "pressed": "已按下“{name}”。",
-      "controlChanged": "未执行：“{name}”在按下之前发生了变化。"
+      "controlChanged": "未执行：“{name}”在按下之前发生了变化。",
+      "ticked": "“{name}”已勾选。",
+      "unticked": "“{name}”已取消勾选。",
+      "alreadyTicked": "“{name}”本来就已勾选，没有按下任何东西。",
+      "alreadyUnticked": "“{name}”没有勾选，没有按下任何东西。",
+      "tabShown": "已切换到标签页“{name}”。",
+      "tabShowing": "标签页“{name}”已在显示。",
+      "notSeen": "已按下“{name}”，但 openSkydive 没能看到它发生变化。"
     },
     "setup": {
       "unreached": "无法连接 {address}：{why}",

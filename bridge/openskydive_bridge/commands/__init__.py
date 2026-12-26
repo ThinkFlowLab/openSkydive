@@ -6,13 +6,13 @@ by itself: a key and a click go through ``instant.py`` and the Authorizer, a loc
 
 import re
 
-from . import answers, pages, press, scroll, sound, tabs, text, zoom
+from . import answers, pages, press, scroll, sound, tabs, text, tick, titles, zoom
 from .aimed import Aimed
 from .local import Local
 from .shortcut import Shortcut
 
 GROUPS = (tabs, pages, scroll, text, zoom)
-AIMED_GROUPS = (press,)
+AIMED_GROUPS = (press, tick, titles)
 LOCAL_GROUPS = (sound, answers)
 ALL: dict[str, Shortcut] = {command.action: command for group in GROUPS for command in group.COMMANDS}
 AIMED: dict[str, Aimed] = {command.action: command for group in AIMED_GROUPS for command in group.COMMANDS}

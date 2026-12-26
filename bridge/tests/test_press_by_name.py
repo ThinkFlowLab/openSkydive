@@ -11,7 +11,7 @@ from tests.test_instant import RecordingPlanner, _auto_ack_keys, _wait_for
 
 import openskydive_bridge.session as session_mod
 from openskydive_bridge import code_check, commands
-from openskydive_bridge.controls import Control, controls, is_whole, named, plain
+from openskydive_bridge.controls import Control, controls, is_whole, named, plain, titled
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import MARKER_SENT, VERIFIED_PLATFORMS, Target, match, plan
@@ -313,3 +313,83 @@ async def test_every_press_is_asked_about_where_the_person_wants_that():
 
 def test_control_is_what_the_tree_says():
     assert list(controls(tree("3 [x] checkbox (collapsed) A, Actions: B"))) [-1] == Control(3, "checkbox", "A", True, True, False)
+
+
+@pytest.mark.parametrize("words, action, name", (
+    ("tick rush order", "tick", "rush order"), ("check the rush order box", "tick", "rush order"), ("tick the gift wrap checkbox", "tick", "gift wrap"),
+    ("勾选“加急”", "tick", "“加急”"), ("勾上加急复选框", "tick", "加急"),
+    ("untick rush order", "untick", "rush order"), ("uncheck the rush order checkbox", "untick", "rush order"), ("取消勾选加急", "untick", "加急"),
+    ("go to the inbox tab", "tab_by_title", "inbox"), ("switch back to the pull requests tab", "tab_by_title", "pull requests"),
+    ("切换到收件箱标签页", "tab_by_title", "收件箱"), ("回到新闻的标签页", "tab_by_title", "新闻"),
+))
+def test_what_is_heard_as_a_box_or_a_tab(words, action, name):
+    intent = match(words)
+    assert intent is not None and (intent.action, intent.heard["name"]) == (action, name)
+
+
+@pytest.mark.parametrize("words, action", (
+    ("go to the next tab", "next_tab"), ("switch to the last tab", "last_tab"), ("go to tab 3", "tab_3"), ("切换到下一个标签页", "next_tab"),
+    ("go to the other tab", None), ("go to the current tab", None), ("go to the right tab", None), ("go to the 12 tab", None),
+    ("tick it", None), ("check", None), ("don't tick rush order", None), ("go to the inbox", None), ("is rush order ticked", None),
+))
+def test_what_is_no_name_of_a_box_or_a_tab(words, action):
+    found = match(words)
+    assert (found and found.action) == action
+
+
+@pytest.mark.parametrize("words, number, boxes, summary, pressed", (
+    ("tick rush", 4, ("[ ]", "[x]"), "“Rush” is ticked.", [4]),
+    ("untick rush", 4, ("[x]", "[ ]"), "“Rush” is not ticked any more.", [4]),
+    ("tick rush", 4, ("[x]", "[x]"), "“Rush” is already ticked. Nothing was pressed.", []),
+    ("untick rush", 4, ("[ ]", "[ ]"), "“Rush” is not ticked. Nothing was pressed.", []),
+    ("tick rush", 4, ("[ ]", "[ ]"), "Pressed “Rush”, but openSkydive could not see that it changed.", [4]),
+))
+@pytest.mark.asyncio
+async def test_a_box_is_pressed_only_when_it_is_in_the_other_state(words, number, boxes, summary, pressed):
+    before, after = (f"{number} {box} checkbox Rush" for box in boxes)
+    desktop = Shop(before, then={4: (after,)})  # a look, a second one just before the click, the click, a look
+    assert (await said(words, desktop)) == (summary, [], [])
+    assert desktop.pressed == pressed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lines", (("4 [-] checkbox Rush",), ("4 button Rush",), ("4 checkbox Rush",), ("4 [ ] checkbox Rush", "5 [ ] checkbox Rush")))
+async def test_a_box_that_is_not_sure_is_for_the_agent(lines):
+    desktop = Shop(*lines)
+    assert (await said("tick rush", desktop))[0] == "Planner handled it." and desktop.pressed == []
+
+
+@pytest.mark.asyncio
+async def test_a_box_whose_state_changed_while_the_question_was_open_is_not_pressed():
+    desktop = Shop("4 [ ] checkbox Delete all", then={2: ("4 [x] checkbox Delete all",)})
+    assert (await said("tick delete all", desktop, allow=True))[0].startswith("Not run: “Delete all” changed") and desktop.pressed == []
+
+
+CHROME_FRONT = Target("Google Chrome", 7, "Mail", visible_count=1)
+TABS = ("4 (*) tab (selected) Inbox (3) - Mail", "5 ( ) tab Pull requests - Memory usage - 23.6 MB", "6 ( ) tab News - Memory usage - 1.6 GB", "7 ( ) tab News of today")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, summary, pressed", (
+    ("go to the pull requests tab", "Switched to the tab “Pull requests”.", [5]),
+    ("go to the today tab", "Switched to the tab “News of today”.", [7]),
+    ("go to the mail tab", "The tab “Inbox (3) - Mail” is already showing.", []),
+    ("go to the news tab", "Planner handled it.", []), ("go to the pull tab", "Switched to the tab “Pull requests”.", [5]),
+    ("go to the pul tab", "Planner handled it.", []), ("go to the memory tab", "Planner handled it.", []),
+))
+async def test_a_browser_tab_is_found_by_words_of_its_title(words, summary, pressed):
+    after = tuple(line.replace("( ) tab", "(*) tab (selected)") for line in TABS)
+    desktop = Shop(*TABS, then={4: after})
+    assert (await said(words, desktop, front=lambda: CHROME_FRONT))[0] == summary and desktop.pressed == pressed
+
+
+@pytest.mark.asyncio
+async def test_a_tab_by_its_title_is_only_for_browsers():
+    desktop = Shop("4 ( ) tab General")
+    assert (await said("go to the general tab", desktop))[0] == "Planner handled it." and desktop.codes == []
+
+
+@pytest.mark.parametrize("name, found", (("two", "Two"), ("three", "Three"), ("thre", None), ("one", "One")))
+def test_the_tabs_of_a_real_window(recorded, name, found):
+    tab = titled(recorded, name, None)
+    assert (tab and tab.name) == found

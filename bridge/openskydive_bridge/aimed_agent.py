@@ -1,5 +1,6 @@
 """Runs a command for a control: looks at the window, finds the control by the name that was said, and clicks it as any instant step."""
 
+import asyncio
 import json
 import time
 from dataclasses import replace
@@ -16,6 +17,8 @@ from .instant_agent import InstantAgent, WindowNotFound, _parse_binding
 from .messages import Message
 from .plan_runner import Reply
 from .plan_steps import element_read_code
+
+SHOWS_WITHIN_S = 1.0  # after a click: how long its effect may take to show
 
 
 class AimedAgent(InstantAgent):
@@ -37,19 +40,23 @@ class AimedAgent(InstantAgent):
         self._app = binding[0] if binding is not None else step.target.program or step.target.app
         self._command, self._control = command, found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
+        if command.so is not None and command.so(found):
+            return self._worded(f"done.{command.already}", command.already_zh, step.cjk)
         return self._click(step, command, found)
 
-    def _click(self, step: InstantStep, command: Aimed, control: Control) -> InstantStep:
-        def worded(code: str, chinese: str) -> Message:
-            message = Message(code, name=control.name)
-            return message.worded(chinese.format(name=control.name)) if step.cjk else message
+    def _worded(self, code: str, chinese: str, zh: bool) -> Message:
+        message = Message(code, name=self._control.name)
+        return message.worded(chinese.format(name=self._control.name)) if zh else message
 
-        title, done = worded(f"step.{command.step}", command.step_zh), worded(f"done.{command.done}", command.done_zh)
+    def _click(self, step: InstantStep, command: Aimed, control: Control) -> InstantStep:
+        title = self._worded(f"step.{command.step}", command.step_zh, step.cjk)
+        done = self._worded(f"done.{command.done}", command.done_zh, step.cjk)
+        sent = done if command.so is None else self._worded("done.notSeen", "已按下“{name}”，但 openSkydive 没能看到它发生变化。", step.cjk)
         dry, skipped = not_done(title, step.cjk)
         quick = plan_quick_clicks()
         app = json.dumps(self._app, ensure_ascii=False)
         return replace(
-            step, title=title, verified_summary=done, sent_summary=done, dry_summary=dry, skipped_summary=skipped,
+            step, title=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,
             code=f"computer.app({app}).element({control.number}).click({quick})\nprint({json.dumps(MARKER_SENT)})",
             skip_postwrite_observe=bool(quick))
 
@@ -61,6 +68,18 @@ class AimedAgent(InstantAgent):
         same = now is not None and (now.kind, now.name, now.enabled, now.on) == (
             self._control.kind, self._control.name, True, self._control.on)
         return None if same else Message("done.controlChanged", name=self._control.name)
+
+    async def _proved(self) -> bool:
+        """Whether the control is as asked for, which an app may show a little after the click."""
+        until = time.monotonic() + SHOWS_WITHIN_S
+        while self._command.so is not None:
+            now = await self._now()
+            if now is not None and self._command.so(now):
+                return True
+            if time.monotonic() >= until:
+                break
+            await asyncio.sleep(0.1)
+        return False
 
     async def _now(self) -> Control | None:
         """The control as the app shows it now; None when it is gone or could not be read."""

@@ -124,6 +124,14 @@ def presses(name: str) -> Change:
     return change
 
 
+def ticks(*names: str) -> Change:
+    """These checkboxes are ticked now and no other, and nothing else changed."""
+    def change(first: Window, before: Window, now: Window) -> str:
+        return _said(now.front.ticked == names, f"ticked: {', '.join(now.front.ticked) or 'nothing'}") or _same(
+            now.front, before.front, but=("ticked", "focused"))
+    return change
+
+
 @dataclass(frozen=True)
 class Step:
     words: str
@@ -145,6 +153,15 @@ BY_NAME = (
     Step("click secret code", nothing, asks_model=True),
     Step("click home", nothing, asks_model=True),  # a hidden button of the browser, not on the page
     Step("click count up", nothing, mode="dry"),
+    Step("tick rush order", ticks("Rush order", "Gift wrap")),
+    Step("勾选“Rush order”", nothing),  # it is ticked already
+    Step("untick the gift wrap checkbox", ticks("Rush order")),
+    Step("取消勾选 Gift wrap", nothing),
+    Step("tick count up", nothing, asks_model=True),  # it is no checkbox
+    Step("go to the three tab", shows("Three")),
+    Step("切换到 Two 标签页", shows("Two")),
+    Step("go to the two tab", nothing),  # it is showing already
+    Step("go to the four tab", nothing, asks_model=True),
 )
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
