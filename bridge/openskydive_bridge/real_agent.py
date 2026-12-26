@@ -40,6 +40,8 @@ from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
+from .undo_log import typed_fields
+from .undo_recording import Recording
 
 GATED_TOOL = "computer_use"
 MAX_NUMBERS = 100_000  # element numbers of one driver session, about 20 MB (400,000 took 80 MB): the next task gets a new one
@@ -620,12 +622,11 @@ class RealAgent:
         preparing = None if plan_step else _PREPARING.get()
         outcome = None
         try:
-            outcome = await limited(lambda: call(name, self._with_agreed_paste(inputs, code)),
-                                    code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
-                                    offers_watch=self._offers_watch, plan_step=plan_step,
-                                    worker=self._worker, before_dispatch=check_step,
-                                    prepare=None if preparing is None else preparing.left,
-                                    after_pause=self._asks_after_pause)
+            outcome = await self._recorded(inputs, code, lambda: limited(
+                lambda: call(name, self._with_agreed_paste(inputs, code)),
+                code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
+                offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
+                prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))
             if preparing is not None and isinstance(outcome, Cut):
                 preparing.cut = outcome.timed_out
         finally:
@@ -663,6 +664,47 @@ class RealAgent:
 
         note = f"{outcome.note} {RENUMBERED_SAID}" if told else outcome.note
         return ToolOutput(success=False, data={"content": note}, error=note)
+
+    async def _recorded(self, inputs: Any, code: Any, send: Callable[[], Any]) -> Any:
+        """``send``'s outcome, with what the call typed over kept for an undo (undo_recording.py). The first read is
+        made here, after the yes, and ``limited`` still checks for a pause or a stop just before it sends."""
+        recording = self._recording(inputs, code)
+        if recording is None:
+            return await send()
+        try:
+            await recording.before()
+        except BaseException:
+            recording.drop()
+            self._authorize.before_dispatch(cancelled=True)  # never sent: what the yes held is given back
+            raise
+        try:
+            outcome = await send()
+        except BaseException:
+            recording.cut()
+            raise
+        try:
+            if not isinstance(outcome, Cut):
+                await recording.after(_content(outcome))
+            elif outcome.started:
+                recording.cut()
+            else:
+                recording.drop()
+        except Exception as error:  # noqa: BLE001 - the call ran: without its result the model would type again
+            _LOG.warning("Keeping what was typed over failed: %s", type(error).__name__)
+        self._mark("undo_read", ms=round(recording.read_ms, 1), fields=len(recording.words))
+        return outcome
+
+    def _recording(self, inputs: Any, code: Any) -> Recording | None:
+        """What is to be kept of this call, or None: the run keeps nothing, or the call sends no input."""
+        authorize = self._authorize
+        undo = getattr(authorize, "undo", None)
+        if undo is None or not isinstance(code, str) or not authorize.counts_as_input(code):
+            return None
+        fields, did_more = typed_fields(code, self._bindings.names(self.session))
+        app = fields[0][0] if fields else ""
+        return Recording(undo, str(inputs.get("title") or ""), app, authorize.app_name_of(code) if fields else None,
+                         {number: authorize.labels_of(number) for _, number in fields}, did_more, self.session,
+                         self._bridge_look)
 
     def _rereads(self) -> bool:
         """Whether a call refused for its numbers is answered with a new read (a live brain looks again itself)."""

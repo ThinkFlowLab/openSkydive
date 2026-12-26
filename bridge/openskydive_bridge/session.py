@@ -33,6 +33,7 @@ from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetRead
 from .instant_agent import InstantAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
+from .undo_log import KEEP_S, UndoLog
 from .scope import OneApp, Scope
 from .hands_off import POINTER_EVERY, HandsOff
 from .task_outcome import TaskOutcome
@@ -245,6 +246,8 @@ class Session:
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
+        self._undo = UndoLog()  # what the last request typed over
+        self._undo_until: asyncio.TimerHandle | None = None  # when that is forgotten, once the request has ended
         self._instant_tasks: set[str] = set()  # tasks handled locally by InstantAgent, not yet seen by the planner
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
@@ -328,6 +331,7 @@ class Session:
             await self._halt()
         except OSError as error:
             log.info("Stopped the task; the app could not be told (%s)", type(error).__name__)
+        self._forget_typing()
         if self.live is not None:
             try:
                 await self.live.turn_off(why="bridge_closing")
@@ -699,6 +703,7 @@ class Session:
         and so does a realtime brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
         another bridge, without the brain, for the next task)."""
         self._clear_instant_cache()
+        self._forget_typing()
         self._private = command.on or any(ahead.command.type == "private_mode" for ahead in self._ahead)
         if command.on and self.live is not None and self.live.on:
             await self.live.turn_off(PRIVATE_REFUSAL)
@@ -1079,6 +1084,7 @@ class Session:
         self._requests = [asked_for]
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
+        authorize.undo = self._undo_for(agent)
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
         if said_before == "stop":  # the user cancelled it before it began: it ends as it begins
@@ -1108,6 +1114,25 @@ class Session:
             return  # saying so found the app gone: no worker, no model call
         self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
+
+    def _undo_for(self, agent: AgentPort) -> UndoLog | None:
+        """Where this run keeps what it types over: anew for each request that may act. A command without a model types
+        nothing, so what the request before it typed can still be put back. Nothing is kept of a driven task."""
+        if self._mode != "act":
+            return None
+        if not isinstance(agent, InstantAgent):
+            self._forget_typing()
+        return None if isinstance(agent, Driver) else self._undo
+
+    def _forget_typing_later(self) -> None:
+        if self._undo_until is None:  # else what is kept is an earlier request's, and goes at its own time
+            self._undo_until = asyncio.get_running_loop().call_later(KEEP_S, self._forget_typing)
+
+    def _forget_typing(self) -> None:
+        if self._undo_until is not None:
+            self._undo_until.cancel()
+        self._undo_until = None
+        self._undo.clear()
 
     def _hold_at_start(self, said_before: str | None) -> None:
         """The user said 停 to the task before it began: it begins held ("继续" lets it go). Or they are speaking now."""
@@ -1213,6 +1238,7 @@ class Session:
                 finished, result = True, summary
         finally:
             authorize.ended(stopped)
+            self._forget_typing_later()
             for watcher in watchers:
                 watcher.cancel()
             if self._pointer_watch is not None:

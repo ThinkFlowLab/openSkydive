@@ -1,0 +1,362 @@
+"""What a typing call replaced is read before and after it, in the one call path both agents use, and never at its cost."""
+import asyncio
+import contextlib
+import io
+from types import SimpleNamespace
+
+import pytest
+
+from openskydive_bridge import undo_recording
+from openskydive_bridge.live_brain import translate
+from openskydive_bridge.plan_steps import Expect, Step, step_code
+from openskydive_bridge.real_agent import RealAgent
+from openskydive_bridge.undo_log import NotKept, UndoLog, Why
+from tests.test_always_ask import authorizer_for
+from tests.test_driver_session import tool_output  # noqa: F401 - openJiuwen's ToolOutput, or a stand-in where it is not installed
+
+TREE = """Window 0: "Orders", App: "Shop"; computer.app(7).read(window=0).
+Tree: full
+5 text field Name
+6 text field Gears
+7 text field Login, Protected: true
+8 text field Password
+9 button Save
+10 text area Note"""
+NAME = 'computer.app("Shop").element(5).type_text("Ada")'
+SAVE = 'computer.app("Shop").element(9).click()'
+
+
+class Window:
+    """The driver with one window: it runs the code of each call, one at a time, and notes what read or changed a field."""
+
+    def __init__(self):
+        self.fields = {5: "", 6: "1", 7: "hunter2", 8: "hunter3", 10: ""}
+        self.did: list[tuple] = []
+        self.reads_until: asyncio.Event | None = None  # reads wait for it
+        self.reading = asyncio.Event()
+        self.shows_after = 0  # how many reads after typing still give the old text
+        self.old_texts: dict[int, list[str]] = {}
+        self.has_text = True
+        self.fails = False
+        self.resets = 0
+        self.success = True
+        self._one = asyncio.Lock()
+
+    def app(self, name):
+        if name not in ("Shop", 7):
+            raise LookupError(f"no running app answers to {name!r}")
+        return SimpleNamespace(element=self._element, read=lambda **_: print(TREE), type_text=lambda text: self.did.append(("typed", 0)))
+
+    def _element(self, number):
+        def read_text(*, length):
+            self.did.append(("read", number))
+            if not self.has_text:
+                raise RuntimeError("this element has no complete captured text source")
+            text = self.old_texts[number].pop() if self.old_texts.get(number) else self.fields[number]
+            return SimpleNamespace(text=text, next=None if len(text) <= length else "p2")
+
+        def type_text(text, *, replace=False):
+            self.did.append(("typed", number))
+            self.old_texts[number] = [self.fields[number]] * self.shows_after
+            self.fields[number] = text if replace else self.fields[number] + text
+
+        return SimpleNamespace(read_text=read_text, type_text=type_text, click=lambda: self.did.append(("clicked", number)),
+                               press_key=lambda key: self.did.append(("pressed", number)))
+
+    def _run(self, code):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            exec(code, {"computer": self})  # noqa: S102 - code of these tests
+        return out.getvalue()
+
+    async def connection_call(self, name, inputs):
+        if name != "computer_use":
+            self.resets += 1
+            return SimpleNamespace(isError=False)
+        async with self._one:
+            self.reading.set()
+            if self.reads_until is not None:
+                await self.reads_until.wait()
+            if self.fails:
+                raise ConnectionError("the driver is gone")
+            return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=self._run(inputs["code"]))])
+
+    async def call(self, _name, inputs):
+        async with self._one:
+            if "slow" in inputs["title"]:
+                await asyncio.sleep(30)
+            return SimpleNamespace(data={"content": self._run(inputs["code"]) + TREE}, error=None, success=self.success)
+
+
+class Task:
+    def __init__(self, tree=TREE):
+        self.window = Window()
+        self.agent = RealAgent({})
+        self.toolkit = SimpleNamespace(call=self.window.call, connection=SimpleNamespace(call=self.window.connection_call))
+        self.agent._refresh_apps(self.toolkit)
+        self.authorize, self.arbiter, _ = authorizer_for()
+        self.undo = self.authorize.undo = UndoLog()
+        self.agent._authorize = self.authorize
+        self.marks: list[tuple[str, dict]] = []
+        self.agent._mark = lambda event, **fields: self.marks.append((event, fields))
+        self.authorize.saw(tree)
+        self.agent.ledger.given('computer.app("Shop").read(view="tree", full=True)', tree)
+        self.agent.ledger.plan()
+
+    async def step(self, code, title="Type", plan_step=False):
+        assert await self.authorize(title, code) is None
+        inputs = {"title": title, "code": code}
+        if plan_step:
+            return await self.agent._limited_call(self.window.call, "computer_use", inputs, plan_step=True)
+        return await self.toolkit.call("computer_use", inputs)
+
+    @property
+    def kept(self):
+        return [(f.identities, f.before, f.after) for f in self.undo.fields]
+
+    @property
+    def read(self):
+        return {number for what, number in self.window.did if what == "read"}
+
+
+ADA = [(("text field Name",), "", "Ada")]
+
+
+async def test_a_plan_step_is_kept_with_the_text_before_and_after():
+    task = Task()
+    code = step_code("Shop", Step("type", "Name", Expect(), element=5, text="Ada"))
+    out = await task.step(code, plan_step=True)
+    assert out.success and task.kept == ADA
+    assert (task.undo.fields[0].app, task.undo.fields[0].window) == ("Shop", "Orders")
+    assert task.undo.others == [] and task.undo.not_kept == []
+    assert task.window.did == [("read", 5), ("typed", 5), ("read", 5)]
+
+
+async def test_an_action_of_the_live_model_is_kept_under_the_app_s_name():
+    task = Task()
+    task.agent.ledger.app_names.listed = {7: ("Shop", ("Orders",), 1)}
+    task.authorize.keep_names_of(task.agent.ledger.labels, task.agent.ledger.app_names)
+    task.authorize.saw(TREE)
+    call = translate("type", {"app": 7, "title": "Name", "text": "Ada", "element": 5}, None, read=False)
+    task.agent.ledger.given('computer.app(7).read(view="tree", full=True)', TREE)
+    task.agent.ledger.plan()
+    await task.step(call["code"])
+    assert task.kept == ADA and task.undo.fields[0].app == "Shop"
+
+
+async def test_an_app_whose_name_is_not_known_is_left_out():
+    task = Task()
+    task.agent.ledger.given('computer.app(7).read(view="tree", full=True)', TREE)
+    task.agent.ledger.plan()
+    await task.step('computer.app(7).element(5).type_text("Ada")')
+    assert task.undo.not_kept == [NotKept("text field Name", Why.APP_UNKNOWN)]
+    assert task.read == set() and task.window.fields[5] == "Ada"
+
+
+@pytest.mark.parametrize("number", [7, 8])
+async def test_a_password_field_is_never_read(number):
+    task = Task()
+    await task.step(f'app = computer.app("Shop")\napp.element({number}).type_text("x")\napp.element(5).type_text("Ada")')
+    assert number not in task.read and task.kept == ADA
+    assert [entry.why for entry in task.undo.not_kept] == [Why.PASSWORD]
+    assert "hunter" not in repr(vars(task.undo))
+
+
+async def test_a_field_nothing_is_known_of_is_not_read():
+    task = Task()
+    task.window.fields[11] = "secret"
+    await task.step('computer.app("Shop").element(11).type_text("x")', plan_step=True)
+    assert task.read == set() and [entry.why for entry in task.undo.not_kept] == [Why.PASSWORD]
+
+
+async def test_what_else_a_call_did_is_kept_by_its_title():
+    task = Task()
+    await task.step(NAME)
+    await task.step(SAVE, "Click Save")
+    await task.step('computer.app("Shop").element(6).type_text("2")\ncomputer.app("Shop").element(6).press_key("Return")', "Enter 2")
+    await task.step('computer.app("Shop").read(view="tree")', "Look")
+    assert task.undo.others == ["Click Save", "Enter 2"]
+    assert [(f.before, f.after) for f in task.undo.fields] == [("", "Ada"), ("1", "12")]
+
+
+async def test_an_app_that_shows_the_text_late_is_read_again():
+    task = Task()
+    task.window.shows_after = 2
+    await task.step(NAME)
+    assert task.kept == ADA
+
+
+async def test_typing_that_changed_nothing_leaves_nothing_to_undo():
+    task = Task()
+    await task.step('computer.app("Shop").element(5).type_text("")')
+    assert task.kept == [] and task.undo.not_kept == []
+
+
+@pytest.mark.parametrize("why", ["error", "refused", "unread"])
+async def test_a_read_that_fails_costs_the_typing_nothing(why):
+    task, plain = Task(), Task()
+    plain.authorize.undo = None
+    if why == "error":
+        task.window.fails = True
+    elif why == "refused":
+        task.agent._bridge_look = lambda code: asyncio.sleep(0, "Not run: no look now.")
+    else:
+        task.window.has_text = False
+    out = await task.step(NAME)
+    assert (out.success, out.data) == (True, (await plain.step(NAME)).data)
+    assert [did for did in task.window.did if did[0] == "typed"] == [("typed", 5)]
+    assert task.undo.fields == [] and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
+
+
+async def test_after_a_failed_read_the_rest_of_the_request_is_not_read():
+    task = Task()
+    task.window.fails = True
+    await task.step(NAME)
+    task.window.fails = False
+    await task.step('computer.app("Shop").element(6).type_text("2")')
+    assert task.undo.stopped and task.read == set()
+    assert [entry.identity for entry in task.undo.not_kept] == ["text field Name", "text field Gears"]
+
+
+async def test_a_slow_read_does_not_hold_up_or_repeat_the_typing_and_is_not_cancelled(monkeypatch):
+    # A cancelled read has the driver reset, which numbers the elements anew: the typing would then miss its field.
+    monkeypatch.setattr(undo_recording, "SLOW_S", 0.02)
+    task = Task()
+    task.window.reads_until = asyncio.Event()
+    typing = asyncio.ensure_future(task.step(NAME))
+    await asyncio.sleep(0.1)
+    task.window.reads_until.set()
+    task.window.reads_until = None
+    out = await asyncio.wait_for(typing, 1)
+    assert out.success and task.window.fields[5] == "Ada"
+    assert [did for did in task.window.did if did[0] == "typed"] == [("typed", 5)]
+    assert task.agent.session == 0 and task.window.resets == 0
+    assert task.kept == [] and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
+    await task.step('computer.app("Shop").element(6).type_text("2")')  # the read did end: the next call is read again
+    assert [(f.before, f.after) for f in task.undo.fields] == [("1", "12")]
+
+
+async def test_a_slow_read_after_the_typing_does_not_hold_up_its_result(monkeypatch):
+    monkeypatch.setattr(undo_recording, "SLOW_S", 0.02)
+    task = Task()
+    real = task.window.call
+
+    async def then_slow(name, inputs):
+        out = await real(name, inputs)
+        task.window.reads_until = asyncio.Event()
+        return out
+
+    task.agent._refresh_apps(SimpleNamespace(call=then_slow, connection=task.toolkit.connection))
+    assert await task.authorize("Type", NAME) is None
+    out = await asyncio.wait_for(task.agent._limited_call(then_slow, "computer_use", {"title": "Type", "code": NAME}), 1)
+    assert out.success and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
+    assert task.undo.stopped, "no more reads while one is still going"
+    task.window.reads_until.set()
+
+
+async def test_a_pause_during_the_read_keeps_the_text_from_being_typed():
+    task = Task()
+    task.window.reads_until = asyncio.Event()
+    typing = asyncio.ensure_future(task.step(NAME))
+    await task.window.reading.wait()
+    from openskydive_bridge.arbiter import pause_button
+
+    task.arbiter.signal(pause_button("Paused"), running=True)
+    task.window.reads_until.set()
+    out = await asyncio.wait_for(typing, 2)
+    assert not out.success and task.window.fields[5] == ""
+    assert task.undo.fields == [] and task.undo.not_kept == []
+
+
+async def test_a_stop_during_the_read_gives_back_what_the_yes_held():
+    task = Task()
+    task.window.reads_until = asyncio.Event()
+    typing = asyncio.ensure_future(task.step(NAME))
+    await task.window.reading.wait()
+    given_back = []
+    real = task.authorize.before_dispatch
+    task.authorize.before_dispatch = lambda *, cancelled=False: (given_back.append(cancelled), real(cancelled=cancelled))[1]
+    typing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await typing
+    assert given_back == [True] and task.window.fields[5] == ""
+
+
+async def test_typing_that_was_cut_is_said_and_not_kept(monkeypatch):
+    from openskydive_bridge import code_loop
+
+    monkeypatch.setattr(code_loop, "INPUT_CALL_LIMIT", 0.05)
+    task = Task()
+    out = await task.step(NAME, "slow")
+    assert not out.success
+    assert task.kept == [] and task.undo.not_kept == [NotKept("text field Name", Why.CUT)]
+
+
+async def test_an_error_in_keeping_the_text_does_not_lose_the_call_s_result(caplog):
+    # Without the result the model would type again.
+    task = Task()
+    task.undo.add = lambda field: 1 / 0
+    assert (await task.step(NAME)).success and task.window.fields[5] == "Ada"
+    assert "ZeroDivisionError" in caplog.text and "Ada" not in caplog.text
+
+
+async def test_a_stop_during_the_read_after_the_typing_says_the_text_is_unsure():
+    task = Task()
+    task.window.fields[5] = "Bo"
+    real = task.window.call
+
+    async def then_slow(name, inputs):
+        out = await real(name, inputs)
+        task.window.reads_until, task.window.reading = asyncio.Event(), asyncio.Event()
+        return out
+
+    assert await task.authorize("Type", NAME) is None
+    typing = asyncio.ensure_future(task.agent._limited_call(then_slow, "computer_use", {"title": "Type", "code": NAME}))
+    while task.window.reads_until is None:
+        await asyncio.sleep(0)
+    await task.window.reading.wait()
+    typing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await typing
+    assert task.kept == [] and task.undo.not_kept == [NotKept("text field Name", Why.CUT)]
+
+
+async def test_typing_the_driver_says_failed_is_kept_if_the_field_changed():
+    task = Task()
+    task.window.success = False
+    assert not (await task.step(NAME)).success
+    assert task.kept == ADA
+
+
+async def test_long_old_text_is_named_and_not_kept():
+    task = Task()
+    task.window.fields[5] = "private " * 40
+    await task.step(NAME)
+    assert task.undo.fields == [] and task.undo.not_kept == [NotKept("text field Name", Why.TOO_LONG)]
+    assert "private" not in repr(vars(task.undo))
+
+
+async def test_the_run_log_gets_the_time_of_both_reads_and_the_number_of_fields_and_no_text(monkeypatch):
+    clock = iter([10.0, 10.01, 20.0, 20.02044])
+    monkeypatch.setattr(undo_recording, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    task = Task()
+    await task.step(NAME)
+    assert [fields for event, fields in task.marks if event == "undo_read"] == [{"ms": 30.4, "fields": 1}]
+
+
+@pytest.mark.parametrize("undo", [None, UndoLog()])
+async def test_without_a_record_or_without_input_nothing_is_read(undo):
+    task = Task()
+    task.authorize.undo = undo
+    await task.step(NAME if undo is None else 'computer.app("Shop").read(view="tree")')
+    assert task.read == set() and "undo_read" not in [event for event, _ in task.marks]
+
+
+async def test_a_call_with_no_code_goes_on_as_it_is():
+    task = Task()
+
+    async def answers(name, inputs):
+        return SimpleNamespace(success=False, error="code is missing", data={"content": "code is missing"})
+
+    out = await task.agent._limited_call(answers, "computer_use", {"title": "Type"})
+    assert out.error == "code is missing" and task.undo.others == []
