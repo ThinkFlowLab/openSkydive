@@ -30,7 +30,9 @@ def changed_part(before: str, after: str) -> float:
         return 1.0
     if not change.comparable:
         return 1.0
-    left, top, right, bottom = change.bbox if change.changed and change.bbox else (0, 0, 0, 0)
+    if not change.changed or change.bbox is None:
+        return 0.0
+    left, top, right, bottom = change.bbox
     return (right - left) * (bottom - top) / (new.width * new.height)
 
 

@@ -1642,7 +1642,7 @@ class LiveBrain:
         self._note_window("wait", app, text)
         look = self._own_call("look" if picture is None else "wait", {"app": app, "seconds": at - since})
         self._later[look["id"]] = at
-        self._unshown |= {call_id, self._last_member(call_id)}
+        self._unshown.add(call_id)
         self._handed = look["id"]
         return look
 
@@ -1653,9 +1653,9 @@ class LiveBrain:
             return None
         pictured = _picture_message(new[-1])
         read = new[-2 if pictured else -1]
-        call_id, text = str(read.get("tool_call_id")), text_of(parts_of(read.get("content")))
-        app = self._acting.get(self._last_member(call_id))
-        if app not in self._clicked | self._acted_on or not self._may_be_early(call_id, text, pictured):
+        call_id, text, app = str(read.get("tool_call_id")), text_of(parts_of(read.get("content"))), self._app_now
+        if (call_id != self._handed or app not in self._clicked | self._acted_on
+                or not self._may_be_early(call_id, text, pictured)):
             return None
         return call_id, app, text, pictures_of(parts_of(new[-1].get("content")))[-1] if pictured else None
 
@@ -1677,10 +1677,6 @@ class LiveBrain:
         known = controls([self._trees.get(app, ""), self._newest.get(app, "")])
         clicked = known.get(self._clicked_number.get(app), "text-input")
         return part > 0 and "text-input" in clicked or lists_news(_slimmed(text), known)
-
-    def _last_member(self, call_id: str) -> str:
-        """The model's own last action of a call that was made of several."""
-        return self._groups.get(call_id, [call_id])[-1]
 
     def _to_look_at(self, rest: list[dict], past_lists: bool = False) -> dict | None:
         last = next((m for m in reversed(rest) if m.get("role") == "tool"
@@ -2016,9 +2012,9 @@ class LiveBrain:
                         elif c["name"] == "click":
                             self._picked += 1
                             self._acted_on.add(app)
-                            at, element = c["args"].get("at"), c["args"].get("element")
-                            self._clicked_number[app] = str(element)
-                            if at is not None and not isinstance(element, int):
+                            self._clicked_number[app] = str(c["args"].get("element"))
+                            at = c["args"].get("at")
+                            if at is not None and not isinstance(c["args"].get("element"), int):
                                 if app not in self._clicked:
                                     self._aimed[app] = []
                                 self._clicked.add(app)
@@ -2522,7 +2518,7 @@ class LiveBrain:
                                     + _other_windows(text))
         self._keep_tree(app, text, self._args.get(call_id, {}).get("part"))
         self._kept_trees.update({app} if call_id in self._kept_ids else ())
-        if call_id not in self._quiet | self._unshown:  # those pictures are older than the group's last, or the later read's
+        if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
             for b64 in pictures:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app

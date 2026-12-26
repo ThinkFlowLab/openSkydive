@@ -1352,21 +1352,23 @@ def test_an_answer_in_the_list_alone_ends_the_wait():
     assert ask(b, history).calls[0]["id"] == "c3"
 
 
-@pytest.mark.parametrize("clicked, waits", [({"element": 4}, True), ({"element": 6}, False), ({"at": [10, 10]}, False)])
-def test_a_buttons_own_new_look_is_no_answer_but_a_text_fields_or_a_points_is(clicked, waits):
+@pytest.mark.parametrize("clicked, wide, waits", [
+    ({"element": 4}, 60, True), ({"element": 4}, 160, True), ({"element": 4}, 161, False),  # up to 12% of the window
+    ({"element": 6}, 60, False), ({"at": [10, 10]}, 60, False), ({"element": 77}, 60, False)])
+def test_a_buttons_own_new_look_is_no_answer_but_a_text_fields_or_a_points_is(clicked, wide, waits):
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Go", **clicked)], [act(3, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
-    history += result("c1", TICK, painted((250, 250, 250)))
+    history += result("c1", TICK, painted((250, 250, 250), wide))
     ask(b, history)
-    history += result("c2", DONE + "\nTree: unchanged", painted((200, 200, 200)))
+    history += result("c2", DONE + "\nTree: unchanged", painted((200, 200, 200), wide))
     assert (ask(b, history).calls[0]["id"] != "c3") is waits
 
 
-def painted(button: tuple[int, int, int]) -> str:
+def painted(button: tuple[int, int, int], wide: int) -> str:
     """A window with a button of this colour."""
     out, window = io.BytesIO(), Image.new("RGB", (200, 200), (255, 255, 255))
-    window.paste(button, (20, 20, 80, 50))
+    window.paste(button, (20, 20, 20 + wide, 50))
     window.save(out, "PNG")
     return base64.b64encode(out.getvalue()).decode()
 
@@ -1418,6 +1420,17 @@ def test_the_last_click_of_a_group_is_waited_for_and_the_group_answered_first_an
     assert unanswered(b, history, png(10, 10)).calls[0]["id"] == "c3"
     assert [said[:2] for said in sent() if said[0] == "output"][-1] == ("output", "c2")
     assert [said[0] for said in sent()[-4:]] == ["output", "text", "picture", "reply"]
+
+
+@pytest.mark.parametrize("words, picture", [("What is this?", png(5, 5)), ("Images loaded twice, why?", None)])
+def test_a_persons_own_picture_or_words_stay_theirs(words, picture):
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    image = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + picture}}] if picture else []
+    history += [*result("c1", "w", png(10, 10)), {"role": "user", "content": [{"type": "text", "text": words}, *image]}]
+    ask(b, history)
+    assert ("text", words) in sent()
 
 
 RENUMBERED_WINDOW = 'App: "Google Chrome".\nTree: full\nWindow 3: (current); window=3\n\t4 button Tick\n\nImage 9.1\nImage: window 704x558 px'
