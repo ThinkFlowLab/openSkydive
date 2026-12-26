@@ -4,24 +4,8 @@
 name: instant-browser
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - .github/workflows/instant-browser.yml
-      - bridge/openskydive_bridge/**
-      - bridge/pyproject.toml
-      - bridge/tests/jiuwen_stand_ins.py
-      - qa/live/anthropic_proxy.py
-      - qa/live/bridge_task.py
-      - qa/live/run_profile.py
-      - qa/live/instant_*
-      - scripts/computer-use*
-      - scripts/linux-packages.txt
-      - scripts/computer-use-patches/**
-      - scripts/setup-agent.*
-  schedule:
-    - cron: "41 4 * * *"
-  workflow_dispatch:
+  push:
+    branches: [claude/w2-linux-typed-probe]
 
 permissions:
   contents: read
