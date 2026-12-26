@@ -7,6 +7,7 @@ so both can be done by then. Connecting reads nothing on screen, acts on nothing
 
 import asyncio
 import inspect
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -132,10 +133,25 @@ async def test_getting_ready_does_nothing_while_a_task_runs(cls):
     assert driver.calls == []
 
 
-async def test_getting_ready_in_the_driver_itself_asks_for_the_apps_without_window_titles(monkeypatch):
+@pytest.fixture
+def runtime(monkeypatch):
+    """The installed driver's own runtime."""
+    module = pytest.importorskip("computer_use_mcp.runtime", reason="needs computer-use; CI installs only .[dev,mcp]")
+    from computer_use.session import operations
+
+    # A runtime guards every operation in its process, and refuses them once its call has ended: undone for the next test.
+    monkeypatch.setattr(operations, "_guard", operations._guard)
+    return module
+
+
+# Only Windows gets its driver ready early, and Linux has another driver commit, without the name CONNECT_ONLY imports. CI's
+# driver-patches job runs these on Windows.
+NOT_ON_LINUX = pytest.mark.skipif(sys.platform.startswith("linux"), reason="the Linux driver is not made ready early")
+
+
+@NOT_ON_LINUX
+async def test_getting_ready_in_the_driver_itself_asks_for_the_apps_without_window_titles(runtime, monkeypatch):
     """``CONNECT_AND_LIST`` run by the installed driver's own runtime: its log keeps every answer, so no title is asked for."""
-    runtime = pytest.importorskip("computer_use_mcp.runtime", reason="needs computer-use; CI installs only .[dev,mcp]")
-    pytest.importorskip("computer_use")
     from computer_use.interaction.read.acquisition.directory.service import NativeDirectory
     from computer_use.native.connection import Connection
 
@@ -157,10 +173,9 @@ async def test_getting_ready_in_the_driver_itself_asks_for_the_apps_without_wind
     assert not any("output" in message for message in sent)
 
 
-async def test_connecting_in_the_driver_itself_sends_its_handshake_alone(monkeypatch):
+@NOT_ON_LINUX
+async def test_connecting_in_the_driver_itself_sends_its_handshake_alone(runtime, monkeypatch):
     """``CONNECT_ONLY`` run by the installed driver's own runtime, with the native driver stood in for."""
-    runtime = pytest.importorskip("computer_use_mcp.runtime", reason="needs computer-use; CI installs only .[dev,mcp]")
-    pytest.importorskip("computer_use")
     from computer_use.native.connection import Connection
 
     asked = []

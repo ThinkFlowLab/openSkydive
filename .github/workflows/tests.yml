@@ -139,6 +139,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
@@ -147,6 +148,12 @@ jobs:
         shell: bash
       - run: cargo test --lib --test mcp_mode --test update --test install --test doctor --test one_copy --test chatgpt --quiet
         working-directory: src-tauri
+      - run: cargo clippy --quiet -- -D warnings
+        working-directory: src-tauri
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s scripts/tests
 
   # The bridge's test files in four parts, each on a machine of its own: every fourth file of the list, so a new file
   # is in one part. The ruleset asks for the job "bridge" below.
@@ -173,7 +180,8 @@ jobs:
       - run: |
           files=$(ls tests/test_*.py | awk 'NR % 4 == ${{ matrix.part }}')
           test -n "$files"
-          xvfb-run -a python -m pytest -q -rs $files
+          xvfb-run -a python -m pytest -q -rs --junitxml="$RUNNER_TEMP/tests.xml" $files
+          python ../scripts/ci_driver_tests.py check "$RUNNER_TEMP/tests.xml"
 
   # Passes when every part passed, or when the parts were skipped because the change touches nothing they read.
   bridge:
@@ -414,6 +422,7 @@ jobs:
       - run: >-
           python -m pytest -q tests/test_windows_reliability.py tests/test_voice_p0.py tests/test_task_boundaries.py
           tests/test_stdin_reader.py tests/test_watch_area.py tests/test_always_ask.py tests/test_driver_options.py tests/test_forced_end.py tests/test_start_menu.py
+          tests/test_area_stream.py::test_the_windows_helper_cuts_a_window_at_its_displays_edge
           tests/test_end_to_end.py::test_chinese_text_and_a_chinese_user_folder_path_come_back_whole_without_pythonioencoding
 
   # Every patch in scripts/computer-use-patches applies to the commit scripts/computer-use.ref pins, and a second run
@@ -452,6 +461,16 @@ jobs:
           python -m pip install --quiet -e "bridge[dev]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common
           python -c "from computer_use_native_tools.native import build_windows; build_windows()"
           python -m pytest -q -rs bridge/tests/test_background_input.py
+      # The bridge tests that need this commit: bridge-jiuwen has Linux's older one.
+      - name: Check the bridge against the pinned driver's own code
+        if: runner.os == 'Windows'
+        shell: bash
+        run: >-
+          python -m pytest -q -rs
+          bridge/tests/test_instant.py::test_real_driver_pipeline_accepts_all_10_fresh_worker_chords_on_targeted_window
+          bridge/tests/test_id_ledger.py::test_every_driver_method_that_can_end_with_a_tree_is_known
+          bridge/tests/test_warm_on_speech.py::test_getting_ready_in_the_driver_itself_asks_for_the_apps_without_window_titles
+          bridge/tests/test_warm_on_speech.py::test_connecting_in_the_driver_itself_sends_its_handshake_alone
       - name: Test Windows directed input, driver startup and cleanup
         if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}/computer-use

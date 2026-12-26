@@ -78,7 +78,7 @@ def make_open_chrome(m):
         profile = Path(scratch) / f"chrome-{tag}"
         shutil.rmtree(profile, ignore_errors=True)
         (profile / "Default").mkdir(parents=True)
-        (profile / "Default" / "Preferences").write_text(json.dumps({"translate": {"enabled": False}}))
+        (profile / "Default" / "Preferences").write_text(json.dumps({"translate": {"enabled": False}}), encoding="utf-8")
         return subprocess.Popen([m.CHROME, f"--user-data-dir={profile}", f"--app={url}", "--window-position=80,40",
                                  f"--window-size={m.WINDOW[0]},{m.WINDOW[1]}", "--no-first-run", "--no-default-browser-check",
                                  "--disable-features=Translate,TranslateUI", f"--lang={browser_lang()}", *browser_flags()],
@@ -90,8 +90,9 @@ def make_open_chrome(m):
 
 def _ps_windows() -> list[tuple[int, int, str, str]]:
     """(pid, ppid, normalized command line, image name) of every process, through CIM."""
-    ps = ("Get-CimInstance Win32_Process | ForEach-Object { "
-          "'{0}`t{1}`t{2}`t{3}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, ($_.CommandLine -replace \"`r|`n\", ' ') }")
+    ps = ("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+          "Get-CimInstance Win32_Process | ForEach-Object { "
+          "\"{0}`t{1}`t{2}`t{3}\" -f $_.ProcessId, $_.ParentProcessId, $_.Name, ($_.CommandLine -replace \"`r|`n\", ' ') }")
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
     out = []

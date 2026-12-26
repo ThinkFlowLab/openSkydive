@@ -35,6 +35,7 @@ from .element_labels import same_element, text_inside, tree_labels
 from .id_ledger import STALE_IDS
 from .code_loop import INPUT_CALL_LIMIT
 from .plan_runner import Reply
+from .point_labels import PointLabels
 from .app_bindings import Element, resolve
 from .plan_steps import app_handle, read_code
 
@@ -96,7 +97,7 @@ class ElementCheck:
     ``stale_note``, once nothing holds the run (``admitted``). ``names``: the names
     earlier calls of this driver session left (app_bindings.Bindings). ``around``: the element last seen with this
     number as the text inside it, or None for no such check. On Windows a click on the text in a Calculator key is sent
-    and does nothing; only the key takes it."""
+    and does nothing; only the key takes it. ``points``: the check of the text under a click at a point (point_labels)."""
 
     def __init__(self, look: Look, known: Callable[[int], list[str]], *, saw_element: Callable[[Any], None],
                  saw: Callable[[Any], None], given_back: Callable[[], Any],
@@ -104,12 +105,12 @@ class ElementCheck:
                  stale: Callable[[str], bool] = lambda code: False, names: Callable[[], dict] = dict,
                  judged_look: Look | None = None, stale_note: Callable[[str], Awaitable[str]] = _only_stale,
                  admitted: Callable[[], Awaitable[None]] = not_held,
-                 around: Callable[[int], int | None] | None = None):
+                 around: Callable[[int], int | None] | None = None, points: PointLabels | None = None):
         self._look, self._known, self._saw_element, self._saw = look, known, saw_element, saw
         self._judged_look = judged_look or look
         self._around = around or (lambda number: None)
         self.given_back, self._mark, self.clock, self.stale, self.names = given_back, mark, clock, stale, names
-        self.stale_note, self.admitted = stale_note, admitted
+        self.stale_note, self.admitted, self.points = stale_note, admitted, points
 
     def unnamed(self, code: str, aims: list[Target], names: dict) -> str | None:
         """The note for an input step on an element that was never shown and cannot be read here (``UNNAMED``), or None."""
