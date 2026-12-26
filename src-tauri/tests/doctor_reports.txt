@@ -1,0 +1,265 @@
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+Everything openSkydive needs is in place.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":true}
+
+openSkydive setup check
+missing  Accessibility: off for the agent's helper, Jiuwen CUA
+missing  Screen Recording: off for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+To fix:
+1. Open System Settings → Privacy & Security → Accessibility and turn on Jiuwen CUA. The menu bar's Permissions and key… opens it for you. If it is already on, it may belong to another copy of Jiuwen CUA: run `tccutil reset Accessibility com.openjiuwen.cua && tccutil reset PostEvent com.openjiuwen.cua`, then turn it on again.
+2. Open System Settings → Privacy & Security → Screen & System Audio Recording and turn on Jiuwen CUA. The menu bar's Permissions and key… opens it for you. If it is already on, it may belong to another copy of Jiuwen CUA: run `tccutil reset ScreenCapture com.openjiuwen.cua`, then turn it on again.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":"Open System Settings → Privacy & Security → Accessibility and turn on Jiuwen CUA. The menu bar's Permissions and key… opens it for you. If it is already on, it may belong to another copy of Jiuwen CUA: run `tccutil reset Accessibility com.openjiuwen.cua && tccutil reset PostEvent com.openjiuwen.cua`, then turn it on again.","name":"accessibility_permission","status":"missing","text":"Accessibility: off for the agent's helper, Jiuwen CUA"},{"fix":"Open System Settings → Privacy & Security → Screen & System Audio Recording and turn on Jiuwen CUA. The menu bar's Permissions and key… opens it for you. If it is already on, it may belong to another copy of Jiuwen CUA: run `tccutil reset ScreenCapture com.openjiuwen.cua`, then turn it on again.","name":"screen_recording_permission","status":"missing","text":"Screen Recording: off for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":false}
+
+openSkydive setup check
+warn     Permissions: Couldn't check.
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+Everything openSkydive needs is in place.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":null,"name":"permissions","status":"warn","text":"Permissions: Couldn't check."},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":true}
+
+openSkydive setup check
+ok       Desktop session: X11
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+Everything openSkydive needs is in place.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":null,"name":"desktop_session","status":"ok","text":"Desktop session: X11"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":true}
+
+openSkydive setup check
+missing  Desktop session: Wayland, where the agent can't take screenshots, click or type
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+To fix:
+1. Log out and pick an X11 session ("GNOME on Xorg" or "Plasma (X11)") at the login screen.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":"Log out and pick an X11 session (\"GNOME on Xorg\" or \"Plasma (X11)\") at the login screen.","name":"desktop_session","status":"missing","text":"Desktop session: Wayland, where the agent can't take screenshots, click or type"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":false}
+
+openSkydive setup check
+warn     Desktop session: no display found in this terminal
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+Everything openSkydive needs is in place.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":null,"name":"desktop_session","status":"warn","text":"Desktop session: no display found in this terminal"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":true}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the environment
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+Everything openSkydive needs is in place.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the environment"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":true}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+missing  Model key: OPENROUTER_API_KEY not found in the keychain or the environment
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+To fix:
+1. Paste a key in the <setup item>, or set the OPENROUTER_API_KEY environment variable.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":"Paste a key in the <setup item>, or set the OPENROUTER_API_KEY environment variable.","name":"model_key","status":"missing","text":"Model key: OPENROUTER_API_KEY not found in the keychain or the environment"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":false}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: custom/some/model
+ok       Model key: OPENSKYDIVE_API_KEY not set for this server, and custom works without one
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+Everything openSkydive needs is in place.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: custom/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENSKYDIVE_API_KEY not set for this server, and custom works without one"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":true}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: ollama/some/model
+ok       Model key: ollama needs none
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+
+Everything openSkydive needs is in place.
+
+Add --ping to send the model one short request.
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: ollama/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: ollama needs none"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."}],"healthy":true}
+
+openSkydive setup check
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+missing  Agent runtime: not found
+warn     Fast local model: not checked, the agent runtime did not start
+warn     Model reply: not tried, the agent runtime did not start
+
+To fix:
+1. Run scripts/setup-agent.ps1 in PowerShell to set up the agent.
+{"checks":[{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":"Run scripts/setup-agent.ps1 in PowerShell to set up the agent.","name":"agent_runtime","status":"missing","text":"Agent runtime: not found"},{"fix":null,"name":"local_model","status":"warn","text":"Fast local model: not checked, the agent runtime did not start"},{"fix":null,"name":"model_reply","status":"warn","text":"Model reply: not tried, the agent runtime did not start"}],"healthy":false}
+
+openSkydive setup check
+ok       Desktop session: X11
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+missing  Agent runtime: not found
+warn     Fast local model: not checked, the agent runtime did not start
+warn     Model reply: not tried, the agent runtime did not start
+
+To fix:
+1. Run scripts/start.sh once to set up the agent.
+{"checks":[{"fix":null,"name":"desktop_session","status":"ok","text":"Desktop session: X11"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":"Run scripts/start.sh once to set up the agent.","name":"agent_runtime","status":"missing","text":"Agent runtime: not found"},{"fix":null,"name":"local_model","status":"warn","text":"Fast local model: not checked, the agent runtime did not start"},{"fix":null,"name":"model_reply","status":"warn","text":"Model reply: not tried, the agent runtime did not start"}],"healthy":false}
+
+openSkydive setup check
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+missing  Agent runtime: not found
+warn     Fast local model: not checked, the agent runtime did not start
+warn     Model reply: not tried, the agent runtime did not start
+
+To fix:
+1. Reinstall openSkydive from the latest release.
+{"checks":[{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":"Reinstall openSkydive from the latest release.","name":"agent_runtime","status":"missing","text":"Agent runtime: not found"},{"fix":null,"name":"local_model","status":"warn","text":"Fast local model: not checked, the agent runtime did not start"},{"fix":null,"name":"model_reply","status":"warn","text":"Model reply: not tried, the agent runtime did not start"}],"healthy":false}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: demo/scripted
+ok       Model key: demo needs none
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+ok       Model reply: not tried; Demo runs no model
+
+Everything openSkydive needs is in place.
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: demo/scripted"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: demo needs none"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."},{"fix":null,"name":"model_reply","status":"ok","text":"Model reply: not tried; Demo runs no model"}],"healthy":true}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+missing  Model: openrouter/some/model: Pick {model} again.
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+warn     Model reply: not tried until the model and its key are set
+
+To fix:
+1. Pick a model in Settings → Models.
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":"Pick a model in Settings → Models.","name":"model","status":"missing","text":"Model: openrouter/some/model: Pick {model} again."},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."},{"fix":null,"name":"model_reply","status":"warn","text":"Model reply: not tried until the model and its key are set"}],"healthy":false}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+ok       Model reply: openrouter/some/model answered
+
+Everything openSkydive needs is in place.
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."},{"fix":null,"name":"model_reply","status":"ok","text":"Model reply: openrouter/some/model answered"}],"healthy":true}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use).
+missing  Model reply: HTTP 401
+
+To fix:
+1. HTTP 401
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use)."},{"fix":"HTTP 401","name":"model_reply","status":"missing","text":"Model reply: HTTP 401"}],"healthy":false}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+ok       Fast local model: on (locate and watch_and_click; the model loads at its first use); no area mode.
+warn     Model reply: not tried until the model and its key are set
+
+Everything openSkydive needs is in place.
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":null,"name":"local_model","status":"ok","text":"Fast local model: on (locate and watch_and_click; the model loads at its first use); no area mode."},{"fix":null,"name":"model_reply","status":"warn","text":"Model reply: not tried until the model and its key are set"}],"healthy":true}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+warn     Fast local model: locate is on; watch_and_click is off: run scripts/x.
+warn     Model reply: not tried until the model and its key are set
+
+To fix:
+1. The command above is for a checkout. For the installed app, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":"The command above is for a checkout. For the installed app, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app","name":"local_model","status":"warn","text":"Fast local model: locate is on; watch_and_click is off: run scripts/x."},{"fix":null,"name":"model_reply","status":"warn","text":"Model reply: not tried until the model and its key are set"}],"healthy":true}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+warn     Fast local model: off: no reason given.
+warn     Model reply: not tried until the model and its key are set
+
+To fix:
+1. To turn on the fast local model, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":"To turn on the fast local model, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app","name":"local_model","status":"warn","text":"Fast local model: off: no reason given."},{"fix":null,"name":"model_reply","status":"warn","text":"Model reply: not tried until the model and its key are set"}],"healthy":true}
+
+openSkydive setup check
+ok       Accessibility: on for the agent's helper, Jiuwen CUA
+ok       Screen Recording: on for the agent's helper, Jiuwen CUA
+ok       Model: openrouter/some/model
+ok       Model key: OPENROUTER_API_KEY found in the keychain
+ok       Agent runtime: ready
+warn     Fast local model: not used: classic.
+warn     Model reply: not tried until the model and its key are set
+
+To fix:
+1. To turn on the fast local model, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app
+{"checks":[{"fix":null,"name":"accessibility_permission","status":"ok","text":"Accessibility: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"screen_recording_permission","status":"ok","text":"Screen Recording: on for the agent's helper, Jiuwen CUA"},{"fix":null,"name":"model","status":"ok","text":"Model: openrouter/some/model"},{"fix":null,"name":"model_key","status":"ok","text":"Model key: OPENROUTER_API_KEY found in the keychain"},{"fix":null,"name":"agent_runtime","status":"ok","text":"Agent runtime: ready"},{"fix":"To turn on the fast local model, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app","name":"local_model","status":"warn","text":"Fast local model: not used: classic."},{"fix":null,"name":"model_reply","status":"warn","text":"Model reply: not tried until the model and its key are set"}],"healthy":true}
+

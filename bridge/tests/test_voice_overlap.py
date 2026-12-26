@@ -7,7 +7,7 @@ from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.speech_detect import SpeechDetector
 from .test_gpt_live_preview import LOUD, OLD, QUIET, setup, until
 from .test_live_qwen import Offline
-from .test_live_voice import App, call
+from .test_live_voice import App, call, ear
 from .test_local_words import FakeSpotter, to_model
 
 
@@ -149,8 +149,8 @@ async def test_old_speech_cannot_cancel_a_task_during_or_after_an_ack(ended):
         for block in [LOUD] * 4 + [QUIET] * (25 if ended else 0):
             await app.live.listen(block)
         await app.backend.says(call("stop"))
-        # Held while the backchannel is said; once it ended the task goes on as before it (2026-12-21). Never stopped.
-        assert app.session._arbiter.paused is not ended and app.session._running()
+        # Held while the backchannel is said, and until the model has answered it. Never stopped.
+        assert app.session._arbiter.paused and app.session._running()
         assert not any(e.fields["intent"] == "stop" for e in app.of("voice_intent"))
     finally:
         await app.session.close()
@@ -374,20 +374,26 @@ async def test_faint_second_onset_while_waiting_for_a_reply(level, final, keep):
 
 
 @pytest.mark.parametrize("reply,held", [("嗯嗯", False), ("好的", False), ("Mm-hmm.", False), ("我知道了", False),
-                                        ("停", True)])  # by length: short is an ack, never a HOLD word (RFC v2)
+                                        ("停", True)])  # a HOLD word pauses here, whatever the model says
 async def test_a_backchannel_over_an_answer_leaves_a_running_task_running(reply, held):
-    # GPU box, 2026-12-21: "嗯嗯" over an answer kept the answer playing but left the task paused.
+    # GPU box, 2026-12-21: "嗯嗯" over an answer kept the answer playing but left the task paused. The model says what a
+    # short sound was, and the task waits for that.
     spotter = FakeSpotter("做到哪了")
     app = App(spotter=spotter, detector=SpeechDetector())
     try:
         await app.voice_on()
+        for block in [QUIET] * 100:  # the microphone has heard the room before anybody speaks
+            await app.live.listen(block)
         await app.start()
         await app.speak()
         await app.backend.says(LiveEvent("audio", data=OLD))
         spotter.final, spotter.partial = reply, ""
         for block in [LOUD] * 4 + [QUIET] * 25:
             await app.live.listen(block)
-        assert app.session._arbiter.paused is held  # "知" sounds like "止": it may be a misheard stop
+        assert app.session._arbiter.paused
+        await app.backend.says(ear("question", "做到哪了"), LiveEvent("turn_done"))
+        await app.backend.says(LiveEvent("heard", text=reply), ear("ack", reply), LiveEvent("turn_done"))
+        assert app.session._arbiter.paused is held
     finally:
         await app.session.close()
 

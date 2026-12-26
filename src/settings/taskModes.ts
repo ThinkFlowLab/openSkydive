@@ -2,9 +2,10 @@
 import { fill, resolveUiLocale, textIn, type UiLocale, type UiText } from "../i18n";
 import { isDemoModel, type ModelRef } from "../core/modelRef";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
+import { reasonOf } from "../core/said";
 import type { Platform } from "../core/shortcuts";
 import { el, setShown, setText } from "../ui/dom";
-import { CLOUD_SOURCES, makerOf, QWEN_KEY, reasonOf, workspaceFields, type QwenWorkspace } from "../ui/voiceChecklist";
+import { CLOUD_SOURCES, makerOf, QWEN_KEY, workspaceFields, type QwenWorkspace } from "../ui/voiceChecklist";
 import type { BrainId, BrainStatus, Settings, SettingsApi, TaskModel } from "./api";
 import { inUseNote, taskModelInUse, type ReadVoice } from "./inUse";
 
@@ -140,7 +141,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
       brains = await api.brainStatus();
       setText(unchecked, "");
     } catch (error) {
-      setText(unchecked, fill(text.unchecked, { reason: reasonOf(error) }));
+      setText(unchecked, fill(text.unchecked, { reason: reasonOf(error, locale) }));
     }
     sync();
   };
@@ -192,7 +193,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
       setText(saved, qwenSetup.saved);
       return "";
     } catch (error) {
-      if (workspace && !workspaceSaved) return reasonOf(error);
+      if (workspace && !workspaceSaved) return reasonOf(error, locale);
       return workspaceSaved ? qwenSetup.onlyWorkspaceSaved : qwenSetup.keyNotSaved;
     } finally {
       saving = false;

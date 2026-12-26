@@ -6,8 +6,8 @@ from math import ceil
 
 from .voice_decide import hold
 
-# Speech this short while a reply plays does not cut it (RFC v2: a duration, no word list): "嗯", "ok". Longer speech
-# cuts it, and the ear decides what it was.
+# Speech this short while a reply plays does not cut it (RFC v2: a duration, no word list): "嗯", "ok", "Halt". The reply
+# goes on until the ear has said what it was. Longer speech cuts it at once.
 ACK_UNDER_S = 0.6
 # The most of a reply that waits to be played: the longest text read aloud (600 characters) takes about 150 s in Chinese.
 PLAYER_MAX_S = 180.0  # the core's player takes a little more (``MAX_QUEUED`` in duplex.rs), so it drops nothing of this

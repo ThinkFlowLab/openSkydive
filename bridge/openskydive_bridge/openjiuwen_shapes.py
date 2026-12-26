@@ -4,8 +4,10 @@ import json
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-PLAIN_ANSWER = "Done"
-PLAIN_FAILURE = "The agent could not finish"
+from .messages import Message
+
+PLAIN_ANSWER = Message("done.done")
+PLAIN_FAILURE = Message("failed.agentFailed")
 
 
 class AgentFailed(RuntimeError):

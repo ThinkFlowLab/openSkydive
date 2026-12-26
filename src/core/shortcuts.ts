@@ -16,8 +16,17 @@ export const ACTIONS = [
 export type Action = (typeof ACTIONS)[number];
 export type Platform = "mac" | "windows" | "linux";
 export type Bindings = Record<Action, string>;
-/** What a button can show a key for: every action, plus the fixed Esc Esc that stops a task. */
-export type KeyLabels = Record<Action | "stop", string>;
+/** What a button can show a key for: every action, plus the fixed Esc Esc that stops a task and the box's Enter. */
+export type KeyLabels = Record<Action | "stop" | "run", string>;
+
+/** What the system did not give the app, usually because another app has it: `KeyTrouble` in src-tauri/src/shortcuts.rs. */
+export interface KeyTrouble {
+  /** The key named for opening the bar, and the other one that does open it. */
+  open: { keys: string; instead: string | null } | null;
+  /** Esc, which stops a task when pressed twice. */
+  stop: boolean;
+}
+export const NO_KEY_TROUBLE: KeyTrouble = { open: null, stop: false };
 
 export interface Clash {
   keys: string;
@@ -171,9 +180,9 @@ export function keysLabel(keys: string, platform: Platform): string {
 }
 
 export function keyLabels(bindings: Bindings, platform: Platform): KeyLabels {
-  const labels = { stop: "Esc Esc" } as KeyLabels;
+  const labels = { stop: "Esc Esc", run: "Enter" } as KeyLabels;
   for (const action of ACTIONS) labels[action] = keysLabel(bindings[action], platform);
   return labels;
 }
 
-export const NO_KEY_LABELS: KeyLabels = Object.fromEntries([...ACTIONS, "stop"].map((id) => [id, ""])) as KeyLabels;
+export const NO_KEY_LABELS: KeyLabels = Object.fromEntries([...ACTIONS, "stop", "run"].map((id) => [id, ""])) as KeyLabels;

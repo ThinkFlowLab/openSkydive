@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::said::Said;
+
 pub const MAX_APPS: usize = 10;
 pub const MAX_NOTES: usize = 5;
 pub const MAX_CHARS: usize = 200;
@@ -28,30 +30,27 @@ pub struct AppNotes {
 
 impl AppNotes {
     /// Adds a note to an app, matched in any case; the reason is shown to the person as it is.
-    pub fn add(&mut self, app: &str, note: &str) -> Result<(), String> {
+    pub fn add(&mut self, app: &str, note: &str) -> Result<(), Said> {
         let (app, note) = (app.trim(), note.trim());
         if app.is_empty() {
-            return Err("Name the app the note is for.".into());
+            return Err(said!("core.notes.noApp"));
         }
         if note.is_empty() {
-            return Err("Write the note first.".into());
+            return Err(said!("core.notes.noNote"));
         }
         let length = note.chars().count();
         if length > MAX_CHARS {
-            return Err(format!("A note can be {MAX_CHARS} characters long. This one has {length}."));
+            return Err(said!("core.notes.tooLong", most = MAX_CHARS, length = length));
         }
         match self.find(app) {
-            Some(at) if self.apps[at].notes.len() >= MAX_NOTES => Err(format!(
-                "{} has {MAX_NOTES} notes, the most one app can have. Remove one to add another.",
-                self.apps[at].app
-            )),
+            Some(at) if self.apps[at].notes.len() >= MAX_NOTES => {
+                Err(said!("core.notes.full", app = self.apps[at].app.as_str(), most = MAX_NOTES))
+            },
             Some(at) => {
                 self.apps[at].notes.push(note.into());
                 Ok(())
             }
-            None if self.apps.len() >= MAX_APPS => Err(format!(
-                "You can keep notes for {MAX_APPS} apps. Remove an app's notes to add another app."
-            )),
+            None if self.apps.len() >= MAX_APPS => Err(said!("core.notes.tooManyApps", most = MAX_APPS)),
             None => {
                 self.apps.push(NotesForApp { app: app.into(), notes: vec![note.into()] });
                 Ok(())
@@ -60,8 +59,8 @@ impl AppNotes {
     }
 
     /// Removes one note; an app left with none is removed too.
-    pub fn remove(&mut self, app: &str, index: usize) -> Result<(), String> {
-        let gone = || "That note is already gone.".to_string();
+    pub fn remove(&mut self, app: &str, index: usize) -> Result<(), Said> {
+        let gone = || said!("core.notes.gone");
         let at = self.find(app.trim()).ok_or_else(gone)?;
         let notes = &mut self.apps[at].notes;
         if index >= notes.len() {
@@ -107,7 +106,7 @@ pub fn with_notes(line: &str, notes: &AppNotes, front_app: Option<&str>) -> Stri
 
 /// A command line as the bridge should get it: a request with the stored notes added. Other lines are
 /// unchanged and read neither the file nor the app in front.
-pub fn line_for_bridge(line: &str, file: &NotesFile, front_app: impl FnOnce() -> Option<String>) -> Result<String, String> {
+pub fn line_for_bridge(line: &str, file: &NotesFile, front_app: impl FnOnce() -> Option<String>) -> Result<String, Said> {
     if !is_request(line) {
         return Ok(line.into());
     }
@@ -121,13 +120,13 @@ fn is_request(line: &str) -> bool {
 }
 
 /// The notes of a file as `add` would have built them; a file that breaks a rule is an error.
-fn checked(stored: AppNotes) -> Result<AppNotes, String> {
+fn checked(stored: AppNotes) -> Result<AppNotes, Said> {
     let mut notes = AppNotes { never_send: stored.never_send, apps: Vec::new() };
     for entry in &stored.apps {
         for note in &entry.notes {
             notes
                 .add(&entry.app, note)
-                .map_err(|reason| format!("Your app notes break a rule: {reason}"))?;
+                .map_err(|reason| said!("core.notes.broken", reason = reason))?;
         }
     }
     Ok(notes)
@@ -143,8 +142,8 @@ impl NotesFile {
     }
 
     /// No file means no notes; a file that cannot be read is an error, so the next save cannot overwrite it.
-    pub fn load(&self) -> Result<AppNotes, String> {
-        let unreadable = |error: &dyn std::fmt::Display| format!("Your app notes could not be read: {error}");
+    pub fn load(&self) -> Result<AppNotes, Said> {
+        let unreadable = |error: &dyn std::fmt::Display| said!("core.notes.unreadable", error = error.to_string());
         match fs::read_to_string(&self.path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(AppNotes::default()),
             Err(error) => Err(unreadable(&error)),
@@ -152,18 +151,18 @@ impl NotesFile {
         }
     }
 
-    pub fn save(&self, notes: &AppNotes) -> Result<(), String> {
+    pub fn save(&self, notes: &AppNotes) -> Result<(), Said> {
         let write = || -> io::Result<()> {
             if let Some(dir) = self.path.parent() {
                 fs::create_dir_all(dir)?;
             }
             fs::write(&self.path, serde_json::to_string_pretty(notes)?)
         };
-        write().map_err(|error| format!("Your app notes could not be saved: {error}"))
+        write().map_err(|error| said!("core.notes.unsaved", error = error.to_string()))
     }
 
     /// Loads, applies one change and saves; a refused change saves nothing.
-    pub fn change(&self, edit: impl FnOnce(&mut AppNotes) -> Result<(), String>) -> Result<AppNotes, String> {
+    pub fn change(&self, edit: impl FnOnce(&mut AppNotes) -> Result<(), Said>) -> Result<AppNotes, Said> {
         let mut notes = self.load()?;
         edit(&mut notes)?;
         self.save(&notes)?;
@@ -212,8 +211,8 @@ mod tests {
         let mut notes = AppNotes::default();
         notes.add("  Mail ", "  Be brief ").unwrap();
         assert_eq!(notes.apps[0], NotesForApp { app: "Mail".into(), notes: vec!["Be brief".into()] });
-        assert_eq!(notes.add(" ", "x").unwrap_err(), "Name the app the note is for.");
-        assert_eq!(notes.add("Mail", "  ").unwrap_err(), "Write the note first.");
+        assert_eq!(notes.add(" ", "x").unwrap_err().english(), "Name the app the note is for.");
+        assert_eq!(notes.add("Mail", "  ").unwrap_err().english(), "Write the note first.");
     }
 
     #[test]
@@ -223,7 +222,7 @@ mod tests {
             notes.add(&format!("App {n}"), "x").unwrap();
         }
         assert_eq!(
-            notes.add("Mail", "x").unwrap_err(),
+            notes.add("Mail", "x").unwrap_err().english(),
             "You can keep notes for 10 apps. Remove an app's notes to add another app."
         );
         notes.add("App 0", "still fine").unwrap();
@@ -236,7 +235,7 @@ mod tests {
             notes.add("Mail", &format!("note {n}")).unwrap();
         }
         assert_eq!(
-            notes.add("Mail", "x").unwrap_err(),
+            notes.add("Mail", "x").unwrap_err().english(),
             "Mail has 5 notes, the most one app can have. Remove one to add another."
         );
     }
@@ -246,7 +245,7 @@ mod tests {
         let mut notes = AppNotes::default();
         notes.add("Mail", &"é".repeat(MAX_CHARS)).unwrap();
         assert_eq!(
-            notes.add("Mail", &"x".repeat(MAX_CHARS + 1)).unwrap_err(),
+            notes.add("Mail", &"x".repeat(MAX_CHARS + 1)).unwrap_err().english(),
             "A note can be 200 characters long. This one has 201."
         );
     }
@@ -260,10 +259,16 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_goes_to_the_page_with_its_code_and_what_it_counted() {
+        let refused = mail().add("Mail", &"x".repeat(MAX_CHARS + 1)).unwrap_err();
+        assert_eq!(json!(refused)["say"], json!({ "code": "core.notes.tooLong", "values": { "most": "200", "length": "201" } }));
+    }
+
+    #[test]
     fn removing_a_note_that_is_not_there_says_so() {
         let mut notes = mail();
-        assert_eq!(notes.remove("Mail", 1).unwrap_err(), "That note is already gone.");
-        assert_eq!(notes.remove("Slack", 0).unwrap_err(), "That note is already gone.");
+        assert_eq!(notes.remove("Mail", 1).unwrap_err().english(), "That note is already gone.");
+        assert_eq!(notes.remove("Slack", 0).unwrap_err().english(), "That note is already gone.");
     }
 
     #[test]
@@ -339,13 +344,13 @@ mod tests {
         let blank = r#"{"apps":[{"app":"  ","notes":["Sent with every task"]}]}"#;
         fs::write(&file.path, blank).unwrap();
         assert_eq!(
-            file.load().unwrap_err(),
+            file.load().unwrap_err().english(),
             "Your app notes break a rule: Name the app the note is for."
         );
         assert_eq!(fs::read_to_string(&file.path).unwrap(), blank);
         let six = format!(r#"{{"apps":[{{"app":"Mail","notes":{}}}]}}"#, json!(vec!["x"; 6]));
         fs::write(&file.path, six).unwrap();
-        assert!(file.load().unwrap_err().contains("the most one app can have"));
+        assert!(file.load().unwrap_err().english().contains("the most one app can have"));
     }
 
     #[test]
@@ -399,7 +404,7 @@ mod tests {
         let (_dir, file) = file();
         file.save(&mail()).unwrap();
         fs::write(&file.path, "{ not json").unwrap();
-        assert!(file.load().unwrap_err().starts_with("Your app notes could not be read"));
+        assert!(file.load().unwrap_err().english().starts_with("Your app notes could not be read"));
         assert_eq!(fs::read_to_string(&file.path).unwrap(), "{ not json");
     }
 }

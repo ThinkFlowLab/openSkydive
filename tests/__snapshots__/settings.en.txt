@@ -92,6 +92,8 @@ Qwen
 GPT-Live-1.2
 Local ASR + Chat
 Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
+Keep listening
+Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
 
 ## voice, windows
 (as before, but)
@@ -100,55 +102,42 @@ Your words appear in the box as you speak. The system's speech recognition may s
 (as before, but)
 
 ## appearance, mac
-(as before, but)
-- Voice
-- Talk through
-- Dictation
-- Gemini
-- GPT Realtime
-- OpenRouter
-- Qwen
-- GPT-Live-1.2
-- Local ASR + Chat
-- Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
-+ Appearance
-+ Show mascot
-+ Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.
-+ Bar position
-+ aria-label: Bar position
-+ Top of screen
-+ Under the menu bar icon
-+ Where the bar opens.
-+ While a task runs
-+ aria-label: While a task runs
-+ Current step
-+ All steps
-+ Applies to the next task you send. The open shortcut switches a running task to all steps.
-+ Microphone on when the bar opens
-+ Turning it off also ends Cloud voice. You can always type instead.
-+ Start at login
-+ Opens openSkydive when you sign in. The microphone stays off and no task starts.
-+ Language
-+ My language
-+ Automatic
-+ English
-+ 中文（简体）
-+ 日本語
-+ 한국어
-+ Español
-+ Français
-+ Deutsch
-+ The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+Appearance
+Show mascot
+Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.
+Microphone on when the bar opens
+Turning it off also ends Cloud voice. You can always type instead.
+Start at login
+Opens openSkydive when you sign in. The microphone stays off and no task starts.
+Language
+My language
+Automatic
+English
+中文（简体）
+日本語
+한국어
+Español
+Français
+Deutsch
+The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.
 
 ## appearance, windows
 (as before, but)
-- Under the menu bar icon
-+ By the tray icon
 
 ## appearance, linux
 (as before, but)
-- Where the bar opens.
-+ On Linux the bar opens at the top of the screen either way.
 
 ## shortcuts, mac
 aria-label: Settings
@@ -185,15 +174,15 @@ Allow a confirmation
 ⌘↩
 Skip a confirmation
 ⌘⌫
-Run again
+Run a failed task again
 ⌘R
 History
 ⌘Y
 Settings
 ⌘,
 These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys.
-Show shortcuts on buttons
-Each button in the overlay shows its key.
+Show shortcuts when you point at a button
+The name of a button in the overlay comes with its key.
 
 ## shortcuts, windows
 (as before, but)
@@ -989,6 +978,8 @@ Qwen
 GPT-Live-1.2
 Local ASR + Chat
 Your words appear in the box as you speak. They are turned into text on this Mac.
+Keep listening
+Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
 
 ## voice, busy
 (as before, but)
@@ -1008,6 +999,8 @@ Your words appear in the box as you speak. They are turned into text on this Mac
 - GPT-Live-1.2
 - Local ASR + Chat
 - Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
+- Keep listening
+- Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
 + Models
 + In use
 + OpenRouter · qwen/qwen4-35b-a3b
@@ -1063,6 +1056,335 @@ Your words appear in the box as you speak. They are turned into text on this Mac
 + OK · fine
 + Check · hm
 
+## models, every line of the setup check
+(as before, but)
+- Action needed · HTTP 401 — Check the provider and API key.
+- Action needed · HTTP 404 — Check the model ID, endpoint and model access.
+- Action needed · 402 — Check your balance and usage limits.
+- Action needed · timed out — Check the network and endpoint, then retry.
+- OK · fine
+- Check · hm
++ Check · Accessibility: on for the agent's helper, Jiuwen CUA
++ Check · Accessibility: off for the agent's helper, Jiuwen CUA
++ Check · Screen Recording: on for the agent's helper, Jiuwen CUA
++ Check · Screen Recording: off for the agent's helper, Jiuwen CUA
++ Check · Open System Settings → Privacy & Security → Screen & System Audio Recording and turn on Jiuwen CUA. The menu bar's Permissions and key… opens it for you. If it is already on, it may belong to another copy of Jiuwen CUA: run `ollama pull m1`, then turn it on again.
++ Check · Accessibility
++ Check · Screen & System Audio Recording
++ Check · Permissions: HTTP 401
++ Check · Desktop session: X11
++ Check · Desktop session: Wayland, where the agent can't take screenshots, click or type
++ Check · Log out and pick an X11 session ("GNOME on Xorg" or "Plasma (X11)") at the login screen.
++ Check · Desktop session: no display found in this terminal
++ Check · Model: maker/m1
++ Check · Model: maker/m1: HTTP 401
++ Check · Pick a model in Settings → Models.
++ Check · Model key: m1 needs none
++ Check · Model key: OPENAI_API_KEY found in the environment
++ Check · Model key: OPENAI_API_KEY found in the keychain
++ Check · Model key: OPENAI_API_KEY not set for this server, and m1 works without one
++ Check · Model key: OPENAI_API_KEY not found in the keychain or the environment
++ Check · Paste a key in the menu bar's Permissions and key…, or set the OPENAI_API_KEY environment variable.
++ Check · Paste a key in the tray menu's Permissions and key…, or set the OPENAI_API_KEY environment variable.
++ Check · Agent runtime: ready
++ Check · Agent runtime: HTTP 401
++ Check · not found or not working at x/python3
++ Check · Run scripts/setup-agent.ps1 in PowerShell to set up the agent.
++ Check · Run scripts/start.sh once to set up the agent.
++ Check · Reinstall openSkydive from the latest release.
++ Check · Model reply: not tried; Demo runs no model
++ Check · Model reply: not tried, the agent runtime did not start
++ Check · Model reply: not tried until the model and its key are set
++ Check · Model reply: maker/m1 answered
++ Check · Model reply: HTTP 401
++ Check · Fast local model: not checked, the agent runtime did not start
++ Check · Fast local model: not used: HTTP 401.
++ Check · Fast local model: on (locate and watch_and_click; the model loads at its first use).
++ Check · Fast local model: on (locate and watch_and_click; the model loads at its first use); hm.
++ Check · Fast local model: locate is on; watch_and_click is off: HTTP 401.
++ Check · Fast local model: off: HTTP 401.
++ Check · no reason given
++ Check · To turn on the fast local model, see docs/local-model.md
++ Check · The command above is for a checkout. For the installed app, see docs/local-model.md
++ Check · Task model (m1): Connected and closed.
++ Check · Set OPENAI_API_KEY under Models.
++ Check · Unavailable on this system. Choose another task model.
++ Check · Configured. Connection not tested.
++ Check · Connected and closed.
++ Check · Connection test unavailable for this voice.
++ Check · Voice (m1): Connected and closed.
++ Check · Cloud voice is off in Demo or Private mode.
++ Check · Dictation selected. No cloud voice needed.
++ Check · Check OPENAI_API_KEY under Voice.
++ Check · Local speech models installed.
++ Check · Download the missing speech models under Voice.
++ Check · Could not check the local speech models. See Voice.
++ Check · Microphone permission granted.
++ Check · Microphone permission not checked yet. Click the microphone to request access.
++ Check · Check microphone access in system settings.
++ Check · The microphone is off for openSkydive. Turn it on in System Settings → Privacy & Security → Microphone, or type instead.
++ Check · The microphone is off for desktop apps. Turn on "Let desktop apps access your microphone" in Settings → Privacy & security → Microphone, or type instead.
+
+## models, every other sentence of the core
+(as before, but)
+- Check · Accessibility: on for the agent's helper, Jiuwen CUA
+- Check · Accessibility: off for the agent's helper, Jiuwen CUA
+- Check · Screen Recording: on for the agent's helper, Jiuwen CUA
+- Check · Screen Recording: off for the agent's helper, Jiuwen CUA
+- Check · Open System Settings → Privacy & Security → Screen & System Audio Recording and turn on Jiuwen CUA. The menu bar's Permissions and key… opens it for you. If it is already on, it may belong to another copy of Jiuwen CUA: run `ollama pull m1`, then turn it on again.
+- Check · Accessibility
+- Check · Screen & System Audio Recording
+- Check · Permissions: HTTP 401
+- Check · Desktop session: X11
+- Check · Desktop session: Wayland, where the agent can't take screenshots, click or type
+- Check · Log out and pick an X11 session ("GNOME on Xorg" or "Plasma (X11)") at the login screen.
+- Check · Desktop session: no display found in this terminal
+- Check · Model: maker/m1
+- Check · Model: maker/m1: HTTP 401
+- Check · Pick a model in Settings → Models.
+- Check · Model key: m1 needs none
+- Check · Model key: OPENAI_API_KEY found in the environment
+- Check · Model key: OPENAI_API_KEY found in the keychain
+- Check · Model key: OPENAI_API_KEY not set for this server, and m1 works without one
+- Check · Model key: OPENAI_API_KEY not found in the keychain or the environment
+- Check · Paste a key in the menu bar's Permissions and key…, or set the OPENAI_API_KEY environment variable.
+- Check · Paste a key in the tray menu's Permissions and key…, or set the OPENAI_API_KEY environment variable.
+- Check · Agent runtime: ready
+- Check · Agent runtime: HTTP 401
+- Check · not found or not working at x/python3
+- Check · Run scripts/setup-agent.ps1 in PowerShell to set up the agent.
+- Check · Run scripts/start.sh once to set up the agent.
+- Check · Reinstall openSkydive from the latest release.
+- Check · Model reply: not tried; Demo runs no model
+- Check · Model reply: not tried, the agent runtime did not start
+- Check · Model reply: not tried until the model and its key are set
+- Check · Model reply: maker/m1 answered
+- Check · Model reply: HTTP 401
+- Check · Fast local model: not checked, the agent runtime did not start
+- Check · Fast local model: not used: HTTP 401.
+- Check · Fast local model: on (locate and watch_and_click; the model loads at its first use).
+- Check · Fast local model: on (locate and watch_and_click; the model loads at its first use); hm.
+- Check · Fast local model: locate is on; watch_and_click is off: HTTP 401.
+- Check · Fast local model: off: HTTP 401.
+- Check · no reason given
+- Check · To turn on the fast local model, see docs/local-model.md
+- Check · The command above is for a checkout. For the installed app, see docs/local-model.md
+- Check · Task model (m1): Connected and closed.
+- Check · Set OPENAI_API_KEY under Models.
+- Check · Unavailable on this system. Choose another task model.
+- Check · Configured. Connection not tested.
+- Check · Connected and closed.
+- Check · Connection test unavailable for this voice.
+- Check · Voice (m1): Connected and closed.
+- Check · Cloud voice is off in Demo or Private mode.
+- Check · Dictation selected. No cloud voice needed.
+- Check · Check OPENAI_API_KEY under Voice.
+- Check · Local speech models installed.
+- Check · Download the missing speech models under Voice.
+- Check · Could not check the local speech models. See Voice.
+- Check · Microphone permission granted.
+- Check · Microphone permission not checked yet. Click the microphone to request access.
+- Check · Check microphone access in system settings.
+- Check · The microphone is off for openSkydive. Turn it on in System Settings → Privacy & Security → Microphone, or type instead.
+- Check · The microphone is off for desktop apps. Turn on "Let desktop apps access your microphone" in Settings → Privacy & security → Microphone, or type instead.
++ Check · Reopen Settings to check the current setup.
++ Check · Reopen setup to check the saved model.
++ Check · Stop voice and tasks, and leave Demo and Private mode before testing connections.
++ Check · Setup check failed. Try again.
++ Check · Model check failed. Try again.
++ Check · Couldn't check permissions: run scripts/start.sh once to set up the agent.
++ Check · Couldn't read the permission check.
++ Check · Couldn't open System Settings.
++ Check · Couldn't run tccutil: HTTP 401
++ Check · Couldn't list the running apps: run scripts/setup-agent.ps1 once to set up the agent.
++ Check · Couldn't read the list of running apps.
++ Check · No key page is listed for m1.
++ Check · Could not open https://a.test/v1: HTTP 401
++ Check · Could not open GitHub: HTTP 401
++ Check · Enter the server's address before its key.
++ Check · OPENAI_API_KEY is not a key openSkydive uses
++ Check · The key is empty
++ Check · Name the app the note is for.
++ Check · Write the note first.
++ Check · A note can be 5 characters long. This one has 240.
++ Check · Notes has 5 notes, the most one app can have. Remove one to add another.
++ Check · You can keep notes for 5 apps. Remove an app's notes to add another app.
++ Check · That note is already gone.
++ Check · Your app notes break a rule: HTTP 401
++ Check · Your app notes could not be read: HTTP 401
++ Check · Your app notes could not be saved: HTTP 401
++ Check · Enter the workspace ID as Model Studio shows it: small letters, digits and dashes.
++ Check · another voice is saved. Pick this one again under Voice.
++ Check · maker/m1 is off in Private mode.
++ Check · maker/m1 is not available on Linux yet.
++ Check · Qwen Omni needs OPENAI_API_KEY set in your shell.
++ Check · Streaming needs a Gemini API key.
++ Check · Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.
++ Check · Speech Recognition is off for openSkydive. Turn it on in System Settings → Privacy & Security → Speech Recognition, or type instead.
++ Check · macOS has no speech recognition for de-DE. Type instead.
++ Check · Speech recognition for de-DE does not run on this Mac, and openSkydive does not send your voice to Apple. Add the language under System Settings → Keyboard → Dictation, or type instead.
++ Check · This system has no built-in listener in openSkydive yet.
++ Check · Speech recognition stopped: HTTP 401.
++ Check · Speech recognition is not available right now.
++ Check · Could not set up audio for speech recognition.
++ Check · No microphone was found.
++ Check · The microphone did not start: HTTP 401.
++ Check · The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.
++ Check · Set this voice up first.
++ Check · The speech models are already downloading.
++ Check · Couldn't start the download: HTTP 401
++ Check · The download stopped before it finished. Try again.
++ Check · Couldn't download the models: HTTP 401
++ Check · The agent's runtime did not answer. Reinstall openSkydive, or run scripts/setup-agent.ps1 in PowerShell.
++ Check · no release is published yet
++ Check · GitHub answered 404
++ Check · could not reach GitHub: HTTP 401
++ Check · could not read GitHub's answer: HTTP 401
++ Check · the tag x/y is not a version
++ Check · the link https://a.test/v1 is not on GitHub
++ Check · curl printed no status
++ Check · Cannot locate the Windows system folder.
++ Check · the update check is not running
++ Check · Finish or stop the running task, then install.
++ Check · Something still uses openSkydive's files. Close the other openSkydive or the agent that uses it, or let a speech model finish downloading, then install.
++ Check · 9.9.9 is out now. Click Check now, then install it.
++ Check · No update can be installed here.
++ Check · the release's update file is for another version
++ Check · the file is too large
++ Check · could not list the running programs
++ Check · x/y is not an address: HTTP 401
++ Check · The update is installed, but openSkydive could not start it: HTTP 401. Quit and open it again.
++ Check · No update is available.
++ Check · The microphone sent audio faster than it could be passed on.
++ Check · The audio device stopped (it may have been unplugged or taken by another app).
++ Check · The audio device could not be used: HTTP 401
++ Check · Echo cancellation unavailable
++ Check · Echo cancellation could not start. No microphone was found.
++ Check · No voice playback format
++ Check · Audio unavailable
++ Check · The default audio device changed.
++ Check · The speaker did not start: no device was found.
++ Check · The speaker did not start: the device went away (it may have been unplugged).
++ Check · The speaker did not start: another app is using the device exclusively.
++ Check · The speaker did not start: HTTP 401 (0x80040154).
++ Check · The speaker did not start: the default device is not active.
++ Check · The microphone did not start
++ Check · The microphone stopped
++ Check · The speaker did not start
++ Check · The speaker stopped
++ Check · Audio could not start
++ Check · No speaker
++ Check · No microphone
++ Check · Echo cancellation could not start
++ Check · The voice capture settings could not be read
++ Check · Couldn't reach E1: E1
++ Check · E1 did not send a chat answer: E1
++ Check · The agent's native helper is not usable: E1
++ Check · E1 is set, but there is no speech model at its path.
++ Check · Python packages are not installed: E1. See docs/live-voice.md.
++ Check · What GitHub sent is not the expected file, so it was not kept. Try again.
++ Check · The speech models are already downloading.
++ Check · turned off with E1
++ Check · E1=E1: use auto, mlx or torch
++ Check · no local model backend: E1
++ Check · E1; E1
++ Check · MLX needs Apple silicon, not E1
++ Check · MLX is not installed (E1 missing)
++ Check · PyTorch is not installed (E1 missing); how to add it: E1
++ Check · PyTorch is not installed (E1 missing), and no GPU for it was found (E1); how to add it: E1
++ Check · no nvidia-smi; on the CPU a frame takes about 1.9 s, so it is used only with E1
++ Check · PyTorch found no GPU (E1)
++ Check · the PyTorch backend needs transformers E1 or later before E1 (E1 is installed)
++ Check · the PyTorch backend needs transformers E1 or later before E1 (no version is installed)
++ Check · the model's files are not on this machine (missing E1 in E1); download them (about 4.5 GB) as docs/local-model.md says: E1
++ Check · E1 in E1 are not the pinned revision E1 of E1
++ Check · repeated clicks need global mouse input, disabled by background input
++ Check · the driver has no text recognition here
++ Check · the driver has no text recognition here, and RapidOCR is not installed (E1); install it with E1
++ Check · RapidOCR is not installed (E1); install it with E1
++ Check · the driver's own text recognition is used here
++ Check · on the CPU a picture is about 2 s old before the model answers
++ Check · the desktop's idle time cannot be read here
++ Check · the classic agent is chosen (E1); only the default agent, E1, uses the local model
++ Check · the area mode (region) does not run: E1
++ Check · the area mode reads the window every cycle, more slowly: E1
++ Check · the screen stream is offered on macOS, on Linux under X11 and on Windows only
++ Check · the screen stream is offered on X11 only, and this is E1
++ Check · a Wayland session: which app is in front cannot be read there
++ Check · no X11 display (DISPLAY is not set)
++ Check · the app's screen stream helper is missing (E1)
++ Check · the screen stream helper is not built (E1); run E1
++ Check · the screen stream helper at E1 cannot be used: a program that is not this app's helper runs from there; it is replaced once it has exited
++ Check · the screen stream helper copied to E1 cannot be used: E1
++ Check · it changed after it was copied
++ Check · its signature does not verify as E1: E1
++ Check · could not copy the screen stream helper to E1: E1
+
+## models, a check with its fix
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+Models
+In use
+OpenRouter · qwen/qwen4-35b-a3b
+Add a model or change a key
+Provider
+OpenRouter
+Anthropic
+OpenAI
+Google
+DeepSeek
+Ollama
+LM Studio
+Custom server
+aria-label: Model
+Model
+qwen/qwen4-35b-a3b
+Suggested
+Another model
+Model ID
+placeholder: Type any model ID
+Use the provider's exact ID. The model needs to read images and call tools.
+API key
+placeholder: Paste your OpenRouter key
+OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
+Save
+Use Demo
+Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.
+Live models (experimental)
+How tasks run
+Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
+aria-label: How tasks run
+Cloud model
+The model you connected decides each step. More reliable.
+Streaming
+Experimental
+One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
+Another realtime model
+Qwen Omni (realtime)
+Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
+Change Qwen setup
+aria-label: Qwen setup
+Advanced · Environment variables
+DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
+Click helper on this computer (fast local model)
+Fast local model: off: no reason given.
+To turn on the fast local model, see docs/local-model.md
+Check the whole setup
+Check setup
+Include connection tests (may incur charges)
+Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots.
+Action needed · Model: maker/m1: HTTP 404 — Pick a model in Settings → Models.
+
 ## voice, cannot dictate
 aria-label: Settings
 openSkydive
@@ -1086,10 +1408,13 @@ Qwen
 GPT-Live-1.2
 Local ASR + Chat
 Voice is not available here
+Keep listening
+Voice is not available here.
 
 ## voice, gemini
 (as before, but)
 - Voice is not available here
+- Voice is not available here.
 + Speech goes to Gemini. It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt.
 + Cloud voice is off. 1 thing left to set up
 + Gemini key added
@@ -1105,6 +1430,7 @@ Voice is not available here
 + With each sentence you say while a task runs, one small picture of the task's window goes to Gemini.
 + Show my screen when no task runs
 + With each sentence you say while no task runs, one picture of your whole screen goes to Gemini.
++ Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
 
 ## voice, gemini, ready
 (as before, but)
@@ -1550,16 +1876,6 @@ English
 Appearance
 Show mascot
 Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.
-Bar position
-aria-label: Bar position
-Top of screen
-Under the menu bar icon
-Where the bar opens.
-While a task runs
-aria-label: While a task runs
-Current step
-All steps
-Applies to the next task you send. The open shortcut switches a running task to all steps.
 Microphone on when the bar opens
 Voice is not available here.
 Start at login
@@ -1661,15 +1977,15 @@ Allow a confirmation
 ⌘↩
 Skip a confirmation
 ⌘⌫
-Run again
+Run a failed task again
 ⌘R
 History
 ⌘Y
 Settings
 ⌘,
 These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys.
-Show shortcuts on buttons
-Each button in the overlay shows its key.
+Show shortcuts when you point at a button
+The name of a button in the overlay comes with its key.
 
 ## shortcuts, a key taken
 (as before, but)
@@ -1677,9 +1993,16 @@ Each button in the overlay shows its key.
 - Reset
 + Not set (its key is taken)
 
-## shortcuts, recording
+## shortcuts, open key lost
 (as before, but)
 - Not set (its key is taken)
++ K8 does not open the bar. Another app may be using it. Press K9 instead.
++ ⌘P
+
+## shortcuts, recording
+(as before, but)
+- K8 does not open the bar. Another app may be using it. Press K9 instead.
+- ⌘P
 + Press keys…
 
 ## shortcuts, key in use
@@ -1738,16 +2061,6 @@ English
 Appearance
 Show mascot
 Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.
-Bar position
-aria-label: Bar position
-Top of screen
-Under the menu bar icon
-Where the bar opens.
-While a task runs
-aria-label: While a task runs
-Current step
-All steps
-Applies to the next task you send. The open shortcut switches a running task to all steps.
 Microphone on when the bar opens
 Turning it off also ends Cloud voice. You can always type instead.
 Start at login
@@ -1806,12 +2119,19 @@ Clear history
 + Never send notes
 + Your notes stay here, and none goes with any request.
 
-## notes, unread
+## notes, one refused
 (as before, but)
 - Mail
 - n1
 - aria-label: Remove "n1" from Mail
 - Remove
++ No notes yet.
++ Notes has 5 notes, the most one app can have. Remove one to add another.
+
+## notes, unread
+(as before, but)
+- No notes yet.
+- Notes has 5 notes, the most one app can have. Remove one to add another.
 + E1
 
 ## history, some
@@ -1879,9 +2199,25 @@ Star on GitHub
 - Not checked yet
 + Checking…
 
-## updates, check failed
+## updates, GitHub not reached
 (as before, but)
 - Checking…
++ Could not check: could not reach GitHub: timed out
+
+## updates, downloaded, others open
+(as before, but)
+- Could not check: could not reach GitHub: timed out
++ Update available: 9.9.9
++ Downloaded. Something still uses openSkydive's files. Close the other openSkydive or the agent that uses it, or let a speech model finish downloading, then install.
++ Install and restart
++ Download
+
+## updates, check failed
+(as before, but)
+- Update available: 9.9.9
+- Downloaded. Something still uses openSkydive's files. Close the other openSkydive or the agent that uses it, or let a speech model finish downloading, then install.
+- Install and restart
+- Download
 + Could not check: E1
 
 ## updates, downloading
@@ -1922,7 +2258,7 @@ Star on GitHub
 + Download
 + Check now
 
-## a change refused
+## a change refused by the core
 (as before, but)
 - Updates
 - openSkydive 0.1.0
@@ -1934,32 +2270,52 @@ Star on GitHub
 - Check for updates
 - Asks GitHub once a day for the latest release. Nothing is installed until you click.
 - Star on GitHub
-+ Appearance
-+ Show mascot
-+ Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.
-+ E1
-+ Bar position
-+ aria-label: Bar position
-+ Top of screen
-+ Under the menu bar icon
-+ Where the bar opens.
-+ While a task runs
-+ aria-label: While a task runs
-+ Current step
-+ All steps
-+ Applies to the next task you send. The open shortcut switches a running task to all steps.
-+ Microphone on when the bar opens
-+ Turning it off also ends Cloud voice. You can always type instead.
-+ Start at login
-+ Opens openSkydive when you sign in. The microphone stays off and no task starts.
-+ Language
-+ My language
-+ Automatic
-+ English
-+ 中文（简体）
-+ 日本語
-+ 한국어
-+ Español
-+ Français
-+ Deutsch
-+ The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.
++ Privacy and safety
++ Ask before sending, deleting or paying
++ The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.
++ another voice is saved. Pick this one again under Voice.
++ Ask before every click or keystroke
++ The sure way: the agent asks before each step that changes anything.
++ Pause when I use the mouse or keyboard
++ Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. In Background mode they pause it only during a step that takes over the mouse and keyboard.
++ Approve confirmations by voice
++ With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.
++ Private mode
++ The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.
++ Keep history
++ What you asked and how it ended. No screenshots.
++ Let other agents use openSkydive (MCP)
++ Lets tools like Claude Code start tasks here.
+
+## a change refused
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+Appearance
+Show mascot
+Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.
+E1
+Microphone on when the bar opens
+Turning it off also ends Cloud voice. You can always type instead.
+Start at login
+Opens openSkydive when you sign in. The microphone stays off and no task starts.
+Language
+My language
+Automatic
+English
+中文（简体）
+日本語
+한국어
+Español
+Français
+Deutsch
+The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.

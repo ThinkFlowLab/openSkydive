@@ -2,7 +2,9 @@
 // Windows and Linux need no permission. There the model pages always show, and the last page says how the agent works.
 // Pages that are already done are left out.
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
-import { keysLabel, type Platform } from "../core/shortcuts";
+import { reasonOf } from "../core/said";
+import { openKeyLost } from "../core/keyTrouble";
+import { keysLabel, type KeyTrouble, type Platform } from "../core/shortcuts";
 import { fill, fillParts, listed, resolveUiLocale, textIn, type OnboardingText, type UiLocale } from "../i18n";
 import type { ModelConnectionState, Settings } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
@@ -25,6 +27,8 @@ export interface WelcomeApi extends ConnectApi, PermissionsApi {
   watchSettings(changed: () => void): void;
   /** The keys that open the bar, such as "Alt+Space". */
   openShortcut(): Promise<string>;
+  /** What is wrong with those keys, and the other ones that open the bar. */
+  openKeyTrouble(): Promise<KeyTrouble["open"]>;
   /** Reads the voice in use and keeps dictation, or null where cloud voice does not run. */
   voice: Pick<VoiceSetupApi, "chosen" | "keepDictation"> | null;
   /** Optional explicit UI locale override (used by tests); defaults to `resolveUiLocale(choice.uiLanguage)`. */
@@ -78,7 +82,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       root.replaceChildren(
         el("main", { class: "welcome" }, [
           el("h1", {}, [t.welcomeErrorTitle]),
-          el("p", {}, [error instanceof Error ? error.message : String(error)]),
+          el("p", {}, [reasonOf(error, locale())]),
           actions(button(t.close, "primary", () => api.close())),
         ]),
       );
@@ -87,7 +91,10 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     // Demo needs neither permission, so it is not blocked when the helper is not set up.
     granted = { accessibility: false, screen: false };
   }
-  const shortcut = keysLabel(await api.openShortcut(), platform);
+  const trouble = await api.openKeyTrouble();
+  const shortcut = keysLabel(trouble?.instead ?? (await api.openShortcut()), platform);
+  /** Said where no key opens the bar. */
+  const noKey = (): HTMLElement[] => (trouble === null || trouble.instead !== null ? [] : [el("p", { class: "alert", role: "alert" }, [openKeyLost(trouble, platform, locale())])]);
 
   /** Set on the first page. Null there, and after Not now: the Connect page is then left out. */
   let route: ModelRoute | null = null;
@@ -154,6 +161,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const page = permissionsPage(api, {
       granted,
       copy: copy(),
+      locale: locale(),
       timer,
       buttons: [button(copy().notNow, "", next), ...back()],
       isCurrent: () => pageRevision === revision,
@@ -176,7 +184,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       return pageRevision === revision;
     } catch (failure) {
       for (const b of locked) b.disabled = false;
-      error.textContent = failure instanceof Error ? failure.message : String(failure);
+      error.textContent = reasonOf(failure, locale());
       return false;
     }
   }
@@ -239,7 +247,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const startButton = button(t.start, "primary", () => api.close(true));
     const howDemo = el("p", {}, fillParts(t.demoReady, { key: el("kbd", {}, [shortcut]) }));
     if (isDemoModel(choice.model)) {
-      return [el("h1", {}, [t.readyTitle]), howDemo, actions(startButton, ...back())];
+      return [el("h1", {}, [t.readyTitle]), howDemo, ...noKey(), actions(startButton, ...back())];
     }
     if (connection === "failed") {
       return [
@@ -266,6 +274,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       el("h1", {}, [missing.length === 0 ? t.readyTitle : t.almostSetTitle]),
       ...(missing.length === 0 ? [firstTask(t)] : [el("p", {}, [fill(mac ? t.almostSetMac : t.almostSetOther, { missing: missingText })])]),
       ...tipsAndInUse(api, shortcut, choice, !modelReady, t, (nextChoice) => void (choice = { ...choice, ...nextChoice })),
+      ...noKey(),
       fixError,
       actions(...endButtons),
     ];
@@ -387,9 +396,8 @@ function tipsAndInUse(
   return modelMissing ? [list] : [list, inUse.node];
 }
 
-/** The panel offers the same task under its box until a task was done. */
 const firstTask = (t: OnboardingText): HTMLElement =>
-  el("div", { class: "first-task" }, [el("strong", {}, [t.firstTaskTitle]), el("span", {}, [fill(t.firstTaskBody, { task: t.starters[0] as string })])]);
+  el("div", { class: "first-task" }, [el("strong", {}, [t.firstTaskTitle]), el("span", {}, [fill(t.firstTaskBody, { task: t.firstTask })])]);
 
 function button(label: string, kind: string, onClick: () => void): HTMLButtonElement {
   const node = el("button", { type: "button", class: kind ? `btn ${kind}` : "btn" }, [label]);

@@ -124,6 +124,16 @@ class Tests(unittest.TestCase):
             for name, value in rerun.items():  # only in the driver's words
                 self.assertNotEqual(drag("user"), drag("user", **{name: value}), name)
 
+    def test_only_the_times_of_a_plan_step_may_differ(self):
+        def plan(run=1212, check=0, role="tool", step="1. Press AC", said="nothing to check", unit="ms"):
+            text = f"{step} -> ok: {said} (run {run} ms, check {check} {unit})\nstep 2 was not run"
+            return fingerprint(dict(REQ, messages=[dict(role=role, content=text)]))
+        self.assertEqual(plan(), plan(run=1341, check=27))
+        for changed in (dict(step="1. Press 1"), dict(step="2. Press AC"), dict(said="checked"),
+                        dict(run="no"), dict(unit="s")):
+            self.assertNotEqual(plan(), plan(**changed), changed)
+        self.assertNotEqual(plan(role="user"), plan(role="user", run=1341))  # only in the tool's words
+
     def test_remove_service_metadata(self):
         message = dict(content="visible", reasoning_details=[dict(signature="opaque")],
                        tool_calls=[dict(id="external", function=dict(name="read", arguments="{}"))])

@@ -10,9 +10,7 @@ use serde_json::Value;
 
 use crate::backend::python;
 use crate::login_env::run_with_timeout;
-
-/// The tray menu's item that opens the setup window. Only macOS has permissions to give.
-pub const SETUP_ITEM: &str = if cfg!(target_os = "macos") { "Permissions and key…" } else { "Setup and keys…" };
+use crate::said::Said;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,25 +65,25 @@ pub fn helper(bridge_dir: &Path, request: bool) -> (PathBuf, Vec<&'static str>) 
 }
 
 /// What is granted now. Only macOS asks; elsewhere everything counts as granted.
-pub fn check(bridge_dir: &Path) -> Result<Permissions, String> {
+pub fn check(bridge_dir: &Path) -> Result<Permissions, Said> {
     if !cfg!(target_os = "macos") {
         return Ok(Permissions::ALL);
     }
     let (program, args) = helper(bridge_dir, false);
     let output = run_with_timeout(&program.to_string_lossy(), &args, TIMEOUT)
-        .ok_or_else(|| "Couldn't check permissions: run scripts/start.sh once to set up the agent.".to_string())?;
-    parse(&output).ok_or_else(|| "Couldn't read the permission check.".to_string())
+        .ok_or_else(|| said!("core.permissions.notSetUp"))?;
+    parse(&output).ok_or_else(|| said!("core.permissions.unreadable"))
 }
 
 /// Opens System Settings at the first missing permission, with the helper's guide beside it.
-pub fn request(bridge_dir: &Path) -> Result<(), String> {
+pub fn request(bridge_dir: &Path) -> Result<(), Said> {
     if !cfg!(target_os = "macos") {
         return Ok(());
     }
     let (program, args) = helper(bridge_dir, true);
     run_with_timeout(&program.to_string_lossy(), &args, TIMEOUT)
         .map(|_| ())
-        .ok_or_else(|| "Couldn't open System Settings.".to_string())
+        .ok_or_else(|| said!("core.permissions.noSettings"))
 }
 
 /// One permission page of the welcome window.
@@ -111,18 +109,18 @@ pub fn tcc_services(permission: Permission) -> &'static [&'static str] {
 /// Forgets what macOS granted the helper for `permission`. An ad hoc signed helper is trusted
 /// by its exact build, so a switch turned on for another build shows as on but grants nothing.
 /// Only macOS has tccutil; the welcome window asks for permissions only there.
-pub fn reset(permission: Permission) -> Result<(), String> {
+pub fn reset(permission: Permission) -> Result<(), Said> {
     reset_with(Path::new("/usr/bin/tccutil"), permission)
 }
 
-fn reset_with(tccutil: &Path, permission: Permission) -> Result<(), String> {
+fn reset_with(tccutil: &Path, permission: Permission) -> Result<(), Said> {
     for service in tcc_services(permission) {
         let output = Command::new(tccutil)
             .args(["reset", service, HELPER_BUNDLE])
             .output()
-            .map_err(|error| format!("Couldn't run tccutil: {error}"))?;
+            .map_err(|error| said!("core.permissions.noReset", error = error.to_string()))?;
         if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+            return Err(String::from_utf8_lossy(&output.stderr).trim().into());
         }
     }
     Ok(())
@@ -274,14 +272,14 @@ mod tests {
     fn a_failed_reset_says_what_tccutil_said_and_stops() {
         let dir = fake_tccutil(70);
         let error = reset_with(&dir.path().join("tccutil"), Permission::Accessibility).unwrap_err();
-        assert!(error.contains("tccutil: Failed to reset"), "{error}");
+        assert!(error.english().contains("tccutil: Failed to reset"), "{error}");
         assert_eq!(calls(&dir), "reset Accessibility com.openjiuwen.cua\n");
     }
 
     #[test]
     fn a_missing_tccutil_is_an_error() {
         let error = reset_with(Path::new("/nonexistent/tccutil"), Permission::Screen).unwrap_err();
-        assert!(error.contains("tccutil"), "{error}");
+        assert!(error.english().contains("tccutil"), "{error}");
     }
 
     #[test]

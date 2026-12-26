@@ -3,7 +3,7 @@ import { chosenIn, initialState, preferencesIn, reduce, type OverlayState } from
 import type { AgentCommand, AgentEvent, VoiceProvider } from "../src/core/protocol";
 import { Controller, type VoiceKeeper } from "../src/ui/controller";
 
-const STORED = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null } as const;
+const STORED = { micOn: true, privateMode: false, privateApp: null } as const;
 const PICTURES: OverlayState["voicePictures"] = { qwen: { task: true, idle: false }, gemini: { task: true, idle: true } };
 
 let sent: AgentCommand[];
@@ -48,7 +48,7 @@ describe("the voice that starts with the bar", () => {
     ["openai", {}],
   ])("%s gets the pictures ticked for it, and saves nothing", async (provider, pictures) => {
     barWith(provider).handle({ type: "open" });
-    await vi.waitFor(() => expect(sent).toEqual([{ type: "set_live_voice", on: true, voice_provider: provider, voice_answers: true, ...pictures }]));
+    await vi.waitFor(() => expect(sent).toEqual([{ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: provider, voice_answers: true, ...pictures }]));
     expect(kept).toEqual([]);
   });
 
@@ -77,7 +77,7 @@ it("a chat server is kept on and off like the other voices", () => {
   const bar = barWith(null);
   bar.handle({ type: "open" });
   bar.handle({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
-  expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "asr-chat", voice_screen: true, voice_answers: true });
+  expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "asr-chat", voice_screen: true, voice_answers: true });
   bar.handle({ type: "toggleLiveVoice" });
   expect(kept).toEqual([{ on: "asr-chat" }, { on: null }]);
 });

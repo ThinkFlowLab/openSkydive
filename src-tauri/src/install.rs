@@ -13,14 +13,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Runtime, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::said::Said;
 use crate::update::{Os, Update as Release};
 
 /// The public half of the key releases are signed with (docs/building.md). Empty until the maintainers made one: the
 /// app then offers only the browser download.
 pub const UPDATE_KEY: &str = include_str!("../update-key.pub");
-pub const TASK_RUNS: &str = "Finish or stop the running task, then install.";
-pub const OTHERS_OPEN: &str = "Something still uses openSkydive's files. Close the other openSkydive or the agent that \
-    uses it, or let a speech model finish downloading, then install.";
 
 const WHOLE_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 const SILENCE: Duration = Duration::from_secs(60);
@@ -34,16 +32,16 @@ pub enum Install {
     Idle,
     Downloading { percent: Option<u8> },
     /// Downloaded; `why` says what to do before the next click installs it.
-    Ready { why: &'static str },
+    Ready { why: Said },
     Installing,
-    Failed { why: String },
+    Failed { why: Said },
 }
 
 /// Why there is no download.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
     Cancelled,
-    Failed(String),
+    Failed(Said),
 }
 
 /// What an install needs from the app around it.
@@ -51,16 +49,16 @@ pub trait Host {
     type Package;
     fn show(&self, state: Install);
     /// Whether a second copy of the app runs. Asked before the download; `others_open` sees more, once the agent ended.
-    fn copy_open(&self) -> Result<bool, String>;
+    fn copy_open(&self) -> Result<bool, Said>;
     fn download(&self) -> Result<Self::Package, Stop>;
     /// The last moment a cancel counts: shows that the install begins, or gives false when it was cancelled.
     fn commit(&self) -> bool;
     /// Ends the agent and refuses new tasks; false while a task runs.
     fn close(&self) -> bool;
     /// Whether another program still runs from the app's folder.
-    fn others_open(&self) -> Result<bool, String>;
+    fn others_open(&self) -> Result<bool, Said>;
     /// Replaces the app and starts the new one. Returns only when that failed, or as this app ends.
-    fn install(&self, package: &Self::Package) -> Result<(), String>;
+    fn install(&self, package: &Self::Package) -> Result<(), Said>;
     /// Takes tasks again.
     fn reopen(&self);
 }
@@ -80,13 +78,13 @@ pub fn run<H: Host>(host: &H, kept: Option<H::Package>) -> Option<H::Package> {
         return None;
     }
     if !host.close() {
-        host.show(Install::Ready { why: TASK_RUNS });
+        host.show(Install::Ready { why: said!("core.update.taskRuns") });
         return Some(package);
     }
     let failed = match host.others_open() {
         Ok(true) => {
             host.reopen();
-            host.show(Install::Ready { why: OTHERS_OPEN });
+            host.show(Install::Ready { why: said!("core.update.othersOpen") });
             return Some(package);
         }
         Ok(false) => host.install(&package).err(),
@@ -103,7 +101,7 @@ fn downloaded<H: Host>(host: &H) -> Result<H::Package, Install> {
     host.show(Install::Downloading { percent: None });
     match host.copy_open() {
         Ok(false) => {}
-        Ok(true) => return Err(Install::Failed { why: OTHERS_OPEN.into() }),
+        Ok(true) => return Err(Install::Failed { why: said!("core.update.othersOpen") }),
         Err(why) => return Err(Install::Failed { why }),
     }
     host.download().map_err(|stop| match stop {
@@ -145,11 +143,11 @@ pub fn offered(release: &Release, here: bool) -> bool {
 }
 
 /// The release a click beside `shown` installs. The daily check may have found a newer one since the page was drawn.
-pub fn chosen(found: Option<Release>, shown: &str, here: bool) -> Result<Release, String> {
+pub fn chosen(found: Option<Release>, shown: &str, here: bool) -> Result<Release, Said> {
     match found.filter(|release| offered(release, here)) {
         Some(release) if release.version == shown => Ok(release),
-        Some(newer) => Err(format!("{} is out now. Click Check now, then install it.", newer.version)),
-        None => Err("No update can be installed here.".into()),
+        Some(newer) => Err(said!("core.update.newer", version = newer.version)),
+        None => Err(said!("core.update.notHere")),
     }
 }
 
@@ -226,8 +224,8 @@ impl Package {
         &self.bytes
     }
 
-    pub fn install(&self) -> Result<(), String> {
-        self.update.install(&self.bytes).map_err(|error| error.to_string())
+    pub fn install(&self) -> Result<(), Said> {
+        self.update.install(&self.bytes).map_err(|error| error.to_string().into())
     }
 }
 
@@ -244,7 +242,7 @@ pub fn download<R: Runtime>(
     let (app, key, version) = (app.clone(), key.trim().to_string(), version.to_string());
     let work = tauri::async_runtime::spawn(async move {
         let fetched = fetch(&app, manifest, key, version, progress).await;
-        fetched.map_err(|error| error.to_string())
+        fetched.map_err(|error| error.downcast::<Said>().map_or_else(|error| error.to_string().into(), |said| *said))
     });
     let abort = work.inner().abort_handle();
     *installer.abort.lock().unwrap() = Some(Box::new(move || abort.abort()));
@@ -256,7 +254,7 @@ pub fn download<R: Runtime>(
     match ended {
         Ok(fetched) => fetched.map_err(Stop::Failed),
         Err(tauri::Error::JoinError(error)) if error.is_cancelled() => Err(Stop::Cancelled),
-        Err(error) => Err(Stop::Failed(error.to_string())),
+        Err(error) => Err(Stop::Failed(error.to_string().into())),
     }
 }
 
@@ -285,7 +283,7 @@ async fn fetch<R: Runtime>(
         .version_comparator(move |_, release| release.version.to_string() == version)
         .configure_client(|client| client.read_timeout(SILENCE))
         .build()?;
-    let mut update = updater.check().await?.ok_or("the release's update file is for another version")?;
+    let mut update = updater.check().await?.ok_or_else(|| said!("core.update.otherVersion"))?;
     update.timeout = Some(WHOLE_DOWNLOAD);
     let got = &AtomicU64::new(0);
     let mut last = None;
@@ -301,7 +299,7 @@ async fn fetch<R: Runtime>(
         let mut download = pin!(update.download(count, || ()));
         // The file is held in memory, and only its end tells whether it is ours.
         poll_fn(|context| match download.as_mut().poll(context) {
-            Poll::Pending if too_large(got.load(Ordering::Relaxed)) => Poll::Ready(Err(AnyError::from("the file is too large"))),
+            Poll::Pending if too_large(got.load(Ordering::Relaxed)) => Poll::Ready(Err(AnyError::from(said!("core.update.tooLarge")))),
             polled => polled.map_err(Into::into),
         })
         .await?

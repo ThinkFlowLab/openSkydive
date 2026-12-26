@@ -21,7 +21,7 @@ fn counted(
     generation: &AtomicU64,
     stopped: &AtomicBool,
     overflow: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), Said> {
     use crate::voice::frames::{read_wav, Framer};
     let over: Vec<Frame> = std::env::var_os("OPENSKYDIVE_QA_BARGE_WAV")
         .map(|path| {

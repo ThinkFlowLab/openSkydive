@@ -29,12 +29,12 @@ SDK = 'Window 0, App: "IntelliJ IDEA".\nTree: full\n1 text No SDK selected\n2 bu
 
 
 @pytest.mark.parametrize("request_text,trees,reason", [
-    (DRAFT, [EMPTY], "草稿"), (DRAFT, [EMPTY, EMPTY.replace("Value: ", "Value: hello")], ""),
+    (DRAFT, [EMPTY], "failed.wechatEmpty"), (DRAFT, [EMPTY, EMPTY.replace("Value: ", "Value: hello")], ""),
     ("打开微信，发送 hello 给测试联系人", [EMPTY], ""),
-    (DRAFT, [EMPTY.replace("textbox Message, Value: ", '编辑 (text-input) 消息, Value: ""')], "草稿"),
-    ("打开微信，给测试联系人发 hello 消息", [EMPTY.replace("1 text Test", "1 alert 发送失败")], "发送失败"),
-    (PROJECT, [SDK.replace("Create, disabled", "(reported disabled) Create, Click: deferred")], "SDK"),
-    (PROJECT, [SDK], "SDK"), (PROJECT, [SDK, SDK.split("1 text")[0] + "1 text Main.java"], ""),
+    (DRAFT, [EMPTY.replace("textbox Message, Value: ", '编辑 (text-input) 消息, Value: ""')], "failed.wechatEmpty"),
+    ("打开微信，给测试联系人发 hello 消息", [EMPTY.replace("1 text Test", "1 alert 发送失败")], "failed.wechatNotSent"),
+    (PROJECT, [SDK.replace("Create, disabled", "(reported disabled) Create, Click: deferred")], "failed.noSdk"),
+    (PROJECT, [SDK], "failed.noSdk"), (PROJECT, [SDK, SDK.split("1 text")[0] + "1 text Main.java"], ""),
     (PROJECT, [SDK.replace("IntelliJ IDEA", "TextEdit")], ""),
     ("查看 IDEA 当前 SDK 状态", [SDK], ""),
 ])
@@ -51,6 +51,6 @@ async def test_completion_checks_only_evidence_for_the_requested_app(request_tex
         end = app.events[-1]
         assert end.type == ("failed" if reason else "done")
         if reason:
-            assert reason in end.fields["reason"]
+            assert end.fields["reason"].code == reason
     finally:
         await app.session.close()

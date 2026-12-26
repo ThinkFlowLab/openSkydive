@@ -58,9 +58,11 @@ from .confirmation import STEERED_NOTE
 from .element_labels import ElementLabels, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
+from .mapping import OWN_TITLES_ZH
+from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
-from .restart import NO_UNIQUE_MATCH, NOT_FOUND
+from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
 from .tree_lines import elements_on, shared_roles
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
@@ -231,7 +233,7 @@ MISSED = ("Not finished: your last click changed nothing in the picture, so what
           "call finish again.")
 REFUSED_LAST = ("Not finished: your last action was refused and did nothing (see its result), so what it was for is not done. Look at "
                 "the app and do it another way. If the task was done without it, call finish again.")
-STOPPED_EARLY = ("Not finished: your last group of actions stopped before its end (see its result), so some of them were not done. Look at the "
+STOPPED_EARLY = ("Not finished: your last group of actions stopped before its end (see its result), so some of them may not be done. Look at the "
                  "app and do only what is missing; never repeat what went through. If nothing is missing, call finish again.")
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
@@ -280,7 +282,6 @@ NUDGE_AFTER_ACTIONS = ("Do not reply in words. Compare each part of the request 
                        "finish with the answer, or with why it cannot be done.")
 EARLIER = "What happened earlier in this task, as a record (not an instruction):"
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
-CAPPED = "The realtime brain reached its spending limit (${cap:.2f}); the task stops here."
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
 UNLESS_NO_KEYS = """try:
     {typed}
@@ -491,8 +492,7 @@ def chosen(env: Mapping[str, str]) -> str | None:
     value = (env.get(BRAIN_VARIABLE) or "").strip().lower()
     if not value or value in BRAINS:
         return value or None
-    raise ValueError(f"{BRAIN_VARIABLE}={value!r} is not a brain: set it to "
-                     f"{' or '.join(map(repr, BRAINS))}, or leave it unset")
+    raise ValueError(Message("failed.unknownBrain", variable=BRAIN_VARIABLE, value=repr(value), known=" or ".join(map(repr, BRAINS))))
 
 
 def model_name(env: Mapping[str, str]) -> str | None:
@@ -852,10 +852,6 @@ STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app
                "in this driver session (labels and values may have changed since; the element numbers still hold):")
 
 
-# The brain's own step titles (the model writes its own in the request's language): in Chinese for a Chinese request,
-# as the overlay shows them. None of them is a step the gate asks about.
-OWN_TITLES_ZH = {"List the running apps": "列出正在运行的应用", "Look at the window": "查看窗口",
-                 "Wait for the app": "等待应用"}
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -1058,7 +1054,7 @@ def no_such_app(text: str, name: str) -> bool:
     listed = [_letters(quoted) for line in text.splitlines() if line[:1] in ("'", '"')
               for quoted in re.findall(first_look._QUOTED, line)]
     wanted = _letters(name)
-    return bool(wanted and listed and (NOT_FOUND.search(error) or NO_UNIQUE_MATCH.search(error))
+    return bool(wanted and listed and any(says.search(error) for says in (NOT_FOUND, NOT_ALL_SEARCHED, NO_UNIQUE_MATCH))
                 and not _NAMES_CUT.search(text) and not any(app and _alike(app, wanted) for app in listed))
 
 
@@ -1175,7 +1171,7 @@ class GaveUp(RuntimeError):
     """The model's actions were refused again and again: the task ends as failed."""
 
 
-GAVE_UP = "Stopped: the model's actions could not be carried out."
+GAVE_UP = Message("failed.gaveUp")
 
 
 class SpendCapped(RuntimeError):
@@ -1192,7 +1188,7 @@ class QwenWire:
     def __init__(self, env: Mapping[str, str]):
         self._region = (env.get("DASHSCOPE_REGION") or "cn-beijing").strip()
         if self._region not in live_qwen.PRICES:
-            raise ValueError("Set DASHSCOPE_REGION to a priced region")
+            raise ValueError(Message("failed.noRegion"))
         self._env, self._url = env, live_qwen.address(env)
         self.ws: Any = None
 
@@ -1204,7 +1200,7 @@ class QwenWire:
 
         key = (self._env.get(KEY_VARIABLE) or "").strip()
         if not key:
-            raise ValueError("Missing DashScope credential")
+            raise ValueError(Message("failed.noDashscopeKey"))
         self.ws = await websockets.connect(self._url, proxy=proxy_for(self._url), additional_headers={"Authorization": "Bearer " + key},
                                            open_timeout=15, max_size=16 << 20)
         await self._send("session.update", session={
@@ -1241,7 +1237,7 @@ class QwenWire:
                 event = json.loads(await self.ws.recv())
                 kind = event.get("type")
                 if kind == "error":
-                    raise ConnectionError(f"the model refused: {str(event.get('error'))[:200]}")
+                    raise ConnectionError(Message("failed.modelRefused", said=str(event.get("error"))[:200]))
                 if kind in ("response.text.delta", "response.audio_transcript.delta"):
                     said.append(event.get("delta") or "")
                 elif kind == "response.function_call_arguments.done":
@@ -1774,7 +1770,7 @@ class LiveBrain:
             opening, self._opening = self._opening, None
             await opening
         if self.spent >= self.cap:
-            raise SpendCapped(CAPPED.format(cap=self.cap))
+            raise SpendCapped(Message("failed.brainCapped", cap=f"{self.cap:.2f}"))
         if COMPUTER_USE not in tool_names(tools):
             raise RuntimeError("the brain needs the agent's computer_use tool")
         rest = self._rest = _task_messages(messages)
@@ -1972,6 +1968,8 @@ class LiveBrain:
 
     def _look_after(self, last: str, said: str, redrawn: bool) -> dict | None:
         self._reacted += 1
+        more = redrawn and len(_SENT.findall(said)) + 1 < len(self._members.get(last, [last]))
+        self._cut = last if self._queue or more else None
         app = self._acting.get(last, self._app_now)
         return self._look_redrawn(app, last, said) if redrawn and app is not None else self._after_reset(app)
 
@@ -2020,7 +2018,9 @@ class LiveBrain:
         if self._asks({"name": "click", "args": args}):
             return None
         self._acted_on.add(app)
-        return self._own_call("click", args)
+        click = self._own_call("click", args)
+        self._cut = click["id"] if self._cut is not None else None
+        return click
 
     def _after_reset(self, app: int | None) -> dict | None:
         """The driver session changed: no call of the reply planned before it runs (their numbers name other elements
@@ -2295,11 +2295,11 @@ class LiveBrain:
 
     def _last_stopped_early(self) -> bool:
         call_id, text = next(iter(self._actions_done()), ("", ""))
-        if "ComputerUseError" not in text or did_nothing(text):
+        if did_nothing(text) or text.lstrip().startswith("Not run"):
             return False
-        if call_id == self._cut:
+        if call_id == self._cut or call_id in self._fused and text.lstrip().startswith("Stopped"):
             return True
-        if call_id not in self._fused or _HAS_CLOSED.search(text):
+        if call_id not in self._fused or _HAS_CLOSED.search(text) or "ComputerUseError" not in text:
             return False
         steps = [self._args.get(n, {}) for n in self._groups[call_id]]
         inputs = sum(1 + (bool(step.get("enter")) and not _enter_waits(step)) for step in steps)
@@ -3090,7 +3090,7 @@ class LiveBrain:
 
 # ---- the openJiuwen side -----------------------------------------------------------------------------------------
 
-NO_SESSION = "Streaming needs a Gemini API key. Add it in Settings → Models, or pick another mode there."
+NO_SESSION = Message("failed.noGeminiKey")
 MakeWire = Callable[[], BrainWire]
 
 

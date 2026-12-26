@@ -4,7 +4,8 @@ use openskydive_lib::brain;
 use openskydive_lib::keys::KeyVault;
 use openskydive_lib::model_ref::ModelRef;
 use openskydive_lib::settings::{QwenRegion, QwenWorkspace, Settings, TaskModel, VoiceSource};
-use openskydive_lib::voice_setup::{check_connection, credentials, download, in_use, key, models, on_open, KeyState, Models, NO_ANSWER};
+use openskydive_lib::said::Said;
+use openskydive_lib::voice_setup::{check_connection, credentials, download, in_use, key, models, on_open, no_answer, KeyState, Models};
 use std::sync::Mutex;
 
 struct Vault(&'static [&'static str]);
@@ -13,7 +14,7 @@ impl KeyVault for Vault {
     fn get(&self, variable: &str) -> Option<String> {
         self.0.contains(&variable).then(|| "kept".into())
     }
-    fn set(&self, _: &str, _: &str) -> Result<(), String> {
+    fn set(&self, _: &str, _: &str) -> Result<(), Said> {
         unreachable!("nothing here stores a key")
     }
 }
@@ -146,8 +147,8 @@ fn runtime(arguments: &str, lines: &str, code: i32) -> tempfile::TempDir {
 fn the_models_answer_is_read_past_other_output() {
     let dir = runtime("voice_models", "a warning\n{\"missing_bytes\": 5, \"problem\": null}", 0);
     assert_eq!(models(dir.path()), Ok(Models { missing_bytes: 5, problem: None }));
-    assert_eq!(models(runtime("voice_models", "a warning", 0).path()), Err(NO_ANSWER.into()));
-    assert_eq!(models(tempfile::tempdir().unwrap().path()), Err(NO_ANSWER.into()));
+    assert_eq!(models(runtime("voice_models", "a warning", 0).path()), Err(no_answer()));
+    assert_eq!(models(tempfile::tempdir().unwrap().path()), Err(no_answer()));
 }
 
 #[cfg(unix)]
@@ -159,7 +160,9 @@ fn a_connection_check_says_what_the_bridge_found() {
     };
     assert_eq!(check("a warning\n{\"problem\": null}"), Ok(()));
     assert_eq!(check("{\"problem\": \"OpenAI refused the key.\"}"), Err("OpenAI refused the key.".into()));
-    assert_eq!(check("a warning"), Err(NO_ANSWER.into()));
+    assert_eq!(check("a warning"), Err(no_answer()));
+    let coded = check(r#"{"problem": "x", "say": {"problem": {"code": "voiceLink.badKey", "values": {}}}}"#).unwrap_err();
+    assert_eq!((coded.english(), coded.code()), ("x", Some("voiceLink.badKey")));
 }
 
 #[cfg(unix)]
@@ -167,14 +170,14 @@ fn a_connection_check_says_what_the_bridge_found() {
 fn a_connection_check_sends_no_key_the_voice_may_not_use() {
     let dir = runtime("voice_check openai", "{\"problem\": null}", 0);
     let check = |settings: &Settings, shell: &dyn Fn(&str) -> Option<String>| {
-        check_connection(dir.path(), VoiceSource::OpenAi, settings, shell, &Vault(&[]))
+        check_connection(dir.path(), VoiceSource::OpenAi, settings, shell, &Vault(&[])).map_err(|why| why.code().map(String::from))
     };
-    let refused = Err("Set this voice up first.".to_string());
+    let refused = Err(Some("core.voice.setUpFirst".to_string()));
     assert_eq!(check(&picked(VoiceSource::Gemini), &everything), refused);
     assert_eq!(check(&picked(VoiceSource::OpenAi), &nothing), refused);
     // Its own voice is picked and has its key, but another one is asked about.
     let other = check_connection(dir.path(), VoiceSource::Gemini, &picked(VoiceSource::OpenAi), &everything, &Vault(&[]));
-    assert_eq!(other, refused);
+    assert_eq!(other.map_err(|why| why.code().map(String::from)), refused);
     assert_eq!(check(&Settings { private_mode: true, ..picked(VoiceSource::OpenAi) }, &everything), refused);
 }
 
@@ -205,13 +208,13 @@ fn a_download_tells_its_progress_and_how_it_ended() {
     let run = |lines: &str, code| {
         let seen = Mutex::new(vec![]);
         let ended = download(runtime("voice_models --download", lines, code).path(), |p| seen.lock().unwrap().push((p.done, p.total)));
-        (seen.into_inner().unwrap(), ended)
+        (seen.into_inner().unwrap(), ended.map_err(|why| (why.code().unwrap().to_string(), why.to_string())))
     };
     assert_eq!(run("{\"done\": 1, \"total\": 2}\n{\"ok\": true}", 0), (vec![(1, 2)], Ok(())));
     let failed = run("{\"done\": 1, \"total\": 2}\n{\"error\": \"disk full\"}", 1);
-    assert_eq!(failed, (vec![(1, 2)], Err("Couldn't download the models: disk full".into())));
+    assert_eq!(failed, (vec![(1, 2)], Err(("core.voice.failed".into(), "Couldn't download the models: disk full".into()))));
     let cut = run("{\"done\": 1, \"total\": 2}", 0);
-    assert_eq!(cut.1, Err("The download stopped before it finished. Try again.".into()));
+    assert_eq!(cut.1, Err(("core.voice.cutShort".into(), "The download stopped before it finished. Try again.".into())));
 }
 
 fn google() -> Settings {
@@ -278,10 +281,10 @@ fn a_voice_left_on_starts_with_the_bar_and_one_turned_off_does_not() {
 
 #[test]
 fn gemini_does_not_start_with_the_bar_without_the_speech_models() {
-    let with = |models: Result<Models, String>| on_open(Settings::default, &nothing, &PASTED, || models);
+    let with = |models: Result<Models, Said>| on_open(Settings::default, &nothing, &PASTED, || models);
     assert_eq!(with(Ok(Models { missing_bytes: 5, problem: None })), Ok(None));
     assert_eq!(with(Ok(Models { missing_bytes: 0, problem: Some("no package".into()) })), Ok(None));
-    assert_eq!(with(Err(NO_ANSWER.into())), Err(NO_ANSWER.into()));
+    assert_eq!(with(Err(no_answer())), Err(no_answer()));
 }
 
 #[test]

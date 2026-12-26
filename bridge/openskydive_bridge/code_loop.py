@@ -44,6 +44,7 @@ from typing import Any, Awaitable, Callable
 
 from .gate import INPUT_METHODS, is_input
 from .kept_names import KeptNames
+from .messages import Message
 
 _LOG = logging.getLogger(__name__)
 
@@ -437,15 +438,12 @@ CLEARED_SAID = ("Note: the computer_use worker was reset before this call (after
 NOT_CLEARED_SAID = ("Note: the driver did not confirm that the computer_use worker was reset (after a pause, a stop "
                     "or the end of a task): code of an earlier call may still be running in it, and its variables "
                     "may or may not be there. Do not rely on either, and do not start threads or other programs.")
-NOT_CLEARED_TOLD = ("openSkydive could not confirm that the computer-use driver ended what this task's code left "
-                    "running. If the computer does something you did not ask for, press Stop, or quit and restart "
-                    "openSkydive.")
+NOT_CLEARED_TOLD = Message("done.notCleared")
 # In a run that must not click, the agent's calls do not run in a worker that may still hold code from before.
 WITHHELD_SAID = ("Not run: this run must not click, and the driver did not confirm its last reset, so names from before it "
                  "could still click. openSkydive asked for the reset again just now and does so before each call. Try the "
                  "call once more; if it is not run again, stop and say that openSkydive could not go on.")
-WITHHELD_TOLD = ("openSkydive could not go on: its computer-use helper did not confirm that it restarted, so a step of this "
-                 "run might have clicked. Start the task again. If this message comes back, quit and restart openSkydive.")
+WITHHELD_TOLD = Message("done.withheld")
 RESET_SAID = ("The code's worker was reset: its Python variables are gone, and some of its input may have been "
               "sent; read the window before acting again.")
 NOT_RESET_SAID = ("The driver did not confirm that the code's worker was reset: the code may still be running, and "
@@ -756,11 +754,11 @@ class Worker:
         """The task's summary for the user, with a line when a reset was not confirmed, once."""
         if self.withheld:
             self.withheld, self._told_user = False, True
-            return f"{summary}\n\n{WITHHELD_TOLD}" if summary else WITHHELD_TOLD
+            return Message("done.and", summary=summary, note=WITHHELD_TOLD) if summary else WITHHELD_TOLD
         if not self.unconfirmed or self._told_user:
             return summary
         self._told_user = True
-        return f"{summary}\n\n{NOT_CLEARED_TOLD}" if summary else NOT_CLEARED_TOLD
+        return Message("done.and", summary=summary, note=NOT_CLEARED_TOLD) if summary else NOT_CLEARED_TOLD
 
     def clear_soon(self) -> None:
         """``clear`` without waiting for it, for a stop: the stop does not wait on the driver (it is logged if it

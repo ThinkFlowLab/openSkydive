@@ -30,7 +30,7 @@ fn synthetic(
     generation: &AtomicU64,
     stopped: &AtomicBool,
     overflow: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), Said> {
     let load = |name| {
         if std::env::var_os("OPENSKYDIVE_QA_QWEN_SCRIPT").is_some() {
             return (0..24)

@@ -1,6 +1,7 @@
 // The provider, model and key fields that the welcome window and Settings both show.
 import type { ModelRef } from "../core/modelRef";
 import { aboutProvider, PROVIDER_LIST, providerName, type ProviderInfo } from "../core/providers";
+import { reasonOf } from "../core/said";
 import { fill, fillParts, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
 import type { KeyStatus, Settings } from "./api";
@@ -294,7 +295,7 @@ class ModelPicker {
         : () => {
             this.error.textContent = "";
             void openKeyPage(this.provider.id).catch((failure: unknown) => {
-              this.error.textContent = failure instanceof Error ? failure.message : String(failure);
+              this.error.textContent = reasonOf(failure, this.options.locale);
             });
           };
       const parts = this.options.chooser === undefined
@@ -316,7 +317,7 @@ class ModelPicker {
       this.inUse = await this.save();
     } catch (failure) {
       this.fields.disabled = false;
-      this.error.textContent = failure instanceof Error ? failure.message : String(failure);
+      this.error.textContent = reasonOf(failure, this.options.locale);
       (failure instanceof Refused ? failure.field : this.saveButton).focus();
       this.options.refused?.(this.error.textContent);
       return;

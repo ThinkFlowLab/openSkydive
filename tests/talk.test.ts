@@ -7,7 +7,7 @@ import type { VoiceKey } from "../src/ui/voiceChecklist";
 import { FakeVoiceSetup, settle } from "./fakeVoiceSetup";
 
 const READY: Talk = { source: "qwen", ready: true, startsWithBar: false };
-const MAIL: OverlayInput = { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } };
+const MAIL: OverlayInput = { type: "ui/setPreferences", chosen: { sharing: { kind: "app", app: "Mail" } } };
 const bar = (talk: Talk, ...then: OverlayInput[]): OverlayState =>
   ([{ type: "ui/open" }, { type: "ui/talk", talk }, ...then] as OverlayInput[]).reduce(reduce, initialState());
 const on: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };

@@ -4,6 +4,8 @@ Apart from ``jiuwen_agent``, which needs openJiuwen, so that ``local_status`` (t
 on a runtime that does not import.
 """
 
+from .messages import Message
+
 AGENT_VARIABLE = "OPENSKYDIVE_AGENT"
 BRAIN_VARIABLE = "OPENSKYDIVE_BRAIN"  # a realtime model as the agent's model (live_brain.BRAINS)
 CHOICE = "jiuwen"
@@ -23,5 +25,4 @@ def chosen(env) -> bool:
         return True
     if value == CLASSIC:
         return False
-    raise ValueError(f"{AGENT_VARIABLE}={value!r} is not an agent: set it to {CLASSIC!r} for the classic agent, "
-                     f"or to {CHOICE!r}, 'default' or nothing for the default one")
+    raise ValueError(Message("failed.unknownAgent", variable=AGENT_VARIABLE, value=repr(value), classic=repr(CLASSIC), standard=repr(CHOICE)))

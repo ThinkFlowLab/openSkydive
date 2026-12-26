@@ -46,13 +46,13 @@ async def replay(monkeypatch, observation, *, request=REQUEST, platform="darwin"
 @pytest.mark.parametrize("plan", [False, True])
 async def test_permission_dialog_stops_retries_even_when_model_claims_success(monkeypatch, plan):
     end, refused, _ = await replay(monkeypatch, DENIED, plan=plan)
-    assert end.type == "failed" and "权限" in end.fields["reason"]
+    assert end.type == "failed" and end.fields["reason"].code == "failed.saveDenied"
     assert refused and "Not run" in refused
 
 
 async def test_document_url_beats_window_title(monkeypatch):
     end, _, _ = await replay(monkeypatch, WRONG)
-    assert end.type == "failed" and "位置" in end.fields["reason"]
+    assert end.type == "failed" and end.fields["reason"].code == "failed.savePlace"
     assert "Users/test" not in str(end.fields)
 
 
@@ -78,7 +78,7 @@ async def test_capitalization_matters_even_when_the_url_matches(monkeypatch):
         return RIGHT + f"\t2 文本输入区 (text-input, reports focus) Value: {value}, Actions: AXShowMenu"
 
     end, _, _ = await replay(monkeypatch, editor("Hello world"))
-    assert end.type == "failed" and "正文" in end.fields["reason"]
+    assert end.type == "failed" and end.fields["reason"].code == "failed.saveText"
     end, _, _ = await replay(monkeypatch, editor("hello world"))
     assert end.type == "done"
 
@@ -110,7 +110,7 @@ async def test_english_alert_and_percent_encoded_url(monkeypatch):
 
 async def test_missing_body_cannot_confirm_literal_text(monkeypatch):
     end, _, _ = await replay(monkeypatch, RIGHT)
-    assert end.type == "failed" and "正文" in end.fields["reason"]
+    assert end.type == "failed" and end.fields["reason"].code == "failed.saveText"
 
 
 def test_single_call_can_hide_the_save_sheet(monkeypatch):
@@ -119,7 +119,7 @@ def test_single_call_can_hide_the_save_sheet(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     check = TextEditSave.requested("act", REQUEST)
     check.saw(WRONG)
-    assert "位置" in check.failure()
+    assert check.failure().code == "failed.savePlace"
 
 
 def test_unrelated_app_or_document_text_is_not_a_permission_alert(monkeypatch):
@@ -160,7 +160,7 @@ async def test_a_path_from_the_home_folder_is_checked_in_full(monkeypatch, reque
     for wrong in ("/Desktop/demo.txt", "/Users/kai/Documents/demo.txt", "/Users/kai/Desktop/demo2.txt",
                   "/Users/kai/Desktop/demo.txt.rtf", "/Users/other/Desktop/demo.txt"):
         end = await ends(monkeypatch, request_text, wrong, "hello")
-        assert end.type == "failed" and ("location" in end.fields["reason"] or "位置" in end.fields["reason"])
+        assert end.type == "failed" and ("location" in end.fields["reason"] or end.fields["reason"].code == "failed.savePlace")
     assert (await ends(monkeypatch, request_text, "/Users/kai/Desktop/demo.txt", "Hello")).type == "failed"
 
 
@@ -214,7 +214,7 @@ async def test_every_text_of_a_plain_list_is_needed(monkeypatch, words):
     for wrong in (["Milk"], ["Eggs"], ["MilkEggs"], ["Eggs", "Milk"], ["Milk", "eggs"], ["Milk", "Bread", "Eggs"],
                   ["Milk", "Eggs", "Bread"], ["Oat Milk", "Eggs"], ["Milk", "Eggs and more"]):
         end = await ends(monkeypatch, words, LIST, *wrong)
-        assert end.type == "failed" and ("exact text" in end.fields["reason"] or "正文" in end.fields["reason"])
+        assert end.type == "failed" and ("exact text" in end.fields["reason"] or end.fields["reason"].code == "failed.saveText")
     assert (await ends(monkeypatch, words, "/Users/kai/other.txt", "Milk", "Eggs")).type == "failed"
 
 
@@ -268,7 +268,7 @@ async def test_a_full_path_right_after_a_word_for_document_is_checked(monkeypatc
         assert (await ends(monkeypatch, words, "/Users/kai/b.txt", "hello")).type == "failed"
         assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "Hello")).type == "failed"
         end, refused, _ = await replay(monkeypatch, DENIED.replace("demo.txt", "a.txt"), request=words)
-        assert end.type == "failed" and "权限" in end.fields["reason"] and refused
+        assert end.type == "failed" and end.fields["reason"].code == "failed.saveDenied" and refused
 
 
 @pytest.mark.parametrize("mark", ["~", "+"])
@@ -342,10 +342,10 @@ CHECKED = [
 @pytest.mark.parametrize("request_text", CHECKED)
 async def test_every_request_that_main_checks_stays_checked(monkeypatch, request_text):
     end = await ends(monkeypatch, request_text, "/Users/kai/Music/other.txt", "hello")
-    assert end.type == "failed" and ("location" in end.fields["reason"] or "位置" in end.fields["reason"])
+    assert end.type == "failed" and ("location" in end.fields["reason"] or end.fields["reason"].code == "failed.savePlace")
     name = re.search(r"[^/~]+\.txt", request_text)[0]
     end, refused, _ = await replay(monkeypatch, DENIED.replace("demo.txt", name), request=request_text)
-    assert end.type == "failed" and ("权限" in end.fields["reason"] or "permission" in end.fields["reason"])
+    assert end.type == "failed" and (end.fields["reason"].code == "failed.saveDenied" or "permission" in end.fields["reason"])
     assert "denied this save" in refused
 
 

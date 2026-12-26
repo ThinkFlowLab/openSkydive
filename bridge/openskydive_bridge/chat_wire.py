@@ -12,15 +12,12 @@ import httpx
 
 from .brain_port import Reply
 from .failure import message_in
+from .messages import Message
 from .model_config import CUSTOM_BASE_VARIABLE, CUSTOM_KEY_VARIABLE, MODEL_VARIABLE, ConfigError
 from .redact import Redactor
 
-ONLY_HERE = (f"{CUSTOM_BASE_VARIABLE} must be the address of a model server on this computer, such as "
-             "http://127.0.0.1:18094/v1: with this option, pictures and window text stay on this computer.")
-NOT_RUNNING = ("No model server answers at {place}. Start it, wait until it has loaded the model, then try again; or "
-               f"correct {CUSTOM_BASE_VARIABLE}.")
-REFUSED = "The local model server refused the request ({status})."
-BROKE_OFF = "The local model server stopped before its answer was complete."
+ONLY_HERE = Message("failed.localOnly", variable=CUSTOM_BASE_VARIABLE)
+BROKE_OFF = Message("failed.localStopped")
 MAX_PIXELS = 900 ** 2  # the largest picture this model was measured with, about 800 tokens
 MAX_TOKENS = 2048  # a steps call of 16 actions fits; with thinking on, thoughts alone used this up
 SETTINGS = {
@@ -91,7 +88,7 @@ class ChatWire:
         self._url = _endpoint((env.get(CUSTOM_BASE_VARIABLE) or "").strip())
         self.model = (env.get(MODEL_VARIABLE) or "").strip()
         if not self.model:
-            raise ConfigError(f"Set {MODEL_VARIABLE} to the model's name on the local server (mlx-vlm: the weights folder).")
+            raise ConfigError(Message("failed.localNoModel", variable=MODEL_VARIABLE))
         self._headers = _authorization((env.get(CUSTOM_KEY_VARIABLE) or "").strip())
         self._redactor = Redactor.from_env(env)
         self._messages: list[dict] = []
@@ -132,11 +129,11 @@ class ChatWire:
             async with (httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=None) as client,
                         client.stream("POST", self._url, json=body, headers=self._headers) as response):
                 if not response.is_success:
-                    refusal = REFUSED.format(status=response.status_code)
+                    refusal = Message("failed.localRefused", status=response.status_code)
                     raise ModelRefused(self._because(refusal, _parsed(await response.aread())))
                 return await self._turn(response)
         except httpx.ConnectError:
-            raise ModelNotRunning(NOT_RUNNING.format(place=self._url.netloc.decode())) from None
+            raise ModelNotRunning(Message("failed.localNotRunning", place=self._url.netloc.decode(), variable=CUSTOM_BASE_VARIABLE)) from None
         except httpx.TransportError:
             raise ConnectionClosedByModel(BROKE_OFF) from None
 
@@ -150,10 +147,12 @@ class ChatWire:
             raise ConnectionClosedByModel(BROKE_OFF)
         return turn
 
-    def _because(self, sentence: str, body: object) -> str:
+    def _because(self, sentence: Message, body: object) -> Message:
         """The sentence with the server's reason, left out when it repeats part of the conversation."""
         reason = self._redactor.scrub(message_in(body))[:REASON_KEEP]
-        return sentence if not reason or _quotes(reason, self._messages) else f"{sentence} {reason}"
+        if not reason or _quotes(reason, self._messages):
+            return sentence
+        return Message(f"{sentence.code}Said", **sentence.values, said=reason)
 
 
 def _endpoint(base: str) -> httpx.URL:
@@ -170,7 +169,7 @@ def _endpoint(base: str) -> httpx.URL:
 
 def _authorization(key: str) -> dict[str, str]:
     if not (key.isascii() and key.isprintable()):
-        raise ConfigError(f"{CUSTOM_KEY_VARIABLE} contains a character that a key cannot have.")
+        raise ConfigError(Message("failed.badKeyCharacter", variable=CUSTOM_KEY_VARIABLE))
     return {"Authorization": f"Bearer {key}"} if key else {}
 
 

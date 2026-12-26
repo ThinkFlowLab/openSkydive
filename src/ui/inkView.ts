@@ -1,5 +1,7 @@
 import type { GuideMark, OverlayState } from "../core/overlayState";
+import { wordsOf } from "../core/bridgeWords";
 import { shownGuide } from "../core/ring";
+import type { UiLocale } from "../i18n";
 import { el } from "./dom";
 
 const ARROW_GAP = 6; // between the mark and the arrow's tip
@@ -8,7 +10,7 @@ const LABEL_GAP = 4; // between the arrow's tail and the label
 const LABEL_ROOM = 48; // the height a label needs under its arrow; with less, both go above the mark
 
 /** The ring, an arrow pointing at it with the label at its tail, and a spotlight that dims the rest after a while. */
-function guideMarks(guide: GuideMark): HTMLElement[] {
+function guideMarks(guide: GuideMark, locale: UiLocale): HTMLElement[] {
   const box = { left: `${guide.x}px`, top: `${guide.y}px`, width: `${guide.w}px`, height: `${guide.h}px` };
   const spot = el("div", { class: "ink-spot", "data-part": "ink-spot", "data-shape": guide.shape });
   const mark = el("div", { class: "ink", "data-part": "ink", "data-shape": guide.shape });
@@ -17,7 +19,7 @@ function guideMarks(guide: GuideMark): HTMLElement[] {
   const below = guide.y + guide.h + ARROW_GAP;
   const fitsBelow = below + ARROW.h + LABEL_GAP + LABEL_ROOM <= window.innerHeight;
   const arrow = el("div", { class: "ink-arrow", "data-part": "ink-arrow", "data-side": fitsBelow ? "below" : "above" });
-  const label = el("div", { class: "glass ink-label", "data-part": "ink-label" }, [guide.label]);
+  const label = el("div", { class: "glass ink-label", "data-part": "ink-label" }, [wordsOf(guide, "label", locale)]);
   const above = window.innerHeight - guide.y + ARROW_GAP;
   Object.assign(arrow.style, {
     left: `${guide.x + guide.w / 2 - ARROW.w / 2}px`,
@@ -36,9 +38,9 @@ export function createInkView(root: HTMLElement): (state: OverlayState) => void 
   return (state) => {
     const guide = shownGuide(state);
     // Redrawing restarts the CSS delay before the spotlight; states arrive as new JSON objects, so compare values.
-    const key = guide === null ? "" : JSON.stringify(guide);
+    const key = guide === null ? "" : JSON.stringify([guide, state.uiLocale]);
     if (key === drawn) return;
     drawn = key;
-    root.replaceChildren(...(guide === null ? [] : guideMarks(guide)));
+    root.replaceChildren(...(guide === null ? [] : guideMarks(guide, state.uiLocale)));
   };
 }

@@ -201,6 +201,7 @@ return c.toDataURL('image/png');
     const screen_text = Array.from({ length: \(lines) }, (_, i) => `Row ${i + 1} · Paid · 2026-12-${String(i + 1).padStart(2, '0')}`);
     qa.stamp('confirm \(id) sent');
     qa.line({ type: 'confirm', task, id: '\(id)', question: \(question), allow: 'Allow', preview, screen_text, target: 'the lit cell in row 3' });
+    if (qa.state().view === 'pill') qa.toggle(); // the person opens the bar for it
     return JSON.stringify(qa.buttons());
     """) as? String) ?? "null"
 }

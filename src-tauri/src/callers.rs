@@ -11,9 +11,6 @@ use crate::hands::{self, FromWebview, OnMain};
 use crate::live_task::LiveTask;
 use crate::remote::{steered, task_taken_up, RemoteAction, Reply};
 
-/// What the bar shows once the task ended for that.
-pub const LEFT: &str = "The agent that asked for this task left or gave it up, so it was ended.";
-
 /// One connection of another agent, and whether that agent left or gave its task up.
 #[derive(Clone, Default)]
 pub struct Caller(Arc<AtomicBool>);
@@ -46,7 +43,9 @@ impl Callers {
     pub fn ending(&mut self, live: &mut LiveTask, now: Instant, now_ms: u64) -> Option<String> {
         let left = self.tied.take_if(|tied| tied.caller.0.load(Ordering::SeqCst))?;
         let waited = left.waits_until.is_none_or(|until| now < until);
-        let stop = json!({ "dir": "command", "type": "stop", "task": left.task, "reason": LEFT }).to_string();
+        let mut stop = json!({ "dir": "command", "type": "stop", "task": left.task });
+        said!("core.task.callerLeft").put(&mut stop, "reason"); // the bar shows it once the task ended
+        let stop = stop.to_string();
         (waited && live.runs_task(&left.task) && live.sent(&stop, now_ms)).then_some(stop)
     }
 
@@ -126,7 +125,10 @@ mod tests {
         );
         leaves(&agent);
         let line = callers.ending(&mut live, t0, 0).unwrap();
-        let expected = json!({ "dir": "command", "type": "stop", "task": "t1", "reason": LEFT });
+        let expected = json!({
+            "dir": "command", "type": "stop", "task": "t1", "reason": "The agent that asked for this task left or gave it up, so it was ended.",
+            "say": { "reason": { "code": "core.task.callerLeft", "values": {} } },
+        });
         assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap(), expected);
         assert!(!live.runs_task("t1"), "a second stop would reach the bridge");
         assert_eq!(callers.ending(&mut live, t0, 0), None);

@@ -22,6 +22,7 @@ import sys
 import threading
 from typing import Any, Callable
 
+from .messages import Message
 from .pixels import Unreadable, decode
 from .window_frames import frame_from_result
 
@@ -44,12 +45,12 @@ def unavailable(system: str | None = None, engine_class=None) -> str | None:
     """Why this machine has no text recognition of its own for the driver's pictures, or None when it has."""
     system = system or sys.platform
     if not system.startswith("linux"):
-        return "the driver's own text recognition is used here"
+        return Message("local.driversOcr")
     if engine_class is None:
         try:
             from rapidocr_onnxruntime import RapidOCR  # noqa: F401
         except Exception as error:  # noqa: BLE001 - missing, or a broken install: both leave it off
-            return f"RapidOCR is not installed ({type(error).__name__}); install it with {INSTALL}"
+            return Message("local.noOcr", error=type(error).__name__, command=INSTALL)
     return None
 
 

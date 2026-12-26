@@ -228,11 +228,10 @@ it("keeps the words being said from the other windows", () => {
 });
 
 it("keeps a past request put back in the box through a closed bar, and does not dictate over it", () => {
-  const { box, click, controller, listening, toggle } = bar();
+  const { box, controller, listening, toggle } = bar();
   toggle();
   controller.handle({ type: "reuse", text: "Rename\r\nthe files" });
   toggle();
   toggle();
-  click("Microphone");
   expect([box().value, controller.current.micOn, listening()]).toEqual(["Rename\nthe files", true, false]);
 });

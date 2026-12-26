@@ -1,16 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import { readable } from "../core/said";
 import { listenJson } from "./tauriShell";
 import type { Settings } from "../settings/api";
 import type { VoiceKeeper } from "../ui/controller";
 import type { VoiceKey, VoiceModels, VoiceSetupApi, VoiceSource } from "../ui/voiceChecklist";
-
-async function readable<T>(command: Promise<T>): Promise<T> {
-  try {
-    return await command;
-  } catch (error) {
-    throw new Error(String(error));
-  }
-}
 
 /** Saves what the person picked or ticked, and tells the bar that they want a voice: that ends an earlier stop. */
 export async function wanted(saved: Promise<void>): Promise<void> {

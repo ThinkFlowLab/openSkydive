@@ -126,7 +126,7 @@ describe("keyLabels", () => {
 
   it("has an empty set for when hints are off", () => {
     expect(Object.values(NO_KEY_LABELS).every((label) => label === "")).toBe(true);
-    expect(Object.keys(NO_KEY_LABELS).sort()).toEqual([...ACTIONS, "stop"].sort());
+    expect(Object.keys(NO_KEY_LABELS).sort()).toEqual([...ACTIONS, "stop", "run"].sort());
   });
 });
 

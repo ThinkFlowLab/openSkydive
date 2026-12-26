@@ -1,9 +1,11 @@
 import { el } from "../ui/dom";
-import { fill, type UiText } from "../i18n";
+import { reasonOf } from "../core/said";
+import { fill, textIn, type UiLocale } from "../i18n";
 import type { AppNotes, NotesApi } from "./api";
 
 /** The Settings pane that adds and removes notes for one app, and turns sending them off. */
-export async function notesPane(into: HTMLElement, api: NotesApi, text: UiText["settings"]["notes"]): Promise<void> {
+export async function notesPane(into: HTMLElement, api: NotesApi, locale: UiLocale): Promise<void> {
+  const text = textIn(locale).settings.notes;
   const list = el("ul", { "data-part": "app-notes", class: "history" });
   const never = el("input", { type: "checkbox" });
   const app = el("input", { type: "text" });
@@ -20,7 +22,7 @@ export async function notesPane(into: HTMLElement, api: NotesApi, text: UiText["
       return true;
     } catch (error) {
       if (shown !== null) draw(shown);
-      const reason = el("p", { role: "alert", class: "alert" }, [error instanceof Error ? error.message : String(error)]);
+      const reason = el("p", { role: "alert", class: "alert" }, [reasonOf(error, locale)]);
       into.append(reason);
       reason.scrollIntoView({ block: "nearest" });
       return false;

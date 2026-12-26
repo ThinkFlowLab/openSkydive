@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping
 
 from .app_notes import is_app_notes
-from .messages import says
+from .messages import heard, with_says
 from .redact import scrub_tree
 
 MODES = ("act", "dry", "guide")
@@ -41,6 +41,8 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "get_ready": {},
     # Only the overlay sends it: the queue's request waits (on) until the user is through the guide on screen (off).
     "voice_queue_wait": {"on": _BOOLEAN},
+    # Only the overlay sends it, on the user's click: the answer to a number read back (``voice_number``).
+    "voice_number_answer": {"id": _STRING, "yes": _BOOLEAN},
     # Only the overlay sends it: whether voice may be heard. Off, it still listens, and says things on screen only.
     "voice_sound": {"on": _BOOLEAN},
     "private_mode": {"on": _BOOLEAN},
@@ -102,6 +104,12 @@ class Command:
         except KeyError:
             raise AttributeError(name) from None
 
+    def said(self, name: str) -> str | None:
+        """The app's own words in this field, with their code; None without the field."""
+        says_which = self.fields.get("say")
+        text = self.fields.get(name)
+        return None if text is None else heard(text, says_which.get(name) if isinstance(says_which, dict) else None)
+
 
 @dataclass(frozen=True)
 class StepAnswer:
@@ -115,9 +123,7 @@ class StepAnswer:
 
 
 def encode_event(event: Event, scrub: Callable[[str], str]) -> str:
-    # A key known only by the words before it stays in a bare value: a sentence that had one goes without its code.
-    say = {name: which for name, which in says(event.fields).items() if scrub(event.fields[name]) == event.fields[name]}
-    return _line({"dir": "event", "type": event.type, **event.fields, **({"say": say} if say else {})}, scrub)
+    return _line({"dir": "event", "type": event.type, **with_says(event.fields, scrub)}, scrub)
 
 
 def encode_reply(answer: StepAnswer, scrub: Callable[[str], str]) -> str:

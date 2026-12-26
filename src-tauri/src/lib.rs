@@ -1,3 +1,5 @@
+#[macro_use]
+pub mod said;
 pub mod agent;
 mod app;
 pub mod backend;
@@ -24,6 +26,9 @@ pub mod mcp_mode;
 pub mod native_text;
 pub mod notes;
 pub mod one_copy;
+mod overlay_window;
+#[cfg(target_os = "macos")]
+mod pointer;
 pub mod model_ref;
 pub mod permissions;
 pub mod programs;

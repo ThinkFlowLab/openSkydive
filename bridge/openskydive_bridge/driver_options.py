@@ -1,4 +1,4 @@
-"""Driver input policy and the options of patches 0002 and 0013 (scripts/computer-use-patches).
+"""Driver input policy and the options of patches 0002, 0013 and 0027 (scripts/computer-use-patches).
 
 Setup and the installers apply the patch, but a Windows development setup made before it does not re-run on its
 own (SETUP_VERSION is read by start.sh, on macOS and Linux), and a setup that stops after installing the driver
@@ -33,7 +33,11 @@ UNPATCHED_ELSEWHERE = ("The computer-use driver in the Python that OPENSKYDIVE_D
 
 
 PLAN_QUICK_CLICKS = "OPENSKYDIVE_PLAN_QUICK_CLICKS"
-UNPATCHED_ELEMENT = ("The computer-use driver installed here does not have openSkydive's patch 0013 "
+# What a plan's quick click says to the driver (plan_quick_clicks): no picture after it (Windows, patch 0027), or an
+# answer as soon as the application has reported a change (Linux, patches 0013 and 0034).
+UNSEEN = 'observe="none"'
+REPORTED = 'settle="reported"'
+UNPATCHED_ELEMENT = ("The computer-use driver installed here does not have openSkydive's patch %s "
                      "(scripts/computer-use-patches), so run_plan waits longer after some clicks than it needs to. "
                      "Run the setup again (scripts\\setup-agent.ps1 on Windows, scripts/setup-agent.sh elsewhere).")
 
@@ -44,16 +48,18 @@ def background_input(env: Mapping[str, str] | None = None, system: str | None = 
     return (system or sys.platform) == "win32" and settings.get("OPENSKYDIVE_BACKGROUND_INPUT") == "1"
 
 
-def plan_quick_clicks(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
-    """Whether the driver may cut short what it does after a plan's click whose picture nobody looks at
-    (``PlanRun._quick``). On Windows it takes that picture before its half second is over; on Linux, with patch 0034, it
-    leaves out reading the whole window once the application has reported a change (when none is reported it reads it, as
-    a driver without 0034 does and as after a click by the mouse or on a web page).
-    On when the driver has patch 0013, which takes the option; 0 turns it off. Not on macOS, where the option changes
-    nothing."""
+def plan_quick_clicks(env: Mapping[str, str] | None = None, system: str | None = None) -> str:
+    """How the driver may cut short what it does after a plan's click whose picture nobody looks at; "" for not at all.
+
+    On Windows ``UNSEEN``: the picture is left out, with the driver's half second before it (``PlanRun._unseen``). On
+    Linux ``REPORTED``, only for a click that is quick (``PlanRun._quick``): with patch 0034 the driver leaves out
+    reading the whole window once the application has reported a change (when none is reported it reads it, as a driver
+    without 0034 does and as after a click by the mouse or on a web page). On when the driver takes the option; 0 turns
+    it off. Not on macOS, where neither changes anything."""
     settings = os.environ if env is None else env
-    return ((system or sys.platform) in ("win32", "linux") and (settings.get(PLAN_QUICK_CLICKS) or "").strip() != "0"
-            and element_click_supported())
+    option = {"win32": UNSEEN, "linux": REPORTED}.get(system or sys.platform, "")
+    on = option and (settings.get(PLAN_QUICK_CLICKS) or "").strip() != "0" and element_click_supported(option)
+    return option if on else ""
 
 
 def _source() -> Path | None:
@@ -90,9 +96,9 @@ def takes_options(source: Path | str | None) -> bool:
     return _all_taken(source, ("Computer", "click", "observe"), ("App", "read", "settle"))
 
 
-def takes_element_click(source: Path | str | None) -> bool:
-    """Whether the driver source at ``source`` takes ``Element.click(settle=)`` (patch 0013)."""
-    return _all_taken(source, ("Element", "click", "settle"))
+def takes_element_click(source: Path | str | None, option: str) -> bool:
+    """Whether the driver source at ``source`` takes ``Element.click`` with this option (``UNSEEN``, ``REPORTED``)."""
+    return _all_taken(source, ("Element", "click", option.partition("=")[0]))
 
 
 def _installed() -> Path | str | None:
@@ -113,12 +119,14 @@ def supported() -> bool:
 
 
 @functools.cache
-def element_click_supported() -> bool:
-    """Whether the installed driver has patch 0013; logged once when it does not (not asked on macOS)."""
+def element_click_supported(option: str) -> bool:
+    """Whether the installed driver takes this option (``UNSEEN``: patch 0027, ``REPORTED``: 0013); logged once when
+    it does not (not asked on macOS)."""
     try:
-        found = takes_element_click(_installed())
+        found = takes_element_click(_installed(), option)
     except (ImportError, ValueError, AgentFailed):
         found = False
     if not found:
-        _LOG.warning(UNPATCHED_ELEMENT if driver_patches.driver_python() is None else UNPATCHED_ELSEWHERE)
+        _LOG.warning(UNPATCHED_ELEMENT % ("0027" if option == UNSEEN else "0013")
+                     if driver_patches.driver_python() is None else UNPATCHED_ELSEWHERE)
     return found

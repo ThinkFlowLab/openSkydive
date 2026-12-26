@@ -28,6 +28,8 @@ SELECTOR = re.compile(r"""computer\.app\((['"])(application:[a-f0-9]{32})\1\)"""
 # A held drag reports a random id and two clocks, new in every run. The rest of its report is compared.
 DRAG_ID = re.compile(r"""((['"])gestureId\2: )(['"])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\3""")
 DRAG_CLOCK = re.compile(r"""((['"])(?:remainingMs|sampledAtUptimeMs)\2: )\d+(?:\.\d+)?""")
+# run_plan reports how long each step and its check took. The rest of the step's line is compared.
+PLAN_TIMES = re.compile(r"(-> ok: .*\(run )\d+( ms, check )\d+(?= ms\))")
 
 
 def browser_id(req):
@@ -73,6 +75,7 @@ def normalize(value, driver=False):
         if driver:
             value = re.sub(r"(?<=computer\.app\('application:)[0-9a-f]{32}(?='\))", "<id>", value)
             value = DRAG_CLOCK.sub(r"\1<ms>", DRAG_ID.sub(r"\1<id>", value))
+            value = PLAN_TIMES.sub(r"\1<ms>\2<ms>", value)
         value = re.sub(r"/tmp/qa-demo-[\w-]+/", "/tmp/qa-demo-*/", value)
         return re.sub(r"\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b", "<utc>", value)
     return value

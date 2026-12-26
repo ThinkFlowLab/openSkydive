@@ -1,5 +1,6 @@
 import {
   adoptedRequest,
+  askedAgain,
   alertIn,
   canAllow,
   canRunForReal,
@@ -8,6 +9,7 @@ import {
   guideFinished,
   initialState,
   isRunning,
+  resumable,
   modeRefusal,
   reduce,
   SETTINGS_UNREAD,
@@ -25,13 +27,14 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
+import { reasonOf, wordsOf, type Said } from "../core/said";
+import type { KeyTrouble } from "../core/shortcuts";
 import { textIn } from "../i18n";
 import { OVERLAY_UI, agentMode, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
 import type { Hearing } from "./voice";
-import { reasonOf } from "./voiceChecklist";
 
 const TICK_MS = 1000;
 /** How long the bar shows how a task ended before it settles; a stopped task that cannot be followed up then goes away. */
@@ -100,7 +103,7 @@ export interface ControllerDeps {
   keepMode?: ((mode: OverlayMode) => Promise<void>) | undefined;
   preferences?: Preferences;
   /** What the core has yet to say about a settings file it could not read; it says it once. */
-  unreadSettings?: (() => Promise<string | null>) | undefined;
+  unreadSettings?: (() => Promise<Said | null>) | undefined;
   /** The overlay's part of the settings in force. */
   settingsNow?: (() => Promise<Chosen>) | undefined;
 }
@@ -126,11 +129,13 @@ function recap(state: OverlayState): { previous_request: string; previous_summar
   return { previous_request: turn.request, previous_summary: turn.summary };
 }
 
+/** GPT-Live reads back no number. */
+const numberField = (provider: VoiceProvider | undefined): Pick<VoiceStart, "ui"> => (provider === "gpt-live" ? {} : { ui: ["voice_number"] });
 const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
 
 /** What the bar alone does, with an action of the same name. */
-type PlainIntent = Extract<PanelIntent, { type: "newTask" | "listen" | "heldWords" | "unfold" }>;
-const PLAIN: readonly string[] = ["newTask", "listen", "heldWords", "unfold"] satisfies PlainIntent["type"][];
+type PlainIntent = Extract<PanelIntent, { type: "newTask" | "listen" | "heldWords" }>;
+const PLAIN: readonly string[] = ["newTask", "listen", "heldWords"] satisfies PlainIntent["type"][];
 const isPlain = (intent: PanelIntent): intent is PlainIntent => PLAIN.includes(intent.type);
 
 /** Joins the three parts: intents and agent events go into the reducer; the result is drawn. */
@@ -166,7 +171,7 @@ export class Controller {
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   /** What the core said about the settings, until the person dismisses the card or sends a request from it. */
-  private unread: string | null = null;
+  private unread: Said | null = null;
   private readonly unsubscribe: () => void;
   private readonly ticker: ReturnType<typeof setInterval>;
   private voiceAlertTimer: ReturnType<typeof setTimeout> | null = null;
@@ -213,7 +218,7 @@ export class Controller {
     } catch (error) {
       console.error("openSkydive: could not ask about the settings file", error);
     }
-    if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: this.unread });
+    if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: wordsOf(this.unread, this.state.uiLocale) });
   }
 
   /** The voice picked in Settings, or what is set up for it, was read again. */
@@ -226,6 +231,11 @@ export class Controller {
   /** Updates which prerequisites are missing for running real tasks, as reported by the core. */
   setSetupGaps(gaps: SetupGaps): void {
     this.apply({ type: "ui/setupGaps", gaps });
+  }
+
+  /** Which global keys do not work, as reported by the core. */
+  setKeyTrouble(trouble: KeyTrouble): void {
+    this.apply({ type: "ui/keyTrouble", trouble });
   }
 
   /** The person turned a voice on by hand, picked one in Settings or ticked it there to start with the bar: that ends an earlier stop. */
@@ -263,24 +273,16 @@ export class Controller {
         return this.pause();
       case "resume":
         return intent.byKey === true && this.pausedJustNow() ? this.pause() : this.resume();
-      case "toggleContinuous":
-        return this.apply({ type: "ui/toggleContinuous" });
       case "toggleMic":
         return this.toggleMic();
       case "toggleLiveVoice":
         return this.switchVoice(intent);
-      case "replacePaused": {
-        const { task, voiceNext } = this.state;
-        if (!replaceableVoiceRequest(this.state) || task !== intent.task || voiceNext?.text !== intent.text) return;
-        // Explicit replacement only. Stop clears the queue and the old context. Use normal submission
-        // so the new request gets a fresh task ID, current sharing policy and all confirmation checks.
-        this.deps.transport.send({ type: "voice_queue_cancel" });
-        this.stop();
-        this.apply({ type: "ui/open" });
-        return this.submit(intent.text, false);
-      }
+      case "replacePaused":
+        return this.replacePaused(intent.task, intent.text);
       case "cancelVoiceQueue":
         return this.deps.transport.send({ type: "voice_queue_cancel" });
+      case "answerNumber":
+        return this.answerNumber(intent.id, intent.yes);
       case "setMode":
         return this.setMode(intent.mode);
       case "agentSetsMode":
@@ -526,7 +528,8 @@ export class Controller {
 
   private voiceEnded(): void {
     this.waitsForGuide = false; // the bridge dropped its queue
-    if (this.barVoice !== null && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/micBack" });
+    // Over a request put back in the box it stays off: a sentence heard would replace it.
+    if (this.barVoice !== null && this.state.micTaken && !this.state.typed && this.state.phase !== "idle") this.apply({ type: "ui/micBack" });
     const { reopened } = this;
     this.reopened = false;
     if (reopened) void this.startVoice();
@@ -590,7 +593,7 @@ export class Controller {
 
   private saved(done: Promise<void> | undefined): void {
     const say = (reason: string): void => this.apply({ type: "ui/unsaved", reason });
-    done?.then(() => say(""), (error: unknown) => say(reasonOf(error)));
+    done?.then(() => say(""), (error: unknown) => say(reasonOf(error, this.state.uiLocale)));
   }
 
   private closeVoice(why: VoiceOffWhy): void {
@@ -686,6 +689,7 @@ export class Controller {
       ...(pictures && screenIdle === true ? { voice_screen_idle: true } : {}),
       ...(isVoiceEar(provider) && this.state.voiceApprovals ? { voice_answers: true } : {}),
       ...soundField(this.state),
+      ...numberField(provider),
     };
     this.voiceStart = { command, provider: opening, sent: false };
     this.awaitQuiet();
@@ -747,6 +751,22 @@ export class Controller {
     if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
   }
 
+  private replacePaused(paused: string, text: string): void {
+    const { task, voiceNext } = this.state;
+    if (!replaceableVoiceRequest(this.state) || task !== paused || voiceNext?.text !== text) return;
+    // Explicit replacement only. Stop clears the queue and the old context. Use normal submission
+    // so the new request gets a fresh task ID, current sharing policy and all confirmation checks.
+    this.deps.transport.send({ type: "voice_queue_cancel" });
+    this.sendForTask((id) => ({ type: "stop", task: id }));
+    this.apply({ type: "ui/makeWay", turns: [] });
+    return this.submit(text, false);
+  }
+
+  private answerNumber(id: string, yes: boolean): void {
+    if (this.closingVoice || this.state.voiceNumber?.id !== id) return;
+    this.deps.transport.send({ type: "voice_number_answer", id, yes });
+  }
+
   private pause(): void {
     if (this.state.phase === "paused") this.pausedAt = null; // the pause stays, now as Pause's own
     else this.pauseAsked = this.state.task;
@@ -770,8 +790,19 @@ export class Controller {
   }
 
   private resume(): void {
+    if (!isRunning(this.state.phase)) return this.resumeStopped();
     this.apply({ type: "ui/goOn" });
     this.sendForTask((task) => ({ type: "resume", task }));
+  }
+
+  /** Stop has ended the run: a new task goes on from what is on the screen. */
+  private resumeStopped(): void {
+    const stopped = resumable(this.state);
+    if (stopped === undefined) return;
+    const mode = stopped.mode === this.state.mode ? undefined : stopped.mode;
+    this.apply({ type: "ui/open", followUp: true });
+    this.submit(textIn(this.state.uiLocale).bar.goOn, false, undefined, {}, false, mode);
+    this.apply({ type: "ui/resumes", request: stopped.request });
   }
 
   private stop(): void {
@@ -797,30 +828,31 @@ export class Controller {
   }
 
   /** Asks for the settings first: the core may have taken up an edit of their file by hand, and the bar shows them with the task. */
-  private retry(): void {
+  private retry(as?: OverlayMode): void {
     const { settingsNow } = this.deps;
-    if (settingsNow === undefined) return this.tryAgain();
+    if (settingsNow === undefined) return this.tryAgain(as);
     const { task } = this.state;
     void settingsNow()
       .then((chosen) => this.setPreferences(chosen))
       .catch((error: unknown) => console.error("openSkydive: could not read the settings before a retry", error))
       .then(() => {
-        if (this.state.task === task && ENDED.includes(this.state.phase)) this.tryAgain();
+        if (this.state.task === task && ENDED.includes(this.state.phase)) this.tryAgain(as);
       });
   }
 
   /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
-  private tryAgain(): void {
-    const { fromAgent, task, turns, agentsMode } = this.state; // pressing Retry does not make another agent's words the person's
+  private tryAgain(as?: OverlayMode): void {
+    const { fromAgent, task, turns, agentsMode, sent } = this.state; // pressing Retry does not make another agent's words the person's
     // An agent's plan stays a plan. What it asked to do goes by the person's mode, which may only plan.
-    const mode = agentsMode === undefined || clicks(agentsMode) ? undefined : agentsMode;
-    const request = adoptedRequest(this.state);
+    const again = fromAgent && agentsMode !== undefined && clicks(agentsMode) ? undefined : agentsMode;
+    const mode = as === undefined ? again : as;
+    const shown = adoptedRequest(this.state);
+    const request = askedAgain(this.state);
     const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;
-    this.apply({ type: "ui/dismiss" });
-    this.apply({ type: "ui/open" });
-    this.apply({ type: "ui/followTurns", turns });
+    this.apply({ type: "ui/makeWay", turns });
     // The core knows whether that task was private, and then keeps this one out of History too.
     this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, mode, taskId);
+    if (sent !== null) this.apply({ type: "ui/resumes", request: shown });
   }
 
   private setPreferences(chosen: Chosen): void {
@@ -837,8 +869,7 @@ export class Controller {
 
   private runForReal(): void {
     if (!canRunForReal(this.state)) return;
-    this.apply({ type: "ui/setMode", mode: "act" });
-    this.retry();
+    this.retry("act"); // the person's own mode stays Dry run
   }
 
   private tick(): void {

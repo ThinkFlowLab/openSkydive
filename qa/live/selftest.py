@@ -170,10 +170,11 @@ HEAD = 'App: "openskydive".\nReported AX focus in window 1 at capture: element 7
 T_IDLE = HEAD + "\t\t7 text field Ask openSkydive, Activate: perform_action(\"AXPress\")\n\t\t8 button Run"
 T_RUN = HEAD + "\t\t3 text Working | 4 button Expand | 5 button Pause | 6 button Stop"
 T_PAUSED = HEAD + "\t\t3 text Paused: you used the mouse or keyboard\n\t\t4 button Resume | 6 button Stop"
-T_DONE = HEAD + "\t\t3 text 84 | 4 button Follow up | 5 button Dismiss"
+T_DONE = HEAD + "\t\t3 text 84 | 4 button Dismiss | 5 button Expand"
+T_STOPPED = HEAD + "\t\t3 text Stopped | 4 button Resume | 5 button Dismiss | 6 button Expand"
 T_FAIL = HEAD + "\t\t3 text Stopped | 4 按钮 Retry | 5 按钮 Expand | 6 按钮 Dismiss"
 checks["e2e: the app's phase is read from its buttons (also with localized roles)"] = (
-    [e2e.ui_state(t) for t in (T_IDLE, T_RUN, T_PAUSED, T_DONE, T_FAIL)] == ["idle", "running", "paused", "done", "failed"])
+    [e2e.ui_state(t) for t in (T_IDLE, T_RUN, T_PAUSED, T_DONE, T_FAIL, T_STOPPED)] == ["idle", "running", "paused", "done", "failed", "stopped"])
 checks["e2e: the input is found by role, else by the reported focus; Resume by label"] = (
     e2e.input_field(T_IDLE) == 7 and e2e.input_field(HEAD + "\t\t7 group") == 7 and e2e.button(T_PAUSED, "Resume") == 4
     and e2e.button(T_RUN, "Resume") is None)

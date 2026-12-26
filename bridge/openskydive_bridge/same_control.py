@@ -38,6 +38,7 @@ import re
 import sys
 from dataclasses import dataclass
 
+from .messages import Message
 from .appearance import Box, Look, compare, look
 from .point_check import LABEL, content_of
 from .window_frames import Frame
@@ -77,7 +78,7 @@ class Control:
     size: tuple[int, int]  # the picture's
 
     def describe(self) -> str:
-        return f"the text {quoted(self.text)}" if self.text else "no text"
+        return Message("ask.shownText", text=quoted(self.text)) if self.text else Message("ask.shownNone")
 
 
 def quoted(text: str) -> str:

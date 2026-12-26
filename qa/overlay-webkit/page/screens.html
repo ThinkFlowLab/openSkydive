@@ -3,7 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <title>Every screen in WebKit</title>
-    <style>*, *::before, *::after { transition: none !important; animation: none !important; }</style>
+    <style>*, *::before, *::after { transition: none !important; animation: none !important; }
+      /* The fade at the start of spoken words is a black bar in the pictures, which are printed. */
+      [data-newest] { -webkit-mask-image: none !important; mask-image: none !important; }</style>
   </head>
   <body>
     <div id="root"></div>

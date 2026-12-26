@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Mapping, TypedDict
 from urllib.parse import urlsplit
 
+from .messages import Message
+
 DEFAULT_PROVIDER = "openrouter"
 DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
 PROVIDER_VARIABLE = "OPENSKYDIVE_PROVIDER"
@@ -90,7 +92,7 @@ class MissingKey(ConfigError):
 class UnknownProvider(ConfigError):
     def __init__(self, provider: str):
         known = ", ".join([*_PROVIDERS, CUSTOM])
-        super().__init__(f"Unknown provider {provider!r}. Choose one of: {known}.")
+        super().__init__(Message("failed.unknownProvider", provider=repr(provider), known=known))
 
 
 @dataclass(frozen=True)
@@ -147,15 +149,13 @@ def gateway(env: Mapping[str, str], variable: str = GATEWAY_VARIABLE,
         host = None
     if (not host or parts.username is not None or parts.password is not None or "?" in address or "#" in address
             or not (parts.scheme == secure or parts.scheme == plain and _loopback(host))):
-        raise ConfigError(f"{variable} must be a {secure}:// address, or {plain}:// on this computer, without a "
-                          "user name, a query (?) or a fragment (#). A port must be a number from 0 to 65535.")
+        raise ConfigError(Message("failed.badAddress", variable=variable, secure=secure, plain=plain))
     return address
 
 
 def _custom(model: str, env: Mapping[str, str]) -> ModelSettings:
     if not _is_set(env, CUSTOM_BASE_VARIABLE):
-        raise MissingKey(CUSTOM_BASE_VARIABLE,
-                         f"Enter the server's address in Settings → Models, or set {CUSTOM_BASE_VARIABLE}.")
+        raise MissingKey(CUSTOM_BASE_VARIABLE, Message("failed.noAddress", variable=CUSTOM_BASE_VARIABLE))
     key_env = CUSTOM_KEY_VARIABLE if _is_set(env, CUSTOM_KEY_VARIABLE) else None
     return ModelSettings(api_base=env[CUSTOM_BASE_VARIABLE].strip(), api_key_env=key_env, model=model)
 
@@ -176,7 +176,7 @@ def _resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings
         return ModelSettings(api_base=given, api_key_env=None, model=model)
     address = gateway(env)
     if not _is_set(env, key_env):
-        raise MissingKey(key_env, f"Set {key_env} to use the {name} provider.")
+        raise MissingKey(key_env, Message("failed.setKey", variable=key_env, provider=name))
     settings = ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
     if name == "anthropic":
         settings = replace(settings, client_provider=ANTHROPIC_CLIENT)

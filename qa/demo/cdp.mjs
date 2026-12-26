@@ -7,7 +7,7 @@
 //   await page.eval("expr"); await page.targets(); await page.result(); await page.axText();
 //   await page.close();
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,18 +31,21 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The first start on a CI runner has taken 20 s, while Chrome is read from a cold disk.
 const START_LIMIT_MS = 60_000;
 
-async function waitForChrome(proc, url) {
+// Chrome picks a free port itself and writes it to its profile. A port picked here could be one that another
+// Chrome of the same test holds, and that Chrome would then answer and be driven in its place.
+async function waitForChrome(proc, profile) {
   let ended = null;
   proc.once("error", (e) => { ended = e.message; });
   proc.once("exit", (code, signal) => { ended = signal ? `signal ${signal}` : `exit code ${code}`; });
   const end = Date.now() + START_LIMIT_MS;
   for (;;) {
     try {
-      const r = await fetch(url);
+      const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+      const r = await fetch(`http://127.0.0.1:${port}/json/list`);
       if (r.ok) return await r.json();
     } catch {}
     if (ended) throw new Error(`Chrome ended before it answered (${ended})`);
-    if (Date.now() > end) throw new Error("Chrome did not answer at " + url);
+    if (Date.now() > end) throw new Error("Chrome did not answer");
     await sleep(100);
   }
 }
@@ -75,15 +78,14 @@ class Session {
 
 export async function openPage(url, { width = 1280, height = 860 } = {}) {
   const profile = mkdtempSync(join(tmpdir(), "demo-chrome-"));
-  const port = 9300 + Math.floor(Math.random() * 600);
   const proc = spawn(chromePath(), [
-    "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
+    "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
     `--window-size=${width},${height}`, "--no-first-run", "--no-default-browser-check",
     "--disable-gpu", "--force-device-scale-factor=1", "--lang=zh-CN", "about:blank",
   ], { stdio: "ignore" });
   let targets;
   try {
-    targets = await waitForChrome(proc, `http://127.0.0.1:${port}/json/list`);
+    targets = await waitForChrome(proc, profile);
   } catch (e) {
     proc.kill("SIGKILL");
     rmSync(profile, { recursive: true, force: true });

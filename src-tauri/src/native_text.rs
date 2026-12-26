@@ -109,7 +109,47 @@ mod tests {
     }
 
     #[test]
-    fn the_doctor_names_the_setup_item_as_the_english_menu_does() {
-        assert_eq!(native_text(UiLanguage::English).menu.welcome(), crate::permissions::SETUP_ITEM);
+    fn the_setup_item_names_the_permissions_only_where_there_are_some() {
+        let item = if cfg!(target_os = "macos") { "Permissions and key…" } else { "Setup and keys…" };
+        assert_eq!(native_text(UiLanguage::English).menu.welcome(), item);
+    }
+
+    /// The texts of an InfoPlist.strings by their key.
+    fn strings(file: &str) -> std::collections::BTreeMap<String, String> {
+        let entry = |line: &str| {
+            let (key, text) = line.strip_suffix(';')?.split_once(" = ")?;
+            Some((key.into(), serde_json::from_str(text).ok()?))
+        };
+        file.lines().map(|line| entry(line).unwrap_or_else(|| panic!("not a text: {line}"))).collect()
+    }
+
+    #[test]
+    fn macos_asks_for_a_permission_in_each_language() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |path: &str| std::fs::read_to_string(folder.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"));
+        let plist = read("Info.plist");
+        let mut asked: Vec<&str> = plist.split("<key>").filter_map(|rest| rest.split_once("</key>")).map(|(key, _)| key).collect();
+        asked.retain(|key| key.ends_with("UsageDescription"));
+        asked.sort_unstable();
+        assert_eq!(asked, ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"]);
+        let bundled = &serde_json::from_str::<Value>(&read("tauri.macos.conf.json")).unwrap()["bundle"]["resources"];
+        for language in listed().into_iter().filter(|language| *language != UiLanguage::English) {
+            let tag = serde_json::to_value(language).unwrap();
+            let lproj = format!("{}.lproj", tag.as_str().unwrap());
+            let texts = strings(&read(&format!("macos/{lproj}/InfoPlist.strings")));
+            assert_eq!(texts.keys().map(String::as_str).collect::<Vec<_>>(), asked, "{lproj}");
+            assert!(texts.values().all(|text| !text.trim().is_empty() && !plist.contains(text.as_str())), "{texts:?}");
+            assert_eq!(bundled[format!("macos/{lproj}")], lproj, "macOS looks for it at the top of Contents/Resources");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_can_read_the_prompts() {
+        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/macos")).unwrap() {
+            let file = entry.unwrap().path().join("InfoPlist.strings");
+            let lint = std::process::Command::new("/usr/bin/plutil").arg("-lint").arg(&file).output().unwrap();
+            assert!(lint.status.success(), "{lint:?}");
+        }
     }
 }
