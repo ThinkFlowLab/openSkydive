@@ -22,7 +22,7 @@ from .plan_access import PlanAccess
 from .pointer import desktop_bounds, screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
-from .runs_commands import command_apps_reader
+from .runs_commands import ReadAhead, command_apps_reader
 from .scope import EveryApp, OneApp, Scope
 from .server import CLOSE_SECONDS, LET_GO_SECONDS, NOT_LET_GO, end_within, let_go_within, serve
 from .session import Session
@@ -237,6 +237,8 @@ async def _run(args, redactor: Redactor) -> None:
     def answer(step: StepAnswer) -> None:
         print(encode_reply(step, redactor.scrub), file=events, flush=True)
 
+    # First of all, so that what follows, the slow imports of the agent, is time this read gets before a command.
+    runs_commands = None if args.fake else ReadAhead(command_apps_reader())
     one_session = _one_session(args)
     plan_access = PlanAccess(write, time.time)
     agent = _agent(args, one_session, plan_access)
@@ -254,7 +256,7 @@ async def _run(args, redactor: Redactor) -> None:
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=foreground,
-        runs_commands=None if args.fake else command_apps_reader(),
+        runs_commands=runs_commands,
         bar_in_front=None if args.fake else bar_in_front_reader(own_app_pid),
         show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
