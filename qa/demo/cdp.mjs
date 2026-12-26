@@ -7,7 +7,8 @@
 //   await page.eval("expr"); await page.targets(); await page.result(); await page.axText();
 //   await page.close();
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -50,6 +51,22 @@ async function waitForChrome(proc, profile) {
   }
 }
 
+const DELETE_LIMIT_MS = 5000;
+
+// Chrome's helper processes write to the profile until they notice that Chrome has ended.
+async function endChrome(proc, profile) {
+  proc.kill("SIGKILL");
+  const end = Date.now() + DELETE_LIMIT_MS;
+  for (;;) {
+    try {
+      return await rm(profile, { recursive: true });
+    } catch (e) {
+      if (e.code !== "ENOTEMPTY" || Date.now() > end) throw e;
+    }
+    await sleep(100);
+  }
+}
+
 class Session {
   constructor(ws) {
     this.ws = ws;
@@ -87,8 +104,7 @@ export async function openPage(url, { width = 1280, height = 860 } = {}) {
   try {
     targets = await waitForChrome(proc, profile);
   } catch (e) {
-    proc.kill("SIGKILL");
-    rmSync(profile, { recursive: true, force: true });
+    await endChrome(proc, profile);
     throw e;
   }
   const t = targets.find((x) => x.type === "page");
@@ -172,9 +188,7 @@ export async function openPage(url, { width = 1280, height = 860 } = {}) {
     },
     async close() {
       try { ws.close(); } catch {}
-      proc.kill("SIGKILL");
-      await sleep(200);
-      rmSync(profile, { recursive: true, force: true });
+      await endChrome(proc, profile);
     },
   };
   return page;

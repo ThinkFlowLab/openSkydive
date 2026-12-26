@@ -120,7 +120,7 @@ def test_windows_setup_stops_at_failed_tool_and_restores_location(tmp_path, stag
 
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for name in ("setup-agent.ps1", "computer-use.ref"):
+    for name in ("setup-agent.ps1", "need-dotnet48.ps1", "computer-use.ref"):
         shutil.copy(Path(__file__).resolve().parents[2] / "scripts" / name, scripts)
     (tmp_path / "checkout" / ".git").mkdir(parents=True)
     (tmp_path / "bridge").mkdir()
