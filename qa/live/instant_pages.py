@@ -31,7 +31,7 @@ CONTROLS = """<style>#held > * {position:fixed;left:40px;font-size:20px} #held >
 <input title="slider" type="range" style="top:280px"><textarea title="text" style="top:310px;width:120px">a b</textarea>
 <button title="button" style="top:380px">b</button><input title="check box" type="checkbox" style="top:420px">
 <a title="link" href="#held" style="top:450px">link</a><span style="top:480px"><input name="r" type="radio"><input title="radio" name="r" type="radio"></span>
-<div class="area" title="only an area scrolls" hidden><div style="height:5000px">area</div></div><div hidden>strip</div></div>
+<div class="area" title="only an area scrolls" hidden><div style="height:5000px;background:repeating-linear-gradient(#fff 0 40px,#9cf 40px 80px)">area</div></div><div hidden>strip</div></div>
 <script>
 const held = document.getElementById('held'), area = held.querySelector('.area'), named = title => held.querySelector(`[title="${title}"]`);
 const lists = held.querySelectorAll('select');
