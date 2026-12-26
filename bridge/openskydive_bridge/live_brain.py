@@ -622,7 +622,7 @@ _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 
 # An app with several windows: the driver names those it does not show before the one it does (tests/fixtures/
 # driver-two-windows), so the first number in the text is not the picture's.
-_SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)", re.M)
+_SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)\b", re.M)  # not "Image: window 704x558 px", its size
 _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
 # Every window number a result gives, however it words it ("Window 1: ...", "window=1", "Image: windows 0, 2").
 _ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)")
@@ -1641,7 +1641,9 @@ class LiveBrain:
             return None
         self._silent_since = since
         member = self._last_member(call_id)
-        look = self._own_call("wait", {"app": self._acting[member], "seconds": SETTLE, "since": since})
+        app = self._acting[member]
+        self._note_window("wait", app, text_of(parts_of(new[-2].get("content"))))
+        look = self._own_call("wait", {"app": app, "seconds": SETTLE, "since": since})
         self._quiet |= {call_id, member}
         self._later.add(look["id"])
         self._handed = look["id"]

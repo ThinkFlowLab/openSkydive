@@ -168,6 +168,7 @@ def clicked(times: int) -> dict:
     ([LISTED, LOOKED, pictured(0)], [5, 6], ("click", {"app": 2, "title": "Press here", "at": [5, 6]})),
     ([LISTED, LOOKED, pictured(0), clicked(1), pictured(0)], None, ("click", CLICK)),
     ([LISTED, LOOKED, pictured(0), clicked(1), pictured(1)], None, ("finish", {"answer": "The mug is added."})),
+    ([LISTED, LOOKED, pictured(0), clicked(1), LOOKED], None, ("look", {"app": 2})),
     ([LISTED, LOOKED, pictured(0), clicked(3), pictured(0)], None, ("click", CLICK)),
     ([LISTED, LOOKED, pictured(0), clicked(4), pictured(0)], None, ("finish", {"answer": "The mug is added."})),
 ])

@@ -1368,6 +1368,23 @@ def test_the_last_click_of_a_group_is_waited_for_and_the_group_answered_once():
     assert [said[1] for said in sent() if said[0] == "output"].count("c2") == 1
 
 
+RENUMBERED_WINDOW = 'App: "Google Chrome".\nTree: full\nWindow 3: (current); window=3\n\t4 button Tick\n\nImage 9.1\nImage: window 704x558 px'
+
+
+def test_the_size_of_a_picture_is_not_the_number_of_a_window():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", RENUMBERED_WINDOW, png(10, 10))
+    assert ask(b, history).calls[0]["args"]["code"].endswith(live_brain._read(3))
+
+
+def test_a_later_read_names_the_window_by_its_latest_number():
+    b, history = silent_click([act(3, "apps")])
+    history += result(ask(b, history).calls[0]["id"], RENUMBERED_WINDOW, png(10, 10))
+    assert ask(b, history).calls[0]["args"]["code"].endswith(live_brain._read(3))
+
+
 @pytest.mark.parametrize("own", [10, 11])
 def test_a_clicks_own_picture_is_given_with_its_reads_but_neither_judged_nor_taken_for_the_persons_words(own):
     """Windows, an answer after half a second: openJiuwen heads one message with both pictures in another way."""

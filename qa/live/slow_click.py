@@ -82,9 +82,10 @@ def decide(messages: list[dict], at: list[int] | None) -> tuple[str, dict]:
     app, button = _last(rf"app=(\d+) [^\n]*{TITLE}", text), _last(rf"(\d+) button\b[^|\n]*?\b{BUTTON}\b", text)
     if app is None:
         return "apps", {}
-    if button is None:
+    clicks = [n for n, m in enumerate(messages) if _clicks([m])]
+    pictures = [part["image_url"]["url"] for part in _parts(messages[clicks[-1] if clicks else 0:]) if part["type"] == "image_url"]
+    if button is None or not pictures:  # no picture since the last click: the driver could not take one
         return "look", {"app": app}
-    pictures = [part["image_url"]["url"] for part in parts if part["type"] == "image_url"]
     if shows_a_mug(pictures[-1]) or _clicks(messages) >= CLICKS_MOST:
         return "finish", {"answer": "The mug is added."}
     # Named like no control, or the brain would click the control of that name instead of the point.
