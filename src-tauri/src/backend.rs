@@ -4,6 +4,8 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::thread;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use crate::job::{Ends, Job};
@@ -26,7 +28,8 @@ pub struct Invocation {
 
 pub struct ProcessBackend {
     child: Child,
-    stdin: ChildStdin,
+    /// None once `finish` has closed it.
+    stdin: Option<ChildStdin>,
     /// Windows ends the bridge and its helpers with this, also when this app crashes or is ended by force.
     #[cfg(windows)]
     job: Job,
@@ -170,17 +173,31 @@ impl ProcessBackend {
         thread::spawn(move || pump(stdout, on_line, on_exit));
         Ok(Self {
             child,
-            stdin,
+            stdin: Some(stdin),
             #[cfg(windows)]
             job,
         })
     }
 }
 
+#[cfg(windows)]
+impl ProcessBackend {
+    /// Ends the bridge as the end of its input does, so that the driver lets go of a key or button it holds. One that
+    /// is still there after `within` is ended by force.
+    pub fn finish(mut self, within: Duration) {
+        drop(self.stdin.take());
+        let until = Instant::now() + within;
+        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 impl AgentBackend for ProcessBackend {
     fn send(&mut self, line: &str) -> io::Result<()> {
-        writeln!(self.stdin, "{line}")?;
-        self.stdin.flush()
+        let stdin = self.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        writeln!(stdin, "{line}")?;
+        stdin.flush()
     }
 }
 
@@ -189,7 +206,10 @@ impl Drop for ProcessBackend {
         #[cfg(unix)]
         kill_tree(&mut self.child);
         #[cfg(windows)]
-        self.job.end();
+        {
+            self.job.end();
+            let _ = self.child.kill();
+        }
         let _ = self.child.wait();
     }
 }
@@ -412,6 +432,23 @@ mod tests {
         drop(backend);
         std::thread::sleep(Duration::from_millis(200));
         assert!(!is_running(&id), "the helper {id} outlived the bridge");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_finished_backend_hears_the_end_of_its_input_and_one_that_stays_is_ended() {
+        let place = tempfile::tempdir().unwrap();
+        let let_go = place.path().join("let go");
+        let script = format!("'up'; while ($null -ne [Console]::In.ReadLine()) {{}}; Set-Content '{}' x", let_go.display());
+        for (script, within, lets_go) in [(script.as_str(), WAIT, true), ("'up'; Start-Sleep 60", Duration::from_millis(100), false)] {
+            let _ = std::fs::remove_file(&let_go);
+            let (tx, rx) = mpsc::channel();
+            let backend = ProcessBackend::spawn(&shell(script), move |line| tx.send(line).unwrap(), || {}).unwrap();
+            assert_eq!(rx.recv_timeout(WAIT).unwrap(), "up");
+            let id = backend.child.id().to_string();
+            backend.finish(within);
+            assert_eq!((let_go.is_file(), is_running(&id)), (lets_go, false));
+        }
     }
 
     #[test]

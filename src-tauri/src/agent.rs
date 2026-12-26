@@ -184,6 +184,19 @@ impl Agent {
         true
     }
 
+    /// Lets the bridge end by itself as the app quits: its job would end it at once, with a key or button still held.
+    #[cfg(windows)]
+    pub fn finish(&self) {
+        // The bridge gives itself 3 s (server.CLOSE_SECONDS).
+        const WITHIN: std::time::Duration = std::time::Duration::from_secs(4);
+        self.closed.store(true, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let running = self.running.lock().unwrap().take();
+        if let Some(running) = running {
+            running.backend.finish(WITHIN);
+        }
+    }
+
     /// Takes tasks again after `close`.
     pub fn open(&self) {
         self.closed.store(false, Ordering::SeqCst);
