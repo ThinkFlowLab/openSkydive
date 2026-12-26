@@ -107,6 +107,8 @@ def test_only_the_one_control_with_that_name_is_found(recorded, name, kind, foun
     (("1 button Save, Description: Keeps the file",), 1),
     (("Elements [button]: 1 Save | 2 Send",), 1),
     (("Elements [button Save]: 1, 2",), None),
+    (("Toolbar [top]: 1 button Save",), 1),
+    (("1 button Save", "2 [x] checkbox Save"), None),
     (("1 button \"Save, then close\"",), None),
     (("1 button Value: Save",), None),
     (("1 button Save", '2 button "C:\\q" Save'), 1),
@@ -201,7 +203,7 @@ class Shop:
     def _answer(self, code: str) -> str:
         if code == "computer.list_apps()" or "list_apps" in code:
             return "app=3 'Shop' (running)"
-        if click := re.search(r"\.element\((\d+)\)\.click\(", code):
+        if click := re.search(r"\.element\((\d+)\)\.(?:click|perform_action)\(", code):
             self.pressed.append(int(click[1]))
             return MARKER_SENT
         if read := re.search(r"\.element\((\d+)\)\.read\(\)", code):
@@ -325,7 +327,7 @@ async def test_every_press_is_asked_about_where_the_person_wants_that():
 
 
 def test_control_is_what_the_tree_says():
-    assert list(controls(tree("3 [x] checkbox (collapsed) A, Actions: B"))) [-1] == Control(3, "checkbox", "A", True, True, False)
+    assert list(controls(tree("3 [x] checkbox (collapsed) A, Actions: B"))) [-1] == Control(3, "checkbox", "A", True, True, False, False)
 
 
 @pytest.mark.parametrize("words, action, name", (
@@ -532,3 +534,56 @@ async def test_a_look_that_does_not_say_its_app_presses_nothing():
     desktop = Shop(*SAVE)
     desktop._answer = lambda code: tree(*SAVE).split("\n", 1)[1]
     assert (await said("click save", desktop))[0] == "Planner handled it." and len(desktop.codes) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line, press", (
+    ("4 link News, Secondary Actions: jump, showContextMenu", 'perform_action("jump")'),
+    ("4 link News, Secondary Actions: showContextMenu, jump", 'perform_action("jump")'),
+    ("4 link News, Secondary Actions: showContextMenu", "click("), ("4 button News, Secondary Actions: jump", "click("),
+))
+async def test_a_link_that_has_an_action_of_its_own_is_opened_by_it(line, press):
+    desktop = Shop(line)
+    assert (await said("click news", desktop))[0] == "Pressed “News”." and f".element(4).{press}" in desktop.codes[-1]
+
+
+UNSURE = "openSkydive cannot tell whether it pressed “Save”. Look at the app before you try again."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, summary", (
+    ("ComputerUseError: click: hit_mismatch.\nEffect: none", "Planner handled it."),
+    ("ComputerUseError: click: lost.\nEffect: possible", UNSURE), ("ComputerUseError: lost.\n4 text Effect: none", UNSURE),
+    ("1.\nEffect: none\n2.\nEffect: possible", UNSURE),
+))
+async def test_a_click_that_the_driver_did_not_send_is_for_the_agent_and_one_it_may_have_sent_is_not(error, summary):
+    desktop = Shop(*SAVE)
+    call = desktop.call
+
+    async def fails(title: str, code: str) -> Mapping[str, object]:
+        if ".click(" in code:
+            return {"content": [{"type": "text", "text": error}], "isError": True}
+        return await call(title, code)
+
+    desktop.call = fails
+    said_, _, model = await said("click save", desktop)
+    assert (said_, len(model)) == (summary, 0 if summary == UNSURE else 1)
+
+
+@pytest.mark.asyncio
+async def test_a_box_that_shows_its_new_state_a_little_later_is_ticked():
+    desktop = Shop("4 check box (off) Rush", then={6: ("4 check box (on) Rush",)})  # the third look after the click
+    assert (await said("tick rush", desktop))[0] == "“Rush” is ticked." and len(desktop.codes) == 6
+
+
+@pytest.mark.parametrize("platform, target, asked, count", (
+    ("darwin", Target("Notes", 7, "A", visible_count=2), "Notes", "2"), ("win32", Target("Notes", 7, "A", visible_count=2, program="notepad"), "notepad", "None"),
+))
+def test_the_window_is_looked_for_as_each_system_lists_it(platform, target, asked, count):
+    code = plan("click save", target=target, scope=EveryApp(), platform=platform).code
+    assert f'computer.list_windows(app_name="{asked}")' in code and f"expected_count = {count}\n" in code
+
+
+@pytest.mark.parametrize("target", (Target("chrome", 9, None, program="Google-chrome"), Target("chrome", 9, "A"), Target("chrome", 9, " ", program="Google-chrome")))
+def test_linux_needs_the_class_and_the_title_of_the_window_to_look_at(target):
+    assert plan("click save", target=target, scope=EveryApp(), platform="linux") is None

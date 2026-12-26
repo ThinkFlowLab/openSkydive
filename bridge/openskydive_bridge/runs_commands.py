@@ -249,8 +249,8 @@ class CommandInput:
         read_these = getattr(self._read, "of", None)
         try:
             apps = read_these(known, True) if read_these is not None else self._read()
-        except Exception:  # noqa: BLE001 - whatever failed, the careful answer is yes
-            log.warning("Could not read which apps run commands", exc_info=True)
+        except Exception as error:  # noqa: BLE001 - whatever failed, the careful answer is yes
+            log.warning("Could not read which apps run commands (%s)", type(error).__name__)
             return True
         return apps == UNREAD or apps.front is Kind.COMMANDS or bool(known & apps.commands)
 

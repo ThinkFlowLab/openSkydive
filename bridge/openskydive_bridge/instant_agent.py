@@ -286,6 +286,8 @@ class InstantAgent:
             if execution.is_error:
                 outcome = "error"
                 self._forget_binding()
+                if self._is_for_the_agent(_joined_text(execution.content)):
+                    raise WindowNotFound("unsure")
                 raise AgentFailed(_error_text(execution.content))
 
             script_timings = _parse_script_timings(execution.content)
@@ -326,7 +328,7 @@ class InstantAgent:
         return step
 
     def _is_for_the_agent(self, why: str) -> bool:
-        """Whether a step that was not run, for this reason, is one that an agent may do in another way."""
+        """Whether a step that sent nothing, for this reason, is one that an agent may do in another way."""
         return False
 
     async def _proved(self) -> bool:

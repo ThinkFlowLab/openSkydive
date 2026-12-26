@@ -33,7 +33,7 @@ SAID = {
 }
 LIKE = {"checkbox": {"checkbox", "switch"}}
 _WORDS = re.compile(
-    rf"(?:[\[(](?P<mark>[ xX*✓-]?)[\])] )?(?P<role>{'|'.join(sorted(map(re.escape, KINDS), key=len, reverse=True))}|\S+)"
+    rf"(?:[\[(](?P<mark>[ x*-])[\])] )?(?P<role>{'|'.join(sorted(map(re.escape, KINDS), key=len, reverse=True))}|\S+)"
     r"(?= |$)(?: \((?P<states>[^()]*)\))?(?: (?P<name>.*))?", re.IGNORECASE | re.DOTALL)
 _ATTRIBUTES = re.compile(r"(?:^|, )[A-Z][A-Za-z ]*: .*", re.DOTALL)
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -49,6 +49,7 @@ _MEMORY = re.compile(r" - [^-]+ - [\d.,]+ [KMG]B$")  # what a browser adds to th
 # stops at 2000 objects.
 _BESIDE = "tree partial: Related objects remain unread within this node/depth/time budget."
 _SURELY_ALL = 1000
+_JUMPS = re.compile(r", Secondary Actions: (?:.*, )?jump\b")
 _NOWHERE = re.compile(r"(?m)^Window bounds of element \d+ .*?\bunknown: ([\d–, ]+)")
 _SPAN = re.compile(r"(\d+)(?:–(\d+))?")
 
@@ -68,6 +69,7 @@ class Control:
     enabled: bool  # and not said to be hidden
     on: bool | None  # whether a checkbox or a switch is ticked; None where the driver does not say
     selected: bool
+    jumps: bool  # a link that Linux opens by an action of its own: a click there needs the pointer on the link's text
 
 
 def _control(number: int, words: str) -> Control | None:
@@ -76,10 +78,10 @@ def _control(number: int, words: str) -> Control | None:
     if line is None:
         return None
     states = {state.strip() for state in (line["states"] or "").split(",")}
-    on = {"x": True, "✓": True, "on": True, "checked": True, "": False, " ": False, "off": False}.get(
-        (line["mark"] or "").casefold() if line["mark"] is not None else next(iter(states & {"on", "off", "checked"}), "?"))
+    on = {"x": True, "on": True, " ": False, "off": False}.get(line["mark"] or next(iter(states & {"on", "off"}), ""))
     kind, name = KINDS.get(line["role"].casefold(), "other"), _name(line["name"] or "")
-    return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not states & _OFF, on, "selected" in states)
+    return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not states & _OFF, on, "selected" in states,
+                   kind == "link" and _JUMPS.search(words) is not None)
 
 
 def _name(rest: str) -> str:

@@ -381,7 +381,7 @@ _BINDING = f"print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + 
 
 def _presses(app: str, chord: str, rest: str, times: int) -> list[str]:
     """The lines that press the keys, each to the app and never to whatever is in front."""
-    return [f"{app}.press_key({json.dumps(chord, ensure_ascii=False)}{rest})"] * times
+    return [f"{app}.press_key({json.dumps(chord)}{rest})"] * times
 
 
 def _found_window(app_name: str, title: str | None, visible_count: int | None, then: list[str]) -> list[str]:
@@ -457,7 +457,7 @@ def _build_every_app_code(
 
     Optionally checks for a title change after tab switching.
     """
-    app_lit = json.dumps(app_name, ensure_ascii=False)
+    app_lit = json.dumps(app_name)
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     then = [
         "t1 = time.perf_counter()",
@@ -551,7 +551,7 @@ def _found_linux_window(app_class: str, title: str, then: list[str]) -> str:
         "import re",
         "import time",
         f"wanted = {json.dumps(json.dumps(title, ensure_ascii=False), ensure_ascii=False)}",
-        f"in_body = {json.dumps(in_body, ensure_ascii=False)}",
+        f"in_body = {json.dumps(in_body)}",
         "def windows():",
         "    lines = app.read(view='tree', full=True).text.splitlines()",
         "    root = next((line for line in lines if re.match('[0-9]+ ', line)), '')",
@@ -565,10 +565,10 @@ def _found_linux_window(app_class: str, title: str, then: list[str]) -> str:
         "found = []",
         *(line for name in dict.fromkeys((app_class, app_class.replace("-", " "))) for line in (
             "if not found:",
-            f"    app = computer.app({json.dumps(name, ensure_ascii=False)})",
+            f"    app = computer.app({json.dumps(name)})",
             "    try:",
             "        found = [ref for ref, same in windows().items() if same]",
-            f"        called = {json.dumps(name, ensure_ascii=False)}",
+            f"        called = {json.dumps(name)}",
             "    except Exception:",
             "        found = []",
         )),
@@ -651,7 +651,8 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
     """The first part of a command for a control: a read of the window it is in. It presses nothing. Not in Private mode."""
     code = build_look_code(target, platform)
-    if isinstance(scope, OneApp) or code is None or intent.heard is None or target.app.casefold() == OWN_PROGRAM or (command.only_browsers and not is_browser(target.app)):
+    elsewhere = target.app.casefold() == OWN_PROGRAM or command.only_browsers and not is_browser(target.app)
+    if isinstance(scope, OneApp) or code is None or intent.heard is None or elsewhere:
         return None
     zh = speaks_chinese(language, intent.cjk)
     name = intent.heard["name"]
