@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    STEPS, Seen, Step, Tab, Window, bookmarks, faults, leaves_the_page, loads_again, nothing, scrolls, shows, tabs, text, zooms,
+    STEPS, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolls, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands  # noqa: E402
@@ -44,7 +44,6 @@ def seen(window: Window, **changed) -> Seen:
     (loads_again, now(loaded=2.0, scroll=0)),
     (leaves_the_page, now(focused=False)),
     (text("abcabc"), now(text="abcabc")),
-    (bookmarks, replace(START, bookmarks=1)),
 ])
 def test_a_command_that_did_what_it_says_has_no_fault(change, window):
     assert faults(Step("x", change), START, START, seen(window)) == []
@@ -79,7 +78,6 @@ def test_a_command_that_did_what_it_says_has_no_fault(change, window):
     (leaves_the_page, now(focused=False, name="Two"), "the page's name changed"),
     (text(""), START, "the field says 'abc', not ''"),
     (text(""), now(text="", scroll=0), "the page's scroll changed"),
-    (bookmarks, START, "there is no new bookmark"),
 ])
 def test_what_went_wrong_is_named(change, window, said):
     assert faults(Step("x", change), START, START, seen(window)) == [said]
@@ -111,6 +109,15 @@ def test_a_request_for_the_model_may_ask_it():
 ))
 def test_two_steps_of_zoom_or_no_way_to_go_is_a_fault(change, before, after, said):
     assert faults(Step("x", change), START, now(**before), seen(now(**after))) == [said]
+
+
+@pytest.mark.parametrize("kept, lost", ((0, ["star it"]), (1, []), (2, ["star it"])))
+def test_a_bookmark_that_chrome_did_not_keep_is_the_fault_of_its_command(kept, lost):
+    assert lost_bookmarks((Step("next tab", nothing), Step("star it", nothing, bookmarks=True)), kept) == lost
+
+
+def test_the_run_counts_on_one_bookmark():
+    assert [step.words for step in STEPS if step.bookmarks] == ["bookmark this page"]
 
 
 UNTRIED = {"home_page", *(f"tab_{number}" for number in range(4, 9))}  # a window of three tabs, whose home page is the new tab

@@ -620,7 +620,7 @@ _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 _SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)\b", re.M)  # not "Image: window 704x558 px", its size
 _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
 # Every window number a result gives, however it words it ("Window 1: ...", "window=1", "Image: windows 0, 2").
-_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)")
+_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)\b")
 OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}. To work in one of them, call look with its "
                  "window number: a click in this picture cannot reach it.")
 

@@ -160,7 +160,6 @@ def test_the_log_can_be_read_in_chinese():
 @pytest.mark.parametrize("step, windows, waited, right", (
     (Step("x", shows("Two")), (ONE, ONE, ONE, TWO), 0.125, True),
     (Step("x", shows("Two")), (ONE,), 8.0, False),
-    (Step("x", shows("Two"), within_s=30.0), (ONE,), 30.0, False),
     (Step("x", nothing), (ONE,), 1.0, True),
     (Step("x", nothing), (ONE, ONE, ONE, TWO), 1.0, False),
 ))
@@ -190,7 +189,7 @@ def test_every_command_leaves_a_line_and_a_picture(tmp_path, capsys):
     film = Film(picture, 0.25)
     film.frames = [picture()] * 3
     steps = [Step("a", nothing), Step("下一个", shows("Two")), Step("b", shows("Two"))]
-    assert say_all(said, steps, film, picture, tmp_path) == 2
+    assert say_all(said, steps, film, picture, tmp_path) == ["下一个", "b"]
     rows = [json.loads(line) for line in (tmp_path / "steps.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [row["words"] for row in rows] == ["a", "下一个", "b"] and rows[0]["film_from_s"] == 0.75
     assert "下一个" in (tmp_path / "steps.jsonl").read_text(encoding="utf-8")

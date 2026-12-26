@@ -19,7 +19,7 @@ from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.runs_commands import Apps
 from openskydive_bridge.scope import EveryApp
 
-from .test_instant import FailIfCalledPlanner, FakeDesktop, _chrome_session, _wait_for
+from .test_instant import FailIfCalledPlanner, FakeDesktop, RecordingPlanner, _chrome_session, _wait_for
 
 KEY = "sk-" + "a1" * 12
 RAW = f"ComputerUseError: key_press failed in window 4242\nwith {KEY}\nEffect: possible"
@@ -251,3 +251,26 @@ async def test_the_run_log_has_the_kind_of_the_error_and_not_its_text(desktop, k
     await _wait_for(events, "done", "failed")
     await session.close()
     assert _finished(tmp_path).get("error_kind") == kind
+
+
+# A Mac's answer in a real Chrome, with the windows that the script listed before it.
+NOT_READY = f"""app=0 window=4242 'Docs' (foreground app)
+ComputerUseError: key [Window 0 / working window]: native receiver context is not ready; no requested input was sent {KEY}
+Effect: none
+Stopped at selection (window, missingMechanism)."""
+
+
+@pytest.mark.parametrize("said, kind", (
+    (NOT_READY, "receiver_not_ready"),
+    (NOT_READY.replace("native receiver context is not ready", "the window closed"), "driver"),
+))
+async def test_why_a_key_was_refused_is_kept_though_the_agent_gets_the_request(said, kind, tmp_path, caplog):
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, FakeDesktop(is_error=True, error_text=said), events, run_log_folder=tmp_path)
+    with caplog.at_level(logging.WARNING):
+        await session.handle(Command("start", {"task": "t", "text": "next tab", "mode": "act"}))
+        await _wait_for(events, "done")
+    await session.close()
+    assert len(planner.queries) == 1 and _finished(tmp_path)["error_kind"] == kind
+    assert "Stopped at selection (window, missingMechanism)." in caplog.text and KEY not in caplog.text

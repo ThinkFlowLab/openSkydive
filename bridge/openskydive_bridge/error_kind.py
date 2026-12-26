@@ -28,6 +28,7 @@ _KINDS = (
     ("keyboard_layout", re.compile(r"Error: [^\n]*current keyboard layout")),
     ("unsupported", re.compile(r"Error: [^\n]*(?:backend does not provide|macOS-only)")),
     ("effect_unknown", re.compile(r"Error: [^\n]*effect unknown", re.I)),
+    ("receiver_not_ready", re.compile(r"^ComputerUseError: [^\n]*native receiver context is not ready", re.M)),
     ("driver", re.compile(r"^ComputerUseError", re.M)),
     ("python", re.compile(r"^(?:NameError|SyntaxError|TypeError|AttributeError|ValueError|KeyError|IndexError)\b", re.M)),
 )

@@ -123,9 +123,9 @@ class WindowNotFound(Exception):
 def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
     """``WindowNotFound`` only when the driver says that it sent nothing and the script never came past its key press."""
     lines = [line.strip() for line in _joined_text(content).splitlines()]
+    log_words("An instant command failed", " ".join(lines))
     if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
-    log_words("An instant command failed", " ".join(lines))
     return AgentFailed(step.failed_summary)
 
 

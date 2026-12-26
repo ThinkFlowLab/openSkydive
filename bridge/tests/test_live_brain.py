@@ -1437,11 +1437,13 @@ RENUMBERED_WINDOW = 'App: "Google Chrome".\nTree: full\nWindow 3: (current); win
 
 
 def test_the_size_of_a_picture_is_not_the_number_of_a_window():
-    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)]])
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)], [act(3, "look", app=1, window=704)]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
     history += result("c1", RENUMBERED_WINDOW, png(10, 10))
     assert ask(b, history).calls[0]["args"]["code"].endswith(live_brain._read(3))
+    history += result("c2", DONE + "\nTree: diff\n~\t4 button Ticked", png(10, 11))
+    assert ask(b, history).calls[0]["args"]["code"].endswith(live_brain.LOOK)  # a number that no result gave is a guess
 
 
 @pytest.mark.parametrize("own", [10, 11])
