@@ -99,6 +99,13 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
   The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
   far down a long window can reach the same provider too.
+- **Signing in to ChatGPT** is done by a helper of the bridge (`chatgpt_account.py`), which nothing in the app starts. The program that
+  starts it opens `auth.openai.com` in your browser, and the helper waits for the answer on `127.0.0.1`. OpenAI gets a random ID for
+  this computer, the name openSkydive and, at a later sign-in, your email address. It gives back tokens and your account number, name
+  and email address. The helper passes the access token, the refresh token, the account number, the email address and an ID that OpenAI makes
+  for this sign-in to the program that started it. It writes nothing to a file. It also contacts `auth.openai.com` to renew and to
+  sign out, and asks `api.openai.com` which models your plan offers.
+  An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
   gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
   `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its

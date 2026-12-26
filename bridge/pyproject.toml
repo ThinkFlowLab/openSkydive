@@ -3,7 +3,10 @@ name = "openskydive-bridge"
 version = "0.3.3"
 description = "Adapts the openJiuwen computer-use agent to the openSkydive overlay protocol."
 requires-python = ">=3.11,<3.14"
-dependencies = ["httpx[socks]>=0.28,<1"]  # model_proxy.py: a SOCKS proxy, also for the clients openJiuwen makes
+dependencies = [
+    "httpx[socks]>=0.28,<1",  # model_proxy.py: a SOCKS proxy, also for the clients openJiuwen makes
+    "pyjwt[crypto]>=2.10,<3",  # chatgpt_account.py: checks who signed in to ChatGPT
+]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2,<2"]  # mcp 2 renames FastMCP, which mcp_server.py imports.
