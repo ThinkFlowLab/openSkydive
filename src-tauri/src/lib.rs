@@ -32,6 +32,7 @@ pub mod model_ref;
 pub mod permissions;
 pub mod programs;
 pub mod providers;
+mod quiet_show;
 pub mod remote;
 pub mod ring;
 pub mod running_apps;
