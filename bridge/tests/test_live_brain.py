@@ -5099,3 +5099,61 @@ def test_a_connection_that_drops_again_later_is_looked_after_again():
     history += result(ask(b, history).calls[0]["id"], "w", png(10, 12))
     again = _drops_after(b, history, None, None)
     assert again["name"] == "computer_use" and again["id"] != look["id"] and len(FakeWire.opened) == 2
+
+
+MAIN = 'Window 0: "note.txt", App: "gedit" (window scope); computer.app(1).read(window=0).\nImage: Window 0\nTree: full\n0 window note.txt\n\t3 button {name}\n\t4 button Open'
+QUESTION = ('Window 1: "", App: "gedit" (window scope); computer.app(1).read(window=1).\nWindow relation: modal, parent=0\n'
+            'Window 0: "note.txt" (outside read scope); window=0\nImage: Window 1\nTree: unavailable\nAX: unavailable; Image: collected.')
+BOTH = 'Window 0: "note.txt"; window=0\nTree: full\n\t3 button Save\nWindow 1: ""; window=1\nTree: full\n\t31 button Save\n\t32 button Cancel'
+
+
+def _in_the_question(*replies, name="Save", first=None, then=QUESTION):
+    b = gemini([[act(1, "look", app=1)], [act(2, "look", app=1, window=1)], *replies])
+    b._numbers[1] = {0, 1}
+    history = [SYSTEM, {"role": "user", "content": "Close the note"}]
+    for said in (first or MAIN.format(name=name), then):
+        history += result(ask(b, history).calls[0]["id"], said, png(100, 100))
+    return b, history
+
+
+@pytest.mark.parametrize("right", [None, True])
+def test_a_point_in_a_question_is_not_made_a_button_of_the_window_behind_it(right):
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680], right=right)])
+    code = ask(b, history).calls[0]["args"]["code"]
+    assert "at=app.point((74, 67), window=1)" in code and ".element(" not in code
+
+
+def test_a_point_is_made_the_button_of_the_window_in_view_when_two_are_listed():
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], first=BOTH)
+    assert "app.element(31).click(" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_point_is_still_made_the_button_that_the_window_in_view_lists():
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], then=MAIN.format(name="Save"))
+    assert "app.element(3).click(" in ask(b, history).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("name, asks", [("Confirm", True), ("Next", False)])
+def test_a_click_by_point_is_still_asked_about_when_the_button_of_its_name_behind_would_be(name, asks):
+    b, history = _in_the_question([act(3, "click", app=1, title=name, at=[750, 680])], name=name)
+    args = ask(b, history).calls[0]["args"]
+    assert ".element(" not in args["code"] and args["title"].endswith("(may submit)") is asks
+
+
+def test_a_name_alone_is_looked_for_in_every_window_that_was_read():
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save")])
+    assert "app.element(3).click(" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_point_in_a_window_that_is_not_known_is_matched_with_every_list():
+    b, _ = _in_the_question(then=MAIN.format(name="Save"))
+    b._windows[1] = None
+    assert b._click_args(1, {"app": 1, "title": "Choose Save", "at": [750, 680]})["element"] == 3
+
+
+@pytest.mark.parametrize("line, opens", [
+    ('Window 1: ""; window=1', True), ('Window 1, App: "x"; window=1', True), ("Window 1", True), ('Window 1: "" (not expanded)', False),
+    ('Window 1: "" (modal, parent=0, not expanded); window=1', False), ('Window 1: "" (outside read scope); window=1', False), ('Menu for window=1: ""', False), ("Window 1 bounds (0, 0)", False)])
+def test_which_lines_open_the_part_of_a_window(line, opens):
+    tree = f"Window 0\n3 button Save\n{line}\n31 button Cancel"
+    assert live_brain._lines_of_window(tree, 1) == ([line, "31 button Cancel"] if opens else [])

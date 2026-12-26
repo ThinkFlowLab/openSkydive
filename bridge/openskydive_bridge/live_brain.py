@@ -802,6 +802,18 @@ OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}
                  "window number: a click in this picture cannot reach it.")
 
 
+_PART = re.compile(r"Window (\d+)(?=[:,]|$)(?![^\n]*\((?:[^()\n]*, )?(?:not expanded|outside read scope)\b)")
+
+
+def _lines_of_window(tree: str, seen: int) -> list[str]:
+    part, lines = seen, []
+    for line in tree.splitlines():
+        headed = _PART.match(line)
+        part = int(headed[1]) if headed else part
+        lines += [line] if part == seen else []
+    return lines
+
+
 def _shown_window(text: str) -> int | None:
     head = text[:4000]
     shown = _SHOWN.search(head) or _WINDOW.search(_NOT_SHOWN.sub("", head))
@@ -2561,16 +2573,19 @@ class LiveBrain:
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
         aimed = args.get("element") is not None or args.get("at") is not None
-        titled = (_as_titled(args, tree) for tree in self._lists(app)[:2 if aimed else None])
+        lists, seen = self._lists(app)[:2 if aimed else None], self._windows.get(app, 0)
+        of_seen = lists if not aimed or seen is None else ["\n".join(_lines_of_window(tree, seen)) for tree in lists]
+        titled = (_as_titled(args, tree) for tree in of_seen)
         found = next((given for given in titled if given != args), args)
         number = found.get("element")
         named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
         if _RIGHT_SAID.match(title) and not named:
             raise Refused(SET_RIGHT)
-        if found != args or app not in self._outdated:
+        elsewhere = [] if of_seen == lists else [given for tree in lists if (given := _as_titled(args, tree)) != args]
+        if found != args or app not in self._outdated and not elsewhere:
             return found
         now, *older = (self._asks({"name": "click", "args": given})
-                       for given in (args, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
+                       for given in (args, *elsewhere, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
         return {**args, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else args
 
     def _look_args(self, app: int | None, args: dict) -> dict:
