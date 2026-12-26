@@ -1002,7 +1002,10 @@
       "planOff": "You are signed in to ChatGPT, but plan use is off for openSkydive.",
       "noAnswer": "The sign-in helper of openSkydive gave no answer. Try again.",
       "notOpened": "openSkydive could not open your browser.",
-      "keychain": "The system keychain could not be used for your ChatGPT sign-in: {error}"
+      "keychain": "openSkydive could not use the system keychain for your ChatGPT sign-in. Unlock the keychain, start openSkydive from the desktop, not from a remote session, and try again.",
+      "damaged": "The ChatGPT sign-in in your keychain is damaged. Sign in again.",
+      "notDeleted": "Part of your ChatGPT sign-in is still in the keychain. Choose Sign out again.",
+      "noLock": "openSkydive could not write to its settings folder. Check the folder's permissions and the free disk space, then try again."
     },
     "keys": {
       "addressFirst": "Enter the server's address before its key.",

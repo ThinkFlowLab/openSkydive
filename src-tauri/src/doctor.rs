@@ -267,7 +267,7 @@ fn plan_line(plan: &Result<(), Said>) -> Line {
     match plan {
         Ok(()) => line("model_key", Status::Ok, said!("core.setup.plan.ready"), None),
         Err(why) => {
-            let helps = matches!(why.code(), Some("core.chatgpt.signedOut" | "core.chatgpt.planOff" | "chatgpt.signInAgain"));
+            let helps = matches!(why.code(), Some("core.chatgpt.signedOut" | "core.chatgpt.planOff" | "core.chatgpt.damaged" | "chatgpt.signInAgain"));
             let fix = if helps { said!("core.setup.plan.fix", item = setup_item()) } else { why.clone() };
             line("model_key", Status::Missing, said!("core.setup.plan.problem", why = why.clone()), Some(fix))
         }

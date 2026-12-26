@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::backend::Invocation;
-use crate::keys::{self, SystemVault};
+use crate::keys::{self, KeyVault, SystemVault};
 use crate::said::Said;
 
 /// Its id among the providers (`model_config.CHATGPT`).
@@ -29,6 +30,7 @@ const PART: usize = 1000;
 const RENEW_BEFORE_S: u64 = 300;
 /// The bridge asks again from here (`plan_access.py`), so a token with less left is of no use to it.
 const OF_USE_S: u64 = 120;
+pub const USAGE_PAGE: &str = "https://chatgpt.com/settings/usage";
 const SIGN_IN_PAGE: &str = "https://auth.openai.com/api/accounts/authorize?";
 /// A helper that renews ends by itself before. Ended in the middle, it can lose the sign-in: OpenAI may have replaced the token
 /// already. One that signs out may take longer, and then nobody hears whether OpenAI confirmed it.
@@ -64,12 +66,22 @@ impl Entries for SystemVault {
             Err(error) => return Err(unusable(error)),
         }
         // On a Mac a deletion that failed is reported as done.
-        self.read(name)?.map_or(Ok(()), |_| Err(said!("core.chatgpt.keychain", error = "the entry is still there")))
+        self.read(name)?.map_or(Ok(()), |_| Err(said!("core.chatgpt.notDeleted")))
     }
 }
 
+/// The system words its errors in a language of its own, so a person gets our sentence and the log the number.
 fn unusable(error: keyring::Error) -> Said {
-    said!("core.chatgpt.keychain", error = error.to_string())
+    eprintln!("openSkydive: the system keychain refused the ChatGPT sign-in (error {})", number_of(&error));
+    said!("core.chatgpt.keychain")
+}
+
+/// The system's number for an error, as `Error { code: -25308, … }` on a Mac and `Error(5)` on Windows.
+fn number_of(error: &keyring::Error) -> String {
+    let (keyring::Error::PlatformFailure(why) | keyring::Error::NoStorageAccess(why)) = error else { return "unknown".into() };
+    let text = format!("{why:?}");
+    let number = text.split(|c: char| !c.is_ascii_digit() && c != '-').find(|part| part.parse::<i64>().is_ok());
+    number.unwrap_or("unknown").into()
 }
 
 /// What is kept beside the two tokens, as JSON.
@@ -131,11 +143,18 @@ pub struct Access {
     pub expires_at: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    SignedOut,
-    /// `plan`: whether openSkydive may use the plan, or none when OpenAI has not said.
-    SignedIn { plan: Option<bool> },
+/// What a window shows of the sign-in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub signed_in: bool,
+    /// Whether openSkydive may use the plan, or none when OpenAI has not said.
+    pub plan: Option<bool>,
+    pub email: Option<String>,
+    /// Whether somebody has signed in here before.
+    pub known: bool,
+    /// Whether a sign-in waits for the person in the browser.
+    pub waiting: bool,
 }
 
 /// Who asks OpenAI.
@@ -152,6 +171,10 @@ pub struct Plan {
     /// Locked while the entries change, by the app and by `--doctor`: two renewals at once would end the sign-in.
     lock: PathBuf,
     now: Box<dyn Fn() -> u64 + Send + Sync>,
+    /// How often a sign-in was cancelled. One that began before the last time keeps nothing.
+    cancelled: AtomicU64,
+    /// The sign-ins under way, each as what `cancelled` was when it began. A cancelled one takes a moment to end.
+    signing_in: Mutex<Vec<u64>>,
 }
 
 struct Failed {
@@ -166,16 +189,19 @@ impl From<Said> for Failed {
     }
 }
 
-/// Whether the person is signed in, from the keychain alone.
-pub fn state(entries: &dyn Entries) -> Result<State, Said> {
-    Ok(match entries.read(REFRESH)? {
-        Some(_) => State::SignedIn { plan: record(entries)?.plan },
-        None => State::SignedOut,
-    })
+/// Whether a task can run on the plan, as far as the keychain says.
+pub fn is_ready(vault: &dyn KeyVault) -> bool {
+    let kept = vault.get(ACCOUNT).and_then(|text| serde_json::from_str::<Record>(&text).ok());
+    kept.is_some_and(|record| record.plan == Some(true)) && vault.get(REFRESH).is_some()
 }
 
 fn record(entries: &dyn Entries) -> Result<Record, Said> {
-    parsed(entries)?.ok_or_else(|| said!("core.chatgpt.keychain", error = "the account's entry makes no sense"))
+    parsed(entries)?.ok_or_else(|| said!("core.chatgpt.damaged"))
+}
+
+/// An empty one for text that is no record: a new sign-in or a sign-out writes it again.
+fn readable(entries: &dyn Entries) -> Result<Record, Said> {
+    Ok(parsed(entries)?.unwrap_or_default())
 }
 
 /// None for text that is no record. What is wrong with it is not said: that could name the person.
@@ -185,22 +211,51 @@ fn parsed(entries: &dyn Entries) -> Result<Option<Record>, Said> {
 
 impl Plan {
     pub fn new(entries: Arc<dyn Entries>, helper: Arc<dyn Asks>, lock: PathBuf, now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
-        Self { entries, helper, lock, now: Box::new(now) }
+        Self { entries, helper, lock, now: Box::new(now), cancelled: AtomicU64::default(), signing_in: Mutex::default() }
+    }
+
+    /// From the keychain; OpenAI is not asked.
+    pub fn status(&self) -> Result<Status, Said> {
+        let known = readable(&*self.entries)?;
+        let waiting = self.signing_in.lock().unwrap().iter().any(|begun| !self.is_over(*begun));
+        let signed_in = self.entries.read(REFRESH)?.is_some();
+        Ok(Status { signed_in, waiting, known: known.client_id.is_some(), plan: known.plan, email: known.email })
     }
 
     /// Signs the person in through the browser, which `open` opens. Asks about plan use again when it was not granted before.
-    pub fn sign_in(&self, open: &dyn Fn(&str) -> io::Result<()>) -> Result<(), Said> {
-        let answer = self.through_the_browser(&self.sign_in_request()?, open)?;
-        let (account, tokens): (Account, Tokens) = (part(&answer, "account")?, part(&answer, "tokens")?);
-        let (client_id, refresh) = (account.client_id.clone(), tokens.refresh_token.clone());
-        self.kept_sign_in(account, tokens).inspect_err(|_| {
-            self.end(&client_id, &refresh); // nobody keeps this sign-in
-        })
+    /// `another`: with an account of their choice. False when it was cancelled.
+    pub fn sign_in(&self, another: bool, open: &dyn Fn(&str) -> io::Result<()>) -> Result<bool, Said> {
+        let begun = self.cancelled.load(Ordering::SeqCst);
+        self.signing_in.lock().unwrap().push(begun);
+        let kept = self.signed_in(another, begun, open);
+        let mut under_way = self.signing_in.lock().unwrap();
+        if let Some(mine) = under_way.iter().position(|each| *each == begun) {
+            under_way.remove(mine);
+        }
+        kept
     }
 
-    fn sign_in_request(&self) -> Result<Value, Said> {
+    fn signed_in(&self, another: bool, begun: u64, open: &dyn Fn(&str) -> io::Result<()>) -> Result<bool, Said> {
+        let answer = match self.through_the_browser(&self.sign_in_request(another)?, begun, open) {
+            Err(_) if self.is_over(begun) => return Ok(false),
+            answer => answer?,
+        };
+        let (account, tokens): (Account, Tokens) = (part(&answer, "account")?, part(&answer, "tokens")?);
+        let (client_id, refresh) = (account.client_id.clone(), tokens.refresh_token.clone());
+        let kept = self.kept_sign_in(account, tokens, begun);
+        if !matches!(kept, Ok(true)) {
+            self.end(&client_id, &refresh); // nobody keeps this sign-in
+        }
+        kept
+    }
+
+    fn is_over(&self, begun: u64) -> bool {
+        self.cancelled.load(Ordering::SeqCst) != begun
+    }
+
+    fn sign_in_request(&self, another: bool) -> Result<Value, Said> {
         let _turn = self.turn()?;
-        let mut record = record(&*self.entries)?;
+        let mut record = readable(&*self.entries)?;
         if record.host_id.is_empty() {
             // Kept before the first sign-in: OpenAI wants the same one also after a try that came to nothing.
             record.host_id = new_host_id();
@@ -211,16 +266,21 @@ impl Plan {
         if !signed_in {
             (record.email, record.subject) = (None, None); // left from one whose end was interrupted: any account may sign in
         }
+        if another {
+            record = Record { host_id: record.host_id, ..Record::default() };
+        }
         Ok(json!({ "do": "sign_in", "host_id": record.host_id, "client_id": record.client_id, "email": record.email,
                    "subject": record.subject, "consent": consent }))
     }
 
-    fn through_the_browser(&self, request: &Value, open: &dyn Fn(&str) -> io::Result<()>) -> Result<Value, Said> {
+    fn through_the_browser(&self, request: &Value, begun: u64, open: &dyn Fn(&str) -> io::Result<()>) -> Result<Value, Said> {
         let mut unopened = false;
         let answer = self.asked(request, &mut |line| {
             let page = line["open"].as_str().filter(|url| url.starts_with(SIGN_IN_PAGE));
             // The address is in no message: it can have the person's email.
-            if page.is_some_and(|url| open(url).is_err()) {
+            if self.is_over(begun) {
+                self.helper.cancel(); // cancelled before the helper had started
+            } else if page.is_some_and(|url| open(url).is_err()) {
                 unopened = true;
                 self.helper.cancel();
             }
@@ -231,16 +291,22 @@ impl Plan {
         answer.map_err(|failed| failed.why)
     }
 
-    fn kept_sign_in(&self, account: Account, tokens: Tokens) -> Result<(), Said> {
+    fn kept_sign_in(&self, account: Account, tokens: Tokens, begun: u64) -> Result<bool, Said> {
         let _turn = self.turn()?;
-        let mut record = record(&*self.entries)?;
+        if self.is_over(begun) {
+            return Ok(false); // the person signed out, or cancelled, while the answer was on its way
+        }
+        let mut record = readable(&*self.entries)?;
         self.entries.write(REFRESH, &tokens.refresh_token)?; // if this fails, an earlier sign-in is as it was
         record.plan = None;
         (record.client_id, record.email, record.subject) = (Some(account.client_id), account.email, Some(account.subject));
-        self.keep_access(&mut record, &tokens).or_else(|why| self.forget(&mut record).and(Err(why)))
+        self.keep_access(&mut record, &tokens).or_else(|why| self.forget(&mut record).and(Err(why)))?;
+        Ok(true)
     }
 
+    /// Ends a sign-in that has not finished.
     pub fn cancel(&self) {
+        self.cancelled.fetch_add(1, Ordering::SeqCst);
         self.helper.cancel();
     }
 
@@ -276,16 +342,24 @@ impl Plan {
     }
 
     /// Whether OpenAI confirmed that the sign-in is over. Here it is over in any case, or the error says what is left.
-    pub fn sign_out(&self) -> Result<bool, Said> {
-        self.helper.cancel(); // one that is open in the browser would sign the person in again
+    /// `gone` runs once the sign-in is deleted here: OpenAI's answer can take minutes.
+    pub fn sign_out(&self, gone: &dyn Fn()) -> Result<bool, Said> {
+        self.cancel(); // one that is open in the browser would sign the person in again
         let turn = self.turn()?;
         let refresh = self.entries.read(REFRESH)?;
-        let mut record = parsed(&*self.entries)?.unwrap_or_default(); // one that makes no sense goes too
+        let mut record = readable(&*self.entries)?;
         let client_id = record.client_id.clone();
         let forgotten = self.forget(&mut record);
         drop(turn);
+        gone();
         let confirmed = refresh.is_none_or(|refresh| client_id.is_some_and(|client_id| self.end(&client_id, &refresh)));
         forgotten.map(|()| confirmed)
+    }
+
+    /// The models that the plan offers, as the helper gives them.
+    pub fn models(&self) -> Result<Value, Said> {
+        let request = json!({ "do": "models", "access_token": self.token()?.token });
+        self.asked(&request, &mut |_| ()).map(|answer| answer["models"].clone()).map_err(|failed| failed.why)
     }
 
     /// Answers the bridge's question for a token, on a thread: a renewal asks OpenAI. False for any other line.
@@ -373,6 +447,15 @@ impl Plan {
         self.entries.write(ACCOUNT, &json!(record).to_string())
     }
 
+    /// Waits until no renewal is under way, for this long at most: one that is cut off loses the sign-in.
+    pub fn settle(&self, patience: Duration) {
+        let until = Instant::now() + patience;
+        let busy = || crate::one_copy::open(&self.lock).is_ok_and(|file| file.try_lock().is_err());
+        while self.lock.exists() && busy() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn turn(&self) -> Result<File, Said> {
         let locked = || {
             fs::create_dir_all(self.lock.parent().unwrap_or(&self.lock))?;
@@ -380,7 +463,10 @@ impl Plan {
             file.lock()?;
             Ok(file)
         };
-        locked().map_err(|error: io::Error| error.to_string().into())
+        locked().map_err(|error: io::Error| {
+            eprintln!("openSkydive: chatgpt.lock could not be used (error {:?})", error.raw_os_error());
+            said!("core.chatgpt.noLock")
+        })
     }
 }
 
@@ -481,4 +567,37 @@ fn end(child: &Running) {
     let mut child = child.lock().unwrap();
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An error of the system, whose words are in the system's language.
+    struct System(&'static str);
+
+    impl std::fmt::Debug for System {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+    impl std::fmt::Display for System {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("不允许用户进行交互操作。")
+        }
+    }
+    impl std::error::Error for System {}
+
+    #[test]
+    fn a_keychain_that_refuses_is_told_in_our_words_and_logged_by_its_number() {
+        let mac = r#"Error { code: -25308, message: "不允许用户进行交互操作。25 " }"#;
+        for (debug, number) in [(mac, "-25308"), ("Error(1312)", "1312"), ("Locked", "unknown")] {
+            for error in [keyring::Error::PlatformFailure(Box::new(System(debug))), keyring::Error::NoStorageAccess(Box::new(System(debug)))] {
+                assert_eq!(number_of(&error), number);
+                let told = unusable(error);
+                assert_eq!(told.code(), Some("core.chatgpt.keychain"));
+                assert!(told.english().is_ascii() && !told.english().contains(number), "{told}");
+            }
+        }
+    }
 }
