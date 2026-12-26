@@ -1,6 +1,7 @@
 """scripts/computer_use_patches.py: the driver patches apply the same way everywhere, and never silently fail."""
 
 import contextlib
+import hashlib
 import io
 import os
 import re
@@ -93,6 +94,34 @@ class TheRealPatches(unittest.TestCase):
             c.restore()
         self.assertEqual(after - before, xdg, "0005 adds exactly these, and drops nothing")
         self.assertLessEqual(before, after)
+
+    @unittest.skipUnless(PINNED, "needs OPENSKYDIVE_CU_CHECKOUT, a checkout of the pinned commit (CI's driver-patches)")
+    def test_the_patched_driver_builds_its_unicode_tables_without_a_download(self):
+        # 0058: the build ran a script that took 4.3 MB from a server, which often answered 503.
+        checkout = Path(PINNED)
+        crate = checkout / "computer_use_engine/interaction/read/accessibility"
+        tables = crate / "src/unicode_tables.rs"
+        self.assertFalse(tables.exists(), "the pinned commit has them already: delete 0058")
+        with cup.Checkout(checkout) as c:
+            c.apply()
+            build = (checkout / "scripts/read_engine_build.py").read_text(encoding="utf-8")
+            script = (crate / "build.rs").exists()
+            copies = dict(re.findall(r'"((?:src|licenses)/[^"]+)",\s*"([0-9a-f]{64})"', build))
+            texts = {f"licenses/{path.name}" for path in (crate / "licenses").glob("*.txt")}
+            hashes = {name: hashlib.sha256((crate / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                      for name in ("src/unicode_tables.rs", *texts)}
+            made = tables.read_bytes()
+            c.restore()
+        self.assertNotIn("urlopen", build)
+        self.assertFalse(script, "build.rs ran the script that downloads")
+        self.assertEqual(copies, hashes, "the build checks every copy")
+        # What the pinned commit's own script made of the pinned Unicode data, before the patch.
+        self.assertEqual(hashes["src/unicode_tables.rs"], "98e5738077fcca2e36b3051bd158deec6c18df08b6446020033047ea4e5bb04e")
+        rustc = shutil.which("rustc")
+        if rustc:  # it compiles by itself: nothing is made or fetched for it
+            with tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / "tables.rs").write_bytes(made)
+                subprocess.run([rustc, "--crate-type=lib", "--emit=metadata", "--cap-lints=allow", "tables.rs"], cwd=folder, check=True)
 
 
 class Mechanism(unittest.TestCase):
