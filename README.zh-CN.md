@@ -358,7 +358,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json
 | --- | --- | --- |
 | 系统 | macOS 14 或更高版本、Windows x64 和 Linux x64（X11） | Mac 版 ChatGPT 桌面应用，需要 macOS 26 或更高版本 |
 | 使用条件 | 按 [Apache-2.0](LICENSE) 许可免费使用，不需要账号。你向模型服务商付费；在自己电脑上运行的模型不花钱。 | ChatGPT Pro（欧洲经济区、英国和瑞士除外），或 Business Premium 席位。ChatGPT Plus 不包含。 |
-| 模型 | 任意：OpenRouter、Anthropic、OpenAI、Google、DeepSeek、Ollama、LM Studio 或兼容 OpenAI 接口的服务器 | OpenAI 的模型 |
+| 模型 | 任意：OpenRouter、Anthropic、OpenAI、ChatGPT 套餐、Google、DeepSeek、Ollama、LM Studio 或兼容 OpenAI 接口的服务器 | OpenAI 的模型 |
 | 源代码 | 开放。你可以阅读、修改和复刻。 | 不开放 |
 | 模型得到什么 | 你的任务，以及智能体所操作应用的无障碍文本和截图；在 [Private mode](docs/private-mode.md) 下只有一个应用的。打开云端语音时，语音服务商会收到你说的话。 | 语音模式下的实时屏幕视频和麦克风声音 |
 | 有风险的步骤之前 | 在发送、删除或付款前会尽量先问你。Dry run、Guide 和 *Ask before every click or keystroke* 可以进一步限制它。 | 在发送消息或分享敏感信息前会先问你 |
@@ -375,7 +375,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算：持续移动鼠标约半秒，它会立刻暂停。在 Linux（X11）上，按键、点击或滚动滚轮也会让它立刻暂停。其他情况（Windows 和 macOS 上的按键、点击和滚轮，正在拖动的步骤，以及 Wayland）会在这一步结束时暂停（前提是你还在继续操作）。
 - **[中途改变任务](docs/using.md#change-course-mid-task)。** 在它工作时输入“不是 30，改成 20”。
 - **[Private mode](docs/private-mode.md)。** 智能体只在你选择的一个应用里工作。openSkydive 会在每一步运行前检查它的代码。故意绕过检查的代码仍可能接触到其他应用。
-- **[任意模型](docs/models.md)。** OpenRouter、Anthropic、OpenAI、Google、DeepSeek、Ollama、LM Studio，或任何兼容 OpenAI 接口的服务器。
+- **[任意模型](docs/models.md)。** OpenRouter、Anthropic、OpenAI、[ChatGPT 套餐](docs/chatgpt-plan.md)、Google、DeepSeek、Ollama、LM Studio，或任何兼容 OpenAI 接口的服务器。
 - **[MCP 服务器](docs/mcp.md)。** Claude Code、Codex、Cursor 和其他 MCP 客户端可以发起任务，任务会显示在浮层里。
 - **[界面布局](docs/using.md#appearance)。** 操作条在屏幕顶部打开，可以拖到任意位置；吉祥物 Glide 默认待在角落里，可以关闭。
 - **本地历史记录。** 完成的任务列在你的电脑上，不含截图。面板里的 **History** 显示每个任务的完整内容，也可以把它的请求放回输入框里修改。
@@ -493,7 +493,7 @@ flowchart TB
 
 ### 需要订阅 ChatGPT 吗？
 
-不需要。openSkydive 不使用 ChatGPT。你可以使用 OpenRouter、Anthropic、OpenAI、Google 或 DeepSeek 的密钥，或者不用密钥，使用自己电脑上的模型。见[模型](docs/models.md)。
+不需要。你可以使用 OpenRouter、Anthropic、OpenAI、Google 或 DeepSeek 的密钥，或者不用密钥，使用自己电脑上的模型。见[模型](docs/models.md)。如果你有 ChatGPT 套餐，也可以[登录后用它运行任务](docs/chatgpt-plan.md)，不需要密钥。
 
 ### 能用本地模型吗？
 

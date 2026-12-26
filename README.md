@@ -389,7 +389,7 @@ much the agent may do.
 | --- | --- | --- |
 | Systems | macOS 14 or later, Windows x64 and Linux x64 (X11) | The ChatGPT desktop app for Mac, on macOS 26 or later |
 | Access | Free under [Apache-2.0](LICENSE), with no account. You pay your model provider; a model on your own computer costs nothing. | ChatGPT Pro, except in the EEA, the United Kingdom and Switzerland, or a Business Premium seat. Not included in ChatGPT Plus. |
-| Models | Any: OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
+| Models | Any: OpenRouter, Anthropic, OpenAI, a ChatGPT plan, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
 | Source code | Open. You can read it, change it and fork it. | Closed |
 | What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](docs/private-mode.md). With Cloud voice on, the voice provider gets your speech. | Live video of your screen and audio from your microphone in voice mode |
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
@@ -419,7 +419,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **[Change course mid-task](docs/using.md#change-course-mid-task).** Type "not 30, make it 20" while it works.
 - **[Private mode](docs/private-mode.md).** The agent works in one app you pick. openSkydive checks each step's
   code before it runs. Code written to get past the check could still reach another app.
-- **[Any model](docs/models.md).** OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio, or any
+- **[Any model](docs/models.md).** OpenRouter, Anthropic, OpenAI, your [ChatGPT plan](docs/chatgpt-plan.md), Google, DeepSeek, Ollama, LM Studio, or any
   OpenAI-compatible server.
 - **[MCP server](docs/mcp.md).** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
 - **[Your layout](docs/using.md#appearance).** The bar opens at the top of the screen and goes where you drag it, and
@@ -570,8 +570,9 @@ OpenAI Skydive runs only in the ChatGPT desktop app for Mac.
 
 ### Do I need a ChatGPT subscription?
 
-No. openSkydive does not use ChatGPT. Use a key from OpenRouter, Anthropic, OpenAI, Google or DeepSeek, or a model on
-your own computer with no key. See [Models](docs/models.md).
+No. Use a key from OpenRouter, Anthropic, OpenAI, Google or DeepSeek, or a model on
+your own computer with no key. See [Models](docs/models.md). If you have a ChatGPT plan, you can
+[sign in and run tasks on it](docs/chatgpt-plan.md) without a key.
 
 ### Can it run with a local model?
 
