@@ -59,23 +59,40 @@ fn running() -> Option<String> {
 #[cfg(windows)]
 pub(crate) fn path_of(id: u32) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
+    let process = opened(id)?;
     // The longest path Windows has.
     let mut path = vec![0u16; 32_768];
     let mut length = path.len() as u32;
-    // SAFETY: the handle is owned once it is known to be valid, and `length` is the room in `path`.
-    let told = unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
-        if process.is_null() {
-            return None;
-        }
-        let process = OwnedHandle::from_raw_handle(process);
-        QueryFullProcessImageNameW(process.as_raw_handle(), PROCESS_NAME_WIN32, path.as_mut_ptr(), &mut length)
-    };
+    // SAFETY: `length` is the room in `path`.
+    let told = unsafe { QueryFullProcessImageNameW(process.as_raw_handle(), PROCESS_NAME_WIN32, path.as_mut_ptr(), &mut length) };
     (told != 0).then(|| std::ffi::OsString::from_wide(&path[..length as usize]).into())
+}
+
+/// The app id of process `id`, which only a program from a package has, such as one from the Microsoft Store.
+#[cfg(windows)]
+pub(crate) fn store_id_of(id: u32) -> Option<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::Packaging::Appx::{GetApplicationUserModelId, APPLICATION_USER_MODEL_ID_MAX_LENGTH};
+    let process = opened(id)?;
+    let mut text = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize];
+    let mut length = text.len() as u32;
+    // SAFETY: `length` is the room in `text`; it comes back as the length with the final zero.
+    let failed = unsafe { GetApplicationUserModelId(process.as_raw_handle(), &mut length, text.as_mut_ptr()) };
+    (failed == 0).then(|| String::from_utf16_lossy(&text[..length as usize - 1]))
+}
+
+/// Process `id`, to ask about it; None when it is gone or not for this one to ask about.
+#[cfg(windows)]
+fn opened(id: u32) -> Option<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: the handle is owned once it is known to be valid.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        (!process.is_null()).then(|| OwnedHandle::from_raw_handle(process))
+    }
 }
 
 #[cfg(not(windows))]
