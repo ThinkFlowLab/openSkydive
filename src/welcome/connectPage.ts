@@ -32,6 +32,10 @@ export interface ConnectOptions {
   next(): void;
 }
 
+/** What a test found holds for the model that it tested. */
+export const stillTested = (found: ModelConnectionState, before: ModelChoice, now: ModelChoice): ModelConnectionState =>
+  formatModelRef(before.model) === formatModelRef(now.model) ? found : "not_tested";
+
 const NO_SUCH_MODEL: readonly string[] = ["failed.notAvailable", "failed.notAvailableSaid", "failed.notOffered", "failed.notOfferedSaid"];
 const isUnknownModel = ({ name, text }: LocalModelStatus): boolean =>
   name === "model_reply" && (codesOf(text).some((code) => NO_SUCH_MODEL.includes(code)) || /\b404\b|not found/i.test(englishOf(text)));
@@ -129,14 +133,15 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
   async function test(): Promise<void> {
     const mine = (turn = {});
     const stale = (): boolean => mine !== turn || !options.isCurrent();
-    result.start(inUse);
+    const asked = inUse;
+    result.start(asked);
     connect.disabled = true;
     try {
       const found = await api.checkSetup(true);
       if (stale()) return;
       const verdict = classifyModelConnection(found, true);
-      options.tested(verdict);
-      result.answered(inUse, verdict, found);
+      options.tested(stillTested(verdict, asked, inUse));
+      result.answered(asked, verdict, found);
       const connected = verdict === "verified";
       showConnected(connected);
       if (connected) goOn.focus();
@@ -144,7 +149,7 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     } catch (failure) {
       if (stale()) return;
       options.tested("not_tested");
-      result.refused(inUse, reasonOf(failure, locale));
+      result.refused(asked, reasonOf(failure, locale));
     } finally {
       if (mine === turn) connect.disabled = false;
     }

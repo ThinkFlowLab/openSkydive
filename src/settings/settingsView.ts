@@ -153,8 +153,9 @@ function savedNote(follow: Saving["follow"]): SavedNote {
   return { node, say, clear };
 }
 
-/** Whether folding the section would hide something: typed text, a save that is still running, or why one was refused. */
 const checkPrompt = (id: string, text: SettingsText): string => (signsIn({ id }) ? text.checkPromptPlan : text.checkPrompt);
+
+/** Whether folding the section would hide something: typed text, a save that is still running, or why one was refused. */
 const isBusy = (section: HTMLElement): boolean => hasUnsaved(section) || section.querySelector("fieldset:disabled, .alert:not(:empty)") !== null;
 
 /** The model form under its title. It folds away when a realtime model takes over the tasks, unless it is busy. */

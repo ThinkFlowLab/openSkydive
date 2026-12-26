@@ -186,7 +186,7 @@ export class ChatGPTSignIn {
     setText(this.error, "");
     this.draw();
     const failure = await work.then(() => null, (why: unknown) => ({ why }));
-    if (mine !== this.work) return;
+    if (mine !== this.work || !this.node.isConnected) return; // on a page drawn again, the new panel hears of it
     this.busy = null;
     if (failure !== null) this.fail(failure.why);
     await this.read(false);
