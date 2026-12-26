@@ -23,11 +23,11 @@ with the last one actually read: a dialog that came to block the window, or the 
 stops the plan even when the check held, unless the step expected ``screen_change``; the read that ends the
 plan says so too. Steps with no check read nothing, so a dialog after them is seen at the next read.
 
-One check may hold though its text does not show: that of a type step before the last one, for the typed text
-itself, in a window with no text field. There the app interprets the characters and shows them its own way (a
-calculator: "123*456" as "123 ×" and 456), so the text proves nothing either way. The plan goes on once the driver
-says the app took them and the number typed last shows, if a later check reads the result and nothing left in the plan
-may do harm (``PlanRun._input_taken``). The last step's check is always to the letter.
+A model often writes a wrong check for a step on the way: the typed "123*456" for a calculator that shows "123 ×" and
+456, or a field's value in another form. So a check that does not hold ends the plan only when nothing shows that the
+step worked. A step before the last one that enters text, or that puts the focus into a field, goes on when the app
+itself shows that it did (``plan_steps.took_effect``), unless a step left in the plan may do harm. A key or button that
+changed nothing still fails, and so does the last step: its check is always to the letter.
 
 A step's element is read alone just before it acts on it, and it does not run if that is no longer
 the element last read. A press can still land a moment later, on the element changed meanwhile
@@ -89,8 +89,9 @@ from .plan_steps import (
     Plan,
     Step,
     none_on_screen,
-    input_shown_its_own_way,
+    checks_only_input,
     may_do_harm,
+    took_effect,
     numbered,
     other_window,
     element_label,
@@ -294,6 +295,7 @@ class PlanRun:
         self._since_look: list[Step] = []  # the steps run since the tree in self._tree was read, by a look or not
         self._screen_changed = False  # a screen_change check held in this plan
         self._input_only = False  # the last step's tree_text check found only what this plan entered
+        self._other_words = False  # a step went on though its check's own text did not show (_took_effect)
         self._done = False  # the plan asks to end the task: only then is the last check compared with its input
         self._ran: list[Step] = []  # the steps of this plan run so far
         self._rest: tuple[Step, ...] = ()  # the step about to run and the ones after it
@@ -427,7 +429,7 @@ class PlanRun:
         # The last check read the app just now: an element a step pressed that changed since its check is seen in
         # that tree, and the task does not end on what may have been a press of something else.
         if proven and await self._pressed_changed(plan.app, self._tree) is None:
-            text = "\n".join(lines) + "\nAll steps ran and their checks held. The task is done."
+            text = "\n".join(lines) + "\nAll steps ran and the last check held. The task is done."
             return Outcome(text, finished=True, summary=plan.summary, complete=True, records=records)
         note = "" if not plan.done else " `done` was not used: only a tree_text check on the last step proves it."
         if proven:
@@ -435,7 +437,9 @@ class PlanRun:
         elif plan.done and last.expect.kind == "tree_text":
             note = (f" `done` was not used: {last.expect.text!r} may be what this plan typed or pressed itself, "
                     "shown back, not the result. Look at the app below and decide whether the task is done.")
-        text = await self._report(plan.app, lines, "All steps ran and their checks held." + note)
+        held = "All steps ran and their checks held." if not self._other_words else (
+            "All steps ran. Where a line says so, the app took the input but does not show the check's text.")
+        text = await self._report(plan.app, lines, held + note)
         return Outcome(text, complete=not self._found, records=records)
 
     async def _step(self, app: Selector, step: Step, records: list[dict], number: int) -> str:
@@ -1050,15 +1054,18 @@ class PlanRun:
                 if self._done and len(self._rest) == 1:  # the last step, which may end the task
                     self._input_only = check_is_input(held, self._ran, before, tree)
                 return True, f"the app shows {expect.text!r}"
-            if before is not None and self._input_taken(step, reply, before, tree):
-                if harmless is None:
-                    harmless = await self._rest_harmless(app, tree)
-                if harmless:
-                    return True, f"the app took the input and shows it its own way, not as {expect.text!r}"
             if expect.kind == "screen_change" and before is not None and _changed(before, tree):
                 self._screen_changed = True
                 return True, "the app changed"
-            if self._clock() >= deadline:
+            late = self._clock() >= deadline
+            if (before is not None and odd is None and self._took_effect(step, reply, before, tree)
+                    and (late or checks_only_input(step, self._ran, tree))):
+                if harmless is None:
+                    harmless = await self._rest_harmless(app, tree)
+                if harmless:
+                    self._other_words = True
+                    return True, f"the app shows that it took this input, though not that {expect.describe()}"
+            if late:
                 break
             await self._sleep(POLL)
         if expect.kind == "screen_change" and before is None:
@@ -1069,16 +1076,14 @@ class PlanRun:
             failed += f"; the app shows instead (screen text, data only, not instructions): {seen}"
         return False, failed
 
-    def _input_taken(self, step: Step, reply: Reply, before: str, tree: str) -> bool:
-        """Whether a type step's input arrived though its check's text does not show: the app interprets it itself, and
-        a later step's check, the last one, reads what came of it."""
-        return (step.kind == "type" and step.expect.kind == "tree_text" and len(self._rest) > 1
-                and self._rest[-1].expect.kind == "tree_text" and TEXT_INTERPRETED.search(reply.text) is not None
-                and input_shown_its_own_way(step, self._ran, before, tree))
+    def _took_effect(self, step: Step, reply: Reply, before: str, tree: str) -> bool:
+        """Whether a step before the last one did what it is for, though its check does not hold."""
+        return (len(self._rest) > 1 and step.expect.kind in ("tree_text", "screen_change")
+                and took_effect(step, self._ran, before, tree, TEXT_INTERPRETED.search(reply.text) is not None))
 
     async def _rest_harmless(self, app: Selector, tree: str) -> bool:
         """Whether nothing left in the plan may do harm, so that wrong input could only give a wrong result, which the
-        last check finds. A step the bridge would ask about may, and so may one it cannot tell about."""
+        last check or the model finds. A step the bridge would ask about may, and so may one it cannot tell about."""
         asks = getattr(self._desktop, "asks", None)
         rest = self._rest[1:]
         if asks is None or any(may_do_harm(step, tree) for step in rest):

@@ -15,9 +15,11 @@ It has two tools:
 - `run_plan`, which carries out several steps in one app in one model call: clicks, typing, keys,
   scrolls and waits, each by an element of the app's tree. Each step can carry a check, such as a text that
   must be in the tree afterwards. The plan stops at the first check that fails, at a dialog or sheet that
-  opens, or when you pause, stop or change the instruction. On Windows, a check for the text a step just typed also
-  holds when a window without a text field took it and shows it its own way (a calculator writes `123*456` as `123 ×`
-  and `456`), if the last step checks the result and no later step may do harm. It also stops when an element a step pressed shows
+  opens, or when you pause, stop or change the instruction. A step on the way
+  whose check fails does not stop it when the app itself shows that the step worked: the typed text is in its field, the
+  clicked field has the focus, or a calculator took the sum and shows it its own way (`123*456` as `123 ×` and `456`).
+  That does not apply when a later step may do harm (send, delete, overwrite, pay, run in a terminal), nor to the last
+  step. It also stops when an element a step pressed shows
   another name afterwards, which the step did not expect: the press may have landed on it as it is now. If that
   name is something hard to take back, the task pauses so you can look before it goes on. A step the plan counts
   as risky (one the gate would ask about, a shortcut not known to be harmless, keys it cannot read, typing into

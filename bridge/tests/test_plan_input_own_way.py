@@ -1,8 +1,8 @@
-"""A plan goes on when an app without a text field took the text of a step and shows it its own way.
+"""A plan goes on when a step on the way worked and only its check was written wrong, in any app.
 
 A calculator turns "123*456" into "123 ×" and 456, so a check for the typed text can never hold there: the plan waited
-for its whole time, then stopped before "=" although the input was right. Only the driver knows that the app itself
-interprets the characters (scripts/computer-use-patches/0033); its receipt says so.
+for its whole time, then stopped before "=" although the input was right. The same goes for a text field, a form and a click into a field: what the app shows on them
+decides, not the words the model expected. What did nothing still fails, and the last step's check is to the letter.
 """
 
 from types import SimpleNamespace
@@ -88,7 +88,7 @@ async def test_input_the_app_shows_its_own_way_goes_on_at_once_and_the_result_en
     outcome, waited = await run(desktop, SUM, EQUALS)
     assert outcome.finished and desktop.ran == ["Type the sum", "Press equals"]
     assert waited == 0
-    assert "shows it its own way" in outcome.text
+    assert "the app shows that it took this input" in outcome.text
 
 
 @pytest.mark.parametrize("text,check,lines", [
@@ -136,11 +136,11 @@ async def test_input_not_shown_to_have_arrived_fails(desktop):
     assert desktop.ran == ["Type the sum"] and outcome.records[0]["result"] == "check failed"
 
 
-@pytest.mark.parametrize("check", ["56088", "Saved 123*456", "999*456", "Display is 7"])
-async def test_a_check_for_something_other_than_the_input_fails(check):
+@pytest.mark.parametrize("check", ["56088", "999*456", "Display is 7"])
+async def test_a_check_for_something_else_is_waited_for_and_then_does_not_stop_input_that_arrived(check):
     desktop = Keypad(TAKEN, RESULT)
-    outcome, _ = await run(desktop, SUM | {"expect": {"kind": "tree_text", "text": check}}, EQUALS)
-    assert desktop.ran == ["Type the sum"] and not outcome.complete
+    outcome, waited = await run(desktop, SUM | {"expect": {"kind": "tree_text", "text": check}}, EQUALS)
+    assert outcome.finished and 2.5 <= waited < 3
 
 
 async def test_a_dialog_after_the_input_fails():
@@ -207,10 +207,169 @@ async def test_nothing_is_let_pass_when_the_bridge_cannot_say():
         assert desktop.ran == ["Type the sum"] and not outcome.complete
 
 
-async def test_nothing_is_let_pass_when_no_result_is_checked_at_the_end():
-    desktop = Keypad(TAKEN)
-    await run(desktop, SUM, EQUALS | {"expect": {"kind": "none"}})
-    assert desktop.ran == ["Type the sum"]
+async def test_with_no_result_checked_at_the_end_the_model_decides():
+    outcome, _ = await run(Keypad(TAKEN, RESULT), SUM, EQUALS | {"expect": {"kind": "none"}})
+    assert outcome.complete and not outcome.finished and "56,088" in outcome.text
+
+
+def digit(char, check):
+    return {"kind": "key", "title": f"Press {char}", "text": char, "window": 0,
+            "expect": {"kind": "tree_text", "text": check}}
+
+
+async def test_keys_pressed_one_by_one_go_on():
+    desktop = Keypad(("Expression is", "Display is 1"), ("Expression is", "Display is 12"),
+                     ("Expression is 12 +", "Display is 12"), ("Expression is 12 +", "Display is 3"),
+                     ("Expression is 12 + 3=", "Display is 15"))
+    outcome, waited = await run(desktop, digit("1", "1 pressed"), digit("2", "2"), digit("+", "12+"), digit("3", "12+3"),
+                                EQUALS | {"expect": {"kind": "tree_text", "text": "Display is 15"}})
+    assert outcome.finished and len(desktop.ran) == 5 and waited < 3
+
+
+async def test_a_key_that_entered_nothing_fails():
+    desktop = Keypad(("Expression is", "Display is 1"), ("Expression is", "Display is 1"))
+    outcome, _ = await run(desktop, digit("1", "1"), digit("2", "12"), EQUALS)
+    assert len(desktop.ran) == 2 and outcome.records[-1]["result"] == "check failed"
+
+
+class Form(Keypad):
+    """Text fields as a form or a browser's address bar has them: a click gives one the focus, typing changes it."""
+
+    def __init__(self, *names, deaf=(), show=str):
+        super().__init__(receipt=FIELD)
+        self.fields = {number: [name, ""] for number, name in enumerate(names, 10)}
+        self.deaf, self.show, self.focus, self.result = deaf, show, 0, ""
+
+    def tree(self):
+        lines = "".join(f'  {n} edit (text-input{", reports focus" if n == self.focus else ""}) {name}, Value: "{value}"\n'
+                        for n, (name, value) in self.fields.items())
+        return ('Window 0: "Form", App: "Form"; computer.app("Form").read(window=0).\nTree: full\n'
+                f'1 window (reports focus) Form\n{lines}  30 button Search\n  31 button Send\n  40 text {self.result}\n')
+
+    async def act(self, title, code, *, risky=False, ready=None):
+        if ready is not None:
+            await ready()
+        self.ran.append(title)
+        at = next((n for n in self.fields if f".element({n})" in code), None)
+        if at not in self.deaf and title not in self.deaf:
+            if "type_text" in code:
+                self.fields[at or self.focus][1] += self.show(code.split("type_text(")[1].split('"')[1])
+                self.focus = at or self.focus
+            elif "click" in code:
+                self.focus = at or self.focus
+                self.result = "Found 3" if ".element(30)" in code else self.result
+            elif "tab" in code:
+                self.focus += 1
+            elif "enter" in code:
+                self.result = "Found 3"
+        return Reply(True, f"Action [dispatched]: #1 Window 0 / insert. {FIELD}")
+
+
+def tree_text(text):
+    return {"kind": "tree_text", "text": text}
+
+
+def type_in(number, label, text, check):
+    return {"kind": "type", "title": f"Type {label}", "element": number, "label": f"edit {label}", "text": text,
+            "expect": tree_text(check)}
+
+
+def type_there(text, check):
+    return {"kind": "type", "title": "Type", "window": 0, "text": text, "expect": tree_text(check)}
+
+
+def click_in(number, label, check):
+    return {"kind": "click", "title": f"Click {label}", "element": number, "label": f"edit {label}",
+            "expect": tree_text(check) if isinstance(check, str) else check}
+
+
+SEARCH = {"kind": "click", "title": "Search", "element": 30, "label": "button Search", "expect": tree_text("Found 3")}
+ENTER = {"kind": "key", "title": "Open it", "text": "enter", "window": 0, "expect": tree_text("Found 3")}
+
+
+async def test_a_form_of_several_fields_with_checks_in_other_words_is_filled_in_one_plan():
+    form = Form("Name", "City", "Note")
+    outcome, waited = await run(form, type_in(10, "Name", "Kai", "Name: Kai"), type_in(11, "City", "Bonn", 'City = "Bonn"'),
+                                type_in(12, "Note", "two seats", 'edit Note "two seats"'), SEARCH, app="Form")
+    assert outcome.finished and waited == 0
+    assert [value for _, value in form.fields.values()] == ["Kai", "Bonn", "two seats"]
+
+
+@pytest.mark.parametrize("check", ["Address focused", {"kind": "screen_change"}, "Address"])
+@pytest.mark.parametrize("already", [False, True])
+async def test_a_click_into_the_address_bar_and_typing_go_on(check, already):
+    form = Form("Address")
+    form.focus = 10 if already else 0
+    outcome, _ = await run(form, click_in(10, "Address", check), type_there("gold price", "Address: gold price"), ENTER,
+                           app="Form")
+    assert outcome.finished and form.ran == ["Click Address", "Type", "Open it"]
+
+
+async def test_tab_between_fields_goes_on():
+    form = Form("Name", "City")
+    tab = {"kind": "key", "title": "Next field", "text": "tab", "window": 0, "expect": tree_text("City focused")}
+    outcome, _ = await run(form, click_in(10, "Name", {"kind": "screen_change"}), type_there("Kai", "Kai"), tab,
+                           type_there("Bonn", "City: Bonn"), SEARCH, app="Form")
+    assert outcome.finished and [value for _, value in form.fields.values()] == ["Kai", "Bonn"]
+
+
+@pytest.mark.parametrize("form,steps", [
+    (Form("Name", deaf=(10,)), [type_in(10, "Name", "Kai", "Name: Kai")]),  # nothing arrived
+    (Form("Name", show=lambda text: text[:2]), [type_in(10, "Name", "Kai", "Name: Kai")]),  # cut short
+    (Form("Name", show=str.upper), [type_in(10, "Name", "Kai", "Name: Kai")]),  # changed on the way
+    (Form("Day", show=lambda text: "11.12.2026"), [type_in(10, "Day", "12/11/2026", "Day 12/11/2026")]),  # another date?
+    (Form("Name", deaf=(10,)), [click_in(10, "Name", "Name focused")]),
+], ids=["nothing", "cut", "changed", "date", "click"])
+async def test_a_field_that_does_not_show_the_input_fails(form, steps):
+    outcome, waited = await run(form, *steps, SEARCH, app="Form")
+    assert len(form.ran) == 1 and outcome.records[0]["result"] == "check failed" and waited >= 2.5
+
+
+async def test_text_that_went_into_another_field_than_the_step_names_fails():
+    form = Form("Name", "City")
+    form.focus = 11
+
+    async def act(title, code, **options):
+        return await Form.act(form, title, code.replace(".element(10)", ""), **options)
+
+    form.act = act
+    await run(form, type_in(10, "Name", "Kai", "Name: Kai"), SEARCH, app="Form")
+    assert len(form.ran) == 1
+
+
+async def test_a_button_on_the_way_whose_check_fails_ends_the_plan():
+    form = Form("Name")
+    await run(form, SEARCH | {"expect": tree_text("Found 9")}, type_in(10, "Name", "Kai", "Kai"), app="Form")
+    assert form.ran == ["Search"]
+
+
+async def test_a_form_is_not_sent_after_a_check_that_failed():
+    form = Form("Name")
+    send = {"kind": "click", "title": "Go", "element": 31, "label": "button Send", "expect": tree_text("Sent")}
+    outcome, _ = await run(form, type_in(10, "Name", "Kai", "Name: Kai"), send, app="Form")
+    assert form.ran == ["Type Name"] and outcome.records[0]["result"] == "check failed"
+
+
+def without_check(step):
+    return {name: value for name, value in step.items() if name != "expect"}
+
+
+async def test_a_step_whose_check_was_left_out_runs_unchecked():
+    form = Form("Name", "City")
+    outcome, _ = await run(form, without_check(type_in(10, "Name", "Kai", "")), type_in(11, "City", "Bonn", "Bonn"), SEARCH,
+                           app="Form")
+    assert outcome.finished
+
+
+@pytest.mark.parametrize("steps", [
+    [without_check(type_in(10, "Name", "Kai", "")),
+     {"kind": "click", "title": "Go", "element": 31, "label": "button Send", "expect": tree_text("Sent")}],
+    [{"kind": "key", "title": "Save", "text": "ctrl+s", "window": 0}],
+], ids=["before", "itself"])
+async def test_a_check_is_not_left_out_where_harm_may_be_done(steps):
+    form = Form("Name")
+    outcome, _ = await run(form, *steps, app="Form")
+    assert form.ran == [] and "expect.kind must be one of" in outcome.text
 
 
 async def test_the_agents_desktop_asks_the_bridge():
