@@ -551,7 +551,7 @@ describe("a finished task", () => {
 });
 
 describe("a button that takes no click yet", () => {
-  const early = (within?: string): string[] => buttons(within).filter((each) => each.matches("[data-early] *, [data-early]") && !each.matches("[data-at-once]")).map(nameOf);
+  const early = (within?: string): string[] => buttons(within).filter((each) => each.matches("[data-early] *, [data-early]") && !each.matches("[data-at-once], [hidden], [hidden] *")).map(nameOf);
   /** The clock of the bar and its timers go on together. */
   let waiting: { at: number; run: () => void }[];
   const pass = (ms: number): void => {
@@ -588,6 +588,43 @@ describe("a button that takes no click yet", () => {
     expect(early("[data-part=panel]")).toEqual([]);
     click(button("Settings", "[data-part=panel]"));
     expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+  });
+
+  it("shows it again on the same button when its panel comes back", () => {
+    const ask = "[data-part=ask-foot] .actions";
+    const asked = [...started, step, inPanel, question("c1"), seen];
+    show(state(asked));
+    pass(1000);
+    const allow = button("Send", ask);
+    expect(early(ask)).toEqual([]);
+    show(state([...asked, { type: "ui/close" }]));
+    pass(1000);
+    show(state(asked));
+    expect(button("Send", ask)).toBe(allow);
+    expect(early(ask)).toEqual(["Send"]);
+    pass(500);
+    expect(early(ask)).toEqual([]);
+  });
+
+  it.each<[string, OverlayInput[], Partial<OverlayState>, Intent]>([
+    ["Run", [...started, step, done], { draft: "Now print it" }, { type: "submit", text: "Now print it" }],
+    ["Stop current task and run this", [...started, step, paused(true)], { voiceNext: { count: 1, text: "Open Notes" } }, { type: "replacePaused", task: "t1", text: "Open Notes" }],
+  ])("is %s in the panel that has just taken the pill's place", (name, inputs, more, pressed) => {
+    const before = state(inputs);
+    const now = { ...before, ...more, liveVoice: { ...before.liveVoice, on: true } };
+    const start = (): HTMLButtonElement => root.querySelector<HTMLButtonElement>(name === "Run" ? "[data-part=run]" : "[data-part=replace-paused]")!;
+    show({ ...now, view: "pill" });
+    pass(1000);
+    show({ ...now, view: "panel" });
+    expect([start().hidden, start().dataset["early"]]).toEqual([false, "true"]);
+    pass(449);
+    click(start());
+    expect(intents).toEqual([]);
+    expect(start().dataset["missed"]).toBe("true");
+    pass(1000);
+    expect(start().dataset["early"]).toBeUndefined();
+    click(start());
+    expect(intents).toEqual([pressed]);
   });
 
   it("says for a moment that it took no click", () => {

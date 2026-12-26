@@ -156,8 +156,6 @@ interface ButtonSpec {
   listens?: boolean;
   /** It takes a pointer's click however short it has been there (`Aim`). */
   atOnce?: true;
-  /** It lets the agent act: it takes no pointer's click until it could have been aimed at (`Aim`). */
-  waits?: true;
 }
 
 type ButtonName = keyof UiText["bar"]["buttons"];
@@ -172,8 +170,8 @@ const BUTTONS: Record<ButtonName, Omit<ButtonSpec, "label" | "tooltip">> = {
   stop: { intent: { type: "stop" }, icon: "stop", key: "stop", atOnce: true },
   resume: { intent: { type: "resume" }, icon: "resume", primary: true, key: "pause" },
   dismiss: { intent: { type: "dismiss" }, icon: "dismiss" },
-  retry: { intent: { type: "retry" }, icon: "retry", key: "rerun", waits: true },
-  runForReal: { intent: { type: "runForReal" }, primary: true, waits: true },
+  retry: { intent: { type: "retry" }, icon: "retry", key: "rerun" },
+  runForReal: { intent: { type: "runForReal" }, primary: true },
 };
 
 const barText = ({ uiLocale }: OverlayState): UiText["bar"] => textIn(uiLocale).bar;
@@ -290,6 +288,37 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
   return button;
 }
 
+const STARTS_TASK: readonly Intent["type"][] = ["submit", "replacePaused", "retry", "runForReal"];
+
+/**
+ * Whether the press lets the agent do what it could not before: it starts or replaces a task, or allows a step. Such a
+ * button takes no pointer's click until it could have been aimed at (`Aim`). Resume goes on with what was allowed.
+ */
+const letsAgentAct = (intent: Intent): boolean =>
+  STARTS_TASK.includes(intent.type) || (intent.type === "answer" && intent.allow) || (intent.type === "answerNumber" && intent.yes);
+
+/** A button that has its place in the panel for good: only the panel coming in the pill's place brings it under the pointer. */
+class FixedButton {
+  constructor(
+    private readonly node: HTMLButtonElement,
+    private readonly aim: Aim,
+    emit: Emit,
+    intent: () => Intent | null,
+  ) {
+    node.addEventListener("click", () => {
+      const now = intent();
+      if (now === null) return;
+      if (aim.meantFor(-Infinity, letsAgentAct(now))) emit(now);
+      else aim.missed(node);
+    });
+  }
+
+  /** Greys it while it takes no click yet. */
+  settle(): void {
+    this.aim.settle(this.node, () => -Infinity);
+  }
+}
+
 /** A button in the page: `spot` is what decides where in its row it is, and `since` when it came there. */
 interface PlacedButton {
   key: string;
@@ -365,7 +394,7 @@ class ButtonRow {
       if (this.aim.meantFor(button.since, button.waits)) this.emit(intent);
       else this.aim.missed(button.node);
     };
-    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), waits: spec.waits === true, ...now };
+    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), waits: letsAgentAct(spec.intent), ...now };
     return button;
   }
 
@@ -744,7 +773,7 @@ function answerButtons(state: OverlayState): ButtonSpec[] {
   const skip: ButtonSpec = { label: barText(state).ask.skip, intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
   const off = !canAllow(state);
   if (off && confirm.picture !== "none") return [skip];
-  return [{ label: wordsOf(confirm, "allow", state.uiLocale), intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off, waits: true }, skip];
+  return [{ label: wordsOf(confirm, "allow", state.uiLocale), intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off }, skip];
 }
 
 function numberButtons(state: OverlayState): ButtonSpec[] {
@@ -753,7 +782,7 @@ function numberButtons(state: OverlayState): ButtonSpec[] {
   const { id } = voiceNumber;
   const { yes, no } = barText(state).number;
   return [
-    { label: yes, intent: { type: "answerNumber", id, yes: true }, primary: true, answers: id, waits: true },
+    { label: yes, intent: { type: "answerNumber", id, yes: true }, primary: true, answers: id },
     { label: no, intent: { type: "answerNumber", id, yes: false }, answers: id },
   ];
 }
@@ -1380,6 +1409,8 @@ class Panel {
   private readonly newTask = el("button", { type: "button", class: "context-link", "data-part": "new-task" });
   /** Resume, for the task the person stopped. */
   private readonly goOn: ButtonRow;
+  /** Run, and the one that runs the next request in the paused task's place. */
+  private readonly startButtons: readonly FixedButton[];
   /** The words being said, over the empty box, and under one with words of its own. */
   private readonly heard = el("div", { class: "heard", "data-part": "heard" });
   private readonly saying = el("p", { class: "saying", "data-part": "saying" });
@@ -1539,17 +1570,15 @@ class Panel {
     this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.badge, this.cloudNote, this.sound]);
     this.cloudNextText = el("span", { class: "cloud-next-text", "data-part": "cloud-next-text" });
     this.cancelNext.addEventListener("click", () => emit({ type: "cancelVoiceQueue" }));
-    this.replaceNext.addEventListener("click", () => {
+    const replace = new FixedButton(this.replaceNext, aim, emit, () => {
       const state = this.last;
-      if (state?.task && state.voiceNext && replaceableVoiceRequest(state)) {
-        emit({ type: "replacePaused", task: state.task, text: state.voiceNext.text });
-      }
+      return state?.task && state.voiceNext && replaceableVoiceRequest(state) ? { type: "replacePaused", task: state.task, text: state.voiceNext.text } : null;
     });
     this.cloudNext = el("p", { class: "cloud-note cloud-next", "data-part": "cloud-next" }, [this.cloudNextText, this.replaceNext, this.cancelNext]);
     this.numberButtons = new ButtonRow(emit, aim, "left");
     this.number = el("div", { class: "number", "data-part": "number", role: "status" }, [this.numberQuestion, this.numberNote, this.numberButtons.node]);
     this.run = el("button", { type: "button", class: "btn primary run", "data-part": "run" }, [icon("send")]);
-    this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
+    this.startButtons = [replace, new FixedButton(this.run, aim, emit, () => ({ type: "submit", text: this.input.value }))];
     const segments = MODES.map(({ mode, key }) => {
       const button = el("button", { type: "button", class: "segment" }, [icon(mode), el("span")]);
       button.addEventListener("click", () => emit({ type: "setMode", mode }));
@@ -1749,6 +1778,7 @@ class Panel {
     this.updateTurns(state);
     this.updateNow(state, labels);
     this.askButtons.look();
+    for (const button of this.startButtons) button.settle();
     this.bringIntoView(state);
   }
 

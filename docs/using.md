@@ -149,8 +149,8 @@ while it is empty, **Run** (the arrow up) once it has words. A microphone that l
 
 A button that lets the agent act takes no click in the first half second after it came or moved, so a click on its way to
 **Stop** cannot allow a question that has just appeared. These are the button that allows a question, the yes to a number
-read back, **Retry** and **Run it for real**. The button is greyed out for that half second, and shakes with a yellow edge if
-you click it too early: click again. Every other button works at once. The second click of a double-click does not press
+read back, **Retry**, **Run it for real** and, once the panel has opened, **Run** and **Stop current task and run this**.
+The button is greyed out for that half second, and shakes with a yellow edge if you click it too early: click again. Every other button works at once. The second click of a double-click does not press
 a button that has just come. Shortcuts do not have this wait. While a task is paused, **Pause** on Linux stays in its
 place, greyed out, and **Resume** is at the left of the other buttons.
 
