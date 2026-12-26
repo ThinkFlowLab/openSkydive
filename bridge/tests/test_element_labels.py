@@ -354,3 +354,14 @@ def test_the_newest_name_is_that_of_the_last_read_of_a_result_with_several(first
     labels = ElementLabels()
     labels.saw(f"Window 0: \"A\"\nTree: full\n\t4 button {first}\n\t5 button Send\nWindow 0: \"A\"\nTree: diff\n\t4 button {then}\n")
     assert labels.newest("app.element(4).click()") == f"button {then}" and "button Send" in labels.newest("app.element(5).click()")
+
+
+def test_the_latest_words_of_a_number_are_those_of_its_last_read_and_none_once_the_gate_asks_about_it():
+    labels = ElementLabels()
+    assert labels.latest(4) == ""
+    for value in ('""', "Ann", '""'):
+        labels.saw(f"Tree: full\n4 text field Name, Value: {value}")
+        assert labels.latest(4) == f"text field Name, Value: {value}"
+    labels.saw("Tree: full\n4 button Send")
+    labels.saw('Tree: full\n4 text field Name, Value: ""')
+    assert labels.latest(4) == ""
