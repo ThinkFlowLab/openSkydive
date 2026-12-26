@@ -242,6 +242,18 @@ class CommandInput:
                 log.warning("Could not read which apps run commands", exc_info=last)
         return UNREAD
 
+    def is_command_line(self, *called: str) -> bool:
+        """Whether the app in front, which has these names, runs what is typed or clicked in it as commands. Also where that
+        cannot be read. Blocks."""
+        known = names(called)
+        read_these = getattr(self._read, "of", None)
+        try:
+            apps = read_these(known, True) if read_these is not None else self._read()
+        except Exception:  # noqa: BLE001 - whatever failed, the careful answer is yes
+            log.warning("Could not read which apps run commands", exc_info=True)
+            return True
+        return apps == UNREAD or apps.front is Kind.COMMANDS or bool(known & apps.commands)
+
     def _needs(self, reading: Reading, keys_app: str | None) -> tuple[frozenset[str], bool]:
         """The names of the apps this step's input may go to, and whether keys may go to the one in front."""
         self._keys_app, self._front_told = keys_app, False
@@ -719,19 +731,6 @@ def _only_reads(line: ast.stmt) -> bool:
             and all((isinstance(call.func, ast.Attribute) and call.func.attr == "read")
                     or (isinstance(call.func, ast.Name) and call.func.id in ("print", "str"))
                     for call in inside if isinstance(call, ast.Call)))
-
-
-def runs_its_input(read: Reader, *called: str) -> bool:
-    """Whether the app in front, which has these names, runs what is typed or clicked in it as commands. Also where that
-    cannot be read. Blocks."""
-    known = names(called)
-    try:
-        read_these = getattr(read, "of", None)
-        apps = read_these(known, True) if read_these is not None else read()
-    except Exception:  # noqa: BLE001 - whatever failed, the careful answer is yes
-        log.warning("Could not read which apps run commands", exc_info=True)
-        return True
-    return apps == UNREAD or apps.front is Kind.COMMANDS or bool(known & apps.commands)
 
 
 def names(*several: Iterable[str]) -> frozenset[str]:

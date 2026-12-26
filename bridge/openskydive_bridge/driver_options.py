@@ -62,6 +62,12 @@ def plan_quick_clicks(env: Mapping[str, str] | None = None, system: str | None =
     return option if on else ""
 
 
+def unseen_click() -> str:
+    """How the driver may cut short what it does after a click that the bridge looks at itself: as in a plan, and on macOS
+    without the read after it."""
+    return UNSEEN if sys.platform == "darwin" and element_click_supported(UNSEEN) else plan_quick_clicks()
+
+
 def _source() -> Path | None:
     spec = importlib.util.find_spec("computer_use")  # the top-level package: nothing is imported
     if spec is None or not spec.submodule_search_locations:

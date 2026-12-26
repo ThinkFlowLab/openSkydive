@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .element_labels import own_words, tree_labels
-from .plan_steps import unusable, window_state
+from .plan_steps import tree_elements, unusable, window_state
 from .tree_lines import starts_with_number
 
 # As the driver writes the roles on each system, in the system's language where it leaves them so.
@@ -22,7 +22,7 @@ PRESSED = {
 # These only show or hold something: one with the name of a button does not make that button unclear.
 SHOWN = (
     "text", "static text", "heading", "image", "icon", "container", "group", "region", "pane", "panel", "frame", "window",
-    "standard window", "document", "document web", "html content", "scroll area", "section", "paragraph", "label", "tab group",
+    "standard window", "document", "document web", "web area", "html content", "scroll area", "section", "paragraph", "label", "tab group",
     "tab list", "page tab list", "文本", "静态文本", "标题", "图像", "滚动区", "html 内容",
 )
 FIELDS = ("text field", "text area", "text entry", "textfield", "文本栏", "文本框", "文本区域")
@@ -37,7 +37,7 @@ _WORDS = re.compile(
     r"(?= |$)(?: \((?P<states>[^()]*)\))?(?: (?P<name>.*))?", re.IGNORECASE | re.DOTALL)
 _ATTRIBUTES = re.compile(r"(?:^|, )[A-Z][A-Za-z ]*: .*", re.DOTALL)
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
-_OFF = frozenset({"disabled", "reported disabled"})
+_OFF = frozenset({"disabled", "reported disabled", "hidden"})
 _DROPPED = re.compile(r"""['"‘’“”«»「」『』.,:;!…·、。()\[\]{}\s]""")
 _HYPHEN = re.compile(r"(?<=\w)[-‐‑–—_](?=\w)")
 _WHOLE = re.compile(r"(?m)^Tree: full$")
@@ -45,6 +45,10 @@ _PARTLY = re.compile(r"\b(?:partial|incomplete|unavailable)\b")
 _TOKEN = re.compile(r"[^\s()\[\]|/,:;·—–-]+")
 _NO_SPACES = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 _MEMORY = re.compile(r" - [^-]+ - [\d.,]+ [KMG]B$")  # what a browser adds to the title of a tab now and then
+# Linux says so of every window, for the application is an object beside it that a read does not follow. It says so too when it
+# stops at 2000 objects.
+_BESIDE = "tree partial: Related objects remain unread within this node/depth/time budget."
+_SURELY_ALL = 1000
 _NOWHERE = re.compile(r"(?m)^Window bounds of element \d+ .*?\bunknown: ([\d–, ]+)")
 _SPAN = re.compile(r"(\d+)(?:–(\d+))?")
 
@@ -61,7 +65,7 @@ class Control:
     number: int  # the driver's, for as long as its session lasts
     kind: str  # a key of PRESSED, "shown", or "other" for what is typed into or has a role that is not known
     name: str  # as the app writes it
-    enabled: bool
+    enabled: bool  # and not said to be hidden
     on: bool | None  # whether a checkbox or a switch is ticked; None where the driver does not say
     selected: bool
 
@@ -93,7 +97,9 @@ def controls(tree: str) -> Iterator[Control]:
 
 def is_whole(tree: str) -> bool:
     """Whether the tree has the whole window, with no dialog in front of it. Only then is one match the only one."""
-    said = (line for line in tree.splitlines() if not starts_with_number(line.lstrip("+~ \t")))
+    said = [line for line in tree.splitlines() if not starts_with_number(line.lstrip("+~ \t"))]
+    if any(line.endswith(_BESIDE) for line in said) and len(tree_elements(tree)) < _SURELY_ALL:
+        said = [line for line in said if not line.endswith(_BESIDE)]
     return bool(_WHOLE.search(tree)) and not any(map(_PARTLY.search, said)) and unusable(window_state(tree)) is None
 
 

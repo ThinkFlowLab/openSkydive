@@ -11,7 +11,7 @@ from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
 from .code_loop import Cut, limited
 from .commands.aimed import Aimed
 from .controls import Control, controls
-from .driver_options import plan_quick_clicks
+from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text
 from .instant import MARKER_SENT, InstantStep, not_done
@@ -39,6 +39,8 @@ class AimedAgent(InstantAgent):
         command, heard = step.aim
         started = time.perf_counter()
         self._authorize, self._control = authorize, None
+        if await authorize.is_command_line(step.target.app, step.target.program or step.target.app):
+            raise WindowNotFound("unsure")
         seen = await self._look(step.code)
         found = command.find(seen.text, heard["name"], command.kind(heard)) if seen.ok else None
         self._run_log.mark("instant_looked", found=found is not None, ms=round((time.perf_counter() - started) * 1000, 1))
@@ -65,7 +67,7 @@ class AimedAgent(InstantAgent):
         done = self._worded(f"done.{command.done}", command.done_zh, step.cjk)
         sent = done if command.so is None else self._worded("done.notSeen", "已按下“{name}”，但 openSkydive 没能看到它发生变化。", step.cjk)
         dry, skipped = not_done(title, step.cjk)
-        quick = plan_quick_clicks()
+        quick = unseen_click()
         app = json.dumps(self._app, ensure_ascii=False)
         return replace(
             step, title=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,
