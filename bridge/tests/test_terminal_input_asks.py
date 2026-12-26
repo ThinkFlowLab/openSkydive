@@ -668,7 +668,10 @@ async def test_text_on_the_screen_cannot_give_a_terminals_id_another_name(names_
     assert steps.questions
 
 
-async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_about_while_no_terminal_is_open():
+async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_about_while_no_terminal_is_open(monkeypatch):
+    # The apps are read after the wait for a new app: that wait is not one in which another may have opened unseen.
+    monkeypatch.setattr(authorizer, "NEW_APP_S", 0.4)
+    monkeypatch.setattr(authorizer, "LOOK_AGAIN_S", 0.3)
     steps = in_terminal()
     code = 'app = computer.app("Google Chrome for Testing")\napp.element(7).type_text("milk")'
     assert await steps.step("Fill it in", code) == NOT_OPEN  # may be a closed terminal that this opens

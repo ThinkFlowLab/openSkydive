@@ -495,6 +495,7 @@ class Authorizer:
         self._told_app: Callable[[int], str | None] = lambda number: None
         self._session: Callable[[], object] = lambda: None
         self._apps_read: asyncio.Task | None = None  # the read of which apps run commands, on after its step gave up
+        self._apps_read_at = 0.0  # when the last read of them began
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
     async def __call__(
@@ -583,7 +584,6 @@ class Authorizer:
             return REPEAT_ENDED
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
-        looked = time.monotonic()
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
         untold, command = (command, None) if isinstance(command, str) else (None, command)
         numbers = element_numbers(code, names)
@@ -644,7 +644,7 @@ class Authorizer:
             if not await self._in_front(self._agent_app, settle=True):
                 return self._pointer_not_run(self._front())
         # An app may have opened a command line while a question or a pause was waited out: look once more.
-        if reading is not None and command is None and time.monotonic() - looked > LOOK_AGAIN_S:
+        if reading is not None and command is None and time.monotonic() - self._apps_read_at > LOOK_AGAIN_S:
             opened = (await self._runs_command(code))[1]
             if note := self.before_dispatch():
                 return note  # paused or steered while the apps were read: asking anew would take the step as a new one
@@ -790,6 +790,8 @@ class Authorizer:
         if not self._commands.reads_one:
             return await asyncio.wait_for(self._read_apps(), READ_APPS_S)
 
+        self._apps_read_at = time.monotonic()
+
         def read() -> tuple[Apps, str | None]:
             keys_app = self._name(self._keys_go_to)
             return self._commands.apps(reading, keys_app), keys_app
@@ -801,6 +803,7 @@ class Authorizer:
         found out about each program is kept, so the next one is quicker."""
         if self._apps_read is not None and not self._apps_read.done():
             await asyncio.shield(self._apps_read)  # begun for an earlier step: too old by now, but the next is quick
+        self._apps_read_at = time.monotonic()
         self._apps_read = asyncio.create_task(asyncio.to_thread(
             lambda: (self._commands.apps(), self._name(self._keys_go_to))))
         return await asyncio.shield(self._apps_read)
