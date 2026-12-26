@@ -55,7 +55,7 @@ from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .element_labels import _VERB, ElementLabels, _begins_with, _said, same_element, tree_labels
+from .element_labels import ElementLabels, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .mapping import OWN_TITLES_ZH
@@ -1310,6 +1310,11 @@ def _control(tree: str, name: str) -> list[str]:
     return re.findall(rf"(?:^|[|:]|^[+~\t ]+) ?(\d+) (?:button )?{re.escape(name)}(?= *(?:\||,|\(|$))", tree, re.I | re.M)
 
 
+def _said(name: str) -> str:
+    """A name as it is compared: Gemini leaves out marks that the list has ("Newsletter: five tools")."""
+    return " ".join(re.sub(r"[^\w\s+\-=/*×÷−%]", " ", name).lower().split())
+
+
 def _pressable(tree: str, name: str) -> list[str]:
     """The numbers of the tree's buttons, boxes, links and tabs with this name, whatever state they are in."""
     return list(dict.fromkeys(number for number, listed in _CONTROL_LINE.findall(tree) if _said(listed) == _said(name)))
@@ -1341,6 +1346,15 @@ _NO_TEXT = re.compile(r'[,)] Value: ""(?=,|$)')
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
 _TICKED = re.compile(r"^\[[^\]]*\] ")
+_VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
+# What a title may say after a control's name and still mean that control, not one row's: "Archive selected emails".
+_STILL_IT = re.compile(r"^(?: (?:the )?(?:label|button|checkbox|checkboxes|tick box|folder|tab|link|box|control)$"
+                       r"| (?:all|the selected|selected|the remaining|remaining)\b.*)?$", re.I)
+
+
+def _begins_with(said: str, name: str) -> bool:
+    rest = said[len(name):]
+    return said.startswith(name) and ((" " in name and rest[:1] in ("", " ")) or _STILL_IT.match(rest) is not None)
 
 
 def _named_control(title: str, tree: str) -> tuple[str, str] | None:
@@ -1615,6 +1629,8 @@ class LiveBrain:
         # brain hands one reply out over several of the agent's calls, so it, not the agent's call, plans.
         self.plan: Callable[[], None] | None = None
         self.opened: Callable[[str, int], None] = lambda name, app: None
+        self.by_number: Callable[[dict[str, str]], None] = lambda clicks: None
+        self._by_number: dict[str, str] = {}
         self._opened_as: dict[str, str] = {}
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
@@ -2165,6 +2181,7 @@ class LiveBrain:
                 if asks or ends_group(c["name"], c["args"]) or self._windows.get(self._app_of(c), 0) is None:
                     break
             calls, refusals = [], []
+            self._by_number = {}
             sequence = tuple(_action_key(c) for c in group)
             if sequence in self._banned and sequence in self._told:
                 # Asked for again without a look: the look is made for the model, and the actions may come after it.
@@ -2218,6 +2235,7 @@ class LiveBrain:
                     refusals.append((c, str(why)))
                 self._note_point(c, app, calls[-1]["args"]["code"] if calls and calls[-1]["id"] == c["id"] else None)
             if not refusals and calls:
+                self.by_number(self._by_number)
                 self._hold_all(twice, TICKED_ONCE)
                 cut = group[-1]
                 for c in acting + finish:
@@ -2491,9 +2509,10 @@ class LiveBrain:
     def _translated(self, call: dict, app: int | None, read: bool, before: Iterable[dict] = ()) -> dict:
         if self._unlisted and self._shared_name(app) is None:
             raise Refused(NO_LIST)
-        args = call["args"]
+        args, was = call["args"], call["args"]
         if call["name"] == "click":
             args = self._click_args(app, args)
+            was = args if args.get("element") is not None or is_right(args) else self._as_listed(app, was)
             if app in self._missed_points and args.get("at") is not None and args.get("element") is None:
                 # Allow one retry after the automatic look, but never a fourth identical miss.
                 if self._missed_points[app].get((self._windows.get(app, 0), _action_key(call)), 0) >= 3:
@@ -2501,7 +2520,7 @@ class LiveBrain:
         elif call["name"] == "look":
             args = self._look_args(app, args)
         # Mac checkboxes require AXPress (TaskOutcome checks the requested state before dispatch).
-        element = args.get("element")
+        element = was.get("element")
         row, box = rf"[+~\t ]*{element} ", r"(\[[ xX✓]\] checkbox )"
         rows = (re.search(rf"^{row}{box}?", tree, re.M) or re.search(rf"\|{row}{box}", tree) or re.search(rf"\|{row}{box}?", tree)
                 for tree in (kept.get(app, "") for kept in (self._newest, self._trees)))
@@ -2513,6 +2532,10 @@ class LiveBrain:
                  and not any(c["name"] in ("type", "key") and c["args"].get("element") in (None, element) for c in before))
         written = translate(call["name"], args, self._sizes.get(app), read=read,
                             window=self._windows.get(app, 0), mac_box=mac_box, field=field, empty=empty)
+        if element is not None and args.get("element") is None:
+            point, listed = (translate("click", given, self._sizes.get(app), read=False, window=self._windows.get(app, 0),
+                                       mac_box=mac_box)["code"].split("\n", 1)[1] for given in (args, was))
+            self._by_number[point] = "\n".join(filter(None, (self._by_number.get(point), listed)))
         if self._unlisted and call["name"] == "open":  # it is the look at a running app too: the whole tree
             written["code"] = translate("look", call["args"], None)["code"]
         return in_language(written, self._chinese)
@@ -2539,9 +2562,11 @@ class LiveBrain:
             raise Refused(SET_RIGHT)
         if found != args or app not in self._outdated:
             return found
-        now, *older = (self._asks({"name": "click", "args": given})
-                       for given in (args, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
-        return {**args, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else args
+        now, before = (self._asks({"name": "click", "args": given}) for given in (args, self._as_listed(app, args)))
+        return {**args, "title": STILL_ASKED.format(title=missing[:90])} if before and not now else args
+
+    def _as_listed(self, app: int | None, args: dict) -> dict:
+        return _as_titled(args, self._trees_given.get(app, ""))
 
     def _look_args(self, app: int | None, args: dict) -> dict:
         """A look's arguments, at the window the model chose in this app before when it names none.

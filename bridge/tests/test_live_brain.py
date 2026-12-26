@@ -4201,12 +4201,6 @@ def test_a_button_that_only_the_part_read_before_had_is_still_asked_about():
     assert ".element(" not in clicked["code"]
 
 
-def test_a_button_only_a_part_not_read_had_is_still_asked_about():
-    long = _shop(["\t900 button Confirm"]).replace("\t7 button Confirm", "\t7 text Paid")
-    clicked = _asked_in_a_window_not_listed((long, None), (NO_TREE, None))
-    assert ".element(" not in clicked["code"]
-
-
 def test_the_part_read_before_a_window_was_not_listed_counts_again_when_the_next_part_comes():
     clicked = _asked_in_a_window_not_listed((_shop([]), None), (NO_TREE.replace("3", "5"), None), (_shop([]), 2))
     assert ".element(7).click()" in clicked["code"]
@@ -4235,16 +4229,15 @@ def test_a_tick_box_that_only_what_changed_shows_is_a_tick_box():
     assert b._box_of(act(1, "click", app=1, element=9, title="Tick Agree")) == (1, 9)
 
 
-def test_only_a_window_that_is_not_listed_marks_a_step_as_one_that_may_submit():
+def test_a_button_that_only_a_part_not_read_had_does_not_mark_a_step_as_one_that_may_submit():
     b = brain([])
     b._sizes[1] = (100, 100)
     tree = _shop(["\t900 button Confirm"]).replace("\t7 button Confirm", "\t7 text Paid")
     b._labels.saw(tree)
-    b._keep_tree(1, tree)
     point = {"app": 1, "at": [500, 500], "title": "Confirm"}
-    assert b._click_args(1, point) == point
-    b._keep_tree(1, NO_TREE)
-    assert b._click_args(1, point)["title"] == "Confirm (may submit)"
+    for read in (tree, NO_TREE):
+        b._keep_tree(1, read)
+        assert b._click_args(1, point) == point
 
 
 def test_a_long_title_is_cut_before_it_is_marked():

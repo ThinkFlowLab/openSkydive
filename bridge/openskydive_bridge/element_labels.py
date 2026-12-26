@@ -53,14 +53,6 @@ MAX_VERDICTS = 20_000
 MADE_OF = 5  # how many variables a text may be put together through, one from another
 RISKY_PER_ELEMENT = 2
 _MARK = re.compile(LEAD)
-MAX_TITLE = 2_000
-_CONTROL = re.compile(r"^(?:\[[^\]]*\] )?(?:button|按钮|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
-                      r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I)
-_NOTE = re.compile(r" \((?:“|may submit\))")
-_PRESSES = re.compile(r"^(?:(?:点击|单击|双击|按下|点一下|选择|确认)\s*|(?:double[- ])?(?:click|tap|press):?(?: on)? (?:the )?(?:button )?)", re.I)
-_FIRST_WORD = re.compile(r"^(?!(?:don['’]?t|do|not|never|without)\b)\S+ (?:button )?", re.I)
-_BUTTON_AFTER = re.compile(r"按钮\W*$")
-_ALWAYS_BUTTONS = frozenset("save submit send overwrite replace 保存 另存为 存储 提交 发送 覆盖 替换 取代".split())
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
 _HEADING = re.compile(rf"^{HEADING}(?=\d+ )")
 _HEADING_ALONE = re.compile(r"^[A-Za-z][A-Za-z ]*(?: \[([^\]\n]*)\])?:\s*$")
@@ -268,6 +260,7 @@ class ElementLabels:
         self._current: set[int] | None = None  # the numbers seen since the driver last began anew; None: all of them
         self._app: dict[int, str] = {}  # the app of each number the gate asks about, where the read says one
         self._apps: set[str] = set()  # every app read in this driver session
+        self._by_number: dict[str, str] = {}
         self.highest = 0  # the highest number seen: how many the driver has given
 
     def renumbered(self, working: bool = False) -> None:
@@ -349,30 +342,18 @@ class ElementLabels:
                                      for seen in (self._task, self._earlier))
         return next((n for n, words in latest if words.startswith("button ") and text_inside(words) == number), None)
 
+    def stand_for(self, clicks: dict[str, str]) -> None:
+        self._by_number = clicks
+
+    def as_listed(self, code: str) -> str:
+        for point, element in self._by_number.items():
+            code = code.replace(point, element)
+        return code
+
     def of(self, code: str) -> str:
         """Every label the elements this code names had in the trees seen so far, one line each: what the code surely acts
         on, for a rule that stops a step without asking."""
         return self._lines(_written_numbers(code))
-
-    def titled(self, title: str) -> str:
-        listed: dict[str, dict[str, None]] = {}
-        for labels in chain.from_iterable(chain(seen.risky.values(), seen.words.values()) for seen in (self._task, self._earlier)):
-            for words in labels:
-                if control := _CONTROL.match(words):
-                    listed.setdefault(_said(re.sub(r" \d+$", "", control[1].strip())), {})[words] = None
-        if len(title) > MAX_TITLE:
-            return "\n".join(chain.from_iterable(listed.values()))
-        named: dict[str, None] = {}
-        for words in (_BUTTON_AFTER.sub("", part.strip()) for step in title.split("; ") for part in (step, _NOTE.split(step)[0])):
-            for said in map(_said, (words, _VERB.sub("", words), _PRESSES.sub("", words))):
-                named[said] = None
-                starts = (said[:end] for end in range(min(len(said), MAX_LABEL), 0, -1))
-                named[next((name for name in starts if name in listed and _begins_with(said, name)), "")] = None
-            named[_said(_FIRST_WORD.sub("", words))] = None
-        for name in named:
-            if name not in listed and name.removesuffix(" button") in _ALWAYS_BUTTONS:
-                listed[name] = {f"button {name}": None}
-        return "\n".join(chain.from_iterable(listed.get(name, ()) for name in named))
 
     def to_ask_about(self, code: str, possible: Iterable[int] = (), apps: set[str] | None = None) -> str:
         """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
@@ -422,22 +403,6 @@ class ElementLabels:
         """Whether this code (or ``numbers``, those it was found to act on) names an element last seen as an item of a
         menu or popup that belongs to a window."""
         return any(n in self._menu for n in [*_written_numbers(code), *numbers])
-
-
-def _said(name: str) -> str:
-    """A name as it is compared: Gemini leaves out marks that the list has ("Newsletter: five tools")."""
-    return " ".join(re.sub(r"[^\w\s+\-=/*×÷−%]", " ", name).lower().split())
-
-
-_VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
-# What a title may say after a control's name and still mean that control, not one row's: "Archive selected emails".
-_STILL_IT = re.compile(r"^(?: (?:the )?(?:label|button|checkbox|checkboxes|tick box|folder|tab|link|box|control)$"
-                       r"| (?:all|the selected|selected|the remaining|remaining)\b.*)?$", re.I)
-
-
-def _begins_with(said: str, name: str) -> bool:
-    rest = said[len(name):]
-    return said.startswith(name) and ((" " in name and rest[:1] in ("", " ")) or _STILL_IT.match(rest) is not None)
 
 
 def _written_numbers(code: str) -> list[int]:

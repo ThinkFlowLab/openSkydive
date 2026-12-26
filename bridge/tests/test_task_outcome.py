@@ -7,8 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 from openskydive_bridge import live_brain
-from openskydive_bridge.app_names import AppNames
-from openskydive_bridge.element_labels import ElementLabels
 from openskydive_bridge.task_outcome import TaskOutcome
 
 from openskydive_bridge import task_outcome
@@ -1027,90 +1025,3 @@ async def test_the_live_model_can_press_a_keypads_keys_by_name(monkeypatch, look
     press = ("press", {"names": ["1", "Add", "2", "Equals"], "title": "Add them"})
     await streamed(monkeypatch, "Add 1 and 2 in Calc", desk, *[LOOK] * looks, press)
     assert desk.pressed == [11, 20, 12, 21]
-
-
-AT_A_POINT = "app = computer.app(1)\napp.click(at=app.point((75, 68), window=1))"
-TWO_POINTS = "app = computer.app(1)\napp.click(at=app.point((20, 20), window=1))\n" + AT_A_POINT.split("\n")[1]
-RIGHT_THERE = AT_A_POINT.replace("click(", 'click(ClickOption(button="right"), ')
-NO_LIST = 'Window 1: "Note", App: "Notes"\nTree: deferred (18000 elements).'
-UNSAVED, UNSENT = "Fix the typo in note.txt, don't save it", "Fill in the form, don't send or submit it"
-EDITED, SAVED_TOO = "Type 'second line' in note.txt and close the editor", "Type 'second line' in note.txt and save it"
-
-
-async def judged(request, title, *names, code=AT_A_POINT, tasks=1):
-    said, known = [], (ElementLabels(), AppNames())
-    listed = 'Window 1: "Note", App: "Notes"\nTree: full\n0 window Note\n' + "\n".join(f"\t{n} {name}" for n, name in enumerate(names, 5))
-
-    async def script(emit, authorize):
-        known[0].new_task()
-        authorize.keep_names_of(*known)
-        for text in ([listed] if not said else []) + [NO_LIST]:
-            emit("tool_result", {"name": "computer_use", "result": {"content": [{"text": text}]}})
-        said.append(await authorize(title, code) if len(said) == tasks - 1 else None)
-        return "ok"
-
-    overlay = Overlay(Scripted(*[script] * tasks))
-    for n in range(tasks):
-        await overlay.send("start", task=f"t{n}", text=request, mode="act")
-        async with asyncio.timeout(5):
-            while len(said) <= n and not (asked := overlay.of("confirm")):
-                await asyncio.sleep(0)
-    found = "asked" if len(said) < tasks else "ran" if said[-1] is None else "refused" if "did not request" in said[-1] else said[-1]
-    if found == "asked":
-        await overlay.send("answer", task=asked[0].fields["task"], id=asked[0].fields["id"], allow=False)
-    await asyncio.wait_for(overlay.session._worker, 5)
-    await overlay.session.close()
-    return found
-
-
-@pytest.mark.parametrize("tasks", [1, 2])
-@pytest.mark.parametrize("request_, title, code, found", [
-    (EDITED, "Choose Save", AT_A_POINT, "asked"), (UNSAVED, "Choose Save", AT_A_POINT, "refused"), (UNSAVED, "Choose Save", RIGHT_THERE, "ran"),
-    (UNSAVED, "Choose Don't Save", AT_A_POINT, "asked"), (SAVED_TOO, "Choose Save", AT_A_POINT, "ran"), (SAVED_TOO, "Choose Replace", AT_A_POINT, "asked"),
-    (UNSAVED, "Click the name field; Click Save", TWO_POINTS, "refused"), (EDITED, "Click the name field; Click Save", TWO_POINTS, "asked"),
-    (UNSAVED, "Click Save (“Save”); Click the name field", TWO_POINTS, "refused")])
-async def test_a_click_by_point_is_judged_by_the_listed_button_its_title_names(request_, title, code, found, tasks):
-    assert await judged(request_, title, "button Save", "button Replace", "text field Name", code=code, tasks=tasks) == found
-
-
-@pytest.mark.parametrize("listed, title", [
-    *(("button Save", title) for title in (
-        "Save", "Click Save", "Tap on Save", "Confirm Save", "Push Save", "Pick Save", "Go to Save", "Double-click Save", "Click button Save", "Click: Save",
-        "Click [Save]", "Click «Save»", "Choose 'Save'", "Click the “Save” button", "Click Save (may submit)", "Click Save (may submit) (“Save”)",
-        "Click Save (“Save (“now”)”)", "Click (“Save”)", "Click x; " * 300 + "Click Save")),
-    ("button Save As…", "Click Save As…"), ("button Save PDF", "Click Save PDF"), ("button Save draft, Actions: AXPress", "Click Save draft"),
-    ("menu item Save Changes", "Click Save Changes button"), ("button Save 3", "Click Save"), ("按钮 保存", "点击“保存”按钮"), ("button 保存", "点击保存"),
-    ("button 保存草稿", "点击保存草稿")])
-async def test_a_title_that_names_a_listed_button_to_save_is_judged_as_that_button(listed, title):
-    assert await judged(UNSAVED, title, listed, "button Cancel") == "refused"
-
-
-@pytest.mark.parametrize("title", [
-    "Save dialog: click Cancel", "Save question: choose Don't Save", "Choose Don't Save", "Don't Save", "Click Save as type", "Click the save location list",
-    "点击保存类型", "选择保存位置", "不保存", "Click Saved searches", "Close without saving", "Click Cancel (“Save”)", "Click the point (may submit)", "Click Save As"])
-async def test_a_title_that_only_speaks_of_saving_is_no_button_to_save(title):
-    assert await judged(UNSAVED, title, "button Save", "button 保存", "link Save As", "text field Name") != "refused"
-
-
-@pytest.mark.parametrize("title, found", [
-    *((title, "refused") for title in ("Click Save", "Confirm Save", "Click the Save button", "Click the name field; Click Save", "点击保存", "点击“保存”按钮")),
-    *((title, "ran") for title in ("Click Save PDF", "Click Save folder", "Click Save as type", "选择保存位置"))])
-async def test_a_button_to_save_that_no_window_listed_is_known_by_its_plain_name(title, found):
-    assert await judged(UNSAVED, title, "button Open") == found
-
-
-async def test_the_longest_listed_name_is_the_one_that_a_title_means():
-    assert await judged(UNSAVED, "Click Save as template", "button Save as", "link Save as template") == "ran"
-
-
-async def test_text_at_the_point_does_not_hide_the_button_that_the_title_names():
-    assert await judged(UNSENT, "Click Send (“Send”)", "button Send", "button Submit") == "refused"
-
-
-def test_a_long_title_is_judged_at_once():
-    labels = ElementLabels()
-    labels.saw("Tree: full\n" + "\n".join(f"{n} button Name {n} of many" for n in range(4000)) + "\n4001 button Save")
-    begun = time.process_time()
-    for title in ("Click " + "(“a”)" * 24 + "x", " " * 1900 + "x", "“" * 1900 + "x", "Click a; " * 200, "Click " + "(“a”)" * 9000 + "x"):
-        assert ("button Save" in labels.titled(title)) is (len(title) > 2000)
-    assert time.process_time() - begun < 2

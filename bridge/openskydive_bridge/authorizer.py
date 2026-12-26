@@ -975,7 +975,8 @@ class Authorizer:
                 if why := outcome.refusal(step.code, step.labels):
                     return f"{why} For another control, name the control again in the same step."
                 asking += outcome.asking
-        why = outcome.refusal(code, self._labels.of(code), title, self._labels.titled(title) if _AT_A_POINT.search(code) else "")
+        listed = self._labels.as_listed(code)
+        why = outcome.refusal(listed, self._labels.of(listed), title)
         outcome.asking = list(dict.fromkeys(asking + outcome.asking))
         return why
 

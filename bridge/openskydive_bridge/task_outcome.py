@@ -565,7 +565,7 @@ class TaskOutcome:
         asked = Message("ask.named", action=actions, step=title)
         return asked.worded(f"{'和'.join(_NAMES[a] for a in self.asking)} （{title}）") if self.chinese else asked
 
-    def refusal(self, code: str, labels: str, title: str = "", titled: str = "") -> str | None:
+    def refusal(self, code: str, labels: str, title: str = "") -> str | None:
         self.asking = []
         if len(code) <= 16000 and is_input(code):
             self._cancelled = _CANCELS.search(f"{labels}\n{code}") is not None
@@ -603,8 +603,6 @@ class TaskOutcome:
                 if node.func.attr == "element" and node.args and isinstance(node.args[0], ast.Constant):
                     arg = str(node.args[0].value)
                     actions.update(self.actions.get(arg) or _actions(arg, self.save_requested))
-                elif node.func.attr == "click" and not _right(node) and any(word.arg == "at" for word in node.keywords):
-                    actions.update(action for _, name in _BUTTON.findall(titled) for action in _actions(name, self.save_requested))
                 elif node.func.attr == "press_key":
                     key = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "key"), None)
                     if isinstance(key, ast.Constant) and _SAVE_KEY.fullmatch(str(key.value)):

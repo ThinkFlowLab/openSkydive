@@ -298,6 +298,7 @@ class JiuwenAgent(RealAgent):
         if isinstance(brain, live_brain.LiveBrain):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
             brain.opened = self._pictures.also
+            brain.by_number = self.ledger.labels.stand_for
             self._model_run_over = brain.run_over
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, self._said_whose(data)))
