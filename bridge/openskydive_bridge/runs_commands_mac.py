@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
+from xml.parsers.expat import ExpatError
 
 from .foreground import OWN_BUNDLE_ID
 from .runs_commands import Apps, Kind, names
@@ -28,6 +29,11 @@ _TIMEOUT = 2.0
 _SHOWN = re.compile(r'^\s*\d+\) "(.*)" ASN:', re.M)
 _PATH = re.compile(r'bundle path="([^"]+)"|"LSBundlePath"\s*=\s*"([^"]+)"')
 
+_XML_LINE = re.compile(r"\A\s*<\?xml[^>]*\?>")
+_OLDER_FORM = re.compile(r'"?CFBundle(?:Display)?Name"?\s*=\s*"([^"]+)"')
+# What plistlib raises for broken files: a wrong value or date, an encoding or a place that is not there, endless nesting.
+_UNREADABLE = (ValueError, AttributeError, TypeError, LookupError, RecursionError, ExpatError)
+
 
 @dataclass(frozen=True)
 class Bundle:
@@ -36,60 +42,75 @@ class Bundle:
     names: frozenset[str] = field(default_factory=frozenset)
     shell: bool = False  # tells macOS that it runs executables
     developer: bool = False  # tells macOS that it is a developer tool
+    unread: bool = False  # what it tells macOS cannot be read, so it may be a shell
 
     @property
     def runs_input(self) -> bool:
-        return self.shell or self.id.casefold() in MAC_RUNS_SCRIPTS
+        return self.shell or self.unread or self.id.casefold() in MAC_RUNS_SCRIPTS
 
 
 def bundle(path: str) -> Bundle:
     """An app's names, in every language it has one, and what it says it is."""
     contents = Path(path, "Contents")
-    try:
-        info = plistlib.loads((contents / "Info.plist").read_bytes())
-    except (OSError, ValueError, plistlib.InvalidFileException):
-        return Bundle(path, names=names([path, Path(path).name]))
-    if not isinstance(info, dict):
-        info = {}
+    raw = _bytes(contents / "Info.plist")
+    table = _table(raw)
+    info = table or {}
     shown = [info.get(key) for key in ("CFBundleName", "CFBundleDisplayName", "CFBundleIdentifier")]
     shown += _translated(contents / "Resources")
     types = info.get("CFBundleDocumentTypes")
     shell = any(isinstance(kind, dict) and kind.get("CFBundleTypeRole") == "Shell"
                 and _executables(kind) for kind in (types if isinstance(types, list) else []))
-    return Bundle(path, str(info.get("CFBundleIdentifier") or ""),
+    return Bundle(path, next(iter(_strings(info.get("CFBundleIdentifier"))), ""),
                   names([path, Path(path).name], [n for n in shown if isinstance(n, str)]), shell,
-                  info.get("LSApplicationCategoryType") == "public.app-category.developer-tools")
+                  info.get("LSApplicationCategoryType") == "public.app-category.developer-tools", bool(raw) and table is None)
+
+
+def _strings(value: object) -> list[str]:
+    """The strings in a list from a property list, or the one that stands in its place. Anything else is left out."""
+    return [one for one in (value if isinstance(value, list) else [value]) if isinstance(one, str)]
 
 
 def _executables(kind: dict) -> bool:
-    types, endings = kind.get("LSItemContentTypes") or [], kind.get("CFBundleTypeExtensions") or []
+    types, endings = _strings(kind.get("LSItemContentTypes")), _strings(kind.get("CFBundleTypeExtensions"))
     return "public.unix-executable" in types or "command" in endings or "tool" in endings
 
 
-def _translated(resources: Path) -> list:
-    found = []
+def _bytes(file: Path) -> bytes:
     try:
-        table = plistlib.loads((resources / "InfoPlist.loctable").read_bytes())
-        found += [one.get(key) for one in table.values() if isinstance(one, dict)
-                  for key in ("CFBundleName", "CFBundleDisplayName")]
-    except (OSError, ValueError, AttributeError):
-        pass
+        return file.read_bytes()
+    except OSError:
+        return b""
+
+
+def _text(raw: bytes) -> str:
+    return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", errors="replace")
+
+
+def _table(raw: bytes) -> dict | None:
+    """A property list's table, or None when it cannot be read: these are other people's files."""
+    try:
+        table = plistlib.loads(raw)
+    except _UNREADABLE:
+        try:  # XML whose first line names another encoding than it has, as iTerm's UTF-16 file that says UTF-8
+            table = plistlib.loads(_XML_LINE.sub("", _text(raw)).encode(), fmt=plistlib.FMT_XML)
+        except _UNREADABLE:
+            return None
+    return table if isinstance(table, dict) else None
+
+
+def _translated(resources: Path) -> list:
+    languages = _table(_bytes(resources / "InfoPlist.loctable")) or {}
+    tables = [one for one in languages.values() if isinstance(one, dict)]
+    found = []
     try:
         folders = list(resources.glob("*.lproj/InfoPlist.strings"))
     except OSError:
         folders = []
     for strings in folders:
-        try:
-            raw = strings.read_bytes()
-        except OSError:
-            continue
-        try:
-            table = plistlib.loads(raw)
-            found += [table.get("CFBundleName"), table.get("CFBundleDisplayName")]
-        except (ValueError, AttributeError):  # the older text form
-            text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", errors="replace")
-            found += re.findall(r'"?CFBundle(?:Display)?Name"?\s*=\s*"([^"]+)"', text)
-    return found
+        raw = _bytes(strings)
+        tables.append(_table(raw) or {})
+        found += _OLDER_FORM.findall(_text(raw))
+    return found + [one.get(key) for one in tables for key in ("CFBundleName", "CFBundleDisplayName")]
 
 
 def with_terminal(table: str) -> set[str]:

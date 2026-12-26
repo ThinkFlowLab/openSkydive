@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCALES } from "../src/i18n";
-import { farthest, NOW, overruns, SCREENS, visible, type Screen, type Tag, stopGone } from "./screens";
+import { farthest, NOW, overruns, SCREENS, visible, type Screen, type Tag, stopGone, tooThick } from "./screens";
 
 const OTHERS = LOCALES.map(([tag]) => tag).filter((tag) => tag !== "en");
 
@@ -101,4 +101,12 @@ describe("words that leave their box", () => {
     expect(farthest([{ left: 98, right: 150 }, { left: 150, right: 207 }], box)).toBe(7);
     expect(farthest([{ left: 110, right: 150 }], box)).toBe(0);
   });
+});
+
+it("finds an icon whose line grew with it, and none whose line keeps its width", () => {
+  const thick = (strokeWidth: string, vectorEffect: string) => [12, 15, 21].map((width) => tooThick({ strokeWidth, vectorEffect }, width));
+  expect(thick("1.6px", "none")).toEqual([false, true, true]);
+  expect(thick("1.7px", "non-scaling-stroke")).toEqual([false, false, false]);
+  expect(thick("1.8px", "non-scaling-stroke")).toEqual([false, false, false]);
+  expect(thick("1.9px", "non-scaling-stroke")).toEqual([true, true, true]);
 });
