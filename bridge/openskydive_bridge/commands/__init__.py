@@ -6,12 +6,12 @@ local command through ``local_agent.py``."""
 
 import re
 
-from . import answers, pages, scroll, sound, tabs, text, zoom
+from . import answers, pages, scroll, sound, tabs, text, websites, zoom
 from .local import Local
 from .shortcut import Shortcut
 
 GROUPS = (tabs, pages, scroll, text, zoom)
-LOCAL_GROUPS = (sound, answers)
+LOCAL_GROUPS = (sound, answers, websites)
 ALL: dict[str, Shortcut] = {command.action: command for group in GROUPS for command in group.COMMANDS}
 LOCAL: dict[str, Local] = {command.action: command for group in LOCAL_GROUPS for command in group.COMMANDS}
 

@@ -281,6 +281,13 @@ These commands run on your computer without calling a model when the window in f
 - **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
 - **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
+These commands need no window:
+
+- **Sound**: `louder`, `quieter`, `volume 40`, `mute`, `unmute`, `大声点`, `小声点`, `音量调到 40`, `静音`, `取消静音`.
+- **Answers**: `what time is it?`, `what's the date?`, `what is 12 times 7?`, `15% of 80`, `5 miles in km`, `现在几点`, `今天星期几`.
+- **Websites**: `open YouTube`, `open GitHub`, `open example.com`, `google best pizza in Rome`, `search YouTube for lofi`, `打开知乎`,
+  `在 B 站搜索猫`, `百度一下天气`. They open in your default browser. `search for cats` names no site and goes to the model.
+
 The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results.
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.

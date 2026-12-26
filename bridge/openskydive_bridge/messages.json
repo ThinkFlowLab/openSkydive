@@ -321,7 +321,9 @@
     "volume": "Set the volume",
     "mute": "Mute the sound",
     "unmute": "Unmute the sound",
-    "answer": "Answer"
+    "answer": "Answer",
+    "openSite": "Open a website",
+    "searchSite": "Search a website"
   },
   "done": {
     "done": "Done",
@@ -389,7 +391,9 @@
     "cannot": "This computer could not do it: {title}.",
     "time": "It is {clock}.",
     "date": "Today is {date}.",
-    "result": "{result}."
+    "result": "{result}.",
+    "siteOpened": "Opening {page} in your browser.",
+    "siteSearched": "Searching {site} in your browser."
   },
   "undo": {
     "putBack": "Put back the text in {fields}.",

@@ -72,7 +72,7 @@ COMMANDS = (
     Local(
         "volume",
         sentence(rf"(?:set |turn |put )?(?:the )?volume (?:to |at )?{_NUMBER.format('a')}(?: ?%| percent)?",
-                 rf"(?:把)?(?:音量|声音)(?:调|设|开)?(?:到|为|成)?(?:百分之)?{_NUMBER.format('b')}%?"),
+                 rf"(?:把)?(?:音量|声音)(?:调|设|开)?(?:到|为|成)? ?(?:百分之)?{_NUMBER.format('b')}%?"),
         Reply(Message("step.volume"), "调整音量"), _to, acts=True,
     ),
     Local("mute", sentence(r"mute(?: (?:the )?(?:sound|volume|computer|speakers?))?|turn (?:the )?sound off|turn off (?:the )?sound",

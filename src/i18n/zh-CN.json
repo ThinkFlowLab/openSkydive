@@ -1201,7 +1201,9 @@
       "volume": "调整音量",
       "mute": "静音",
       "unmute": "取消静音",
-      "answer": "回答"
+      "answer": "回答",
+      "openSite": "打开网站",
+      "searchSite": "搜索网站"
     },
     "done": {
       "done": "已完成",
@@ -1269,7 +1271,9 @@
       "cannot": "这台电脑无法完成：{title}。",
       "time": "现在是 {clock}。",
       "date": "今天是 {date}。",
-      "result": "{result}。"
+      "result": "{result}。",
+      "siteOpened": "正在浏览器中打开 {page}。",
+      "siteSearched": "正在浏览器中搜索 {site}。"
     },
     "undo": {
       "putBack": "已恢复 {fields} 中原来的文字。",

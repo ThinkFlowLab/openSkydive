@@ -1,5 +1,6 @@
 # The instant commands (no model) in a real Chrome on a real Linux, Windows and macOS desktop: qa/live/instant_browser.py.
 # The bridge runs as the app starts it. A stand-in takes the model's place and counts requests: no key, no paid call.
+# qa/live/instant_computer.py then tries the commands that need no window.
 # It also runs on drafts, which is where a new command is tried out, and once a day, as Chrome and the systems change.
 name: instant-browser
 
@@ -45,6 +46,17 @@ jobs:
       - run: |
           xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
             'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/instant_browser.py --no-sandbox --out "$RUNNER_TEMP/instant"'
+      # A sound output that plays to nobody, and Chrome for links, without its welcome.
+      - if: ${{ !cancelled() }}
+        env:
+          XDG_CURRENT_DESKTOP: GNOME
+        run: |
+          sudo apt-get install -y -qq pulseaudio wmctrl xdg-utils
+          xdg-mime default google-chrome.desktop x-scheme-handler/https x-scheme-handler/http
+          mkdir -p ~/.config/google-chrome && touch "$HOME/.config/google-chrome/First Run"
+          xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
+            'openbox & pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink; sleep 1
+             bridge/.venv/bin/python -u qa/live/instant_computer.py --out "$RUNNER_TEMP/instant"'
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -61,6 +73,11 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
       - run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\instant"
+      # Edge opens the links here. Without the policy its welcome pages come first.
+      - if: ${{ !cancelled() }}
+        run: |
+          reg add HKLM\SOFTWARE\Policies\Microsoft\Edge /v HideFirstRunExperience /t REG_DWORD /d 1 /f
+          bridge\.venv\Scripts\python.exe -u qa\live\instant_computer.py --out "$env:RUNNER_TEMP\instant"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -80,6 +97,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
       - run: bridge/.venv/bin/python -u qa/live/instant_browser.py --out "$RUNNER_TEMP/instant"
+      - if: ${{ !cancelled() }}
+        run: bridge/.venv/bin/python -u qa/live/instant_computer.py --out "$RUNNER_TEMP/instant"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
