@@ -12,8 +12,10 @@ from pathlib import Path
 
 from PIL import Image
 from openskydive_bridge.redact import Redactor
+from openskydive_bridge.window_frames import RULERS
 
 RERECORD = "大模型看到的内容变了，需要用真模型重录"
+BLANK = "a screenshot is blank, every pixel in it has the same colour"
 
 
 BROWSER = "application:<demo-browser>"
@@ -59,6 +61,17 @@ def portable_args(req, fn):
     return args.replace(ids[0], BROWSER)
 
 
+class BlankScreenshot(ValueError):
+    pass
+
+
+def is_blank(image):
+    """Whether a window's picture shows nothing, without the rulers that the driver draws on its right and bottom."""
+    width, height = image.width - RULERS[0], image.height - RULERS[1]
+    window = image.crop((0, 0, width, height)) if width > 0 and height > 0 else image
+    return all(low == high for low, high in window.convert("RGB").getextrema())
+
+
 def normalize(value, driver=False):
     if isinstance(value, list):
         return [normalize(v, driver) for v in value]
@@ -69,6 +82,8 @@ def normalize(value, driver=False):
             if not url.startswith("data:image/"):
                 raise ValueError("expected an inline screenshot")
             with Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1], validate=True))) as im:
+                if is_blank(im):
+                    raise BlankScreenshot(BLANK)
                 return {"pixels": im.size}
         return {k: normalize(v, driver) for k, v in value.items()}
     if isinstance(value, str):
@@ -150,7 +165,12 @@ class Tape:
                 self.error = "unsafe response, cassette discarded"
                 return
             sse = "event-stream" in ctype
-            self.rows.append(dict(fingerprint=fingerprint(req), sse=sse, reply=clean_reply(reply, sse, len(self.rows), req)))
+            try:
+                seen = fingerprint(req)
+            except BlankScreenshot:
+                self.error = f"{BLANK}, cassette discarded"
+                return
+            self.rows.append(dict(fingerprint=seen, sse=sse, reply=clean_reply(reply, sse, len(self.rows), req)))
 
     def finish(self):
         with self.lock:
@@ -163,6 +183,7 @@ class Tape:
 
     def next(self, req):
         with self.lock:
+            why = RERECORD
             try:
                 row = self.rows[self.index]
                 if not self.error and row["fingerprint"] == fingerprint(req):
@@ -170,9 +191,11 @@ class Tape:
                         row = {**row, "reply": row["reply"].replace(BROWSER, browser_id(req))}
                     self.index += 1
                     return row
+            except BlankScreenshot:
+                why = BLANK
             except (IndexError, KeyError, TypeError, ValueError, OSError):
                 pass
-            self.error = f"{RERECORD} ({self.path.stem}, request {self.index + 1})"
+            self.error = f"{why} ({self.path.stem}, request {self.index + 1})"
 
 
 def replay_handler(tape, *, delay=0):
