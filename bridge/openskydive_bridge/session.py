@@ -705,6 +705,13 @@ class Session:
             if self._brain_must_stop():
                 self._run.failed(RuntimeError(BRAIN_PRIVATE))
                 await self._halt()
+        await self._forget_what_was_read(command.on)
+
+    async def _forget_what_was_read(self, private: bool) -> None:
+        """The driver of the app's agent is kept between tasks, with the windows they read: it begins anew."""
+        chosen = getattr(self._agent, "private_mode", None)
+        if callable(chosen):
+            await chosen(private)
 
     def _brain_must_stop(self) -> bool:
         """Whether a task runs with a realtime brain, which Private mode ends."""

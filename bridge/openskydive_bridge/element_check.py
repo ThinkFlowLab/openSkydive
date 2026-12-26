@@ -29,6 +29,8 @@ import time
 from dataclasses import replace
 from typing import Any, Awaitable, Callable
 
+from .element_numbers import element_numbers
+from .gate import is_input
 from .element_labels import same_element, text_inside, tree_labels
 from .id_ledger import STALE_IDS
 from .code_loop import INPUT_CALL_LIMIT
@@ -38,6 +40,11 @@ from .plan_steps import app_handle, read_code
 
 RECHECK_AFTER = 0.2  # seconds: a yes slower than this (a question, a pause) is followed by a second read
 LOOK_TITLE = "Check the app"
+# For a number that no tree given to this conversation shows, where the call does not write out the app or the window: neither
+# the labels nor a read can say what it is. Written out, openSkydive reads the element itself before the call.
+UNNAMED = ("Not run: nothing you were given shows element {number}, and this call does not write out where it is. Write the app, "
+           "and the window if it needs one, in this call, as in computer.app(\"its name\").element({number}), or read the app "
+           "again and use a number it shows.")
 # All the check's reads for one call, before the question or after the yes, together: a call that acts is cut at
 # code_loop's INPUT_CALL_LIMIT too. Past it, an element not yet read is taken as unreadable: the call does not run.
 READ_BUDGET = INPUT_CALL_LIMIT
@@ -103,6 +110,14 @@ class ElementCheck:
         self._around = around or (lambda number: None)
         self.given_back, self._mark, self.clock, self.stale, self.names = given_back, mark, clock, stale, names
         self.stale_note, self.admitted = stale_note, admitted
+
+    def unnamed(self, code: str, aims: list[Target], names: dict) -> str | None:
+        """The note for an input step on an element that was never shown and cannot be read here (``UNNAMED``), or None."""
+        if not is_input(code):
+            return None
+        read = {target.number for target in aims}
+        unknown = sorted(n for n in element_numbers(code, names).possible - read if not self._known(n))
+        return UNNAMED.format(number=unknown[0]) if unknown else None
 
     async def before(self, aims: list[Target]) -> tuple[str | None, dict[Target, list[str]]]:
         """The note the model is told in the call's place, or None and what each element shows now."""

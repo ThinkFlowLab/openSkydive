@@ -35,6 +35,7 @@ from enum import Enum
 from functools import reduce
 from typing import Callable, Iterable, Mapping
 
+from .app_names import AppNames
 from .messages import Message
 from .code_apps import FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
 
@@ -154,7 +155,7 @@ class CommandInput:
         self._scrub = scrub
         self._words_of = words_of  # the labels an element number had
         self._apps = CodeApps()
-        self._ids: dict[str, str | None] = {}  # the driver's id of an open app: its name, None when two were given
+        self.names = AppNames()  # of the driver's ids; the Authorizer's own, where it has one
         # An open app by the driver's name for it, which the system may not know it by: the titles of its windows, as
         # last read. The system lists the window under the same title, so it tells what the app is.
         self._titles: dict[str, frozenset[str]] = {}
@@ -179,7 +180,7 @@ class CommandInput:
         titles: dict[str, set[str]] = {}
         for number, title, name, _, selector in _WINDOW.findall(text):
             title, name = _unquoted(title), _unquoted(name)
-            self._ids[selector] = name if self._ids.get(selector, name) == name else None
+            self.names.saw(selector, name)
             for called in {name, asked} - {None, ""}:
                 titles.setdefault(plain(called), set()).update(names([title or ""]))
                 self._windows[plain(called), int(number)] = plain(title or "")
@@ -305,7 +306,7 @@ class CommandInput:
         return frozenset(self._named(app) if isinstance(app, App) else app for app in self._reached(site, reading))
 
     def _named(self, app: App) -> App:
-        return App(self._ids.get(app.selector) or app.selector)
+        return App(self.names.of(app.selector) or app.selector)
 
     def _reached(self, site: Site, reading: Reading) -> frozenset:
         """Keys through ``computer`` may reach any app the code has in hand (reading one or giving it the focus may
@@ -414,7 +415,7 @@ class CommandInput:
         kind = _kind(app, apps)
         if kind is not Kind.UNLISTED:
             return kind
-        if apps == UNREAD or self._ids.get(app.selector, "") is None:  # the id was given two names
+        if apps == UNREAD or self.names.unsure(app.selector):  # the id was given two names
             return Kind.COMMANDS
         titles = self._titles.get(plain(app.selector))
         if titles is None:

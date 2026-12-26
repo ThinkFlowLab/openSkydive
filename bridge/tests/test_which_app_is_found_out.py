@@ -123,7 +123,10 @@ def looks_with(run, shown, told=lambda number: {1: "explorer", 3: "notepad", 11:
         looks.append(code)
         answer = shown(code)
         return answer if isinstance(answer, str) else Reply(*answer)
-    run.step.reads_with(look, told)
+    for number in (1, 3, 11):
+        if told(number):
+            run.step._apps.tell(number, told(number))  # noqa: SLF001
+    run.step.reads_with(look)
     return looks
 
 
@@ -204,19 +207,18 @@ async def test_the_agent_hands_a_run_its_look_and_the_names_the_model_was_given(
     agent, given = RealAgent({}), []
 
     class Authorize:
-        def reads_with(self, look, told_app, session):
-            given.extend((look, told_app, session))
+        def reads_with(self, look, renewed):
+            given.extend((look, renewed))
             raise RuntimeError("enough")
 
     agent.ledger.given(LIST, EVERY)
     agent._built = lambda: asyncio.sleep(0)  # noqa: SLF001
     with pytest.raises(RuntimeError, match="enough"):
         await agent.run("Go on", "c", lambda *_, **__: None, Authorize())
-    look, told, session = given
-    assert look == agent._bridge_look and told(3) == "notepad" and told(99) is None  # noqa: SLF001
-    before = session()
+    look, renewed = given
+    told = agent.ledger.app_names.told
+    assert look == agent._bridge_look and told(3) == "notepad" and told(99) is None and renewed == agent._driver_renewed  # noqa: SLF001
     agent.ledger.renew()
-    assert session() != before
     assert told(3) == "notepad"  # the model still has that number after a reset of the driver
     agent.ledger.new_conversation()
     assert told(3) is None
@@ -272,7 +274,7 @@ async def test_a_read_of_the_check_ends_at_once_with_a_pause(computer, ends):
         except asyncio.CancelledError:
             cut.append(code)
             raise
-    run.step.reads_with(look, lambda number: None)
+    run.step.reads_with(look)
     step = asyncio.create_task(run.step("Go on", 'computer.app("Paint").type_text("1")'))
     await asyncio.sleep(0.05)
     began = time.monotonic()
@@ -336,15 +338,16 @@ async def test_an_app_that_cannot_be_read_is_told_as_that(computer):
 
 
 async def test_a_number_ends_when_the_connection_resets_the_worker_by_itself(computer):
-    run, session = await listed(computer()), [0]
+    run, resets = await listed(computer()), []
     assert await go(run, 'computer.app(3).type_text("1")') is None
 
     async def look(code):
         return Reply(False, "")
-    run.step.reads_with(look, lambda number: "notepad", lambda: session[0])
+    apps = run.step._apps  # noqa: SLF001
+    run.step.reads_with(look, lambda: apps.renumbered(working=True) if resets.pop() else None)
+    resets += [True, False, False]
     await listed(run)
     assert await go(run, 'computer.app(3).type_text("1")') is None
-    session[0] = 1
     assert (await go(run, 'computer.app(3).type_text("1")')).startswith("Not run: app number 3")
 
 

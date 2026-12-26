@@ -115,7 +115,9 @@ async def test_with_numbers_this_task_has_not_listed_every_step_runs_too(tmp_pat
     async def look(code):
         assert code == LIST
         return Reply(True, EVERY)
-    run.step.reads_with(look, {1: "explorer", 3: "notepad", 11: "计算器"}.get if told else lambda number: None)
+    for number, called in ({1: "explorer", 3: "notepad", 11: "计算器"} if told else {}).items():
+        run.step._apps.tell(number, called)  # noqa: SLF001
+    run.step.reads_with(look)
     for code in TASKS[name][0]:
         assert await go(run, code, name) is None
     assert run.questions == []
@@ -137,7 +139,7 @@ async def explorer(folder, terminal=False):
         if code == LIST:
             return Reply(True, EVERY.replace("app=1 ", "app=21 "))
         return Reply(True, SHOWN)
-    run.step.reads_with(look, lambda number: None)
+    run.step.reads_with(look)
     run.computer._shortcuts = [("Mes dossiers", str(folder / "explorer.exe"), False)]  # noqa: SLF001
     run.computer._scan_start_menu = lambda: None  # noqa: SLF001
     return run
