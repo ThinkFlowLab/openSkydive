@@ -820,6 +820,11 @@ _HAS_CLOSED = re.compile(r"^Window \d+ (?:has closed|is not a window of this app
 _WINDOW_GONE = re.compile(r"^ComputerUseError: [^\n]*(?:Window identity no longer exists|working window lifetime ended|"
                           r"window does not belong to this App)", re.M)
 
+_APP_CLOSED = re.compile(r"^ComputerUseError: (?:inspect|read) \[[^\]\n]*\]: [^\n]*(?:application is no longer (?:in the directory|running)|"
+                         r"target process exited)", re.M)
+APP_CLOSED = ("Sent. The app has closed since, so it has no window left to read. If the task needed that, go on or finish. If not, "
+              "call apps to see what is open.")
+
 
 def _look(window: int | None) -> str:
     return LOOK if window is None else f"app.read(view=\"both\", window={window}, full=True)"
@@ -1068,6 +1073,11 @@ def _whole_list(text: str) -> bool:
 
 def window_closed(text: str) -> bool:
     return _HAS_CLOSED.search(text) is not None
+
+
+def _app_closed_after(text: str) -> bool:
+    closed = _APP_CLOSED.search(text)
+    return closed is not None and went_through(text[:closed.start()])
 
 
 def _paste_unsure(text: str) -> bool:
@@ -2770,7 +2780,7 @@ class LiveBrain:
                 # One call for several of the model's actions: each answered, the last with the result itself.
                 members = self._members.pop(m["tool_call_id"])
                 text = text_of(parts)
-                through = went_through(text) or closed_after(text)
+                through = went_through(text) or closed_after(text) or self._closed_the_app(members, text)
                 for member in members[:-1]:
                     if member in self._pending:
                         await self._result(member, "Action [dispatched]" if through else FUSED_FAILED, [], [])
@@ -2849,6 +2859,9 @@ class LiveBrain:
         if name not in ("look", "apps", "wait", "open", WATCH):
             self._acted = went_through(text) or closed_after(text)
         self._acted = self._acted or _paste_unsure(text)
+        if self._closed_the_app(group or [call_id], text):
+            text = APP_CLOSED
+            self._chosen.pop(app, None)
         if closed_after(text) and "ComputerUseError" in text:
             text = _UNCONFIRMED.sub("Sent.", text)
         if name == "apps":
@@ -2881,6 +2894,9 @@ class LiveBrain:
             for b64 in pictures:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
+
+    def _closed_the_app(self, call_ids: list[str], text: str) -> bool:
+        return _app_closed_after(text) and self._ran(text, call_ids) >= len(call_ids)
 
     def _check_failed(self, call_id: str, text: str) -> bool:
         return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text

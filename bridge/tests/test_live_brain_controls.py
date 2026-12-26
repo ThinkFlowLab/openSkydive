@@ -1049,3 +1049,48 @@ def test_the_steps_that_a_new_driver_session_dropped_are_not_taken_for_done():
     history += result(ask(b, history).calls[0]["id"], "Applications (1):\n[app=1 'Notes' (running)]")
     history += result(ask(b, history).calls[0]["id"], "Window 0\nTree: full\n5 [x] checkbox Row")
     assert ask(b, history).text == "Ticked" and live_brain.STOPPED_EARLY in str(sent())
+
+
+APP_GONE = ("Pointer sequence sent; read to verify its effect.\nApp: \"gedit\".\nCurrent window: unknown\nTree: not expanded; no unique observation window was "
+            "selected.\nComputerUseError: inspect [application:a7e5]: The observed running application is no longer in the directory.\nEffect: none")
+
+
+@pytest.mark.parametrize("said, told", [
+    (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}", True),
+    (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("application is no longer in the directory", "the selected window's application is no longer running"), True),
+    (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("The observed running application is no longer in the directory", "The target process exited").replace("inspect [", "read ["), True),
+    (APP_GONE, False), (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("inspect [", "click ["), False),
+    (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("The observed running application is no longer in the directory", "The window did not answer"), False)])
+def test_the_model_is_told_that_the_app_closed_after_its_action_and_not_an_error(said, told):
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, element=7, title="Close it")], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Close the editor"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 1\nTree: full\n7 button Close", png(100, 100))
+    history += result(ask(b, history).calls[0]["id"], said)
+    b._chosen[1] = 1
+    ask(b, history)
+    assert (1 in b._chosen) is not told
+    answer = next(s[2] for s in sent() if s[0] == "output" and s[1] == "c2")
+    assert (answer == live_brain.APP_CLOSED) is told and ("ComputerUseError" in answer) is not told
+
+
+@pytest.mark.parametrize("ran", [1, 2])
+def test_a_group_that_closed_the_app_too_early_is_not_told_as_done(ran):
+    b = gemini([[act(1, "look", app=1)], [act(2, "steps", app=1, actions=[{"do": "click", "element": n, "title": f"Press {n}"} for n in (7, 8)])],
+                *[[act(n, "finish", answer="Done")] for n in (3, 4, 5)]])
+    history = [SYSTEM, {"role": "user", "content": "Close the editor"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 1\nTree: full\n7 button Next\n8 button Close", png(100, 100))
+    call = ask(b, history).calls[0]
+    sent_lines = "\n".join(f"Action [dispatched]: #{n} Window 1 / Element {n + 6} / click. Sent." for n in range(1, ran + 1))
+    history += result(call["id"], f"{sent_lines}\n{APP_GONE}")
+    assert ask(b, history).text == "Done"
+    answers = str([s for s in sent() if s[0] == "output"])
+    assert (live_brain.FUSED_FAILED[:60] in answers) is (ran == 1)
+    assert (live_brain.APP_CLOSED in answers) is (ran == 2) and (live_brain.STOPPED_EARLY[:60] in answers) is (ran == 1)
+
+
+def test_after_the_app_closed_done_is_taken_with_no_look_at_it():
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, element=7, title="Close it")], [act(3, "finish", answer="Closed")]])
+    history = [SYSTEM, {"role": "user", "content": "Close the editor"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 1\nTree: full\n7 button Close", png(100, 100))
+    history += result(ask(b, history).calls[0]["id"], f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}")
+    assert ask(b, history).text == "Closed"
