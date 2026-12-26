@@ -22,12 +22,13 @@ from bridge_task import Bridge  # noqa: E402
 from instant_commands import STEPS  # noqa: E402
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all  # noqa: E402
 from instant_pages import Browser  # noqa: E402
+from openskydive_bridge.run_log import VARIABLE  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 
 def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
     model = ScriptedModel([])
-    os.environ.update(model.env)
+    os.environ.update(model.env | {VARIABLE: str(out / "logs")})  # the bridge's own account of each command
     clock = Clock(time.monotonic, time.sleep)
     browser, bridge = Browser(chrome_flags, clock), Bridge(out, TASK)
     film = Film(ImageGrab.grab, FILM_EVERY_S)

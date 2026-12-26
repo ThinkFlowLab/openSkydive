@@ -238,4 +238,20 @@ def test_windows_never_tries_a_press_again():
     """The permission for the real keyboard ends with the first try; the driver's messages would press the key without Ctrl."""
     for cached in (None, (3, 4)):
         step = build_step(match("next tab"), target=CHROME, scope=EveryApp(), platform="win32", cached_binding=cached)
-        assert step.real_keys == "ctrl+tab" and step.code.count(".press_key(") == 1 and "for last in" not in step.code
+        assert step.real_keys == "ctrl+tab" and step.code.count(".press_key(") == 1 and "except Exception" not in step.code
+
+
+@pytest.mark.parametrize("lists, sent, looks", (
+    ((listed("One"),), [1], 1),
+    ((listed(), listed("One")), [1], 2),
+    ((SimpleNamespace(stop_reasons=("a window changed",), windows=()), listed("One")), [1], 2),
+    ((listed(), listed()), [], 2),
+))
+def test_a_window_that_is_not_listed_is_looked_for_once_more(lists, sent, looks):
+    step = plan("zoom in", target=Target("Google Chrome", 7, title=None, visible_count=1), scope=EveryApp(), platform="darwin")
+    pressed, left, said = [], list(lists), io.StringIO()
+    app = SimpleNamespace(press_key=lambda keys, *, window, **_: pressed.append(window))
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: left.pop(0))})  # noqa: S102
+    assert (pressed, len(lists) - len(left)) == (sent, looks)
+    assert (ABORT_PREFIX in said.getvalue()) is (not sent)

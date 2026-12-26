@@ -154,14 +154,14 @@ class Session:
             self.bridge.send(line)
         ending, summary = self.ending(step.asks)
         took = self.clock.now() - began
+        if step.opens_a_bubble:
+            self.browser.back_to_the_page()
 
         def look() -> Seen:
             return Seen(self.browser.window(), ending, len(self.model.requests) - asked, self.browser.others() != others)
 
         found = self.settled(step, before, look)
         self._last = step.words, summary
-        if step.opens_a_bubble:
-            self.browser.back_to_the_page()
         return {"words": step.words, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
                 "model_calls": len(self.model.requests) - asked, "front": asdict(self.browser.window().front)}
 

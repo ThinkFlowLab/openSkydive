@@ -415,7 +415,12 @@ def _build_every_app_code(
     lines = [
         "import time",
         "t0 = time.perf_counter()",
-        f"cat = computer.list_windows(app_name={app_lit})",
+        # A window whose page changes at this moment can be missing from the list: nothing is sent yet, so it is looked at again.
+        "for last in (False, True):",
+        f"    cat = computer.list_windows(app_name={app_lit})",
+        "    if last or (cat.windows and not cat.stop_reasons):",
+        "        break",
+        f"    time.sleep({RETRY_AFTER_S})",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "if cat.stop_reasons:",
         f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
