@@ -121,6 +121,7 @@ def test_linux_does_not_say_that_a_page_opens_when_nothing_took_it(monkeypatch, 
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
     monkeypatch.setattr(computer_browser, "FAILS_WITHIN_S", 1.0)
+    monkeypatch.setattr(webbrowser, "open", lambda address: pytest.fail("a real browser was asked"))
     assert computer_browser.page_opener("linux")("https://example.com/?q=%26") is took
     assert (tmp_path / "asked").read_text() == "https://example.com/?q=%26\n"
 
