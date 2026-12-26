@@ -195,7 +195,7 @@ class Tape:
                 why = BLANK
             except (IndexError, KeyError, TypeError, ValueError, OSError):
                 pass
-            self.error = f"{why} ({self.path.stem}, request {self.index + 1})"
+            self.error = self.error or f"{why} ({self.path.stem}, request {self.index + 1})"
 
 
 def replay_handler(tape, *, delay=0):

@@ -206,6 +206,7 @@ class Tests(unittest.TestCase):
         for blank in (Image.new("RGB", size, "black"), Image.new("RGBA", size, "white"), rulers):
             tape = Tape(self.path)
             self.assertIsNone(tape.next(self.screenshot(blank)))
+            self.assertIsNone(tape.next(self.screenshot(self.window("black", size))))  # the first reason stays
             with self.assertRaisesRegex(ValueError, BLANK + r".*request 1\)"):
                 tape.finish()
             tape = Tape(self.path, record=True)

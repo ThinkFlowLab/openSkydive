@@ -189,7 +189,7 @@ normalized, as are the 32 random hex digits in Linux driver application selector
 and image captions, and a held drag's `gestureId`, `remainingMs` and `sampledAtUptimeMs` there. A recorded browser selector uses a placeholder. Replay resolves it only
 when the driver's window headers identify a single Chrome for Testing instance. The caller's
 tool name, code, target and arguments still matter. Inline images contribute their position
-and pixel dimensions only. A picture of one colour, such as a black window, stops the replay or the recording. A changed
+and pixel dimensions only. A picture of one colour, such as a black window, stops the replay and discards the recording. A changed
 fingerprint or an extra or missing call fails the run with “大模型看到的内容变了，需要用真模型重录”.
 Check the change before recording again.
 
