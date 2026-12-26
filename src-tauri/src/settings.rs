@@ -152,6 +152,8 @@ impl SavedModel {
 
 const UNNAMED_ENTRY: &str = "unnamedEntryAddress";
 const LAST_VERSION: &str = "lastVersion";
+/// What a person's use leaves beside the settings. On a Mac v0.3.2 writes the settings only once one is changed.
+const LEFT_BY_USE: [&str; 3] = ["history.jsonl", "bar-spot.json", "mascot-spot.json"];
 
 /// The oldest saved model goes when one more is connected.
 const MAX_SAVED_MODELS: usize = 20;
@@ -732,9 +734,9 @@ impl FileStore {
         }
     }
 
-    /// Notes the version that starts now, and says whether it is newer than the one that started before. A file without
-    /// a version is from an earlier one, and no file is a new installation. A version that cannot be noted is not told
-    /// as newer: it would be again at each start.
+    /// Notes the version that starts now, and says whether it is newer than the one that started before. Settings that
+    /// name none are from an earlier version, and without settings or signs of use this is a new installation. A version
+    /// that cannot be noted is not told as newer: it would be again at each start.
     pub fn note_version(&self, running: &str) -> bool {
         self.replace_version(running).unwrap_or_else(|error| {
             eprintln!("openSkydive: could not note the running version: {error}");
@@ -744,15 +746,19 @@ impl FileStore {
 
     fn replace_version(&self, running: &str) -> io::Result<bool> {
         let read = self.fields()?;
-        let used_before = read.is_some();
+        let used_before = read.is_some() || LEFT_BY_USE.iter().any(|name| self.path.with_file_name(name).exists());
         let mut fields = read.unwrap_or_default();
         let last = fields.insert(LAST_VERSION.into(), running.into());
-        let last = last.as_ref().and_then(serde_json::Value::as_str);
-        if last == Some(running) {
+        if last.as_ref().is_some_and(|last| last == running) {
             return Ok(false);
         }
         self.write(&fields)?;
-        Ok(last.map_or(used_before, |last| Version::parse(running) > Version::parse(last)))
+        Ok(match last {
+            None => used_before,
+            Some(serde_json::Value::String(last)) => Version::parse(running) > Version::parse(&last),
+            // A save after the file could not be read: the version before it is unknown.
+            Some(_) => false,
+        })
     }
 
     /// Notes that the setup window was shown and keeps the rest of the file as written. A file that cannot be read is
@@ -857,6 +863,32 @@ mod tests {
     fn a_new_installation_is_no_update_and_its_next_version_is() {
         let (_dir, store) = store();
         assert!(!store.note_version("0.3.3"));
+        assert!(!store.note_version("0.3.3"));
+        assert!(store.note_version("0.3.4"));
+    }
+
+    #[test]
+    fn what_an_earlier_version_left_beside_missing_settings_makes_the_first_start_an_update() {
+        for left in ["history.jsonl", "bar-spot.json", "mascot-spot.json"] {
+            let (_dir, store) = store();
+            fs::create_dir_all(store.path.parent().unwrap()).unwrap();
+            fs::write(store.path.with_file_name("running.lock"), "").unwrap();
+            assert!(!store.note_version("0.3.3"), "written by this start");
+            fs::remove_file(&store.path).unwrap();
+            fs::write(store.path.with_file_name(left), "").unwrap();
+            assert!(store.note_version("0.3.3"), "{left}");
+            assert!(!store.note_version("0.3.3"), "{left}");
+        }
+    }
+
+    #[test]
+    fn repaired_settings_do_not_make_a_normal_start_an_update() {
+        let (_dir, store) = store();
+        store.note_version("0.3.3");
+        fs::write(&store.path, "{broken").unwrap();
+        assert!(!store.note_version("0.3.3"));
+        let read = store.load();
+        store.save(&Settings { keep_history: false, ..Settings::default() }.from_window(&read)).unwrap();
         assert!(!store.note_version("0.3.3"));
         assert!(store.note_version("0.3.4"));
     }
