@@ -2,7 +2,7 @@
 
 A new instant command gets a line in ``STEPS``: what is said, and what must have changed. Nothing else may change."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -27,7 +27,6 @@ class Tab:
 class Window:
     tabs: tuple[str, ...]  # in the order in which they were opened
     front: Tab
-    bookmarks: int = 0
 
 
 @dataclass(frozen=True)
@@ -110,10 +109,6 @@ def text(value: str) -> Change:
     return change
 
 
-def bookmarks(first: Window, before: Window, now: Window) -> str:
-    return _said(now.bookmarks == before.bookmarks + 1, "there is no new bookmark")
-
-
 @dataclass(frozen=True)
 class Step:
     words: str
@@ -121,8 +116,8 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
-    within_s: float = 8.0  # the page can change later than the bridge says that the command ended
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
+    bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
@@ -156,7 +151,7 @@ STEPS = (
     Step("刷新页面", loads_again),
     Step("go back", shows("Before")),
     Step("前进", shows("One")),
-    Step("bookmark this page", bookmarks, opens_a_bubble=True, within_s=30.0),  # Chrome writes its file when it likes
+    Step("bookmark this page", shows("One"), opens_a_bubble=True, bookmarks=True),
     Step("tab 3", shows("Three")),
     Step("select all", nothing),
     Step("copy that", nothing),
@@ -192,3 +187,9 @@ def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     else:
         found.append(_said(now.model_calls == 0, f"the model was asked {now.model_calls} time(s)"))
     return [fault for fault in found if fault]
+
+
+def lost_bookmarks(steps: Iterable[Step], kept: int) -> list[str]:
+    """The words that were to make a bookmark, unless Chrome's file has one for each."""
+    said = [step.words for step in steps if step.bookmarks]
+    return said if kept != len(said) else []

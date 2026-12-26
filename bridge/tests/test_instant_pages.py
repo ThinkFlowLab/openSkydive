@@ -2,6 +2,7 @@
 
 import http
 import json
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -11,6 +12,7 @@ import pytest
 
 pytest.importorskip("websockets")  # not in every environment that runs these tests
 from websockets.datastructures import Headers  # noqa: E402
+from websockets.exceptions import ConnectionClosedOK  # noqa: E402
 from websockets.http11 import Response  # noqa: E402
 from websockets.sync.server import serve  # noqa: E402
 
@@ -30,14 +32,14 @@ def look(id: str, window: int, **changed) -> dict:
 
 def test_the_window_under_test_is_the_one_that_is_not_another():
     looks = [look("b", 2), look("a", 2, shown=False), look("z", 1)]
-    assert window_in(looks, {1}, 3) == Window(("a", "b"), Tab("One", 900, 5, 4000, 1.5, "abc", True), 3)
+    assert window_in(looks, {1}) == Window(("a", "b"), Tab("One", 900, 5, 4000, 1.5, "abc", True))
 
 
 @pytest.mark.parametrize("looks", (
     [], [look("z", 1)], [look("a", 2, shown=False)], [look("a", 2, ready=False)], [look("a", 2), look("b", 2)],
 ))
 def test_no_page_or_two_in_front_is_no_window_yet(looks):
-    assert window_in(looks, {1}, 0) is None
+    assert window_in(looks, {1}) is None
 
 
 def test_the_titles_are_those_that_have_loaded():
@@ -100,7 +102,7 @@ class FakeChrome:
 
     def __init__(self, profile_slow: int = 0, never: str = "") -> None:
         self.starts, self.asked, self.pages, self.killed = [], [], [], 0
-        self.focused, self._slow, self._never = False, profile_slow, never
+        self.focused, self._slow, self._never, self.quit = False, profile_slow, never, False
         self.pid = 99
 
     def start(self, command: list[str], **_: object) -> "FakeChrome":
@@ -129,6 +131,12 @@ class FakeChrome:
         self.asked.append((target["id"], method, params))
         if method == "Page.navigate":
             target["title"] = params["url"].rsplit("/", 1)[1]
+        if method == "Browser.close" and self._never != "quit":  # Chrome writes its bookmarks when it quits, at the latest
+            (self.profile / "Default").mkdir()
+            (self.profile / "Default/Bookmarks").write_text('{"type": "url"}', encoding="utf-8")
+            self.quit = True
+            if self._never == "answer":
+                raise ConnectionClosedOK(None, None)
         return {}
 
     def to_front(self, pid: int) -> None:
@@ -137,8 +145,10 @@ class FakeChrome:
     def kill(self) -> None:
         self.killed += 1
 
-    def wait(self) -> None:
-        self.killed += 10
+    def wait(self, timeout: float | None = None) -> None:
+        if timeout is not None and not self.quit:
+            raise subprocess.TimeoutExpired("chrome", timeout)
+        self.killed += 10 if timeout is None else 0
 
 
 def opened(monkeypatch, chrome: FakeChrome) -> tuple[instant_pages.Browser, list[float]]:
@@ -179,6 +189,22 @@ def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
     assert chrome.killed == 11 and not chrome.profile.exists()
 
 
+@pytest.mark.parametrize("never", ("", "answer"))
+def test_chrome_is_closed_as_a_person_would_before_its_bookmarks_are_counted(monkeypatch, never):
+    chrome = FakeChrome(never=never)
+    browser, _ = opened(monkeypatch, chrome)
+    assert browser.quit() == 1 and chrome.killed == 0
+    browser.close()
+    assert not chrome.profile.exists()
+
+
+def test_a_chrome_that_does_not_quit_is_an_error(monkeypatch):
+    browser, _ = opened(monkeypatch, FakeChrome(never="quit"))
+    with pytest.raises(subprocess.TimeoutExpired, match="60"):
+        browser.quit()
+    browser.close()
+
+
 @pytest.mark.parametrize("never, said", (
     ("port", "Chrome opened no debugging port"), ("window 1", "the first window did not open"),
     ("window 2", "the pages ['Before', 'Three', 'Two'] did not open"), ("front", "did not come to the front"),
@@ -192,8 +218,9 @@ def test_what_does_not_open_ends_the_run_and_chrome(monkeypatch, never, said):
 class Parts:
     """Stands for the bridge, the model, the browser and the film in ``instant_browser.run``."""
 
-    def __init__(self) -> None:
+    def __init__(self, kept: int = 1) -> None:
         self.done: list[str] = []
+        self.kept = kept  # bookmarks in Chrome's file once it quit
         self.env, self.requests = {"OPENSKYDIVE_TEST_MODEL": "stand-in", "OPENSKYDIVE_RUN_LOGS": "off"}, []
 
     def part(self, name: str):
@@ -215,26 +242,36 @@ class Parts:
                 parts.done.append(f"said {step.words}")
                 return {"words": step.words, "mode": step.mode, "faults": [], "seconds": 1.0, "said": "Zoomed."}
 
+            def quit(self) -> int:
+                parts.done.append(f"{name} quits")
+                return parts.kept
+
             def close(self) -> None:
                 parts.done.append(f"{name} closed")
 
         return Part
 
 
-@pytest.mark.parametrize("failed, code", ((0, 0), (1, 1), (3, 1)))
-def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, code):
-    parts = Parts()
+NO_BOOKMARK = "FAIL 'bookmark this page': Chrome quit with 0 bookmark(s) in its file\n"
+
+
+@pytest.mark.parametrize("failed, kept, count, said, code", (
+    ([], 1, 0, "", 0), (["next tab"], 1, 1, "", 1), (["next tab", "next tab", "paste"], 1, 3, "", 1),
+    ([], 0, 1, NO_BOOKMARK, 1), (["paste"], 0, 2, NO_BOOKMARK, 1), (["bookmark this page"], 0, 1, NO_BOOKMARK, 1),
+))
+def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, kept, count, said, code):
+    parts = Parts(kept)
     for name, part in (("Browser", "browser"), ("Bridge", "bridge"), ("ScriptedModel", "model"), ("Film", "film"), ("Session", "session")):
         monkeypatch.setattr(instant_browser, name, parts.part(part))
     monkeypatch.setattr(instant_browser.os, "environ", {})
-    monkeypatch.setattr(instant_browser, "say_all", lambda *given: failed)
+    monkeypatch.setattr(instant_browser, "say_all", lambda *given: list(failed))
     out = tmp_path / "a" / "b"
     monkeypatch.setattr(instant_browser.sys, "argv", ["x", "--out", str(out), "--chrome-flag=--no-sandbox"])
     assert instant_browser.main() == code
     assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", "session", "said reset zoom",
-                          "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
+                          "browser quits", "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
     assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
-    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{49 - failed} of 49 commands did what they say\n"
+    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{49 - count} of 49 commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
 
 

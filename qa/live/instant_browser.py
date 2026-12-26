@@ -19,7 +19,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
 from PIL import ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
-from instant_commands import STEPS, WARM_UP  # noqa: E402
+from instant_commands import STEPS, lost_bookmarks  # noqa: E402
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all, warm_up  # noqa: E402
 from instant_pages import Browser  # noqa: E402
 from openskydive_bridge.run_log import VARIABLE  # noqa: E402
@@ -39,12 +39,17 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
             session = Session(bridge, browser, model, clock, log.write)
             warm_up(session)
             failed = say_all(session, STEPS, film, ImageGrab.grab, out)
+        kept = browser.quit()
     finally:
         for each in reversed(opened):
             each.close()
         film.save(out / "film.gif")
-    print(f"{len(STEPS) - failed} of {len(STEPS)} commands did what they say")
-    return failed
+    for words in lost_bookmarks(STEPS, kept):
+        print(f"FAIL {words!r}: Chrome quit with {kept} bookmark(s) in its file")
+        if words not in failed:
+            failed.append(words)
+    print(f"{len(STEPS) - len(failed)} of {len(STEPS)} commands did what they say")
+    return len(failed)
 
 
 def main() -> int:
