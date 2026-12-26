@@ -124,7 +124,7 @@ NOT_RUN = {
 MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu closes when the user answers the "
                "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
 MENU_MAY_CLOSE = MENU_CLOSES + (" If the menu is closed already, press Escape first. If that would close a window "
-                                "that has opened since, click there by element number.")
+                                "that has opened since, click there by element number, or first click something there that asks nothing.")
 _RIGHT_CLICK = re.compile(r"ClickOption\([^()\n]*[\"']right[\"']")
 _ESCAPE = re.compile(r"['\"]esc(?:ape)?['\"]", re.I)
 _A_MENU = re.compile(r"^(?:Menu|Popup) (?:for window\b|source \d+:)(?![^\n]*\(main\b)", re.M)
