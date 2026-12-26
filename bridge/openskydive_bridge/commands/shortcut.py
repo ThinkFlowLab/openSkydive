@@ -43,11 +43,13 @@ def ctrl_or_cmd(key: str) -> dict[str, str]:
 
 
 _WRITTEN = {"pagedown": "Page Down", "pageup": "Page Up", "up": "↑", "down": "↓", "left": "←", "right": "→"}
+_ON_A_MACBOOK = {"pagedown": "Fn+↓", "pageup": "Fn+↑", "home": "Fn+←", "end": "Fn+→"}  # it has no key with that name
 
 
-def shown_keys(keys: str) -> str:
-    """The keys as a person reads them: Cmd+Shift+T, Page Down."""
-    return "+".join(_WRITTEN.get(key, key.capitalize()) for key in keys.split("+"))
+def shown_keys(keys: str, platform: str) -> str:
+    """The keys as a person reads them: Cmd+Shift+T, Page Down (Fn+↓)."""
+    written = "+".join(_WRITTEN.get(key, key.capitalize()) for key in keys.split("+"))
+    return f"{written} ({_ON_A_MACBOOK[keys]})" if platform == "darwin" and keys in _ON_A_MACBOOK else written
 
 
 def everywhere(keys: str) -> dict[str, str]:

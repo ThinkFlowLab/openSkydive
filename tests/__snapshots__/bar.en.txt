@@ -3512,9 +3512,14 @@ data-chip: Collapse · K1
 - Timed out after sending input; the action may or may not have run.
 + openSkydive could not finish this command: E1.
 
-## failed.wechatEmpty, panel
+## failed.undoFailed, panel
 (as before, but)
 - openSkydive could not finish this command: E1.
++ openSkydive could not finish putting back the old text. Please look at the field.
+
+## failed.wechatEmpty, panel
+(as before, but)
+- openSkydive could not finish putting back the old text. Please look at the field.
 + The WeChat message box is empty. Check the recipient and draft.
 
 ## failed.wechatNotSent, panel
@@ -3912,10 +3917,17 @@ data-chip: Expand · K1
 + title: openSkydive could not finish this command: E1.
 + openSkydive could not finish this command: E1.
 
-## failed.wechatEmpty, pill
+## failed.undoFailed, pill
 (as before, but)
 - title: openSkydive could not finish this command: E1.
 - openSkydive could not finish this command: E1.
++ title: openSkydive could not finish putting back the old text. Please look at the field.
++ openSkydive could not finish putting back the old text. Please look at the field.
+
+## failed.wechatEmpty, pill
+(as before, but)
+- title: openSkydive could not finish putting back the old text. Please look at the field.
+- openSkydive could not finish putting back the old text. Please look at the field.
 + title: The WeChat message box is empty. Check the recipient and draft.
 + The WeChat message box is empty. Check the recipient and draft.
 
@@ -6100,9 +6112,19 @@ data-chip: Collapse · K1
 - openSkydive could not go on: its computer-use helper did not confirm that it restarted, so a step of this run might have clicked. Start the task again. If this message comes back, quit and restart openSkydive.
 + Not run: Private mode turned on before the shortcut was sent.
 
-## done.lateCheck
+## done.interrupted
 (as before, but)
 - Not run: Private mode turned on before the shortcut was sent.
++ Not run: the task was paused or changed before the shortcut was sent.
+
+## done.notSent
+(as before, but)
+- Not run: the task was paused or changed before the shortcut was sent.
++ Not run: E1. The shortcut was not sent.
+
+## done.lateCheck
+(as before, but)
+- Not run: E1. The shortcut was not sent.
 + Not run: timed out verifying the target window before sending the shortcut.
 
 ## done.goBack
