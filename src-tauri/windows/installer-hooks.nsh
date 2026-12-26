@@ -23,3 +23,10 @@
     RMDir "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
 !macroend
+
+; An update removes the bridge's own code first, so that no file of the last release stays beside the new ones. Its
+; runtime stays: a person may have added PyTorch to it. Tauri checks for a running app only after this hook.
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  RMDir /r "$INSTDIR\bridge\openskydive_bridge"
+!macroend

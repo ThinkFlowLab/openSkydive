@@ -650,7 +650,7 @@ from [CITATION.cff](CITATION.cff).
              Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.3.2},
+  version = {0.3.3},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

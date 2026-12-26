@@ -112,7 +112,7 @@ keeps the newest 20 run logs per configuration.
 
 ```sh
 node qa/demo/selftest.mjs              # every page: verdicts under scripted right and wrong agents, result format, the server's copy, targets absent from the accessibility tree
-node --test qa/demo/selftest_cdp.mjs   # how Chrome is started: a slow start is waited for, a Chrome that ends is reported at once
+node --test qa/demo/selftest_cdp.mjs   # how Chrome is started and ended: a slow start is waited for, a Chrome that ends is reported at once, its profile is deleted
 python3 qa/demo/selftest_runner.py     # the runner and the summary: units, the configuration switches, and a full fake run of every item
 python3 qa/demo/run_demo.py --agents fake,fake:sloppy --runs 1    # the same report as a real run, from scripted agents
 python3 qa/demo/selftest_platform.py   # the Windows/Linux layer and the key relay chain (see "On Windows and Linux")

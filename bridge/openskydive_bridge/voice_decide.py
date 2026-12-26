@@ -394,8 +394,13 @@ def read_out_words(heard: str, local: str, app_said: Iterable[str], question: st
 
 def said_by_the_app(heard: str, app_said: Iterable[str]) -> bool:
     """Whether these words, in this order, are in what the app read out."""
-    words = _one_writing(heard)
-    return bool(words) and any(words in _one_writing(said) for said in app_said)
+    return any(has_words(said, heard) for said in app_said)
+
+
+def has_words(text: str, part: str) -> bool:
+    """Whether the words of ``part``, in this order, are in ``text``. No words are in none."""
+    words = _one_writing(part)
+    return bool(words) and words in _one_writing(text)
 
 
 def _asks(text: str) -> bool:

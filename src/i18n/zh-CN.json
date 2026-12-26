@@ -587,6 +587,7 @@
     "tryAgain": "{reason}请关闭再开启麦克风，或重新打开面板重试，也可以直接打字。",
     "tryingAgain": "{reason}未在监听，正在重试…",
     "keepsStopping": "听写反复中断。",
+    "notConnected": "语音服务没有接受听写的连接。网络正常时也可能发生这种情况。",
     "errors": {
       "not-allowed": "听写无法使用麦克风。在 Windows 上，请到 设置 → 隐私和安全性 → 麦克风 开启“允许桌面应用访问麦克风”，并在 openSkydive 询问时允许使用麦克风。",
       "service-not-allowed": "此系统的语音服务拒绝了听写。",
@@ -830,6 +831,12 @@
       "cancel": "取消",
       "install": "安装并重启",
       "download": "下载",
+      "updated": {
+        "title": "已更新到 {version}",
+        "ready": "openSkydive 已就绪，按 {keys} 打开。",
+        "readyNoKey": "openSkydive 已就绪。",
+        "whatsNew": "查看更新内容"
+      },
       "daily": {
         "label": "检查更新",
         "help": "每天向 GitHub 查询一次最新版本。仅在你点击后安装。"

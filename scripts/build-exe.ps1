@@ -14,6 +14,7 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Need "Rust" "Insta
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Need "Node.js" "Install it from https://nodejs.org" }
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Need "Git" "Install Git for Windows." }
+& "$Root\scripts\need-dotnet48.ps1"
 npm ci; if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & "$Root\scripts\bundle-runtime.ps1"
 $target = (rustc -vV | Select-String '^host: (.+)').Matches[0].Groups[1].Value

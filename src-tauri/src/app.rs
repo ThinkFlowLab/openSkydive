@@ -414,7 +414,12 @@ fn voice_line_allowed(line: &str, private_mode: bool) -> bool {
 
 /// A request line with the person's app notes for the bridge; without them when the notes file cannot be read.
 fn with_app_notes(core: &Core, line: String) -> String {
-    match notes::line_for_bridge(&line, &core.notes, || core.focus.lock().unwrap().previous_name()) {
+    let front_app = || {
+        // The main thread also takes this lock, and the system may be slow to name an app.
+        let focus = *core.focus.lock().unwrap();
+        focus.previous_name()
+    };
+    match notes::line_for_bridge(&line, &core.notes, front_app) {
         Ok(with_notes) => with_notes,
         Err(error) => {
             eprintln!("openSkydive: {error}");
@@ -694,7 +699,9 @@ fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
 
 #[tauri::command]
 fn return_focus(core: tauri::State<'_, Core>) {
-    core.focus.lock().unwrap().restore();
+    if !core.focus.lock().unwrap().restore() {
+        eprintln!("openSkydive: the system did not give the keyboard back to the app you were in");
+    }
 }
 
 #[tauri::command]
@@ -1197,6 +1204,13 @@ fn open_key_page(provider: String) -> Result<(), Said> {
 #[tauri::command]
 fn open_repository() -> Result<(), Said> {
     update::open_link(update::LINK_PREFIX).map_err(|e| said!("core.open.gitHub", error = e.to_string()))
+}
+
+/// What the running version changed, on GitHub.
+#[tauri::command]
+fn open_release_notes(app: AppHandle) -> Result<(), Said> {
+    let url = format!("{}releases/tag/v{}", update::LINK_PREFIX, app.package_info().version);
+    update::open_link(&url).map_err(|e| said!("core.open.gitHub", error = e.to_string()))
 }
 
 #[tauri::command]
@@ -1773,6 +1787,34 @@ fn own_model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String
     }
 }
 
+/// The window that opens by itself as the app starts.
+#[derive(Debug, PartialEq, Eq)]
+enum FirstWindow {
+    Welcome,
+    /// Settings, which says that a newer version runs: nothing else shows it after Install and restart.
+    Updated,
+}
+
+/// Only one opens. What a task still misses comes before the news of an update.
+fn first_window(demo: bool, needs_welcome: impl FnOnce() -> bool, updated: bool) -> Option<FirstWindow> {
+    if !demo && needs_welcome() {
+        return Some(FirstWindow::Welcome);
+    }
+    updated.then_some(FirstWindow::Updated)
+}
+
+/// The check starts the helper and may ask the login shell for the key: off the main thread.
+fn open_first_window(app: AppHandle, updated: bool) {
+    std::thread::spawn(move || {
+        let Some(first) = first_window(demo_from_env(), || needs_welcome(&app), updated) else { return };
+        let shown = app.clone();
+        let _ = app.run_on_main_thread(move || match first {
+            FirstWindow::Welcome => show_welcome(&shown),
+            FirstWindow::Updated => show_settings(&shown, "updated"),
+        });
+    });
+}
+
 fn show_welcome(app: &AppHandle) {
     if let Some(existing) = window(app, WELCOME) {
         let _ = existing.show();
@@ -1989,28 +2031,32 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     overlay_window::keep_passing_clicks(&ink);
     follow_compositor(&ink);
     for side in ring::SIDES {
-        let strip = tauri::window::WindowBuilder::new(app, side)
-            .title("openSkydive ring")
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .shadow(false)
-            .focused(false)
-            .focusable(false)
-            .visible_on_all_workspaces(true)
-            // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
-            .content_protected(hidden_from_capture())
-            .visible(false);
-        // On Linux a strip that is not resizable stays at least 200 pixels thick (GTK), and one built at the default
-        // 800 by 600 is pushed inside the screen's edge when placed (ring::BUILT_PX).
-        #[cfg(target_os = "linux")]
-        let strip = strip.inner_size(ring::BUILT_PX, ring::BUILT_PX).resizable(true);
-        let strip = strip.build()?;
+        let strip = build_strip(app, side)?;
         above_the_dock(&strip);
         overlay_window::keep_passing_clicks(&strip);
     }
     Ok(())
+}
+
+/// One of the screen's edges, hidden. It is built smaller than its place (ring::BUILT_PX), so that it is never seen, or
+/// pushed inside the screen's edge on Linux, at the default 800 by 600.
+pub(crate) fn build_strip(app: &AppHandle, side: &str) -> tauri::Result<Window> {
+    tauri::window::WindowBuilder::new(app, side)
+        .title("openSkydive ring")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        // On Linux a strip that is not resizable stays at least 200 pixels thick (GTK).
+        .resizable(cfg!(target_os = "linux"))
+        .inner_size(ring::BUILT_PX, ring::BUILT_PX)
+        .shadow(false)
+        .focused(false)
+        .focusable(false)
+        .visible_on_all_workspaces(true)
+        // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
+        .content_protected(hidden_from_capture())
+        .visible(false)
+        .build()
 }
 
 /// Tells the bar's page where the pointer is: the small bar never has the keyboard.
@@ -2052,13 +2098,23 @@ fn show_ring(app: &AppHandle, next: Ring) {
     let rects = ring::strips(at.x, at.y, size.width, size.height, screen.scale_factor());
     for (strip, rect) in strips.iter().zip(rects) {
         let _ = strip.set_background_color(Some(color.into()));
-        if !strip.is_visible().unwrap_or(false) {
-            let _ = overlay_window::show_passing_clicks(strip);
-        }
-        // Placed once it is up: at this level, showing it moves it off the top of the screen.
+        show_strip(strip, rect);
+    }
+}
+
+pub(crate) fn show_strip(strip: &Window, rect: ring::Rect) {
+    let place = || {
         let _ = strip.set_position(PhysicalPosition::new(rect.x, rect.y));
         let _ = strip.set_size(PhysicalSize::new(rect.w, rect.h));
+    };
+    if cfg!(windows) {
+        place();
     }
+    if !strip.is_visible().unwrap_or(false) {
+        let _ = overlay_window::show_passing_clicks(strip);
+    }
+    // Also once it is up: at this level, showing it on a Mac moves it off the top of the screen.
+    place();
 }
 
 fn show_ink(ink: &Window) -> tauri::Result<()> {
@@ -2677,6 +2733,8 @@ pub fn run() {
             let (nudge, nudges) = mpsc::channel();
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
+            // First, as the next two may write the file that tells an update from a new installation.
+            let updated = store.note_version(&app.package_info().version.to_string());
             store.move_work_in_background();
             store.note_unnamed_entry(&login_env::lookup);
             let in_force = InForce::new(store.load());
@@ -2734,16 +2792,7 @@ pub fn run() {
             place_mascot(&handle);
             start_bridge(&handle);
             open_bar_when_asked(handle.clone(), asks);
-            if !demo_from_env() {
-                // The check starts the helper and may ask the login shell for the key: off the main thread.
-                let checking = handle.clone();
-                std::thread::spawn(move || {
-                    if needs_welcome(&checking) {
-                        let shown = checking.clone();
-                        let _ = checking.run_on_main_thread(move || show_welcome(&shown));
-                    }
-                });
-            }
+            open_first_window(handle.clone(), updated);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2823,13 +2872,21 @@ pub fn run() {
             is_forced_demo,
             open_key_page,
             open_repository,
+            open_release_notes,
             crate::voice::voice_status,
             crate::voice::voice_start,
             crate::voice::voice_stop,
         ])
         .build(context)
         .expect("openSkydive failed to start")
-        .run(move |_, event| give_up_folder(running.as_ref(), &event));
+        .run(move |_app, event| {
+            #[cfg(windows)]
+            if let RunEvent::Exit = event {
+                // The bridge gives itself 3 s (server.CLOSE_SECONDS).
+                _app.state::<Core>().agent.finish(Duration::from_secs(4));
+            }
+            give_up_folder(running.as_ref(), &event);
+        });
 }
 
 #[cfg(test)]
@@ -3128,6 +3185,16 @@ mod tests {
             ..Settings::default()
         };
         assert!(!needed(&demo, false, ""));
+    }
+
+    #[test]
+    fn one_window_opens_at_the_start_and_what_is_missing_comes_before_the_news_of_an_update() {
+        assert_eq!(first_window(false, || false, false), None);
+        assert_eq!(first_window(false, || false, true), Some(FirstWindow::Updated));
+        assert_eq!(first_window(false, || true, true), Some(FirstWindow::Welcome));
+        assert_eq!(first_window(false, || true, false), Some(FirstWindow::Welcome));
+        assert_eq!(first_window(true, || panic!("demo asks for no permission"), true), Some(FirstWindow::Updated));
+        assert_eq!(first_window(true, || true, false), None);
     }
 
     #[test]
