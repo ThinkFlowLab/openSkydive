@@ -270,7 +270,7 @@ It goes through the same safety gate, Private mode, Pause and **Esc Esc** as eve
 
 ## Instant commands (no model call)
 
-These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
+These commands run on your computer without calling a model. The first group works when the window in front is a web browser openSkydive knows:
 
 - **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first), `reopen the closed tab`,
   `下一个标签页`, `切换到第三个标签页`, `新建标签页`, `关闭标签页`, `恢复标签页`.
@@ -282,13 +282,24 @@ These commands run on your computer without calling a model when the window in f
 - **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
 - **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
+These need no browser and no window, and run in every mode, also in Private mode:
+
+- **The time and the date**: `what time is it?`, `what day is it?`, `现在几点了`, `今天星期几`.
+- **Sums**: `what is 12 times 7?`, `100 divided by 8`, `15% of 80`, `12乘以7等于多少`, `80的15%是多少`. The result has six decimals at most.
+- **Units** of length, weight, time and temperature, and litres: `5 miles in km`, `20 celsius in fahrenheit`, `5公里是多少英里`.
+
+A number with a comma and more than two digits after it, such as `1,500`, goes to the model, because it can mean 1500 or one and a half. So do words
+that can mean something else than a sum, such as `3 - 5`, `24/7` or `1920x1080`; `what is 3 - 5`, `3 - 5 =` and `calculate 100/4` are sums. Right after
+a task that the model did, `what's the date?` and `what is the time?` go to the model, because they can mean those of its answer; `what time is it?`
+does not.
+
 The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results. Right after a task
-that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page` go to the model too, because they can mean what it did or said.
+that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page` go to the model too, because they can mean what it did or said. So do they right after an answer from the second group.
 
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
 
-On Linux the commands need an X11 session, and a browser that shows the title of its window. While openSkydive's own bar has the keyboard, as
+On Linux the commands for the browser need an X11 session, and a browser that shows the title of its window. While openSkydive's own bar has the keyboard, as
 right after you typed the request there, and in Private mode, the request goes to the model. So it does with a browser that runs with accessibility on,
 as for a screen reader: the driver then names its window in another way. In Background mode each command asks first.
 

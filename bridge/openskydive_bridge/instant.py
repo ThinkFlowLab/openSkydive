@@ -24,6 +24,7 @@ import subprocess
 import sys
 import unicodedata
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -341,22 +342,39 @@ def _strip_polite(text: str) -> str:
     return stripped or s
 
 
+def _turns_into_a_digit(sign: str) -> bool:
+    """"5²" would read as 52."""
+    return not sign.isdecimal() and any(map(str.isdecimal, unicodedata.normalize("NFKC", sign)))
+
+
+def _sentence(text: str) -> str:
+    """The words that a command is compared with; "" when it can be none."""
+    raw = text.strip()
+    if "\n" in raw or "\r" in raw or len(raw) > MAX_CHARS or any(map(_turns_into_a_digit, raw)):
+        return ""
+    return _strip_polite(_normalize(raw)).casefold()
+
+
 def match(text: str) -> Intent | None:
     """The command that is the whole of ``text``, or ``None`` to fall back to the planner."""
-    if not isinstance(text, str):
-        return None
-    raw = text.strip()
-    if not raw or "\n" in raw or "\r" in raw or len(raw) > MAX_CHARS:
-        return None
-    norm = _normalize(raw)
-    command = commands.asked(_strip_polite(norm).casefold())
-    return None if command is None else Intent(command, cjk=bool(_CJK.search(norm)))
+    command = commands.asked(_sentence(text))
+    return None if command is None else Intent(command, cjk=bool(_CJK.search(text)))
 
 
-def _use_zh(intent: Intent, language: str | None) -> bool:
-    if language:
-        return "chinese" in language.casefold() or "中文" in language
-    return intent.cjk
+def _speaks_chinese(language: str | None, cjk: bool) -> bool:
+    """The language picked in Settings, else that of the words, which ``cjk`` says."""
+    return "chinese" in language.casefold() or "中文" in language if language else cjk
+
+
+def answer(text: str, language: str | None, now: Callable[[], datetime], *, after_the_model: bool) -> Message | None:
+    """What a clock or arithmetic answers to a request that is one question and nothing else, or ``None`` for the model."""
+    if (asked := commands.question(_sentence(text))) is None:
+        return None
+    question, heard = asked
+    if question.may_mean_the_answer and after_the_model:
+        return None
+    reply = question.reply(heard, now())
+    return None if reply is None else reply.spoken(_speaks_chinese(language, bool(_CJK.search(text))))
 
 
 def target_matches(bound: Target, current: Target | None, scope: Scope) -> Message | None:
@@ -713,7 +731,7 @@ def build_step(
     if code is None or not _only_to_the_app(code, scope):
         return None
 
-    zh = _use_zh(intent, language)
+    zh = _speaks_chinese(language, intent.cjk)
     command = intent.command
     title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
     if zh:

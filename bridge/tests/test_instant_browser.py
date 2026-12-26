@@ -23,7 +23,7 @@ def now(**changed) -> Window:
 
 
 def seen(window: Window, **changed) -> Seen:
-    return Seen(**{"window": window, "ending": "done", "model_calls": 0, "others_changed": False, **changed})
+    return Seen(**{"window": window, "ending": "done", "model_calls": 0, "others_changed": False, "said": "Done.", **changed})
 
 
 @pytest.mark.parametrize("change, window", [
@@ -92,6 +92,7 @@ def test_a_reset_goes_back_to_the_zoom_of_the_start():
     (Step("x", nothing), {"others_changed": True}, "another window changed"),
     (Step("x", nothing), {"model_calls": 1}, "the model was asked 1 time(s)"),
     (Step("x", nothing, asks_model=True), {}, "the model was not asked"),
+    (Step("x", nothing, says="84."), {"said": "85."}, "it said '85.', not '84.'"),
 ])
 def test_how_it_ended_counts_too(step, changed, said):
     assert faults(step, START, START, seen(START, **changed)) == [said]
@@ -124,9 +125,14 @@ UNTRIED = {"home_page", *(f"tab_{number}" for number in range(4, 9))}  # a windo
 
 
 def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
-    tried = {match(step.words).action for step in STEPS if not step.asks_model and step.mode == "act"}
-    assert tried == commands.ALL.keys() - UNTRIED
+    said = [step.words for step in STEPS if not step.asks_model and step.mode == "act"]
+    assert {found.action for words in said if (found := match(words))} == commands.ALL.keys() - UNTRIED
+    assert {found[0].action for words in said if (found := commands.question(words.casefold()))} == commands.QUESTIONS.keys()
     assert all(match(step.words) is None for step in STEPS if step.asks_model)
+
+
+def test_an_answer_with_the_right_words_in_it_has_no_fault():
+    assert faults(Step("x", nothing, says="It is "), START, START, seen(START, said="It is 16:04.")) == []
 
 
 def test_the_steps_come_in_a_row_and_in_both_languages():
