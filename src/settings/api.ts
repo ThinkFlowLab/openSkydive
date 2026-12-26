@@ -230,6 +230,8 @@ export interface SettingsApi extends NotesApi {
   onInstall(heard: (install: Install) => void): void;
   /** Opens the newer release's download in the browser. */
   openUpdate(): Promise<void>;
+  /** Opens what the running version changed, on GitHub; rejects like `openUpdate`. */
+  openReleaseNotes(): Promise<void>;
   /** Opens a listed provider's API key page in the browser. */
   openKeyPage?(provider: string): Promise<void>;
   openRepository(): Promise<void>;
