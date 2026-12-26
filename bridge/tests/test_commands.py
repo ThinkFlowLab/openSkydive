@@ -10,13 +10,13 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import code_check, commands, driver_patches, session as session_mod
-from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
+from openskydive_bridge.commands.shortcut import Shortcut, chord_of, ctrl_or_cmd, everywhere, sentence
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
 from openskydive_bridge.plan_steps import unreadable_chord
 from openskydive_bridge.protocol import Command, Event
-from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
 
@@ -47,7 +47,7 @@ def test_no_two_commands_have_the_same_name():
 
 def test_it_has_keys_that_can_be_read_on_every_system(command):
     assert set(command.keys) >= VERIFIED_PLATFORMS
-    assert not [keys for keys in command.keys.values() if unreadable_chord(keys)]
+    assert not [chord for way in command.keys.values() if (chord := chord_of(way)) is not None and unreadable_chord(chord)]
 
 
 def test_its_texts_are_in_the_catalogue(command):
@@ -135,14 +135,10 @@ def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, plat
     step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
     assert step is not None
     sent = [line.strip() for line in step.code.splitlines() if ".press_key(" in line]
-    assert len(sent) == command.times and len(set(sent)) == 1  # the first of them may be tried twice (_presses)
-    assert json.dumps(command.keys[platform]) in sent[0] and "window=" in sent[0]
+    chord = chord_of(command.keys[platform])
+    assert len(sent) == (chord is not None)  # a wheel presses nothing (test_scroll_commands.py)
+    assert all(json.dumps(chord) in line and "window=" in line for line in sent)
     assert not takes_over_input(step.code) and not keys_to_front(step.code) and code_check.check(step.code) is None
-
-
-def test_private_mode_sends_the_keys_as_often():
-    step = plan("scroll down a little", target=CHROME, scope=OneApp("Google Chrome"), platform="darwin")
-    assert step is not None and step.code.count('app.press_key("down")') == 4
 
 
 def test_only_closing_a_tab_asks_first():
@@ -198,7 +194,6 @@ def test_a_first_press_that_sent_nothing_is_tried_once_more():
 @pytest.mark.parametrize("words, errors, tried", (
     ("zoom in", (UNSENT, UNSENT), 2),
     ("zoom in", (PERHAPS,), 1),
-    ("scroll down a little", ("", UNSENT), 2),
 ))
 def test_a_press_that_may_have_been_sent_is_never_sent_again(words, errors, tried):
     window, _, error = pressed(words, *errors)
