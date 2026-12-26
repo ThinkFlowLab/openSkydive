@@ -165,6 +165,9 @@ Each patch's note says what it does in full. In short:
 - `0065-press-a-shortcut-in-the-app-in-front-on-windows.patch`: a shortcut such as Ctrl+S reaches a Windows app that is in
   front, such as Notepad. The key is posted to that window only, and the driver marks its modifier as held in that window's
   own input queue, as it already did for an app behind another.
+- `0066-refuse-a-shortcut-that-would-arrive-as-its-plain-key-on-windows.patch`: on Windows the driver cannot mark Ctrl in a
+  window's queue while a key is held, a menu is open or another window of the same program is in front. A window would then
+  take ctrl+tab as a plain Tab. The driver refuses such a shortcut before anything is sent, and its own Ctrl+A and Ctrl+V too.
 
 ## Adding a patch
 
