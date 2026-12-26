@@ -156,7 +156,7 @@ async def tree() -> str:
 
 def run(out: Path, extra: tuple[str, ...]) -> int:
     model = ScriptedModel([])
-    os.environ.update(model.env)
+    os.environ.update(model.env, OPENSKYDIVE_RUN_LOGS=str(out / "runs"))
     failed = 0
     browser = Browser(extra)
     with (out / "events.jsonl").open("w", encoding="utf-8") as log, (out / "steps.jsonl").open("w", encoding="utf-8") as results:

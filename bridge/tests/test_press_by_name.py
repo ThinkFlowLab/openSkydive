@@ -10,7 +10,7 @@ import pytest
 from tests.test_instant import RecordingPlanner, _auto_ack_keys, _wait_for
 
 import openskydive_bridge.session as session_mod
-from openskydive_bridge import code_check, commands
+from openskydive_bridge import authorizer, code_check, commands
 from openskydive_bridge.controls import Control, controls, is_whole, named, plain, titled
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
@@ -393,3 +393,23 @@ async def test_a_tab_by_its_title_is_only_for_browsers():
 def test_the_tabs_of_a_real_window(recorded, name, found):
     tab = titled(recorded, name, None)
     assert (tab and tab.name) == found
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", ("勾选“Rush order”", "tick rush order", "tick the rush order checkbox"))
+async def test_the_check_of_what_a_model_did_is_not_for_a_box_that_was_ticked_already(words, monkeypatch):
+    monkeypatch.setattr(session_mod.sys, "platform", "darwin")
+    assert "already ticked" in (await said(words, Shop("4 [x] checkbox Rush order")))[0].replace("本来就已勾选", "already ticked")
+
+
+@pytest.mark.asyncio
+async def test_a_step_that_only_an_agent_can_put_another_way_goes_to_it(monkeypatch):
+    async def unread(self, code):
+        return None, authorizer.APPS_NOT_READ
+
+    monkeypatch.setattr(authorizer.Authorizer, "_runs_command", unread)
+    monkeypatch.setattr(authorizer.Authorizer, "_not_run", lambda self, title, reading, why: self._undone.append(
+        authorizer._Undone(title, frozenset(), 0, frozenset())) or why)
+    desktop = Shop(*SAVE)
+    _, asked, model = await said("click save", desktop)
+    assert len(model) == 1 and desktop.pressed == [] and asked == []

@@ -8,7 +8,7 @@ import time
 from typing import Any, Awaitable, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
-from .authorizer import APPS_NOT_READ, MENU_CLOSES, NOT_RUN, WRITE_THE_NUMBER, Authorizer
+from .authorizer import NOT_RUN, Authorizer
 from .code_loop import Worker, begin_run, reset_when_held
 from .driver import Desktop, run_step
 from .instant import (
@@ -27,8 +27,6 @@ from .run_log import RunLog
 
 # The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
 NOT_FOUND = frozenset({"missing", "incomplete"})
-# Why a step did not run, in words that only an agent can do something with. Nothing was sent.
-FOR_A_MODEL = frozenset({APPS_NOT_READ, MENU_CLOSES, WRITE_THE_NUMBER})
 
 
 def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
@@ -279,7 +277,7 @@ class InstantAgent:
                     self._on_invalidate_binding()
                 if execution.note == NOT_RUN["act"]:
                     return step.skipped_summary
-                if execution.note in FOR_A_MODEL:
+                if self._is_for_the_agent(execution.note):
                     raise WindowNotFound("unsure")
                 return execution.note or step.skipped_summary
 
@@ -328,6 +326,10 @@ class InstantAgent:
     async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep | str:
         """The step to run, or what is said when there is nothing left to do. ``WindowNotFound``: it is for the agent."""
         return step
+
+    def _is_for_the_agent(self, why: str) -> bool:
+        """Whether a step that was not run, for this reason, is one that an agent may do in another way."""
+        return False
 
     async def _proved(self) -> bool:
         """Whether a look after the step shows that it did what it says."""

@@ -6,7 +6,8 @@ import re
 import time
 from dataclasses import replace
 
-from .authorizer import Authorizer
+from .agent_port import OnEvent
+from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
 from .code_loop import Cut, limited
 from .commands.aimed import Aimed
 from .controls import Control, controls
@@ -14,45 +15,46 @@ from .driver_options import plan_quick_clicks
 from .element_check import LOOK_TITLE
 from .element_labels import result_text
 from .instant import MARKER_SENT, InstantStep, not_done
-from .instant_agent import InstantAgent, WindowNotFound, _parse_binding
+from .instant_agent import InstantAgent, WindowNotFound
 from .messages import Message
 from .plan_runner import Reply
 from .plan_steps import element_read_code
 
-# The app of the window that was read, by the driver's own name for the running program, which no other app shares.
+# The app of the window that was read, by the driver's own name for the running program. No other app has it, and the
+# Authorizer knows from the same line which app it is.
 _READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.$")
 SHOWS_WITHIN_S = 1.0  # after a click: how long its effect may take to show
-
-
-def _app_of(tree: str) -> int | str | None:
-    binding = _parse_binding(({"text": tree},))
-    if binding is not None:
-        return binding[0]
-    named = _READ_FROM.search(tree)
-    return named[1] if named is not None else None
 
 
 class AimedAgent(InstantAgent):
     """The first step it is given only looks. ``_ready`` makes the click from what the look shows, and the Authorizer judges that
     click by what the app itself writes on the control."""
 
+    async def _run_step(self, on_event: OnEvent, authorize: Authorizer) -> str:
+        said = await super()._run_step(on_event, authorize)
+        authorize.outcome = None  # it checks what a model says it did; this looked at the control itself
+        return said
+
     async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep | str:
         command, heard = step.aim
         started = time.perf_counter()
         self._authorize, self._control = authorize, None
-        authorize.reads_with(self._look)  # to tell which app a number of the driver's means
         seen = await self._look(step.code)
         found = command.find(seen.text, heard["name"], command.kind(heard)) if seen.ok else None
         self._run_log.mark("instant_looked", found=found is not None, ms=round((time.perf_counter() - started) * 1000, 1))
         if found is None:
             raise WindowNotFound("unsure")
         authorize.saw(seen.text)  # the words by which the gate judges the click
-        self._app = _app_of(seen.text) or step.target.program or step.target.app
+        read_from = _READ_FROM.search(seen.text)
+        self._app = read_from[1] if read_from is not None else step.target.program or step.target.app
         self._command, self._control = command, found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
         if command.so is not None and command.so(found):
             return self._worded(f"done.{command.already}", command.already_zh, step.cjk)
         return self._click(step, command, found)
+
+    def _is_for_the_agent(self, why: str) -> bool:
+        return why in (MENU_CLOSES, WRITE_THE_NUMBER) or self._authorize.not_done() is not None
 
     def _worded(self, code: str, chinese: str, zh: bool) -> Message:
         message = Message(code, name=self._control.name)
