@@ -155,7 +155,8 @@ async def test_the_first_continue_after_a_loss_is_refused_and_said_and_only_a_lo
         lose = dropped  # a sound with no words that never left this computer is a noise
     await lose(app)
     await then_said(app, "继续", ear("resume", "继续"))
-    assert app.session._arbiter.paused and app.of("voice_alert")[-1].fields["text"].startswith("没听清，任务已暂停")
+    told = "没听清，任务已暂停" if in_the_end else "上一条指令未送达"  # a change was lost: what to do about it
+    assert app.session._arbiter.paused and app.of("voice_alert")[-1].fields["text"].startswith(told)
     await then_said(app, "继续", ear("resume", "继续"))
     assert app.session._arbiter.paused is not in_the_end
     await app.session.close()

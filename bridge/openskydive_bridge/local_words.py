@@ -91,6 +91,19 @@ class SherpaSpotter:
         return text
 
 
+    def timed(self, pcm: bytes, rate: int) -> list[tuple[str, float]]:
+        """The words of a finished recording, piece by piece, each with the second at which it was heard. It keeps the
+        sentence being spoken as it is, and may run in another thread. It takes about a quarter of the recording's time."""
+        np, stream = self._np, self._r.create_stream()
+        lead = np.zeros(rate // 2, np.float32)
+        for samples in (lead, np.frombuffer(pcm, np.int16).astype(np.float32) / 32768.0, np.zeros(rate, np.float32)):
+            stream.accept_waveform(rate, samples)
+        stream.input_finished()
+        while self._r.is_ready(stream):
+            self._r.decode_stream(stream)
+        return [(piece, at - 0.5) for piece, at in zip(self._r.tokens(stream), self._r.timestamps(stream))]
+
+
 def model_dir() -> Path | None:
     configured = os.environ.get("OPENSKYDIVE_VOICE_MODEL")
     path = Path(configured) if configured else Path.home() / ".cache" / "openskydive" / "voice" / MODEL_DIR

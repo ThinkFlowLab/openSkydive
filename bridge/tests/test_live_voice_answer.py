@@ -9,7 +9,7 @@ import pytest
 from openskydive_bridge import session as session_module
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, LiveEvent
-from openskydive_bridge.live_voice import ANSWERS_OFF
+from openskydive_bridge.live_voice import ANSWER_AGAIN_ZH, ANSWERS_OFF
 
 from .test_live_voice import App, FakeBackend, call, silence, tone
 
@@ -160,7 +160,7 @@ async def test_a_yes_said_to_one_question_never_answers_the_next():
     await app.live.speech_end()
     await app.backend.says(ear(True, "可以"), LiveEvent("turn_done"))
     assert not app.of("voice_answer")
-    assert results(app) == ["not done: say yes or no: the question is still open"]  # another card: not this one
+    assert results(app) == [f"not done: {ANSWER_AGAIN_ZH}"]  # another card: not this one
     assert app.session._open_question() == ("c2", "")  # still open, for the button or the next sentence
     await app.session.close()
 
@@ -181,7 +181,7 @@ async def test_an_answer_with_no_yes_or_no_answers_nothing():
     await app.speak("嗯")
     await app.backend.says(call(ANSWER), LiveEvent("turn_done"))
     assert not app.of("voice_answer")
-    assert results(app) == ["not done: say yes or no: the question is still open"]
+    assert results(app) == [f"not done: {ANSWER_AGAIN_ZH}"]
     assert app.session._open_question() == ("c1", "")
     await app.session.close()
 
@@ -222,7 +222,7 @@ async def test_a_model_answer_the_words_do_not_say_leaves_the_question_open_and_
     await app.speak("让我想想")
     await app.backend.says(ear(True, "可以"), LiveEvent("turn_done"))
     assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
-    assert results(app) == ["not done: say yes or no: the question is still open"]
+    assert results(app) == [f"not done: {ANSWER_AGAIN_ZH}"]
     await app.speak("可以")
     await app.backend.says(ear(True, "可以"), LiveEvent("turn_done"))
     assert [e.fields for e in app.of("voice_answer")] == [{"task": "t1", "id": "c1", "allow": True}]

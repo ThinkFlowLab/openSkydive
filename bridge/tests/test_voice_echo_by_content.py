@@ -129,6 +129,7 @@ async def test_a_request_said_over_the_app_s_voice_is_handled():
 
 async def test_a_yes_said_over_the_app_s_voice_answers_the_card():
     app = await asking()
+    app.session._asked_grave = False  # a question about sending waits: test_voice_answers_while_read_out
     try:
         await replied(app, "要我点发送吗？")
         app.live._overlap.until = app.live._clock() + 5

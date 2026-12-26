@@ -494,6 +494,13 @@ def is_yes(words: str) -> bool:
                for language in _YES_IN.values())
 
 
+def agrees(words: str) -> bool:
+    """Whether the whole sentence says nothing but yes in one language, if only "好" or "ok": less than ``is_yes`` asks."""
+    said, sep = _statement(words)
+    return any(bool(kept := sep.join(word for word in said if word not in language.ignored))
+               and not _left(kept, language.yes + language.beside, sep) for language in _YES_IN.values())
+
+
 def is_no(words: str) -> bool:
     """Whether the whole sentence is a no in any of the languages. It drops a number, so a wrong one costs a repeat."""
     said, sep = _statement(words)
@@ -501,9 +508,11 @@ def is_no(words: str) -> bool:
 
 
 def _only(text: str, yes: tuple[str, ...], beside: tuple[str, ...], sep: str) -> bool:
-    def left(of: tuple[str, ...]) -> str:
-        rest = sep + text + sep
-        for word in sorted(of, key=len, reverse=True):
-            rest = rest.replace(sep + word + sep, sep)
-        return rest.strip()
-    return bool(text) and not left(yes + beside) and bool(left(beside))
+    return bool(text) and not _left(text, yes + beside, sep) and bool(_left(text, beside, sep))
+
+
+def _left(text: str, of: tuple[str, ...], sep: str) -> str:
+    rest = sep + text + sep
+    for word in sorted(of, key=len, reverse=True):
+        rest = rest.replace(sep + word + sep, sep)
+    return rest.strip()

@@ -4648,10 +4648,31 @@ data-chip: Expand · K1
 + title: say yes or no: the question is still open
 + say yes or no: the question is still open
 
-## voiceSaid.yesOrNoClick
+## voiceSaid.afterReading
 (as before, but)
 - title: say yes or no: the question is still open
 - say yes or no: the question is still open
++ title: Answer this one after it was read out: say it again, or use the buttons
++ Answer this one after it was read out: say it again, or use the buttons
+
+## voiceSaid.sameAsRead
+(as before, but)
+- title: Answer this one after it was read out: say it again, or use the buttons
+- Answer this one after it was read out: say it again, or use the buttons
++ title: That was what I had just read out, so it did not count. Say it again, or use the buttons
++ That was what I had just read out, so it did not count. Say it again, or use the buttons
+
+## voiceSaid.tooBrief
+(as before, but)
+- title: That was what I had just read out, so it did not count. Say it again, or use the buttons
+- That was what I had just read out, so it did not count. Say it again, or use the buttons
++ title: Too short to be sure that it was a yes. Say it again, or use the buttons
++ Too short to be sure that it was a yes. Say it again, or use the buttons
+
+## voiceSaid.yesOrNoClick
+(as before, but)
+- title: Too short to be sure that it was a yes. Say it again, or use the buttons
+- Too short to be sure that it was a yes. Say it again, or use the buttons
 + title: say yes or no, or click on the screen
 + say yes or no, or click on the screen
 

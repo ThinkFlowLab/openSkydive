@@ -25,6 +25,7 @@ class Clock:
 
 async def card():
     app = await asking()
+    app.session._asked_grave = False  # what is an echo is asked here, not what waits until the app is silent
     app.live._clock = Clock()
     return app
 
