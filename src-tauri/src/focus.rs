@@ -12,6 +12,7 @@ pub trait FrontApp {
 }
 
 /// The last app other than this one that was in front.
+#[derive(Clone, Copy)]
 pub struct FocusMemo<P: FrontApp> {
     platform: P,
     previous: Option<P::Handle>,
@@ -54,6 +55,7 @@ pub fn system_focus() -> SystemFocus {
 mod platform {
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
 
+    #[derive(Clone, Copy)]
     pub struct System;
 
     impl super::FrontApp for System {
@@ -90,6 +92,7 @@ mod platform {
         FindWindowExW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
     };
 
+    #[derive(Clone, Copy)]
     pub struct System;
 
     fn process_of(window: HWND) -> u32 {
@@ -209,6 +212,7 @@ mod platform {
 
 #[cfg(not(any(target_os = "macos", windows)))]
 mod platform {
+    #[derive(Clone, Copy)]
     pub struct System;
 
     impl super::FrontApp for System {
