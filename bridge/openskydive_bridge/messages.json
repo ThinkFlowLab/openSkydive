@@ -391,6 +391,26 @@
     "date": "Today is {date}.",
     "result": "{result}."
   },
+  "undo": {
+    "putBack": "Put back the text in {fields}.",
+    "already": "Already as before: {fields}.",
+    "changed": "Left alone, because the text I wrote is no longer there: {fields}.",
+    "several": "Left alone, because more than one field fits: {fields}.",
+    "missing": "Not found: {fields}. Its window may be closed or may have changed.",
+    "earlier": "An earlier text was not put back, because the field changed in between: {fields}.",
+    "unread": "Could not be read: {fields}. Its window may be closed.",
+    "left": "Left as it was: {fields}.",
+    "unsure": "Not sure that the old text is back: {fields}. Please look at it.",
+    "password": "I keep nothing from password fields: {fields}.",
+    "cut": "Left alone, because my typing was cut off: {fields}.",
+    "notKept": "The old text was not kept: {fields}. I keep only one short line that I could read.",
+    "others": "Not undone: {steps}.",
+    "dropped": "There was more than I keep, so some of it is not undone.",
+    "more": "{names} and {count} more",
+    "nothing": "There is nothing more to put back.",
+    "title": "Put back the text in {field}",
+    "question": "Put back the text in {field}, in the window \"{window}\""
+  },
   "setup": {
     "unreached": "Couldn't reach {address}: {why}",
     "noChatAnswer": "{address} did not send a chat answer: {answer}",

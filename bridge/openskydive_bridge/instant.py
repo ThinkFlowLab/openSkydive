@@ -8,7 +8,8 @@ Scope of the first milestone (#417):
   dispatch instead of sending the shortcut to the newly focused window.
 - Uses directed ``computer.app(...).press_key(...)`` input only; never falls back to global
   ``computer.press_key(...)`` (which ``Authorizer`` rejects on an unaimed run) and never runs
-  untargeted scrolling.
+  untargeted scrolling. On Windows the bridge allows the step's one chord on the person's keyboard (driver patch
+  0063), which reaches the bound window only while it is in front; the person gave the command, so it is not asked about.
 - Prefers false negatives (fall back to the planner before committing) over false positives.
 """
 
@@ -26,9 +27,10 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from . import code_check, commands
+from . import code_check, commands, driver_patches
 from .commands.local import Local
 from .commands.shortcut import Shortcut
+from .driver_options import background_input
 from .foreground import (
     instant_window, is_cloaked,
     Foreground,
@@ -60,6 +62,9 @@ MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
 WINDOW_CACHE_TTL_S = 15.0
+RETRY_AFTER_S = 0.3
+MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
+NOTHING_SENT = "Effect: none"  # a line of its own in the driver's errors
 
 _KEY_OBSERVE_NONE_SUPPORTED: bool | None = None
 
@@ -152,6 +157,11 @@ class Target:
     driver_window: int | None = None
     visible_count: int | None = None
     program: str | None = None
+
+    @property
+    def listed_as(self) -> str:
+        """What the driver finds the app's windows by."""
+        return self.program or self.app.strip()
 
 
 TargetReader = Callable[[], Target | None]
@@ -286,7 +296,12 @@ class InstantStep:
     cjk: bool = False
     risky: bool = False
     skip_postwrite_observe: bool = False
-    used_window_cache: bool = False
+    bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
+    real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
+
+    @property
+    def used_window_cache(self) -> bool:
+        return self.bound_app is not None
 
     @property
     def summary(self) -> str:
@@ -369,9 +384,24 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     return None
 
 
-def _presses(app: str, chord: str, rest: str, times: int, indent: str = "") -> list[str]:
-    """The lines that press the keys, each to the app and never to whatever is in front."""
-    return [f"{indent}{app}.press_key({json.dumps(chord, ensure_ascii=False)}{rest})"] * times
+def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: str = "") -> list[str]:
+    """The lines that press the keys, each to the app and never to whatever is in front.
+
+    With ``retry`` the first press is tried once more when the driver says that it sent nothing: its first call can come before
+    it is ready. Not on Windows, where the permission for the real keyboard ends with the first try."""
+    press = f"{app}.press_key({json.dumps(chord, ensure_ascii=False)}{rest})"
+    first = [
+        "for last in (False, True):",
+        "    try:",
+        f"        {press}",
+        "        break",
+        "    except Exception as error:",
+        f"        if last or {json.dumps(NOTHING_SENT)} not in map(str.strip, str(error).splitlines()):",
+        "            raise",
+        f"        time.sleep({RETRY_AFTER_S})",
+    ] if retry else [press]
+    lines = [*first, f"print({json.dumps(MARKER_PRESSED)})", *[press] * (times - 1)]
+    return [indent + line for line in lines]
 
 
 def _build_every_app_code(
@@ -382,6 +412,7 @@ def _build_every_app_code(
     visible_count: int | None = None,
     verify_tab_change: bool,
     times: int,
+    retry: bool,
     skip_postwrite_observe: bool = False,
 ) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
@@ -432,7 +463,8 @@ def _build_every_app_code(
         "        candidates = [r for r in cat.windows if r.title] or list(cat.windows)",
         "        if len(candidates) == 1:",
         "            row = candidates[0]",
-        "        elif expected_count is not None and len(candidates) == expected_count:",
+        # On screen, a browser's window without a title counts too: Chrome has one while its address bar is in use.
+        "        elif expected_count in (len(candidates), len(cat.windows)):",
         "            if candidates[0].app_is_foreground is True:",
         "                row = candidates[0]",
         "            else:",
@@ -444,7 +476,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        *_presses("computer.app(row.app_id)", chord, f", window=row.window_ref{obs_arg}", times, " " * 8),
+        *_presses("computer.app(row.app_id)", chord, f", window=row.window_ref{obs_arg}", times, retry, " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -482,6 +514,7 @@ def _build_cached_every_app_code(
     window_ref: int,
     verify_tab_change: bool,
     times: int,
+    retry: bool,
     before_title: str | None = None,
     skip_postwrite_observe: bool = False,
 ) -> str:
@@ -499,7 +532,7 @@ def _build_cached_every_app_code(
         return "\n".join([
             "import time",
             "t1 = time.perf_counter()",
-            *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times),
+            *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times, retry),
             "input_ms = (time.perf_counter() - t1) * 1000.0",
             f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
             f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
@@ -510,7 +543,7 @@ def _build_cached_every_app_code(
         "import time",
         f"before = {before_lit}",
         "t1 = time.perf_counter()",
-        *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times),
+        *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times, retry),
         "input_ms = (time.perf_counter() - t1) * 1000.0",
         "t2 = time.perf_counter()",
         f"after = computer.list_windows(app_name={app_lit})",
@@ -544,7 +577,7 @@ def _build_linux_code(app_class: str, chord: str, title: str, *, verify_tab_chan
         f"    print({json.dumps(ABORT_PREFIX)} + ('ambiguous' if found else 'missing'))",
         "else:",
         "    t1 = time.perf_counter()",
-        *_presses("app", chord, ", window=found[0]", times, "    "),
+        *_presses("app", chord, ", window=found[0]", times, True, "    "),
         "    input_ms = (time.perf_counter() - t1) * 1000.0",
         f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
         *([f"    print({json.dumps(MARKER_VERIFIED)} if windows().get(found[0]) is False else {json.dumps(MARKER_SENT)})"]
@@ -569,7 +602,7 @@ def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int
         "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        *_presses("app", chord, "", times, "    "),
+        *[f"    app.press_key({json.dumps(chord, ensure_ascii=False)})"] * times,
         f"    print({json.dumps(MARKER_SENT)})",
     ]
     return "\n".join(lines)
@@ -585,6 +618,20 @@ def abort_message(code: str, *, cjk: bool = False) -> Message:
     }.get(code, ("unsure", "未执行：未能确认目标浏览器窗口。"))
     message = Message(f"done.{name}")
     return message.worded(chinese) if cjk else message
+
+
+def _on_the_keyboard(chord: str, platform: str) -> str | None:
+    return chord if platform == "win32" else None
+
+
+def _takes_shortcuts(app_name: str, platform: str, scope: Scope) -> bool:
+    """False where the driver's messages would press a plain Tab in a browser that is in front: on Windows without real keys,
+    which Private mode does not use."""
+    if not is_browser(app_name):
+        return False
+    if platform != "win32":
+        return True
+    return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
 
 
 def build_step(
@@ -611,12 +658,12 @@ def build_step(
         # Use the exact shared app name expected by OneApp._binds_app.
         app_name = scope.name
 
-    if not is_browser(app_name) or not intent.command.runs_in(app_name):
+    if not _takes_shortcuts(app_name, plat, scope) or not intent.command.runs_in(app_name):
         return None
 
     chord = intent.command.keys[plat]
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
-    used_cache = False
+    bound_app: int | None = None
     skip_observe = False
     if plat == "linux":
         if isinstance(scope, OneApp) or target.program is None or clean_title is None:
@@ -633,25 +680,27 @@ def build_step(
             else bool(skip_postwrite_observe)
         )
         if cached_binding is not None:
-            used_cache = True
+            bound_app = cached_binding[0]
             code = _build_cached_every_app_code(
-                target.program or app_name,
+                target.listed_as,
                 chord,
                 app_id=cached_binding[0],
                 window_ref=cached_binding[1],
                 verify_tab_change=verify_tab,
                 times=intent.command.times,
+                retry=plat != "win32",
                 before_title=clean_title,
                 skip_postwrite_observe=skip_observe,
             )
         else:
             code = _build_every_app_code(
-                target.program or app_name,
+                target.listed_as,
                 chord,
                 clean_title,
                 visible_count=target.visible_count if plat == "darwin" else None,
                 verify_tab_change=verify_tab,
                 times=intent.command.times,
+                retry=plat != "win32",
                 skip_postwrite_observe=skip_observe,
             )
 
@@ -697,7 +746,8 @@ def build_step(
         cjk=zh,
         risky=risky,
         skip_postwrite_observe=skip_observe,
-        used_window_cache=used_cache,
+        bound_app=bound_app,
+        real_keys=_on_the_keyboard(chord, plat),
     )
 
 
