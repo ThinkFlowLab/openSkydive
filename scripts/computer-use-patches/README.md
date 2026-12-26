@@ -146,6 +146,10 @@ Each patch's note says what it does in full. In short:
   ended as usual, and resets after a stop, a pause or a failure. Not for the Linux driver commit.
 - `0058-build-without-downloading-the-unicode-tables.patch`: the build takes the Unicode tables and three license texts from
   the driver's own files, checked by their SHA-256, and not from two servers that sometimes answered 503.
+- `0060-give-what-an-action-changed-once.patch`: changes that would be longer than the whole window are given as the whole
+  window, and a window read whole after an action in the same call is not given as that action's changes too.
+- `0060-read-what-changed-after-an-action.patch`: the tool's text and its example read what changed after an action, and not
+  the whole window every time. Not for the Linux commit, whose text does not have that example.
 
 ## Adding a patch
 

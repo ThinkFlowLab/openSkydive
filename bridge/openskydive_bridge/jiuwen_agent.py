@@ -233,6 +233,11 @@ class JiuwenAgent(RealAgent):
         first look (live_brain.py)."""
         return not getattr(self, "_following", False) and not live_brain.chosen(self._env)
 
+    def _leaves_out_earlier(self) -> bool:
+        """Not for a realtime brain: it keeps the conversation in its own connection, which a changed history would end
+        and open again (live_brain.LiveBrain.ask)."""
+        return getattr(self, "_brain", None) is None
+
     def _model_id(self) -> str:
         """The configured model's id, for the run log: the Qwen brain's name, or the provider's model."""
         if live_brain.chosen(self._env):
@@ -350,7 +355,8 @@ class JiuwenAgent(RealAgent):
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
-        hints = HintRail(toolkit, self.history_shortened, short_keypads=getattr(self, "_brain", None) is None)
+        hints = HintRail(toolkit, self.history_shortened, short_keypads=getattr(self, "_brain", None) is None,
+                         new_task=lambda: self._leaves_out_earlier() and not getattr(self, "_following", False))
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
                 _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True,

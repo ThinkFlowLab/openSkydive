@@ -156,6 +156,8 @@ class RealAgent:
                 self.ledger.new_conversation()
                 self._worker.names_gone()  # nor were there names it knows
             self.ledger.began(new_task)
+            if new_task and self._leaves_out_earlier():
+                self.ledger.reads_left_out()
             keep_names_of = getattr(authorize, "keep_names_of", None)
             if keep_names_of is not None:
                 keep_names_of(self.ledger.labels, self.ledger.app_names)
@@ -323,6 +325,10 @@ class RealAgent:
     def _gives_apps(self) -> bool:
         """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent."""
         return True
+
+    def _leaves_out_earlier(self) -> bool:
+        """Whether a new task's model no longer has the windows that earlier tasks read (earlier_tasks.py)."""
+        return False
 
     async def _task_ended(self) -> None:
         """A task ended as usual: the driver is kept for the next one, without what this one's code left in it."""

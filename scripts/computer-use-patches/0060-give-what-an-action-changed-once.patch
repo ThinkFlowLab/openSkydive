@@ -1,0 +1,290 @@
+What: what an action's reply says of its window is never longer than it has to be.
+  (1) The changes of a read (Tree: diff) that take more than 4,000 characters are compared with the whole window, which is
+  given instead when it is not longer. After a page load the changes name every new element and every element that is gone.
+  Shorter changes stay changes, and so do long ones that are shorter than the window. The window given whole is the base of
+  the next changes, as after any whole read.
+  (2) When code reads a window whole (full=True) after an action in the same call, the action's own observation of that
+  window gives its receipt and its picture, and no longer its tree: the later one has all of it. Before, both came when the
+  earlier one had a picture. A tree that the later read does not cover stays, and so does a read that the code asked for.
+  When a tree is whole and when it is what changed is otherwise as before: whole on the first read of a window, when nothing
+  given before can be compared with it, and whenever full=True asks for it.
+Default behaviour changed: yes, as (1) and (2) say. No action, receipt, picture or element number is left out.
+Systems: the MCP worker and the read engine's delivery (Python); all three.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0058)
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commit delivers no tree twice in one call and no changes longer than the window.
+Test: tests/unit_tests/test_text_after_an_action.py
+
+diff --git a/computer_use_engine/interaction/read/delivery/diff/pipeline.py b/computer_use_engine/interaction/read/delivery/diff/pipeline.py
+index 3736e835132b585b39201c1f8e0b326f4a89ddb2..479223eea0b40d0ed637e9054e230fa7e488c68b 100644
+--- a/computer_use_engine/interaction/read/delivery/diff/pipeline.py
++++ b/computer_use_engine/interaction/read/delivery/diff/pipeline.py
+@@ -18,7 +18,7 @@ from computer_use.interaction.read.delivery.diff.passes.plan_observation_diff im
+ from computer_use.interaction.read.delivery.diff.passes.select_full_or_diff import (
+     stage as select_full_or_diff,
+ )
+-from computer_use.interaction.read.presentation.delta import RustDeltaPlan
++from computer_use.interaction.read.presentation.delta import DeltaPlan, RustDeltaPlan
+ from computer_use.interaction.read.presentation.document import DisplayDocument
+ from computer_use.interaction.read.presentation.rendering.document.model import DocumentRenderRequest
+ from computer_use.interaction.read.presentation.rendering.document.pipeline import DocumentRenderingPipeline
+@@ -30,6 +30,11 @@ if TYPE_CHECKING:
+     from computer_use.pipeline.core import Control, Step
+ 
+ 
++# Changes longer than this are compared with the whole tree, which replaces them unless they are shorter: after a page
++# load they name every new element and every element that is gone. Shorter ones stay changes, which say what an action did.
++LONG_CHANGES = 4000
++
++
+ class _RenderPlannedDelivery(Node["PlannedDelivery", "str"]):
+     """Run the shared terminal rendering flow for the selected observation delivery.
+ 
+@@ -44,6 +49,15 @@ class _RenderPlannedDelivery(Node["PlannedDelivery", "str"]):
+ 
+     def _run(self, value: PlannedDelivery, control: Control) -> str:
+         observation = value.observation
++        document = observation.get("document")
++        text = observation["state"]["text"] if not isinstance(document, DisplayDocument) else None
++        if text is None:
++            text = self._render(document, value, control)
++            if value.plan.mode == "diff" and len(text) > LONG_CHANGES:
++                whole = PlannedDelivery(observation, DeltaPlan(reason="changes-not-shorter"))
++                whole_text = self._render(document, whole, control)
++                if len(whole_text) <= len(text):
++                    value, text = whole, whole_text
+         plan = value.plan
+         summaries = plan.summaries if isinstance(plan, RustDeltaPlan) else (
+             None if tree is None else (len(tree.changes), len(tree.missing), len(tree.context)) for tree in plan.trees
+@@ -67,13 +81,13 @@ class _RenderPlannedDelivery(Node["PlannedDelivery", "str"]):
+                 ],
+             }
+         )
+-        document = observation.get("document")
+-        if isinstance(document, DisplayDocument):
+-            request = DocumentRenderRequest(
+-                document, value.plan, observation.get("publicApi", False), observation.get("presentationDraft")
+-            )
+-            return self.rendering.run(request, control)
+-        return observation["state"]["text"]
++        return text
++
++    def _render(self, document: DisplayDocument, value: PlannedDelivery, control: Control) -> str:
++        observation = value.observation
++        return self.rendering.run(DocumentRenderRequest(
++            document, value.plan, observation.get("publicApi", False), observation.get("presentationDraft")
++        ), control)
+ 
+     async def _arun(self, value: PlannedDelivery, control: Control) -> str:
+         return self._run(value, control)
+diff --git a/interface_adapter/mcp/output.py b/interface_adapter/mcp/output.py
+index c95fb67f4e9772bd1cb38ff1b98e10834a42eef9..237aa49e7e2c2751303b51e2a050285cd5a122f6 100644
+--- a/interface_adapter/mcp/output.py
++++ b/interface_adapter/mcp/output.py
+@@ -459,7 +459,8 @@ class ObservationOutput:
+         self._pending.pop(key, None)
+         self._pending[key] = observation
+ 
+-    def superseded(self, previous, observation, incoming):
++    def superseded(self, previous, observation, incoming, *, images=True):
++        """Whether a later capture has all that an earlier automatic one has; without ``images``, all of its text."""
+         trees = self.presenter.trees(previous)
+         if previous.get("explicitRead") or previous.get("full") or previous["state"].get("preparation"):
+             return False
+@@ -497,7 +498,7 @@ class ObservationOutput:
+         elif self.presenter.key(previous) != self.presenter.key(observation) or previous["view"] != observation["view"]:
+             return False
+         png = previous["state"].get("screenshot")
+-        if png is None:
++        if png is None or not images:
+             return True
+         replacement = observation["state"].get("screenshot")
+         if replacement is png:
+diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+index c7c1ffc05a02b73b2d53e30f812e24ab20b1ba9b..eb2a5d1bc89d0e1e6dd4285f6863cf872646494e 100644
+--- a/interface_adapter/mcp/runtime.py
++++ b/interface_adapter/mcp/runtime.py
+@@ -243,6 +243,15 @@ class Runtime:
+                     and run["observations"].superseded(previous["observation"], observation, incoming)
+                 ):
+                     previous["superseded"] = True
++                elif (
++                    # A whole tree read after an action gives again what the action's own observation says of the window:
++                    # only that one's picture is not in it.
++                    observation.get("full")
++                    and not previous["pinned"]
++                    and not previous["superseded"]
++                    and run["observations"].superseded(previous["observation"], observation, incoming, images=False)
++                ):
++                    previous["pictureOnly"] = True
+             entry = {
+                 "kind": "observation",
+                 "observation": observation,
+@@ -296,7 +305,9 @@ class Runtime:
+                         if run["output"].admits(block, reserved=reserved):
+                             self.emit(block)
+                     elif not entry["superseded"]:
+-                        self.publish_observation(run, entry["observation"], reserved)
++                        self.publish_observation(
++                            run, entry["observation"], reserved, picture_only=entry.get("pictureOnly", False)
++                        )
+             except Exception as error:  # noqa: BLE001 - retain later receipts, then rethrow the rendering failure
+                 # Rendering an earlier capture must not erase receipts for
+                 # later inputs which already completed in the script.
+@@ -323,7 +334,15 @@ class Runtime:
+             f"\nContinue with {name}.read_details(cursor=page.next) when page.next is set."
+         )
+ 
+-    def publish_observation(self, run, observation, reserved):
++    def publish_observation(self, run, observation, reserved, *, picture_only=False):
++        if picture_only:
++            # Its tree is not delivered: it is no baseline, and the picture's caption names its window itself.
++            delivery = observation.get("imageDelivery")
++            if delivery is not None:
++                self.emit_image(
++                    delivery, captured_after_action=observation.get("capturedAfterAction"), reserved=reserved,
++                )
++            return
+         gap = observation.get("presentationGap")
+         text = gap or self.presenter.text(observation)
+         delivery = observation.get("imageDelivery")
+diff --git a/tests/unit_tests/test_text_after_an_action.py b/tests/unit_tests/test_text_after_an_action.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..532b8c58f35802f7f8713491a0484122528521cd
+--- /dev/null
++++ b/tests/unit_tests/test_text_after_an_action.py
+@@ -0,0 +1,133 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""What an action's reply says of its window: what changed, once, and never more than the whole window."""
++
++import importlib.util
++import inspect
++from itertools import count
++from pathlib import Path
++
++import pytest
++from computer_use.client.host import (
++    set_action_handler,
++    set_diagnostic_handler,
++    set_execution_guard,
++    set_observation_handler,
++    set_preview_handler,
++    set_text_page_handler,
++)
++from computer_use.session import images
++from computer_use_mcp.runtime import Runtime
++
++pytestmark = pytest.mark.usefixtures("native_read")
++
++DELIVERY = Path(__file__).parents[1] / "regression/compatibility/test_mcp_default_diff_delivery.py"
++
++PICTURES = """
++import io
++from PIL import Image
++from computer_use.protocol.png import PNG
++from computer_use.session.events import observation_completed
++from computer_use.session.observation import lazy_observation
++from computer_use.session.observation_data import retain_observation_data
++
++def pictured(value, **options):
++    evidence = observe(value, publish=False, **options)
++    out = io.BytesIO()
++    Image.new("RGB", (40, 30), (9, 9, 9)).save(out, "PNG")
++    evidence["state"] = lazy_observation(evidence["document"], PNG(out.getvalue()))
++    retain_observation_data(evidence["state"], (), evidence["refs"], partial=False, gaps=())
++    observation_completed(evidence)
++"""
++
++# A window of many controls, made with the fixture's own helpers.
++ROWS = """
++from computer_use.interaction.read.accessibility.preparation import prepare_snapshot
++from computer_use.interaction.read.delivery.coverage import document_coverage
++from computer_use.interaction.read.presentation.document import DisplayDocument
++
++helpers = dict(zip(observe.__code__.co_freevars, (cell.cell_contents for cell in observe.__closure__)))
++
++def rows(name, numbers, shared=0):
++    make, link, snapshot_of = helpers["entity"], helpers["relation"], helpers["make_snapshot"]
++    window = make("window", "AXWindow", "Form")
++    labels = {f"shared{n}": f"Shared control {n}" for n in range(shared)}
++    labels |= {f"{name}{n}": f"{name} control {n}" for n in range(numbers)}
++    link(window, "AXChildren", tuple(labels))
++    nodes = [window, *(make(token, "AXButton", label) for token, label in labels.items())]
++    snapshot = snapshot_of("window", nodes, str(next(helpers["captures"])), "window-one")
++    document = DisplayDocument.tree(prepare_snapshot(snapshot, public_api=True)).scoped(("window-one",))
++    state = lazy_observation(document, None)
++    retain_observation_data(state, (), dict(snapshot.refs), partial=False, gaps=())
++    observation_completed({"source": helpers["source"], "scope": "window-one", "view": "window", "state": state,
++                           "document": document, "refs": dict(snapshot.refs), "full": False, "explicitRead": False,
++                           "publicApi": True, "coverage": document_coverage(document)})
++"""
++
++
++@pytest.fixture
++async def call():
++    spec = importlib.util.spec_from_file_location("default_diff_delivery", DELIVERY)
++    delivery = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(delivery)
++    required = images._delivery_required
++    runtime = Runtime(lambda _event: None)
++
++    numbers = count()
++
++    async def run(code):
++        result = await runtime.execute({"code": code, "executionId": next(numbers)})
++        assert not result.get("isError"), result
++        return result["content"]
++
++    await run(inspect.getsource(delivery.fixture) + "\nobserve, write = fixture()\n" + PICTURES + ROWS)
++    yield run
++    await runtime.close()
++    for setter in (set_action_handler, set_diagnostic_handler, set_execution_guard, set_observation_handler,
++                   set_preview_handler, set_text_page_handler):
++        setter(None)
++    images._delivery_required = required
++
++
++def text(content):
++    return "\n".join(block["text"] for block in content if block["type"] == "text")
++
++
++async def test_changes_that_are_longer_than_the_window_are_given_as_the_window(call):
++    """Another page in the same window: every control of it is new, and those of the last one are gone."""
++    await call("rows('Old', 200)")
++    replaced = text(await call("rows('New', 200)"))
++    assert "Tree: diff" not in replaced and replaced.count("New control 7\n") == 1 and len(replaced) > 4000
++    # The window given whole is what the next changes are compared with.
++    assert "Tree: unchanged" in text(await call("rows('New', 200)"))
++
++
++async def test_long_changes_that_are_shorter_than_the_window_stay_changes(call):
++    await call("rows('Old', 0, shared=300)")
++    changed = text(await call("rows('New', 200, shared=300)"))
++    assert "Tree: diff" in changed and len(changed) > 4000 and "New control 7\n" in changed and "Shared control 7\n" not in changed
++
++
++async def test_short_changes_stay_changes_though_the_window_is_shorter(call):
++    await call("rows('Old', 3)")
++    assert "Tree: diff" in text(await call("rows('New', 1)"))
++
++
++async def test_a_whole_read_after_an_action_is_not_given_after_its_changes_too(call):
++    await call("observe('Before')")
++    content = await call("pictured('After')\nobserve('After', full=True, explicit_read=True)")
++    said = text(content)
++    assert "Tree: diff" not in said and said.count("After") == 1 and "Unchanged unrelated control" in said
++    assert [block["type"] for block in content].count("image") == 1  # the action's picture stays
++
++
++async def test_changes_stay_where_the_whole_read_after_them_does_not_have_them(call):
++    await call("observe('Before')\nobserve('Popup', scope='popup')")
++    said = text(await call("pictured('Chosen', scope='popup')\nobserve('After', full=True, explicit_read=True)"))
++    assert "Chosen" in said and "After" in said
++
++
++async def test_an_earlier_read_the_code_asked_for_stays_whole(call):
++    said = text(await call("pictured('First', full=True, explicit_read=True)\nobserve('Second', full=True, explicit_read=True)"))
++    assert "First" in said and "Second" in said

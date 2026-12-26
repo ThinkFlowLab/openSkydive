@@ -48,6 +48,20 @@ conversation grew by about 2,400 tokens per model call (median, at most 5,400). 
 model calls, so it ends at about 110,000 to 230,000 tokens: inside the 1,000,000-token window of Haiku 5.5 and
 Sonnet 5.5, but a model with a window of 128,000 tokens or so can reach it.
 
+A new task in the same conversation does not bring along what the tasks before it saw. Before its first model call,
+the earlier tasks are cut down to what you asked, the calls that were made, and their results, errors and notes
+(also of an action whose outcome is not confirmed). Window text and tool screenshots are left out, pictures you gave
+stay, and the request tells the model so, and to read a window again when it needs it. An answer to a question the
+agent ended with is a new task too. A pause that goes on and a new instruction for the running task are not. Element
+numbers of an earlier task are refused, as after a reset, and the window is read again. This changes the cached
+prompt once per task, from the last task's messages on. A realtime brain keeps its own conversation and is not
+changed. In a made-up run of nine tasks, the last model call went from 197,178 characters and 9 pictures to 37,715
+and 1. The seconds that this saves were not measured.
+
+What an action's reply shows of its window: the whole window when nothing of it was given before in the task, when the
+model asks for it (`full=True`), or when the changes take more than 4,000 characters and are not shorter than the whole;
+otherwise only what changed.
+
 If the model refuses the conversation as too long, the agent shortens window text and screenshots the model has
 already read, then makes the same call again, and shortens further if it is refused again. Results the model has
 not read yet are cut last, and what each step of a plan did is kept. The refused call ran no desktop action, so
