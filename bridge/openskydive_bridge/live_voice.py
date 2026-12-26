@@ -2914,8 +2914,8 @@ class LiveVoice:
             done, note, submit = False, question, False
             self._used(half)  # the question goes with all of its words
         else:
+            answers = name in TAKES_TEXT and self._after_vague(turn) and heard
             vague, self._vague = self._vague, None
-            answers = name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard
             if (echo := self._echo(turn)) or (answers and vd.syllables(heard) < 2):
                 # The app's own words coming back over or just after its audio: it may cut it, but it starts no task
                 # and changes none (the user's decisions, 2026-12-22); a running task stays held, and the bar and the
@@ -3075,7 +3075,7 @@ class LiveVoice:
         if name not in TAKES_TEXT or not heard or not self._answers_check(turn) or self._echo(turn):
             return None, None
         waits = self._unchecked
-        answers = self._vague is not None and self._vague[:2] == (turn.n - 1, turn.task_epoch)
+        answers = self._after_vague(turn)
         turn.apart = answers or not (name == STEER or only_a_number(heard))
         if turn.apart or waits.corrections == CORRECTIONS_KEPT or is_question(heard) or not (
                 corrects_number(heard) or re.search(r"\d", heard)):
@@ -3195,12 +3195,17 @@ class LiveVoice:
         if not args.get("needs_instead"):
             return args
         plain = {**args, "needs_instead": False}
-        if turn is None or self._hands.running() or args.get("kind") not in ("request", "change", "chat", "unclear"):
+        if (turn is None or self._hands.running() or self._answers_check(turn)  # it may correct the number read back
+                or args.get("kind") not in ("request", "change", "chat", "unclear")):
             return plain
         if not self._nothing_acts():
             return {**plain, "kind": "unclear"}  # it may be about the request on its way: the user says it again
-        just_done = bool(self._hands.last_request()) and self._clock() - self._ended_at < INSTEAD_WITHIN_S
-        return {**args, "kind": "request", "complete": True} if just_done and not self._echo(turn) else {**plain, "kind": "chat"}
+        about_it = self._just_done() and not self._echo(turn)
+        return {**args, "kind": "request", "complete": True} if about_it else {**plain, "kind": "chat"}
+
+    def _just_done(self) -> bool:
+        """Whether the last task ended by itself, with its answer, a short time ago."""
+        return bool(self._hands.last_request()) and self._clock() - self._ended_at < INSTEAD_WITHIN_S
 
     @staticmethod
     def _what_is_missing(ear: dict, heard: str) -> str | None:
@@ -3216,6 +3221,11 @@ class LiveVoice:
         if not turn.asking:
             self._alert(question)
         self._vague = (turn.n, self._task_epoch, heard, question)  # now: a task may have ended since it was said
+
+    def _after_vague(self, turn: _Turn) -> bool:
+        """Whether this is the sentence right after the one asked about. The task may have ended while either was said."""
+        return (self._vague is not None and self._vague[0] == turn.n - 1
+                and self._vague[1] in (turn.task_epoch, self._task_epoch))
 
     def _asks_aloud(self, turn: _Turn) -> bool:
         """Whether a question back to this sentence is said aloud: the sound is on, this voice can say something after a

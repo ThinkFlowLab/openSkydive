@@ -9,7 +9,7 @@ from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import INTENT_TOOL, LiveEvent
 from openskydive_bridge.live_voice import INSTEAD_EN, INSTEAD_ZH
 
-from .test_live_voice import SLOW, App, Steerable, _ended_while_speaking, ear
+from .test_live_voice import SLOW, App, Steerable, _Answers, _ended_while_speaking, ear
 from .test_live_voice_clarify import Responds
 from .test_voice_echo_by_content import replied
 
@@ -170,3 +170,31 @@ async def test_a_running_task_is_told_as_before():
 
 def test_the_ear_can_say_so():
     assert INTENT_TOOL["parameters"]["properties"]["needs_instead"] == {"type": "boolean"}
+
+
+@pytest.mark.parametrize(("words", "mark"), [("点那个按钮", "needs_which"), (NO_PYTHON, "needs_instead")])
+async def test_an_answer_begun_before_the_task_ended_still_goes_with_the_question(words, mark):
+    agent = _Answers()
+    app = App(agent, backend=Responds)
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器。", mode="act")
+    await app.speak(words)
+    await app.speak("红色那个。")
+    agent.finish.set()
+    await ended(app)
+    await app.backend.says(ear("change", words, **{mark: True}), LiveEvent("turn_done"))
+    await app.backend.says(ear("change", "红色那个。"), LiveEvent("turn_done"))
+    (request,) = app.of("voice_request")
+    assert words.rstrip("。") in request.fields["text"] and "红色那个" in request.fields["text"]
+    await app.session.close()
+
+
+async def test_a_correction_of_a_number_read_back_stays_a_correction():
+    app = await after_a_task()
+    await app.speak("给安娜转账1500。")
+    app.live._pending[-1].one_hearing = True  # noqa: SLF001
+    await app.backend.says(ear("request", "给安娜转账1500。", grave=True), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    await says(app, "不是1500，是1600。", "change", needs_instead=True)
+    assert app.of("voice_request") == [] and app.live._unchecked is not None  # noqa: SLF001
+    assert "1500" in app.live._unchecked.words and "1600" in app.live._unchecked.words  # noqa: SLF001
+    await app.session.close()
