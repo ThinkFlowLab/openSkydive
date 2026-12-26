@@ -14,7 +14,8 @@ const named = (form: HTMLElement): string => `[data-draft="${nameOf(form)}"]`;
 const isUnsaved = (box: Box): boolean =>
   box instanceof HTMLInputElement && box.closest("[hidden]") === null && box.value !== box.defaultValue;
 
-export const hasUnsaved = (form: HTMLElement): boolean => boxesIn(form).some(isUnsaved);
+/** `data-unsaved`: the form itself says that something was begun in it. */
+export const hasUnsaved = (form: HTMLElement): boolean => form.hasAttribute("data-unsaved") || boxesIn(form).some(isUnsaved);
 
 function read(page: HTMLElement): Values {
   const unsaved = formsIn(page).filter(hasUnsaved);

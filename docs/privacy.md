@@ -105,7 +105,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   this computer, the name openSkydive and, at a later sign-in, your email address. It gives back tokens and your account number, name
   and email address. The helper passes the access token, the refresh token, the account number, the email address and an ID that OpenAI makes
   for this sign-in to the app. It writes nothing to a file. It also contacts `auth.openai.com` to renew and to
-  sign out, and asks `api.openai.com` which models your plan offers.
+  sign out, and asks `api.openai.com` which models your plan offers, each time a page shows them.
   An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
   The app keeps the sign-in in the system keychain, in the entry `OPENSKYDIVE_CHATGPT`: the account, the token that renews the
   sign-in for 30 days, and the token for the next hour. On Windows the last one has entries of its own, `OPENSKYDIVE_CHATGPT_0` and on.

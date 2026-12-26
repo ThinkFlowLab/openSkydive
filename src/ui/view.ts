@@ -186,16 +186,24 @@ interface FailureRecovery {
   hint: string;
 }
 
+/** Those of a ChatGPT plan that a person can change something about in Settings → Models. None is about a key. */
+const PLAN_FAILURES: ReadonlySet<string> = new Set([
+  "chatgpt.limit", "chatgpt.notAccepted", "chatgpt.notAllowed", "chatgpt.notEligible", "chatgpt.planOff", "chatgpt.signInAgain", "chatgpt.unsupported",
+  "core.chatgpt.damaged", "core.chatgpt.keychain", "core.chatgpt.keychainRefused", "core.chatgpt.planOff", "core.chatgpt.signedOut",
+]);
+
 /** The bridge's failures (messages.json) that a change in Settings → Models can mend. */
-const MODEL_FAILURES: ReadonlySet<string> = new Set([
+const MODEL_FAILURES: ReadonlySet<string> = new Set([...PLAN_FAILURES, ...[
   "busy", "contextFull", "gatewayUnsure", "gaveUp", "keyRefused", "keyRefusedMac", "localNoModel", "localNotRunning", "localOnly",
   "localRefused", "localRefusedSaid", "localStopped", "localStoppedSaid", "modelRefused", "noAddress", "noCredits", "noCreditsAt",
   "noGeminiKey", "notAvailable", "notAvailableSaid", "notOffered", "notOfferedSaid", "privateMode", "reasoningRefused", "setKey",
   "thinkingRefused", "tooLarge", "unknownProvider",
-].map((key) => `failed.${key}`));
+].map((key) => `failed.${key}`)]);
 
 /** The code of the bridge's failure; "" for anyone else's words, and for a code this page does not know. */
 const failureCode = (state: OverlayState): string => (bridgeTextOf(state, "message") === null ? "" : sayOf(state, "message")!.code);
+
+const modelsHint = (state: OverlayState, t: OnboardingText): string => (PLAN_FAILURES.has(failureCode(state)) ? "" : t.recoveryModelsHint);
 
 /** The words that say what failed, where no code does. */
 const failureWords = (state: OverlayState): string => (failureCode(state) === "" ? `${state.message} ${state.detail}` : "");
@@ -228,7 +236,7 @@ function recoveryForFailure(state: OverlayState, t: OnboardingText): FailureReco
       text,
     );
   if (MODEL_FAILURES.has(failureCode(state)) || modelLike || preStepHttp) {
-    return { button: { label: t.openModels, intent: { type: "openPane", pane: "models" } }, hint: t.recoveryModelsHint };
+    return { button: { label: t.openModels, intent: { type: "openPane", pane: "models" } }, hint: modelsHint(state, t) };
   }
   return null;
 }

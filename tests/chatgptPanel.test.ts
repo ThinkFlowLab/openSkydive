@@ -242,4 +242,54 @@ describe("the ChatGPT sign-in", () => {
     await press("Continue with ChatGPT");
     expect([said().includes("Using ChatGPT plan"), said().includes("You're using")]).toEqual([true, false]);
   });
+
+  it("ends its newest sign-in when it is closed, also when an earlier one ends late", async () => {
+    const ends: ((kept: boolean) => void)[] = [];
+    plan.signIn = () => new Promise((resolve) => ends.push(resolve));
+    await open();
+    await press("Continue with ChatGPT");
+    await press("Cancel");
+    await press("Continue with ChatGPT");
+    ends[0]!(false);
+    await flush();
+    expect(said()).toContain("Finish signing in in your browser.");
+    panel.close();
+    expect(plan.calls).toEqual(["cancel", "cancel"]);
+  });
+
+  it("does not wait again because of an answer from before Cancel", async () => {
+    plan.waits = true;
+    await open();
+    await press("Continue with ChatGPT");
+    let answer = (): void => {};
+    const { status } = plan;
+    plan.status = () => new Promise((resolve) => (answer = () => resolve({ ...signedOut, known: false, waiting: true })));
+    plan.becomes({});
+    plan.status = status;
+    plan.cancel = async () => {};
+    await press("Cancel");
+    answer();
+    await flush();
+    expect(buttons()).toEqual(["Continue with ChatGPT"]);
+  });
+
+  it("offers no model while the sign-in cannot be read", async () => {
+    plan.now = plan.signedIn;
+    await open();
+    expect(panel.ready()).toBe(true);
+    plan.unreadable = new CoreError("The keychain is locked");
+    plan.becomes({});
+    await flush();
+    expect([panel.ready(), buttons()]).toEqual([false, ["Try again"]]);
+  });
+
+  it("leaves the keyboard on the button it was on", async () => {
+    plan.now = plan.signedIn;
+    await open();
+    const signOut = (): HTMLButtonElement => [...panel.node.querySelectorAll("button")].find((each) => each.textContent === "Sign out")!;
+    signOut().focus();
+    plan.becomes({});
+    await flush();
+    expect(document.activeElement).toBe(signOut());
+  });
 });

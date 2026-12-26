@@ -167,7 +167,7 @@
     "demoSavedBanner": "演示模式 · 仅播放脚本演示，不会点击或打字。",
     "demoForcedBanner": "演示模式（--demo）· 请去掉 --demo 或取消 OPENSKYDIVE_FAKE 后重启以使用真实模型。",
     "switchRealModel": "切换真实模型",
-    "setupNeededModel": "尚未完成任务模型或 API 密钥配置，暂时无法运行真实任务。",
+    "setupNeededModel": "尚未完成任务模型、API 密钥或 ChatGPT 登录的设置，暂时无法运行真实任务。",
     "setupNeededPermissions": "尚缺少 macOS 权限：{names}。",
     "setupNeededBoth": "尚缺少任务模型与 macOS 权限（{permissions}）。",
     "openModels": "打开模型设置",
@@ -866,6 +866,7 @@
         "help": "每天向 GitHub 查询一次最新版本。仅在你点击后安装。"
       }
     },
+    "checkPromptPlan": "已保存（尚未联网验证）。勾选“同时测试连接”后点击“检查配置”，可确认模型能通过你的套餐运行。",
     "checkPrompt": "已保存（尚未联网验证）。勾选“同时测试连接”后点击“检查配置”，可确认密钥与模型 ID 正常。",
     "realtime": {
       "gemini-live": {

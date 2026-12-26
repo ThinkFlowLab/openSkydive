@@ -135,7 +135,8 @@ function nextStep({ name, text, fix }: LocalModelStatus, hints: Hints): string {
   const told = [text, ...(fix === null ? [] : [fix])];
   const coded = told.flatMap(codesOf).map((code) => STEPS.get(code)).find((step) => step !== undefined);
   const said = coded ?? stepIn(told.map(englishOf).join(" "));
-  const step = name === "model_key" && said !== "quota" ? "key" : said;
+  const signIn = told.flatMap(codesOf).some((code) => code.startsWith("core.setup.plan.")); // its own words say what to do
+  const step = signIn ? undefined : name === "model_key" && said !== "quota" ? "key" : said;
   return step === undefined ? "" : hints[step];
 }
 

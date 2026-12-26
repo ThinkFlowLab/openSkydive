@@ -167,7 +167,7 @@
     "demoSavedBanner": "Demo mode · Plays a scripted walkthrough without clicking.",
     "demoForcedBanner": "Demo mode (--demo) · Restart without --demo or unset OPENSKYDIVE_FAKE to run a real model.",
     "switchRealModel": "Switch to real model",
-    "setupNeededModel": "Missing a task model or API key for real tasks.",
+    "setupNeededModel": "Missing a task model, an API key or a ChatGPT sign-in for real tasks.",
     "setupNeededPermissions": "Missing macOS permission: {names}.",
     "setupNeededBoth": "Missing a task model and macOS permission ({permissions}).",
     "openModels": "Open Models",
@@ -869,6 +869,7 @@
         "help": "Asks GitHub once a day for the latest release. Nothing is installed until you click."
       }
     },
+    "checkPromptPlan": "Saved (connection not tested). Run a live connection test to try the model on your plan.",
     "checkPrompt": "Saved (connection not tested). Run a live connection test to verify your key and model ID.",
     "realtime": {
       "gemini-live": {

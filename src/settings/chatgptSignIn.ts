@@ -49,6 +49,9 @@ export interface PlanPanelOptions {
 
 const OUT: PlanStatus = { signedIn: false, plan: null, email: null, known: false, waiting: false };
 
+/** Where the person signed in for the first time and has not closed the note about it. A page drawn again has a new panel. */
+const TO_GREET = new WeakSet<ChatGPTApi>();
+
 export class ChatGPTSignIn {
   private readonly copy;
   private readonly status = el("p", { role: "status", tabindex: "-1" });
@@ -63,8 +66,8 @@ export class ChatGPTSignIn {
   private unread = false;
   /** Whether the last sign-out was not confirmed. */
   private unconfirmed = false;
-  /** Whether this was the person's first sign-in: OpenAI asks for a note then. */
-  private first = false;
+  /** The last sign-in or sign-out begun here: the end of an earlier one changes nothing. */
+  private work = {};
   /** The last status asked for: an earlier answer that comes later is not shown. */
   private asked = {};
 
@@ -96,7 +99,12 @@ export class ChatGPTSignIn {
 
   /** Whether the plan can be used, so that a model can be picked. */
   ready(): boolean {
-    return this.now.signedIn && this.now.plan === true && this.busy === null && !this.now.waiting;
+    return this.now.signedIn && this.now.plan === true && this.busy === null && !this.now.waiting && !this.unread;
+  }
+
+  /** Whether a sign-in is under way, or was made. */
+  begun(): boolean {
+    return this.waits() || this.now.signedIn;
   }
 
   private waits(): boolean {
@@ -152,13 +160,15 @@ export class ChatGPTSignIn {
   }
 
   private signIn(another: boolean): void {
-    this.first = !this.now.known;
+    if (!this.now.known) TO_GREET.add(this.api); // OpenAI asks for a note then
     void this.during("signing in", this.api.signIn(another));
   }
 
   /** Shown at once: the core may still have to end a sign-in that had just finished. */
   private cancel(): void {
     this.busy = null;
+    this.work = {};
+    this.asked = {}; // an answer from before still says that it waits
     this.now = { ...this.now, waiting: false };
     void this.api.cancel();
     this.draw();
@@ -169,18 +179,16 @@ export class ChatGPTSignIn {
   }
 
   private async during(busy: "signing in" | "signing out", work: Promise<unknown>): Promise<void> {
+    const mine = (this.work = {});
     this.busy = busy;
     this.known = true;
     this.unconfirmed = false;
     setText(this.error, "");
     this.draw();
-    try {
-      await work;
-      this.busy = null;
-    } catch (failure) {
-      this.busy = null;
-      this.fail(failure);
-    }
+    const failure = await work.then(() => null, (why: unknown) => ({ why }));
+    if (mine !== this.work || !this.node.isConnected) return; // on a page drawn again, the new panel hears of it
+    this.busy = null;
+    if (failure !== null) this.fail(failure.why);
     await this.read(false);
   }
 
@@ -218,9 +226,9 @@ export class ChatGPTSignIn {
   }
 
   private welcome(): HTMLElement[] {
-    if (!this.first) return [];
+    if (!TO_GREET.has(this.api)) return [];
     const gotIt = this.button(this.copy.gotIt, "btn", () => {
-      this.first = false;
+      TO_GREET.delete(this.api);
       this.draw();
     });
     return [el("div", { class: "note" }, [el("strong", {}, [this.copy.first]), gotIt])];
@@ -229,13 +237,13 @@ export class ChatGPTSignIn {
   /** Also called once another model is in use. The keyboard stays in the panel when its buttons change. */
   draw(): void {
     if (this.node.hidden || !this.known) return;
-    const hadFocus = this.node.contains(document.activeElement);
+    const focused = this.node.contains(document.activeElement) ? document.activeElement : null;
     const [kind, text, below] = this.shown();
     this.status.className = kind;
     setText(this.status, text);
     this.body.replaceChildren(...below);
-    const [button] = this.body.getElementsByTagName("button");
-    if (hadFocus) (button === undefined ? this.status : button).focus();
+    const buttons = [...this.body.getElementsByTagName("button")];
+    if (focused !== null) (buttons.find(({ textContent }) => textContent === focused.textContent) ?? buttons[0] ?? this.status).focus();
     this.options.drawn();
   }
 }

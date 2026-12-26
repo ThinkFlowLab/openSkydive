@@ -475,6 +475,7 @@ const SETTINGS: [string, Screen][] = [
   ["models, ChatGPT plan, keychain refused", page({ pane: "models", set: onPlan((plan) => (plan.status = refuses("core.chatgpt.keychainRefused"))) })],
   ["models, ChatGPT plan, in the browser", page({ pane: "models", set: onPlan((plan) => (plan.waits = true)), after: pressNamed(CONTINUE) })],
   ["models, ChatGPT plan, first sign-in", page({ pane: "models", set: onPlan(() => {}), after: pressNamed(CONTINUE) })],
+  ["models, ChatGPT plan, saved", page({ pane: "models", set: onPlan((plan) => (plan.now = plan.signedIn)), after: pressNamed(...SAVE) })],
   ["models, ChatGPT plan, signed in, models unread", page({ pane: "models", set: onPlan((plan) => { plan.now = plan.signedIn; plan.offered = new Error("E1"); }) })],
   ["models, ChatGPT plan, streaming", page({ pane: "models", set: (api) => { onPlan((plan) => (plan.now = plan.signedIn))(api); api.settings.taskModel = "gemini-live"; } })],
   ["models, ChatGPT plan, not allowed", page({ pane: "models", set: onPlan((plan) => (plan.now = { ...plan.signedIn, plan: false })) })],

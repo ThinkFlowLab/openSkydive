@@ -305,6 +305,8 @@ class ModelPicker {
     const plan = signsIn(this.provider);
     const first = plan && !this.plan.ready();
     this.modelPart.hidden = this.savePart.hidden = first;
+    const kept = [this.inUse, this.options.tasks()].some(({ model }) => signsIn({ id: model.provider }));
+    this.form.toggleAttribute("data-unsaved", plan && this.plan.begun() && !kept);
     this.options.arranged?.(first ? "sign in first" : plan ? "plan" : "key");
   }
 
@@ -317,7 +319,7 @@ class ModelPicker {
   private planOffers(models: PlanModel[]): void {
     this.model.offer(models);
     const [first] = models;
-    if (first === undefined) return;
+    if (first === undefined || this.fields.disabled) return; // not under a Save that is on its way
     const usual = this.provider.suggestedModel;
     this.model.suggest(models.some(({ id }) => id === usual) ? usual : first.id, signsIn({ id: this.inUse.model.provider }));
   }

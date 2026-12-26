@@ -14,6 +14,8 @@ const flush = async (): Promise<void> => {
 let root: HTMLElement;
 let plan: FakeChatGPT;
 let saved: string[];
+/** What a save waits for. */
+let slow: Promise<void>;
 /** What the settings say, as every window has them. */
 let tasks: TaskChoice;
 
@@ -32,6 +34,7 @@ const open = async (provider = "chatgpt", model = "gpt-6.1-terra"): Promise<void
     storeKey: async (): Promise<void> => { throw new Error("a plan has no key"); },
     saveModel: async ({ model, server }: ModelChange): Promise<void> => {
       saved.push(`${model.provider}/${model.model}${server === undefined ? "" : " with an address"}`);
+      await slow;
       tasks = { ...tasks, model };
     },
   };
@@ -58,6 +61,7 @@ beforeEach(() => {
   root = document.getElementById("root") as HTMLElement;
   plan = new FakeChatGPT();
   saved = [];
+  slow = Promise.resolve();
 });
 
 describe("ChatGPT plan in the model fields", () => {
@@ -179,6 +183,22 @@ describe("ChatGPT plan in the model fields", () => {
     plan.finish();
     await flush();
     expect([panel().includes("Using ChatGPT plan"), offered().length]).toEqual([true, 2]);
+  });
+
+  it("keeps the model on the page that is being saved, also when the plan's list comes meanwhile", async () => {
+    let listed = (_: PlanModel[]): void => {};
+    let kept = (): void => {};
+    plan.now = plan.signedIn;
+    plan.models = () => new Promise((resolve) => (listed = resolve));
+    await open("openrouter", "a/b");
+    await pick("chatgpt");
+    slow = new Promise((resolve) => (kept = resolve));
+    await press("Save");
+    listed([{ id: "gpt-9-large", name: "GPT-9 Large" }]);
+    await flush();
+    kept();
+    await flush();
+    expect([saved, suggestion()]).toEqual([["chatgpt/gpt-6.1-terra"], ["gpt-6.1-terra", true]]);
   });
 
   it("changes nothing in another provider's fields when a sign-in ends late or elsewhere", async () => {
