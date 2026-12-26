@@ -285,6 +285,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   sends synthetic tasks to OpenRouter and writes model replies and request fingerprints under
   `qa/demo/cassettes/`. These replies may quote screen text. Review them before sharing.
   Replay uses a local server and does not call a model service.
+- **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the
+  demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
 
 ## Reading the screen on your computer
 

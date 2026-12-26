@@ -44,6 +44,7 @@ READS = {
     "core": CORE,
     "core-windows": CORE,
     "bridge": (*SCREEN_STREAM, "scripts/computer-use-patches/", "src-tauri/src/app.rs", "src/i18n/", "qa/live/", "qa/release/",
+               "qa/demo/model_proxy.py", "qa/demo/run_demo.py",
                "qa/replay/",
                "scripts/ci_driver_tests.py"),
     "bridge-jiuwen": (*BRIDGE, *DRIVER, "scripts/ci_driver_tests.py", ".github/workflows/bridge-jiuwen.yml"),

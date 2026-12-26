@@ -90,7 +90,7 @@ class CiJobsTest(unittest.TestCase):
             "bridge/openskydive_bridge/watch_area.py": bridge_code | {"qa-demo"},
             "bridge/openskydive_bridge/agent_choice.py": bridge_code | {"qa-demo"},
             "protocol/fixtures.jsonl": OVERLAY | CORE | BRIDGE,
-            "qa/demo/run_demo.py": {"qa-demo", "demo-replay"},
+            "qa/demo/run_demo.py": {"bridge", "qa-demo", "demo-replay"},
             "qa/release/release_compare.py": {"bridge"},
             "qa/replay/duplex_native.rs": CORE | {"bridge"},
             "qa/replay/duplex_controller.mjs": OVERLAY | {"bridge"},

@@ -75,7 +75,7 @@ def test_only_a_flagged_task_runs_again(tmp_path):
 def test_slow_twice_is_red_and_slow_once_is_green(tmp_path, times, ok):
     report = report_of(tmp_path, Desktop({("new", "calc"): times}, "", NEVER))
     assert report.ok is ok
-    assert ("slower" in summary(report)) is (not ok)
+    assert [task.problem for task in report.tasks] == ["" if ok else "slower", ""]
 
 
 def test_a_version_that_does_not_run_is_red_and_says_its_exit_code(tmp_path):
@@ -90,31 +90,71 @@ def test_a_provider_error_is_tried_again_and_does_not_count_as_slower(tmp_path):
     assert len(desktop.passes) == 8
 
 
-def test_two_models_are_not_compared(tmp_path):
-    other = Version(name="new", commit="bbb", python=Path("/new/python"), model="other")
-    report = compare(LAST, other, ["calc"], Desktop({}, "", NEVER), tmp_path)
-    assert not report.ok
+def test_two_models_are_not_compared_and_nothing_is_paid(tmp_path):
+    other, desktop = Version(name="new", commit="bbb", python=Path("/new/python"), model="other"), Desktop({}, "", NEVER)
+    report = compare(LAST, other, ["calc"], desktop, tmp_path)
+    assert not report.ok and desktop.passes == []
     assert "two models" in summary(report)
 
 
 def test_the_summary_shows_every_run_and_what_the_check_cost(tmp_path):
     text = summary(report_of(tmp_path, Desktop({("new", "calc"): [11.5]}, "", NEVER)))
-    assert "| calc | 1 | last | 4 of 4 | 10.0, 10.0, 10.0, 10.0 | 10.0 | 4 |  |\n" in text
-    assert "| calc | 1 | new | 4 of 4 | 11.5, 11.5, 11.5, 11.5 | 11.5 | 4 | fine |\n" in text
+    assert "| calc | 1 | last | 4 of 4 | 10.0, 10.0, 10.0, 10.0 | 10.0 | 4 |  |  |\n" in text
+    assert "| calc | 1 | new | 4 of 4 | 11.5, 11.5, 11.5, 11.5 | 11.5 | 4 | not worse | fine |\n" in text
     # Cold runs are paid for too: 4 passes of 2 tasks, 3 runs and 4 calls of half a second.
     assert "Model time 48 s, cost $0.096." in text
+    assert "Answered by: last: host 48; new: host 48." in text
 
 
 def test_the_result_stands_once_in_the_last_round(tmp_path):
     text = summary(report_of(tmp_path, Desktop({("new", "calc"): [20.0, 20.0]}, "", NEVER)))
-    assert "| calc | 1 | new | 4 of 4 | 20.0, 20.0, 20.0, 20.0 | 20.0 | 4 |  |\n" in text
-    assert "| calc | 2 | new | 4 of 4 | 20.0, 20.0, 20.0, 20.0 | 20.0 | 4 | slower |\n" in text
+    assert "| calc | 1 | new | 4 of 4 | 20.0, 20.0, 20.0, 20.0 | 20.0 | 4 | slower |  |\n" in text
+    assert "| calc | 2 | new | 4 of 4 | 20.0, 20.0, 20.0, 20.0 | 20.0 | 4 | slower | slower |\n" in text
+
+
+def test_a_round_that_was_cleared_still_says_what_happened(tmp_path):
+    text = summary(report_of(tmp_path, Desktop({}, "", 1)))
+    assert "| not comparable: a run was paused, or the model's provider failed |  |\n" in text
+    assert "| not worse | fine |\n" in text
+
+
+def test_a_version_that_is_worse_in_the_only_round_that_counts_is_not_cleared(tmp_path):
+    report = report_of(tmp_path, Desktop({("new", "calc"): [10.0, 20.0]}, "", 1))
+    assert not report.ok and "only one round could be compared" in summary(report)
+
+
+CUT = {"status": None, "failed": "IncompleteRead"}
+
+
+@pytest.mark.parametrize(("calls", "ok", "valid"), [
+    ([{}, {}], True, True),
+    ([CUT, {}], True, False),
+    ([{"error": "502"}, {}], True, False),
+    ([{"parse_error": "x"}, {}], True, False),
+    ([{"status": 429}, {}], True, False),
+    ([{}, CUT], True, True),  # the task was done, and the agent hung up
+    ([{}, CUT], False, False),
+    ([{}, {"status": 503}], True, False),
+    ([{}, {}, CUT], True, True),
+    ([{}, {"status": 503}, CUT], True, False),
+])
+def test_a_run_counts_only_when_the_provider_answered_every_call_it_needed(tmp_path, calls, ok, valid):
+    run = {"item": "calc", "cold": False, "ok": ok, "valid": True, "wall_s": 9.0, "start": 1.0, "end": 10.0}
+    (tmp_path / "runs.jsonl").write_text(json.dumps(run))
+    (tmp_path / "proxy.jsonl").write_text("".join(json.dumps({"start": 2.0 + at, "status": 200, **call}) + "\n" for at, call in enumerate(calls)))
+    assert read_pass(NEW, tmp_path, 0).runs["calc"][0].valid is valid
 
 
 def test_a_call_the_provider_cut_short_adds_no_time_and_no_cost(tmp_path):
     (tmp_path / "proxy.jsonl").write_text('{"start": 1, "status": 503}\n{"start": 2, "ms": 250, "status": 200, "usage": {"cost": 0.5}}\n')
     one = read_pass(NEW, tmp_path, 0)
     assert (one.model_s, one.usd, one.runs) == (0.25, 0.5, {})
+
+
+def test_the_demo_runner_knows_every_flag_it_is_given(tmp_path):
+    version = Version(name="new", commit="bbb", python=Path(sys.executable), model="m")
+    said = subprocess.run(command(version, ["no-such-task"], tmp_path), capture_output=True, text=True)
+    assert "unknown: no-such-task" in said.stderr
 
 
 def test_the_model_is_the_versions_own_default():

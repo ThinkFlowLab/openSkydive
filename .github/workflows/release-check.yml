@@ -55,6 +55,7 @@ jobs:
             "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
           done
       - name: Compare them
+        timeout-minutes: 160 # the artifact still has every run of an unfinished check
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           DEMO_BROWSER_NO_SANDBOX: "1"
