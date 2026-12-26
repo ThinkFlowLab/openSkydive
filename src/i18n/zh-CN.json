@@ -830,6 +830,12 @@
       "cancel": "取消",
       "install": "安装并重启",
       "download": "下载",
+      "updated": {
+        "title": "已更新到 {version}",
+        "ready": "openSkydive 已就绪，按 {keys} 打开。",
+        "readyNoKey": "openSkydive 已就绪。",
+        "whatsNew": "查看更新内容"
+      },
       "daily": {
         "label": "检查更新",
         "help": "每天向 GitHub 查询一次最新版本。仅在你点击后安装。"
