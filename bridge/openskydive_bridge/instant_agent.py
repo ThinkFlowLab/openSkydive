@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import math
+import os
 import time
 from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
@@ -23,10 +25,12 @@ from .instant import (
     InstantTiming,
     abort_message,
 )
-from .messages import Message
+from .messages import Message, sentence_of
 from .openjiuwen_shapes import AgentFailed
+from .redact import Redactor
 from .run_log import RunLog
 
+log = logging.getLogger(__name__)
 
 # The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
 NOT_FOUND = frozenset({"missing", "incomplete"})
@@ -35,10 +39,6 @@ NOT_FOUND = frozenset({"missing", "incomplete"})
 def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
     parts = [b.get("text", "").strip() for b in content if isinstance(b.get("text"), str)]
     return "\n".join(p for p in parts if p)
-
-
-def _error_text(content: tuple[Mapping[str, Any], ...]) -> str:
-    return _joined_text(content).replace("\n", " ") or Message("failed.instantFailed")
 
 
 def _parse_outcome(content: tuple[Mapping[str, Any], ...]) -> tuple[str, str]:
@@ -126,7 +126,32 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
     lines = [line.strip() for line in _joined_text(content).splitlines()]
     if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
-    return AgentFailed(_error_text(content))
+    _log_failure(" ".join(lines))
+    return AgentFailed(step.failed_summary)
+
+
+def _log_failure(said: str) -> None:
+    log.error("An instant command failed: %s", Redactor.from_env(os.environ).scrub(said))
+
+
+def _told(step: InstantStep, error: Exception) -> Exception:
+    """What to raise for ``error``: itself when it says what to do in the bridge's own words."""
+    said = sentence_of(error)
+    if isinstance(said, Message):
+        return error
+    _log_failure(f"{type(error).__name__}: {said}")
+    return AgentFailed(step.failed_summary)
+
+
+def _in_plain_words(step: InstantStep, on_event: OnEvent) -> OnEvent:
+    """``on_event`` that names the command where a call failed with words that are not the bridge's own."""
+
+    def tell(kind: str, data: dict[str, Any]) -> None:
+        if kind == "tool_error" and not isinstance(data["error"], Message):
+            data = {**data, "error": step.failed_summary}
+        on_event(kind, data)
+
+    return tell
 
 
 class InstantAgent:
@@ -285,7 +310,7 @@ class InstantAgent:
                         self._worker,
                         step.title,
                         step.code,
-                        on_event,
+                        _in_plain_words(step, on_event),
                         authorize,
                         known=None,
                         risky=step.risky,
@@ -299,12 +324,13 @@ class InstantAgent:
                     self._on_invalidate_binding()
                 self._worker.clear_soon()
                 raise
-            except Exception:
+            except Exception as error:
                 outcome = "error"
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
+                told = _told(step, error)  # before the wait, which the run's end can cancel
                 await self._worker.clear()
-                raise
+                raise told
             finally:
                 watching.cancel()
 
@@ -312,8 +338,8 @@ class InstantAgent:
             # in EveryApp is read-only perf_counter timing), so clean completion keeps the desktop worker warm.
             if execution.outcome == "not_run":
                 outcome = "not_run"
-                if self._mode in ("dry", "guide"):
-                    return step.dry_summary
+                if self._mode != "act":
+                    return step.shown_summary(self._mode)
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
                 if execution.note == NOT_RUN["act"]:

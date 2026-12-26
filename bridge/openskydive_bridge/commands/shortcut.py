@@ -42,5 +42,13 @@ def ctrl_or_cmd(key: str) -> dict[str, str]:
     return {"darwin": f"cmd+{key}", "win32": f"ctrl+{key}"}
 
 
+_WRITTEN = {"pagedown": "Page Down", "pageup": "Page Up", "up": "↑", "down": "↓", "left": "←", "right": "→"}
+
+
+def shown_keys(keys: str) -> str:
+    """The keys as a person reads them: Cmd+Shift+T, Page Down."""
+    return "+".join(_WRITTEN.get(key, key.capitalize()) for key in keys.split("+"))
+
+
 def everywhere(keys: str) -> dict[str, str]:
     return {"darwin": keys, "win32": keys}

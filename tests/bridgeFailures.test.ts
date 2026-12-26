@@ -16,7 +16,7 @@ const MODELS = [
   "noGeminiKey", "notAvailable", "notAvailableSaid", "notOffered", "notOfferedSaid", "privateMode", "reasoningRefused", "setKey",
   "thinkingRefused", "tooLarge", "unknownProvider",
 ];
-const VALUES = Object.fromEntries("address said cap variable value classic standard known provider secure plain place status step names why model what".split(" ").map((name) => [name, "E1"]));
+const VALUES = Object.fromEntries("address said cap variable value classic standard known provider secure plain place status step names why model what title".split(" ").map((name) => [name, "E1"]));
 const failed = (code: string, reason = "in English"): AgentEvent =>
   ({ type: "failed", task: "t1", reason, detail: "nothing changed", say: { reason: { code, values: VALUES }, detail: { code: "after.nothingChanged", values: {} } } });
 const task: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "export", at: 0 }];
