@@ -4357,6 +4357,34 @@ def test_an_unnamed_element_that_can_be_pressed_keeps_its_number():
     assert live_brain.slim(tree).splitlines()[2:] == ["\t12 container"]
 
 
+FULL_LIST = 'Window 0: "Doc", App: "Writer"\nImage: Window 0\nTree: full\n0 window Doc\n\t1 menu File\n'
+CLOSED_MENU = "\t\t2 menu item (hidden) Save\n\t\t3 menu item (hidden) Confirm\n"
+BUTTONS = "\t4 button Save\n\t5 button Confirm"
+ITS_CHANGE = 'Window 0: "Doc", App: "Writer"\nImage: Window 0\nTree: diff\n 0 window Doc\n~\t6 text Saved'
+TIP = 'Window 2: "Hint", App: "Writer"\nImage: Window 2\nTree: diff\n 9 window Hint\n~\t10 text Tip'
+MIXED = [ITS_CHANGE + "\n" + FULL_LIST + CLOSED_MENU + BUTTONS, TIP + "\n" + FULL_LIST + CLOSED_MENU + BUTTONS,
+         FULL_LIST + CLOSED_MENU + BUTTONS + "\n" + ITS_CHANGE]
+
+
+@pytest.mark.parametrize("said", MIXED)
+def test_a_whole_list_beside_a_list_of_changes_is_shortened_as_a_whole_list(said):
+    change = TIP if said.startswith("Window 2") else ITS_CHANGE
+    parts = [live_brain._slimmed(part) for part in (change, FULL_LIST + BUTTONS)]
+    assert live_brain._slimmed(said) == "\n".join(parts if said.startswith(change) else parts[::-1])
+
+
+@pytest.mark.parametrize("said", MIXED)
+@pytest.mark.parametrize("call, number", [(act(2, "press", app=1, names=["Save"]), 4), (act(2, "click", app=1, title="Click Confirm", at=[500, 500]), 5)])
+def test_a_button_is_found_in_a_whole_list_beside_a_list_of_changes(said, call, number):
+    b = brain([[act(1, "look", app=1)], [call]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    code = ask(b, history + result("c1", said, png(100, 100))).calls[0]["args"]["code"]
+    assert f"app.element({number}).click()" in code and b._windows[1] == 0
+    b._labels.saw(said)
+    assert bool(gate.needs_confirmation("Go on", code, label=b._labels.of(code))) is (number == 5)
+
+
 def _slimmed(*lines):
     return live_brain.slim("\n".join(("Tree: full", "0 window Draw", *lines))).splitlines()[2:]
 

@@ -701,12 +701,26 @@ def _slimmed(text: str) -> str:
     if _NO_SUCH_APP.match(text) and "Tree:" not in text:
         text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
     lines = [line for line in text.splitlines() if not _READ_NOTES.match(line)]
-    if _DIFFERENCE.search(text):
-        lines = [_worded(line) if _NUMBERED.match(line) else _BOILER.sub("", line).rstrip(", ") for line in lines
-                 if not (line.startswith("+") and all(map(_hides, _parted(line[1:].lstrip("\t"), _ELEMENTS))))]
-    else:
-        lines = _whole(lines)
-    return "\n".join(line for line in lines if line.strip())
+    return "\n".join(line for tree in _by_tree(lines) for line in _tree_lines(tree) if line.strip())
+
+
+def _by_tree(lines: list[str]) -> list[list[str]]:
+    trees: list[list[str]] = [[]]
+    begun = False
+    for line in lines:
+        if line.startswith("Tree: "):
+            if begun:
+                trees.append([])
+            begun = True
+        trees[-1].append(line)
+    return trees
+
+
+def _tree_lines(lines: list[str]) -> list[str]:
+    if not _DIFFERENCE.search("\n".join(lines)):
+        return _whole(lines)
+    return [_worded(line) if _NUMBERED.match(line) else _BOILER.sub("", line).rstrip(", ") for line in lines
+            if not (line.startswith("+") and all(map(_hides, _parted(line[1:].lstrip("\t"), _ELEMENTS))))]
 
 
 def _still_in(older: str, tree: str) -> str:
@@ -779,6 +793,7 @@ _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 # An app with several windows: the driver names those it does not show before the one it does (tests/fixtures/
 # driver-two-windows), so the first number in the text is not the picture's.
 _SHOWN = re.compile(r"^(?:Image: [Ww]indows? |Window references?: )(\d+)\b", re.M)
+_TREE_LINE = re.compile(r"^Tree: ", re.M)
 _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
 # Every window number a result gives, however it words it ("Window 1: ...", "window=1", "Image: windows 0, 2").
 _ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=| references?: )(\d+(?:, \d+)*)\b")
@@ -787,6 +802,9 @@ OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}
 
 
 def _shown_window(text: str) -> int | None:
+    trees = [tree.start() for tree in _TREE_LINE.finditer(text)]
+    if len(trees) > 1 and (images := _SHOWN.findall(text[:trees[-1]])):
+        return int(images[-1])
     head = text[:4000]
     shown = _SHOWN.search(head) or _WINDOW.search(_NOT_SHOWN.sub("", head))
     return int(shown.group(1)) if shown else None
