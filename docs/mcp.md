@@ -87,9 +87,10 @@ On Windows, `command` is `C:\\Users\\you\\AppData\\Local\\openSkydive\\openskydi
 To have a coding agent install and connect it, paste this prompt:
 
 ```text
-Install or update openSkydive on this computer by following the README's numbered install steps at
-https://github.com/ThinkFlowLab/openSkydive#download. This request includes connecting MCP, so do not
-leave MCP settings unchanged.
+Install or update openSkydive on this computer. Open the README at
+https://github.com/ThinkFlowLab/openSkydive#download
+and follow the request under "Installing with an AI assistant?", including its checksum and safety steps.
+This request changes one line there: connect MCP. Leave voice and all other settings unchanged.
 Then connect MCP using the guide at
 https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/mcp.md:
 Run the installed app's --mcp --print-config and add the openSkydive MCP entry to this client using the
