@@ -407,23 +407,12 @@ def _in_a_row(code: str) -> bool:
     except (SyntaxError, ValueError):
         return False
     repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) or _only_stops(line)
+    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line)
                 or ast.unparse(line) == "import time" for line in tree.body)
             and not any(isinstance(node, repeats) for node in ast.walk(tree)))
 
 
-def _only_stops(line: ast.stmt) -> bool:
-    match line:
-        case ast.If(test=ast.UnaryOp(op=ast.Not(), operand=ast.Call(
-                        func=ast.Attribute(value=ast.Attribute(value=ast.Name(), attr="detail"), attr="endswith"), args=[ast.Constant()], keywords=[])),
-                    body=[ast.Raise(exc=ast.Call(func=ast.Name(id="ComputerUseError"), args=[ast.Dict(keys=keys, values=values)],
-                                                 keywords=[]), cause=None)], orelse=[]):
-            return all(isinstance(word, ast.Constant) for word in (*keys, *values))
-    return False
-
-
 def _closes_the_menu(code: str) -> str:
-    """How a step with a right click may have closed its menu again: "escape", "click", or "" when that is not sure."""
     if not _in_a_row(code) or len(apps_of(code)) != 1:
         return ""
     tree = ast.parse(code)
