@@ -1,0 +1,854 @@
+What: on Linux, every read gave the cells of a LibreOffice Calc sheet new element numbers. Calc makes a new accessible
+  object each time it is asked for a cell, and a number belonged to one object. So each read sent all the cells again,
+  though nothing in them had changed, and a number from an earlier read was refused: "Native accessible is defunct".
+  A number now belongs to the cell, and leads to the object of the last read. It is the same cell when it has the same
+  table, table name and name, and the name is its address: "B2" must be the second column of the second row by the index
+  the program gives. The table must say that it manages its cells. If one of these differs or cannot be read, the object
+  gets a new number as before. Rows of a list are not affected, as their text is not such an address. The cells of
+  another sheet have other numbers, and get new ones when the sheet is opened again. The check before a scroll accepts
+  the new object of such a cell, and still compares every fact it relies on.
+  Calc also drops the object of a cell when nobody has asked for it for about half a minute, so a click after a pause
+  was refused in the same words. When the object of a numbered cell is gone, the driver now asks the same table for the
+  cell at the same index, and takes it only if the table name, the address and the index are still the same. So
+  the number leads to the cell at its address: in a sheet that was scrolled to the place where that cell is now, or it
+  is refused; on another sheet it is refused. After a row was put in above, it leads to what is at that address then.
+  An action that has begun stays with the object it was prepared for and is refused when that is gone.
+  Keys, typed text and a paste are refused, as before, for a cell the program dropped, until its table is read again:
+  Calc sends keys such as Delete to the marked range, which need not be the cell with that number.
+  Checked with LibreOffice Calc 7.3, 24.2 and 26.2 on Ubuntu 22.04.
+Default behaviour changed: yes, on Linux. Such numbers stay valid, for a click also after a pause, and an unchanged cell
+  is not sent again.
+Systems: Linux only.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Needs: 0030 and 0032.
+Remove when: the pinned commit keeps these numbers upstream.
+Test: tests/regression/test_linux_cell_numbers.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py b/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
+index 14a4218f..9848e2c6 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
+@@ -61,6 +61,7 @@ class NativeKeyboard:
+                 self.desktop.keycode(name)
+ 
+     def receiver(self, target, within, ctx, selection=None, *, check=False):
++        requested = target["node"]
+         target, within = self.target.selected(
+             target, within, selection, ctx, check=check, require_editable=self.requires_editable
+         )
+@@ -70,6 +71,11 @@ class NativeKeyboard:
+             interfaces = ()
+         else:
+             obj, states, interfaces, role, enabled = self.target.read(target, within, ctx)
++            require(
++                not self.store.renewed & {requested, target["node"]},
++                "The program dropped this cell since it was read; read the window again before sending keys to it.",
++                "input_unavailable",
++            )
+             selected = self.directory.surfaces[target["surface"]]
+             native = self.desktop.validate(selected)
+             focused = states.contains(self.ax.atspi.StateType.FOCUSED)
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_selection.py b/os_adapter/linux/src/computer_use_linux/control/native_selection.py
+index 8855f5da..515b4b3e 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_selection.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_selection.py
+@@ -347,7 +347,9 @@ class NativeSelection:
+             )
+             if index + 1 == len(path):
+                 continue
+-            parent_key = self.ax.native_key(self.store.get(path[index + 1], target["surface"]).obj)
++            observed = [check.obj for check in checks if check.node == path[index + 1]]
++            observed.append(self.store.get(path[index + 1], target["surface"]).obj)
++            parent_keys = {(self.ax.native_key(obj),) for obj in observed}
+             require(
+                 any(c.key[1] == "actions" for c in own), "Scroll content needs complete observed action declarations."
+             )
+@@ -355,7 +357,7 @@ class NativeSelection:
+             require(
+                 parents
+                 and all(
+-                    c.fact.keys == (parent_key,)
++                    c.fact.keys in parent_keys
+                     and json.loads(c.fact.data) == dict(state="complete", certainty="confirmed", offset=0, total=1)
+                     for c in parents
+                 ),
+@@ -478,7 +480,8 @@ class NativeSelection:
+                 if check.node not in substitutions:
+                     retained = self.store.get(check.node, selected.requested["surface"])
+                     require(
+-                        self.ax.native_key(retained.obj) == self.ax.native_key(check.obj),
++                        self.ax.native_key(retained.obj) == self.ax.native_key(check.obj)
++                        or check.node in self.store.cell_of,
+                         "Retained structural object changed.",
+                         "stale_target",
+                     )
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_store.py b/os_adapter/linux/src/computer_use_linux/objects/native_store.py
+index 0e377a09..773775c7 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_store.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_store.py
+@@ -5,6 +5,7 @@
+ 
+ References identify retained GObject proxies within an observed surface. They
+ never resolve by name, and observing a relation does not grant input authority.
++A spreadsheet cell keeps its reference when the program replaces or drops its proxy.
+ """
+ 
+ from __future__ import annotations
+@@ -16,6 +17,9 @@ from dataclasses import dataclass
+ from computer_use_linux.contracts.protocol import Failure, token
+ 
+ 
++GONE = ("stale_target", "observation_incomplete")
++
++
+ @dataclass(frozen=True)
+ class Node:
+     ref: str
+@@ -37,11 +41,71 @@ class NativeStore:
+     def __init__(self, ax, *, node_limit=16384, text_limit=8 * 1024 * 1024):
+         self.ax, self.node_limit, self.text_limit = ax, node_limit, text_limit
+         self.nodes, self.keys = OrderedDict(), {}
+-        self.pins = set()
++        self.cells, self.cell_of = {}, {}
++        self.pins, self.renewing, self.renewed = set(), True, set()
+         self.texts, self.text_size = OrderedDict(), 0
+         self.pages = OrderedDict()
+ 
+-    def keep(self, surface, obj):
++    def _forget(self, ref):
++        old = self.nodes.pop(ref)
++        self.renewed.discard(ref)
++        key = old.surface, self.ax.native_key(old.obj)
++        if self.keys.get(key) == ref:
++            del self.keys[key]
++
++    def _keep_cell(self, surface, obj, cell):
++        key = surface, self.ax.native_key(obj)
++        ref = self.cells.get((surface, cell))
++        if ref is None:
++            if self.keys.get(key) in self.cell_of:
++                del self.keys[key]
++            ref = self.keep(surface, obj)
++            self.cells[surface, cell], self.cell_of[ref] = ref, (surface, cell)
++        elif self.keys.get(key) != ref:
++            self._forget(ref)
++            self.nodes[ref] = Node(ref, surface, obj)
++            self.keys[key] = ref
++        self.nodes.move_to_end(ref)
++        return ref
++
++    def _find_cell(self, cell):
++        table_ref, table_name, address, index = cell
++        table, calls = self.nodes.get(table_ref), self.ax.atspi.Accessible
++        try:
++            if table is None:
++                return None
++            self.ax.live(table.obj)
++            if self.ax.call(calls.get_name, table.obj) != table_name:
++                return None
++            obj = self.ax.call(calls.get_child_at_index, table.obj, index)
++            if obj is None or self.ax.call(calls.get_name, obj) != address:
++                return None
++            return obj if self.ax.call(calls.get_index_in_parent, obj) == index else None
++        except self.ax.glib.Error:
++            return None
++        except Failure as error:
++            if error.code not in GONE:
++                raise
++            return None
++
++    def _present(self, node):
++        surface, cell = self.cell_of[node.ref]
++        try:
++            self.ax.live(node.obj)
++        except Failure as error:
++            if error.code not in GONE:
++                raise
++            obj = self._find_cell(cell)
++            if obj is not None:
++                self._keep_cell(surface, obj, cell)
++                self.renewed.add(node.ref)
++        return self.nodes[node.ref]
++
++    def keep(self, surface, obj, cell=None):
++        if cell is not None:
++            ref = self._keep_cell(surface, obj, cell)
++            self.renewed.discard(ref)
++            return ref
+         key = surface, self.ax.native_key(obj)
+         ref = self.keys.get(key)
+         if ref is None:
+@@ -49,8 +113,8 @@ class NativeStore:
+                 oldest = next((r for r in self.nodes if r not in self.pins), None)
+                 if oldest is None:
+                     raise Failure("Native reference budget exhausted.", "observation_incomplete")
+-                old = self.nodes.pop(oldest)
+-                self.keys.pop((old.surface, self.ax.native_key(old.obj)), None)
++                self._forget(oldest)
++                self.cells.pop(self.cell_of.pop(oldest, None), None)
+             ref = token("node")
+             self.nodes[ref] = Node(ref, surface, obj)
+             self.keys[key] = ref
+@@ -64,7 +128,15 @@ class NativeStore:
+         if node.surface != surface:
+             raise Failure("Native reference belongs to another surface.", "stale_target", ref)
+         self.nodes.move_to_end(ref)
+-        return node
++        return self._present(node) if self.renewing and ref in self.cell_of else node
++
++    @contextmanager
++    def settled(self):
++        previous, self.renewing = self.renewing, False
++        try:
++            yield
++        finally:
++            self.renewing = previous
+ 
+     @contextmanager
+     def retaining(self):
+@@ -122,6 +194,9 @@ class NativeStore:
+     def clear(self):
+         self.nodes.clear()
+         self.keys.clear()
++        self.cells.clear()
++        self.cell_of.clear()
++        self.renewed.clear()
+         self.pins.clear()
+         self.texts.clear()
+         self.pages.clear()
+diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+index 6bb22685..0d258702 100644
+--- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
++++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+@@ -5,8 +5,10 @@
+ 
+ from __future__ import annotations
+ 
++import functools
+ import json
+ import math
++import re
+ import time
+ from collections import deque
+ from typing import Any, NamedTuple
+@@ -16,6 +18,8 @@ from computer_use_linux.contracts.observation import stamp
+ from computer_use_linux.contracts.protocol import Failure, now
+ from computer_use_linux.read.native_read_ahead import BATCH_NODES, BATCH_SECONDS, NOTHING, ReadAhead
+ 
++CELL_ADDRESS = re.compile("([A-Z]{1,3})([1-9][0-9]{0,6})")
++CELL_RELATIONS = ("children", "Selection.selectedChildren", "Table.cells", "Table.viewportCandidates")
+ RELATIONS = ("children", "parent", "labelled-by", "label-for", "TableCell.table")
+ # Ownership links are observable but are not traversal edges. In particular a
+ # cell read must not silently expand its table and all the table's other cells.
+@@ -109,6 +113,7 @@ class NativeFacts:
+         self.ax, self.store, self.session = ax, store, session
+         self.until = 0
+         self.ahead = None  # only while one window is collected
++        self.roles = {}
+         self.wordings = {}  # see ReadAhead.learn
+         self.names = {}  # key: (when, name) of the controls read last, since the last action
+ 
+@@ -692,6 +697,38 @@ class NativeFacts:
+             gap = "Table coordinate prefix incomplete: " + status.get("detail", status["state"])
+         return TableCellRead(objects, total, gap, shape)
+ 
++    def cells(self, node, relation_property, objects):
++        nothing = [None] * len(objects)
++        if not objects or relation_property not in CELL_RELATIONS:
++            return nothing
++        try:
++            role = self.roles.get(node.ref) or self.call("Accessible", "get_role_name", node.obj)
++            if role != "table":
++                return nothing
++            states = self.call("Accessible", "get_state_set", node.obj)
++            if states is None or not states.contains(self.ax.atspi.StateType.MANAGES_DESCENDANTS):
++                return nothing
++            table, columns = self.call("Accessible", "get_name", node.obj), self.table_dimensions(node.obj)[1]
++        except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
++            failure_status(error)
++            return nothing
++        addresses = [self.address(obj, columns) for obj in objects]
++        return [address and (node.ref, table, *address) for address in addresses]
++
++    def address(self, obj, columns):
++        try:
++            name = self.call("Accessible", "get_name", obj)
++            place = CELL_ADDRESS.fullmatch(name or "")
++            if place is None:
++                return None
++            column = functools.reduce(lambda number, letter: number * 26 + ord(letter) - 64, place[1], 0)
++            index = (int(place[2]) - 1) * columns + column - 1
++            same = column <= columns and self.call("Accessible", "get_index_in_parent", obj) == index
++            return (name, index) if same else None
++        except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
++            failure_status(error)
++            return None
++
+     def relation(self, node, relation_property, *, limit=128, cursor=None, retain=None):
+         base = dict(source=node.ref, property=relation_property, targets=[], certainty="confirmed")
+         failures = []
+@@ -725,7 +762,8 @@ class NativeFacts:
+                 # Table getters address row/column slots. A provider may return
+                 # fresh objects for those slots on every read. Continue the
+                 # coordinate range, not the old object sequence; old element
+-                # references remain bound to their original native objects.
++                # references remain bound to their original native objects,
++                # except those of spreadsheet cells, which follow the address.
+                 if page and (page.total != total or page.coordinate_basis != basis):
+                     raise Failure("Native table coordinate space changed since the observed page.", "snapshot_expired")
+                 base["detail"] += " Live coordinate page; values and native objects may change between reads."
+@@ -738,7 +776,8 @@ class NativeFacts:
+                 if invalid_page:
+                     raise Failure("Native relation changed since the observed page.", "snapshot_expired")
+                 objects = objects[offset:]
+-            targets = [self.store.keep(node.surface, obj) for obj in objects]
++            cells = self.cells(node, relation_property, objects)
++            targets = [self.store.keep(node.surface, obj, cell) for obj, cell in zip(objects, cells)]
+             if retain is not None:
+                 retain.update(targets)
+             base.update(
+@@ -780,6 +819,7 @@ class NativeFacts:
+             return self._collect(target, query, ctx)
+         finally:
+             self.ahead = None
++            self.roles.clear()
+ 
+     def _collect(self, target, query, ctx):
+         start = int(now())
+@@ -819,6 +859,7 @@ class NativeFacts:
+                 seen.add(ref)
+                 self.read_ahead(ref, pending, query["maxNodes"] - len(nodes), target["surface"])
+                 collected = self.node(node, query["fields"])
++                self.roles[ref] = collected.get("values", {}).get("role")
+                 nodes.append(collected)
+                 wire_size += len(json.dumps(collected, ensure_ascii=True))
+                 for property_name in properties:
+diff --git a/os_adapter/linux/src/computer_use_linux/read/passes/register_observed_objects.py b/os_adapter/linux/src/computer_use_linux/read/passes/register_observed_objects.py
+index 5acaac3a..4978f6e7 100644
+--- a/os_adapter/linux/src/computer_use_linux/read/passes/register_observed_objects.py
++++ b/os_adapter/linux/src/computer_use_linux/read/passes/register_observed_objects.py
+@@ -10,7 +10,9 @@ this leaf never selects another route, retries or acquires another budget.
+ 
+ def register_observed_objects(scope, result):
+     if scope.operation.writable and scope.kind in ("nodes", "relation"):
+-        scope.operation.selection_facts.retain(result)
++        facts = scope.operation.selection_facts
++        with facts.store.settled():
++            facts.retain(result)
+ 
+ 
+ CONTRACT = {
+diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native.py b/os_adapter/linux/src/computer_use_linux/runtime/native.py
+index 11377973..f68e6de5 100644
+--- a/os_adapter/linux/src/computer_use_linux/runtime/native.py
++++ b/os_adapter/linux/src/computer_use_linux/runtime/native.py
+@@ -449,7 +449,8 @@ class NativeExecution:
+         if method == "capture":
+             return self.capture_pipeline.run(params, ctx)
+         if method == "execute":
+-            return self.inputs.run(params, ctx)
++            with self.store.settled():
++                return self.inputs.run(params, ctx)
+         require(method == "inspect", "This Linux v6 driver has no " + str(method) + " unit.", "unsupported_operation")
+         return self.queries.run(params, ctx)
+ 
+diff --git a/tests/regression/test_linux_cell_numbers.py b/tests/regression/test_linux_cell_numbers.py
+new file mode 100644
+index 00000000..3446cfa6
+--- /dev/null
++++ b/tests/regression/test_linux_cell_numbers.py
+@@ -0,0 +1,492 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++import threading
++import time
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++
++class States(set):
++    def contains(self, flag):
++        return flag in self
++
++
++class Node:
++    def __init__(self, key, parent=None, *, name="", role="table", index=0, states=("MANAGES_DESCENDANTS",)):
++        self.key, self.parent, self.name, self.role = key, parent, name, role
++        self.index, self.states = index, States(states)
++
++
++@pytest.fixture
++def scene():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        store_module = importlib.import_module("computer_use_linux.objects.native_store")
++        facts_module = importlib.import_module("computer_use_linux.read.native_facts")
++        selection = importlib.import_module("computer_use_linux.control.native_selection")
++        protocol = importlib.import_module("computer_use_linux.contracts.protocol")
++
++    def load(name):
++        with patch.object(sys, "path", [str(source), *sys.path]):
++            return importlib.import_module(name)
++
++    ctx = protocol.Request(time.monotonic() + 5, threading.Event())
++    s = SimpleNamespace(made=0, names=["A1", "B1", "A2"], change={}, kept=[], gone={}, ctx=ctx, failure=protocol.Failure)
++
++    def child(table, index):
++        if s.kept:
++            return s.kept[index]
++        s.made += 1
++        node = Node(f"cell {s.made}", table, name=s.names[index], role="table cell", index=index, states=())
++        vars(node).update(s.change)
++        return node
++
++    def get_name(obj):
++        if isinstance(obj.name, Exception):
++            raise obj.name
++        return obj.name
++
++    accessible = SimpleNamespace(
++        get_state_set=lambda obj: obj.states,
++        get_role_name=lambda obj: obj.role,
++        get_role=lambda obj: obj.role,
++        get_name=get_name,
++        get_parent=lambda obj: obj.parent,
++        get_index_in_parent=lambda obj: obj.index,
++        get_child_count=lambda obj: len(s.names),
++        get_child_at_index=child,
++        get_interfaces=lambda obj: ["Table", "Selection"],
++    )
++    grid = SimpleNamespace(get_n_rows=lambda obj: 9, get_n_columns=lambda obj: 2)
++    grid.get_accessible_at = lambda table, row, column: child(table, row * 2 + column)
++    kinds = SimpleNamespace(MANAGES_DESCENDANTS="MANAGES_DESCENDANTS")
++    def live(obj):
++        if obj.key in s.gone:
++            raise protocol.Failure("Native accessible is defunct.", s.gone[obj.key])
++
++    ax = SimpleNamespace(
++        native_key=lambda obj: obj.key,
++        call=lambda method, *args: method(*args),
++        pump=lambda: None,
++        live=live,
++        ctx=ctx,
++        glib=SimpleNamespace(Error=RuntimeError),
++        atspi=SimpleNamespace(Accessible=accessible, Table=grid, StateType=kinds),
++    )
++    s.load = load
++    s.store = store_module.NativeStore(ax, node_limit=64)
++    s.facts = facts_module.NativeFacts(ax, s.store, "session")
++    s.facts.until = time.monotonic() + 5
++    s.table = Node("table", name="Sheet one")
++
++    operation = SimpleNamespace(
++        writable=True, closed=False, dispatched=False, token="operation", target={"surface": "surface", "node": None}
++    )
++    s.selection = selection.NativeSelection(lambda: operation, "session", ax, s.store, s.facts)
++    s.facts.actions = lambda obj, cache: {"state": "complete", "items": [], "total": 0}
++
++    def read(table=None, surface="surface"):
++        node = s.store.get(s.store.keep(surface, table or s.table), surface)
++        return s.facts.relation(node, "children")["targets"]
++
++    s.read = read
++    return s
++
++
++def test_a_cell_keeps_its_reference_when_the_program_makes_a_new_object(scene):
++    first = scene.read()
++    old = [scene.store.get(ref, "surface").obj for ref in first]
++    assert scene.read() == first
++    new = [scene.store.get(ref, "surface").obj for ref in first]
++    assert [obj.name for obj in new] == ["A1", "B1", "A2"]
++    assert not {obj.key for obj in old} & {obj.key for obj in new}
++
++
++def test_references_and_old_objects_do_not_pile_up(scene):
++    for _ in range(20):
++        scene.read()
++    assert len(scene.store.nodes) == len(scene.store.keys) == 4
++    assert len(scene.store.cells) == len(scene.store.cell_of) == 3
++
++
++@pytest.mark.parametrize(
++    "change",
++    [
++        {"index": -1},
++        {"index": 7},
++        {"name": ""},
++        {"name": "Yes"},
++        {"name": "a1"},
++        {"name": "C1"},
++        {"name": "A0"},
++        {"name": RuntimeError("no answer")},
++    ],
++)
++def test_a_child_that_cannot_be_told_to_be_the_same_cell_gets_a_new_reference(scene, change):
++    scene.change = change
++    assert not set(scene.read()) & set(scene.read())
++
++
++@pytest.mark.parametrize("change", [{"states": States()}, {"role": "tree"}])
++def test_children_of_another_container_get_new_references(scene, change):
++    vars(scene.table).update(change)
++    assert not set(scene.read()) & set(scene.read())
++
++
++def test_a_row_that_moved_does_not_pass_its_reference_to_another_row(scene):
++    first = scene.read()
++    scene.names = ["B1", "A1", "A2"]
++    second = scene.read()
++    assert not set(first[:2]) & set(second[:2])
++    assert first[2] == second[2]
++
++
++def test_a_row_put_above_one_with_the_same_text_does_not_take_its_reference(scene):
++    rows = [Node(f"row {n}", scene.table, name="Yes", role="table cell", index=n, states=()) for n in range(3)]
++    scene.kept = rows
++    first = scene.read()
++    added = Node("added", scene.table, name="Yes", role="table cell", index=0, states=())
++    scene.kept = [added, *rows[:2]]
++    for index, row in enumerate(rows, 1):
++        row.index = index
++    second = scene.read()
++    assert second[1:] == first[:2] and second[0] not in first
++    assert scene.store.get(first[0], "surface").obj is rows[0]
++
++
++def test_an_object_that_became_another_cell_does_not_bring_its_old_reference(scene):
++    scene.kept = [Node("one", scene.table, name="A1", role="table cell", states=())] * 3
++    old = scene.read()[0]
++    vars(scene.kept[0]).update(name="B2", index=3)
++    new = scene.read()[0]
++    assert new != old
++    scene.kept = []
++    assert scene.read()[0] == old
++    assert scene.store.get(new, "surface").obj.name == "B2"
++
++
++def test_an_object_known_before_it_was_read_as_a_cell_keeps_its_reference(scene):
++    cell = Node("one", scene.table, name="A1", role="table cell", states=())
++    ref = scene.store.keep("surface", cell)
++    scene.kept = [cell] * 3
++    assert set(scene.read()) == {ref}
++    scene.kept = []
++    assert scene.read()[0] == ref
++
++
++def test_clearing_the_store_forgets_the_cells(scene):
++    first = scene.read()
++    scene.store.clear()
++    assert not scene.store.cells and not scene.store.cell_of
++    assert not set(first) & set(scene.read())
++
++
++def test_another_sheet_or_window_has_its_own_references(scene):
++    first = scene.read()
++    assert not set(first) & set(scene.read(Node("table two", name="Sheet one")))
++    assert not set(first) & set(scene.read(surface="other"))
++    scene.table.name = "Sheet renamed"
++    assert not set(first) & set(scene.read())
++
++
++def test_a_cell_dropped_for_room_is_forgotten(scene):
++    first = scene.read()
++    for index in range(64):
++        scene.store.keep("surface", Node(f"filler {index}"))
++    assert not scene.store.cells and not scene.store.cell_of
++    with pytest.raises(scene.failure):
++        scene.store.get(first[0], "surface")
++    assert len(set(scene.read())) == 3
++
++
++def test_a_cancelled_read_ends_and_is_not_taken_for_a_missing_name(scene):
++    scene.read()
++    scene.change = {"name": scene.failure("The request was cancelled.", "cancelled")}
++    with pytest.raises(scene.failure) as caught:
++        scene.read()
++    assert caught.value.code == "cancelled"
++
++
++def test_a_cell_read_from_the_part_on_screen_has_the_same_reference(scene, monkeypatch):
++    first = scene.read()
++    child = scene.facts.ax.atspi.Accessible.get_child_at_index
++    module = scene.load("computer_use_linux.read.native_table_viewport")
++
++    def read(_self, table, *_):
++        return [child(table, index) for index in range(3)], 3, None, (9, 2), ""
++
++    monkeypatch.setattr(module.TableViewport, "read", read)
++    node = scene.store.get(scene.store.keep("surface", scene.table), "surface")
++    assert scene.facts.relation(node, "Table.viewportCandidates", limit=3)["targets"] == first
++
++
++@pytest.mark.parametrize("name", ["Table.cells", "Selection.selectedChildren"])
++def test_a_cell_has_one_reference_however_it_was_reached(scene, name):
++    first = scene.read()
++    scene.facts.ax.atspi.Selection = SimpleNamespace(
++        get_n_selected_children=lambda obj: 3,
++        get_selected_child=scene.facts.ax.atspi.Accessible.get_child_at_index,
++    )
++    node = scene.store.get(scene.store.keep("surface", scene.table), "surface")
++    assert scene.facts.relation(node, name, limit=3)["targets"] == first
++
++
++def observe(scene, ref, properties):
++    node = scene.store.get(ref, "surface")
++    observed = f"read {ref}"
++    done = {"state": "complete", "items": [], "total": 0}
++    record = dict(node=ref, requestedFields=["role"], values={"role": node.obj.role}, fieldStatus={}, actions=done)
++    batch = dict(session="session", platform="linux", surface="surface", observed={"id": observed}, nodes=[record])
++    scene.selection.retain(dict(batch, relations=[scene.facts.relation(node, name) for name in properties]))
++    last = "children" in properties
++    return dict(observed=observed, node=ref, fields=["role"], actions=True, relations=[] if last else ["parent"])
++
++
++@pytest.mark.parametrize("inside", [False, True])
++def test_a_scroll_prepared_on_a_cell_survives_a_new_read_of_its_table(scene, inside):
++    table = scene.store.keep("surface", scene.table)
++    cell = scene.read()[0]
++    path = [cell, table]
++    if inside:
++        paragraph = Node("paragraph", scene.store.get(cell, "surface").obj, role="paragraph", states=())
++        path = [scene.store.keep("surface", paragraph), *path]
++    basis = [observe(scene, ref, ["children"] if ref == table else ["parent"]) for ref in path]
++    target = dict(session="session", surface="surface", node=table, capture=None)
++    actuator = dict(node=path[0], relation="scrollPointer", region=table, contentPath=path)
++    selected = scene.selection.select(target, actuator, basis)
++    scene.read()
++    scene.selection.check(selected, scene.ctx)
++
++
++def drop(scene, code="stale_target"):
++    refs = scene.read()
++    old = [scene.store.get(ref, "surface").obj for ref in refs]
++    scene.gone = {obj.key: code for obj in old}
++    return refs, old
++
++
++@pytest.mark.parametrize("code", ["stale_target", "observation_incomplete"])
++def test_a_cell_that_the_program_dropped_is_found_again_at_its_address(scene, code):
++    refs, old = drop(scene, code)
++    found = [scene.store.get(ref, "surface") for ref in refs]
++    assert [node.ref for node in found] == refs
++    assert [(node.obj.name, node.obj.index) for node in found] == [("A1", 0), ("B1", 1), ("A2", 2)]
++    assert not {node.obj.key for node in found} & {obj.key for obj in old}
++    assert [scene.store.get(ref, "surface").obj for ref in refs] == [node.obj for node in found]
++    assert scene.read() == refs
++
++
++@pytest.mark.parametrize("change", [{"index": 1}, {"index": -1}, {"name": "B1"}, {"name": ""}, {"name": RuntimeError("no")}])
++def test_a_cell_at_another_place_does_not_stand_for_the_dropped_one(scene, change):
++    refs, old = drop(scene)
++    scene.change = change
++    assert scene.store.get(refs[0], "surface").obj is old[0]
++
++
++def test_a_cell_of_another_sheet_does_not_stand_for_the_dropped_one(scene):
++    refs, old = drop(scene)
++    scene.table.name = "Sheet two"
++    assert scene.store.get(refs[0], "surface").obj is old[0]
++
++
++def test_a_dropped_cell_of_a_table_that_is_forgotten_stays_dropped(scene):
++    refs, old = drop(scene)
++    scene.store._forget(scene.store.keep("surface", scene.table))
++    assert scene.store.get(refs[0], "surface").obj is old[0]
++
++
++def test_a_table_without_that_cell_leaves_the_dropped_one(scene):
++    refs, old = drop(scene)
++    scene.kept = [None] * 3
++    assert scene.store.get(refs[0], "surface").obj is old[0]
++
++
++def test_a_cell_that_is_still_there_is_not_asked_for_again(scene):
++    refs = scene.read()
++    made = scene.made
++    assert [scene.store.get(ref, "surface").obj.name for ref in refs] == ["A1", "B1", "A2"] and scene.made == made
++
++
++@pytest.mark.parametrize("code", ["deadline_exceeded", "cancelled"])
++@pytest.mark.parametrize("late", [False, True])
++def test_the_end_of_a_call_is_not_taken_for_a_dropped_cell(scene, code, late):
++    refs, _ = drop(scene, "stale_target" if late else code)
++    if late:
++        scene.change = {"name": scene.failure("The call ended.", code)}
++    with pytest.raises(scene.failure) as error:
++        scene.store.get(refs[0], "surface")
++    assert error.value.code == code
++
++
++@pytest.mark.parametrize("code", ["stale_target", "observation_incomplete"])
++def test_a_table_that_is_gone_gives_no_cell(scene, code):
++    refs, old = drop(scene)
++    scene.gone["table"] = code
++    assert scene.store.get(refs[0], "surface").obj is old[0]
++
++
++def test_an_action_that_has_begun_stays_with_the_object_it_was_prepared_for(scene):
++    refs, old = drop(scene)
++    runtime = scene.load("computer_use_linux.runtime.native").NativeExecution
++    seen = []
++
++    def run(params, ctx):
++        seen.append(scene.store.get(refs[0], "surface").obj)
++        raise scene.failure("The action ended.", "stale_target")
++
++    execution = SimpleNamespace(store=scene.store, inputs=SimpleNamespace(run=run))
++    with pytest.raises(scene.failure):
++        runtime.perform(execution, "execute", {}, scene.ctx)
++    assert seen == [old[0]]
++    assert scene.store.get(refs[0], "surface").obj is not old[0]
++
++
++def test_facts_that_were_just_read_are_kept_without_asking_the_program(scene):
++    refs, old = drop(scene)
++    observed = scene.load("computer_use_linux.read.passes.register_observed_objects")
++    seen = []
++    facts = SimpleNamespace(store=scene.store, retain=lambda _: seen.append(scene.store.get(refs[0], "surface").obj))
++    scope = SimpleNamespace(operation=SimpleNamespace(writable=True, selection_facts=facts), kind="nodes")
++    observed.register_observed_objects(scope, {})
++    assert seen == [old[0]]
++
++
++def test_a_dropped_object_that_is_no_cell_is_not_looked_for(scene):
++    lone = Node("lone", scene.table, name="A1", role="table cell", states=())
++    ref = scene.store.keep("surface", lone)
++    scene.gone = {"lone": "stale_target"}
++    assert scene.store.get(ref, "surface").obj is lone and scene.made == 0
++
++
++def test_the_check_before_a_scroll_takes_the_new_object_of_a_cell_and_of_nothing_else(scene):
++    module = scene.load("computer_use_linux.control.native_selection")
++    cell = scene.read()[0]
++    lone = scene.store.keep("surface", Node("lone", scene.table, name="x", role="table cell", states=()))
++    unit = scene.selection
++    unit._begin_check = lambda *_: None
++    unit._current = lambda check: check.fact
++
++    def check(ref):
++        earlier = Node("earlier", scene.table, role="table cell", states=())
++        held = module._Check(node=ref, obj=earlier, key=(ref, "states"), fact=module._Fact("", (), False))
++        unit.check(SimpleNamespace(_checks=[held], requested={"surface": "surface"}), scene.ctx)
++
++    check(cell)
++    with pytest.raises(scene.failure, match="Retained structural object changed"):
++        check(lone)
++
++
++def keyboard(scene, name="native_keyboard", unit="NativeKeyboard"):
++    keys = getattr(scene.load("computer_use_linux.control." + name), unit)
++    unit = keys.__new__(keys)
++    states = SimpleNamespace(contains=lambda flag: True)
++
++    def read(target, within, ctx):
++        return scene.store.get(target["node"], target["surface"]).obj, states, ("Component",), "table cell", True
++
++    unit.store = scene.store
++    unit.ax = SimpleNamespace(atspi=SimpleNamespace(StateType=SimpleNamespace(FOCUSED=1, FOCUSABLE=2, EDITABLE=3)))
++    unit.ax.atspi.StateType.ENABLED = unit.ax.atspi.StateType.SENSITIVE = 4
++    unit.target = SimpleNamespace(
++        read=read,
++        selected=lambda target, within, chosen, *_, **__: (chosen or target, within),
++        state=lambda obj: states,
++        validate_scope=lambda *_: None,
++        read_only=lambda states: False,
++    )
++    window = SimpleNamespace(mapped=True, key=7)
++    unit.directory = SimpleNamespace(surfaces={"surface": "selected"})
++    unit.desktop = SimpleNamespace(validate=lambda _: window, active=lambda: 7, focus_belongs=lambda _: True)
++    target = lambda ref: {"node": ref, "surface": "surface"}
++    return lambda ref, chosen=None: unit.receiver(target(ref), (), scene.ctx, chosen and target(chosen))
++
++
++KEYS = [("native_keyboard", "NativeKeyboard"), ("native_paste", "NativePaste"), ("native_typed_text", "NativeTypedText")]
++
++
++@pytest.mark.parametrize("name, unit", KEYS)
++def test_keys_do_not_go_to_a_cell_that_was_dropped_until_it_is_read_again(scene, name, unit):
++    first, send = scene.read(), keyboard(scene, name, unit)
++    assert send(first[1])["ready"]
++    drop(scene)
++    for _ in range(2):
++        with pytest.raises(scene.failure, match="read the window again before sending keys") as refused:
++            send(first[1])
++        assert refused.value.code == "input_unavailable"
++    assert scene.store.get(first[1], "surface").obj.name == "B1"
++    scene.read()
++    assert send(first[1])["ready"] and send(first[2])["ready"]
++
++
++def test_only_the_dropped_cell_refuses_keys_and_a_read_that_finds_it_again_ends_that(scene):
++    first, send = scene.read(), keyboard(scene)
++    scene.gone = {scene.store.get(first[1], "surface").obj.key: "stale_target"}
++    with pytest.raises(scene.failure):
++        send(first[1])
++    with pytest.raises(scene.failure):
++        send(first[1], chosen=first[0])
++    with pytest.raises(scene.failure):
++        send(first[0], chosen=first[1])
++    assert send(first[0])["ready"]
++    scene.kept = [scene.store.get(ref, "surface").obj for ref in first]
++    assert scene.read() == first
++    assert send(first[1])["ready"]
++
++
++def test_a_dropped_cell_is_not_remembered_after_it_is_forgotten(scene):
++    first = scene.read()
++    drop(scene)
++    scene.store.get(first[0], "surface")
++    assert scene.store.renewed == {first[0]}
++    drop(scene)
++    scene.store.get(first[0], "surface")
++    assert scene.store.renewed == {first[0]}
++    scene.store._forget(first[0])
++    assert not scene.store.renewed
++    scene.store.get(first[1], "surface")
++    scene.store.clear()
++    assert not scene.store.renewed
++
++
++def read_whole(scene, fields=("role", "name")):
++    scene.facts.ax.atspi.RelationType = SimpleNamespace()
++    scene.facts.ax.atspi.Selection = SimpleNamespace(
++        get_n_selected_children=lambda _: 0, get_selected_child=lambda *_: None
++    )
++    scene.store.node_limit = 4096
++    scene.names = [column + str(row) for row in range(1, 10) for column in "AB"]
++    ref = scene.store.keep("surface", scene.table)
++    relations = ["Selection.selectedChildren", "Table.cells", "Table.viewportCandidates"]
++    query = dict(fields=list(fields), maxNodes=50, maxDepth=5, followRelations=relations)
++    read = scene.facts.collect(dict(node=ref, surface="surface"), query, scene.ctx)
++    return next(row["targets"] for row in read["relations"] if row["source"] == ref and row["property"] == "children")
++
++
++@pytest.mark.parametrize("fields", [("role", "name"), ("name",)])
++def test_a_whole_read_keeps_the_numbers_and_no_role(scene, fields):
++    first = read_whole(scene, fields)
++    assert len(set(first)) == 18 and scene.facts.roles == {}
++    assert read_whole(scene, fields) == first
++    scene.table.role = "tree"
++    assert not set(read_whole(scene, fields)) & set(first)
++
++
++def test_a_read_that_was_stopped_leaves_no_role(scene):
++    first = read_whole(scene)
++    scene.change = {"name": scene.failure("stop", "cancelled")}
++    with pytest.raises(scene.failure):
++        read_whole(scene)
++    assert scene.facts.roles == {}
++    scene.change, scene.table.role = {}, "tree"
++    assert not set(first) & set(scene.read())
++
++
++def test_the_role_of_another_element_does_not_count(scene):
++    first = scene.read()
++    scene.facts.roles = {"other": "tree", scene.store.keep("surface", scene.table): "table"}
++    assert scene.read() == first

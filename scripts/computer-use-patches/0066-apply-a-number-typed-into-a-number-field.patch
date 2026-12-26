@@ -1,0 +1,734 @@
+What: replacing the text of a number field by element number changed only the text. The program kept the old number,
+  and the answer said the replacement was accepted. In GIMP a field showed 1.5 while its value stayed 1.0, and OK used
+  1.0. When the new text is a plain number, the driver now gives the program up to half a second to change the value
+  of the control and compares the two. If the value did not change, the old text was a number other than 0 that showed
+  the old value, and the field still shows the typed text and accepts input, it sets the value through the
+  accessibility interface and waits up to half a second again. Otherwise it leaves the value alone. Whenever the value
+  is not the number typed, the answer gives the value; when it is still the old one, it says that the program may
+  apply the text later or when the focus leaves the field, and to read it again. It also says when the value could not
+  be read, and when the field shows another number after the value was set. A program that needs more than half a
+  second can get the number twice, and the value in the answer may not be the last. The value is read and set over
+  D-Bus directly, with 250 ms per call: atspi_value_set_current_value of libatspi ends the process when no answer
+  comes, and its counterpart then returns a random number.
+Default behaviour changed: yes, on Linux. The number typed into such a field takes effect at once.
+Systems: Linux only.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit applies the number upstream.
+Test: tests/regression/test_linux_number_field.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/text/number_field.py b/os_adapter/linux/src/computer_use_linux/control/text/number_field.py
+new file mode 100644
+index 00000000..3bff6c78
+--- /dev/null
++++ b/os_adapter/linux/src/computer_use_linux/control/text/number_field.py
+@@ -0,0 +1,108 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import re
++import time
++from typing import NamedTuple
++
++from computer_use_linux.contracts.protocol import Failure
++
++APPLY_SECONDS = 0.5
++NUMBER = re.compile(r"[+-]?[0-9]+(?:\.([0-9]+))?")
++
++
++class NumberField(NamedTuple):
++    text: str
++    value: float | None
++    known: bool
++    settable: bool
++
++
++def step(text):
++    return 10.0 ** -len(NUMBER.fullmatch(text)[1] or "")
++
++
++def shows(text, value):
++    return abs(value - float(text)) <= step(text) / 1000
++
++
++def applied(field, value):
++    return shows(field.text, value) and (field.known or value != field.value)
++
++
++def shown_text(call, obj):
++    return call("Text", "get_text", obj, 0, call("Text", "get_character_count", obj))
++
++
++def number_field(call, current, obj, text, errors):
++    if NUMBER.fullmatch(text) is None:
++        return None
++    try:
++        interfaces = call("Accessible", "get_interfaces", obj) or ()
++        if "Value" not in interfaces or "Text" not in interfaces:
++            return None
++    except (Failure, *errors):
++        return None
++    try:
++        value = current.get(obj)
++        shown = shown_text(call, obj)
++    except (Failure, *errors):
++        return NumberField(text, None, False, False)
++    known = NUMBER.fullmatch(shown) is not None and abs(value - float(shown)) <= step(shown) / 2
++    return NumberField(text, value, known, known and float(shown) != 0)
++
++
++def applied_value(current, obj, field, errors, pause):
++    until = time.monotonic() + APPLY_SECONDS
++    while True:
++        try:
++            value, unread = current.get(obj), None
++        except errors as error:
++            unread = error
++        if unread is None and applied(field, value):
++            return value
++        if time.monotonic() >= until:
++            if unread is not None:
++                raise unread
++            return value
++        pause(0.02)
++
++
++def apply_number(call, current, obj, field, check, errors, pause):
++    if field.value is None:
++        return " The value of this control could not be read, so it was not checked. Read it again."
++    sent = False
++    try:
++        value = applied_value(current, obj, field, errors, pause)
++        if applied(field, value):
++            return ""
++        if value != field.value:
++            return f" The value of this control is now {value:.15g}."
++        if field.settable:
++            try:
++                check()
++                if shown_text(call, obj) != field.text:
++                    return f" The control no longer shows {field.text}, and its value is still {value:.15g}. Read it again."
++                sent = True
++                current.set(obj, float(field.text))
++            except (Failure, *errors):
++                pass
++            value = applied_value(current, obj, field, errors, pause)
++            if applied(field, value):
++                shown = shown_text(call, obj)
++                if NUMBER.fullmatch(shown) is None or not shows(shown, float(field.text)):
++                    return f" The value is now {field.text}, but the control shows {shown[:40]!r}. Read it again."
++    except (Failure, *errors):
++        if sent:
++            return f" The number {field.text} was sent to this control, but the result could not be read. Read it again."
++        return " The value of this control could not be read."
++    if applied(field, value):
++        return ""
++    if value != field.value:
++        return f" The value of this control is {value:.15g}, not {field.text}: it may have a limit or a step."
++    if shows(field.text, value):
++        return f" The value of this control was {value:.15g} before and has not changed. Read it again."
++    return (
++        f" The value of this control is still {value:.15g}, not {field.text}. It may have a limit,"
++        " or the program applies the text later or when the focus leaves the field. Read it again."
++    )
+diff --git a/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
+index 712f222a..0226ffc9 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
+@@ -6,7 +6,9 @@
+ from computer_use_linux.contracts.protocol import Failure, integer, require
+ from computer_use_linux.control.native_selection import Changed
+ from computer_use_linux.control.native_text_codec import AsciiTextCodec, text_codec
++from computer_use_linux.objects.current_value import CurrentValue
+ 
++from .number_field import apply_number, number_field
+ from .passes.check_dispatch_conditions import check_dispatch_conditions
+ from .passes.mark_dispatch_in_flight import mark_dispatch_in_flight
+ from .passes.resolve_mutation_recipient import resolve_mutation_recipient
+@@ -49,8 +51,21 @@ class NativeTextPipeline:
+             self.ax.begin(ctx)
+             obj = check()
+             text = operation.intent["parameters"]["text"]
++            applied = ""
+             if kind == "replace":
+-                mutate("set_text_contents", obj, text)
++                with CurrentValue(self.ax, ctx) as current:
++                    field = number_field(self.call, current, obj, text, (self.ax.glib.Error,))
++                    mutate("set_text_contents", obj, text)
++                    if field is not None:
++                        applied = apply_number(
++                            self.call,
++                            current,
++                            obj,
++                            field,
++                            lambda: (check(), resolve_mutation_recipient(contract, ctx, self.target)),
++                            (self.ax.glib.Error,),
++                            ctx.pause,
++                        )
+             elif text:
+                 start, end = self.selection(obj)
+                 obj = check()
+@@ -100,6 +115,7 @@ class NativeTextPipeline:
+                 "Native text "
+                 + ("replacement" if kind == "replace" else "insertion")
+                 + " accepted; read the control to verify the result."
++                + applied
+             )
+             ctx.check()
+         except (Failure, self.ax.glib.Error) as error:
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/current_value.py b/os_adapter/linux/src/computer_use_linux/objects/current_value.py
+new file mode 100644
+index 00000000..7ff98d38
+--- /dev/null
++++ b/os_adapter/linux/src/computer_use_linux/objects/current_value.py
+@@ -0,0 +1,60 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import os
++
++from computer_use_linux.contracts.protocol import Failure
++
++PROPERTIES = "org.freedesktop.DBus.Properties"
++VALUE = "org.a11y.atspi.Value"
++CALL_MS = 250
++
++
++class CurrentValue:
++    def __init__(self, ax, ctx):
++        self.ax, self.ctx, self.connection = ax, ctx, None
++
++    def __enter__(self):
++        return self
++
++    def __exit__(self, *_):
++        if self.connection is not None:
++            self.connection.close(None, None)
++
++    def ask(self, obj, method, arguments, reply):
++        gio, glib, app = self.ax.gio, self.ax.glib, obj.app
++        if app is None:
++            raise Failure("The program of this control has ended.", "input_unavailable")
++        if self.connection is None:
++            flags = gio.DBusConnectionFlags
++            self.connection = gio.DBusConnection.new_for_address_sync(
++                os.environ["AT_SPI_BUS_ADDRESS"],
++                flags.AUTHENTICATION_CLIENT | flags.MESSAGE_BUS_CONNECTION,
++                None,
++                None,
++            )
++        self.ctx.check()
++        try:
++            return self.connection.call_sync(
++                app.bus_name,
++                obj.path,
++                PROPERTIES,
++                method,
++                arguments,
++                glib.VariantType.new(reply),
++                gio.DBusCallFlags.NONE,
++                max(1, min(CALL_MS, int(self.ctx.remaining_ms))),
++                None,
++            ).unpack()
++        finally:
++            self.ctx.check()
++
++    def get(self, obj):
++        value = self.ask(obj, "Get", self.ax.glib.Variant("(ss)", (VALUE, "CurrentValue")), "(v)")[0]
++        if not isinstance(value, (int, float)):
++            raise Failure("The value of the control is not a number.", "observation_incomplete")
++        return float(value)
++
++    def set(self, obj, number):
++        variant = self.ax.glib.Variant
++        self.ask(obj, "Set", variant("(ssv)", (VALUE, "CurrentValue", variant("d", number))), "()")
+diff --git a/tests/regression/test_linux_number_field.py b/tests/regression/test_linux_number_field.py
+new file mode 100644
+index 00000000..37800348
+--- /dev/null
++++ b/tests/regression/test_linux_number_field.py
+@@ -0,0 +1,483 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import shutil
++import subprocess
++import sys
++import time
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++
++class ProviderError(Exception):
++    pass
++
++
++@pytest.fixture(scope="module")
++def module():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        return importlib.import_module("computer_use_linux.control.text.pipeline")
++
++
++@pytest.fixture
++def edit(module, monkeypatch):
++    field = SimpleNamespace(
++        text="1.0",
++        value=1.0,
++        low=0.0,
++        high=1e10,
++        interfaces=["Text", "Value"],
++        live=None,
++        refuse=False,
++        sets=[],
++        delay=None,
++        steps=(),
++        lost=False,
++        unread=0,
++        returns=None,
++        display=None,
++        stuck=False,
++    )
++    state = SimpleNamespace(
++        cancel_at=None, blocked=False, closed=False, closed_values=0, changes=None, calls=[], failure=module.Failure, now=0.0, due=[]
++    )
++
++    def check():
++        if state.cancel_at in state.calls:
++            raise module.Failure("The call was cancelled.", "cancelled")
++
++    def pause(seconds):
++        check()
++        state.now += seconds
++        while state.due and state.due[0][0] <= state.now:
++            field.value = state.due.pop(0)[1]
++
++    def set_value(value):
++        if field.refuse:
++            raise ProviderError("refused")
++        field.sets.append(value)
++        field.value = min(max(value, field.low), field.high)
++        if field.display is not None:
++            field.text = field.display
++        if field.stuck:
++            field.lost = True
++            raise ProviderError("busy")
++
++    def current():
++        if field.lost and "set_text_contents" in state.calls:
++            raise ProviderError("lost")
++        if field.unread and "set_text_contents" in state.calls:
++            field.unread -= 1
++            raise ProviderError("busy")
++        return field.value
++
++    def set_text(text):
++        field.text = field.returns or text
++        state.due.extend((state.now + after, value) for after, value in field.steps)
++        if field.live is not None:
++            if field.delay is None:
++                field.value = float(text) * field.live
++            else:
++                state.due.append((state.now + field.delay, float(text) * field.live))
++        return True
++
++    api = {
++        "get_interfaces": lambda: field.interfaces,
++        "get_character_count": lambda: len(field.text),
++        "get_text": lambda start, end: field.text[start:end],
++        "get_current_value": current,
++        "set_current_value": set_value,
++        "set_text_contents": set_text,
++    }
++
++    def call(_, name, obj, *args):
++        check()
++        state.calls.append(name)
++        return api[name](*args)
++
++    def recipient(*_):
++        check()
++        if state.blocked and "set_text_contents" in state.calls:
++            raise module.Failure("A modal window blocks the requested control.", "input_unavailable")
++
++    clock = importlib.import_module("computer_use_linux.control.text.number_field")
++    monkeypatch.setattr(clock, "time", SimpleNamespace(monotonic=lambda: state.now))
++
++    def conditions(*_):
++        if state.changes and "set_text_contents" in state.calls:
++            field.text = state.changes
++        if state.closed and "set_text_contents" in state.calls:
++            raise module.Failure("The original control no longer supports this.", "input_unavailable")
++        return "field"
++
++    class Current:
++        def __init__(self, *_):
++            pass
++
++        def __enter__(self):
++            return self
++
++        def __exit__(self, *_):
++            state.closed_values += 1
++
++        def get(self, obj):
++            return call("Value", "get_current_value", obj)
++
++        def set(self, obj, number):
++            call("Value", "set_current_value", obj, number)
++
++    monkeypatch.setattr(module, "CurrentValue", Current)
++    monkeypatch.setattr(module, "check_dispatch_conditions", conditions)
++    monkeypatch.setattr(module, "resolve_mutation_recipient", recipient)
++    monkeypatch.setattr(module, "resolve_native_target", lambda *_: dict(target={}, kind="replace"))
++
++    def run(text):
++        ax = SimpleNamespace(begin=lambda _: None, glib=SimpleNamespace(Error=ProviderError))
++        operation = SimpleNamespace(intent={"parameters": {"text": text}}, dispatched=False)
++        ctx = SimpleNamespace(sent=lambda: None, check=check, effect="none", pause=pause)
++        return module.NativeTextPipeline(ax, None, None, None, call).run(operation, {}, ctx)
++
++    def refuse():
++        raise ProviderError("no value")
++
++    return SimpleNamespace(field=field, state=state, run=run, api=api, refuse=refuse)
++
++
++QUIET = "Native text replacement accepted; read the control to verify the result."
++
++
++@pytest.mark.parametrize(
++    "old, value, text, new",
++    [
++        ("1.0", 1.0, "1.5", 1.5),
++        ("1.3", 1.2999, "2", 2.0),
++        ("1234567", 1234567.0, "1234568", 1234568.0),
++        ("-2", -2.0, "-3.5", -3.5),
++        ("4", 4.0, "+5", 5.0),
++    ],
++)
++def test_a_typed_number_becomes_the_value(edit, old, value, text, new):
++    vars(edit.field).update(text=old, value=value, low=-10.0)
++    result = edit.run(text)
++    assert (edit.field.text, edit.field.value, edit.field.sets) == (text, new, [new])
++    assert (result["dispatch"], result["detail"]) == ("dispatched", QUIET)
++
++
++@pytest.mark.parametrize(
++    "change", [{"live": 1}, {"live": 1.0000001}, {"interfaces": ["Text"]}, {"interfaces": ["Value"]}]
++)
++def test_nothing_is_set_when_the_text_is_enough(edit, change):
++    vars(edit.field).update(change)
++    assert edit.run("2")["detail"] == QUIET
++    assert edit.field.sets == []
++
++
++@pytest.mark.parametrize("text", ["2 cm", "", "nan", "1e3", "abc", "\u0663"])
++def test_only_a_plain_number_is_a_value(edit, text):
++    assert edit.run(text)["detail"] == QUIET
++    assert (edit.field.sets, edit.field.text) == ([], text)
++
++
++@pytest.mark.parametrize(
++    "old, value, text", [("50", 0.5, "70"), ("1", 0.4, "70"), ("0", 0.0, "70"), ("0", 0.0, "1"), ("0", 0.004, "0.5")]
++)
++def test_a_field_whose_scale_is_not_known_is_left_alone_and_the_answer_says_so(edit, old, value, text):
++    vars(edit.field).update(text=old, value=value)
++    detail = edit.run(text)["detail"]
++    assert (edit.field.sets, edit.field.value) == ([], value)
++    assert f"is still {value:g}, not {text}." in detail and "Read it again" in detail and "Return" not in detail
++
++
++@pytest.mark.parametrize("old, text", [("1", "7"), ("0", "3")])
++def test_a_program_that_applies_the_text_a_moment_later_is_waited_for(edit, old, text):
++    vars(edit.field).update(text=old, value=float(old), live=1, delay=0.3)
++    result = edit.run(text)
++    assert (edit.field.sets, edit.field.value, result["detail"]) == ([], float(text), QUIET)
++
++
++def test_a_value_on_the_way_to_the_typed_one_is_not_the_answer(edit):
++    edit.field.steps = ((0.1, 0.0), (0.3, 7.0))
++    assert edit.run("7")["detail"] == QUIET
++    assert edit.field.sets == []
++
++
++def test_a_value_that_cannot_be_read_back_is_said_so(edit):
++    edit.field.lost = True
++    assert edit.run("7")["detail"].endswith("The value of this control could not be read.")
++    assert edit.field.sets == []
++
++
++def test_a_program_that_applies_a_set_value_a_moment_later_is_waited_for(edit):
++    edit.field.high = 1.0
++    set_text = edit.state
++
++    def later():
++        set_text.due.append((set_text.now + 0.3, 7.0))
++
++    edit.field.sets = type("Sets", (list,), {"append": lambda self, value: (list.append(self, value), later())})()
++    assert edit.run("7")["detail"] == QUIET
++    assert list(edit.field.sets) == [7.0]
++
++
++@pytest.mark.parametrize("old, value", [("1.0", 1.0), ("0", 0.0)])
++def test_a_value_that_does_not_come_is_waited_for_at_most_a_second(edit, old, value):
++    vars(edit.field).update(text=old, value=value, high=value)
++    detail = edit.run("7")["detail"]
++    assert 0.4 < edit.state.now <= 1.1 and f"is still {value:g}, not 7." in detail
++
++
++def test_a_number_the_program_takes_at_once_costs_no_time(edit):
++    edit.field.live = 1
++    assert edit.run("7")["detail"] == QUIET
++    assert edit.state.now == 0
++
++
++def test_a_program_too_busy_to_answer_at_first_is_asked_again(edit):
++    edit.field.unread = 5
++    assert edit.run("7")["detail"] == QUIET
++    assert edit.field.sets == [7.0]
++
++
++def test_a_field_whose_value_cannot_be_read_is_still_written_to(edit, monkeypatch):
++    monkeypatch.setitem(edit.api, "get_current_value", edit.refuse)
++    result = edit.run("7")
++    assert (result["dispatch"], edit.field.text) == ("dispatched", "7")
++    assert result["detail"].endswith(" could not be read, so it was not checked. Read it again.")
++
++
++@pytest.mark.parametrize("text, display", [("1.5", "2"), ("2.25", "2.2"), ("10", "A"), ("7", ""), ("0.5", "0")])
++def test_a_field_that_shows_another_number_after_the_value_is_set_is_said_so(edit, text, display):
++    edit.field.display = display
++    detail = edit.run(text)["detail"]
++    assert edit.field.sets == [float(text)]
++    assert detail.endswith(f" The value is now {text}, but the control shows {display!r}. Read it again.")
++
++
++@pytest.mark.parametrize("text, display", [("1.5", "1.50"), ("+7", "7"), ("07", "7.0")])
++def test_the_same_number_in_another_form_is_not_a_difference(edit, text, display):
++    edit.field.display = display
++    assert edit.run(text)["detail"] == QUIET
++
++
++def test_a_number_that_was_sent_to_a_busy_program_is_said_to_be_sent(edit):
++    edit.field.stuck = True
++    detail = edit.run("7")["detail"]
++    assert edit.field.sets == [7.0]
++    assert detail.endswith(" The number 7 was sent to this control, but the result could not be read. Read it again.")
++
++
++def test_a_number_the_program_refused_is_not_set_behind_its_back(edit):
++    edit.field.returns = "1.0"
++    detail = edit.run("7")["detail"]
++    assert edit.field.sets == [] and edit.field.value == 1.0
++    assert detail.endswith(" The control no longer shows 7, and its value is still 1. Read it again.")
++
++
++def test_a_text_that_changes_while_the_field_is_checked_is_kept(edit):
++    edit.state.changes = "75"
++    detail = edit.run("7")["detail"]
++    assert (edit.field.text, edit.field.sets) == ("75", []) and "no longer shows 7" in detail
++
++
++@pytest.mark.parametrize("value, near", [(6.9999, False), (6.995, False), (6.9, False), (6.9999999, True)])
++def test_a_value_that_is_only_close_is_not_the_typed_one(edit, value, near):
++    vars(edit.field).update(live=value / 7, high=value)
++    assert (edit.run("7.00")["detail"] == QUIET) is near
++
++
++def test_the_connection_ends_with_the_edit(edit):
++    edit.run("7")
++    assert edit.state.closed_values == 1
++
++
++def test_a_field_that_no_longer_takes_input_is_not_set(edit):
++    edit.state.closed = True
++    detail = edit.run("7")["detail"]
++    assert edit.field.sets == [] and "is still 1, not 7." in detail
++
++
++@pytest.mark.parametrize("old, value, text", [("100", 1.0, "1"), ("50", 0.5, "0.5"), ("", 1.0, "1")])
++def test_an_old_value_that_happens_to_be_the_typed_number_is_not_an_answer(edit, old, value, text):
++    vars(edit.field).update(text=old, value=value)
++    detail = edit.run(text)["detail"]
++    assert edit.field.sets == [] and detail.endswith(f" was {value:g} before and has not changed. Read it again.")
++
++
++def test_the_same_number_again_is_accepted(edit):
++    assert edit.run("1.0")["detail"] == QUIET
++    assert edit.field.sets == [] and edit.state.now == 0
++
++
++@pytest.mark.parametrize("old, value", [("50", 0.5), ("0", 0.0)])
++def test_a_value_the_program_took_on_its_own_scale_is_kept(edit, old, value):
++    vars(edit.field).update(text=old, value=value, live=0.01)
++    detail = edit.run("70")["detail"]
++    assert edit.field.sets == [] and detail.endswith("The value of this control is now 0.7.")
++
++
++def test_a_limit_of_the_field_is_reported_without_advice_to_press_a_key(edit):
++    edit.field.high = 100.0
++    detail = edit.run("250")["detail"]
++    assert "is 100, not 250: it may have a limit" in detail and "Return" not in detail
++
++
++@pytest.mark.parametrize("change", ["refused", "blocked"])
++def test_a_value_that_cannot_be_set_does_not_fail_the_edit(edit, change):
++    edit.field.refuse, edit.state.blocked = change == "refused", change == "blocked"
++    result = edit.run("1.5")
++    assert (result["dispatch"], result["errorCode"], edit.field.text) == ("dispatched", None, "1.5")
++    assert edit.field.sets == [] and "is still 1, not 1.5" in result["detail"]
++
++
++@pytest.mark.parametrize("moment, text", [("get_text", "1.0"), ("set_text_contents", "1.5")])
++def test_a_cancelled_call_stops_before_the_next_change(edit, moment, text):
++    edit.state.cancel_at = moment
++    result = edit.run("1.5")
++    assert (edit.field.text, edit.field.sets, result["errorCode"]) == (text, [], "cancelled")
++
++
++PROGRAM = """
++import sys, time
++from gi.repository import Gio, GLib
++flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
++bus = Gio.DBusConnection.new_for_address_sync(sys.argv[1], flags, None, None)
++xml = "<node><interface name='org.freedesktop.DBus.Properties'><method name='Get'><arg direction='in' type='s'/>"
++xml += "<arg direction='in' type='s'/><arg direction='out' type='v'/></method><method name='Set'>"
++xml += "<arg direction='in' type='s'/><arg direction='in' type='s'/><arg direction='in' type='v'/></method>"
++xml += "</interface></node>"
++values = {}
++def called(_bus, _sender, path, _interface, method, given, call):
++    if path == "/refusing":
++        return call.return_dbus_error("org.example.No", "refused")
++    if path == "/slow":
++        time.sleep(1)
++    if method == "Set":
++        values[path] = given.unpack()[2]
++        return call.return_value(None)
++    word = GLib.Variant("s", "many") if path == "/word" else GLib.Variant("d", values.get(path, 5.0))
++    call.return_value(GLib.Variant("(v)", (word,)))
++for path in ("/quick", "/slow", "/refusing", "/word"):
++    bus.register_object(path, Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0], called, None, None)
++print(bus.get_unique_name(), flush=True)
++GLib.MainLoop().run()
++"""
++
++
++@pytest.fixture
++def program(module, monkeypatch):
++    pytest.importorskip("gi")
++    gio, glib = (importlib.import_module("gi.repository." + name) for name in ("Gio", "GLib"))
++    if shutil.which("dbus-daemon") is None:
++        pytest.skip("needs dbus-daemon")
++    options = dict(stdout=subprocess.PIPE, text=True)
++    daemon = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"], **options)
++    address = daemon.stdout.readline().strip()
++    server = subprocess.Popen([sys.executable, "-c", PROGRAM, address], **options)
++    monkeypatch.setenv("AT_SPI_BUS_ADDRESS", address)
++    app = SimpleNamespace(bus_name=server.stdout.readline().strip())
++    ax = SimpleNamespace(gio=gio, glib=glib)
++    ctx = SimpleNamespace(check=lambda: None, remaining_ms=60000)
++    with module.CurrentValue(ax, ctx) as current:
++        yield SimpleNamespace(
++            current=current,
++            at=lambda path: SimpleNamespace(app=app, path=path),
++            app=app,
++            ctx=ctx,
++            server=server,
++            Error=glib.Error,
++        )
++    for process in (server, daemon):
++        process.kill()
++        process.wait()
++        process.stdout.close()
++
++
++def test_a_real_value_is_read_and_set(program):
++    field = program.at("/quick")
++    assert program.current.get(field) == 5
++    program.current.set(field, 1.5)
++    assert program.current.get(field) == 1.5
++
++
++@pytest.mark.parametrize("path", ["/slow", "/refusing"])
++def test_a_program_that_is_slow_or_refuses_gives_an_error_and_not_a_number(program, path):
++    field, start = program.at(path), time.monotonic()
++    with pytest.raises(program.Error):
++        program.current.set(field, 7.0)
++    with pytest.raises(program.Error):
++        program.current.get(field)
++    assert time.monotonic() - start < 0.9
++
++
++def test_a_program_that_has_ended_gives_an_error(program):
++    program.server.kill()
++    program.server.wait()
++    with pytest.raises(program.Error):
++        program.current.set(program.at("/quick"), 7.0)
++
++
++def test_a_program_that_ends_while_it_is_waited_for_gives_an_answer(module, program):
++    field = program.at("/quick")
++    text = {"get_character_count": lambda: 1, "get_text": lambda *_: "7", "get_interfaces": lambda: ["Text", "Value"]}
++    rules = importlib.import_module("computer_use_linux.control.text.number_field")
++
++    def call(_, name, obj, *args):
++        return text[name](*args)
++
++    def pause(_):
++        program.server.kill()
++        program.server.wait()
++        field.app = None
++
++    typed = rules.NumberField("7", 5.0, True, True)
++    answer = module.apply_number(call, program.current, field, typed, lambda: None, (program.Error,), pause)
++    assert answer == " The value of this control could not be read."
++    assert rules.number_field(call, program.current, field, "7", (program.Error,)).value is None
++
++
++def test_the_end_of_the_call_limits_the_wait(program):
++    program.ctx.remaining_ms = 50
++    start = time.monotonic()
++    with pytest.raises(program.Error):
++        program.current.get(program.at("/slow"))
++    assert time.monotonic() - start < 0.2
++
++
++def test_a_control_that_cannot_say_what_it_is_gets_only_the_text(edit):
++    edit.api["get_interfaces"] = edit.refuse
++    assert edit.run("7")["detail"] == QUIET
++    assert (edit.field.text, edit.field.sets) == ("7", [])
++
++
++def test_the_connection_is_closed_and_a_stop_is_seen_before_and_after_each_question(monkeypatch):
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        unit = importlib.import_module("computer_use_linux.objects.current_value")
++    monkeypatch.setenv("AT_SPI_BUS_ADDRESS", "unix:path=/nowhere")
++    order = []
++
++    def call_sync(*_):
++        order.append("ask")
++        raise ProviderError("busy")
++
++    bus = SimpleNamespace(call_sync=call_sync, close=lambda *_: order.append("close"))
++    gio = SimpleNamespace(
++        DBusConnectionFlags=SimpleNamespace(AUTHENTICATION_CLIENT=1, MESSAGE_BUS_CONNECTION=2),
++        DBusConnection=SimpleNamespace(new_for_address_sync=lambda *_: bus),
++        DBusCallFlags=SimpleNamespace(NONE=0),
++    )
++    glib = SimpleNamespace(Variant=lambda *_: None, VariantType=SimpleNamespace(new=lambda reply: reply))
++    ctx = SimpleNamespace(check=lambda: order.append("check"), remaining_ms=100)
++    field = SimpleNamespace(app=SimpleNamespace(bus_name=":1.1"), path="/field")
++    with pytest.raises(ProviderError), unit.CurrentValue(SimpleNamespace(gio=gio, glib=glib), ctx) as current:
++        current.get(field)
++    assert order == ["check", "ask", "check", "close"]
++
++
++def test_a_value_that_is_not_a_number_is_refused(module, program):
++    with pytest.raises(module.Failure, match="not a number"):
++        program.current.get(program.at("/word"))
