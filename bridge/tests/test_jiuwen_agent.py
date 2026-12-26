@@ -28,21 +28,21 @@ def _args(argv=()):
 
 def test_the_jiuwen_agent_is_the_default_and_classic_runs_the_previous_one(monkeypatch):
     monkeypatch.delenv("OPENSKYDIVE_AGENT", raising=False)
-    assert type(bridge_main._agent(_args(), None)) is JiuwenAgent
+    assert type(bridge_main._agent(_args(), None, None)) is JiuwenAgent
     for default in ("", " ", "default", "Default", "jiuwen"):
         monkeypatch.setenv("OPENSKYDIVE_AGENT", default)
-        assert type(bridge_main._agent(_args(), None)) is JiuwenAgent
+        assert type(bridge_main._agent(_args(), None, None)) is JiuwenAgent
     for classic in ("classic", " Classic "):
         monkeypatch.setenv("OPENSKYDIVE_AGENT", classic)
-        assert type(bridge_main._agent(_args(), None)) is RealAgent
+        assert type(bridge_main._agent(_args(), None, None)) is RealAgent
     for unknown in ("fast", "jiuwenx", "classicx"):
         # A misspelt choice runs no agent, and each task fails with why (test_a_misspelt_agent_fails_each_task_...).
         monkeypatch.setenv("OPENSKYDIVE_AGENT", unknown)
-        refused = bridge_main._agent(_args(), None)
+        refused = bridge_main._agent(_args(), None, None)
         assert type(refused) is bridge_main.Refused
         assert refused.reason.startswith(f"OPENSKYDIVE_AGENT='{unknown}' is not an agent")
     monkeypatch.setenv("OPENSKYDIVE_AGENT", " Jiuwen ")
-    assert type(bridge_main._agent(_args(), None)) is JiuwenAgent
+    assert type(bridge_main._agent(_args(), None, None)) is JiuwenAgent
     assert chosen({"OPENSKYDIVE_AGENT": "jiuwen"}) and chosen({}) and not chosen({"OPENSKYDIVE_AGENT": "classic"})
 
 
@@ -52,7 +52,7 @@ async def test_a_misspelt_agent_fails_each_task_with_why_and_the_bridge_stays_up
     from .test_session import Overlay
 
     monkeypatch.setenv("OPENSKYDIVE_AGENT", "jiuwn")
-    overlay = Overlay(bridge_main._agent(_args(), None), confirm=False)
+    overlay = Overlay(bridge_main._agent(_args(), None, None), confirm=False)
     try:
         for task in ("t1", "t2"):
             await overlay.start(task=task)
@@ -68,7 +68,7 @@ async def test_a_misspelt_agent_fails_each_task_with_why_and_the_bridge_stays_up
 
 def test_the_demo_ignores_the_choice(monkeypatch):
     monkeypatch.setenv("OPENSKYDIVE_AGENT", "jiuwen")
-    assert type(bridge_main._agent(_args(argv=["--fake"]), None)).__name__ == "FakeAgent"
+    assert type(bridge_main._agent(_args(argv=["--fake"]), None, None)).__name__ == "FakeAgent"
 
 
 @pytest.fixture
@@ -478,7 +478,7 @@ class CalculatorDriver:
         self.display = "0"
         self.delivery = Delivery()
 
-    def __call__(self, name: str, inputs: dict) -> str:
+    def __call__(self, name: str, inputs: dict) -> str | list[str]:
         code = inputs.get("code", "")
         for key in ("7", "8", "9", "x", "="):
             number = CALC_KEYS[key][0]
@@ -489,7 +489,7 @@ class CalculatorDriver:
                 else:
                     sign = "×" if key == "x" else key
                     self.display = sign if self.display == "0" else self.display + sign
-                return self.delivery.receipt(f"Button {key}", "click", calculator(self.display))
+                return self.delivery.receipt_blocks(f"Button {key}", "click", calculator(self.display))
         if (number := element_read(code)) is not None:
             return element_reply(calculator(self.display), number) or "ComputerUseError: stale_target"
         if ".read(" in code:
@@ -510,6 +510,58 @@ def _acts(connection: Connection) -> list[str]:
     return [inputs["code"] for name, inputs in connection.calls if name == "computer_use"
             and ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]
             and "computer.list_apps(" not in inputs["code"]]
+
+
+class FolderDriver:
+    """File Explorer on Windows, delivered as the driver does: app.reopen() opens a folder window and ends with its whole
+    tree, and a double click on the drive shows the drive, where the item pressed is gone (12-26)."""
+
+    HEAD = 'App: "explorer".\nWindow 6: "Program Manager" (modal unknown, not expanded); window=6\n'
+    PLACES = {"This PC": '1412 window This PC\n\t1442 toolbar "Address: This PC"\n\t1531 list item (selectable) Local Disk (C:)\n',
+              "C:": '1412 window "C:\\\\"\n\t1442 toolbar "Address: C:\\\\"\n\t1610 list item (selectable) Windows\n'}
+
+    def __init__(self):
+        self.place, self.delivery = "This PC", Delivery()
+
+    def tree(self) -> str:
+        return f"{self.HEAD}Tree: full\nWindow 7:; window=7\n{self.PLACES[self.place]}"
+
+    def __call__(self, name: str, inputs: dict) -> str | list[str]:
+        code = inputs.get("code", "")
+        if ".reopen()" in code:
+            return ["Action [dispatched]: #1 application:b3 / reopen.", self.delivery.deliver(self.tree(), full=True)]
+        if ".element(1531).click(ClickOption(count=2)" in code:
+            self.place = "C:"
+            return self.delivery.receipt_blocks("Element 1531", "click", self.tree())
+        if (number := element_read(code)) is not None:
+            return element_reply(self.tree(), number) or "ComputerUseError: stale_target"
+        if ".read(" in code:
+            return self.delivery.read(code, self.tree())
+        return "app=7 window=7 'This PC' (foreground app)" if "list_windows(" in code else "ok"
+
+
+async def test_a_plan_on_the_numbers_of_a_reopened_window_runs_and_ends_the_task(needs_computer_use):
+    # Opening the C drive took 9 model calls: a plan like this one was refused as written before a reset, and the model then
+    # opened the drive with computer_use, which has no `done`.
+    model = ScriptedModel([
+        tool_reply(("computer_use", {"title": "Open a folder window", "code": 'print(computer.app("explorer").reopen())'})),
+        tool_reply(("run_plan", {"app": "explorer", "done": True, "summary": "The C drive is open.", "steps": [
+            {"kind": "double_click", "title": "Open the C drive", "element": 1531, "label": "Local Disk (C:)",
+             "expect": {"kind": "tree_text", "text": '"Address: C:'}}]})),
+        text_reply("another call")])
+    connection = Connection(FolderDriver())
+
+    async def allow(title, code):
+        return None
+
+    agent = _agent(model, connection)
+    try:
+        answer = await agent.run("Open the C drive", "p1", lambda kind, data: None, allow)
+    finally:
+        await agent.close()
+        model.close()
+    assert answer == "The C drive is open." and len(model.requests) == 2
+    assert sum("count=2" in code for code in _acts(connection)) == 1
 
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):

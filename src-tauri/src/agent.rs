@@ -184,6 +184,35 @@ impl Agent {
         true
     }
 
+    /// Ends the bridge for good. When a command is still on its way to it after `within`, it ends once that is there: the app
+    /// can go on for minutes, with nothing left on the screen to stop a task.
+    pub fn end(self: &Arc<Self>, within: std::time::Duration) {
+        if !self.finish(within) {
+            let late = self.clone();
+            std::thread::spawn(move || while !late.finish(within) {});
+        }
+    }
+
+    /// Lets the bridge end by itself as the app quits: ended by force, it could leave a key or button held.
+    /// It returns after `within` also when a command is still on its way to the bridge: false, as the bridge can still run.
+    fn finish(&self, within: std::time::Duration) -> bool {
+        let until = std::time::Instant::now() + within;
+        let left = || until.saturating_duration_since(std::time::Instant::now());
+        self.closed.store(true, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.duplex.stop();
+        while !left().is_zero() {
+            if let Ok(mut running) = self.running.try_lock() {
+                if let Some(running) = running.take() {
+                    running.backend.finish(left());
+                }
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
+
     /// Takes tasks again after `close`.
     pub fn open(&self) {
         self.closed.store(false, Ordering::SeqCst);
@@ -909,5 +938,67 @@ mod tests {
         let again = START.replace("t1", "t2");
         agent.send(&again);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), again);
+    }
+}
+
+#[cfg(test)]
+mod quit_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const WAIT: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn a_quit_lets_the_bridge_end_by_itself_and_waits_no_longer_than_it_may_for_a_command_on_its_way() {
+        let place = tempfile::tempdir().unwrap();
+        let ended = place.path().join("ended");
+        let place_of = ended.display();
+        let (program, flags, script) = if cfg!(windows) {
+            ("powershell.exe", vec!["-NoProfile", "-Command"], format!("'up'; while ($null -ne [Console]::In.ReadLine()) {{}}; Set-Content '{place_of}' x"))
+        } else {
+            ("/bin/sh", vec!["-c"], format!("echo up; while read -r line; do :; done; echo x > '{place_of}'"))
+        };
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let bridge = move || Invocation {
+            program: program.into(),
+            args: flags.iter().map(|flag| flag.to_string()).chain([script.clone()]).collect(),
+            cwd: std::env::temp_dir(),
+            env: vec![],
+        };
+        let agent = Agent::new(bridge, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
+        agent.start(|_| true);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), "up");
+        agent.duplex.request();
+
+        let on_its_way = agent.running.lock().unwrap();
+        let started = Instant::now();
+        assert!(!agent.finish(Duration::from_millis(200)));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(!ended.exists());
+        assert!(!agent.duplex.stop(), "a click on the microphone still waits");
+        drop(on_its_way);
+
+        assert!(agent.finish(WAIT));
+        assert!(ended.is_file());
+    }
+
+    #[test]
+    fn a_bridge_that_a_command_kept_from_ending_ends_after_it() {
+        let (program, args) = if cfg!(windows) { ("powershell.exe", ["-NoProfile", "-Command", "Start-Sleep 60"].as_slice()) } else { ("/bin/sleep", ["60"].as_slice()) };
+        let bridge = move || Invocation { program: program.into(), args: args.iter().map(|arg| arg.to_string()).collect(), cwd: std::env::temp_dir(), env: vec![] };
+        let agent = Arc::new(Agent::new(bridge, Arc::new(|_| ())));
+        agent.start(|_| true);
+        let on_its_way = agent.running.lock().unwrap();
+        assert!(on_its_way.is_some());
+        agent.end(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(200)); // longer than the second try, too
+        drop(on_its_way);
+        let until = Instant::now() + WAIT;
+        while agent.running.lock().unwrap().is_some() {
+            assert!(Instant::now() < until, "it still runs");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

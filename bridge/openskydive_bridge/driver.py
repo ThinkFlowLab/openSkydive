@@ -2,6 +2,8 @@
 
 import asyncio
 import inspect
+import logging
+import os
 import time
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -12,8 +14,13 @@ from .app_bindings import Bindings
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, kept_may_send, limited, reset_when_held
 from .element_labels import result_text
+from .messages import Message, sentence_of
+from .openjiuwen_shapes import AgentFailed
 from .protocol import Outcome, StepAnswer
 from .read_ahead import read_ahead
+from .redact import Redactor
+
+log = logging.getLogger(__name__)
 
 TOOL = "computer_use"
 STOPPED = "The user stopped the task. Steps already taken are not undone."
@@ -28,8 +35,10 @@ class Desktop(Protocol):
         """The span in which one task uses the desktop's apps; its steps run inside it."""
         ...
 
-    async def call(self, title: str, code: str) -> Mapping[str, Any]:
-        """The computer_use tool's result as MCP sends it: ``content`` blocks and ``isError``."""
+    async def call(self, title: str, code: str, *, real_keys: str | None = None) -> Mapping[str, Any]:
+        """The computer_use tool's result as MCP sends it: ``content`` blocks and ``isError``.
+
+        ``real_keys``: the chord this call may press once on the person's keyboard, which only Instant's own step names."""
         ...
 
     async def close(self) -> None: ...
@@ -108,6 +117,25 @@ async def _run_recheck(
             hold_task.cancel()
 
 
+def _set(**options: bool) -> dict[str, Any]:
+    """The options that are on: a stand-in for the Authorizer need not know the others."""
+    return {name: on for name, on in options.items() if on}
+
+
+def log_words(what: str, said: str) -> None:
+    """What the driver, or a note for a model, says: for the log, without keys."""
+    log.warning("%s: %s", what, Redactor.from_env(os.environ).scrub(" ".join(said.split())))
+
+
+def plain_failure(error: Exception, failed: Message | None) -> Exception:
+    """What to raise for ``error``: ``failed``, unless the error has the bridge's own words or whoever asked reads the driver's."""
+    said = sentence_of(error)
+    if failed is None or isinstance(said, Message):
+        return error
+    log_words("A step failed", f"{type(error).__name__}: {said}")
+    return AgentFailed(failed)
+
+
 async def run_step(
     desktop: Desktop,
     worker: Worker,
@@ -118,23 +146,24 @@ async def run_step(
     *,
     known: dict[str, str] | None = None,
     risky: bool = False,
+    always_ask: bool = False,
     recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
     on_error: Callable[[], None] | None = None,
     timings: dict[str, float] | None = None,
     bridge_owned: bool = False,
     bindings: Bindings | None = None,
+    failed: Message | None = None,
 ) -> StepExecution:
-    """Shared single-step desktop execution for Driver and InstantAgent.
+    """Shared single-step desktop execution for Driver, InstantAgent and UndoAgent.
 
     ``bindings``: the names earlier steps left in the worker, told to ``authorize`` and kept up to date here.
+    ``failed``: what the person is told in place of the driver's words when the call raises.
     """
     t_auth = time.perf_counter() if timings is not None else 0.0
     try:
         note = check(code, known=known)
         if note is None:
-            auth_kwargs: dict[str, Any] = {}
-            if risky:
-                auth_kwargs["risky"] = True
+            auth_kwargs = _set(risky=risky, always_ask=always_ask)
             if bridge_owned:
                 try:
                     sig = inspect.signature(authorize)
@@ -197,8 +226,9 @@ async def run_step(
     except Exception as error:
         if on_error is not None:
             on_error()
-        on_event("tool_error", {"name": TOOL, "error": str(error) or type(error).__name__})
-        raise
+        told = plain_failure(error, failed)
+        on_event("tool_error", {"name": TOOL, "error": sentence_of(told) or type(told).__name__})
+        raise told
     finally:
         if bindings is not None:
             bindings.ran(code, None, whole=whole)

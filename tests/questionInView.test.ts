@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
@@ -63,7 +63,7 @@ const seeing: Seeing = {
 /** The page is laid out, scroll events come, and `ms` pass. */
 function pass(ms: number): void {
   queued.splice(0).forEach((run) => run());
-  body().dispatchEvent(new Event("scroll"));
+  root.querySelector("[data-part=panel-body]")?.dispatchEvent(new Event("scroll")); // none on a small bar
   now += ms;
   const due = timers.filter(({ at }) => at <= now);
   timers = timers.filter(({ at }) => at > now);
@@ -387,6 +387,76 @@ describe("a spoken yes to a question in the panel", () => {
     expect(body().scrollTop).toBe(to);
   });
 
+  describe.each<[string, Record<string, unknown>, number]>([
+    ["a plain question", {}, 120],
+    ["a command, or a question that is read whole", { whole: true }, 120],
+    ["a question with a picture", { preview: "data:image/png;base64,iVBORw0KGgo=" }, 120],
+    ["a command longer than the panel", { whole: true }, 900],
+  ])("%s", (kind, more, height) => {
+    const long = height > AREA;
+    const looks = (): void => {
+      controller.handle({ type: "picture", id: "c1", shown: true });
+      controller.handle({ type: "seen", id: "c1", part: "picture" }); // jsdom draws no picture to look at
+      const area = root.querySelector("[data-part=panel-body]");
+      if (area !== null) Object.defineProperty(area, "scrollHeight", { value: height, configurable: true });
+      for (let looked = 0; looked < 3; looked += 1) pass(SEEN_AFTER_MS);
+    };
+    const said = (): number => {
+      let times = 0;
+      while (answers().length === 0 && times < 10) {
+        yes();
+        times += 1;
+        looks();
+      }
+      return times;
+    };
+    const comes = (folded: boolean): void => {
+      block = { top: 0, height };
+      controller.handle({ type: "open" });
+      controller.handle({ type: "submit", text: "Send the totals" });
+      transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
+      controller.handle({ type: folded ? "close" : "open" });
+      transport.deliver({ ...question, ...more } as AgentEvent);
+    };
+    const table = (when: string, times: number): void => {
+      const to = process.env["SPOKEN_YES_TABLE"];
+      if (to !== undefined) appendFileSync(to, `${JSON.stringify({ kind, when, times })}\n`);
+    };
+
+    it.each([["on a small bar", true], ["on a large bar", false]])("%s, is allowed by one yes once it was seen, or by one for each page", (when, folded) => {
+      comes(folded);
+      looks();
+      const times = said();
+      table(when, times);
+      expect(times).toBe(long ? 4 : 1);
+    });
+
+    it("on a bar the person made small again, is allowed by the second yes at the latest, or by one for each page", () => {
+      comes(false);
+      looks();
+      controller.handle({ type: "close" });
+      const times = said();
+      table("small again", times);
+      expect(times).toBe(kind === "a plain question" ? 1 : long ? 5 : 2);
+    });
+  });
+
+  it("stays folded on a question too long for the small bar, until a yes asks for more of it", () => {
+    block = { top: 0, height: 120 };
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Send the totals" });
+    transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
+    controller.handle({ type: "open" });
+    transport.deliver({ ...question, question: "Send the totals of every month to the whole team? ".repeat(12) } as AgentEvent);
+    pass(0);
+    controller.handle({ type: "close" });
+    controller.handle({ type: "tallQuestion", id: "c1" }); // jsdom measures no text; the bar itself says so
+    pass(SEEN_AFTER_MS);
+    expect(current.view).toBe("pill");
+    yes();
+    expect([current.view, answers()]).toEqual(["panel", []]);
+  });
+
   it("is told at once each time, for its own full time", () => {
     block = { top: 800, height: 120 };
     ask();
@@ -431,7 +501,7 @@ describe("a spoken yes to a question in the panel", () => {
     expect(current.voiceAlert).toBe("Too quiet");
   });
 
-  it("changes nothing while the person has paused the question", () => {
+  it("allows and opens nothing while the person has paused the question, and says that it is paused", () => {
     block = { top: 800, height: 120 };
     ask();
     controller.handle({ type: "close" });
@@ -439,9 +509,10 @@ describe("a spoken yes to a question in the panel", () => {
     transport.deliver({ type: "paused", task: "t1", reason: "Paused", resumable: true });
     vi.advanceTimersByTime(VOICE_ALERT_MS - 1);
     yes();
-    expect([current.view, current.voiceAlert, answers()]).toEqual(["pill", "Too quiet", []]);
-    vi.advanceTimersByTime(1);
-    expect(current.voiceAlert).toBe(""); // the notice kept its own time
+    expect([current.view, current.phase, answers()]).toEqual(["pill", "paused", []]);
+    expect(current.voiceAlert).toBe("Not allowed yet: the task is paused. Say “continue”, then answer the question");
+    vi.advanceTimersByTime(VOICE_ALERT_MS);
+    expect(current.voiceAlert).toBe("");
   });
 
   it("opens the panel again on a picture question that was put away, until it is answered", () => {

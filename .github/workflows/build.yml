@@ -79,6 +79,7 @@ jobs:
           name: ${{ matrix.name }}
           path: ${{ matrix.path }}
           if-no-files-found: error
+          retention-days: 7
 
   # The .deb installed with apt as a user does (its dependencies resolved), checked from the installed paths and
   # removed (scripts/check-linux-install.sh). Not a step of the build above: the .deb asks for a system python3 the
@@ -302,6 +303,7 @@ jobs:
           name: macos-signed
           path: signed/*
           if-no-files-found: error
+          retention-days: 7
 
   # Signs the files an installed app updates itself with and writes latest.json, which names them. The app refuses a file
   # the update key did not sign for that version. npm ci runs no package's own script.
@@ -340,6 +342,7 @@ jobs:
           name: update-manifest
           path: updates/latest.json
           if-no-files-found: error
+          retention-days: 7
 
   release:
     # The default success() condition also blocks a draft if signing was skipped.

@@ -21,9 +21,14 @@ app_bindings.py answers a narrower question for the element check, which element
 from __future__ import annotations
 
 import ast
+import builtins
+import importlib
 from dataclasses import dataclass
+from functools import cache
 from typing import Callable, Iterable
 
+from .code_check import MEMBERS
+from .code_check import _NAMES as REFUSED_NAMES
 from .gate import INPUT_METHODS
 
 TYPES = frozenset({"type_text", "paste", "press_key"})
@@ -36,6 +41,10 @@ POINTS = frozenset(INPUT_METHODS) - TYPES - HARMLESS - MOVES
 
 # These leave the keys in another place than before, though they send nothing themselves.
 REFOCUS = frozenset({"focus", "reopen", "close", "close_window"})
+
+# The driver's own methods that only look, and what the worker has beside Python's own functions.
+_LOOKS = frozenset({"read", "read_text", "read_value", "element", "point", "list_apps", "list_windows", "document"})
+_WORKER = frozenset({"print_image", "ClickOption", "ComputerUseError"})
 
 MAX_TEXTS = 50  # texts one expression may be; past it the text counts as unreadable
 
@@ -108,6 +117,11 @@ class Site:
     elements: Values = _NONE  # every element it may act on, also one a name holds
     window: object = None  # the window the call names; ``UNKNOWN`` when that is not a plain number
     plain: bool = False  # a left click, once
+    path: tuple[int, ...] = ()  # the branches of the code it is in, from the outside in: () runs whenever the code does
+
+    def surely_after(self, other: "Site") -> bool:
+        """Whether the other has run whenever this does. Only where the reading is ``ordered``."""
+        return other.place < self.place and self.path[:len(other.path)] == other.path
 
 
 @dataclass
@@ -119,6 +133,14 @@ class Reading:
     named: Values = _NONE  # every app the code has in hand, whether or not input is sent through it
     refocuses: bool = False  # it may move the focus or close something
     holders: frozenset[str] = frozenset()  # names that may stand for a list or an object others hold too
+    ordered: bool = False  # each input runs once at most, in the order of the sites, whatever else the code does
+    whole: bool = False  # and none of them is in a branch: where the code runs to its end, each has run
+    # Where it may move the focus, close or open something: the place of the last input before that, and the apps it only
+    # gets at (``computer.app`` leaves the keys in an app that has them).
+    refocus: tuple[tuple[tuple[int, int], Values], ...] = ()
+    carriers: frozenset[str] = frozenset()  # names that may hold something that moves the focus when it is used
+    functions: frozenset[str] = frozenset()  # names of functions and modules that do not
+    renewed: frozenset[str] = frozenset()  # names given another value before any use
 
 
 class CodeApps:
@@ -128,12 +150,14 @@ class CodeApps:
         self._names: dict[str, Values] = {}
         self._holders: frozenset[str] = frozenset()
         self._ran: Reading | None = None
+        self._carriers: frozenset[str] = frozenset()
+        self._functions: frozenset[str] = frozenset()
 
     def read(self, code: str, name_of: Callable[[int], str | None] = lambda number: None) -> Reading:
         """``name_of``: the app a number of the driver's stands for, None when no app list showed it."""
         try:
             tree = ast.parse(code)
-            return _Reader(self._names, name_of, self._holders).run(tree, code)
+            return _Reader(self._names, name_of, self._holders, self._carriers, self._functions).run(tree, code)
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             # Python does not run most of these either; should the worker's Python do so, the input goes to some app.
             methods = [m for m in INPUT_METHODS if m in code and m not in HARMLESS]
@@ -143,12 +167,16 @@ class CodeApps:
 
     def left_before(self, names: Iterable[str]) -> None:
         """Names from before this run that may hold an input method of some app. One this run gave itself is known."""
+        names = frozenset(names)
+        self._carriers |= names - self._names.keys()
         self._names = dict.fromkeys(names, frozenset({_Input(), UNKNOWN})) | self._names
 
     def allowed(self, reading: Reading) -> None:
         """The step may run now: from here on its names may hold what it gives them."""
         self._ran = reading
         self._holders = reading.holders
+        self._carriers |= reading.carriers
+        self._functions = reading.functions
         self._names = _both(self._names, _opened(reading.any))
 
     def ran(self, code: str, whole: bool) -> None:
@@ -158,6 +186,7 @@ class CodeApps:
         ran, self._ran = self._ran, None
         if whole:
             self._names = _opened(ran.names)
+            self._carriers -= ran.renewed - ran.carriers
 
 
 def _opened(names: dict[str, Values]) -> dict[str, Values]:
@@ -172,14 +201,18 @@ def _both(a: dict[str, Values], b: dict[str, Values]) -> dict[str, Values]:
 
 class _Reader:
     def __init__(self, names: dict[str, Values], name_of: Callable[[int], str | None],
-                 holders: frozenset[str] = frozenset()) -> None:
+                 holders: frozenset[str] = frozenset(), carriers: frozenset[str] = frozenset(),
+                 functions: frozenset[str] = frozenset()) -> None:
         self.name_of = name_of
+        self.carriers, self.kept_functions = carriers, functions
         self.holders = set(holders)
         self.refocuses = False
         self.env = dict(names)
         self.ever = dict(names)
         self.sites: dict[tuple[int, str], Site] = {}
         self.functions: list[ast.AST] = []
+        self.seen: set[int] = set()  # the expressions read so far
+        self.opened: dict[int, Values] = {}  # what each call of ``computer.app`` gives
         self.in_play: Values = _NONE  # every app the code names, for a function's parameters
         self.module: dict[str, Values] | None = None  # inside a function: the names outside it
 
@@ -189,8 +222,26 @@ class _Reader:
         for _ in range(2):
             for function in list(self.functions):
                 self.function(function, final=True)
+        order = _Order(tree, {node for node, _ in self.sites}, self.left_out(tree))
+        for (node, _), site in self.sites.items():
+            site.path = order.paths.get(node, ())
+        moves = _Moves(tree, self, self.carriers, self.kept_functions)
         return Reading(code, sorted(self.sites.values(), key=lambda s: s.place), self.env,
-                       _both(self.env, self.ever), self.in_play, self.refocuses, frozenset(self.holders))
+                       _both(self.env, self.ever), self.in_play, self.refocuses, frozenset(self.holders),
+                       order.known, order.known and not any(order.paths.values()), tuple(order.after(moves)),
+                       frozenset(moves.carriers), moves.functions, moves.renewed)
+
+    def left_out(self, tree: ast.Module) -> bool:
+        """Reads what was not come across so far (an annotation, a base of a class, what ``del`` is given), as it may hold
+        input too. Whether that may do something, in no known order."""
+        does = False
+        for node in ast.walk(tree):  # what holds another comes before it
+            if not isinstance(node, ast.expr) or id(node) in self.seen or not isinstance(getattr(node, "ctx", None),
+                                                                                       (ast.Load, type(None))):
+                continue
+            does |= any(isinstance(part, (ast.Call, ast.NamedExpr, ast.Await)) for part in ast.walk(node))
+            self.value(node)
+        return does
 
     # --- statements
 
@@ -241,6 +292,8 @@ class _Reader:
                 for _ in range(2):
                     self.block(node.body, False)
                     for handler in node.handlers:
+                        if handler.type is not None:
+                            self.value(handler.type)
                         self.block(handler.body, False)
                     self.block(node.orelse, False)
                     self.block(node.finalbody, False)
@@ -361,6 +414,7 @@ class _Reader:
     # --- expressions
 
     def value(self, node: ast.expr) -> Values:
+        self.seen.add(id(node))
         values = self._value(node)
         self.in_play |= _apps(values)
         texts = sum(isinstance(v, _Text) for v in values)
@@ -488,8 +542,16 @@ class _Reader:
         elements = frozenset(v for v in base if isinstance(v, _Element))
         window = next((k.value for k in call.keywords if k.arg == "window"), None) if call is not None else None
         self.site(node, method, apps, text, pointed or _element_of(inner), _COMPUTER in base, elements,
-                  window.value if isinstance(window, ast.Constant) else UNKNOWN if window is not None else None,
+                  self.number(window) if window is not None else None,
                   call is not None and _plain_click(call))
+
+    def number(self, node: ast.expr) -> object:
+        """The one number this is, or ``UNKNOWN``."""
+        if isinstance(node, ast.Constant):
+            return node.value
+        values = self.value(node)
+        numbers = [v.value for v in values if isinstance(v, _Number)]
+        return numbers[0] if len(values) == 1 and numbers else UNKNOWN
 
     def text(self, method: str, call: ast.Call) -> str | None:
         if method not in TYPES or any(isinstance(a, ast.Starred) for a in call.args):
@@ -502,13 +564,13 @@ class _Reader:
 
     def site(self, node: ast.AST, method: str, apps: Values, text: str | None, element: int | None,
              shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False) -> None:
-        place = (getattr(node, "end_lineno", 0) or 0, getattr(node, "end_col_offset", 0) or 0)
-        new = Site(method, apps, text, element, place, shared, elements, window, plain)
+        new = Site(method, apps, text, element, _place(node), shared, elements, window, plain)
         key = (id(node), method)
         self.sites[key] = _merged(self.sites.get(key), new)
 
     def call(self, node: ast.Call) -> Values:
         function = node.func
+        self.seen.add(id(function))
         if isinstance(function, ast.Attribute):
             base = self.value(function.value)
             what = self.attribute(function, base, function.attr, function.value, node)
@@ -522,7 +584,9 @@ class _Reader:
         if _Input() in what and not isinstance(function, ast.Attribute):  # a kept method, or a function with input
             self.site(function, "type_text", _apps(what) | (what & {FRONT}) | _apps(given), None, None)
         if _MAKES_APP in what:
-            return self.app(node) | _apps(what)
+            apps = self.app(node) | _apps(what)
+            self.opened[id(node)] = self.opened.get(id(node), _NONE) | apps
+            return apps
         if _LISTS_WINDOWS in what or _LISTS_APPS in what:
             named = next((k.value for k in node.keywords if k.arg == "app_name"), None)
             if named is not None:
@@ -571,6 +635,311 @@ class _Reader:
             apps.add(App(name) if name else UNNAMED)
         read = all(isinstance(v, (_Text, _Number, App)) or v in _IS_APP for v in values)
         return frozenset(apps) if apps and read else frozenset(apps) | {UNNAMED}
+
+
+class _Order:
+    """When the input in some code runs. Only what is written in a way known here counts: each input must be met on a walk
+    that goes through the code as it runs. One that is not, in a loop, a function or anything else the walk does not go
+    into, is not known to run once, and with it the code is not. What the code does elsewhere, with text it has read,
+    tells nothing about that.
+
+    ``known``: each input runs once at most, in the order it is written. ``paths``: the branches each one is in."""
+
+    def __init__(self, tree: ast.Module, sites: set[int], unread: bool) -> None:
+        self.paths: dict[int, tuple[int, ...]] = {}
+        self._walked: list[int] = []  # all the walk came to, in the order in which it runs
+        self._branches = 0
+        self._whole = True  # the walk goes through all of the code
+        self._block(tree.body, ())
+        nodes = list(ast.walk(tree))
+        methods = {id(node): node for node in nodes if isinstance(node, ast.Attribute) and node.attr in INPUT_METHODS}
+        called = {id(node.func) for node in nodes if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+        inputs = sites | methods.keys()
+        places = {id(node): _place(node) for node in nodes if id(node) in inputs}
+        met = [places[one] for one in self.paths if one in inputs]
+        self._places = places
+        self.paths = {one: path for one, path in self.paths.items() if one in inputs}
+        self.known = (not unread and self.paths.keys() == inputs and met == sorted(met)
+                      # A method that is kept or handed on may be called anywhere: then all of the code counts.
+                      and (self._whole or inputs <= called)
+                      and not any(isinstance(node, _LATER) and any(map(_gives_outside, ast.walk(node))) for node in nodes))
+
+    def after(self, moves: "_Moves") -> list[tuple[tuple[int, int], Values]]:
+        """After which input each move comes: on the walk, or by its place in the code where the walk does not go."""
+        places, last = self._places, (0, 0)
+        after: dict[int, tuple[int, int]] = {}
+        for one in self._walked:
+            last = places.get(one, last)
+            after.setdefault(one, last)
+        found = []
+        for node, apps, statement in moves.found:
+            at = after.get(id(node), max((place for place in places.values() if place < _place(node)), default=(0, 0)))
+            later = () if statement is None else (places[id(part)] for part in ast.walk(statement) if id(part) in places)
+            found += [(place, apps) for place in {at, *(p for p in later if p > at)}]
+        return found
+
+    def _block(self, body: Iterable[ast.AST], path: tuple[int, ...]) -> None:
+        for node in body:
+            self._walk(node, path)
+
+    def _branch(self, body: Iterable[ast.AST], path: tuple[int, ...]) -> None:
+        self._branches += 1
+        self._block(body, (*path, self._branches))
+
+    def _walk(self, node: ast.AST | None, path: tuple[int, ...]) -> None:
+        """Goes through what runs in the order in which it runs, and leaves out what it cannot say that of."""
+        match node:
+            case None | ast.Constant() | ast.Name() | ast.Pass() | ast.Import() | ast.ImportFrom():
+                parts = []
+            case ast.If(test=test, body=body, orelse=orelse):
+                self._walk(test, path)
+                self._branch(body, path)
+                self._branch(orelse, path)
+                parts = []
+            case ast.IfExp(test=test, body=body, orelse=orelse):
+                self._walk(test, path)
+                self._branch([body], path)
+                self._branch([orelse], path)
+                parts = []
+            case ast.BoolOp(values=[first, *others]) | ast.Compare(left=first, comparators=others):
+                self._walk(first, path)
+                self._branch(others, path)
+                parts = []
+            case ast.Try(body=body, handlers=handlers, orelse=orelse, finalbody=final):
+                self._branch(body, path)
+                for handler in handlers:  # not its type: that runs only when something failed
+                    self._whole &= isinstance(handler.type, (ast.Name, ast.Attribute, type(None)))
+                    self._branch(handler.body, path)
+                self._branch(orelse, path)
+                self._branch(final, path)
+                parts = []
+            case ast.Assign(targets=targets, value=value):
+                parts = [value, *targets]
+            case ast.AnnAssign(target=target, value=value):  # not the annotation, which may never run
+                parts = [value, target]
+            case ast.NamedExpr(target=target, value=value):
+                parts = [value, target]
+            case ast.Call(func=ast.Attribute(value=held) as function, args=args, keywords=named):
+                self._block([held, *args, *(one.value for one in named)], path)
+                self.paths[id(function)] = path  # what it is given runs first
+                self._walked.append(id(function))
+                parts = []
+            case ast.Call(func=function, args=args, keywords=named):
+                parts = [function, *args, *(one.value for one in named)]
+            case ast.Dict(keys=keys, values=held):
+                parts = [part for pair in zip(keys, held) for part in pair]
+            case ast.Subscript(value=held, slice=index):
+                parts = [held, index]
+            case ast.BinOp(left=left, right=right):
+                parts = [left, right]
+            case ast.FormattedValue(value=value, format_spec=form):
+                parts = [value, form]
+            case ast.JoinedStr(values=parts) | ast.List(elts=parts) | ast.Tuple(elts=parts) | ast.Set(elts=parts):
+                pass
+            case (ast.Expr(value=value) | ast.Attribute(value=value) | ast.Starred(value=value)
+                  | ast.UnaryOp(operand=value)):
+                parts = [value]
+            case _:
+                self._whole = False
+                self._walked += [id(part) for part in ast.walk(node)]
+                return
+        self._block(parts, path)
+        if node is not None:
+            self._walked.append(id(node))
+            self.paths.setdefault(id(node), path)
+
+
+class _Moves:
+    """Where code may move the keys to another place, told by what could do it, not by how it is written.
+
+    Code may import only modules that cannot (code_check.py), and Python's own functions and values cannot either. That
+    leaves what the driver's objects do: a method known to move the focus, a method not known here, and what is not known
+    at all. Such a thing may also be kept: in a name, in a list, in a function or a generator that has it inside. A name
+    that may hold one is a carrier, and each use of it counts, in later calls too.
+
+    ``found``: each with the apps it only gets at, and the statement it is in where it may run any time in that."""
+
+    def __init__(self, tree: ast.Module, reader: "_Reader", carriers: frozenset[str], functions: frozenset[str]) -> None:
+        nodes = list(ast.walk(tree))
+        self._opened, self._env = reader.opened, reader.ever
+        self._called = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
+        self._read_names(nodes, functions)
+        self.renewed = frozenset(_renewed(tree))
+        self.carriers = set(carriers - self.renewed) | self._foreign
+        self._moving = {id(node) for node in nodes if self._moves(node)}
+        parts = [(one, list(_own_parts(one))) for one in nodes if isinstance(one, ast.stmt)]
+        while True:
+            before = len(self.carriers)
+            for statement, own in parts:
+                self._spread(statement, own, reader.holders)
+            if len(self.carriers) == before:
+                break
+        self.found: list[tuple[ast.AST, Values, ast.stmt | None]] = []
+        self._place(tree.body)
+        self.functions = frozenset(name for name in self._functions if name not in self.carriers)
+
+    def _read_names(self, nodes: list[ast.AST], earlier: frozenset[str]) -> None:
+        """Which names stand for functions and modules that this code or earlier calls made or imported."""
+        self._modules: set[str] = set()
+        self._foreign: set[str] = set()  # imported from elsewhere
+        made, other = set(), set()
+        for node in nodes:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                for one in node.names:
+                    name = one.asname or one.name.split(".")[0]
+                    known = (one.name in MEMBERS if isinstance(node, ast.Import)
+                             else not node.level and one.name in MEMBERS.get(node.module or "", ()))
+                    (self._modules if known else self._foreign).add(name)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                made.add(node.name)
+            elif isinstance(node, ast.arg):
+                other.add(node.arg)
+            elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Lambda):
+                made |= {target.id for target in node.targets if isinstance(target, ast.Name)}
+        kept = {id(target) for node in nodes if isinstance(node, ast.Assign) and isinstance(node.value, ast.Lambda)
+                for target in node.targets}
+        other |= {node.id for node in nodes if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
+                  and id(node) not in kept}
+        self._functions = (made | self._modules | earlier) - other - self._foreign
+        self._given = self._env.keys() | made | other
+
+    def _moves(self, node: ast.AST) -> bool:
+        """Whether this may move the keys, or is a method kept that does."""
+        if _takes(node) in REFOCUS or isinstance(node, ast.Await):
+            return True
+        if not isinstance(node, ast.Call) or id(node) in self._opened:
+            return False
+        function = node.func
+        if isinstance(function, ast.Name):
+            if function.id == "getattr" and "getattr" not in self._given:
+                return _takes(node) is None
+            return function.id not in self._functions and (function.id in self._given or function.id not in _own_functions())
+        if (name := _takes(function)) is None:
+            return not isinstance(function, ast.Lambda)
+        if isinstance(function, ast.Attribute) and _first(function) in self._functions:
+            return False  # a module's
+        return name not in _LOOKS | TYPES | POINTS | MOVES | HARMLESS and name not in _own_methods()
+
+    def _uses(self, node: ast.AST) -> bool:
+        return isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in self.carriers
+
+    def _keeps(self, node: ast.AST) -> bool:
+        """Whether what this gives may move the keys later: one that is called at once has done so by then."""
+        return self._uses(node) or id(node) in self._moving and not (
+            id(node) in self._called and _takes(node) in REFOCUS)
+
+    def _spread(self, statement: ast.stmt, own: list[ast.AST], holders: Iterable[str]) -> None:
+        """Every name of a statement that keeps such a thing may hold it then."""
+        inside = [part for one in own if isinstance(one, _CALLED_LATER) for part in ast.walk(one)]
+        if not (any(map(self._keeps, own)) or any(
+                self._uses(part) or id(part) in self._moving or id(part) in self._opened for part in inside)):
+            return
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            self.carriers.add(statement.name)
+            return
+        stored = {_root(part) for part in own if isinstance(part, (ast.Attribute, ast.Subscript))
+                  and not isinstance(part.ctx, ast.Load)}
+        self.carriers |= stored - {None}
+        self.carriers |= {part.id for part in own if isinstance(part, ast.Name) and (
+            not isinstance(part.ctx, ast.Load) or part.id in self._given and not _only_apps(self._env.get(part.id, _NONE)))}
+        if any(map(_gives_outside, own)):  # any name of the same list has it too
+            self.carriers |= {name for name in holders if not _only_apps(self._env.get(name, _NONE))}
+
+    def _place(self, body: Iterable[ast.stmt]) -> None:
+        for statement in body:
+            for node in _own_parts(statement):
+                if isinstance(node, _CALLED_LATER) and not isinstance(node, ast.stmt):
+                    self.found += [(part, _NONE, statement) for part in ast.walk(node)
+                                   if id(part) in self._moving or id(part) in self._opened or self._uses(part)]
+                elif id(node) in self._opened:
+                    self.found.append((node, _apps(self._opened[id(node)]), None))
+                elif id(node) in self._moving or self._uses(node):
+                    self.found.append((node, _NONE, statement if self._keeps(node) else None))
+            if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):  # its uses tell when that runs
+                self._place(_statements_in(statement))
+
+
+def _statements_in(statement: ast.stmt) -> Iterable[ast.stmt]:
+    for part in ast.iter_child_nodes(statement):
+        if isinstance(part, ast.stmt):
+            yield part
+        elif isinstance(part, (ast.ExceptHandler, ast.match_case)):
+            yield from part.body
+
+
+def _own_parts(statement: ast.stmt) -> Iterable[ast.AST]:
+    """The expressions of a statement, but not of the ones in it. A function made has all of its body, which it keeps."""
+    if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        yield statement
+    todo = list(ast.iter_child_nodes(statement))
+    while todo:
+        part = todo.pop()
+        if isinstance(part, ast.stmt):
+            continue
+        yield part
+        todo += [] if isinstance(part, _CALLED_LATER) else ast.iter_child_nodes(part)
+
+
+def _renewed(tree: ast.Module) -> Iterable[str]:
+    """Names this code gives another value before it uses them."""
+    met: set[str] = set()
+    for statement in tree.body:
+        used = {part.id for part in ast.walk(statement) if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Load)}
+        if isinstance(statement, ast.Assign):
+            yield from {target.id for target in statement.targets if isinstance(target, ast.Name)} - met - used
+        met |= {part.id for part in ast.walk(statement) if isinstance(part, ast.Name)} | {
+            part.name for part in ast.walk(statement) if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+
+
+@cache
+def _own_functions() -> frozenset[str]:
+    """Python's own that code may call, and the worker's."""
+    return frozenset(name for name in dir(builtins) if name[0] != "_" and name not in REFUSED_NAMES) | _WORKER
+
+
+@cache
+def _own_methods() -> frozenset[str]:
+    """The methods of Python's own values and of those that the modules open to the code make."""
+    kinds = [kind for kind in vars(builtins).values() if isinstance(kind, type)]
+    for module, members in MEMBERS.items():
+        try:
+            held = importlib.import_module(module)
+        except ImportError:  # not here: the worker may have it, and its values then count as not known
+            continue
+        kinds += [kind for name in members if isinstance(kind := getattr(held, name, None), type)]
+    return frozenset(name for kind in kinds for name in dir(kind) if name[0] != "_") - REFOCUS
+
+
+def _first(node: ast.AST) -> str | None:
+    """The name that ``a.b.c`` begins with."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _takes(node: ast.AST) -> str | None:
+    """The attribute this takes, by its name in the code."""
+    match node:
+        case ast.Attribute(attr=name) | ast.Call(func=ast.Name(id="getattr"), args=[_, ast.Constant(value=str(name)), *_]):
+            return name
+    return None
+
+
+# What these hold runs when they are called or gone through.
+_CALLED_LATER = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.GeneratorExp)
+# What these hold may run later than where it is written.
+_LATER = (*_CALLED_LATER, ast.ListComp, ast.SetComp, ast.DictComp)
+
+
+def _gives_outside(node: ast.AST) -> bool:
+    """Whether this may change, from inside a function or a comprehension, what something outside it holds."""
+    return (isinstance(node, (ast.Global, ast.Nonlocal, ast.NamedExpr, ast.AugAssign))
+            or isinstance(node, ast.Attribute) and node.attr in _ADDS
+            or isinstance(node, (ast.Attribute, ast.Subscript)) and not isinstance(node.ctx, ast.Load))
+
+
+def _place(node: ast.AST) -> tuple[int, int]:
+    return getattr(node, "end_lineno", 0) or 0, getattr(node, "end_col_offset", 0) or 0
 
 
 # What puts a value into a container: the methods of Python's own, and the functions of heapq and bisect.

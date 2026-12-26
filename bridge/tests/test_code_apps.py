@@ -1,5 +1,7 @@
 """Where a step's input goes, read from its code (code_apps.py): each way the model writes it."""
 
+import ast
+
 import pytest
 
 from openskydive_bridge.code_apps import FRONT, UNKNOWN, UNNAMED, App, CodeApps
@@ -118,3 +120,49 @@ def test_the_number_of_an_element_names_no_other_app():
 def test_an_app_given_to_a_helper_still_counts():
     code = 'def press(target, i):\n    target.element(i).click()\npress(computer.app("Terminal"), 3)'
     assert App("Terminal") in {app for site in CodeApps().read(code).sites for app in site.apps}
+
+
+# --- when the input runs ----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("code", [
+    "{}", "x = {}", "x: int = {}", "print({}, end={})", "[{}, ({}, {{{}: {}}})]", "print(f'{{{}}}')", "x = {}\nif x:\n    {}\nelse:\n    {}",
+    "try:\n    {}\nexcept ValueError:\n    {}\nelse:\n    {}\nfinally:\n    {}", "{} and {}", "{} < {} < {}", "(x := {})", "-{} + {}", "d[1][{}]",
+    "{}\nfor l in t:\n    seen.append(l)", "{}\nprint([l for l in t])", "{}\nwhile t:\n    t = 0", "def f(a):\n    return a\nf({})",
+    "assert t, 'no'\n{}", "{}\nwith t:\n    pass"])
+def test_input_written_in_a_known_way_runs_once_at_most_in_its_order(code):
+    assert ordered(code)
+
+
+@pytest.mark.parametrize("code", [
+    # not known to run, or how often
+    "assert t, {}", "assert {}", "raise {}", "del d[{}]", "x: {} = 1", "x: {}", "x += {}", "d[{}] += 1", "with {}:\n    pass", "with t:\n    {}",
+    "for l in {}:\n    pass", "for l in t:\n    {}", "while {}:\n    pass", "while t:\n    pass\nelse:\n    {}", "[{} for l in t]", "{{{} for l in t}}",
+    "[l for l in {}]", "{{l: {} for l in t}}", "list({} for l in t)", "lambda: {}", "lambda a={}: a", "def f():\n    {}", "def f(a={}):\n    pass",
+    "def f(a: {}):\n    pass", "def f() -> {}:\n    pass", "@f({})\ndef g():\n    pass", "class A({}):\n    pass", "class A:\n    x = {}",
+    "try:\n    pass\nexcept {}:\n    pass", "try:\n    {}\nexcept* ValueError:\n    pass", "match {}:\n    case 1:\n        pass",
+    "match t:\n    case 1 if {}:\n        pass", "match t:\n    case 1:\n        {}", "t[{}:1]", "type A = {}",
+    # not in the order written
+    "print(end={}, *[{}])", "({} if {} else 1)", "d[{}] = {}", "app.type_text({})",
+    # one kept or handed on, with a loop or a function somewhere
+    "k = app.click\nfor l in t:\n    pass", "f(app.click)\n[l for l in t]", "k = [app.click]\ndef f():\n    pass",
+    # what is typed may change later than it is written
+    "{}\ndef f():\n    global x\n    x = 1", "{}\ny = (x := l for l in t)", "{}\ndef f(a):\n    a['x'] = 1", "{}\ndef f(a):\n    a |= t"])
+def test_input_written_in_any_other_way_is_in_no_known_order(code):
+    assert not ordered(code)
+
+
+def ordered(code):
+    count = code.replace("{{", "").count("{}")
+    code = "app = computer.app('Terminal')\n" + code.format(*(f"app.press_key('f{at}')" for at in range(1, count + 1)))
+    ast.parse(code)
+    return CodeApps().read(code).ordered
+
+
+def test_every_kind_of_syntax_that_can_hold_input_was_looked_at():
+    """A new one in a later Python counts as not known until ``_Order`` goes through it."""
+    from openskydive_bridge.code_apps import _Order
+
+    unknown = type("New", (ast.stmt,), {"_fields": ("value",)})(value=ast.parse("app.click()").body[0].value)
+    method = unknown.value.func
+    tree = ast.Module(body=[unknown], type_ignores=[])
+    assert not _Order(tree, {id(method)}, False).known

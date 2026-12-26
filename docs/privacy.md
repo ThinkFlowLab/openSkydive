@@ -14,7 +14,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
   names and its number of open windows, not their window titles), on Windows the name of your default browser (so that
   "the browser" opens that one; only the name, which openSkydive asks Windows for at each task's start and writes to no log itself), and, when the request names one app, that app's
-  accessibility text, read before the model asks for it. When a step names an app that is not found (on Windows also when not every installed app could be checked for that name), the names of the
+  accessibility text, read before the model asks for it. When a step names an app that is not found (on Windows also when not every installed app could be checked for that name), or gives an app number that the driver does not have now, the names of the
   running and installed apps go to the model with the error, so that it can use the right one. On Windows openSkydive reads
   the installed apps' names from the Start menu's list of apps for that error: names, not paths, at most about
   6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name
@@ -47,9 +47,14 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | OpenAI | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
   | Google | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
   | DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+  | A ChatGPT plan ([guide](chatgpt-plan.md)) | `https://api.openai.com/v1`, never the gateway | the sign-in described below, and no key |
   | Ollama | `http://localhost:11434/v1` (your computer), or the address you enter | none |
   | LM Studio | `http://localhost:1234/v1` (your computer), or the address you enter | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
+
+  Where a proxy is set on the computer, HTTP or SOCKS, these requests and the model check go through it. The proxy sees the
+  address, and the content only if the address starts with `http://` or the proxy is set up to open HTTPS. A model on this
+  computer, and an address that the proxy settings leave out, are reached directly.
 
   OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
   the companies to try first (PrimeIntellect at its standard tier, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
@@ -95,6 +100,18 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
   The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
   far down a long window can reach the same provider too.
+- **Signing in to ChatGPT** is done by a helper of the bridge (`chatgpt_account.py`), which the app starts when you choose **Continue with ChatGPT**. The app
+  opens `auth.openai.com` in your browser, and the helper waits for the answer on `127.0.0.1`. OpenAI gets a random ID for
+  this computer, the name openSkydive and, at a later sign-in, your email address. It gives back tokens and your account number, name
+  and email address. The helper passes the access token, the refresh token, the account number, the email address and an ID that OpenAI makes
+  for this sign-in to the app. It writes nothing to a file. It also contacts `auth.openai.com` to renew and to
+  sign out, and asks `api.openai.com` which models your plan offers, each time a page shows them.
+  An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
+  The app keeps the sign-in in the system keychain, in the entry `OPENSKYDIVE_CHATGPT`: the account, the token that renews the
+  sign-in for 30 days, and the token for the next hour. On Windows the last one has entries of its own, `OPENSKYDIVE_CHATGPT_0` and on.
+  The app keeps what it has read of the keychain in memory until it ends, or until another copy of it signs in or out. The
+  bridge gets only the token for the next hour, when a model call needs it. Signing out deletes the tokens, the email address and the account number.
+  The random ID of this computer and OpenAI's ID for the sign-in stay for the next one.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
   gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
   `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its
@@ -102,7 +119,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   requests go to Google, or to `OPENSKYDIVE_GATEWAY_URL`. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
-  keychain itself.
+  keychain itself, then restart openSkydive.
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
   found, never the key. On a Mac it looks only for the key of the provider you pick. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
   user and system environment variables in the Windows registry, or from your login shell on Linux and macOS. Nothing is sent.
@@ -128,7 +145,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider,
   or the gateway you set, one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
-  request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
+  request that names the app or, on macOS and Windows, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
@@ -146,9 +163,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   Windows, voice depends on the microphone settings of the system.
 
 To ask before a command runs, openSkydive reads on your computer which apps are installed and running, and which of
-them have a command-line session. That list is not kept or sent. The question shows the command, with known keys
-removed. With Cloud voice on, its provider can get these words as it does any other question's: to read them out, and
-to let you answer by voice.
+them have a command-line session: once when it starts, and before each step that sends input. That list is not kept or
+sent. The question shows the app's name and the command, with known keys removed. With Cloud voice on, its provider can
+get these words as it does any other question's: to read them out, and to let you answer by voice.
 
 ## Files openSkydive keeps on your computer
 
@@ -158,11 +175,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
 | Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
-| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `chatgpt.lock`, `chatgpt.mark`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
 
 | File | What it has |
 | --- | --- |
-| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the models you connected, the addresses you entered for Ollama, LM Studio and a custom server, the region and ID of your Qwen workspace and the name of the app Private mode shares, and whether setup was shown. No keys. |
+| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the models you connected, the addresses you entered for Ollama, LM Studio and a custom server, the region and ID of your Qwen workspace and the name of the app Private mode shares, whether setup was shown and the version that last started. No keys. |
 | `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
 | `bar-spot.json` | Where you dragged the bar to, and the display scaling of that screen. |
 | `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
@@ -171,6 +188,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | `mcp.json` | The port and token for other agents, described below. |
 | `running.lock`, `running.json` | Windows and Linux only: an empty file that is locked while openSkydive runs, and the port and token with which a second start opens the bar of the running app, described below. |
 | `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |
+| `chatgpt.lock` | An empty file, locked while a ChatGPT sign-in is read or renewed, so that two programs do not renew it at once. It is made at the first such time. |
+| `chatgpt.mark` | A random text that each ChatGPT sign-in and sign-out replaces, so that another running copy of openSkydive reads the keychain again. It is written as `chatgpt.mark.new` first. It has nothing of your account. |
 | `runs` | The run logs, described below. |
 
 - **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your
@@ -207,7 +226,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
-  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. On Windows, with
+  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. It also holds what some
+  fields said just before and just after the agent typed into them (the next entry says which). On Windows, with
   Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said.
   On Windows it gets the same entry when you open the bar and no task runs, with voice on or off; that one also holds that list of the running apps, without window titles. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
@@ -218,6 +238,17 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
   or size, which can reach many gigabytes, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
   that folder.
+- **What a text field said before the agent typed into it** is kept in memory, so that “undo that” can put it back. For
+  this, openSkydive reads the field once more just before the typing and again after it.
+  - It reads only a field that it was shown, each time it still remembers, as empty or with one short line (the field's line, with its name, has under 200
+    characters). A larger text area or a document is read only while it is empty.
+  - It does not read a field with several lines or a longer text, one whose text it was not shown whole, one marked as a password field,
+    or one named like one.
+  - The driver's own log above gets the text again with each of these reads (up to five for one typing step), up to 4,096 characters each time, and the driver never deletes that log. “Undo that”
+    reads the fields with the same name in that app and types the old text, and the log gets these texts too. Neither the model nor the run logs get them.
+  - In memory it keeps at most 50 fields of your last request, with the old and the new text, the field's name, the app and the window
+    title, and the titles of the other steps. It forgets a text once it is put back, and all of it when you make the next request that may act (a command that needs no model, such as “next tab”, does not count), when you turn Private mode on
+    or off, when you quit, and 10 minutes after the request ended (an undo that is still going on then finishes first).
 - **What the driver keeps in memory:** on macOS and Windows the driver keeps running after a task that ended as usual, so
   that the next task starts at once. It holds the numbers it gave to apps, windows and elements, with what it read about
   them, and openSkydive keeps what these showed. What the task's code stored and the pictures it took are dropped. The rest
@@ -255,10 +286,12 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   sends synthetic tasks to OpenRouter and writes model replies and request fingerprints under
   `qa/demo/cassettes/`. These replies may quote screen text. Review them before sharing.
   Replay uses a local server and does not call a model service.
+- **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the
+  demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
 
 ## Reading the screen on your computer
 
-- **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
+- **Text recognition on Linux** (`watch_and_click`, `locate`'s check and the check of a click at a point, with the `local-ocr` extra) runs on your
   computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
   driver's own recognition is on macOS and Windows: in the answers the agent's model gets.
 - **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, Linux under
@@ -283,8 +316,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   file), and any other path keeps its last part (`…/plan.txt`). Your name anywhere else, such as in a window
   title or an email address on screen, goes out as it is. A program that reads the app's token and talks to the
   socket itself gets the full paths. Of a task you
-  started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
-  the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
+  started yourself, an agent learns only that the task is working, waiting for you, paused or over. The question of a
+  step that clicks at a point can quote the text on the screen at that point, such as a price. No agent gets
+  the picture or the longer window text shown with a question, where a guide mark sits on your screen, what voice heard, or
   the keys you use.
 - **Star on GitHub** opens the project page in your browser when you click it. The app never asks for a GitHub
   login or checks your stars. The overlay stores a local count of up to three successful Act or Background tasks
@@ -396,7 +430,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     bridge tells it every 60 s that it is still wanted (the rules again; no audio, nothing the model answers), since
     Google closes one idle for 120 s, and replaces it after 50 minutes.
   - *What Gemini says aloud:* while the panel's speaker button is on (its default), Google also gets the text of what
-    Gemini is to say: a finished task's result, and the question of a step that needs your OK, also with Approve
+    Gemini is to say: a finished task's result, why an instant command failed, and the question of a step that needs your OK, also with Approve
     confirmations by voice off. Up to 600 characters each. They can name what is in your apps. Muted, neither is sent.
   - *Where:* GPT Realtime (`voice_provider` `openai`), OpenAI's Realtime API, over one WebSocket to `api.openai.com`
     (`/v1/realtime`), with your `OPENAI_API_KEY` in the Authorization header only, billed to that key. The model is

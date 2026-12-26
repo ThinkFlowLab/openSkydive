@@ -60,7 +60,8 @@ pass or be skipped before a pull request can merge:
 | --- | --- | --- |
 | `overlay` | `npx tsc --noEmit`, `npx vitest run` | `npx vitest run tests/voice.test.ts` |
 | `core` | `cargo test` and `cargo clippy -- -D warnings` in `src-tauri`, and the build scripts' tests in `scripts/tests` | `cargo test --lib keys` in `src-tauri` |
-| `bridge` | `pytest` in `bridge` | `bridge/.venv/bin/python -m pytest bridge/tests/test_gate.py -q` |
+| `bridge` | `pytest` in `bridge`, in four parts at the same time (`bridge-tests`) | `bridge/.venv/bin/python -m pytest bridge/tests/test_gate.py -q` |
+| `bridge-jiuwen` | The bridge tests' files that need the computer-use driver or openjiuwen, which `bridge` does not have. A file that asks for one with `pytest.importorskip` is run here by itself (`scripts/ci_driver_tests.py`) | `bridge/.venv/bin/python -m pytest bridge/tests/test_jiuwen_agent.py -q` |
 | `demo-replay` | Five recorded jiuwen demos on Linux Xvfb for code changes, with no paid calls | `bridge/.venv/bin/python qa/demo/selftest_cassette.py` ([Linux replay](qa/demo/README.md#replay-on-linux-x11)) |
 | `actionlint` | the workflow files in `.github/workflows` | CI only |
 
@@ -177,6 +178,8 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
    To add one, list what is a clear yes on its own under `yes`, and what only counts beside a yes (“ok”, “right”) under
    `beside`. Leave out a word that means something else in another language there, and add cases to
    `bridge/tests/test_spoken_yes.py`.
+   A spoken “continue” in Latin letters counts when all of it is in `bridge/openskydive_bridge/spoken_go_on.json`. Leave
+   out what could also be English (French “continue”).
 2. Add the tag and the language's own name to `src/i18n/locales.json`, and the file to `TEXT` in `src/i18n/index.ts`.
 3. Add the language to `UiLanguage` in `src-tauri/src/settings.rs` and to `native_text` in `src-tauri/src/native_text.rs`,
    for the menus and window titles.

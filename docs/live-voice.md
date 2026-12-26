@@ -120,7 +120,8 @@ Every change to cloud voice is checked against this rule.
 - **One table decides what a sentence does** (`voice_decide.decide` in `bridge/openskydive_bridge/voice_decide.py`,
   RFC v2, the user's decision of 2026-12-21). The ear (the cloud voice model) has one tool, `intent`: what kind of
   thing you said (request, change, answer, stop, pause, resume, cancel_queued, question, chat, ack, unclear) and
-  your own words it rests on (`evidence`), which must be found in the transcript. The kind routes; what runs is
+  your own words it rests on (`evidence`), which must be found in the transcript. It also says whether the request may pay, send
+  or delete (`grave`). The kind routes; what runs is
   always your words, never the model's text. Schema and examples: `protocol/voice_intent_tool.json`.
 - **One word table, for a hard pause only.** 停, 等一下, 暂停, stop, wait, hold on, pause, in a sentence of at most four
   syllables ("停一下", "请暂停"), pause the task the moment this machine's recognizer hears them, before any model does.
@@ -154,11 +155,24 @@ Every change to cloud voice is checked against this rule.
   paused too, unless your mouse or keyboard paused it. Anything else lets it go on. What is queued behind the held task stays.
 - **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
   while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
-- **A number that was heard two ways is asked about.** This computer's recognizer and the cloud both hear a request or a
-  change. If they have another whole number in the same place ("SEND FIFTEEN", "Send $50"), nothing starts and the bar asks
-  for the whole sentence again. A number where the other text has a word ("four" for "for") counts as a word misheard. A
-  number that is a part of a time, a decimal, a fraction or a percentage is compared only in a sentence about a payment or
-  an account, where every number must agree.
+- **A number heard two ways is asked about once, where it may do harm.** This computer's recognizer and the cloud both hear a
+  request or a change. If they have another number in the same place ("五百" here, "5000" there), the app says the whole
+  sentence back ("我听到的是“给小王转5000”，对吗？") and nothing goes on before your yes or the button. Muted, with no button
+  for it, it asks you to say the whole sentence again.
+  - *Where:* the ear says of each sentence whether it, or the task it belongs to, may pay, send, post, delete, overwrite or use
+    an account (`intent`'s `grave`). Only a plain "no" counts as harmless; without it, the sentence may do harm. One that names
+    a payment, money or an account by the app's own check may too, whatever the ear says. So may a request that the ear said may
+    do harm when you said it before: the same words but for the number and the order.
+  - *The whole task counts:* what you typed or said for it, each change it took, what "which one?" was asked about, and what
+    waits. The ear never judged typed words, so a number that changes a typed task is asked about when the two differ.
+  - *Anything else* (a sum, the volume) starts with the cloud's number and no question. Until 2026-12-26 two hearings had to
+    agree everywhere. That refused right sums: the small recognizer here leaves out a syllable or writes another word.
+  - *How well the ear does it:* on 2026-12-26 Gemini judged 40 made-up sentences 3 times each. It called 6 of 60 that may do
+    harm harmless: 5 changes of a number ("改成五百"), which the app's own rule about the task still asks about, and once a
+    code to fill in, which nothing caught. It called 2 of 60 harmless ones harmful.
+  - *What this does not catch:* a number that the cloud itself got wrong in a request the ear calls harmless, and one that
+    both heard wrong. The question before a step is a second check only for the steps that ask: a button such as "捐款" or
+    "打赏" does not ask today.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
@@ -166,6 +180,10 @@ Every change to cloud voice is checked against this rule.
   (the user's decision, 2026-12-21: no wait after the touch; touch again to pause again). The pause button or a
   question on screen is never let go by voice. Clicks
   still ask first.
+- **Words that only reject something are asked about.** After a task has finished, "不要使用 Python" does not say what to use
+  (the ear's `needs_instead`). The app asks "What should be used instead?" and starts nothing. Your next sentence goes on
+  with those words as one request. It asks within five minutes after a task
+  that ended by itself. After a stopped or failed task, or with no task before it, such a sentence does nothing.
 - **A request you stop in the middle of waits for its rest.** With no task running, a request the ear heard cut off
   (`complete: false`) does not start. It is shown in the input box, and the bar says "Go on". The next request or change
   you say joins it, and the whole starts once, after the same checks as a request said in one go. Words the ear takes for
@@ -334,6 +352,11 @@ answers without a gap can still confuse playback.
      counts once the whole question has been in view. A yes before that allows nothing: the bar says so and brings the
      question into view. For a question longer than the panel, each such yes shows the next part. Then say yes again,
      or press the button.
+     A question that the small bar cannot show whole, or that names a command to run, opens the panel by itself while your
+     voice may answer it, so one yes is enough once you saw it. The panel does not take the keyboard, and closes after your answer.
+     If you make the bar small, it stays small. A no also counts while the task is paused, and the pause stays.
+     When a yes does not count, the bar says why at once. Saying the whole question back is no change to it: the question stays
+     open, and the bar asks for a plain yes or no. A yes said slowly does not count, however often: say it at your usual pace.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
    The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Waiting
    for** the provider or **Speaking**. While Gemini, GPT Realtime, OpenRouter or Qwen is not connected, it says
@@ -372,7 +395,8 @@ memory for the speaker (under 10 MB). A reply that would need more ends there, a
 with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When a new
 question card opens, the voice stops what it is saying, also an answer to a question of yours, and nothing on the screen says
 that it was cut: ask again for the rest. Gemini then reads the new question, unless its last reply is still being made; Qwen,
-GPT Realtime and OpenRouter only show it. The reading of a question also stops when its card closes. A number being read back is
+GPT Realtime and OpenRouter only show it. In Chinese the voice is told to say no "确认" of its own, so that your "确认" is not taken
+for its echo. A question that has the word itself is read out as it stands, with nothing said against the word. The reading of a question also stops when its card closes. A number being read back is
 heard to its end also when a card opens, and a yes then counts for the number. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
@@ -403,7 +427,7 @@ desktop agent still uses its own model and sharing settings.
   and the local check come from the same recognizer, so one cannot catch the other's mistake. For the same reason a
   misheard "continue", or "yes" to a number read back, is not caught. A reply may take 20 s.
 - Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
-  your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant.
+  your OK, and when a task ends with a result. After an [instant command](using.md) whose shortcut was sent it says nothing, also when it could not check what the shortcut did: you see that. It says so when the command failed or did not run. GPT Realtime speaks only to answer a question and to ask which one you meant.
   If the model ends its reply without saying "which one?", the bar shows the question. To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
   comes from what the model knows: it does not look at your screen, and it can start nothing. Whether you asked it or somebody else in
   the room is the model's judgement. A question said while a task runs pauses the task, as before, and is not answered.
@@ -505,6 +529,13 @@ desktop agent still uses its own model and sharing settings.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
   ("go online", "discontinue" are not), and no word that says no (不, 别, don't, not, stop, wait…): "不要继续" keeps the
   task paused.
+- **A "continue" in another language goes by the cloud.** This computer's recognizer knows Chinese and English and writes
+  noise for the rest. A "continue" counts as another language when it begins in, and is mostly in, another script
+  ("Продолжай", "続けて"; "Continue with Отчёт" is English) or is all in `bridge/openskydive_bridge/spoken_go_on.json`
+  ("Weiter"). A no, a stop word, a word of the cloud's transcript or clearly more words heard here still keep the task
+  paused. If the cloud loses a "не" and this computer writes no readable no, the task goes on. Anything else needs both
+  hearings to agree: other phrases in Latin letters, Chinese characters alone, and in every language an answer to a step,
+  an exit and a take-back.
 - **Speaking holds the hands** at once, on this machine's own speech detection (`speech_detect.py`), before any model
   hears a word. The hold is soft (2026-12-21): no next step starts, but the step under way finishes (within its own
   limit) and nothing is reset or read again, so a "嗯" costs only the wait for the ear's answer. It becomes a full pause, which cuts the step
@@ -519,7 +550,7 @@ desktop agent still uses its own model and sharing settings.
   request, "continue" or answer after it does not run: say all of it again. With Qwen, one that you spoke over before
   its reply was complete is lost, and the bar names it. "确定", "删除吧", "删吧" answer a question yes.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
-  no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict`, `numbers` says
+  no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict` and `read_back`, `numbers` says
   which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how
   many numbers each had (`counts`), never the numbers: they may be an amount or an account. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
   only) starts it, some 100-250 ms after you start (about 70 ms slower than loudness), so a click, a key, a knock or a
@@ -572,18 +603,36 @@ desktop agent still uses its own model and sharing settings.
   you repeat the app's own words within 0.5 s of its end, they are taken for its echo: say them again. An echo heard
   as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
+  At a question on screen, the bar says nothing only of the read-out itself, word for word, begun while it was heard: all of
+  the question, or what the voice says before it.
+  Other words near it are not acted on, but the bar asks for them again and the next yes does not count: they may be a change.
 - **A yes to a number read back** counts under the same conditions as a yes to a step: loud enough, the whole sentence,
   and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. The words that are a
-  yes are in `bridge/openskydive_bridge/spoken_yes.json`, for 13 languages; "ok" alone is none. Ukrainian "так" alone is
+  yes are in `bridge/openskydive_bridge/spoken_yes.json`, for 13 languages; "ok" alone is none. "确认执行", "我确认"
+  and "好" (or "好的"), as the whole sentence, count too when the voice model also takes it for a yes. Ukrainian "так" alone is
   none either, because in Russian it only means "so": say "так, вірно" or "підтверджую". In another language no word is
-  a yes: press the button, or say "yes". It ends only the pause that the question made. A sentence with another
-  number ("no, 1900") corrects it and goes with the request. Another request or change
-  goes alone, and the bar says what was not sent.
+  a yes: press the button, or say "yes". The question is "is that right?", so "对", "是的", "没错", "correct" and "that's
+  right" answer it too; they allow no step. It ends only the pause that the question made.
+  Until a yes, nothing of it is sent.
+  - *A correction* ("不是，500", "make it 500", "再加500") is asked about together with the request, in your own words and in the
+    order you said them: "“给小王转5000，改成500”，对吗？". After a yes exactly these words go to the task once, with a note that it is
+    one request and that later words correct earlier ones. The app puts no number in the place of another and does not
+    work out the final amount: the task reads it from the words, and nothing here checks how it read them.
+  - *Up to two corrections* are kept. After a third, or a change with no number in it ("错了", "不是小王"), nothing is sent, and the
+    bar asks for the whole request again. A change meant for the running task is not sent then either: say it again.
+  - *Another request*, or the whole request said again, goes alone, and the bar says what was not sent. If it has a number and
+    may do harm it gets a question of its own.
+  - The ear's kind (a change, or a request) tells them apart. While the question is open it is told so, and that its request has
+    not started. A number alone counts as a correction whatever its kind.
+  - *A no* ("错了", "不要") ends this question alone, and the bar says what was not sent. What waits in the queue stays there. Only
+    words about the queue itself ("把排队的都取消") empty it, and they end the question too.
+
   The bar and the panel show the question with two buttons. "Yes, that is right" does what a spoken yes does, and also
   ends a pause that your hand made on its way there, in the 2 seconds before the press. An older pause by your hand stays:
   the number goes to the task, and the task waits for Resume. "No, that is wrong" does what a no does. Neither allows a step: a step
   that needs your OK still asks. After an answer the app cannot place, such as a yes in a language that is not in the file,
-  nothing is sent, the question stays and only its buttons answer it. A yes said while a step's question is on screen too
+  or any other words that are no clear yes ("wrong", "is that right"), nothing is sent and only its buttons answer it: a yes said
+  later may be for something else. A yes said while a step's question is on screen too
   counts for neither of them: the bar asks you to press a button. A no, a stop, another request or change, Resume, the
   end of the task, voice going off, or 2 minutes without an answer end the question, and the bar says what was not sent
   (not when you switch voice off yourself). The end of the question settles only that number. A change that did not get
@@ -661,7 +710,9 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
   without the agent seeing the request. It only opens a closed app; it types and clicks nothing. Not measured with
   people's voices. `OPENSKYDIVE_OPEN_FIRST=0` turns it off.
 - **Short commands by the cloud model are misheard.** On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times
-  in 4. With the local model, short commands no longer go to it; the local recognizer misses some single words too
+  in 4. On 2026-12-26 three synthetic voices' "停一下" was written as "听一下" each time by
+  Gemini and by the local recognizer: said alone over a running task, "听一下" now pauses it, also for a person who
+  means it. With the local model, short commands no longer go to it; the local recognizer misses some single words too
   (it writes nothing for a lone "停" from some synthetic voices), and then the hands stay held. Tested on synthetic
   voices only (`qa/replay/local_words_eval.py`), not on people.
 - **The decision comes when the sentence ends**: the detector's 0.5 s of quiet, then some 40 ms of decoding.

@@ -33,7 +33,7 @@ vi.mock("../src/i18n", async (original) => {
 
 /** What is right to show as it is, in any language. */
 const AS_IT_IS: readonly RegExp[] = [
-  /^(openSkydive|Google|Anthropic|OpenAI|OpenRouter|DeepSeek|Ollama|LM Studio|Gemini|Qwen|GPT Realtime|GPT-Live-1\.2|Local ASR \+ Chat)$/, // products
+  /^(openSkydive|Google|Anthropic|OpenAI|(ChatGPT|Claude|Gemini) plan|OpenRouter|DeepSeek|Ollama|LM Studio|Gemini|Qwen|GPT Realtime|GPT-Live-1\.2|Local ASR \+ Chat)$/, // products
   /^(GPT-Live|Google, DeepSeek, LM Studio,|openSkydive 0\.1\.0)$/,
   /^(English|简体中文|中文（简体）|日本語|한국어|Español|Français|Deutsch)$/, // each language by its own name
   /^(⌥|Alt\+|Cmd\+|Win\+|Ctrl\+|Shift\+)?(Space|Backspace|Enter|Esc|[A-Z0-9,])$/, // keys
@@ -47,7 +47,8 @@ const SCENARIO: readonly RegExp[] = [
   /^↳ (export the report|sort the invoices|plan the trip|open the notes)$/, // what a request follows
   /^(export the report|sort the invoices|plan the trip|open the notes|as a pdf|sorted|saved|put back|step \d|mark \d( ·)?|maker\/m1|send( it\?)?|row|“the row”|why|Mail|Notes|Gone)$/,
   /^("?sort it"?|next one( \(\+2\))?|[A-Z]\d|[mn]\d|later_kind|[\w.-]+(\/[\w.-]*)+|gemini-live-1|qwen3\.8-omni-1)$/,
-  /^((OpenAI|OpenRouter|Ollama|LM Studio) · )?(m\d|qwen\/qwen4-35b-a3b)( \((https:\/\/a\.test\/v1|OPENSKYDIVE_API_BASE)\))?$/, // the models the person connected
+  /^((OpenAI|ChatGPT plan|OpenRouter|Ollama|LM Studio) · )?(m\d|gpt-6\.1-terra|qwen\/qwen4-35b-a3b)( \((https:\/\/a\.test\/v1|OPENSKYDIVE_API_BASE)\))?$/, // the models the person connected
+  /^(ada@example\.com|GPT-\d[\w. ]*|gpt-6\.1-terra)$/, // who is signed in to ChatGPT, and the plan's models
   /^(https?:\/\/(localhost:\d+|a\.test)\/v1|nowhere)$/, // their servers
   /^(settings-unreadable\.json|Permission denied \(os error 13\)|HTTP 40[14]|de-DE|0x80040154|fine|hm|refused|skipped|timed out|microphone|not trusted|the runtime did not answer|The disk is full|Voice connection failed\.|Couldn't check permissions: .*|Fast local model: on .*)$/,
   /^('?E1'?|改成蓝色|1500|129312, 1231|“open the report from last week .*”|“حوّل ألفًا وخمسمئة إلى آنا”)$/, // what stands in a sentence of the bridge

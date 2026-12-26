@@ -3,7 +3,8 @@
 What an app shows can be of any length, and a page writes its own. The event loop must not be held up by it, but much of
 what reads a result does so in the middle of something that may not wait: the gate's labels, the task's checks. So a long
 result is read before it is passed on (``read_ahead``), and those find what they need worked out already. Nothing is
-decided before that, and nothing less is read. A caller that can wait has it done ``aside`` instead.
+decided before that. A tree that takes more work than any window's is not read to the end (``element_labels.MAX_WORK``), and
+what may do harm is then asked about. A caller that can wait has a text read ``aside`` instead.
 """
 
 import asyncio

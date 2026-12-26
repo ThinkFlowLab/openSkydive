@@ -421,21 +421,29 @@ def test_labels_go_on_with_the_numbers_of_one_driver_session_only():
 
 @pytest.mark.parametrize("words, asks", (("button Send", True), ("button Delete", True), ("button Pay now", True),
                                          ("button 8", False)))
-async def test_a_plan_in_the_next_task_asks_about_a_button_the_last_task_read(words, asks):
+@pytest.mark.parametrize("left_out", (False, True))
+async def test_a_plan_in_the_next_task_asks_about_a_button_the_last_task_read(words, asks, left_out, monkeypatch):
+    """``left_out``: the new task's model no longer has the last task's window (earlier_tasks.py). A plan on its number is
+    then not run, whatever the button, and the window is read again; the plan made on that read is asked about as ever."""
     pytest.importorskip("openjiuwen")
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
 
     from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
     from .test_jiuwen_agent import CalculatorDriver, _acts, _press
 
+    if not left_out:  # as with a realtime brain
+        monkeypatch.setattr(JiuwenAgent, "_leaves_out_earlier", lambda self: False)
     desk = CalculatorDriver()
 
     def answer(name, inputs):
-        return desk(name, inputs).replace("button 8", words)
+        reply = desk(name, inputs)  # an action's reply is a list, its text blocks
+        return ([text.replace("button 8", words) for text in reply] if isinstance(reply, list)
+                else reply.replace("button 8", words))
 
+    plan = tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(10, words.removeprefix("button "))]}))
     model = ScriptedModel([
         tool_reply(("computer_use", {"title": "Read", "code": 'computer.app("Calculator").read(full=True)'})), text_reply("Read."),
-        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(10, words.removeprefix("button "))]})), text_reply("Done.")])
+        *([plan] * (2 if left_out else 1)), text_reply("Done.")])
     connection = Connection(answer)
     agent = JiuwenAgent(model.env)
     agent._agent = agent._build()
@@ -459,6 +467,9 @@ async def test_a_plan_in_the_next_task_asks_about_a_button_the_last_task_read(wo
         model.close()
     pressed = _acts(connection) == ['computer.app("Calculator").element(10).click()']
     assert (asked, pressed) == ((1, False) if asks else (0, True)), connection.calls
+    if left_out:
+        refused = [m["content"] for m in model.requests[3]["messages"] if m["role"] == "tool"][-1]
+        assert " -> not run: " in refused.splitlines()[0] and "Tree: full" in refused
 
 
 def test_an_app_s_number_ends_with_the_driver_session_and_its_id_never_names_another():

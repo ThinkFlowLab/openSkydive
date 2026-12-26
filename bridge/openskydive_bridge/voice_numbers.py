@@ -144,6 +144,12 @@ def read_back(text: str) -> Message:
     return asked.worded(f"我听到的是{'、'.join(numbers)}，对吗？") if _HAN_TEXT.search(text) else asked
 
 
+def ask_whole(text: str, zh: bool) -> Message:
+    """As ``read_back``, with the whole sentence: beside a number heard two ways, a unit may be another one too."""
+    asked = Message("voiceSaid.readBack", numbers=f"“{text.strip()}”")
+    return asked.worded(f"我听到的是“{text.strip()}”，对吗？") if zh else asked
+
+
 def heard_once(text: str) -> Message:
     """The numbers heard in ``text``, to show; the whole text when none is in figures."""
     numbers = _shown(text)
@@ -257,6 +263,24 @@ def one_form(text: str) -> tuple[str, ...]:
     return tuple(_TOKEN.findall(_in_figures(text)))
 
 
+_MONEY = re.compile(rf"\d (?:{'|'.join(_CURRENCY.values())})")  # "50 dollars", not "单元"
+
+
+def same_request(request: str, words: str) -> bool:
+    """Whether two sentences are one request but for their numbers and their order: all the words of the shorter are in the
+    longer ("给小王转5000", "帮我转小王500"). A name that only one of them has makes them two."""
+    one, other = (set(re.findall(r"[^\W\d_]+", _HAN.sub(r" \g<0> ", _NUMBER.sub(" ", in_digits(text))).lower())) for text in (request, words))
+    return bool(one and other) and (one <= other or other <= one)
+
+
+def about_money(text: str) -> bool:
+    """Whether a sentence surely names a payment, an amount of money or an account. No list names them all: this only checks
+    the ear, which says of each request whether it may (``intent``'s ``grave``)."""
+    plain = _plain(text)
+    return (_FIELD.search(plain) is not None or any(value.kind for value in _values(plain))
+            or _MONEY.search(" ".join(one_form(text))) is not None)
+
+
 def find_hearing_conflict(*texts: str) -> Conflict | None:
     """Where the hearings of one sentence differ in a number, or None. This computer's recognizer writes "FIFTY DOLLARS"
     where the other writes "$50": they agree if the whole sentences are the same once their numbers are in digits. Any
@@ -316,7 +340,7 @@ def _another_number(a: list[str], b: list[str], place: tuple[str, int, int, int,
 
 
 def find_request_conflict(here: str, *cloud: str) -> Conflict | None:
-    """Where this computer and the cloud heard another number, for any request: as ``find_hearing_conflict``, and also
+    """Where this computer and the cloud heard another number, for a request that is or may be ``grave``: as ``find_hearing_conflict``, and also
     where the two have another whole number in the same place. With nothing heard here there is nothing to compare."""
     if (found := find_hearing_conflict(here, *cloud)) is not None:
         return found
@@ -491,6 +515,18 @@ def corrects_number(words: str) -> bool:
     return any(value.kind or len(value.digits.lstrip("-")) >= 2 for value in _values(latin))
 
 
+def only_a_number(words: str) -> bool:
+    """Whether a sentence is a number and nothing else, but a yes or a no before it: "500", "不是，500"."""
+    rest = _NUMBER.sub(" ", _plain(words))
+    return corrects_number(words) and (not re.search(r"\w", rest) or is_no(rest) or is_yes(rest))
+
+
+def ask_both(words: str, zh: bool) -> Message:
+    """The question to a request and what corrected it: exactly the words that go on after a yes."""
+    asked = Message("voiceSaid.bothRight", words=words)
+    return asked.worded(f"“{words}”，对吗？") if zh else asked
+
+
 class _YesWords(NamedTuple):
     yes: tuple[str, ...]
     beside: tuple[str, ...]  # counts beside a yes, never alone
@@ -519,10 +555,14 @@ def is_english_yes(words: str) -> bool:
     return _ENGLISH_YES.issuperset(re.findall(r"[^\W\d_]+", _HAN.sub(" ", text)))
 
 
+def is_question(words: str) -> bool:
+    return re.search(r"[?¿؟]|[吗呢么嘛][\W_]*$", _plain(words)) is not None
+
+
 def _statement(words: str) -> tuple[list[str], str]:
     """The words of a sentence in one script and what stands between them; none for a question, a digit or two scripts."""
     text = _plain(words).replace("\u2019", "'").strip()
-    if re.search(r"[?¿؟]|[吗呢么嘛][\W_]*$", text) or any(ch.isdigit() for ch in text):
+    if is_question(text) or any(ch.isdigit() for ch in text):
         return [], ""
     han = _HAN.findall(text.translate(_KATAKANA))
     if not han:
@@ -539,16 +579,65 @@ def is_yes(words: str) -> bool:
                for language in _YES_IN.values())
 
 
+# A yes to a number in the user's own words, which counts when the ear takes the sentence for one too (the user's decision,
+# 2026-12-26). The whole sentence, never a part of one: "确认有误" and "拒绝确认" have a yes in them.
+OWN_YES = frozenset(("确认执行", "確認執行", "我确认", "我確認", "好"))
+
+
+def is_own_yes(words: str) -> bool:
+    """Whether the sentence is one of ``OWN_YES`` and nothing else, but for marks and a sound at its end ("好的", "好啊")."""
+    said, sep = _statement(words)
+    return not sep and "".join(said).rstrip("".join(_YES_IN["zh"].ignored)) in OWN_YES
+
+
+def only_agrees(words: str) -> bool:
+    """Whether every word of a sentence says yes, or counts beside a yes ("OK", "sure"). By itself it confirms nothing."""
+    said, sep = _statement(words)
+    text = sep.join(said)
+    return bool(text) and any(not _left(text, language.yes + language.beside, sep) for language in _YES_IN.values())
+
+
 def is_no(words: str) -> bool:
     """Whether the whole sentence is a no in any of the languages. It drops a number, so a wrong one costs a repeat."""
     said, sep = _statement(words)
     return any(sep.join(said) in language.no for language in _YES_IN.values())
 
 
+class _GoOnWords(NamedTuple):
+    go_on: tuple[str, ...]
+    beside: tuple[str, ...]  # counts beside a go-on, never alone
+
+
+_GO_ON_IN = [_GoOnWords(*(tuple(map(_plain, lists[name])) for name in _GoOnWords._fields)) for lists in
+             json.loads(Path(__file__).with_name("spoken_go_on.json").read_text(encoding="utf-8")).values()]
+
+
+def _in_another_script(words: str) -> bool:
+    """Whether a sentence begins (after an "OK") in letters that are not Latin, has at least as many letters of a third
+    script as Latin and Chinese ones, and has no Chinese go-on. "Continue with Отчёт" and "继续做カラオケ" are English and
+    Chinese."""
+    text = re.sub(r"^\W*ok(?:ay)?\b", "", unicodedata.normalize("NFKC", words).casefold())
+    names = [unicodedata.name(ch, "") for ch in text if unicodedata.category(ch) in ("Ll", "Lo")]
+    others = sum(not name.startswith(("LATIN ", "CJK ")) for name in names)
+    return bool(others) and not names[0].startswith("LATIN ") and 2 * others >= len(names) and not re.search("继续|繼續|接着|接著", text)
+
+
+def is_foreign_go_on(words: str) -> bool:
+    """Whether a sentence that means "go on" is taken as neither Chinese nor English: it is in another script, or all of it
+    is a listed go-on of one language ("Mach weiter, bitte"). English in other words ("Keep working") is not."""
+    if _in_another_script(words):
+        return True
+    said, sep = _statement(words)
+    return sep == " " and any(_only(" ".join(said), language.go_on, language.beside, " ") for language in _GO_ON_IN)
+
+
+def _left(text: str, of: tuple[str, ...], sep: str) -> str:
+    """What is left of a text without these words."""
+    rest = sep + text + sep
+    for word in sorted(of, key=len, reverse=True):
+        rest = rest.replace(sep + word + sep, sep)
+    return rest.strip()
+
+
 def _only(text: str, yes: tuple[str, ...], beside: tuple[str, ...], sep: str) -> bool:
-    def left(of: tuple[str, ...]) -> str:
-        rest = sep + text + sep
-        for word in sorted(of, key=len, reverse=True):
-            rest = rest.replace(sep + word + sep, sep)
-        return rest.strip()
-    return bool(text) and not left(yes + beside) and bool(left(beside))
+    return bool(text) and not _left(text, yes + beside, sep) and bool(_left(text, beside, sep))

@@ -7,7 +7,7 @@
 | Mode | What happens |
 | --- | --- |
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
-| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
+| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. On Windows an [instant command](#instant-commands-no-model-call) uses the real keyboard without that question, because you gave the command yourself. |
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
 | Guide | The agent shows you each step to do yourself. It circles spots on your main screen. For a spot on another screen it draws no circle, and the step says so. |
 
@@ -44,7 +44,8 @@ Turn it off in Settings → Privacy and safety.
 
 Keep short notes the agent follows in one app, for example Mail: *Sign emails with 'Best, Sam'*. Add and remove
 them in Settings → Notes for one app. A task gets an app's notes when its request names the app, or when that app
-was in front as you last opened the bar (on macOS). Other tasks never see them. You can keep notes for 10 apps, 5 notes per
+was in front as you last opened the bar (on macOS and Windows). On Windows an app in front goes by its Start menu name if it comes
+from the Microsoft Store or is File Explorer, else by the name Task Manager shows. Other tasks never see them. You can keep notes for 10 apps, 5 notes per
 app, 200 characters per note. The check before risky steps never reads notes, and the agent is told that
 notes change no confirmation. *Never send notes* keeps them stored and sends none.
 
@@ -55,6 +56,17 @@ catches most risky steps and misses some. Overwriting a file and closing without
 only Replace does not, as in find and replace. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
+
+A click at a point, as on a page drawn as one picture, has no button name to go by. Before a step that clicks at a point,
+openSkydive reads the text there, or up to 24 pixels beside it, on your computer. It asks when that text names something
+risky, such as a price. It does not ask in these cases:
+
+- The text cannot be read. On Linux this needs the `local-ocr` extra.
+- One such read took longer than 8 seconds: the clicks of that task are not read any more.
+- The button shows only a picture.
+- The step's code does not write out the point or the app, names the app in another way than the last look did, or is a `run_plan` step.
+- The last pictures the agent was given do not show that window, or there was a separate one for each of several windows.
+- An earlier click of the same step changes the text.
 
 Input to an app that runs what it is given as a command does not depend on those words, and has no switch. openSkydive
 asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
@@ -77,15 +89,16 @@ once. openSkydive does ask when reading the open apps fails, and when an open ap
 is open.
 
 On Windows, a program that has a console but shows only a window of its own does not count as an open terminal while
-the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N, Ctrl+T and Ctrl+S are not asked about, except in a
-terminal; other shortcuts that may do more than edit or move still are.
+the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N, Ctrl+T, Ctrl+S and Ctrl+L are not asked about,
+except in a terminal; other shortcuts that may do more than edit or move still are.
 
 On Linux, several lines are pasted into a terminal only when the question showed all of them and you allowed it. Some
 terminal programs run each line as soon as it arrives, and openSkydive cannot stop that midway; the question says so.
 
 On Windows and Linux, search boxes and launchers ask only about what is typed or pasted into them. File Explorer on
 Windows does so while its address bar, one of its menus or one of its dialogs is open. Otherwise it asks only
-about keys that may delete or start a file, undo something or open a menu, so making and naming a folder does not ask.
+about keys that may delete or start a file, undo something or open a menu, so making and naming a folder does not ask,
+and neither does Ctrl+L, which only goes to the address bar: what is typed there does.
 Not covered: Spotlight, a terminal inside a web page or a remote desktop, an app that runs code typed into its own
 window without a terminal (such as IDLE, RStudio or a database tool), and opening a script file by double-clicking it.
 
@@ -147,10 +160,11 @@ box they do not open the history or skip a question; click on the panel beside t
 button does. The box has one main button: the microphone
 while it is empty, **Run** (the arrow up) once it has words. A microphone that listens stays beside it, so that you can turn it off.
 
-A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to
-**Stop** cannot allow a question that has just appeared. The button is greyed out for that half second, and shakes with a
-yellow edge if you click it too early: click again. **Stop** itself takes a click at once; it ignores only the
-second click of a double-click on another button. Shortcuts do not have this wait. While a task is paused, **Pause** on Linux stays in its
+A button that lets the agent act takes no click in the first half second after it came or moved, so a click on its way to
+**Stop** cannot allow a question that has just appeared. These are the button that allows a question, the yes to a number
+read back, **Retry**, **Run it for real** and, once the panel has opened, **Run** and **Stop current task and run this**.
+The button is greyed out for that half second, and shakes with a yellow edge if you click it too early: click again. Every other button works at once. The second click of a double-click does not press
+a button that has just come. Shortcuts do not have this wait. While a task is paused, **Pause** on Linux stays in its
 place, greyed out, and **Resume** is at the left of the other buttons.
 
 The arrow at the right end opens the bar and puts it back, as ⌥Space does. A task that runs goes on in the pill; one that
@@ -233,11 +247,55 @@ or hears "click it" as another language. A picked language:
 The language's name goes to the model providers you already use, with your request or your speech. A task another
 agent starts through MCP goes without it.
 
+## Undo that
+
+Say or type `undo that` after a task, and openSkydive puts back the text that its last request typed over. It uses no model.
+`undo it`, `revert that`, `take that back`, `change it back`, `put it back how it was`, `撤销`, `还原` and `改回去` do the same. Only
+the whole sentence counts: `undo that and send it` goes to the agent.
+
+- **What it puts back:** the text of a field that was empty or had one short line. It types only while the field still says what the
+  agent left there, so what you wrote since then stays. If the window's title is another one now, or cannot be told,
+  it asks first.
+- **What it cannot put back:** clicks, keys, saved, sent or deleted things. It names those steps. It also says when it did not keep a
+  field's old text: from password fields it keeps nothing, and it does not keep long texts or several lines. A line with formatting
+  (bold, a link) comes back as plain text.
+- **How long:** until your next request that may act, and for at most 10 minutes. A field whose window was closed can still be put
+  back within that time: open the window again and repeat it.
+- **On Windows, a browser window that another window covers whole** (in Background, say) still reports the text from before. Undo then
+  says that it is not sure, and what the agent typed there may not have been kept. Uncover the window and look.
+- When the last request typed nothing, or in Dry run and Guide, the sentence goes to the agent. So does it after a task that another
+  agent drove.
+
+It goes through the same safety gate, Private mode, Pause and **Esc Esc** as every step.
+
 ## Instant commands (no model call)
 
-Fresh, finalized browser tab and zoom commands run locally on macOS and Windows without calling a model when the target window is a verified web browser:
+These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 
-- **Tabs**: `next tab`, `previous tab`, `prev tab`, `switch to next tab`, `下一个标签页`, `上一个标签页`, `切到下一个标签页`.
-- **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`, `重置缩放`.
+- **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first), `reopen the closed tab`,
+  `下一个标签页`, `切换到第三个标签页`, `新建标签页`, `关闭标签页`, `恢复标签页`.
+- **Page**: `go back`, `go forward`, `refresh the page`, `go to the address bar`, `find on this page`, `bookmark this page`, `后退`, `前进`, `刷新`,
+  `地址栏`, `页内查找`, `收藏这个网页`. In Chrome, Edge, Brave and Chromium also `the browser's home page`, `the downloads page` with `open` or `show`
+  before it, and `open the history`.
+- **Scrolling**: `scroll down`, `scroll up`, `scroll down a little`, `scroll to the top`, `scroll to the bottom`, `向下滚动`, `往上一点`, `回到顶部`,
+  `滚动到底部`.
+- **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
+- **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
-Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. Anything negated, questioned, compound (`next tab and reload`), follow-up, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model. Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.
+The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results. Right after a task
+that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page` go to the model too, because they can mean what it did or said.
+
+`bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
+you typed in a form.
+
+Scrolling presses the page's own keys (Page Down, the arrows, Home and End). In a text field, a list or a slider that has the
+keyboard, they move there or change its value, and the page does not scroll. On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
+go to the model.
+
+A command also runs this way when you give it after a finished task, so you can say several in a row.
+
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, or the driver says that it did not send the shortcut, the request goes to the model, on macOS too. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model.
+
+On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window comes to the front just before it is sent, nothing is pressed and the request goes to the model. openSkydive allows exactly that shortcut for that one step, outside the step's code, so a step that a model writes cannot ask for it. In Private mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` these requests go to the model.
+
+Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. In Guide it presses nothing and tells you which keys to press. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

@@ -10,6 +10,7 @@ import sys
 from collections.abc import Iterator
 
 from .messages import Message, sentence_of
+from .openjiuwen_shapes import AgentFailed
 from .redact import Redactor
 
 PLAIN_FAILURE = Message("failed.agentStopped")
@@ -72,7 +73,7 @@ _KNOWN = (
 )
 
 
-def _causes(error: BaseException) -> Iterator[BaseException]:
+def causes(error: BaseException) -> Iterator[BaseException]:
     """The error and everything that caused it, outermost first."""
     seen = set()
     current: BaseException | None = error
@@ -85,7 +86,7 @@ def _causes(error: BaseException) -> Iterator[BaseException]:
 def is_payload_too_large(error: BaseException) -> bool:
     """Prefer the HTTP status over a wrapper's text. A size complaint alone cannot justify a retry."""
     matched = False
-    for cause in _causes(error):
+    for cause in causes(error):
         status = getattr(cause, "status_code", None)
         if status is None:
             status = getattr(getattr(cause, "response", None), "status_code", None)
@@ -109,7 +110,7 @@ def message_in(body: object) -> str:
 def _said(error: BaseException) -> str:
     """The provider's explanation from the error's body, on one line: the texts of the chain can lack it."""
     scrub = Redactor.from_env(os.environ).scrub
-    for cause in _causes(error):
+    for cause in causes(error):
         # Scrubbed before the cut: half a key would pass redact.py.
         said = " ".join(scrub(message_in(getattr(cause, "body", None))).split())[:SAID_KEEP]
         if said:
@@ -139,16 +140,18 @@ def _in_detail(reason: Message, text: str, said: str) -> Message:
 
 
 def reason_for(error: BaseException) -> str:
+    if isinstance(error, AgentFailed) and isinstance(told := sentence_of(error), Message):
+        return told  # an agent chose this sentence: what a driver or a library said below it picks no other
     if is_payload_too_large(error):
         return Message("failed.tooLarge")
     said = _said(error)
-    messages = [str(cause) for cause in _causes(error)]
+    messages = [str(cause) for cause in causes(error)]
     for pattern, reason in _KNOWN:
         for text in messages:
             if pattern.search(text):
                 return _in_detail(reason, text, said)
     # The bridge's own sentence says what to do; what a library said below it does not.
-    own = (words for words in map(sentence_of, _causes(error)) if isinstance(words, Message))
+    own = (words for words in map(sentence_of, causes(error)) if isinstance(words, Message))
     return next(own, None) or _most_specific(messages, said)
 
 

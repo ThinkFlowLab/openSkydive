@@ -23,9 +23,10 @@ function Get-Files {
 
 Install $New "/S"
 $expected = Get-Files
-Start-Process "$app\uninstall.exe" -ArgumentList "/S" -Wait
-$deadline = (Get-Date).AddSeconds(60)
-while ((Test-Path "$app\openskydive.exe") -and (Get-Date) -lt $deadline) { Start-Sleep 1 }
+# _?= keeps the uninstaller in its folder, so that it can be waited for; it then cannot remove its own file.
+Install "$app\uninstall.exe" "/S _?=$app"
+if (Test-Path "$app\openskydive.exe") { throw "FAILED: the uninstaller left the app" }
+Remove-Item "$app\uninstall.exe"
 
 Install $Old "/S"
 cmdkey /generic:$credential /user:KEY /pass:not-a-key | Out-Null
@@ -40,7 +41,10 @@ $found = Get-Files
 $wrong = @($expected.Keys | Where-Object { $found[$_] -ne $expected[$_] })
 $left = @($found.Keys | Where-Object { -not $expected.ContainsKey($_) })
 Write-Host "$($expected.Count) files expected, $($wrong.Count) wrong or missing, $($left.Count) left over from the last release"
+# The runtime's old files stay: a person may have added packages to it (installer-hooks.nsh).
+$old = @($left | Where-Object { $_ -notlike "bridge\runtime\*" })
+if ($old) { throw "FAILED: left over from the last release: $(($old | Select-Object -First 10) -join ', ')" }
 if ($wrong) { throw "FAILED: not the new build's: $(($wrong | Select-Object -First 10) -join ', ')" }
 if (-not ((cmdkey /list) -match $credential)) { throw "FAILED: the saved key is gone" }
 cmdkey /delete:$credential | Out-Null
-Write-Host "The update replaced every file, kept the saved key and started the app."
+Write-Host "The update replaced every file, left no old one outside the runtime, kept the saved key and started the app."

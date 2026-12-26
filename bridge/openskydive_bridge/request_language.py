@@ -16,10 +16,17 @@ word lists, and said only where the script leaves no doubt:
   to another language.
 - Anything else (Cyrillic, Arabic, half-width katakana, no letters at all) returns None, and the preamble keeps its
   rule as it was. Japanese with no kana at all reads as Chinese.
+
+Only the user's own words count: the note that the app adds to a corrected request is left out.
 """
 
 import re
 import unicodedata
+
+# Around a request and the words that correct it, on its way to the task: a note of the app's, in no language of the user's.
+AS_ONE_ZH = "{words}（这是同一件事：后面的话更正前面的话，只做一次）"
+AS_ONE_EN = "{words} (this is one request: the later words correct the earlier ones; do it once)"
+_NOTES = tuple(note.format(words="") for note in (AS_ONE_ZH, AS_ONE_EN))
 
 LATIN = "Latin"  # not a language: the request's letters are all in the Latin alphabet
 LANGUAGES = ("Chinese", "Japanese", "Korean", LATIN)  # every answer language_of gives
@@ -46,6 +53,8 @@ def language_of(text: str) -> str | None:
     """Chinese, Japanese or Korean, or LATIN, when the request's script says so without doubt; else None."""
     if not isinstance(text, str):
         return None
+    for note in _NOTES:
+        text = text.replace(note, "")
     kana, hangul, han = len(_KANA.findall(text)), len(_HANGUL.findall(text)), len(_HAN.findall(text))
     letters = [letter for letter in _LETTER.findall(text) if letter not in _MARKS]
     latin = [letter for letter in letters if _latin(letter)]

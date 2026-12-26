@@ -290,13 +290,16 @@ class _SetReading(_Reading):
 _VISUAL_LABEL = re.compile(r", Visual label: (\d{1,8})(?=,|[ \t]*$)")
 
 
+NOT_READ: Mapping[int, list[str]] = {}  # what ``tree_labels`` gives for a tree it did not read to the end
+
+
 def tree_labels(tree: str) -> Mapping[int, list[str]]:
-    """Each element number the tree shows and its words (role first), every time it shows it: one pass. None for a tree
-    that takes more work than any window's: whoever looks for a number then has to go on as for one it does not show."""
+    """Each element number the tree shows and its words (role first), every time it shows it: one pass. ``NOT_READ`` for a
+    tree that takes more work than any window's: it shows no number, and who takes that for harmless must ask for it."""
     try:
         return _tree_labels(tree, Work(MAX_WORK))
     except TooMuch:
-        return {}
+        return NOT_READ
 
 
 def _tree_labels(tree: str, work: Work) -> Mapping[int, list[str]]:

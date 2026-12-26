@@ -20,11 +20,13 @@ stream, req_bytes, status, usage, chars) plus:
   cache_write  usage.prompt_tokens_details.cache_write_tokens (None when the response does not say)
   marks        how many cache_control marks the request carried (the body itself is not stored)
   tools        the names of the tools the model called in this response (computer_use, run_plan, locate, ...)
+  error        the code of an error the response itself holds, also one that began with status 200
+A call without a complete answer has status None and `failed`: the exception's name, or "open" when the proxy was ended first.
 Headers (the key included) pass through and are never logged; request bodies are not stored.
 """
 from __future__ import annotations
 
-import http.client, http.server, json, os, re, socketserver, ssl, sys, threading, time
+import contextlib, http.client, http.server, json, os, re, signal, socketserver, ssl, sys, threading, time
 
 UP = "openrouter.ai"
 TEST_UPSTREAM = os.environ.get("DEMO_PROXY_TEST_UPSTREAM")  # host:port of a plain-HTTP stand-in, self-test only
@@ -44,8 +46,14 @@ def cache_marks(value) -> int:
     return 0
 
 
+def error_code(event: dict) -> str | None:
+    """The code alone: a provider's error text can quote the request."""
+    found = next((part["error"] for part in (event, *(event.get("choices") or [])) if part.get("error")), None)
+    return None if found is None else str((found.get("code") if isinstance(found, dict) else None) or "unknown")
+
+
 def summarize(body: bytes, ctype: str) -> dict:
-    out, kinds, usage, model, served, tools = {}, {}, None, None, None, []
+    out, kinds, usage, model, served, tools, errors = {}, {}, None, None, None, [], []
     try:
         if "event-stream" in ctype:
             events = []
@@ -59,6 +67,7 @@ def summarize(body: bytes, ctype: str) -> dict:
             model = e.get("model") or model
             served = e.get("provider") or served
             usage = e.get("usage") or usage
+            errors.append(error_code(e))
             for ch in e.get("choices") or []:
                 m = ch.get("delta") or ch.get("message") or {}
                 for k in ("content", "reasoning_content", "reasoning"):
@@ -72,18 +81,28 @@ def summarize(body: bytes, ctype: str) -> dict:
         out["parse_error"] = repr(ex)[:200]
     details = (usage or {}).get("prompt_tokens_details") or {}
     out.update(chars=kinds, usage=usage, resp_model=model, served_by=served, cached=details.get("cached_tokens"),
-               cache_write=details.get("cache_write_tokens"), tools=tools)
+               cache_write=details.get("cache_write_tokens"), tools=tools, error=next(filter(None, errors), None))
     return out
+
+
+def write_line(log: str, rec: dict) -> None:
+    with lock, open(log, "a") as f: f.write(json.dumps(rec) + "\n")
+
+
+def failed_line(rec: dict, why: str) -> dict:
+    now = time.time()
+    return {**rec, "end": now, "ms": round((now - rec["start"]) * 1000, 1), "status": None, "model_ok": None, "failed": why}
 
 
 def handler(want: str, pin: str | None, log: str, *, tape=None):
     class H(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        unanswered: dict[int, dict] = {}  # the calls now under way
 
         def log_message(self, *a): pass
 
         def write(self, rec: dict) -> None:
-            with lock, open(log, "a") as f: f.write(json.dumps(rec) + "\n")
+            write_line(log, rec)
 
         def do_POST(self):
             t0 = time.time()
@@ -107,39 +126,52 @@ def handler(want: str, pin: str | None, log: str, *, tape=None):
                 if injected: body = json.dumps(req).encode()
             hdrs = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "accept-encoding", "connection", "content-length")}
             hdrs.update({"Host": TEST_UPSTREAM or UP, "Accept-Encoding": "identity", "Content-Length": str(len(body))})
-            c = (http.client.HTTPConnection(TEST_UPSTREAM, timeout=30) if TEST_UPSTREAM else
-                 http.client.HTTPSConnection(UP, context=ssl.create_default_context(), timeout=300))
-            c.request("POST", self.path, body, hdrs)
-            r = c.getresponse()
-            t1 = time.time()
-            self.send_response(r.status)
-            for k, v in r.getheaders():
-                if k.lower() not in ("transfer-encoding", "connection", "content-length", "content-encoding"):
-                    self.send_header(k, v)
-            self.send_header("Transfer-Encoding", "chunked"); self.send_header("Connection", "close")
-            self.end_headers()
-            buf = bytearray()
-            while True:
-                chunk = r.read1(65536)
-                if not chunk: break
-                buf += chunk
-                self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk)); self.wfile.flush()
-            if tape is not None and r.status == 200:
-                tape.capture(req, bytes(buf), r.getheader("content-type") or "")
+            self.unanswered[id(rec)] = rec
+            try:
+                self.forward(req, body, hdrs, rec, injected)
+            except (OSError, http.client.HTTPException) as broken:
+                self.write(failed_line(rec, type(broken).__name__))
+                raise
+            finally:
+                self.unanswered.pop(id(rec), None)
+
+        def forward(self, req: dict, body: bytes, hdrs: dict, rec: dict, injected: list[str]) -> None:
+            status, ctype, answer, t1 = self.relay(body, hdrs)
+            if tape is not None and status == 200:
+                tape.capture(req, answer, ctype)
             self.wfile.write(b"0\r\n\r\n"); self.wfile.flush()
-            t2 = time.time()
+            t0, t2 = rec["start"], time.time()
             rec.update(first_byte=t1, end=t2, ms=round((t2 - t0) * 1000, 1), ttfb_ms=round((t1 - t0) * 1000, 1),
-                       req_bytes=len(body), status=r.status, injected=injected)
-            rec.update(summarize(bytes(buf), r.getheader("content-type") or ""))
-            if r.status >= 400:
+                       req_bytes=len(body), status=status, injected=injected)
+            rec.update(summarize(answer, ctype))
+            if status >= 400:
                 if tape is None:
-                    rec["error_body"] = bytes(buf[:300]).decode("utf-8", "replace")
+                    rec["error_body"] = answer[:300].decode("utf-8", "replace")
                 rec["model_ok"] = None  # no answer to check; the run records the failure itself
             else:
                 served_ok = not pin or (rec.get("served_by") or "").strip().lower() == pin.lower()
                 rec["model_ok"] = model_matches(want, rec.get("resp_model")) and served_ok
             self.write(rec)
-            c.close()
+
+        def relay(self, body: bytes, hdrs: dict) -> tuple[int, str, bytes, float]:
+            """Passes the answer on as it comes: its status, content type and bytes, and when it began."""
+            c = (http.client.HTTPConnection(TEST_UPSTREAM, timeout=30) if TEST_UPSTREAM else
+                 http.client.HTTPSConnection(UP, context=ssl.create_default_context(), timeout=300))
+            with contextlib.closing(c):
+                c.request("POST", self.path, body, hdrs)
+                r = c.getresponse()
+                t1 = time.time()
+                self.send_response(r.status)
+                for k, v in r.getheaders():
+                    if k.lower() not in ("transfer-encoding", "connection", "content-length", "content-encoding"):
+                        self.send_header(k, v)
+                self.send_header("Transfer-Encoding", "chunked"); self.send_header("Connection", "close")
+                self.end_headers()
+                buf = bytearray()
+                while chunk := r.read1(65536):
+                    buf += chunk
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk)); self.wfile.flush()
+                return r.status, r.getheader("content-type") or "", bytes(buf), t1
     return H
 
 
@@ -151,4 +183,12 @@ if __name__ == "__main__":
     port, log, want = int(sys.argv[1]), sys.argv[2], sys.argv[3]
     pin = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else None
     print(f"proxy on 127.0.0.1:{port} -> {TEST_UPSTREAM or UP} (model {want}, upstream {pin or 'any'})", flush=True)
-    S(("127.0.0.1", port), handler(want, pin, log)).serve_forever()
+    H = handler(want, pin, log)
+
+    def end(*_) -> None:
+        for rec in list(H.unanswered.values()):
+            write_line(log, failed_line(rec, "open"))
+        os._exit(0)  # the calls' own threads would write a second line
+
+    signal.signal(signal.SIGTERM, end)
+    S(("127.0.0.1", port), H).serve_forever()

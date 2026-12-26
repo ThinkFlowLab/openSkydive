@@ -5,15 +5,16 @@ reads it through the model's own checks, and tells the model truthfully that it 
 import asyncio
 import json
 import re
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge import code_loop, live_port
 from openskydive_bridge.first_look import look_code
-from openskydive_bridge.open_first import (CLOSED_MARK, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH, UNFINISHED_NOTE, Hints,
-                                           choose_open, enabled, only_answer, open_or_why, running_named, split_listing,
-                                           with_open_fields)
+from openskydive_bridge.open_first import (CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
+                                           UNFINISHED_NOTE, Hints, choose_open, enabled, only_answer, open_or_why,
+                                           running_named, split_listing, with_open_fields)
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
@@ -189,6 +190,36 @@ async def test_open_only_ends_without_the_brain():
     assert sent == [] and toolkit.calls  # no model call
     assert answer.startswith(only_answer("计算器", "打开计算器")) and answer.startswith("已打开计算器")  # as asked
     assert agent.took_first_look() is None
+
+
+NO_WINDOW = ('App: "计算器".\nTree: not expanded; no unique observation window was selected.\n'
+             "Observable working window: unavailable.")
+CHOICE = ('App: "计算器".\nWindow 0: "a" (not expanded); window=0\nWindow 1: "b" (not expanded); window=1\n'
+          "Tree: not expanded; no unique observation window was selected.")
+
+
+@pytest.mark.parametrize("only", [False, True])
+async def test_on_windows_an_open_that_shows_no_window_is_not_called_opened(monkeypatch, only):
+    monkeypatch.setattr(sys, "platform", "win32")
+    toolkit, sent, hints = Toolkit(read=NO_WINDOW), [], Hints()
+    hints.remember("打开计算器", "计算器", only)
+    agent = agent_with(toolkit, sent, hints=hints)
+    answer = await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
+    assert len(sent) == 1 and not answer.startswith("已打开")  # the brain goes on: nothing is claimed
+    content = agent.given[1]["content"]
+    assert content == NO_WINDOW + NO_WINDOW_NOTE.format(app="计算器") and "opened it" not in content
+    assert len(toolkit.calls) == 1  # and it is not opened a second time
+
+
+@pytest.mark.parametrize("system, read", [("win32", CHOICE), ("win32", 'Window 0: "计算器".\nTree: full\n0 button AC'),
+                                          ("darwin", NO_WINDOW), ("linux", NO_WINDOW)])
+async def test_an_open_that_shows_its_windows_and_other_systems_end_as_before(monkeypatch, system, read):
+    monkeypatch.setattr(sys, "platform", system)
+    toolkit, sent, hints = Toolkit(read=read), [], Hints()
+    hints.remember("打开计算器", "计算器", True)
+    agent = agent_with(toolkit, sent, hints=hints)
+    answer = await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
+    assert sent == [] and answer.startswith("已打开计算器")
 
 
 async def test_open_only_that_failed_goes_to_the_brain_with_the_failure():

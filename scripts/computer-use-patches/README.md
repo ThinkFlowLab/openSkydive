@@ -75,7 +75,7 @@ Each patch's note says what it does in full. In short:
   returning the renamed control to be clicked.
 - `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows.patch`: on Windows `app.reopen()` for File
   Explorer opens one folder window at This PC when only the desktop and the taskbar are there. The lists
-  say so and name the action that opens an item on the desktop.
+  say so and name the action that opens an item on the desktop. A read also names `app.reopen()` for a folder elsewhere.
 - `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
   repeats (absent fields, empty relations) once, not at every element. The reply is the same.
 - `0027-click-an-element-without-the-picture-after-it-on-windows.patch`: `Element.click(observe="none")` leaves out the
@@ -146,6 +146,25 @@ Each patch's note says what it does in full. In short:
   ended as usual, and resets after a stop, a pause or a failure. Not for the Linux driver commit.
 - `0058-build-without-downloading-the-unicode-tables.patch`: the build takes the Unicode tables and three license texts from
   the driver's own files, checked by their SHA-256, and not from two servers that sometimes answered 503.
+- `0059-open-a-closed-app-again-by-its-name-on-windows.patch`: on Windows an app that was closed opens again by its name. The
+  driver reports ended applications at each listing, as on macOS, and a read of an app without a window says whether it is
+  hidden, just starting or closed. `app.reopen()` is named only when it can work. Not for the Linux driver commit.
+- `0060-give-long-changes-as-the-window.patch`: changes that would be longer than the whole window are given as the whole
+  window.
+- `0060-read-what-changed-after-an-action.patch`: the tool's text and its example read what changed after an action, and not
+  the whole window every time. Not for the Linux commit, whose text does not have that example.
+- `0061-read-a-list-of-icons-without-the-fallback.patch`: a list of plain items set out in rows and columns, such as the
+  Windows desktop, is read as a list. Its layout was refused and the raw facts printed, more than a reply may hold.
+- `0062-say-when-a-key-changed-nothing-in-a-uwp-window.patch`: a UWP window accepts the messages of a key it does nothing with,
+  such as Enter in the Windows Calculator. The driver compares the window before and after the key and says when nothing
+  changed, or that it cannot tell. The key is sent once, and what is read is not logged.
+- `0063-let-a-host-allow-one-shortcut-on-the-real-keyboard-on-windows.patch`: on Windows a browser in front takes the driver's
+  messages for ctrl+tab as a plain Tab. A host can name one chord with a call, as request metadata: the first press of it in
+  that call goes through the real keyboard, only while that window is in front; otherwise nothing is sent. Code cannot ask for
+  it. openSkydive names it for its instant commands only.
+- `0065-press-a-shortcut-in-the-app-in-front-on-windows.patch`: a shortcut such as Ctrl+S reaches a Windows app that is in
+  front, such as Notepad. The key is posted to that window only, and the driver marks its modifier as held in that window's
+  own input queue, as it already did for an app behind another.
 
 ## Adding a patch
 

@@ -9,6 +9,7 @@ from computer_use_agent.history import (_HISTORY, _digest, compact_observations,
 from computer_use_agent.rails import ComputerUseRail
 from openjiuwen.core.single_agent.rail.base import AgentRail
 
+from . import earlier_tasks
 from .error_kind import error_kind
 from .failure import is_context_full
 from .plan_runner import APP_NOW
@@ -31,17 +32,20 @@ class HintRail(AgentRail):
     call it rewrites earlier replies. The first only adds to the newest message and is kept, by
     passing the framework's events on to a ``ComputerUseRail``. The second is not passed on.
     Instead, the same compactions run once, before a turn's first model call: the turn's own
-    messages are not signed yet, and the cached prefix changes at most once a turn.
+    messages are not signed yet, and the cached prefix changes at most once a turn. A turn that begins a new task
+    first leaves out the window text and screenshots of the tasks before it (earlier_tasks.py).
 
     The one exception is a model that refuses the conversation as too long. It is then shortened and the same call
     is made again; what the model signed or cached is lost, and the task goes on.
     """
 
-    def __init__(self, toolkit, shortened: Callable[[], Awaitable[None]], short_keypads: bool = True):
-        """``shortened``: told when window text the model was given is cut, since a later read may refer to it."""
+    def __init__(self, toolkit, shortened: Callable[[], Awaitable[None]], short_keypads: bool = True,
+                 new_task: Callable[[], bool] = lambda: False):
+        """``shortened``: told when window text the model was given is cut, since a later read may refer to it.
+        ``new_task``: whether the turn that begins is a new task's first, not a later one of the same task."""
         super().__init__()
         self._hints, self._short_keypads = ComputerUseRail(toolkit), short_keypads
-        self._shortened = shortened
+        self._shortened, self._new_task = shortened, new_task
         self.screen_keys = ScreenKeys()
         self._turn_begins = False
         self.compacted_turns = 0
@@ -63,7 +67,10 @@ class HintRail(AgentRail):
             return
         self._turn_begins = False
         messages = list(ctx.context.get_messages())
-        changed = compact_observations(messages)
+        # The driver is not told: at the last task's end it forgot what it had shown (code_loop.Worker.end_task), and it must
+        # not forget this task's first look, which the model has.
+        changed = self._new_task() and earlier_tasks.leave_out(messages, RUN_PLAN)
+        changed |= compact_observations(messages)
         changed |= trim_screenshots(messages)
         # ComputerUseRail remembers each screenshot it saw (with its data URL) and forgets one only
         # in its own compaction, which is not passed on: run it here, as ComputerUseRail does.

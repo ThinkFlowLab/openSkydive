@@ -1,12 +1,14 @@
 // The providers of one route as buttons that say whose key was found, and who gets the screen content.
 import { fill, textIn, type UiLocale } from "../i18n";
-import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
+import { PROVIDER_LIST, signsIn, type ProviderInfo } from "../core/providers";
 import type { KeyStatus } from "../settings/api";
 import type { ProviderChooser } from "../settings/modelPicker";
+import { PLANS_NOT_YET, plansNote } from "../settings/plansNotYet";
 import { el, setShown, setText } from "../ui/dom";
 
 export interface ProviderListApi {
   keyStatus(provider: string, server?: string): Promise<KeyStatus>;
+  openRepository(): Promise<void>;
   /** Looks again for keys in the person's environment variables. */
   recheckKeys(): Promise<void>;
 }
@@ -15,8 +17,12 @@ export interface ProviderListApi {
 export type ModelRoute = "cloud" | "own";
 
 /** A server by address belongs to both: a gateway takes a key, and a server at home may take none. */
-const onRoute = ({ address, keyVariable }: ProviderInfo, route: ModelRoute): boolean =>
-  address === null || (keyVariable !== null) === (route === "cloud");
+const onRoute = (provider: ProviderInfo, route: ModelRoute): boolean =>
+  provider.address === null || (provider.keyVariable !== null || signsIn(provider)) === (route === "cloud");
+
+/** Who gets what a task sends, or null for the server at the address. */
+const recipient = (provider: ProviderInfo): string | null =>
+  signsIn(provider) ? "OpenAI" : provider.address === null || provider.keyVariable === null ? null : provider.name;
 
 export const providersFor = (route: ModelRoute): ProviderInfo[] => PROVIDER_LIST.filter((listed) => onRoute(listed, route));
 
@@ -43,7 +49,11 @@ export class ProviderList implements ProviderChooser {
     this.again = el("button", { type: "button", class: "inline-link" }, [this.copy.checkAgain]);
     this.lookAgain = el("p", { class: "hint" }, [this.copy.environmentKeys, " ", this.again]);
     this.node = el("div", { class: "provider-list" }, [
-      el("div", { class: "provider-chips", role: "radiogroup", "aria-label": this.copy.providerLabel }, this.rows.map(({ node }) => node)),
+      el("div", { class: "provider-chips", role: "radiogroup", "aria-label": this.copy.providerLabel }, [
+        ...this.rows.map(({ node }) => node),
+        ...(route === "cloud" ? PLANS_NOT_YET.map((name) => this.notYet(name)) : []),
+      ]),
+      ...(route === "cloud" ? [plansNote(api.openRepository, locale)] : []),
       this.lookAgain,
       this.goes,
     ]);
@@ -56,7 +66,8 @@ export class ProviderList implements ProviderChooser {
       input.checked = provider.id === id;
       if (!input.checked) continue;
       setShown(this.lookAgain, provider.keyVariable !== null);
-      setText(this.goes, provider.address === null || provider.keyVariable === null ? this.copy.goesToAddress : fill(this.copy.goesTo, { name: provider.name }));
+      const name = recipient(provider);
+      setText(this.goes, name === null ? this.copy.goesToAddress : fill(this.copy.goesTo, { name }));
     }
   }
 
@@ -73,6 +84,11 @@ export class ProviderList implements ProviderChooser {
     const state = el("span", { class: "hint ok", role: "status" });
     const name = provider.address !== null ? provider.name : this.route === "cloud" ? this.copy.otherProvider : this.copy.otherServer;
     return { provider, input, state, node: el("label", { class: "provider-chip" }, [input, el("span", {}, [name]), state]) };
+  }
+
+  private notYet(name: string): HTMLElement {
+    const input = el("input", { type: "radio", name: "provider", value: name, disabled: "" });
+    return el("label", { class: "provider-chip not-yet" }, [input, el("span", {}, [name]), el("span", { class: "hint" }, [this.copy.planNotYet])]);
   }
 
   private async check(): Promise<void> {

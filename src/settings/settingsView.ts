@@ -7,15 +7,17 @@ import { fill, listed, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiT
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote } from "../ui/voice";
+import { signsIn } from "../core/providers";
 import type { View } from "../core/overlayState";
 import { modelCheckHint, classifyModelConnection, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
-import { changed, createModelPicker, whileLocked } from "./modelPicker";
+import { changed, createModelPicker, whileLocked, TASKS_CHANGED } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { savedModels } from "./savedModels";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
 import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
+import { updatedNotice } from "./updatedNotice";
 import { VoicePane } from "./voicePane";
 
 export interface SettingsView {
@@ -44,6 +46,10 @@ export const LANGUAGES: [Exclude<Language, "auto">, string][] = [
 ];
 
 const isPane = (pane: string): pane is Pane => PANES.some((id) => id === pane);
+
+/** What the core opens on the first start of a newer version: the Updates page, with a notice. */
+const UPDATED = "updated";
+const paneOf = (asked: string): Pane => (asked === UPDATED ? "updates" : isPane(asked) ? asked : "models");
 
 const alert = (message: string): HTMLElement => el("p", { role: "alert", class: "alert" }, [message]);
 
@@ -146,6 +152,8 @@ function savedNote(follow: Saving["follow"]): SavedNote {
   follow((now) => (node.textContent = lineFor(now)));
   return { node, say, clear };
 }
+
+const checkPrompt = (id: string, text: SettingsText): string => (signsIn({ id }) ? text.checkPromptPlan : text.checkPrompt);
 
 /** Whether folding the section would hide something: typed text, a save that is still running, or why one was refused. */
 const isBusy = (section: HTMLElement): boolean => hasUnsaved(section) || section.querySelector("fieldset:disabled, .alert:not(:empty)") !== null;
@@ -384,7 +392,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const follow = (draw: Draw): void => stored.follow(draw);
   const locale = (): UiLocale => resolveUiLocale(stored.now.uiLanguage);
   const settingsText = (): SettingsText => textFor(stored.now);
-  let pane: Pane = isPane(initial) ? initial : "models";
+  let pane = paneOf(initial);
+  let justUpdated = initial === UPDATED;
   const body = el("section", { class: "pane" });
   const nav = el("nav");
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
@@ -590,6 +599,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const verifyHint = el("p", { class: "hint", "data-part": "saved-verify-hint", hidden: "" });
       const picker = createModelPicker(
         {
+          openRepository: () => api.openRepository(),
           keyStatus: (provider, server) => api.keyStatus(provider, server),
           storeKey: async (variable, key, server) => {
             await api.storeKey(variable, key, server);
@@ -599,16 +609,18 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             await stored.change(({ model, customAddress, serverAddresses }) => changed({ model, customAddress, serverAddresses }, change));
             refusals.clear();
           },
+          chatgpt: api.chatgpt,
           ...(api.openKeyPage === undefined ? {} : { openKeyPage: (provider) => api.openKeyPage!(provider) }),
         },
         {
           inUse: stored.now,
+          tasks: () => stored.now,
           saveLabel,
           locale: locale(),
           actions: [demo],
           saved: ({ model }) => {
             saved.say(model, stored.now);
-            verifyHint.textContent = settingsText().checkPrompt;
+            verifyHint.textContent = checkPrompt(model.provider, settingsText());
             verifyHint.hidden = isDemoModel(model) || stored.now.privateMode;
             drafts.forget("models", picker, () => void render());
           },
@@ -616,10 +628,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         },
       );
       picker.dataset["draft"] = "model";
+      follow(() => picker.dispatchEvent(new Event(TASKS_CHANGED)));
       picker.addEventListener("input", () => {
         saved.clear();
         verifyHint.hidden = true;
       });
+      picker.addEventListener("change", () => (verifyHint.hidden = true));
       demo.addEventListener("click", async () => {
         if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
         picker.reset();
@@ -639,7 +653,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       );
       into.append(
         fold(copy.liveModels, stored.now.taskModel !== "configured", [modes.node]),
-        fold(copy.clickHelper, false, [localModelLine()]),
+        fold(copy.clickHelper, false, [el("p", { class: "hint" }, [copy.aboutClickHelper]), localModelLine()]),
         fold(copy.checkWholeSetup, false, [setupCheck()]),
       );
     },
@@ -742,8 +756,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async updates(into) {
       const text = settingsText();
-      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls, displayed);
+      const status = await api.updateStatus();
+      const update = updateLine(status, checking !== null, updateCalls, displayed);
       installMoved = update.moved;
+      if (justUpdated) into.append(await updatedNotice(status.current, api, displayed, () => (justUpdated = false)));
       into.append(
         update.line,
         toggle(text.updates.daily, "checkUpdates"),
@@ -807,7 +823,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
 
   const show = async (next: string): Promise<void> => {
-    pane = isPane(next) ? next : "models";
+    pane = paneOf(next);
+    justUpdated ||= next === UPDATED;
     await render();
   };
 

@@ -373,7 +373,7 @@ data-chip: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
 data-chip: Settings
-Missing a task model or API key for real tasks.
+Missing a task model, an API key or a ChatGPT sign-in for real tasks.
 Set up model
 Try Demo first
 Listening
@@ -383,7 +383,7 @@ data-chip: Collapse · K1
 
 ## permission gap
 (as before, but)
-- Missing a task model or API key for real tasks.
+- Missing a task model, an API key or a ChatGPT sign-in for real tasks.
 - Set up model
 - Try Demo first
 + Missing macOS permission: Accessibility.
@@ -1857,6 +1857,36 @@ data-chip: Expand · K1
 - Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
 + title: Not allowed: the question's picture cannot be shown. Say no or press Skip
 + Not allowed: the question's picture cannot be shown. Say no or press Skip
+
+## a yes behind new words
+(as before, but)
+- title: Needs your OK
+- Needs your OK
+- title: Not allowed: the question's picture cannot be shown. Say no or press Skip
+- Not allowed: the question's picture cannot be shown. Say no or press Skip
+- title: Review: Shows the whole question. You can allow it there.
+- Review
++ title: send it?
++ send it?
++ title: Not allowed yet: your new instruction is still on its way to the agent. Say yes again in a moment
++ Not allowed yet: your new instruction is still on its way to the agent. Say yes again in a moment
++ title: send
++ send
+
+## a yes while paused
+title: Cloud voice on
+Cloud voice on
+title: Not allowed yet: the task is paused. Say “continue”, then answer the question
+Not allowed yet: the task is paused. Say “continue”, then answer the question
+title: Resume: Goes on from where it was.
+aria-label: Resume
+data-chip: Resume
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
 
 ## clicks go through
 title: Clicking in the area: press Esc to stop (moving the mouse also stops it)
@@ -3475,16 +3505,21 @@ data-chip: Collapse · K1
 ## failed.instantUnsure, panel
 (as before, but)
 - The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
-+ Timed out after sending input; the action may or may not have run.
++ This command may or may not have run: E1.
 
 ## failed.instantFailed, panel
 (as before, but)
-- Timed out after sending input; the action may or may not have run.
-+ The instant desktop action failed.
+- This command may or may not have run: E1.
++ openSkydive could not finish this command: E1.
+
+## failed.undoFailed, panel
+(as before, but)
+- openSkydive could not finish this command: E1.
++ openSkydive could not finish putting back the old text. Please look at the field.
 
 ## failed.wechatEmpty, panel
 (as before, but)
-- The instant desktop action failed.
+- openSkydive could not finish putting back the old text. Please look at the field.
 + The WeChat message box is empty. Check the recipient and draft.
 
 ## failed.wechatNotSent, panel
@@ -3497,9 +3532,14 @@ data-chip: Collapse · K1
 - WeChat reported a failed send. Check the conversation.
 + This step was not done: E1. openSkydive could not tell what would happen to its input.
 
-## failed.stepNotSentPlain, panel
+## failed.appNotReadInTime, panel
 (as before, but)
 - This step was not done: E1. openSkydive could not tell what would happen to its input.
++ This step was not done: E1. openSkydive could not find out in time which app would get the input.
+
+## failed.stepNotSentPlain, panel
+(as before, but)
+- This step was not done: E1. openSkydive could not find out in time which app would get the input.
 + A step was not done. openSkydive could not tell what would happen to its input.
 
 ## failed.noSdk, panel
@@ -3872,20 +3912,27 @@ data-chip: Expand · K1
 (as before, but)
 - title: The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
 - The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
-+ title: Timed out after sending input; the action may or may not have run.
-+ Timed out after sending input; the action may or may not have run.
++ title: This command may or may not have run: E1.
++ This command may or may not have run: E1.
 
 ## failed.instantFailed, pill
 (as before, but)
-- title: Timed out after sending input; the action may or may not have run.
-- Timed out after sending input; the action may or may not have run.
-+ title: The instant desktop action failed.
-+ The instant desktop action failed.
+- title: This command may or may not have run: E1.
+- This command may or may not have run: E1.
++ title: openSkydive could not finish this command: E1.
++ openSkydive could not finish this command: E1.
+
+## failed.undoFailed, pill
+(as before, but)
+- title: openSkydive could not finish this command: E1.
+- openSkydive could not finish this command: E1.
++ title: openSkydive could not finish putting back the old text. Please look at the field.
++ openSkydive could not finish putting back the old text. Please look at the field.
 
 ## failed.wechatEmpty, pill
 (as before, but)
-- title: The instant desktop action failed.
-- The instant desktop action failed.
+- title: openSkydive could not finish putting back the old text. Please look at the field.
+- openSkydive could not finish putting back the old text. Please look at the field.
 + title: The WeChat message box is empty. Check the recipient and draft.
 + The WeChat message box is empty. Check the recipient and draft.
 
@@ -3903,10 +3950,17 @@ data-chip: Expand · K1
 + title: This step was not done: E1. openSkydive could not tell what would happen to its input.
 + This step was not done: E1. openSkydive could not tell what would happen to its input.
 
-## failed.stepNotSentPlain, pill
+## failed.appNotReadInTime, pill
 (as before, but)
 - title: This step was not done: E1. openSkydive could not tell what would happen to its input.
 - This step was not done: E1. openSkydive could not tell what would happen to its input.
++ title: This step was not done: E1. openSkydive could not find out in time which app would get the input.
++ This step was not done: E1. openSkydive could not find out in time which app would get the input.
+
+## failed.stepNotSentPlain, pill
+(as before, but)
+- title: This step was not done: E1. openSkydive could not find out in time which app would get the input.
+- This step was not done: E1. openSkydive could not find out in time which app would get the input.
 + title: A step was not done. openSkydive could not tell what would happen to its input.
 + A step was not done. openSkydive could not tell what would happen to its input.
 
@@ -4455,10 +4509,17 @@ data-chip: Expand · K1
 + title: Which one do you mean? Say its name, colour or where it is.
 + Which one do you mean? Say its name, colour or where it is.
 
-## voiceSaid.askedWhich
+## voiceSaid.instead
 (as before, but)
 - title: Which one do you mean? Say its name, colour or where it is.
 - Which one do you mean? Say its name, colour or where it is.
++ title: What should be used instead?
++ What should be used instead?
+
+## voiceSaid.askedWhich
+(as before, but)
+- title: What should be used instead?
+- What should be used instead?
 + title: Asked which one you mean: paused. Say which, then say continue
 + Asked which one you mean: paused. Say which, then say continue
 
@@ -4469,10 +4530,24 @@ data-chip: Expand · K1
 + title: I heard E1. Is that right?
 + I heard E1. Is that right?
 
-## voiceSaid.numberWaits
+## voiceSaid.bothRight
 (as before, but)
 - title: I heard E1. Is that right?
 - I heard E1. Is that right?
++ title: “E1”. Is that right?
++ “E1”. Is that right?
+
+## voiceSaid.sayInFull
+(as before, but)
+- title: “E1”. Is that right?
+- “E1”. Is that right?
++ title: Not sent: “E1”. Say the whole request again
++ Not sent: “E1”. Say the whole request again
+
+## voiceSaid.numberWaits
+(as before, but)
+- title: Not sent: “E1”. Say the whole request again
+- Not sent: “E1”. Say the whole request again
 + title: Nothing was sent. Press a button, or say the number again
 + Nothing was sent. Press a button, or say the number again
 
@@ -4672,10 +4747,45 @@ data-chip: Expand · K1
 + title: say yes or no: the question is still open
 + say yes or no: the question is still open
 
-## voiceSaid.yesOrNoClick
+## voiceSaid.answerEcho
 (as before, but)
 - title: say yes or no: the question is still open
 - say yes or no: the question is still open
++ title: Not taken as your answer: the same words were just read out. Say it again now, or use the buttons
++ Not taken as your answer: the same words were just read out. Say it again now, or use the buttons
+
+## voiceSaid.answerOverVoice
+(as before, but)
+- title: Not taken as your answer: the same words were just read out. Say it again now, or use the buttons
+- Not taken as your answer: the same words were just read out. Say it again now, or use the buttons
++ title: Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
++ Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
+
+## voiceSaid.answerPaused
+(as before, but)
+- title: Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
+- Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
++ title: Not allowed yet: the task is paused. Say “continue”, then answer the question
++ Not allowed yet: the task is paused. Say “continue”, then answer the question
+
+## voiceSaid.answerSlow
+(as before, but)
+- title: Not allowed yet: the task is paused. Say “continue”, then answer the question
+- Not allowed yet: the task is paused. Say “continue”, then answer the question
++ title: Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
++ Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
+
+## voiceSaid.answerOnly
+(as before, but)
+- title: Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
+- Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
++ title: Not taken as your answer. Say only “yes” or “no”, or use the buttons
++ Not taken as your answer. Say only “yes” or “no”, or use the buttons
+
+## voiceSaid.yesOrNoClick
+(as before, but)
+- title: Not taken as your answer. Say only “yes” or “no”, or use the buttons
+- Not taken as your answer. Say only “yes” or “no”, or use the buttons
 + title: say yes or no, or click on the screen
 + say yes or no, or click on the screen
 
@@ -4823,9 +4933,14 @@ data-chip: Collapse · K1
 - text that cannot be shown before it runs
 + an app that may run it as a command
 
-## ask.press, panel
+## ask.maybeApp, panel
 (as before, but)
 - an app that may run it as a command
++ E1, which may run it as a command
+
+## ask.press, panel
+(as before, but)
+- E1, which may run it as a command
 + Press E1 in E1
 
 ## ask.pressPaste, panel
@@ -4858,14 +4973,14 @@ data-chip: Collapse · K1
 - E1 (some programs run each line at once, and that cannot be stopped midway)
 + E1 (in E1, which can run commands; what would run is not shown here)
 
-## ask.inSomeApp, panel
+## ask.inMaybe, panel
 (as before, but)
 - E1 (in E1, which can run commands; what would run is not shown here)
-+ E1 (in an app that may run it as a command; what would run is not shown here)
++ E1 (in E1; what would run is not shown here)
 
 ## ask.stepRuns, panel
 (as before, but)
-- E1 (in an app that may run it as a command; what would run is not shown here)
+- E1 (in E1; what would run is not shown here)
 + E1 — E1
 
 ## ask.overwrite, panel
@@ -5082,10 +5197,17 @@ data-chip: Expand · K1
 + title: an app that may run it as a command
 + an app that may run it as a command
 
-## ask.press, pill
+## ask.maybeApp, pill
 (as before, but)
 - title: an app that may run it as a command
 - an app that may run it as a command
++ title: E1, which may run it as a command
++ E1, which may run it as a command
+
+## ask.press, pill
+(as before, but)
+- title: E1, which may run it as a command
+- E1, which may run it as a command
 + title: Press E1 in E1
 + Press E1 in E1
 
@@ -5131,17 +5253,17 @@ data-chip: Expand · K1
 + title: E1 (in E1, which can run commands; what would run is not shown here)
 + E1 (in E1, which can run commands; what would run is not shown here)
 
-## ask.inSomeApp, pill
+## ask.inMaybe, pill
 (as before, but)
 - title: E1 (in E1, which can run commands; what would run is not shown here)
 - E1 (in E1, which can run commands; what would run is not shown here)
-+ title: E1 (in an app that may run it as a command; what would run is not shown here)
-+ E1 (in an app that may run it as a command; what would run is not shown here)
++ title: E1 (in E1; what would run is not shown here)
++ E1 (in E1; what would run is not shown here)
 
 ## ask.stepRuns, pill
 (as before, but)
-- title: E1 (in an app that may run it as a command; what would run is not shown here)
-- E1 (in an app that may run it as a command; what would run is not shown here)
+- title: E1 (in E1; what would run is not shown here)
+- E1 (in E1; what would run is not shown here)
 + title: E1 — E1
 + E1 — E1
 
@@ -5596,6 +5718,237 @@ data-chip: Expand · K1
 + title: Reset zoom
 + Reset zoom
 
+## step.goBack
+(as before, but)
+- title: Reset zoom
+- Reset zoom
++ title: Go back
++ Go back
+
+## step.goForward
+(as before, but)
+- title: Go back
+- Go back
++ title: Go forward
++ Go forward
+
+## step.reload
+(as before, but)
+- title: Go forward
+- Go forward
++ title: Reload the page
++ Reload the page
+
+## step.homePage
+(as before, but)
+- title: Reload the page
+- Reload the page
++ title: Go to the home page
++ Go to the home page
+
+## step.addressBar
+(as before, but)
+- title: Go to the home page
+- Go to the home page
++ title: Go to the address bar
++ Go to the address bar
+
+## step.findOnPage
+(as before, but)
+- title: Go to the address bar
+- Go to the address bar
++ title: Open the search on this page
++ Open the search on this page
+
+## step.bookmark
+(as before, but)
+- title: Open the search on this page
+- Open the search on this page
++ title: Bookmark this page
++ Bookmark this page
+
+## step.downloads
+(as before, but)
+- title: Bookmark this page
+- Bookmark this page
++ title: Show the browser's downloads
++ Show the browser's downloads
+
+## step.history
+(as before, but)
+- title: Show the browser's downloads
+- Show the browser's downloads
++ title: Show the browser history
++ Show the browser history
+
+## step.scrollDown
+(as before, but)
+- title: Show the browser history
+- Show the browser history
++ title: Scroll down
++ Scroll down
+
+## step.scrollUp
+(as before, but)
+- title: Scroll down
+- Scroll down
++ title: Scroll up
++ Scroll up
+
+## step.scrollDownLittle
+(as before, but)
+- title: Scroll up
+- Scroll up
++ title: Scroll down a little
++ Scroll down a little
+
+## step.scrollUpLittle
+(as before, but)
+- title: Scroll down a little
+- Scroll down a little
++ title: Scroll up a little
++ Scroll up a little
+
+## step.scrollTop
+(as before, but)
+- title: Scroll up a little
+- Scroll up a little
++ title: Scroll to the top
++ Scroll to the top
+
+## step.scrollBottom
+(as before, but)
+- title: Scroll to the top
+- Scroll to the top
++ title: Scroll to the bottom
++ Scroll to the bottom
+
+## step.copy
+(as before, but)
+- title: Scroll to the bottom
+- Scroll to the bottom
++ title: Copy the selection
++ Copy the selection
+
+## step.cut
+(as before, but)
+- title: Copy the selection
+- Copy the selection
++ title: Cut the selection
++ Cut the selection
+
+## step.paste
+(as before, but)
+- title: Cut the selection
+- Cut the selection
++ title: Paste
++ Paste
+
+## step.selectAll
+(as before, but)
+- title: Paste
+- Paste
++ title: Select everything
++ Select everything
+
+## step.undo
+(as before, but)
+- title: Select everything
+- Select everything
++ title: Undo
++ Undo
+
+## step.redo
+(as before, but)
+- title: Undo
+- Undo
++ title: Redo
++ Redo
+
+## step.newTab
+(as before, but)
+- title: Redo
+- Redo
++ title: Open a new tab
++ Open a new tab
+
+## step.closeTab
+(as before, but)
+- title: Open a new tab
+- Open a new tab
++ title: Close this tab
++ Close this tab
+
+## step.reopenTab
+(as before, but)
+- title: Close this tab
+- Close this tab
++ title: Reopen the closed tab
++ Reopen the closed tab
+
+## step.lastTab
+(as before, but)
+- title: Reopen the closed tab
+- Reopen the closed tab
++ title: Switch to the last tab
++ Switch to the last tab
+
+## step.tab1
+(as before, but)
+- title: Switch to the last tab
+- Switch to the last tab
++ title: Switch to tab 1
++ Switch to tab 1
+
+## step.tab2
+(as before, but)
+- title: Switch to tab 1
+- Switch to tab 1
++ title: Switch to tab 2
++ Switch to tab 2
+
+## step.tab3
+(as before, but)
+- title: Switch to tab 2
+- Switch to tab 2
++ title: Switch to tab 3
++ Switch to tab 3
+
+## step.tab4
+(as before, but)
+- title: Switch to tab 3
+- Switch to tab 3
++ title: Switch to tab 4
++ Switch to tab 4
+
+## step.tab5
+(as before, but)
+- title: Switch to tab 4
+- Switch to tab 4
++ title: Switch to tab 5
++ Switch to tab 5
+
+## step.tab6
+(as before, but)
+- title: Switch to tab 5
+- Switch to tab 5
++ title: Switch to tab 6
++ Switch to tab 6
+
+## step.tab7
+(as before, but)
+- title: Switch to tab 6
+- Switch to tab 6
++ title: Switch to tab 7
++ Switch to tab 7
+
+## step.tab8
+(as before, but)
+- title: Switch to tab 7
+- Switch to tab 7
++ title: Switch to tab 8
++ Switch to tab 8
+
 ## done.done
 Done
 title: export the report
@@ -5682,9 +6035,19 @@ data-chip: Collapse · K1
 - Shortcut sent.
 + Dry run: E1 (nothing clicked or pressed).
 
-## done.skipped
+## done.guide
 (as before, but)
 - Dry run: E1 (nothing clicked or pressed).
++ Press E1 to E1.
+
+## done.guideTimes
+(as before, but)
+- Press E1 to E1.
++ Press E1 E1 times to E1.
+
+## done.skipped
+(as before, but)
+- Press E1 E1 times to E1.
 + Skipped: E1.
 
 ## done.windowUnread
@@ -5761,10 +6124,275 @@ data-chip: Collapse · K1
 - openSkydive could not go on: its computer-use helper did not confirm that it restarted, so a step of this run might have clicked. Start the task again. If this message comes back, quit and restart openSkydive.
 + Not run: Private mode turned on before the shortcut was sent.
 
-## done.lateCheck
+## done.interrupted
 (as before, but)
 - Not run: Private mode turned on before the shortcut was sent.
++ Not run: the task was interrupted before the shortcut was sent.
+
+## done.notSent
+(as before, but)
+- Not run: the task was interrupted before the shortcut was sent.
++ Not run: E1. The shortcut was not sent.
+
+## done.lateCheck
+(as before, but)
+- Not run: E1. The shortcut was not sent.
 + Not run: timed out verifying the target window before sending the shortcut.
+
+## done.goBack
+(as before, but)
+- Not run: timed out verifying the target window before sending the shortcut.
++ Went back.
+
+## done.goForward
+(as before, but)
+- Went back.
++ Went forward.
+
+## done.reload
+(as before, but)
+- Went forward.
++ Reloaded the page.
+
+## done.homePage
+(as before, but)
+- Reloaded the page.
++ Opened the home page.
+
+## done.addressBar
+(as before, but)
+- Opened the home page.
++ Went to the address bar.
+
+## done.findOnPage
+(as before, but)
+- Went to the address bar.
++ Opened the search on this page.
+
+## done.bookmark
+(as before, but)
+- Opened the search on this page.
++ Bookmarked this page.
+
+## done.downloads
+(as before, but)
+- Bookmarked this page.
++ Showed the browser's downloads.
+
+## done.history
+(as before, but)
+- Showed the browser's downloads.
++ Showed the browser history.
+
+## done.scrollDown
+(as before, but)
+- Showed the browser history.
++ Scrolled down.
+
+## done.scrollUp
+(as before, but)
+- Scrolled down.
++ Scrolled up.
+
+## done.scrollDownLittle
+(as before, but)
+- Scrolled up.
++ Scrolled down a little.
+
+## done.scrollUpLittle
+(as before, but)
+- Scrolled down a little.
++ Scrolled up a little.
+
+## done.scrollTop
+(as before, but)
+- Scrolled up a little.
++ Scrolled to the top.
+
+## done.scrollBottom
+(as before, but)
+- Scrolled to the top.
++ Scrolled to the bottom.
+
+## done.copy
+(as before, but)
+- Scrolled to the bottom.
++ Copied the selection.
+
+## done.cut
+(as before, but)
+- Copied the selection.
++ Cut the selection.
+
+## done.paste
+(as before, but)
+- Cut the selection.
++ Pasted.
+
+## done.selectAll
+(as before, but)
+- Pasted.
++ Selected everything.
+
+## done.undo
+(as before, but)
+- Selected everything.
++ Undid the last change.
+
+## done.redo
+(as before, but)
+- Undid the last change.
++ Redid the last change.
+
+## done.newTab
+(as before, but)
+- Redid the last change.
++ Opened a new tab.
+
+## done.closeTab
+(as before, but)
+- Opened a new tab.
++ Closed the tab.
+
+## done.reopenTab
+(as before, but)
+- Closed the tab.
++ Reopened the closed tab.
+
+## done.lastTab
+(as before, but)
+- Reopened the closed tab.
++ Switched to the last tab.
+
+## done.tab1
+(as before, but)
+- Switched to the last tab.
++ Switched to tab 1.
+
+## done.tab2
+(as before, but)
+- Switched to tab 1.
++ Switched to tab 2.
+
+## done.tab3
+(as before, but)
+- Switched to tab 2.
++ Switched to tab 3.
+
+## done.tab4
+(as before, but)
+- Switched to tab 3.
++ Switched to tab 4.
+
+## done.tab5
+(as before, but)
+- Switched to tab 4.
++ Switched to tab 5.
+
+## done.tab6
+(as before, but)
+- Switched to tab 5.
++ Switched to tab 6.
+
+## done.tab7
+(as before, but)
+- Switched to tab 6.
++ Switched to tab 7.
+
+## done.tab8
+(as before, but)
+- Switched to tab 7.
++ Switched to tab 8.
+
+## undo.putBack
+(as before, but)
+- Switched to tab 8.
++ Put back the text in E1.
+
+## undo.already
+(as before, but)
+- Put back the text in E1.
++ Already as before: E1.
+
+## undo.changed
+(as before, but)
+- Already as before: E1.
++ Left alone, because the text I wrote is no longer there: E1.
+
+## undo.several
+(as before, but)
+- Left alone, because the text I wrote is no longer there: E1.
++ Left alone, because more than one field fits: E1.
+
+## undo.missing
+(as before, but)
+- Left alone, because more than one field fits: E1.
++ Not found: E1. Its window may be closed or may have changed.
+
+## undo.earlier
+(as before, but)
+- Not found: E1. Its window may be closed or may have changed.
++ An earlier text was not put back, because the field changed in between: E1.
+
+## undo.unread
+(as before, but)
+- An earlier text was not put back, because the field changed in between: E1.
++ Could not be read: E1. Its window may be closed.
+
+## undo.left
+(as before, but)
+- Could not be read: E1. Its window may be closed.
++ Left as it was: E1.
+
+## undo.unsure
+(as before, but)
+- Left as it was: E1.
++ Not sure that the old text is back: E1. Please look at it.
+
+## undo.password
+(as before, but)
+- Not sure that the old text is back: E1. Please look at it.
++ I keep nothing from password fields: E1.
+
+## undo.cut
+(as before, but)
+- I keep nothing from password fields: E1.
++ Left alone, because my typing was cut off: E1.
+
+## undo.notKept
+(as before, but)
+- Left alone, because my typing was cut off: E1.
++ The old text was not kept: E1. I keep only one short line that I could read.
+
+## undo.others
+(as before, but)
+- The old text was not kept: E1. I keep only one short line that I could read.
++ Not undone: E1.
+
+## undo.dropped
+(as before, but)
+- Not undone: E1.
++ There was more than I keep, so some of it is not undone.
+
+## undo.more
+(as before, but)
+- There was more than I keep, so some of it is not undone.
++ E1 and E1 more
+
+## undo.nothing
+(as before, but)
+- E1 and E1 more
++ There is nothing more to put back.
+
+## undo.title
+(as before, but)
+- There is nothing more to put back.
++ Put back the text in E1
+
+## undo.question
+(as before, but)
+- Put back the text in E1
++ Put back the text in E1, in the window "E1"
 
 ## mascot prompt
 aria-label: openSkydive: Listening

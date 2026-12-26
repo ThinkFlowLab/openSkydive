@@ -20,7 +20,7 @@ import {
   guideComplete,
   handsPause,
   guideFinished,
-  hasSetupGaps,
+  showsSetupGaps,
   isDemoActive,
   isRunning,
   offered,
@@ -186,16 +186,24 @@ interface FailureRecovery {
   hint: string;
 }
 
+/** Those of a ChatGPT plan that a person can change something about in Settings → Models. None is about a key. */
+const PLAN_FAILURES: ReadonlySet<string> = new Set([
+  "chatgpt.limit", "chatgpt.notAccepted", "chatgpt.notAllowed", "chatgpt.notEligible", "chatgpt.planOff", "chatgpt.signInAgain", "chatgpt.unsupported",
+  "core.chatgpt.damaged", "core.chatgpt.keychain", "core.chatgpt.keychainRefused", "core.chatgpt.planOff", "core.chatgpt.signedOut",
+]);
+
 /** The bridge's failures (messages.json) that a change in Settings → Models can mend. */
-const MODEL_FAILURES: ReadonlySet<string> = new Set([
+const MODEL_FAILURES: ReadonlySet<string> = new Set([...PLAN_FAILURES, ...[
   "busy", "contextFull", "gatewayUnsure", "gaveUp", "keyRefused", "keyRefusedMac", "localNoModel", "localNotRunning", "localOnly",
   "localRefused", "localRefusedSaid", "localStopped", "localStoppedSaid", "modelRefused", "noAddress", "noCredits", "noCreditsAt",
   "noGeminiKey", "notAvailable", "notAvailableSaid", "notOffered", "notOfferedSaid", "privateMode", "reasoningRefused", "setKey",
   "thinkingRefused", "tooLarge", "unknownProvider",
-].map((key) => `failed.${key}`));
+].map((key) => `failed.${key}`)]);
 
 /** The code of the bridge's failure; "" for anyone else's words, and for a code this page does not know. */
 const failureCode = (state: OverlayState): string => (bridgeTextOf(state, "message") === null ? "" : sayOf(state, "message")!.code);
+
+const modelsHint = (state: OverlayState, t: OnboardingText): string => (PLAN_FAILURES.has(failureCode(state)) ? "" : t.recoveryModelsHint);
 
 /** The words that say what failed, where no code does. */
 const failureWords = (state: OverlayState): string => (failureCode(state) === "" ? `${state.message} ${state.detail}` : "");
@@ -228,7 +236,7 @@ function recoveryForFailure(state: OverlayState, t: OnboardingText): FailureReco
       text,
     );
   if (MODEL_FAILURES.has(failureCode(state)) || modelLike || preStepHttp) {
-    return { button: { label: t.openModels, intent: { type: "openPane", pane: "models" } }, hint: t.recoveryModelsHint };
+    return { button: { label: t.openModels, intent: { type: "openPane", pane: "models" } }, hint: modelsHint(state, t) };
   }
   return null;
 }
@@ -288,17 +296,49 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
   return button;
 }
 
+const STARTS_TASK: readonly Intent["type"][] = ["submit", "replacePaused", "retry", "runForReal"];
+
+/**
+ * Whether the press lets the agent do what it could not before: it starts or replaces a task, or allows a step. Such a
+ * button takes no pointer's click until it could have been aimed at (`Aim`). Resume goes on with what was allowed.
+ */
+const letsAgentAct = (intent: Intent): boolean =>
+  STARTS_TASK.includes(intent.type) || (intent.type === "answer" && intent.allow) || (intent.type === "answerNumber" && intent.yes);
+
+/** A button that has its place in the panel for good: only the panel coming in the pill's place brings it under the pointer. */
+class FixedButton {
+  constructor(
+    private readonly node: HTMLButtonElement,
+    private readonly aim: Aim,
+    emit: Emit,
+    intent: () => Intent | null,
+  ) {
+    node.addEventListener("click", () => {
+      const now = intent();
+      if (now === null) return;
+      if (aim.meantFor(-Infinity, letsAgentAct(now))) emit(now);
+      else aim.missed(node);
+    });
+  }
+
+  /** Greys it while it takes no click yet. */
+  settle(): void {
+    this.aim.settle(this.node, () => -Infinity);
+  }
+}
+
 /** A button in the page: `spot` is what decides where in its row it is, and `since` when it came there. */
 interface PlacedButton {
   key: string;
   node: HTMLButtonElement;
   spot: string;
   since: number;
+  waits: boolean;
 }
 
 /**
  * A row of buttons. A button that stays keeps its element, so a press on it is not lost when others come or go, and
- * one that comes or moves takes no pointer's click until it could have been aimed at (`Aim`).
+ * one that lets the agent act takes no pointer's click until it could have been aimed at where it is (`Aim`).
  */
 class ButtonRow {
   readonly node = el("span", { class: "actions" });
@@ -321,7 +361,7 @@ class ButtonRow {
       const kept = before.find((button) => button.key === keys[i]);
       if (kept !== undefined && spec.icon !== undefined) setChip(kept.node, spec.label, hintOf(spec, labels));
     });
-    if (keys.join() === before.map(({ key }) => key).join()) return;
+    if (keys.join() === before.map(({ key }) => key).join()) return this.settle(); // it may have come back with its pill or panel
     const spots = this.spots(specs);
     const since = spots.map((spot) => before.find((button) => button.spot === spot)?.since ?? this.aim.now());
     this.placed = specs.map((spec, i) => {
@@ -348,7 +388,7 @@ class ButtonRow {
 
   /** Greys the buttons that take no click yet. */
   private settle(): void {
-    for (const button of this.placed) this.aim.settle(button.node, () => button.since);
+    for (const button of this.placed) if (button.waits) this.aim.settle(button.node, () => button.since);
   }
 
   /** Where each button is: it stays there while it and all between it and the fixed end stay the same. */
@@ -359,10 +399,10 @@ class ButtonRow {
 
   private draw(spec: ButtonSpec, key: string, hint: string, now: Pick<PlacedButton, "spot" | "since">): PlacedButton {
     const send: Emit = (intent) => {
-      if (this.aim.meantFor(button.since)) this.emit(intent);
+      if (this.aim.meantFor(button.since, button.waits)) this.emit(intent);
       else this.aim.missed(button.node);
     };
-    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), ...now };
+    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), waits: letsAgentAct(spec.intent), ...now };
     return button;
   }
 
@@ -1377,6 +1417,8 @@ class Panel {
   private readonly newTask = el("button", { type: "button", class: "context-link", "data-part": "new-task" });
   /** Resume, for the task the person stopped. */
   private readonly goOn: ButtonRow;
+  /** Run, and the one that runs the next request in the paused task's place. */
+  private readonly startButtons: readonly FixedButton[];
   /** The words being said, over the empty box, and under one with words of its own. */
   private readonly heard = el("div", { class: "heard", "data-part": "heard" });
   private readonly saying = el("p", { class: "saying", "data-part": "saying" });
@@ -1536,17 +1578,15 @@ class Panel {
     this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.badge, this.cloudNote, this.sound]);
     this.cloudNextText = el("span", { class: "cloud-next-text", "data-part": "cloud-next-text" });
     this.cancelNext.addEventListener("click", () => emit({ type: "cancelVoiceQueue" }));
-    this.replaceNext.addEventListener("click", () => {
+    const replace = new FixedButton(this.replaceNext, aim, emit, () => {
       const state = this.last;
-      if (state?.task && state.voiceNext && replaceableVoiceRequest(state)) {
-        emit({ type: "replacePaused", task: state.task, text: state.voiceNext.text });
-      }
+      return state?.task && state.voiceNext && replaceableVoiceRequest(state) ? { type: "replacePaused", task: state.task, text: state.voiceNext.text } : null;
     });
     this.cloudNext = el("p", { class: "cloud-note cloud-next", "data-part": "cloud-next" }, [this.cloudNextText, this.replaceNext, this.cancelNext]);
     this.numberButtons = new ButtonRow(emit, aim, "left");
     this.number = el("div", { class: "number", "data-part": "number", role: "status" }, [this.numberQuestion, this.numberNote, this.numberButtons.node]);
     this.run = el("button", { type: "button", class: "btn primary run", "data-part": "run" }, [icon("send")]);
-    this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
+    this.startButtons = [replace, new FixedButton(this.run, aim, emit, () => ({ type: "submit", text: this.input.value }))];
     const segments = MODES.map(({ mode, key }) => {
       const button = el("button", { type: "button", class: "segment" }, [icon(mode), el("span")]);
       button.addEventListener("click", () => emit({ type: "setMode", mode }));
@@ -1704,9 +1744,9 @@ class Panel {
     setShown(this.keyTrouble, line !== "");
   }
 
-  private updateSetupBanner(state: OverlayState, demo: boolean, t: OnboardingText): void {
+  private updateSetupBanner(state: OverlayState, t: OnboardingText): void {
     const gaps = state.setupGaps;
-    const show = !demo && hasSetupGaps(gaps) && !isRunning(state.phase) && state.phase !== "confirm";
+    const show = showsSetupGaps(state);
     setShown(this.setupBanner, show);
     if (!show) return;
     const perms = listed([
@@ -1746,6 +1786,7 @@ class Panel {
     this.updateTurns(state);
     this.updateNow(state, labels);
     this.askButtons.look();
+    for (const button of this.startButtons) button.settle();
     this.bringIntoView(state);
   }
 
@@ -1756,7 +1797,9 @@ class Panel {
   private bringIntoView(state: OverlayState): void {
     const { phase, confirm, task } = state;
     if (phase === "confirm" && confirm !== null) {
-      const show = confirm.unseenYes > 0 ? () => this.showMore() : () => this.scrollTo(this.ask);
+      // A panel that just opened shows it from where it begins: paging on at once would pass over its first page unseen.
+      const more = confirm.unseenYes > 0 && this.broughtFor !== "";
+      const show = more ? () => this.showMore() : () => this.scrollTo(this.ask);
       this.bringOnce(`${confirm.id} ${confirm.picture} ${confirm.unseenYes}`, show);
     } else if (phase === "failed") this.bringOnce(`failed ${task}`, () => this.scrollTo(this.result));
     else this.broughtFor = "";
@@ -1936,7 +1979,7 @@ class Panel {
     setText(this.demoSwitch, t.switchRealModel);
     setShown(this.demoSwitch, !state.demoForced);
     setShown(this.demoBanner, demo && !isRunning(state.phase) && state.phase !== "confirm");
-    this.updateSetupBanner(state, demo, t);
+    this.updateSetupBanner(state, t);
     this.updateKeyTrouble(state);
     this.fillStarters(state.uiLocale);
     this.updateStarters(state);

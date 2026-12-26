@@ -67,7 +67,7 @@ screen stream helper, the runtime, a first frame from the stream, `openskydive -
 removes it again. It asks for your password twice. It passes when it ends with "Installed, checked and removed".
 
 ```bash
-DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.3.2_arm64.deb
+DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.3.3_arm64.deb
 ```
 
 The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it in
@@ -100,6 +100,18 @@ Each of these builds is also installed over the last release (`qa/update/`), on 
 
 They do not see the warnings of Gatekeeper, SmartScreen or Smart App Control, nor a permission dialog: check those by
 hand.
+
+## Compare a version with the last release
+
+The workflow `release-check` runs six demo tasks (calculator, long calculation, form, export, whiteboard, inbox) with the
+last release and with a commit on `main`, in turn on one hosted Linux machine. It fails when the commit has fewer right
+runs, takes more than 30 % longer, or needs more than two additional model calls in a task, twice in a row. Start it before
+you tag a release: `gh workflow run release-check.yml`, with `-f commit=<commit>` for an older commit and `-f items=calc` for
+one task. The run's summary shows every time and the cost.
+
+It uses the real model and costs money. Set it up once: in **Settings → Environments**, make `release-check`, limit it to
+the branch `main`, and add an OpenRouter key with a spending limit as the secret `OPENROUTER_API_KEY`. A run sends the
+demo pages' made-up contents to OpenRouter.
 
 ## Sign Mac releases as one app
 

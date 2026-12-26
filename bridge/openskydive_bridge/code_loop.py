@@ -40,6 +40,7 @@ import builtins
 import contextvars
 import logging
 import re
+from collections import Counter
 from typing import Any, Awaitable, Callable
 
 from .gate import INPUT_METHODS, is_input
@@ -298,7 +299,37 @@ def _same_each_turn(call: ast.Call, varying: set[str]) -> bool:
     return "*" not in varying and not (_names(call) & varying)
 
 
-def _as_done(call: ast.Call) -> object:
+def _kept_places(tree: ast.AST) -> dict[str, ast.expr]:
+    """The names the code gives one value, once, that is a written point: ``p = (830, 298)``, ``p = app.point((830, 298))``."""
+    stored = Counter(n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+    return {node.targets[0].id: node.value for node in ast.walk(tree) if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name) and stored[node.targets[0].id] == 1 and _is_written_point(node.value)}
+
+
+def _is_written_point(value: ast.expr) -> bool:
+    match value:
+        case ast.Call(func=ast.Attribute(attr="point"), args=[place], keywords=[] | [ast.keyword(value=ast.Constant())]):
+            return _is_written_point(place)
+        case ast.Tuple(elts=parts):
+            return all(isinstance(part, ast.Constant) for part in parts)
+    return False
+
+
+def _written_place(value: ast.expr, kept: dict[str, ast.expr], clicked: ast.expr) -> ast.expr:
+    """The point itself, for a name that keeps one or for ``app.point(...)`` in a click of the same ``app``. A point of
+    another app is another place, and Computer takes a bare pair in other units than ``computer.point(...)``."""
+    match value:
+        case ast.Name(id=name) if name in kept:
+            return _written_place(kept[name], {}, clicked)
+        case ast.Call(func=ast.Attribute(value=owner, attr="point"), args=[place], keywords=windows) if (
+                ast.unparse(owner) == ast.unparse(clicked) != "computer"):
+            pair = _written_place(place, kept, clicked)
+            if isinstance(pair, ast.Tuple) and [k.arg for k in windows] in ([], ["window"]):
+                return ast.Tuple([*pair.elts, *(k.value for k in windows)], ast.Load())
+    return value
+
+
+def _as_done(call: ast.Call, kept: dict[str, ast.expr]) -> object:
     """What to compare a call by: as it is written, but for a click the same for each way to write it. An app's click takes
     its place and its option in either order, by position or as ``at=`` and ``options=`` (driver patch 0055), and None as
     an option is none. For another action the order counts: ``drag(a, b)`` and ``drag(b, a)`` go there and back."""
@@ -306,11 +337,11 @@ def _as_done(call: ast.Call) -> object:
         return ast.dump(call)
     given = [("", value) for value in call.args]
     given += [("" if k.arg in ("at", "options") else str(k.arg), k.value) for k in call.keywords]
-    return ast.dump(call.func), sorted((name, ast.dump(value)) for name, value in given
+    return ast.dump(call.func), sorted((name, ast.dump(_written_place(value, kept, call.func.value))) for name, value in given
                                        if name or not (isinstance(value, ast.Constant) and value.value is None))
 
 
-def _repeats_in_sequence(body: list[ast.stmt]) -> bool:
+def _repeats_in_sequence(body: list[ast.stmt], kept: dict[str, ast.expr]) -> bool:
     """Whether a list of statements clicks the same way twice in a row: the same call written again with no read and
     no other input between them (``app.click(at=p)`` seven times). Each branch of an if, a try or a with is a list of
     its own, and a statement of that kind between two clicks counts as something between them: an if/else or a retry
@@ -325,7 +356,7 @@ def _repeats_in_sequence(body: list[ast.stmt]) -> bool:
                        key=lambda n: (n.lineno, n.col_offset))
         for call in calls:
             if _acts(call):
-                written = _as_done(call)
+                written = _as_done(call, kept)
                 if written == last:
                     return True
                 last = written
@@ -348,8 +379,8 @@ def tree_clicks_repeatedly(tree: ast.AST) -> bool:
     - a while loop that clicks: its turns cannot be told apart;
     - a function that clicks and reaches itself;
     - a function of the code's own that clicks, called twice with the same arguments (``add()`` seven times);
-    - the same click written again with no read or other input between (an if/else, a try/except retry and a click,
-      a key, a click are not repeats).
+    - the same click written again, also with other names for the same written point, with no read or other input between
+      (an if/else, a try/except retry and a click, a key, a click are not repeats).
 
     Not a check of each click: code that clicks once a call, or differently each time, still clicks what is under
     the point when it runs."""
@@ -379,7 +410,8 @@ def tree_clicks_repeatedly(tree: ast.AST) -> bool:
             calls[key] = calls.get(key, 0) + 1
             if calls[key] > 1:
                 return True
-    return any(_repeats_in_sequence(body) for node in ast.walk(tree)
+    kept = _kept_places(tree)
+    return any(_repeats_in_sequence(body, kept) for node in ast.walk(tree)
                for body in (getattr(node, field, None) for field in ("body", "orelse", "finalbody"))
                if isinstance(body, list) and body and isinstance(body[0], ast.stmt))
 
@@ -447,8 +479,9 @@ CLEARED_SAID = ("Note: the computer_use worker was reset before this call (after
                 "task): Python variables, functions and imports from earlier calls are gone; define again what the "
                 "code uses.")
 # After a task that ended as usual, whose worker is kept for the next one.
-NAMES_GONE_SAID = ("Note: Python variables, functions and imports from before this request are gone; define again what the "
-                   "code uses. App, window and element numbers you were given are as they were.")
+NAMES_GONE = ("Note: Python variables, functions and imports from before this request are gone; define again what the "
+              "code uses.")
+NAMES_GONE_SAID = f"{NAMES_GONE} App, window and element numbers you were given are as they were."
 # A reset the driver did not confirm (review 12-18: it was silent): the model is told with its next call, the user
 # with the task's summary, and the next call first tries the reset again.
 NOT_CLEARED_SAID = ("Note: the driver did not confirm that the computer_use worker was reset (after a pause, a stop "
@@ -665,6 +698,7 @@ class Worker:
         self._keeps = True  # False once Private mode was chosen: nothing read before stays (``let_go``)
         self._due = False  # to be reset when the call under way ends
         self._names_gone = False  # after ``end_task``, not yet said to the model
+        self.windows_left_out = False  # the model of this task no longer has the windows of the ones before it
         self._newest: object | None = None  # the newest reset asked for: only it can confirm that the worker is a new one
         self._started = 0  # calls started in this worker, to tell whether one ran while a reset was under way
         self.idle = False  # the reset under way ends a worker no task used (driver_warm.py): the model is told nothing
@@ -724,9 +758,14 @@ class Worker:
         self._keeps = True
 
     def names_gone(self) -> bool:
-        """Whether the model is still to be told that its names are gone (NAMES_GONE_SAID), once."""
+        """Whether the model is still to be told that its names are gone (``names_note``), once."""
         gone, self._names_gone = self._names_gone, False
         return gone
+
+    def names_note(self) -> str:
+        """What it is told of them. Where the windows that its numbers came from were left out of the conversation
+        (earlier_tasks.py), that note says what holds for the numbers, so this one does not."""
+        return NAMES_GONE if self.windows_left_out else NAMES_GONE_SAID
 
     async def reset(self) -> Any:
         """The driver's reset, as ``limited`` asks for it: a worker it reset is fresh, and the imports earlier calls
@@ -827,7 +866,7 @@ class Worker:
             self._told_model = True
             return NOT_CLEARED_SAID
         if not self._cleared:
-            return NAMES_GONE_SAID if self.names_gone() else None
+            return self.names_note() if self.names_gone() else None
         self._cleared = False
         return CLEARED_SAID
 

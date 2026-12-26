@@ -64,6 +64,10 @@ Updates → *Check for updates*.
   another agent uses openSkydive through MCP, close that agent first.
 - **Download** opens the installer in the browser. Install it as you did the first one.
 
+The first time a newer version starts, Settings opens on **Updates** and names the version, the shortcut that opens the
+bar and a link to what changed. That is also so after you install the version by hand. When something is still missing
+for a task, the setup window opens instead.
+
 You see **Install and restart** on an Apple silicon Mac and on Windows x64, when the release has signed update files.
 A Mac app that you opened from the disk image shows only **Download**: move it to Applications first. On Linux,
 install the new `.deb` as you did the first one. When the download or its check fails, the page says why and your
@@ -97,7 +101,7 @@ and skips any you already have:
 1. **Permissions.** Accessibility and Screen Recording. The window opens System Settings at the right place;
    turn on **Jiuwen CUA**, the helper openSkydive sees and clicks through. The window moves on by itself once
    each permission is on.
-2. **A model.** Pick any [provider](models.md), enter a model ID and paste its key, which goes to the system keychain.
+2. **A model.** Pick any [provider](models.md), enter a model ID and paste its key, which goes to the system keychain. With a [ChatGPT plan](chatgpt-plan.md), sign in instead.
    OpenRouter with `qwen/qwen4-35b-a3b` is filled in. The window skips this step when that provider's key is
    already in your shell profile, such as `OPENROUTER_API_KEY`.
 
@@ -137,6 +141,11 @@ upgrade to rebuild the Windows helper.
 `Set-ExecutionPolicy -Scope Process Bypass -Force` lets this PowerShell window run the script. SmartScreen warns
 on first run because the installer is unsigned. Choose More info → Run anyway. [Smart App Control](#smart-app-control-on-windows)
 may also block an app you build yourself, because it is unsigned.
+
+- **ARM64.** Windows on ARM is not supported: the app and its driver are built for x64 only.
+- **Blur.** The blur behind the bar needs Windows 11. On Windows 10 the bar has a plain dark background.
+- **Windows N and Windows Server.** They do not have the Windows component that openSkydive records your voice with
+  (Voice Capture DSP). On Windows N, install the Media Feature Pack in Settings → Optional features.
 
 ### Linux
 

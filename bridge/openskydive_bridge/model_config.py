@@ -39,6 +39,13 @@ _DIALECTS = {"openrouter": OPENROUTER_PROFILE, "deepseek": "deepseek"}
 # Provider google is reached through gemini_client.GeminiOpenAIClient, openJiuwen's OpenAI client that sends each
 # tool call's thought signature back: Gemini 3 and 4 refuse the next call without it (issue 240).
 GEMINI_CLIENT = "GeminiOpenAI"
+# A person's ChatGPT plan, through chatgpt_client.ChatGPTClient. Its token comes from the app (plan_access.py) and goes to this
+# address alone: no gateway, no other server and no key.
+CHATGPT = "chatgpt"
+CHATGPT_CLIENT = "ChatGPTPlan"
+CHATGPT_BASE = "https://api.openai.com/v1"
+CHATGPT_EFFORT = "low"
+CHATGPT_TOKEN_VARIABLE = "OPENSKYDIVE_CHATGPT_TOKEN"  # for the setup check alone: a task asks the app for its token (plan_access.py)
 # Provider anthropic is reached through openJiuwen's Anthropic client (the Messages API), which marks the
 # tools, the system prompt and the conversation for prompt caching: each step's call then reads the long
 # unchanged prefix from the cache.
@@ -74,7 +81,7 @@ _PROVIDERS: Mapping[str, tuple[str, str | None]] = {
 }
 CUSTOM = "custom"
 # Every variable that may hold a model key the bridge is given.
-KEY_VARIABLES = ("DASHSCOPE_API_KEY", "OPENSKYDIVE_LIVE_CHAT_API_KEY", *(key for listed in _LISTED if (key := listed["keyVariable"]) is not None))
+KEY_VARIABLES = ("DASHSCOPE_API_KEY", "OPENSKYDIVE_LIVE_CHAT_API_KEY", CHATGPT_TOKEN_VARIABLE, *(key for listed in _LISTED if (key := listed["keyVariable"]) is not None))
 
 
 class ConfigError(ValueError):
@@ -161,6 +168,8 @@ def _custom(model: str, env: Mapping[str, str]) -> ModelSettings:
 
 
 def resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings:
+    if provider.strip().lower() == CHATGPT:
+        return ModelSettings(api_base=CHATGPT_BASE, api_key_env=None, model=model, provider=CHATGPT, client_provider=CHATGPT_CLIENT)
     return replace(_resolve(provider, model, env), provider=provider.strip().lower())
 
 
@@ -233,10 +242,15 @@ NOTHING_ASKED = ("", "")
 def reasoning_request(settings: ModelSettings, env: Mapping[str, str]) -> dict[str, dict[str, str]]:
     """The reasoning effort to ask of the model, from OPENSKYDIVE_REASONING: through OpenRouter's own field, the same
     for every model it serves. Unset asks what ``FAST`` has for the model; "default" or an unknown value asks nothing; other
-    providers are asked nothing (direct Anthropic keeps its thinking settings)."""
-    if settings.provider != "openrouter":
-        return {}
-    effort = ((env.get(REASONING_VARIABLE) or "").strip() or FAST.get(settings.model, NOTHING_ASKED)[0]).lower()
+    providers are asked nothing (direct Anthropic keeps its thinking settings). A ChatGPT plan's address takes the same field."""
+    match settings.provider:
+        case "openrouter":
+            usual = FAST.get(settings.model, NOTHING_ASKED)[0]
+        case "chatgpt":
+            usual = CHATGPT_EFFORT
+        case _:
+            return {}
+    effort = ((env.get(REASONING_VARIABLE) or "").strip() or usual).lower()
     return {"reasoning": {"effort": effort}} if effort in REASONING_EFFORTS else {}
 
 

@@ -685,6 +685,92 @@ async def test_a_call_of_the_last_task_is_not_asked_for_in_the_next_one_on_the_s
         assert len(server.sessions) == 1 and "came too late" not in server.last.turns[-1].text
 
 
+# --- a reply that says the task is over and talks on ------------------------------------------------------------
+TALKS_ON = [step for n in range(10) for step in (_Later(0.1), Say(f" word {n}"))]  # a second of speech that nobody hears
+
+
+async def _took(asking):
+    began = asyncio.get_running_loop().time()
+    return await asking, asyncio.get_running_loop().time() - began
+
+
+async def test_a_finish_ends_the_reply_though_the_model_talks_on():
+    """Live, 2026-12-22: in 3 of 26 task endings the model spoke 4.2 to 4.5 s after its finish, and the task waited."""
+    talks = [Say("The sum"), Call("finish", {"answer": "It is 11."}), *TALKS_ON, asyncio.Event()]
+    async with gemini(Model(talks, [Call("open")])) as server:
+        brain = await hands_on(session_on(server))
+        reply, took = await _took(ask(brain))
+        assert [(c["name"], c["args"]) for c in reply.calls] == [("finish", {"answer": "It is 11."})]
+        assert one_session.SPEAKS_S <= took < 0.9
+        assert [c["name"] for c in (await ask(brain, "Not finished yet.")).calls] == ["open"]  # the next turn gets its own
+        assert server.last.cuts == 1 and not server.wrong
+
+
+@pytest.mark.parametrize("steps, named", [
+    ([Call("finish"), *TALKS_ON[:4], Call("click")], ["finish", "click"]),  # soon after the finish, before the talk counts
+    ([Call("click"), *TALKS_ON], ["click"]),
+    ([Call("finish"), Call("click"), *TALKS_ON], ["finish", "click"])])
+async def test_a_reply_with_an_action_is_waited_for_to_its_end(steps, named):
+    async with gemini(Model(steps)) as server:
+        reply = await ask(await hands_on(session_on(server)))
+        assert [c["name"] for c in reply.calls] == named and reply.input_tokens == 1000
+
+
+async def test_an_action_called_long_after_the_finish_is_refused_and_logged_and_no_later_task_is_asked_for_it(monkeypatch, caplog):
+    _nothing_is_cut(monkeypatch)
+    async with gemini(Model([Call("finish"), *TALKS_ON, Call("click")], [Call("open")])) as server:
+        brain = await hands_on(session_on(server))
+        assert [c["name"] for c in (await ask(brain)).calls] == ["finish"]
+        await until(lambda: "c1" in server.last.answers)
+        assert server.last.answers["c1"]["response"]["result"] == one_session.TOO_LATE
+        assert [r.getMessage() for r in caplog.records if "after finish" in r.getMessage()] == ["Not run, as it came after finish: click"]
+        assert [c["name"] for c in (await ask(brain, "What time is it")).calls] == ["open"]
+        assert "came too late" not in server.last.turns[-1].text
+
+
+async def test_a_finish_sent_twice_is_answered_once_also_when_its_reply_was_ended(monkeypatch):
+    _nothing_is_cut(monkeypatch)
+    async with gemini(Model([Call("finish", id="x"), *TALKS_ON, Call("finish", id="x")])) as server:
+        brain = await hands_on(session_on(server))
+        assert (await ask(brain)).calls
+        await until(lambda: not brain.link.owed)
+        await settle()
+        assert server.last.answers["x"]["response"]["result"] == one_session.TAKEN and not server.wrong
+
+
+async def test_the_price_of_a_reply_ended_at_its_finish_is_counted_once(monkeypatch):
+    _nothing_is_cut(monkeypatch)
+    each = (1000 * 0.75 + 10 * 4.5) / 1e6
+    async with gemini(Model([Call("click")], [Call("finish"), *TALKS_ON], [Call("open")])) as server:
+        brain = await hands_on(session_on(server))
+        assert (await ask(brain)).usd == pytest.approx(each)
+        assert (await ask(brain)).usd == pytest.approx(each)  # its price has not come: as much as the reply before it
+        server.usage = {"promptTokenCount": 3000}
+        await until(lambda: not brain.link.owed)
+        assert (await ask(brain)).usd == pytest.approx((2 * 3000 * 0.75) / 1e6 - each)  # what it did cost, and this one
+
+
+@pytest.mark.parametrize("second", [[Call("finish")], [Say("Well"), *TALKS_ON]])  # ends by itself, or talks with no call
+async def test_no_price_is_guessed_for_a_reply_that_did_not_end_at_its_finish(monkeypatch, second):
+    _nothing_is_cut(monkeypatch)
+    each = (1000 * 0.75 + 10 * 4.5) / 1e6
+    async with gemini(Model([Call("click")], second, [Call("open")])) as server:
+        brain = await hands_on(session_on(server))
+        spent = (await ask(brain)).usd + (await ask(brain)).usd
+        assert spent == pytest.approx(2 * each if second[0] == Call("finish") else each)
+        await until(lambda: not brain.link.owed)
+        assert spent + (await ask(brain)).usd == pytest.approx(3 * each)
+
+
+async def test_a_brain_that_opens_again_knows_what_the_last_reply_cost():
+    async with gemini(Model([Call("click")], [Call("finish"), *TALKS_ON])) as server:
+        session = session_on(server)
+        brain = await hands_on(session)
+        cost = (await ask(brain)).usd
+        await brain.close()
+        assert (await ask(await hands_on(session))).usd == pytest.approx(cost) and cost
+
+
 async def test_a_note_s_late_finish_does_not_end_the_task_when_the_connection_could_not_be_renewed(monkeypatch):
     _nothing_is_cut(monkeypatch)
     note = [Say("Half is"), _Later(0.35), Say(" done"), _Later(0.3), Call("finish", {"answer": "Half is done"})]

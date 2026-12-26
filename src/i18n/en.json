@@ -1,5 +1,24 @@
 {
   "onboarding": {
+    "chatgpt": {
+      "continue": "Continue with ChatGPT",
+      "about": "Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.",
+      "another": "Use another account",
+      "waiting": "Finish signing in in your browser.",
+      "cancel": "Cancel",
+      "using": "Using ChatGPT plan",
+      "saveToUse": "Signed in. Choose {save} to run tasks on your plan.",
+      "liveRuns": "Signed in. {live} runs your tasks now. To run them on your plan, choose {save}, then Use in Settings → Models.",
+      "as": "Signed in as {email}",
+      "planOff": "You are signed in, but openSkydive may not use your plan.",
+      "usage": "Manage usage",
+      "signOut": "Sign out",
+      "signingOut": "Signing out…",
+      "first": "You're using your ChatGPT plan",
+      "gotIt": "Got it",
+      "unconfirmed": "You are signed out here. OpenAI did not confirm it. You can also disconnect openSkydive in ChatGPT's settings.",
+      "modelsUnread": "Could not read the models of your plan: {why}"
+    },
     "stepLabels": {
       "start": "Choose",
       "connect": "Connect",
@@ -43,7 +62,7 @@
     "startLead": "openSkydive uses an AI model to read your screen and decide each step. You can change it at any time in Settings → Models.",
     "cloudCard": {
       "name": "Cloud model",
-      "about": "A provider runs the model. You connect with an API key."
+      "about": "A provider runs the model. You connect with an API key or your ChatGPT plan."
     },
     "ownCard": {
       "name": "Your own model",
@@ -60,8 +79,13 @@
     "connect": "Connect",
     "tryAgain": "Try again",
     "connectNote": "Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.",
+    "connectNotePlan": "Connect saves this and sends the model one short request, which uses a little of your plan. No audio or screenshot is sent.",
     "savedTesting": "{model} saved. Testing the connection…",
     "otherProvider": "Other provider",
+    "planNotYet": "Not available yet",
+    "planOptionNotYet": "{name} (not available yet)",
+    "plansNotYet": "Claude and Gemini plans can't be used yet. Ideas and news: {link}",
+    "repository": "openSkydive on GitHub",
     "otherServer": "Other server",
     "keyFound": "Key found",
     "checkAgain": "Check again",
@@ -75,6 +99,7 @@
     "addModel": "Add a model or change a key",
     "liveModels": "Live models (experimental)",
     "clickHelper": "Click helper on this computer (fast local model)",
+    "aboutClickHelper": "Finds things on the screen for the agent, such as “the blue button”. It mainly speeds up repeated clicking. It is optional and runs on this computer without a server.",
     "checkWholeSetup": "Check the whole setup",
     "ollamaPull": "To download the model, run this where Ollama runs, then try again: {command}",
     "readyTitle": "You're set",
@@ -143,7 +168,7 @@
     "demoSavedBanner": "Demo mode · Plays a scripted walkthrough without clicking.",
     "demoForcedBanner": "Demo mode (--demo) · Restart without --demo or unset OPENSKYDIVE_FAKE to run a real model.",
     "switchRealModel": "Switch to real model",
-    "setupNeededModel": "Missing a task model or API key for real tasks.",
+    "setupNeededModel": "Missing a task model, an API key or a ChatGPT sign-in for real tasks.",
     "setupNeededPermissions": "Missing macOS permission: {names}.",
     "setupNeededBoth": "Missing a task model and macOS permission ({permissions}).",
     "openModels": "Open Models",
@@ -321,7 +346,9 @@
         "other": "Show all {count} steps"
       },
       "earlyYes": "Not allowed yet: the whole question was not in view. Read it, then say yes again or press {allow}",
-      "earlyYesNoPicture": "Not allowed: the question's picture cannot be shown. Say no or press Skip"
+      "earlyYesNoPicture": "Not allowed: the question's picture cannot be shown. Say no or press Skip",
+      "yesBehindWords": "Not allowed yet: your new instruction is still on its way to the agent. Say yes again in a moment",
+      "yesPaused": "Not allowed yet: the task is paused. Say “continue”, then answer the question"
     },
     "model": {
       "gemini": "Streaming · Gemini Live",
@@ -588,6 +615,7 @@
     "tryAgain": "{reason} Turn the mic off and on, or reopen the bar, to try again. You can type instead.",
     "tryingAgain": "{reason} Not listening, trying again…",
     "keepsStopping": "Dictation keeps stopping.",
+    "notConnected": "The speech service did not accept dictation’s connection. This can happen while the internet works.",
     "errors": {
       "not-allowed": "Dictation may not use the microphone. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone, and allow the microphone if openSkydive asks for it.",
       "service-not-allowed": "The speech service of this system refused dictation.",
@@ -831,11 +859,18 @@
       "cancel": "Cancel",
       "install": "Install and restart",
       "download": "Download",
+      "updated": {
+        "title": "Updated to {version}",
+        "ready": "openSkydive is ready. Press {keys} to open it.",
+        "readyNoKey": "openSkydive is ready.",
+        "whatsNew": "See what's new"
+      },
       "daily": {
         "label": "Check for updates",
         "help": "Asks GitHub once a day for the latest release. Nothing is installed until you click."
       }
     },
+    "checkPromptPlan": "Saved (connection not tested). Run a live connection test to try the model on your plan.",
     "checkPrompt": "Saved (connection not tested). Run a live connection test to verify your key and model ID.",
     "realtime": {
       "gemini-live": {
@@ -898,6 +933,11 @@
         "set": "Model: {model}",
         "problem": "Model: {model}: {problem}",
         "fix": "Pick a model in Settings → Models."
+      },
+      "plan": {
+        "ready": "ChatGPT plan: signed in",
+        "problem": "ChatGPT plan: {why}",
+        "fix": "Choose Continue with ChatGPT in {item}."
       },
       "key": {
         "notNeeded": "Model key: {provider} needs none",
@@ -982,6 +1022,18 @@
       "noKeyPage": "No key page is listed for {provider}.",
       "failed": "Could not open {url}: {error}",
       "gitHub": "Could not open GitHub: {error}"
+    },
+    "chatgpt": {
+      "signedOut": "You are not signed in to ChatGPT.",
+      "planOff": "You are signed in to ChatGPT, but plan use is off for openSkydive.",
+      "noAnswer": "The sign-in helper of openSkydive gave no answer. Try again.",
+      "notOpened": "openSkydive could not open your browser.",
+      "keychainRefused": "macOS did not let openSkydive use your saved ChatGPT sign-in. Try again, and choose Always Allow when it asks.",
+      "keychain": "openSkydive could not use the system keychain for your ChatGPT sign-in. Unlock the keychain, start openSkydive from the desktop, not from a remote session, and try again.",
+      "damaged": "The ChatGPT sign-in in your keychain is damaged. Sign in again.",
+      "notDeleted": "Part of your ChatGPT sign-in is still in the keychain. Choose Sign out again.",
+      "noLock": "openSkydive could not write to its settings folder. Check the folder's permissions and the free disk space, then try again.",
+      "notSaved": "openSkydive renewed your ChatGPT sign-in and could not save it in the system keychain. Sign in again."
     },
     "keys": {
       "addressFirst": "Enter the server's address before its key.",
