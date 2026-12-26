@@ -151,6 +151,14 @@ def test_a_call_the_provider_cut_short_adds_no_time_and_no_cost(tmp_path):
     assert (one.model_s, one.usd, one.runs) == (0.25, 0.5, {})
 
 
+def test_a_stalled_early_call_that_is_logged_last_is_not_the_last_call(tmp_path):
+    run = {"item": "calc", "cold": False, "ok": True, "valid": True, "wall_s": 90.0, "start": 1.0, "end": 91.0}
+    calls = [{"start": 70.0, "status": 200}, {"start": 80.0, "status": 200}, {"start": 10.0, **CUT}]
+    (tmp_path / "runs.jsonl").write_text(json.dumps(run))
+    (tmp_path / "proxy.jsonl").write_text("".join(json.dumps(call) + "\n" for call in calls))
+    assert not read_pass(NEW, tmp_path, 0).runs["calc"][0].valid
+
+
 def test_the_demo_runner_knows_every_flag_it_is_given(tmp_path):
     version = Version(name="new", commit="bbb", python=Path(sys.executable), model="m")
     said = subprocess.run(command(version, ["no-such-task"], tmp_path), capture_output=True, text=True)

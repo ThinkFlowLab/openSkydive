@@ -109,7 +109,7 @@ def on_this_desktop(version: Version, items: Sequence[str], out: Path) -> int:
 
 
 def read_pass(version: Version, out: Path, exit_code: int) -> Pass:
-    calls = _lines(out / "proxy.jsonl")
+    calls = sorted(_lines(out / "proxy.jsonl"), key=lambda call: call["start"])  # a call is logged when it ends
     runs: dict[str, list[Run]] = {}
     for run in _lines(out / "runs.jsonl"):
         if run["cold"]:
