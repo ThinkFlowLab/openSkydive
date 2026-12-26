@@ -261,6 +261,8 @@ the whole sentence counts: `undo that and send it` goes to the agent.
   (bold, a link) comes back as plain text.
 - **How long:** until your next request that may act, and for at most 10 minutes. A field whose window was closed can still be put
   back within that time: open the window again and repeat it.
+- **On Windows, a browser window that another window covers whole** (in Background, say) still reports the text from before. Undo then
+  says that it is not sure, and what the agent typed there may not have been kept. Uncover the window and look.
 - When the last request typed nothing, or in Dry run and Guide, the sentence goes to the agent. So does it after a task that another
   agent drove.
 
