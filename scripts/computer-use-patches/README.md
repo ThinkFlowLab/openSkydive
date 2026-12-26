@@ -125,6 +125,18 @@ Each patch's note says what it does in full. In short:
 - `0048-select-the-old-text-of-an-address-bar-before-replacing-it-on-windows.patch`: on Windows, replacing the text of an
   editor that shares its window with other controls, such as Chrome's address bar, selects the old text through the
   editor and checks it. If the old text is known to be unselected, nothing is typed and the action fails.
+- `0049-list-the-shells-own-windows-without-ui-automation-on-windows.patch`: on Windows, listing the apps finds the windows
+  that EnumWindows leaves out (Start menu, notifications) with FindWindowEx, not with UI Automation's window list, which
+  took more than a second on some computers, at every listing.
+- `0050-tell-a-closed-store-app-that-windows-keeps-suspended.patch`: on Windows, 0011's `closed=name` also finds a Store
+  app that Windows keeps suspended after it was closed (Calculator), unless it has a window on any virtual desktop.
+- `0051-open-a-desktop-icon-that-another-window-covers-on-windows.patch`: on Windows a desktop icon opens while a window
+  covers it. Its `Invoke.Invoke` selects that icon only and posts Enter instead of using Windows' own Invoke, which fails
+  when the icon is covered. A left click or double click in a native list view puts DOWN and UP into its queue together,
+  because the list waits for UP before it answers DOWN.
+- `0052-take-window-pictures-from-the-compositor-on-windows.patch`: on Windows 10 a picture of a window no longer fails in the
+  compositor first because of the window's invisible borders. It shows the visible window only, and points on it map to the
+  pixels they show. A window that changes size is still refused. The desktop goes straight to PrintWindow.
 
 ## Adding a patch
 

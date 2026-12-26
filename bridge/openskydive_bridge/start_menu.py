@@ -28,7 +28,13 @@ _reading: threading.Thread | None = None  # a read that did not end in time
 
 
 def names(timeout_s: float) -> list[str] | None:
-    """Each installed app's name, once, in the folder's order; None when it is not Windows, or the read failed or did not
+    """Each installed app's name, once, in the folder's order; None as ``entries`` says."""
+    found = entries(timeout_s)
+    return None if found is None else list(dict.fromkeys(found))
+
+
+def entries(timeout_s: float) -> list[str] | None:
+    """The name of each entry, so a name two apps have comes twice; None when it is not Windows, or the read failed or did not
     end in ``timeout_s`` (a part of the list is not given as the list). One read at a time: while one that did not end
     is still there, None."""
     global _reading
@@ -38,18 +44,18 @@ def names(timeout_s: float) -> list[str] | None:
     stop = threading.Event()
 
     def read() -> None:
-        found: dict[str, None] = {}
+        found: list[str] = []
         try:
             for name in _read(stop):
                 if stop.is_set():
                     break
                 if name and name.strip():
-                    found[name.strip()] = None
+                    found.append(name.strip())
         except Exception as error:  # noqa: BLE001 - without the names the model is told what it was told before
             _LOG.info("Reading the installed apps failed: %s", type(error).__name__)
             answer.put(None)
             return
-        answer.put(list(found))
+        answer.put(found)
 
     _reading = threading.Thread(target=read, name="start-menu", daemon=True)  # a hung shell never holds up the exit
     _reading.start()
