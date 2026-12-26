@@ -2031,28 +2031,32 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     overlay_window::keep_passing_clicks(&ink);
     follow_compositor(&ink);
     for side in ring::SIDES {
-        let strip = tauri::window::WindowBuilder::new(app, side)
-            .title("openSkydive ring")
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .shadow(false)
-            .focused(false)
-            .focusable(false)
-            .visible_on_all_workspaces(true)
-            // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
-            .content_protected(hidden_from_capture())
-            .visible(false);
-        // On Linux a strip that is not resizable stays at least 200 pixels thick (GTK), and one built at the default
-        // 800 by 600 is pushed inside the screen's edge when placed (ring::BUILT_PX).
-        #[cfg(target_os = "linux")]
-        let strip = strip.inner_size(ring::BUILT_PX, ring::BUILT_PX).resizable(true);
-        let strip = strip.build()?;
+        let strip = build_strip(app, side)?;
         above_the_dock(&strip);
         overlay_window::keep_passing_clicks(&strip);
     }
     Ok(())
+}
+
+/// One of the screen's edges, hidden. It is built smaller than its place (ring::BUILT_PX), so that it is never seen, or
+/// pushed inside the screen's edge on Linux, at the default 800 by 600.
+pub(crate) fn build_strip(app: &AppHandle, side: &str) -> tauri::Result<Window> {
+    tauri::window::WindowBuilder::new(app, side)
+        .title("openSkydive ring")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        // On Linux a strip that is not resizable stays at least 200 pixels thick (GTK).
+        .resizable(cfg!(target_os = "linux"))
+        .inner_size(ring::BUILT_PX, ring::BUILT_PX)
+        .shadow(false)
+        .focused(false)
+        .focusable(false)
+        .visible_on_all_workspaces(true)
+        // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
+        .content_protected(hidden_from_capture())
+        .visible(false)
+        .build()
 }
 
 /// Tells the bar's page where the pointer is: the small bar never has the keyboard.
@@ -2094,13 +2098,23 @@ fn show_ring(app: &AppHandle, next: Ring) {
     let rects = ring::strips(at.x, at.y, size.width, size.height, screen.scale_factor());
     for (strip, rect) in strips.iter().zip(rects) {
         let _ = strip.set_background_color(Some(color.into()));
-        if !strip.is_visible().unwrap_or(false) {
-            let _ = overlay_window::show_passing_clicks(strip);
-        }
-        // Placed once it is up: at this level, showing it moves it off the top of the screen.
+        show_strip(strip, rect);
+    }
+}
+
+pub(crate) fn show_strip(strip: &Window, rect: ring::Rect) {
+    let place = || {
         let _ = strip.set_position(PhysicalPosition::new(rect.x, rect.y));
         let _ = strip.set_size(PhysicalSize::new(rect.w, rect.h));
+    };
+    if cfg!(windows) {
+        place();
     }
+    if !strip.is_visible().unwrap_or(false) {
+        let _ = overlay_window::show_passing_clicks(strip);
+    }
+    // Also once it is up: at this level, showing it on a Mac moves it off the top of the screen.
+    place();
 }
 
 fn show_ink(ink: &Window) -> tauri::Result<()> {
