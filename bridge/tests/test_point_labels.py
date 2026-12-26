@@ -147,14 +147,6 @@ async def test_repro_the_counter_s_paid_button_is_asked_about_before_it_is_click
     assert page.pressed == ["+ 加一件"] * 3
 
 
-async def test_a_yes_lets_the_click_go():
-    page = Page("Pay $30")
-    overlay, question = await until_asked(PageAgent(page, LOOK, CLICK))
-    await overlay.send("answer", task="t1", id=question.fields["id"], allow=True)
-    await overlay.until("done")
-    assert page.pressed == ["Pay $30"]
-
-
 @pytest.mark.parametrize("label", ["+ 加一件", "Next", "7"])
 async def test_a_harmless_text_asks_nothing(label):
     """The page also shows "Delete all", away from the point."""
@@ -163,14 +155,15 @@ async def test_a_harmless_text_asks_nothing(label):
     assert question is None and page.pressed == [label] and page.reads == 1
 
 
-async def test_a_text_that_became_risky_while_the_question_was_open_is_not_clicked(monkeypatch):
+@pytest.mark.parametrize("later, pressed", [("Pay $30", ["Pay $30"]), ("Pay $300", [])])
+async def test_a_yes_lets_the_click_go_unless_the_text_changed_while_the_question_was_open(monkeypatch, later, pressed):
     monkeypatch.setattr(real_agent, "RECHECK_AFTER", 0.0)
     page = Page("Pay $30")
     overlay, question = await until_asked(agent := PageAgent(page, LOOK, CLICK))
-    page.labels = ["Pay $300"]
+    page.labels = [later]
     await overlay.send("answer", task="t1", id=question.fields["id"], allow=True)
     await overlay.until("done")
-    assert page.pressed == [] and "changed from 'Pay $30' to 'Pay $300'" in agent.notes[0]
+    assert page.pressed == pressed and ["changed from 'Pay $30' to 'Pay $300'" in note for note in agent.notes] == [True] * (not pressed)
 
 
 async def test_a_counter_that_goes_on_counting_is_clicked(monkeypatch):
@@ -191,12 +184,6 @@ async def test_a_window_that_is_not_the_one_in_the_model_s_picture_is_not_clicke
     assert question is None and page.pressed == [] and agent.notes == [point_labels.MOVED]
 
 
-async def test_with_no_picture_given_nothing_is_read_and_the_driver_decides():
-    page = Page("Pay $30")
-    await until_asked(PageAgent(page, CLICK))
-    assert page.reads == 0
-
-
 @pytest.mark.parametrize("broken", [{"fails": True}, {"texts": False}])
 async def test_a_text_that_cannot_be_read_leaves_the_call_as_it_was_judged(broken):
     page = Page("Pay $30")
@@ -205,21 +192,15 @@ async def test_a_text_that_cannot_be_read_leaves_the_call_as_it_was_judged(broke
     assert question is None and page.pressed == ["Pay $30"]
 
 
-async def test_linux_without_text_recognition_takes_no_picture(monkeypatch):
-    monkeypatch.setattr(real_agent.sys, "platform", "linux")
-    page = Page("Pay $30")
-    await until_asked(PageAgent(page, LOOK, CLICK))
-    assert page.reads == 0
-
-
-async def test_linux_with_text_recognition_of_its_own_reads_the_picture(monkeypatch):
+@pytest.mark.parametrize("recognizes", [True, False])
+async def test_linux_reads_the_picture_only_with_text_recognition_of_its_own(monkeypatch, recognizes):
     line = {"text": "Pay $30", "rect": {"x": 800, "y": 288, "width": 60, "height": 20}}
     monkeypatch.setattr(real_agent.sys, "platform", "linux")
-    monkeypatch.setattr(real_agent, "recognizer", lambda: lambda image: {"source": "test", "lines": [line]})
+    monkeypatch.setattr(real_agent, "recognizer", lambda: (lambda image: {"source": "test", "lines": [line]}) if recognizes else None)
     page = Page("Pay $30")
     page.texts = False
     _, question = await until_asked(PageAgent(page, LOOK, CLICK))
-    assert question is not None and page.pressed == []
+    assert (question is not None) is recognizes and page.reads == int(recognizes)
 
 
 async def test_a_step_with_a_risky_title_is_asked_about_once():
@@ -389,9 +370,10 @@ async def test_a_text_beside_the_point_is_asked_about(label):
     assert question is not None
 
 
-async def test_a_picture_whose_window_the_driver_does_not_name_is_not_compared():
-    page = Page("Pay $30", window="unknown")
-    _, question = await until_asked(PageAgent(page, LOOK, CLICK))
+@pytest.mark.parametrize("window, codes", [("unknown", [LOOK, CLICK]), (0, [CLICK])])
+async def test_without_a_picture_whose_window_the_driver_names_nothing_is_read(window, codes):
+    page = Page("Pay $30", window=window)
+    _, question = await until_asked(PageAgent(page, *codes))
     assert question is None and page.reads == 0 and page.pressed == ["Pay $30"]
 
 
@@ -441,11 +423,8 @@ async def test_a_long_pause_before_the_read_is_no_slow_read(monkeypatch, paused_
     monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
     page = Page("+ 1", "Rush +$30")
 
-    def pause(number):
-        if number == paused_at:
-            agent._authorize._arbiter.signal(pause_button("you"))  # noqa: SLF001
-
-    agent = PageAgent(page, LOOK, CLICK, LOOK, CLICK, between=pause)
+    agent = PageAgent(page, LOOK, CLICK, LOOK, CLICK, between=lambda number: number == paused_at and
+                      agent._authorize._arbiter.signal(pause_button("you")))  # noqa: SLF001
     overlay = Overlay(agent)
     await overlay.start()
     await asyncio.sleep(0.2)

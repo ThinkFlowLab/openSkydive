@@ -551,7 +551,8 @@ class RealAgent:
         recognize = recognizer()
         if recognize is None and sys.platform.startswith("linux"):
             return None
-        return PointLabels(lambda code: self._bridge_result(code, point_labels.READ_TIMEOUT), self._pictures_of, recognize, self._mark, time.monotonic, self._leave_unchecked)
+        return PointLabels(lambda code: self._bridge_result(code, point_labels.READ_TIMEOUT), self._pictures_of, recognize,
+                           self._mark, time.monotonic, self._leave_unchecked)
 
     def _pictures_of(self, app: int | str) -> list[Seen]:
         return [] if self._authorize is self._unchecked_task else self._pictures.of(app, self.session)
