@@ -1753,7 +1753,7 @@ def test_a_click_by_number_after_a_missed_point_is_not_taken_for_missed():
     ask(b, history)
     for call_id in ("c1", "c2", "c3"):
         history += result(call_id, DONE, pic)
-        reply = ask(b, history)
+        reply = unanswered(b, history, pic)
     assert reply.text == "Done"
 
 
@@ -1765,7 +1765,7 @@ def test_a_point_that_missed_in_three_groups_may_still_be_clicked_alone():
     ask(b, history)
     for call_id in ("c1", "c2~1~g", "c3~1~g", "c4~1~g"):
         history += result(call_id, DONE, pic)
-        reply = ask(b, history)
+        reply = unanswered(b, history, pic)
     assert reply.calls[0]["id"] == "c5"
 
 

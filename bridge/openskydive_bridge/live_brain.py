@@ -322,8 +322,8 @@ WENT_BACK = ("The window at least {seconds:g} s after that click (read for you) 
 # A run that ended before the model was told of the look at its start: what that look showed stays here (``run_over``).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
-DONE_BEFORE = ("These same actions went the same way before: repeating them does the same again. They are not run a third time before "
-               "a look.\n")
+DONE_BEFORE = ("After these same actions the window looked like this before too: repeating them does the same again. They are not run "
+               "again before a look.\n")
 _TITLES = re.compile(r"^(.*?· \d+ windows?)\b.*$", re.M)  # a title may have any mark in it, brackets too
 # Actions in one computer_use call at most: the driver stops a call after 15 s and resets its worker, and a touch of
 # the mouse or keyboard pauses the task only between calls, so a call stays short (a few seconds).
