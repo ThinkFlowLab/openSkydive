@@ -105,6 +105,21 @@ def test_on_windows_the_model_is_told_to_type_a_whole_entry_and_not_to_click_its
         assert "type the whole entry" not in mode_preamble(mode)
 
 
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
+@pytest.mark.parametrize("background", ("0", "1"))
+def test_on_windows_the_model_is_told_to_save_a_new_text_file_from_notepad(monkeypatch, platform, told, background):
+    """(Windows 12-26) Made in File Explorer, a file took 122 to 199 s: its hidden ending gave deme.txt.txt."""
+    monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
+    monkeypatch.setenv("OPENSKYDIVE_BACKGROUND_INPUT", background)
+    prompt = mode_preamble("act")
+    assert ("create a plain text file in Notepad" in prompt) is told
+    assert ("full path" in prompt) is told
+    if told:  # a new tab, so that text the user left open there is not typed over
+        assert prompt.index("ctrl+n") < prompt.index("ctrl+s") < prompt.index("full path")
+    for mode in ("dry", "guide"):
+        assert "Notepad" not in mode_preamble(mode)
+
+
 def test_the_plan_the_windows_prompt_describes_runs_without_a_question_about_the_focus():
     from openskydive_bridge.plan_steps import read_plan, unchecked_then_focus
 

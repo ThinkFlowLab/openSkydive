@@ -59,7 +59,14 @@ _TYPE_WHOLE = (
     "expect screen_change. Click on-screen keys only for what no character types, or after a read showed that typed "
     "characters did not arrive. "
 )
-_WINDOWS_BATCH = _TYPE_WHOLE + _BATCH + (
+# File Explorer hides a file's ending, so a file named deme.txt there became deme.txt.txt.
+_TEXT_FILE = (
+    "Unless the request says how, create a plain text file in Notepad, not in File Explorer: press ctrl+n for a new tab, "
+    "so that text already open there stays as it is, type the text, press ctrl+s, and in the dialog that opens type the "
+    "full path with its ending, such as D:\\notes.txt, as the file name and click Save. "
+    "If the dialog asks to replace a file, ask the user first. "
+)
+_WINDOWS_BATCH = _TYPE_WHOLE + _BATCH + _TEXT_FILE + (
     "Include predictable type and key steps for the same target in that plan. "
     "Stop the plan at a focus change, dialog or page load. "
 )

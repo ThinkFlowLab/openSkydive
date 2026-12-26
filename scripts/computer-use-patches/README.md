@@ -162,6 +162,9 @@ Each patch's note says what it does in full. In short:
   messages for ctrl+tab as a plain Tab. A host can name one chord with a call, as request metadata: the first press of it in
   that call goes through the real keyboard, only while that window is in front; otherwise nothing is sent. Code cannot ask for
   it. openSkydive names it for its instant commands only.
+- `0065-press-a-shortcut-in-the-app-in-front-on-windows.patch`: a shortcut such as Ctrl+S reaches a Windows app that is in
+  front, such as Notepad. The key is posted to that window only, and the driver marks its modifier as held in that window's
+  own input queue, as it already did for an app behind another.
 
 ## Adding a patch
 
