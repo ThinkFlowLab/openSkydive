@@ -188,7 +188,7 @@ class Browser:
     def quit(self) -> int:
         """Quits Chrome as a person would, which writes what it still has to its files, and says how many bookmarks it kept."""
         any_page, *_ = self._devtools.targets()
-        with contextlib.suppress(ConnectionClosed):  # it can be gone before it answers: the wait tells
+        with contextlib.suppress(ConnectionClosed, TimeoutError):  # it can be gone before it answers, or slow: the wait tells
             self._devtools.ask(any_page, "Browser.close", {})
         self._process.wait(timeout=QUITS_WITHIN_S)
         return bookmarks_in(self._profile)

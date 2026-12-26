@@ -100,9 +100,10 @@ def test_chrome_is_asked_over_its_port(port):
 class FakeChrome:
     """Chrome's windows and pages as its starts and the debugging port change them."""
 
-    def __init__(self, profile_slow: int = 0, never: str = "") -> None:
+    def __init__(self, profile_slow: int = 0, never: str = "", no_answer: Exception | None = None) -> None:
         self.starts, self.asked, self.pages, self.killed = [], [], [], 0
         self.focused, self._slow, self._never, self.quit = False, profile_slow, never, False
+        self._no_answer = no_answer  # to the request to quit
         self.pid = 99
 
     def start(self, command: list[str], **_: object) -> "FakeChrome":
@@ -131,12 +132,10 @@ class FakeChrome:
         self.asked.append((target["id"], method, params))
         if method == "Page.navigate":
             target["title"] = params["url"].rsplit("/", 1)[1]
-        if method == "Browser.close" and self._never != "quit":  # Chrome writes its bookmarks when it quits, at the latest
-            (self.profile / "Default").mkdir()
-            (self.profile / "Default/Bookmarks").write_text('{"type": "url"}', encoding="utf-8")
+        if method == "Browser.close" and self._never != "quit":
             self.quit = True
-            if self._never == "answer":
-                raise ConnectionClosedOK(None, None)
+            if self._no_answer is not None:
+                raise self._no_answer
         return {}
 
     def to_front(self, pid: int) -> None:
@@ -146,9 +145,13 @@ class FakeChrome:
         self.killed += 1
 
     def wait(self, timeout: float | None = None) -> None:
-        if timeout is not None and not self.quit:
+        if timeout is None:
+            self.killed += 10
+        elif self.quit:  # its bookmarks are in the file once it is gone, and perhaps no earlier
+            (self.profile / "Default").mkdir()
+            (self.profile / "Default/Bookmarks").write_text('{"type": "url"}', encoding="utf-8")
+        else:
             raise subprocess.TimeoutExpired("chrome", timeout)
-        self.killed += 10 if timeout is None else 0
 
 
 def opened(monkeypatch, chrome: FakeChrome) -> tuple[instant_pages.Browser, list[float]]:
@@ -189,9 +192,9 @@ def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
     assert chrome.killed == 11 and not chrome.profile.exists()
 
 
-@pytest.mark.parametrize("never", ("", "answer"))
-def test_chrome_is_closed_as_a_person_would_before_its_bookmarks_are_counted(monkeypatch, never):
-    chrome = FakeChrome(never=never)
+@pytest.mark.parametrize("no_answer", (None, ConnectionClosedOK(None, None), TimeoutError()), ids=("answers", "is gone", "is slow"))
+def test_chrome_is_closed_as_a_person_would_before_its_bookmarks_are_counted(monkeypatch, no_answer):
+    chrome = FakeChrome(no_answer=no_answer)
     browser, _ = opened(monkeypatch, chrome)
     assert browser.quit() == 1 and chrome.killed == 0
     browser.close()

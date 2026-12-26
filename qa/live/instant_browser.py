@@ -5,7 +5,8 @@
 It starts the bridge as the app does, opens two Chrome windows with pages of its own, sends the commands of
 ``instant_commands.STEPS`` one after another in one conversation, and asks the browser what it shows. A stand-in for the
 model counts what reaches it. It sends real keys to the front window: hands off while it runs. ``DIR`` gets a picture of
-the screen after each command, a film of the run and ``steps.jsonl``.
+the screen after each command, a film of the run and ``steps.jsonl``. A bookmark that Chrome did not keep is known only once
+Chrome has quit: it is in what this prints, and not in ``steps.jsonl``.
 """
 
 import argparse
