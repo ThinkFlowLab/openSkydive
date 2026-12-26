@@ -1207,7 +1207,12 @@
       "musicPlay": "播放音乐",
       "musicPause": "暂停音乐",
       "musicNext": "下一首",
-      "musicPrevious": "上一首"
+      "musicPrevious": "上一首",
+      "lock": "锁定屏幕",
+      "darkOn": "打开深色模式",
+      "darkOff": "关闭深色模式",
+      "screenshot": "截取屏幕",
+      "battery": "查看电池电量"
     },
     "done": {
       "done": "已完成",
@@ -1281,7 +1286,13 @@
       "musicPlay": "正在播放音乐。",
       "musicPause": "音乐已暂停。",
       "musicNext": "已切到下一首。",
-      "musicPrevious": "已切到上一首。"
+      "musicPrevious": "已切到上一首。",
+      "lock": "正在锁定屏幕。",
+      "darkOn": "深色模式已打开。",
+      "darkOff": "深色模式已关闭。",
+      "screenshot": "已将 {file} 保存到 {folder}。",
+      "battery": "电池电量为 {percent}%。",
+      "noBattery": "这台电脑没有电池。"
     },
     "setup": {
       "unreached": "无法连接 {address}：{why}",

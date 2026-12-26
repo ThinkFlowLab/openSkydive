@@ -38,11 +38,11 @@ class LinuxSound:
         asked("pactl", "set-sink-mute", "@DEFAULT_SINK@", str(int(muted)))
 
 
-class _Guid(ctypes.Structure):
+class Guid(ctypes.Structure):
     _fields_ = [("a", c_uint), ("b", c_ushort), ("c", c_ushort), ("d", c_ubyte * 8)]
 
     @classmethod
-    def of(cls, text: str) -> "_Guid":
+    def of(cls, text: str) -> "Guid":
         a, b, c, d, e = text.split("-")
         return cls(int(a, 16), int(b, 16), int(c, 16), (c_ubyte * 8)(*bytes.fromhex(d + e)))
 
@@ -80,13 +80,13 @@ class WindowsSound:
         opened: list[c_void_p] = []
         try:
             enumerator, device, volume = c_void_p(), c_void_p(), c_void_p()
-            if ole32.CoCreateInstance(byref(_Guid.of(_ENUMERATOR)), None, _IN_PROCESS, byref(_Guid.of(_I_ENUMERATOR)), byref(enumerator)) < 0:
+            if ole32.CoCreateInstance(byref(Guid.of(_ENUMERATOR)), None, _IN_PROCESS, byref(Guid.of(_I_ENUMERATOR)), byref(enumerator)) < 0:
                 raise CannotDo("no audio service")
             opened.append(enumerator)
             self._call(enumerator, _DEFAULT_ENDPOINT, (c_int, c_int, POINTER(c_void_p)), _PLAYS, _MULTIMEDIA, byref(device))
             opened.append(device)
-            self._call(device, _ACTIVATE, (POINTER(_Guid), c_uint, c_void_p, POINTER(c_void_p)),
-                       byref(_Guid.of(_I_ENDPOINT_VOLUME)), _IN_PROCESS, None, byref(volume))
+            self._call(device, _ACTIVATE, (POINTER(Guid), c_uint, c_void_p, POINTER(c_void_p)),
+                       byref(Guid.of(_I_ENDPOINT_VOLUME)), _IN_PROCESS, None, byref(volume))
             opened.append(volume)
             self._call(volume, place, types, *values)
         finally:

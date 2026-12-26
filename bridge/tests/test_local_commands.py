@@ -11,7 +11,7 @@ from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _w
 
 from openskydive_bridge import commands, computer_sound
 from openskydive_bridge.commands.answers import converted, written
-from openskydive_bridge.commands.local import CannotDo, Computer
+from openskydive_bridge.commands.local import CannotDo, Computer, System
 from openskydive_bridge.commands.sound import number
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import match, match_local
@@ -40,7 +40,8 @@ def computer(sound: FakeSound, pages: list[str] | None = None) -> Computer:
         if pages is not None:
             pages.append(address)
         return pages is not None
-    return Computer(sound=sound, now=lambda: datetime(2026, 12, 6, 16, 4), open_page=open_page, media=None)
+    return Computer(sound=sound, now=lambda: datetime(2026, 12, 6, 16, 4), open_page=open_page, media=None,
+                    system=System(lock=None, set_dark=None, screenshot=None, battery=None))
 
 
 def said(words: str, sound: FakeSound | None = None) -> str | None:

@@ -327,7 +327,12 @@
     "musicPlay": "Play the music",
     "musicPause": "Pause the music",
     "musicNext": "Next song",
-    "musicPrevious": "Previous song"
+    "musicPrevious": "Previous song",
+    "lock": "Lock the screen",
+    "darkOn": "Turn dark mode on",
+    "darkOff": "Turn dark mode off",
+    "screenshot": "Take a screenshot",
+    "battery": "Check the battery"
   },
   "done": {
     "done": "Done",
@@ -401,7 +406,13 @@
     "musicPlay": "The music is playing.",
     "musicPause": "The music is paused.",
     "musicNext": "Went to the next song.",
-    "musicPrevious": "Went to the previous song."
+    "musicPrevious": "Went to the previous song.",
+    "lock": "Locking the screen.",
+    "darkOn": "Dark mode is on.",
+    "darkOff": "Dark mode is off.",
+    "screenshot": "Saved {file} in {folder}.",
+    "battery": "The battery is at {percent}%.",
+    "noBattery": "This computer has no battery."
   },
   "setup": {
     "unreached": "Couldn't reach {address}: {why}",
