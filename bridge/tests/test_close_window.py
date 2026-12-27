@@ -669,6 +669,21 @@ async def test_a_driver_not_made_ready_is_tried_again_and_stops_no_window_from_c
     await app.session.close()
 
 
+async def test_a_driver_that_hangs_is_given_up_and_tried_again_at_the_next_sentence(monkeypatch):
+    monkeypatch.setattr(session_module, "CONNECT_S", 0.05)
+    desk = Prepared()
+    desk.hold = asyncio.Event()
+    app = await app_with(desk, "idle")
+    async with asyncio.timeout(2):
+        await settled(app)
+    assert app.session._own_ready.result() is False and not app.session._own_calls.locked()
+    desk.hold.set()
+    await says(app)
+    await settled(app)
+    assert desk.closes == 1 and desk.prepared == 2 and app.session._own_ready.result() is True
+    await app.session.close()
+
+
 @pytest.mark.parametrize("why", ["voice off", "private", "one app", "paused", "a task runs", "not Windows"])
 async def test_the_driver_is_left_alone(why, monkeypatch):
     desk = Prepared()

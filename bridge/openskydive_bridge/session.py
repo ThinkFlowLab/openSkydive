@@ -22,6 +22,7 @@ from . import close_app
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
+from .driver_warm import CONNECT_S
 from .foreground import BringsWindows, Foreground, Shower
 from .gate import Decision, Gate
 from .languages import language as picked_language
@@ -1174,7 +1175,8 @@ class Session:
     def _prepare_own_driver(self) -> None:
         """While voice is on, get this session's own driver ready too (Windows), once: the first window closed aloud waited
         2.9 s for it, just under ``close_app.FIND_TIMEOUT_S`` (2026-12-27). It stays, as after a first use, and takes
-        about 165 MB: so never without voice. A failure is left to that first call, and the next sentence tries again."""
+        about 165 MB: so never without voice. A failure, or one given up after ``CONNECT_S``, is left to that
+        first call, and the next sentence tries again: the driver resets its worker before the call after one given up."""
         prepare = getattr(getattr(self._driving, "desktop", None), "prepare", None)
         tried = self._own_ready
         if not callable(prepare) or tried is not None and (not tried.done() or tried.result()):
@@ -1189,7 +1191,7 @@ class Session:
                 if not may():
                     return False
                 try:
-                    return (await prepare()).get("isError") is not True
+                    return (await asyncio.wait_for(prepare(), CONNECT_S)).get("isError") is not True
                 except Exception as error:  # noqa: BLE001
                     log.info("Getting the session's own driver ready failed: %s", type(error).__name__)
                     return False
