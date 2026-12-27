@@ -455,3 +455,8 @@ def test_private_shortcut_without_title_needs_one_visible_window():
         assert private_keys(tree, Target("Google Chrome", 7, visible_count=count), "zoom in") == []
     target = Target("Google Chrome", 7, visible_count=1)
     assert private_keys(tree + '\nWindow 3: "Other"; window=3', target, "zoom in") == []
+
+
+def test_private_shortcut_matches_the_driver_unicode_heading():
+    target = Target("Google Chrome", 7, title="文档 - Google Chrome", visible_count=1)
+    assert private_keys('Window 4: "文档"; window=4', target, "zoom in") == [("cmd+=", 4)]
