@@ -48,7 +48,7 @@ index 31a80f6..54330ab 100644
  from computer_use.errors import ComputerUseError
  from computer_use.native.contracts import Binding
 
-+REVISION = 1  # Linux app names must agree with the X11 keys of other running apps.
++REVISION = 1
  WINDOWS_APPLICATION_LOOKUP = "nativeWindowsApplicationLookup"
 
 
