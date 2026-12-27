@@ -1,5 +1,6 @@
 """Match one enabled control in a complete accessibility tree."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -233,3 +234,19 @@ def test_inline_fields_belong_to_the_child(field: str, child: str) -> None:
     link = next(c for c in controls(tree(first)) if c.number == 1)
     assert link.enabled and not link.jumps
     assert named(tree(first, "2 link Pay"), "Pay", None) is None
+
+
+@pytest.mark.parametrize("caption", ["Pay $1,200", "Pay 1: Cash", 'Pay "now"', "Plan A"])
+@pytest.mark.parametrize("suffix", ["", " button", "按钮"])
+def test_a_windows_child_cannot_hide_a_quoted_duplicate(caption: str, suffix: str) -> None:
+    page = TREES["windows"].replace("287 button New Tab,", f"287 button {json.dumps(caption)},")
+    page = page.replace("304 button New tab ", f"304 button {json.dumps(caption + suffix)} ")
+    assert named(page, caption, "button") is None
+    if not suffix:
+        assert named(page, caption, None) is None
+
+
+@pytest.mark.parametrize("first, second", [("Save button", "Save"), ("Save", "Save button"), ("Save", "Save按钮")])
+def test_an_inline_region_cannot_hide_a_role_suffix(first: str, second: str) -> None:
+    page = tree(f"1 button {first}", f"2 button {second} [3 region]")
+    assert named(page, "Save", "button") is None

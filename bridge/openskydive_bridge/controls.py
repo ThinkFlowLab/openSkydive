@@ -3,8 +3,8 @@
 import json
 import re
 import unicodedata
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 
 from .element_labels import MAX_LABEL, own_words, tree_labels
 from .plan_steps import unusable, window_state
@@ -144,16 +144,22 @@ def _nowhere(tree: str, number: int) -> bool:
     return any(int(first) <= number <= int(last or first) for group in _NOWHERE.findall(tree) for first, last in _SPAN.findall(group))
 
 
-def _the_one(tree: str, found: list[Control]) -> Control | None:
-    match found:
-        case [Control(kind=kind) as control] if kind in PRESSED and is_whole(tree) and not _nowhere(tree, control.number):
-            # A bracketed number may introduce a child or be part of the caption.
-            for other in controls(tree):
-                prefix = own_words(other.name)
-                if prefix != other.name and (other.number == control.number or plain(prefix) == plain(control.name)):
-                    return None
-            return control
-    return None
+def _the_one(tree: str, matches: Callable[[Control], bool]) -> Control | None:
+    found = []
+    for control in controls(tree):
+        prefix = own_words(control.name)
+        if prefix == control.name:
+            if matches(control):
+                found.append(control)
+        elif matches(control) or matches(replace(control, name=_name(prefix))):
+            return None  # The bracketed number could start a child or be part of the caption.
+    if len(found) != 1 or found[0].kind not in PRESSED:
+        return None
+    return found[0] if _located(tree, found[0]) else None
+
+
+def _located(tree: str, control: Control) -> bool:
+    return is_whole(tree) and not _nowhere(tree, control.number)
 
 
 def _has_name(control: Control, wanted: str, kind: str | None) -> bool:
@@ -167,10 +173,10 @@ def _has_name(control: Control, wanted: str, kind: str | None) -> bool:
 
 def _with_kind(wanted: str, kind: str) -> set[str]:
     """The name with the word for its kind, which may be a part of it ("Download button")."""
-    return {wanted + plain(word) for word in SAID.get(kind, ())}
+    return {plain(wanted + gap + word) for word in SAID.get(kind, ()) for gap in ("", " ")}
 
 
 def named(tree: str, name: str, kind: str | None) -> Control | None:
     """Return one enabled control from a complete window observation."""
     wanted = plain(name)
-    return _the_one(tree, [c for c in controls(tree) if wanted and c.enabled and c.kind != "shown" and _has_name(c, wanted, kind)])
+    return _the_one(tree, lambda c: bool(wanted) and c.enabled and c.kind != "shown" and _has_name(c, wanted, kind))

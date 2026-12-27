@@ -32,49 +32,11 @@ AX: collected; Image: not requested.
 							19 button View site information, Value: ￼, Secondary Actions: showContextMenu
 								20 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 							21 text field (text-input) Address and search bar, Placeholder: Search Google or type a URL, Value: 127.0.0.1:37859/Two, Secondary Actions: activate, showContextMenu
-							28 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							29 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							30 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							31 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							32 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							33 button (hidden) Value: ￼, Secondary Actions: showContextMenu
-								34 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							35 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							36 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							37 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							38 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							39 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							40 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							41 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							42 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							43 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 							44 container Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
 								45 button (disabled, hidden) Value: ￼
 									46 unknown (disabled, hidden) Value: ""
 								47 button (disabled, hidden) Value: ￼
 									48 unknown (disabled, hidden) Value: ""
-								79 button (disabled, hidden) Value: ￼
-									80 unknown (disabled, hidden) Value: ""
-								81 button (disabled, hidden) Value: ￼
-									82 unknown (disabled, hidden) Value: ""
-								83 button (disabled, hidden) Value: ￼
-									84 unknown (disabled, hidden) Value: ""
-								85 button (disabled, hidden) Value: ￼
-									86 unknown (disabled, hidden) Value: ""
-								87 button (disabled, hidden) Value: ￼
-									88 unknown (disabled, hidden) Value: ""
-								89 button (disabled, hidden) Value: ￼
-									90 unknown (disabled, hidden) Value: ""
-								91 button (disabled, hidden) Value: ￼
-									92 unknown (disabled, hidden) Value: ""
-								93 button (disabled, hidden) Value: ￼
-									94 unknown (disabled, hidden) Value: ""
-								95 button (disabled, hidden) Value: ￼
-									96 unknown (disabled, hidden) Value: ""
-								97 button (disabled, hidden) Value: ￼
-									98 unknown (disabled, hidden) Value: ""
-								99 button (disabled, hidden) Value: ￼
-									100 unknown (disabled, hidden) Value: ""
 								101 button Bookmark this tab, Value: ￼, Secondary Actions: showContextMenu
 									102 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 							103 button (hidden) Clear input, Value: "", Secondary Actions: showContextMenu
