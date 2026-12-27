@@ -4,13 +4,15 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from . import answers, pages, scroll, sound, tabs, text, zoom
+from . import answers, pages, press, scroll, sound, tabs, text, tick, titles, zoom
 from .answers import Question
+from .aimed import Aimed
 from .shortcut import Shortcut
 from .sound import Change
 
 _Kind = TypeVar("_Kind", Question, Change)
 GROUPS = (tabs, pages, scroll, text, zoom)
+AIMED = {command.action: command for group in (press, tick, titles) for command in group.COMMANDS}
 ALL: dict[str, Shortcut] = {command.action: command for group in GROUPS for command in group.COMMANDS}
 QUESTIONS: dict[str, Question] = {question.action: question for question in answers.QUESTIONS}
 CHANGES: dict[str, Change] = {change.action: change for change in sound.CHANGES}
@@ -36,3 +38,8 @@ def question(sentence: str) -> tuple[Question, re.Match[str]] | None:
 
 def change(sentence: str) -> tuple[Change, re.Match[str]] | None:
     return _whole(CHANGES, sentence)
+
+
+def asked_aimed(sentence: str) -> tuple[Aimed, re.Match[str]] | None:
+    found = [(command, heard) for command in AIMED.values() if (heard := command.heard(sentence))]
+    return found[0] if len(found) == 1 and not any(c.words.fullmatch(sentence) for c in ALL.values()) else None

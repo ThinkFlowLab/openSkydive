@@ -3607,6 +3607,11 @@ data-chip: Collapse · K1
 - Could not verify the save location. Check the folder, filename and extension.
 + Could not verify the exact text. Check the content and capitalization.
 
+## failed.pressUnsure, panel
+(as before, but)
+- Could not verify the exact text. Check the content and capitalization.
++ openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
+
 ## failed.agentStopped, pill
 title: The agent stopped unexpectedly
 The agent stopped unexpectedly
@@ -4069,6 +4074,13 @@ data-chip: Expand · K1
 - Could not verify the save location. Check the folder, filename and extension.
 + title: Could not verify the exact text. Check the content and capitalization.
 + Could not verify the exact text. Check the content and capitalization.
+
+## failed.pressUnsure, pill
+(as before, but)
+- title: Could not verify the exact text. Check the content and capitalization.
+- Could not verify the exact text. Check the content and capitalization.
++ title: openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
++ openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
 
 ## nothing changed
 Failed
@@ -6131,10 +6143,38 @@ data-chip: Expand · K1
 + title: Reset zoom
 + Reset zoom
 
-## step.goBack
+## step.press
 (as before, but)
 - title: Reset zoom
 - Reset zoom
++ title: Press “E1”
++ Press “E1”
+
+## step.tick
+(as before, but)
+- title: Press “E1”
+- Press “E1”
++ title: Tick “E1”
++ Tick “E1”
+
+## step.untick
+(as before, but)
+- title: Tick “E1”
+- Tick “E1”
++ title: Untick “E1”
++ Untick “E1”
+
+## step.showTab
+(as before, but)
+- title: Untick “E1”
+- Untick “E1”
++ title: Switch to the tab “E1”
++ Switch to the tab “E1”
+
+## step.goBack
+(as before, but)
+- title: Switch to the tab “E1”
+- Switch to the tab “E1”
 + title: Go back
 + Go back
 
@@ -6500,6 +6540,54 @@ data-chip: Collapse · K1
 ## done.shortcutSent
 (as before, but)
 - Choose E1 from the History menu.
+## done.pressed
+(as before, but)
+- Reset zoom.
++ Pressed “E1”.
+
+## done.controlChanged
+(as before, but)
+- Pressed “E1”.
++ Not run: “E1” changed before it was pressed.
+
+## done.ticked
+(as before, but)
+- Not run: “E1” changed before it was pressed.
++ “E1” is ticked.
+
+## done.unticked
+(as before, but)
+- “E1” is ticked.
++ “E1” is not ticked any more.
+
+## done.alreadyTicked
+(as before, but)
+- “E1” is not ticked any more.
++ “E1” is already ticked. Nothing was pressed.
+
+## done.alreadyUnticked
+(as before, but)
+- “E1” is already ticked. Nothing was pressed.
++ “E1” is not ticked. Nothing was pressed.
+
+## done.tabShown
+(as before, but)
+- “E1” is not ticked. Nothing was pressed.
++ Switched to the tab “E1”.
+
+## done.tabShowing
+(as before, but)
+- Switched to the tab “E1”.
++ The tab “E1” is already showing.
+
+## done.notSeen
+(as before, but)
+- The tab “E1” is already showing.
++ Pressed “E1”. openSkydive could not see a change.
+
+## done.shortcutSent
+(as before, but)
+- Pressed “E1”. openSkydive could not see a change.
 + Shortcut sent.
 
 ## done.notMoved
