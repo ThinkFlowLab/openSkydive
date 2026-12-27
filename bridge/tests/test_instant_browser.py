@@ -201,7 +201,7 @@ def test_the_linux_run_checks_the_model_fallback_and_a_single_window(platform: s
 ])
 def test_edge_opens_the_requested_panel_and_keeps_the_page(words: str, pane: str, other: str) -> None:
     panels = {other}
-    step = next(s for s in edge_steps(steps_for("win32"), panels.__contains__) if s.words == words)
+    step = next(s for s in edge_steps(steps_for("win32"), lambda name, title: title == PAGE.name and name in panels) if s.words == words)
     unfocused = now(focused=False)
     assert faults(step, START, START, seen(unfocused))
     panels.clear()
@@ -217,7 +217,7 @@ def test_edge_opens_the_requested_panel_and_keeps_the_page(words: str, pane: str
 
 def test_edge_uses_the_same_checks_for_the_other_commands() -> None:
     chrome = steps_for("win32")
-    edge = edge_steps(chrome, lambda name: False)
+    edge = edge_steps(chrome, lambda name, title: False)
     assert [step.words for step in chrome] == [step.words for step in edge]
     assert [step.words for step, original in zip(edge, chrome) if step != original] == [
         "show the downloads page", "open the history",
