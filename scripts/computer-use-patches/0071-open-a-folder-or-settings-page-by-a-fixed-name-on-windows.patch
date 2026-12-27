@@ -28,6 +28,14 @@ What: on Windows a folder or a Settings page opens by a fixed name.
   the app, dropped that and read the same window again in the same scope, which took as long again. It now answers with
   the first of the two, if that one is of the exact window and has its elements; the other windows are read as before.
   An app that is open already was read once before too.
+  A window that shows only its frame is no longer taken for a read one. Patches before this one already read such a
+  window again, but on Windows that never happened: every read names what the window stands in (the desktop) and never
+  reads it, so each tree counted as having a part missing; the buttons of the title bar counted as content, and so did an
+  empty pane that can take the focus. None of the three does now on Windows (publication/loading.rs). A window that this read
+  opened is looked at up to six times while only its frame is there, 0.2 s or a change apart, because a Settings page
+  draws later; other reads repeat once at most, as before. The first read of the Wi-Fi page had only the frame in 18 of
+  18 openings, and in 15 of 18 with the second read of the window that the paragraph above removes. A window that has
+  no elements of its own costs these looks, about 1 to 2 s.
   A caller can say how long a read may take (computer-use-read-within, in milliseconds, in the call's metadata). The
   driver then ends its collecting in that time and answers with what it has read, marked as incomplete the way a read
   past its own budget is, and it leaves out the second pass over the whole tree when too little time is left for one.
@@ -42,7 +50,8 @@ Upstream: TODO
 Remove when: the pinned commit opens these places by a name.
 Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs and ShellOpeningTests.cs;
   tests/unit_tests/test_linux_startup_elements.py for the wait; ReadSubscriptions in IntentTests.cs for the listener;
-  tests/regression/test_opening_reads_a_window_once.py for the single read;
+  tests/regression/test_opening_reads_a_window_once.py for the single read and the looks at a frame;
+  the Rust tests in publication/loading.rs for what counts as content;
   tests/unit_tests/test_read_within.py and CollectionTime in IntentTests.cs for the time a read may take
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
@@ -100,6 +109,201 @@ index 9d0bf0735697a7723925abdc7467d857af1d7015..c1152170b843a776f5cc47c42d0be888
                      selector != running.application
                      and self._controller.interfaces.windows.application_ended(running.session, running.application)
                  ):
+diff --git a/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs b/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs
+index 4961e6fc8a578436ac193f77e591636b6623e639..755184762da39b34b2bb9365ad4ae6bc9e882154 100644
+--- a/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs
++++ b/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs
+@@ -54,12 +54,19 @@ fn named_content(node: &Value) -> bool {
+         || nonempty(inner(node, "text", "content"))
+ }
+ 
+-fn content(node: &Value) -> bool {
++fn on_windows(observation: &Value) -> bool {
++    observation.get("backend").and_then(Value::as_str) == Some("windows")
++}
++
++/// Whether a node shows or offers something. On Windows an empty pane says that it can take the focus: it does neither.
++fn content(node: &Value, windows: bool) -> bool {
+     !matches!(
+         node.get("role").and_then(Value::as_str),
+         Some("group" | "split_group" | "scroll_area" | "unknown")
+     ) || named_content(node)
+-        || !items(node, "actions").is_empty()
++        || items(node, "actions")
++            .iter()
++            .any(|action| !windows || action.get("kind").and_then(Value::as_str) != Some("focus"))
+ }
+ 
+ fn shell(observation: &Value) -> bool {
+@@ -223,6 +230,60 @@ fn shell(observation: &Value) -> bool {
+     true
+ }
+ 
++/// The title bar that Windows puts on an application it shows in its own frame, and everything in it. That frame is
++/// there before the application has drawn, and its buttons lie inside the client area.
++fn frame_title_bar(observation: &Value) -> HashSet<&str> {
++    if !on_windows(observation) {
++        return HashSet::new();
++    }
++    let nodes = entries(observation, "nodes");
++    let by_key: HashMap<_, _> = nodes.iter().map(|(key, node)| (key.as_str(), node)).collect();
++    let mut pending: Vec<_> = nodes
++        .iter()
++        .filter(|(_, node)| {
++            node.get("role").and_then(Value::as_str) == Some("window")
++                && node.get("identifier").and_then(Value::as_str) == Some("TitleBar")
++        })
++        .map(|(key, _)| key.as_str())
++        .collect();
++    let mut inside = HashSet::new();
++    while let Some(key) = pending.pop() {
++        if !inside.insert(key) {
++            continue;
++        }
++        for (_, relation) in by_key.get(key).map(|node| entries(node, "relations")).unwrap_or_default() {
++            if relation.get("kind").and_then(Value::as_str) == Some("children") {
++                pending.extend(items(relation, "targets").iter().filter_map(Value::as_str));
++            }
++        }
++    }
++    inside
++}
++
++/// What a window stands in on Windows: its parent, which a read of the window names and never reads.
++fn around(observation: &Value) -> HashSet<&str> {
++    if !on_windows(observation) {
++        return HashSet::new();
++    }
++    let roots: HashSet<_> = items(observation, "roots").iter().filter_map(Value::as_str).collect();
++    entries(observation, "nodes")
++        .iter()
++        .filter(|(key, _)| roots.contains(key.as_str()))
++        .flat_map(|(_, node)| entries(node, "relations"))
++        .filter(|(_, relation)| relation.get("kind").and_then(Value::as_str) == Some("parent"))
++        .flat_map(|(_, relation)| items(relation, "targets"))
++        .filter_map(Value::as_str)
++        .collect()
++}
++
++/// Whether a part of the window itself was named and not read.
++fn parts_unread(snapshot: &FactSnapshot) -> bool {
++    let around = around(&snapshot.observation);
++    items(&snapshot.facts, "unread")
++        .iter()
++        .any(|key| key.as_str().is_none_or(|key| !around.contains(key)))
++}
++
+ pub(crate) fn window_content_unexposed(snapshot: &FactSnapshot) -> bool {
+     let observation = &snapshot.observation;
+     let [key] = items(observation, "roots") else { return false };
+@@ -239,16 +300,19 @@ pub(crate) fn window_content_unexposed(snapshot: &FactSnapshot) -> bool {
+     let Some((client, [x, y, w, h])) = client else {
+         return shell(observation);
+     };
+-    if !items(&snapshot.facts, "stopReasons").is_empty()
+-        || !items(&snapshot.facts, "unread").is_empty()
+-    {
++    if !items(&snapshot.facts, "stopReasons").is_empty() || parts_unread(snapshot) {
+         return false;
+     }
++    let windows = on_windows(observation);
++    let title_bar = frame_title_bar(observation);
++    let around = around(observation);
+     for (key, node) in nodes {
+         if key == root
++            || title_bar.contains(key.as_str())
++            || around.contains(key.as_str())
+             || node.get("role").and_then(Value::as_str) == Some("window")
+             || node.get("role_detail").and_then(Value::as_str) == Some("title_bar")
+-            || !content(node)
++            || !content(node, windows)
+         {
+             continue;
+         }
+@@ -278,10 +342,10 @@ pub(crate) fn busy_nodes(snapshot: &FactSnapshot) -> Vec<&str> {
+ }
+ 
+ pub(crate) fn refreshable(snapshot: &FactSnapshot) -> bool {
+-    if snapshot.observation.get("backend").and_then(Value::as_str) != Some("windows") {
++    if !on_windows(&snapshot.observation) {
+         return true;
+     }
+-    items(&snapshot.facts, "unread").is_empty()
++    !parts_unread(snapshot)
+         && !items(&snapshot.observation, "issues").iter().any(|issue| {
+             match issue.get("state").and_then(Value::as_str) {
+                 Some("timeout") => true,
+@@ -341,4 +405,70 @@ mod tests {
+         );
+         assert!(!window_content_unexposed(&content));
+     }
++
++    /// What Windows shows of an application in its own frame (Settings, Calculator) before the application has drawn.
++    const FRAME: &str = r#"{
++        "root":{"role":"window","name":"Settings",
++                "geometry":{"client":{"x":0,"y":0,"width":300,"height":200,"space":"screen"}},
++                "relations":{"children":{"kind":"children","targets":["bar","pane"]}}},
++        "bar":{"role":"window","name":"Settings","identifier":"TitleBar",
++               "geometry":{"bounds":{"x":0,"y":0,"width":300,"height":20,"space":"screen"}},
++               "relations":{"children":{"kind":"children","targets":["menu","close"]}}},
++        "menu":{"role":"menu_bar","name":"System","geometry":{},
++                "relations":{"children":{"kind":"children","targets":["item"]}}},
++        "item":{"role":"menu_item","name":"System","actions":[{"kind":"expand"}]},
++        "close":{"role":"button","name":"Close Settings","actions":[{"kind":"invoke"}],
++                 "geometry":{"bounds":{"x":280,"y":0,"width":20,"height":20,"space":"screen"}}},
++        "pane":{"role":"group","name":"","actions":[{"kind":"focus","available":true}],
++                "geometry":{"bounds":{"x":0,"y":20,"width":300,"height":180,"space":"screen"}},
++                "relations":{"children":{"kind":"children","targets":[]}}}
++    }"#;
++
++    fn on(backend: &str, nodes: &str) -> FactSnapshot {
++        let mut read = snapshot(nodes, "[]");
++        let Value::Map(fields) = &mut read.observation else { unreachable!() };
++        fields.push(("backend".into(), Value::Text(backend.into())));
++        read
++    }
++
++    #[test]
++    fn the_title_bar_of_an_application_frame_is_not_its_content() {
++        assert!(window_content_unexposed(&on("windows", FRAME)));
++        let drawn = FRAME.replace(r#""role":"group","name":"""#, r#""role":"group","name":"Wi-Fi""#);
++        assert!(!window_content_unexposed(&on("windows", &drawn)));
++        let pressed = FRAME.replace(r#"[{"kind":"focus","available":true}]"#, r#"[{"kind":"invoke"}]"#);
++        assert!(!window_content_unexposed(&on("windows", &pressed)));
++        let other = FRAME.replace("\"TitleBar\"", "\"Toolbar\"");
++        assert!(!window_content_unexposed(&on("windows", &other)));
++    }
++
++    #[test]
++    fn elsewhere_a_pane_that_takes_the_focus_still_counts() {
++        let pane = r#"{
++            "root":{"role":"window","name":"Canvas",
++                    "geometry":{"client":{"x":0,"y":0,"width":300,"height":200,"space":"screen"}}},
++            "pane":{"role":"group","name":"","actions":[{"kind":"focus","available":true}],
++                    "geometry":{"bounds":{"x":0,"y":20,"width":300,"height":180,"space":"screen"}}}
++        }"#;
++        assert!(window_content_unexposed(&on("windows", pane)));
++        assert!(!window_content_unexposed(&on("macos", pane)));
++        assert!(!window_content_unexposed(&on("linux", pane)));
++    }
++
++    /// Windows names what a window stands in (the desktop) as its parent, and a read of the window never reads it.
++    #[test]
++    fn what_a_window_stands_in_is_not_a_missing_part_of_it() {
++        let read = |unread: &str| {
++            let nodes = FRAME
++                .replacen(r#""relations":{"#, r#""relations":{"parent":{"kind":"parent","targets":["desktop"]},"#, 1)
++                .replacen("\"root\":", "\"desktop\":{},\"root\":", 1);
++            let mut read = on("windows", &nodes);
++            read.facts = decode_json(format!(r#"{{"unread":{unread}}}"#).as_bytes()).unwrap();
++            read
++        };
++        let whole = read(r#"["desktop"]"#);
++        assert!(refreshable(&whole) && window_content_unexposed(&whole));
++        let partial = read(r#"["desktop","pane"]"#);
++        assert!(!refreshable(&partial) && !window_content_unexposed(&partial));
++    }
+ }
 diff --git a/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py b/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
 index b63371ebf29f9d37784f397dab5232252735499b..785d614333d9e48c5dedc0aa15476a8c6dd766ea 100644
 --- a/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
@@ -122,19 +326,65 @@ index b63371ebf29f9d37784f397dab5232252735499b..785d614333d9e48c5dedc0aa15476a8c
          reply = await reader.port.nodes(
              read.token,
              target,
+diff --git a/computer_use_engine/interaction/read/acquisition/model.py b/computer_use_engine/interaction/read/acquisition/model.py
+index 639c8aeb2218303de43b2c9268a23ee5efcfec67..d7890298a2bfff6c04e4d1906790296d3d46314b 100644
+--- a/computer_use_engine/interaction/read/acquisition/model.py
++++ b/computer_use_engine/interaction/read/acquisition/model.py
+@@ -84,6 +84,11 @@ class Components:
+     image_precedes_tree: bool = False
+ 
+ 
++# How often a window may be collected for one read. Only a window this read just opened on Windows gets them all: its
++# frame is there before the application has drawn, and nothing else says when the content comes.
++MAX_ATTEMPTS = 6
++
++
+ @dataclass(frozen=True)
+ class ReadRunState:
+     """Read-attempt state owned by the bounded acquisition loop.
 diff --git a/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py b/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
-index b9918a1cb41a32cc65e08946a9632f8eb89c1979..61eb499239a8ee108cfa4acb56f0da8a3037f28d 100644
+index b9918a1cb41a32cc65e08946a9632f8eb89c1979..af44d70ab5846ac2564c353eb78c931d5ff75d0c 100644
 --- a/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
 +++ b/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
-@@ -22,6 +22,7 @@ from computer_use.interaction.read.acquisition.model import (
+@@ -16,14 +16,18 @@ from computer_use.interaction.read.acquisition.loading import (
+     window_content_unexposed,
+ )
+ from computer_use.interaction.read.acquisition.model import (
++    MAX_ATTEMPTS,
+     PURE,
+     ClassifiedAttempt,
+     RecheckedAttempt,
      Refresh,
  )
++from computer_use.native.contracts import Dispatch
  from computer_use.pipeline import Contract, Pass
 +from computer_use.session import read_within
  
  if TYPE_CHECKING:
++    from computer_use.interaction.read.acquisition.model import Components, ReadRunState
      from computer_use.pipeline.core import Control
-@@ -80,6 +81,7 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
+ 
+ 
+@@ -31,7 +35,8 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
+     """Select the next collection action from the scope recheck and component evidence.
+ 
+     A first attempt may refresh a confirmed changed scope, stale image geometry, or eligible
+-    busy or positively unexposed content when budget remains. Return that decision or keep the
++    busy or positively unexposed content when budget remains. A window that this read opened may
++    go on doing so while its content is unexposed. Return that decision or keep the
+     collected components, annotating an unresolved scope change as a gap.
+     """
+     state, components = attempt.collected.state, attempt.collected.components
+@@ -70,7 +75,7 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
+     matches_refreshable = (
+         True
+         if (
+-            state.attempt == 0
++            (state.attempt == 0 or _awaits_first_content(state, components))
+             and target.node is not None
+             and refreshable(components.tree)
+             and (
+@@ -80,6 +85,7 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
                  and window_content_unexposed(components.tree)
              )
              and remaining_ms >= 400
@@ -142,6 +392,46 @@ index b9918a1cb41a32cc65e08946a9632f8eb89c1979..61eb499239a8ee108cfa4acb56f0da8a
          )
          else False
      )
+@@ -88,6 +94,18 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
+     return ClassifiedAttempt(attempt, Refresh.KEEP)
+ 
+ 
++def _awaits_first_content(state: ReadRunState, components: Components) -> bool:
++    """Whether a window that this read opened on Windows still shows only its frame."""
++    launch = state.plan.launch
++    return (
++        state.attempt < MAX_ATTEMPTS - 1
++        and launch is not None
++        and launch["dispatch"] == Dispatch.DISPATCHED.value
++        and state.directory["platform"] == "windows"
++        and window_content_unexposed(components.tree)
++    )
++
++
+ stage = Pass.define(
+     name="classify_read_attempt",
+     function=classify_read_attempt,
+diff --git a/computer_use_engine/interaction/read/acquisition/pipeline.py b/computer_use_engine/interaction/read/acquisition/pipeline.py
+index 9600ef099640b808b5a0d9b1fe66e495ee792b2a..32089f64c1c7dbd6e73ca31073eb703640c49aea 100644
+--- a/computer_use_engine/interaction/read/acquisition/pipeline.py
++++ b/computer_use_engine/interaction/read/acquisition/pipeline.py
+@@ -19,6 +19,7 @@ from computer_use.interaction.read.acquisition.content import prefer_earlier_bud
+ from computer_use.interaction.read.acquisition.directory.service import select_surface
+ from computer_use.interaction.read.acquisition.helpers import window_binding
+ from computer_use.interaction.read.acquisition.model import (
++    MAX_ATTEMPTS,
+     CollectedAttempt,
+     Components,
+     ReadPlan,
+@@ -409,7 +410,7 @@ class AcquisitionPipeline(Pipeline["ReadPlan", "AcquiredObservation"]):
+             name="AcquisitionPipeline",
+             steps=[
+                 WindowChoiceServiceNode("SelectObservedScope", services, discover, ReadPlan, ReadRunState),
+-                Repeat(name="ReadRefreshLoop", body=body, gate=read_refresh_gate(), max_iterations=2),
++                Repeat(name="ReadRefreshLoop", body=body, gate=read_refresh_gate(), max_iterations=MAX_ATTEMPTS),
+             ],
+         )
+ 
 diff --git a/computer_use_engine/interaction/read/app.py b/computer_use_engine/interaction/read/app.py
 index b38d81d06551904ff7bb11786869a3776134572a..2d74900100a59d7867a3a9925eed9995ff22d365 100644
 --- a/computer_use_engine/interaction/read/app.py
@@ -1758,26 +2048,36 @@ index 9741c9fe644e7d85e9d26dc99fe2610177a90718..dac00668cfbb3b542c6d79a3cca9720d
          static void Role(string expected, string name, uint pid, bool icons, bool empty)
 diff --git a/tests/regression/test_opening_reads_a_window_once.py b/tests/regression/test_opening_reads_a_window_once.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..60f9f6041dd669780d9c2f857f786557b97f9f32
+index 0000000000000000000000000000000000000000..ad923c77b74ae888a05faf71e3a7069c29952512
 --- /dev/null
 +++ b/tests/regression/test_opening_reads_a_window_once.py
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,123 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""The read that confirms an opened Windows window is the read the caller gets, not a reason for a second one."""
 +
 +import asyncio
 +from dataclasses import replace
++from types import SimpleNamespace
 +from unittest.mock import AsyncMock
 +
 +import pytest
 +from computer_use.interaction.query.instances.scope import adopt, member_target
++from computer_use.interaction.read.acquisition.model import (
++    MAX_ATTEMPTS,
++    CollectedAttempt,
++    ReadRunState,
++    RecheckedAttempt,
++)
++from computer_use.interaction.read.acquisition.passes import classify_read_attempt as classify
++from computer_use.interaction.read.acquisition.passes.read_refresh_gate import read_refresh_gate
 +from computer_use.interaction.read.model import AppObservation
 +from computer_use.interaction.read.presentation.document import DisplayDocument
 +from computer_use.interaction.read.views import windows_content
 +from computer_use.interaction.read.views.pipeline import InterfaceReadPipeline
 +from computer_use.interaction.read.views.window_parts import WindowPart
 +from computer_use.native.scopes import WorkingWindow
++from computer_use.pipeline import Done
 +
 +from regression.test_compat_d34_read_contracts import directory, setup, window
 +from regression.test_compat_dynamic_observation import tree
@@ -1832,6 +2132,49 @@ index 0000000000000000000000000000000000000000..60f9f6041dd669780d9c2f857f786557
 +    again, text = read_after_opening()
 +    assert again == [("A", "tree")]
 +    assert "Read again" in text
++
++
++def reads_until(shown_at, *, launch="dispatched", platform="windows"):
++    """How often a window is collected when its content shows in collection number shown_at (never for None)."""
++    target = SimpleNamespace(node="root")
++    plan = SimpleNamespace(
++        scope_managed=True, limits={"fields": None, "max_depth": None}, launch=launch and {"dispatch": launch}
++    )
++    listed = {"platform": platform}
++    state, reads = ReadRunState(plan, target, listed), 0
++    while True:
++        reads += 1
++        shown = shown_at is not None and reads >= shown_at
++        components = SimpleNamespace(tree="content" if shown else "frame", image=None, gaps=())
++        attempt = RecheckedAttempt(CollectedAttempt(state, components), listed, target, target, True, ())
++        decision = read_refresh_gate(
++            classify.classify_read_attempt(attempt, SimpleNamespace(remaining=lambda: 9000)), None
++        )
++        if isinstance(decision, Done):
++            return reads
++        state = decision.value
++
++
++@pytest.fixture
++def frame_first(monkeypatch):
++    monkeypatch.setattr(classify, "refreshable", lambda _tree: True)
++    monkeypatch.setattr(classify, "busy_nodes", lambda _tree: ())
++    monkeypatch.setattr(classify, "window_content_unexposed", lambda tree: tree == "frame")
++    monkeypatch.setattr(classify, "can_refresh_image", lambda **_options: False)
++
++
++def test_an_opened_window_is_read_until_its_content_shows(frame_first):
++    assert reads_until(1) == 1
++    assert reads_until(4) == 4
++
++
++def test_an_opened_window_that_never_shows_content_ends_the_wait(frame_first):
++    assert reads_until(None) == MAX_ATTEMPTS
++
++
++@pytest.mark.parametrize("case", [{"launch": None}, {"launch": "notDispatched"}, {"platform": "macos"}, {"platform": "linux"}])
++def test_any_other_read_repeats_once_at_most(frame_first, case):
++    assert reads_until(None, **case) == 2
 diff --git a/tests/regression/test_windows_application_directory.py b/tests/regression/test_windows_application_directory.py
 index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..ce52f9b33f81d1696723f1bc33233b9165f96244 100644
 --- a/tests/regression/test_windows_application_directory.py
