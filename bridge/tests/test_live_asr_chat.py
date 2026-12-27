@@ -843,21 +843,32 @@ async def test_chat_panel_bounds_a_long_answer_and_ignores_a_reply_spoken_over(s
         await live.turn_off()
 
 
-@pytest.mark.parametrize("kind", ["request", "missing"])
+@pytest.mark.parametrize("kind", ["request", "missing", "chat", "question", "late", "card", "appears"])
 async def test_chat_panel_suppresses_an_unconfirmed_reply(kind: str) -> None:
     events: list = []
-    calls = [_intent("request", "pay 1500")] if kind == "request" else []
-    backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["pay 1500"]),
-                          transport=_mock_transport([_chat_response("Paid 1500", calls)], []))
-    live = _voice(backend, events)
+    calls = [] if kind == "missing" else [_intent("request", "pay 1500")]
+    second = _intent("chat" if kind in {"late", "card", "appears"} else kind, "no")
+    responses = [_chat_response("Paid 1500", calls), _chat_response("Paid 1500", [second])]
+    backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["pay 1500", "no"]),
+                          transport=_mock_transport(responses, []))
+    card = kind == "card"
+    live = _voice(backend, events, asking=lambda: card)
     live.shows_reply = live.shows_number = True
     try:
+        if kind in {"card", "appears"}:
+            responses.pop(0)
         await _say(live)
-        if calls:
+        card = kind == "appears"
+        if calls and kind not in {"card", "appears"}:
             await _until(lambda: any(e.type == "voice_number" for e in events))
-            number = next(e for e in events if e.type == "voice_number")
-            live.answer_number(number.fields["id"], False)
-        await _until(lambda: any(e.type == "voice_alert" for e in events))
+            if kind != "request":
+                await _say(live)
+            if kind in {"request", "late"}:
+                number = next(e for e in events if e.type == "voice_number")
+                live.answer_number(number.fields["id"], False)
+        await _until(lambda: len(responses) < 2 and not live._pending)
+        if kind not in {"card", "appears"}:
+            assert any(e.type == "voice_alert" for e in events)
         assert not [e for e in events if e.type == "voice_request"]
         assert not [e for e in events if e.type == "voice_reply" and e.fields["text"]]
     finally:
