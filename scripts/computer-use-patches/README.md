@@ -229,6 +229,9 @@ Each patch's note says what it does in full. In short:
   window. A different process ID or window handle stops the press.
 - `0088-refuse-unsafe-windows-shortcuts.patch`: Windows refuses shortcuts that would post a key with temporary
   modifiers. Ctrl and Alt shortcuts require a separate permission to use the keyboard. Needs 0087.
+- `0089-type-each-character-with-a-key-press-on-windows.patch`: on Windows, each character sent straight to a window
+  comes with a key press. Chromium dropped all characters that followed a key it had handled itself. Text that goes
+  through a window's message queue is sent as before. Not for the Linux driver commit.
 
 ## Adding a patch
 
