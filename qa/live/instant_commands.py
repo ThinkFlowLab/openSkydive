@@ -227,6 +227,18 @@ def steps_for(platform: str) -> tuple[Step, ...]:
     return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
 
 
+def edge_steps(steps: tuple[Step, ...], panel_visible: Callable[[str], bool]) -> tuple[Step, ...]:
+    panels = {"show the downloads page": "Downloads", "open the history": "History"}
+
+    def opens(panel: str) -> Change:
+        def change(first: Window, before: Window, now: Window) -> str:
+            return (nothing(first, before, replace(now, front=replace(now.front, focused=before.front.focused)))
+                    or _said(panel_visible(panel), f"Edge did not show {panel}"))
+        return change
+
+    return tuple(replace(step, change=opens(panels[step.words])) if step.words in panels else step for step in steps)
+
+
 def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     """What is wrong after ``step``; ``first``: the window as the run began."""
     found = [

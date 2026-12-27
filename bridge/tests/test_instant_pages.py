@@ -413,3 +413,20 @@ def test_missing_edge_stops_the_run_before_opening_a_different_browser(monkeypat
     with pytest.raises(FileNotFoundError, match="msedge.exe"):
         opened(monkeypatch, chrome)
     assert not chrome.starts
+
+
+@pytest.mark.parametrize("reply,visible", [("visible\r\n", True), ("", False), ("invisible", False)])
+def test_edge_panel_probe_uses_the_test_browser_process(monkeypatch, reply: str, visible: bool) -> None:
+    chrome = FakeChrome()
+    browser, _ = opened(monkeypatch, chrome)
+
+    def probe(args: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        assert args[-2:] == [str(chrome.pid), "Downloads"]
+        assert Path(args[-3]).is_file()
+        assert options == {"capture_output": True, "text": True, "check": True, "timeout": 5.0}
+        return subprocess.CompletedProcess(args, 0, stdout=reply)
+    try:
+        monkeypatch.setattr(subprocess, "run", probe)
+        assert browser.panel_visible("Downloads") is visible
+    finally:
+        browser.close()

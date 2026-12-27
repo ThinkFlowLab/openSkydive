@@ -226,6 +226,12 @@ class Browser:
     def window(self) -> Window:
         return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")
 
+    def panel_visible(self, panel: str) -> bool:
+        probe = Path(__file__).with_name("edge_panel.ps1")
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(probe), str(self._process.pid), panel],
+                                capture_output=True, text=True, check=True, timeout=ANSWERS_WITHIN_S)
+        return result.stdout.strip() == "visible"
+
     def _page_shown(self) -> dict:
         front_id = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
         return next(target for target in self._devtools.targets() if target["id"] == front_id)
