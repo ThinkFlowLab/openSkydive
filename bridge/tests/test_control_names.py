@@ -265,3 +265,17 @@ def test_a_child_flag_cannot_exclude_a_competing_control(caption: str, child: st
 def test_inline_references_cannot_hide_a_duplicate(role: str, title: str, child: str) -> None:
     candidate = f"1 {role} {title} [{child}]"
     assert named(tree(candidate, f"2 {role} Save"), "Save", None) is None
+
+
+@pytest.mark.parametrize("role", ["link", "button", "check box"])
+@pytest.mark.parametrize("field", ["Placeholder", "Description", "Help"])
+@pytest.mark.parametrize("child", ["", " [3 region]", " [3 container [4 text]]"])
+def test_a_number_in_a_field_cannot_hide_a_click_flag(role: str, field: str, child: str) -> None:
+    label = f"1 {role} Pay, {field}: Select [2 invoices], Click: unavailable{child}"
+    assert named(tree(label), "Pay", None) is None
+    assert named(tree(label, "5 button Pay"), "Pay", None) is None
+
+
+def test_uncertain_link_action_stays_with_the_planner() -> None:
+    page = tree("1 link Next, Description: Select [2 invoices], Secondary Actions: jump")
+    assert named(page, "Next", "link") is None

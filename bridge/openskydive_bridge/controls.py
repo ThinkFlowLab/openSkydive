@@ -130,7 +130,11 @@ def _incomplete(words: str) -> bool:
     line = _WORDS.fullmatch(words)
     if line is None or KINDS.get(line["role"].casefold()) == "shown":
         return False
-    rest = _fields(line["name"] or "")
+    label = line["name"] or ""
+    rest = _fields(label)
+    omitted = _QUOTED.sub('""', label)[len(rest):]
+    if _UNAVAILABLE.search(omitted) or _JUMPS.search(omitted):
+        return True
     field = _FIELD.search(rest)
     return len(words) >= MAX_LABEL or field is not None and not _ATTRIBUTES.match(rest, field.start())
 

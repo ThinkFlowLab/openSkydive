@@ -148,26 +148,6 @@ AX: collected; Image: not requested.
 										158 text (read-only) 1
 									159 container (read-only) Value: 2
 										160 text (read-only) 2
-									173 container (read-only) Offscreen: true, Value: 9
-										174 text (read-only) 9, Offscreen: true
-									175 container (read-only) Offscreen: true, Value: 10
-										176 text (read-only) 10, Offscreen: true
-									177 container (read-only) Offscreen: true, Value: 11
-										178 text (read-only) 11, Offscreen: true
-									179 container (read-only) Offscreen: true, Value: 12
-										180 text (read-only) 12, Offscreen: true
-									181 container (read-only) Offscreen: true, Value: 13
-										182 text (read-only) 13, Offscreen: true
-									183 container (read-only) Offscreen: true, Value: 14
-										184 text (read-only) 14, Offscreen: true
-									185 container (read-only) Offscreen: true, Value: 15
-										186 text (read-only) 15, Offscreen: true
-									187 container (read-only) Offscreen: true, Value: 16
-										188 text (read-only) 16, Offscreen: true
-									189 container (read-only) Offscreen: true, Value: 17
-										190 text (read-only) 17, Offscreen: true
-									191 container (read-only) Offscreen: true, Value: 18
-										192 text (read-only) 18, Offscreen: true
 									193 container (read-only) Offscreen: true, Value: 19
 										194 text (read-only) 19, Offscreen: true
 									195 container (read-only) Offscreen: true, Value: 20
