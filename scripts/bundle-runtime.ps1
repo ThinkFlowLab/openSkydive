@@ -59,7 +59,6 @@ uv pip install -q --python "$Runtime\python.exe" --break-system-packages `
   -r "$Root\bridge\pyproject.toml" --extra mcp --extra live --extra local-words "$wheel[agent]" `
   opentelemetry-exporter-otlp-proto-common
 Run "Installing computer-use into the runtime"
-& "$PSScriptRoot\patch-windows-runtime.ps1" "build/runtime/Lib/site-packages"
 # Windows never bundles the local model's MLX backend, so the packages only it needs go too, except those the extras
 # above bundle (left-out-unless-mlx.txt also serves the Linux and Intel Mac runtimes, which have no Cloud voice).
 $Bundled = @("websockets")

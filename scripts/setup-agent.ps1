@@ -91,7 +91,6 @@ try {
   Patches apply $CuDir; if ($LASTEXITCODE) { throw "Patching computer-use failed; see above." }
   uv pip install --python .venv -e ".[dev,mcp,live,local-words]" -e "$CuDir[agent]" opentelemetry-exporter-otlp-proto-common
   if ($LASTEXITCODE) { throw "Installing bridge dependencies failed." }
-  & "$PSScriptRoot\patch-windows-runtime.ps1" "bridge/.venv/Lib/site-packages"
   Push-Location $CuDir
   try {
     & "$Root\bridge\.venv\Scripts\computer-use-build.exe"

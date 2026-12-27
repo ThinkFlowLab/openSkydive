@@ -29,6 +29,7 @@ from socksio.exceptions import SOCKSError  # comes with httpx[socks], which lets
 
 from .messages import Message, with_says
 from .model_proxy import direct, proxy_of
+from .windows_certificates import windows_certificates
 
 ISSUER = "https://auth.openai.com"
 AUTHORIZE = "https://auth.openai.com/api/accounts/authorize"
@@ -346,6 +347,7 @@ def client(address: str) -> httpx.Client:
         raise _unreached() from None
 
 
+@windows_certificates()
 def main() -> int:
     run(sys.stdin.buffer.readline().decode("utf-8"), lambda: client(ISSUER), lambda line: print(line, flush=True))
     return 0

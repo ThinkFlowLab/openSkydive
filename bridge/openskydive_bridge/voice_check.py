@@ -18,6 +18,7 @@ from .model_config import ConfigError
 from .realtime_backend import create_backend
 from .voice_refusal import NO_CREDIT, TOO_MANY, refusal
 from .voice_refusal import why as refused_because
+from .windows_certificates import windows_certificates
 
 LIMIT_S = 35.0  # the handshake and the setup have 15 s each
 NAMES = {"gemini": "Gemini", "openai": "OpenAI", "openrouter": "OpenRouter", "qwen": "DashScope"}
@@ -135,6 +136,7 @@ def why(provider: str, error: Exception) -> str:
     return Message("voiceLink.refused", provider=NAMES[provider])
 
 
+@windows_certificates()
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m openskydive_bridge.voice_check")
     parser.add_argument("provider", choices=[*sorted(NAMES), "qwen-omni"])

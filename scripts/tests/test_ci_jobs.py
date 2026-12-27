@@ -88,8 +88,6 @@ class CiJobsTest(unittest.TestCase):
             "bridge/tests/test_background_input.py": BRIDGE | {"driver-patches"},
             "bridge/tests/test_instant.py": BRIDGE | {"driver-patches"},
             "bridge/tests/test_windows_certificates.py": BRIDGE | {"driver-patches"},
-            "scripts/windows-runtime-patches/aiohttp.patch": CORE | {"driver-patches", "bridge-jiuwen"},
-            "scripts/patch-windows-runtime.ps1": CORE | {"driver-patches"},
             "bridge/openskydive_bridge/watch_area.py": bridge_code | {"qa-demo"},
             "bridge/openskydive_bridge/agent_choice.py": bridge_code | {"qa-demo"},
             "protocol/fixtures.jsonl": OVERLAY | CORE | BRIDGE,

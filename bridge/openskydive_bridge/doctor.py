@@ -8,8 +8,7 @@ import importlib
 import json
 import os
 import pkgutil
-import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from types import ModuleType
 from typing import Callable, Mapping
 from urllib.error import HTTPError
@@ -24,6 +23,7 @@ from openskydive_bridge.model_proxy import direct, socks_of
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
 from openskydive_bridge.redact import Redactor, scrub_tree
+from openskydive_bridge.windows_certificates import windows_certificates
 
 Importer = Callable[[str], ModuleType]
 Sender = Callable[[Request, float], bytes]
@@ -92,6 +92,7 @@ class Probe:
     ping: Ping | None
     # local_status.status: what the jiuwen agent would offer here; None when it could not be told.
     local_model: dict | None = None
+    bundled_certificates: bool = False
 
 
 def runtime_problem(load: Importer) -> str | None:
@@ -348,16 +349,17 @@ def _json(text: str) -> object:
 
 def report(result: Probe, redactor: Redactor) -> None:
     fields = {name: with_says(field, redactor.scrub) if isinstance(field, dict) else field for name, field in asdict(result).items()}
-    context = getattr(sys.modules.get("aiohttp.connector"), "_SSL_CONTEXT_VERIFIED", None)
-    if getattr(context, "openskydive_bundled_certificates", False):
-        fields["bundled_certificates"] = True
+    if not result.bundled_certificates:
+        del fields["bundled_certificates"]
     print(json.dumps(scrub_tree(with_says(fields, redactor.scrub), redactor.scrub)))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Reports on the agent runtime and the model, as one JSON line.")
     parser.add_argument("--ping", action="store_true", help="send the model one short request")
-    report(probe(parser.parse_args().ping, os.environ, importlib.import_module, send_request), Redactor.from_env(os.environ))
+    with windows_certificates() as used_bundle:
+        result = probe(parser.parse_args().ping, os.environ, importlib.import_module, send_request)
+    report(replace(result, bundled_certificates=used_bundle.is_set()), Redactor.from_env(os.environ))
 
 
 if __name__ == "__main__":

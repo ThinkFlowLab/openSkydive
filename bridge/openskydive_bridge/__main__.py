@@ -28,6 +28,7 @@ from .scope import EveryApp, OneApp, Scope
 from .server import CLOSE_SECONDS, LET_GO_SECONDS, NOT_LET_GO, end_within, let_go_within, serve
 from .session import Session
 from .stdio import claim_stdout, stdin_reader
+from .windows_certificates import windows_certificates
 
 PAUSE_VARIABLE = "OPENSKYDIVE_PAUSE_ON_INPUT"
 BAR_VARIABLE = "OPENSKYDIVE_BAR"  # set by the app, whose bar is over the screen and answers ``pointer``
@@ -287,6 +288,7 @@ async def _run(args, redactor: Redactor) -> None:
         await desktop.close()
 
 
+@windows_certificates()
 def main(argv=None) -> int:
     redactor = Redactor.from_env(os.environ)
     scrub_stderr(redactor)
