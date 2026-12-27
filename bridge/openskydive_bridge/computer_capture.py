@@ -1,6 +1,5 @@
 """Local PNG capture on Windows and X11."""
 
-import ctypes
 import importlib.util
 import os
 import subprocess
@@ -9,6 +8,8 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
+
+from .windows_folders import known_folder
 
 if importlib.util.find_spec("PIL"):
     from PIL import ImageGrab, features
@@ -43,15 +44,7 @@ def save_screen(folder: Path, now: datetime, allowed: Callable[[], bool], displa
 
 
 def _windows_folder() -> Path:
-    found = ctypes.c_void_p()
-    folder = ctypes.create_string_buffer(_SCREENSHOTS)
-    try:
-        if ctypes.windll.shell32.SHGetKnownFolderPath(folder, 0x8000, None, ctypes.byref(found)) != 0 or not found.value:
-            raise OSError("Screenshots folder unavailable")
-        return Path(ctypes.wstring_at(found.value))
-    finally:
-        if found.value:
-            ctypes.windll.ole32.CoTaskMemFree(found)
+    return known_folder(_SCREENSHOTS, 0x8000, "Screenshots")
 
 
 def _linux_folder() -> Path:

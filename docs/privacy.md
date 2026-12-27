@@ -177,7 +177,7 @@ In Act mode it sends the directory path to Finder or the Linux file manager. The
 Opening a folder does not list the files inside it.
 
 In Act mode, “show my latest download” reads names, file types and modification times directly inside Downloads.
-It sends the selected path to Finder or the Linux file manager. The file manager may remember the selection.
+It sends the selected path to Finder, Windows Explorer or the Linux file manager. The file manager may remember the selection.
 The command leaves the file unopened. Guide and Dry run do not scan Downloads.
 
 ## Websites and searches

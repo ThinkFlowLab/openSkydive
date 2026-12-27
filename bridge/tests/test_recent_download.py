@@ -102,7 +102,7 @@ def test_show_download_is_unavailable_without_platform_tools(monkeypatch: pytest
     for missing in ("gdbus", "xdg-user-dir"):
         monkeypatch.setattr(computer_folders.shutil, "which", lambda tool: None if tool == missing else tool)
         assert computer_folders.download_revealer("linux") is None
-    assert computer_folders.download_revealer("win32") is None
+    assert computer_folders.download_revealer("other") is None
 
 
 def test_reveal_checks_folder_and_permission_again_before_selecting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

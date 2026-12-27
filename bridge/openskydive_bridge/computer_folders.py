@@ -1,4 +1,4 @@
-"""Open one standard directory in Finder or the XDG file manager."""
+"""Open a standard directory or select a download in the file manager."""
 
 import os
 import shutil
@@ -8,6 +8,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
+from . import windows_folders
 from .computer_browser import launch
 
 FolderOpener = Callable[[str, Callable[[], bool]], bool]
@@ -57,6 +58,8 @@ def _completed(entry: os.DirEntry[str]) -> int | None:
     if entry.name.startswith(".") or entry.name.casefold().endswith((".part", ".crdownload", ".download", ".tmp")):
         return None
     info = entry.stat(follow_symlinks=False)
+    if getattr(info, "st_file_attributes", 0) & windows_folders.SKIP_ATTRIBUTES:
+        return None
     return info.st_mtime_ns if stat.S_ISREG(info.st_mode) else None
 
 
@@ -85,13 +88,15 @@ def latest_download(folder: Path, allowed: Callable[[], bool]) -> Path | None:
 def _reveal(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
     if key != "downloads" or not allowed():
         return False
-    folder = _directory(platform, key)
+    folder = windows_folders.downloads() if platform == "win32" else _directory(platform, key)
     home = Path.home()
     if folder is None or folder.resolve() != home.resolve() / folder.relative_to(home):
         return False
     item = latest_download(folder, allowed)
     if item is None or not allowed():
         return False
+    if platform == "win32":
+        return windows_folders.select_item(item, allowed)
     command = ["/usr/bin/open", "-R", str(item)] if platform == "darwin" else [
         "gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
         "--object-path", "/org/freedesktop/FileManager1", "--method", "org.freedesktop.FileManager1.ShowItems",
@@ -105,4 +110,4 @@ def _reveal(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
 
 
 def download_revealer(platform: str) -> FolderOpener | None:
-    return partial(_reveal, platform) if _available(platform, "gdbus") else None
+    return partial(_reveal, platform) if platform == "win32" or _available(platform, "gdbus") else None
