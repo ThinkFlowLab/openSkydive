@@ -84,3 +84,21 @@ def test_a_standard_keyboard_keeps_the_cached_window(monkeypatch: pytest.MonkeyP
     target = Target("Google Chrome", 7, TITLE, visible_count=1)
     step = build_step(match("go back"), target=target, scope=EveryApp(), platform="darwin", cached_binding=(3, 5))
     assert step is not None and step.bound_app == 3
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_conflicting_focus_is_refused(private: bool) -> None:
+    assert not performed("go back", "Reported input window: 2\n" + MENU, private, False)
+
+
+def test_driver_menu_may_add_the_application_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(globals(), "TITLE", "Docs über Küche")
+    assert performed("go back", MENU, False, False) == [(2, 1)]
+
+
+@pytest.mark.parametrize("words,item", [("go back", "Back"), ("前进", "Forward")])
+def test_guide_uses_the_same_menu_as_the_command(words: str, item: str) -> None:
+    target = Target("Google Chrome", 7, TITLE, visible_count=1)
+    step = build_step(match(words), target=target, scope=EveryApp(), platform="darwin")
+    assert "History" in str(step.guide_summary) and item in str(step.guide_summary)
+    assert str(step.sent_summary) in ("Menu command sent.", "已发送菜单命令。")

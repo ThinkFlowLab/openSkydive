@@ -6438,9 +6438,19 @@ data-chip: Collapse · K1
 - Zoomed out.
 + Reset zoom.
 
-## done.shortcutSent
+## done.menuSent
 (as before, but)
 - Reset zoom.
++ Menu command sent.
+
+## done.guideHistory
+(as before, but)
+- Menu command sent.
++ Choose E1 from the History menu.
+
+## done.shortcutSent
+(as before, but)
+- Choose E1 from the History menu.
 + Shortcut sent.
 
 ## done.notMoved
