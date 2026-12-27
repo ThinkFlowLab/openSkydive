@@ -6421,10 +6421,17 @@ data-chip: Expand · K1
 + title: Turn the sound on
 + Turn the sound on
 
-## step.screenshot
+## step.lock
 (as before, but)
 - title: Turn the sound on
 - Turn the sound on
++ title: Lock the screen
++ Lock the screen
+
+## step.screenshot
+(as before, but)
+- title: Lock the screen
+- Lock the screen
 + title: Take a screenshot of all displays
 + Take a screenshot of all displays
 
@@ -6992,9 +6999,14 @@ data-chip: Collapse · K1
 - Today is Sunday, E1.
 + E1.
 
-## done.screenshot
+## done.lock
 (as before, but)
 - E1.
++ Screen locked.
+
+## done.screenshot
+(as before, but)
+- Screen locked.
 + Saved E1 in E1.
 
 ## done.darkOn

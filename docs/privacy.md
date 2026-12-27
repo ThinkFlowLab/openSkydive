@@ -155,6 +155,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Screen lock
+
+The local lock command asks Windows or Linux to lock the current session. It reads the session's lock status. The command sends no session information to a model.
+
 ## Screenshots by request
 
 A local screenshot includes all displays. Windows saves the PNG in your Screenshots folder. Linux uses Screenshots inside your Pictures folder. Your folder settings may sync the image to another device or service. The command reports the filename and the last folder name. It sends no image to a model.

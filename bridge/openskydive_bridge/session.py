@@ -42,10 +42,11 @@ from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands.media import Media
 from .computer_appearance import Appearance
 from .computer_capture import Capture
+from .computer_lock import LockScreen
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener
-from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAgent, MediaAgent, SoundAgent, ThemeAgent
+from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAgent, LockAgent, MediaAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -296,6 +297,7 @@ class Session:
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
+        self._lock_screen: LockScreen | None = None
         self._capture: Capture | None = None
         self._appearance: Appearance | None = None
         self._player: Media | None = None
@@ -439,7 +441,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme, self._screenshot):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme, self._screenshot, self._lock_requested):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -471,6 +473,20 @@ class Session:
 
         self._last_without_model = self._last_answered = command.task
         await self._run_local(command, LocalAgent(deliver))
+        return True
+
+    def use_lock(self, lock: LockScreen | None) -> None:
+        if self._answers:
+            self._lock_screen = lock
+
+    async def _lock_requested(self, command: Command) -> bool:
+        if self._background or self._lock_screen is None or not self._local_change_allowed() or self._follows_the_model(command):
+            return False
+        chinese = instant_mod.lock_request(command.text, _language_name(command))
+        if chinese is None:
+            return False
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, LockAgent(self._lock_screen, self._desktop_epoch, self._mode, chinese))
         return True
 
     def use_capture(self, capture: Capture | None) -> None:

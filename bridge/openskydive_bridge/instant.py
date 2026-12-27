@@ -434,6 +434,16 @@ def unavailable_answer(first: Message, text: str, language: str | None) -> Messa
     return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
 
 
+_LOCK_SCREEN = sentence(r"lock (?:the |my )?(?:screen|computer|pc|laptop)", r"锁屏|锁定(?:屏幕|电脑)|(?:把)?(?:屏幕|电脑)锁(?:上|定|起来)")
+
+
+def lock_request(text: str, language: str | None) -> bool | None:
+    said = whole_command(text)
+    if not said or not _LOCK_SCREEN.fullmatch(said.casefold()):
+        return None
+    return answer_in_chinese(text, language)
+
+
 _SCREENSHOT = sentence(r"(?:(?:take|make|grab) a )?screen ?shot(?: of (?:the|my) (?:whole |entire )?screen)?",
                        r"截(?:个|一?张)?(?:屏|图)|截取屏幕|屏幕截图")
 
