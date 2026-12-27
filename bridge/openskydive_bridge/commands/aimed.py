@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from ..controls import SAID, Control
 
 KIND_OF = {word: kind for kind, words in SAID.items() for word in words}
-KIND = rf"(?: ?(?P<kind>{'|'.join(KIND_OF)}))?"
+_SUFFIX = "|".join(("(?<= )" if word.isascii() else "") + re.escape(word) for word in KIND_OF)
+KIND = rf"(?: ?(?P<kind>{_SUFFIX}))?"
 NAME = r"(?P<name>[^?？]+?)"
 # Words that point at something or count, which only the screen can tell.
 _NO_NAMES = frozenset({

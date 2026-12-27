@@ -79,7 +79,10 @@ class AimedAgent(InstantAgent):
         if (why := await self._still_in_front()) is not None:
             return why
         now = await self._now()
-        return None if now == self._control else Message("done.controlChanged", name=self._control.name)
+        target = self._step.target
+        if now != self._control or await self._authorize.is_command_line(target.app, target.program or target.app):
+            return Message("done.controlChanged", name=self._control.name)
+        return await self._still_in_front()
 
     async def _now(self) -> Control | None:
         """The control as the app shows it now; None when it is gone or could not be read."""

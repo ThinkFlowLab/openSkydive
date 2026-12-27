@@ -496,3 +496,56 @@ def test_fresh_window_keeps_the_platforms_retry_limit(platform, attempts, monkey
     else:
         exec(step.code, {"computer": computer})
     assert (window.tried, window.sent) == (attempts, attempts - 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role,short,whole", [("link", "Star", "Starlink"), ("tab", "New", "Newtab"), ("button", "Push", "Pushbutton")])
+async def test_kind_suffix_cannot_shorten_a_word(role, short, whole):
+    desktop = Shop(f"4 {role} {short}")
+    summary, _, model = await said("click " + whole, desktop)
+    assert not desktop.pressed and model and summary == "Planner handled it."
+    correct = Shop(f"4 {role} {whole}")
+    await said("click " + whole, correct)
+    assert correct.pressed == [4]
+
+
+@pytest.mark.asyncio
+async def test_switch_during_reread_prevents_input():
+    desktop = Shop(*SAVE)
+    front = lambda: FRONT if len(desktop.codes) < 2 else Target("Shop", 8, "Shop", visible_count=1)
+    summary, _, model = await said("click save", desktop, front=front)
+    assert summary.startswith("Not run: the target window changed") and not desktop.pressed and not model
+
+
+@pytest.mark.asyncio
+async def test_private_mode_during_control_read_stops_the_click():
+    events: list[Event] = []
+    desktop = Shop(*SAVE)
+    session = Session(RecordingPlanner(), lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=lambda: FRONT)
+    call = desktop.call
+
+    async def turn_private(title: str, code: str) -> Mapping[str, object]:
+        if ".element(4).read()" in code:
+            await session.handle(Command("private_mode", {"on": True}))
+        return await call(title, code)
+
+    desktop.call = turn_private
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": "click save", "mode": "act"}))
+    end = await _wait_for(events, "done", "failed")
+    await session.close()
+    assert not desktop.pressed and "Private mode" in end.fields["summary"]
+
+
+@pytest.mark.asyncio
+async def test_terminal_opened_while_confirming_stops_the_click():
+    desktop = Shop(*SAVE)
+
+    def read() -> Apps:
+        if len(desktop.codes) < 2:
+            return Apps(others=frozenset({"shop"}))
+        return Apps(front=Kind.COMMANDS, commands=frozenset({"shop"}), open=True)
+
+    summary, _, model = await said("click delete draft", desktop, allow=True, reader=read)
+    assert not desktop.pressed and not model and summary.startswith("Not run")
