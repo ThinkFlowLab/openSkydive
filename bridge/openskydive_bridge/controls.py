@@ -84,8 +84,7 @@ def _control(number: int, words: str) -> Control | None:
     line = _WORDS.fullmatch(words)
     if line is None:
         return None
-    states = {state.strip() for state in (line["states"] or "").split(",")}
-    flags = _check_marks(states, line["mark"])
+    states, flags = _states(line)
     if len(flags) > 1:
         return None
     on = "on" in flags if flags else None
@@ -97,11 +96,13 @@ def _control(number: int, words: str) -> Control | None:
                    kind == "link" and _JUMPS.search(fields) is not None)
 
 
-def _check_marks(states: set[str], mark: str | None) -> set[str]:
+def _states(line: re.Match[str]) -> tuple[set[str], set[str]]:
+    states = {state.strip() for state in (line["states"] or "").split(",")}
+    mark = line["mark"]
     flags = states & {"on", "off"}
     if mark in ("x", " "):
         flags.add("on" if mark == "x" else "off")
-    return flags
+    return states, flags
 
 
 def _fields(rest: str) -> str:
@@ -144,6 +145,8 @@ def _incomplete(words: str) -> bool:
     line = _WORDS.fullmatch(words)
     if line is None or KINDS.get(line["role"].casefold()) == "shown":
         return False
+    if len(_states(line)[1]) > 1:
+        return True
     label = line["name"] or ""
     rest = _fields(label)
     omitted = _QUOTED.sub('""', label)[len(rest):]
@@ -221,14 +224,14 @@ def _with_kind(wanted: str, kind: str) -> set[str]:
     return {plain(wanted + gap + word) for word in SAID.get(kind, ()) for gap in ("", " ")}
 
 
-def named(tree: str, name: str, kind: str | None) -> Control | None:
+def named(tree: str, name: str, kind: str | None, *aliases: str) -> Control | None:
     """Return one enabled control from a complete window observation."""
-    wanted = plain(name)
-    return _the_one(tree, lambda c: bool(wanted) and c.enabled and c.kind != "shown" and _has_name(c, wanted, kind))
+    names = {plain(label) for label in (name, *aliases)} - {""}
+    return _the_one(tree, lambda c: c.enabled and c.kind != "shown" and any(_has_name(c, wanted, kind) for wanted in names))
 
 
-def checkbox(tree: str, name: str, suffix: str | None) -> Control | None:
-    names = {plain(name), plain(name + (suffix or ""))} - {""}
+def checkbox(tree: str, name: str, suffix: str | None, *aliases: str) -> Control | None:
+    names = {plain(label + end) for label in (name, *aliases) for end in ("", suffix or "")} - {""}
     found = _the_one(tree, lambda c: c.kind in LIKE["checkbox"] and c.enabled and plain(c.name) in names)
     return found if found is not None and found.on is not None else None
 

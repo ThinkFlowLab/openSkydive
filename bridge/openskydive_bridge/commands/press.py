@@ -2,7 +2,7 @@ import re
 
 from ..chords import KEY_ALIASES
 from ..controls import named
-from .aimed import KIND, NAME, Aimed
+from .aimed import ARTICLE, KIND, NAME, Aimed
 
 _KEYS = KEY_ALIASES | frozenset((
     "apps contextmenu ins arrowdown arrowleft arrowright arrowup pgup pgdn pgdown "
@@ -22,7 +22,7 @@ def _means_a_key(heard: re.Match[str]) -> bool:
 COMMANDS = (
     Aimed(
         "press",
-        re.compile(rf"(?:(?:click|press|tap)(?: on)? (?:the )?|点击|单击|点一下|按一下|按下|按){NAME}{KIND}"),
+        re.compile(rf"(?:(?:click|press|tap)(?: on)? {ARTICLE}|点击|单击|点一下|按一下|按下|按){NAME}{KIND}"),
         named,
         step="press", step_zh="按下“{name}”", done="pressed", done_zh="已按下“{name}”。",
         unless=_means_a_key,

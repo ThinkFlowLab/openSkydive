@@ -237,3 +237,42 @@ async def test_another_matching_checkbox_during_approval_cancels_the_click():
     desktop = Shop(box, then={2: (box, "5 [ ] checkbox Delete all")})
     summary, _, model = await said("tick delete all", desktop, allow=True)
     assert summary.startswith("Not run:") and desktop.pressed == [] and model == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb,before,after", [("tick", "[ ]", "[x]"), ("untick", "[x]", "[ ]")])
+@pytest.mark.parametrize("suffix", ["", " option"])
+async def test_an_article_can_be_part_of_the_checkbox_label(verb: str, before: str, after: str, suffix: str) -> None:
+    words = f"{verb} the guardian{suffix}"
+    plain = f"4 {before} checkbox Guardian"
+    full = f"5 {before} checkbox The Guardian{suffix}"
+    both = Shop(plain, full)
+    assert (await said(words, both))[2] and not both.pressed
+    only = Shop(full, then={4: (full.replace(before, after),)})
+    assert not (await said(words, only))[2] and only.pressed == [5]
+    changed = Shop(plain, then={2: (plain, full)})
+    summary, _, model = await said(words, changed)
+    assert not model and not changed.pressed and summary.startswith("Not run:")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other", ["5 [x] checkbox (off) Rush", "5 checkbox (on, off) Rush"])
+async def test_inconsistent_status_cannot_hide_a_duplicate(other: str) -> None:
+    box = "4 [ ] checkbox Rush"
+    ambiguous = Shop(box, other)
+    assert (await said("tick rush", ambiguous))[2] and not ambiguous.pressed
+    changed = Shop(box, then={2: (box, other)})
+    summary, _, model = await said("tick rush", changed)
+    assert not model and not changed.pressed and summary.startswith("Not run:")
+
+
+@pytest.mark.asyncio
+async def test_literal_article_and_suffix_may_belong_to_different_boxes() -> None:
+    desktop = Shop("3 [ ] checkbox The Weekly", "4 [ ] checkbox Weekly option")
+    assert (await said("check the weekly option", desktop))[2] and not desktop.pressed
+
+
+@pytest.mark.asyncio
+async def test_a_status_conflict_on_a_switch_prevents_a_named_click() -> None:
+    desktop = Shop("3 switch (on) Express", "4 switch (off, on) Express")
+    assert (await said("uncheck Express", desktop))[2] and not desktop.pressed

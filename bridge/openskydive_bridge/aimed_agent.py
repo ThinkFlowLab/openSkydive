@@ -115,7 +115,7 @@ class AimedAgent(InstantAgent):
             seen, read_from = _linux_read(seen, self._lookup.target.clean_title)
         else:
             read_from = _READ_FROM.search(seen)
-        found = command.find(seen, heard["name"], command.kind(heard))
+        found = command.locate(seen, heard)
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words
 

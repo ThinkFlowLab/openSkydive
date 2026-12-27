@@ -19,7 +19,7 @@ COMMANDS = (
     Aimed(
         "tab_by_title",
         re.compile(rf"(?:(?:go|switch|change|jump)(?: back)? to (?:the )?|切换到|切到|转到|回到){NAME}的?(?: tab|标签页|标签|选项卡)"),
-        titled,
+        lambda tree, name, kind, literal: titled(tree, name, kind),
         step="showTab", step_zh="切换到标签页“{name}”", done="tabShown", done_zh="已切换到标签页“{name}”。",
         satisfied=lambda tab: tab.selected, already="tabShowing", already_zh="标签页“{name}”已在显示。",
         unless=_says_where, only_browsers=True,
