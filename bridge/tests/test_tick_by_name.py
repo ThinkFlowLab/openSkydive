@@ -198,3 +198,13 @@ def test_a_tab_inside_a_page_cannot_be_a_browser_tab(role: str) -> None:
     tree[pos+1:pos+1] = [indent + "400 tab", indent + "\t401 tab item (selectable) Dashboard"]
     assert titled("\n".join(tree), "dashboard", None) is None
     assert titled("\n".join(tree), "Two", None).number == 279
+
+
+def test_a_document_and_a_strip_can_be_siblings() -> None:
+    result = titled("Tree: full\nRegion: 2 document\nRegion: 3 tab group\n\t4 ( ) tab Inbox", "inbox", None)
+    assert result is not None and result.number == 4
+
+
+def test_a_sibling_group_ends_the_browser_tab_strip() -> None:
+    tree = "Tree: full\nRegion: 3 tab group\n\t4 ( ) tab Inbox\nRegion: 5 container\n\t6 ( ) tab Search"
+    assert titled(tree, "search", None) is None
