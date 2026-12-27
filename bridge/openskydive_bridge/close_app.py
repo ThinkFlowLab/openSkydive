@@ -19,6 +19,7 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from .messages import Message
 from .runs_commands_fixed import WINDOWS_EXPLORER
 
 FIELDS = ("close_app", "only_close")
@@ -148,8 +149,9 @@ class Found:
 
     @property
     def name(self) -> str:
-        """What the user is told was closed."""
-        return self.folder or self.app
+        """What the user is told was closed. File Explorer itself has a name in each language of the interface: Windows may
+        list it as "explorer"."""
+        return Message("voiceSaid.fileExplorer") if self.folder and self.folder == self.app else self.folder or self.app
 
 
 # Runs in the driver. ``names``: the user's words for one window; ``ear``: the names that a model gives it; ``other``: the

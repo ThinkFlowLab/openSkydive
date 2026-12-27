@@ -168,6 +168,7 @@ _WINDOW_ZH = {
     "voiceSaid.windowNotFound": "没找到要关的窗口",
     "voiceSaid.windowNotFoundPaused": "没找到要关的窗口，任务仍暂停。说“停”结束任务，或说“继续”",
     "voiceSaid.closedNone": "任务已暂停，没有关窗口。要关窗口，请单独再说一次",
+    "voiceSaid.fileExplorer": "文件资源管理器",
     "voiceSaid.windowClosed": "已关闭{name}",
     "voiceSaid.windowClosedPaused": "已关闭{name}。任务仍暂停，说“继续”接着做",
     "voiceSaid.windowStillOpen": "{name}可能还没关上。请看看它是否在问你",
@@ -475,7 +476,10 @@ REPLY_BYTES_PER_S = 48000  # the reply's audio: 16-bit PCM at 24 kHz (Qwen, Gemi
 
 def _in_words(note: Message, heard: str) -> Message:
     """A sentence about a window, in the language the user spoke."""
-    return note.worded(_WINDOW_ZH[note.code].format(**note.values)) if _SYLLABLE.search(heard) else note
+    if not _SYLLABLE.search(heard):
+        return note
+    values = {name: _WINDOW_ZH[value.code] if isinstance(value, Message) else value for name, value in note.values.items()}
+    return note.worded(_WINDOW_ZH[note.code].format(**values))
 
 
 def _language(request: str) -> str:

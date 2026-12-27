@@ -4545,10 +4545,17 @@ data-chip: Expand · K1
 + title: Closed E1
 + Closed E1
 
-## voiceSaid.windowClosedPaused
+## voiceSaid.fileExplorer
 (as before, but)
 - title: Closed E1
 - Closed E1
++ title: The File Explorer window
++ The File Explorer window
+
+## voiceSaid.windowClosedPaused
+(as before, but)
+- title: The File Explorer window
+- The File Explorer window
 + title: Closed E1. Still paused: say continue to go on
 + Closed E1. Still paused: say continue to go on
 

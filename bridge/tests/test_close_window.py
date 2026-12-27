@@ -189,7 +189,8 @@ def test_file_explorer_itself_closes_its_only_window(said, name, monkeypatch):
     """Windows 10 lists it as "Windows 资源管理器", while its windows and its users say 文件资源管理器."""
     monkeypatch.setattr("time.sleep", lambda _: None)
     found = folder(said, computer := Explorer({3: "下载"}, name=name))
-    assert (found.what, found.window, found.name) == ("one", 3, name)
+    assert (found.what, found.window, found.app) == ("one", 3, name)
+    assert found.name == "The File Explorer window"
     assert close_app.came_of(ran(close_app.close_code(found), computer)) == "closed"  # the desktop stays
 
 
@@ -611,4 +612,94 @@ async def test_a_folder_said_aloud_is_closed_beside_the_task_and_named():
     await says(app, "关闭下载文件夹")
     assert desk.closes == 1 and app.session._running()
     assert told(app)[-1] == "已关闭下载"
+    await app.session.close()
+
+
+# --- the driver, before the first window is named ----------------------------------------------------------------------
+class Prepared(Desk):
+    def __init__(self, *results, **more):
+        super().__init__(**more)
+        self.prepared, self.results, self.hold = 0, list(results), None
+
+    async def prepare(self):
+        self.prepared += 1
+        if self.hold is not None:
+            await self.hold.wait()
+        result = self.results.pop(0) if self.results else {"isError": False}
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+async def settled(app):
+    if app.session._own_ready is not None:
+        await app.session._own_ready
+
+
+async def test_voice_turned_on_gets_the_driver_for_windows_ready_once():
+    app = await app_with(desk := Prepared(), "idle")
+    await settled(app)
+    assert desk.prepared == 1 and desk.calls == []
+    await app.live.speech_start()
+    await settled(app)
+    assert desk.prepared == 1
+    await app.session.close()
+
+
+async def test_a_window_named_meanwhile_waits_for_that_driver_and_is_closed():
+    desk = Prepared()
+    desk.hold = asyncio.Event()
+    app = await app_with(desk, "idle")
+    saying = asyncio.create_task(says(app))
+    await asyncio.sleep(0.05)
+    assert desk.prepared == 1 and desk.calls == []
+    desk.hold.set()
+    await saying
+    assert desk.closes == 1 and untouched(app)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("failed", [RuntimeError("driver missing"), {"isError": True}])
+async def test_a_driver_not_made_ready_is_tried_again_and_stops_no_window_from_closing(failed):
+    app = await app_with(desk := Prepared(failed), "idle")
+    await settled(app)
+    await says(app)
+    await settled(app)
+    assert desk.closes == 1 and desk.prepared == 2
+    await app.session.close()
+
+
+@pytest.mark.parametrize("why", ["voice off", "private", "one app", "paused", "a task runs", "not Windows"])
+async def test_the_driver_is_left_alone(why, monkeypatch):
+    desk = Prepared()
+    app = App(Steerable([("Reading", "app.read()")] * 200, step_delay=SLOW), driving=Driving(desk, lambda _: None))
+    if why == "not Windows":
+        monkeypatch.setattr(session_module.sys, "platform", "darwin")
+    if why == "private":
+        app.session._private = True
+    if why == "one app":
+        app.session._scope = OneApp("Notes")
+    if why in ("a task runs", "paused"):
+        await app.start()
+    if why == "paused":
+        await app.send("pause", task="t1")
+    if why == "voice off":
+        app.session._warm_driver()
+    else:
+        await app.voice_on()
+    await settled(app)
+    assert desk.prepared == 0
+    await app.session.close()
+
+
+# --- File Explorer's name ----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("said, told_as", [("关闭文件资源管理器", "已关闭文件资源管理器"),
+                                           ("Close File Explorer", "Closed the File Explorer window")])
+async def test_file_explorer_is_told_by_its_name_and_not_its_program_s(said, told_as):
+    app = await app_with(desk := Desk(found=("one", "explorer", 7, 3, "explorer")), "idle")
+    await says(app, said)
+    [event] = app.of("voice_alert")
+    assert desk.closes == 1 and event.fields["text"] == told_as
+    say = event.fields["text"].say  # so the bar shows it in the interface's language
+    assert say["values"]["name"]["code"] == "voiceSaid.fileExplorer"
     await app.session.close()

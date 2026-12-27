@@ -300,6 +300,7 @@ class Session:
         self._called_off = 0
         self._own_calls = asyncio.Lock()  # one call at a time to the driver this session shares with driven tasks
         self._own_call: asyncio.Future | None = None
+        self._own_ready: asyncio.Task[bool] | None = None  # that driver, started before the first call to it
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
     def arrived(self, command: Command) -> None:
@@ -893,6 +894,7 @@ class Session:
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
         self.live.language = picked_language(command.fields.get("language"))
         self.live.turn_on(unheard=command.fields.get("voice_unheard") is True)
+        self._prepare_own_driver()
 
     def _voice_hands(self) -> VoiceHands:
         """What cloud voice may do: the pause button's pause and resume, a stop, a follow-up to the running task."""
@@ -1155,6 +1157,7 @@ class Session:
         self._prepare_driver(getattr(self._agent, "get_ready", None))
 
     def _warm_driver(self) -> bool:
+        self._prepare_own_driver()  # where it could not be when voice was turned on
         return self._prepare_driver(getattr(self._agent, "warm_driver", None))
 
     def _prepare_driver(self, prepare: Callable[[Callable[[], bool]], bool] | None) -> bool:
@@ -1167,6 +1170,32 @@ class Session:
         except Exception as error:  # noqa: BLE001
             log.info("Getting the driver ready failed: %s", type(error).__name__)
             return False
+
+    def _prepare_own_driver(self) -> None:
+        """While voice is on, get this session's own driver ready too (Windows), once: the first window closed aloud waited
+        2.9 s for it, just under ``close_app.FIND_TIMEOUT_S`` (2026-12-27). It stays, as after a first use, and takes
+        about 165 MB: so never without voice. A failure is left to that first call, and the next sentence tries again."""
+        prepare = getattr(getattr(self._driving, "desktop", None), "prepare", None)
+        tried = self._own_ready
+        if not callable(prepare) or tried is not None and (not tried.done() or tried.result()):
+            return
+
+        def may() -> bool:
+            return (sys.platform == "win32" and self.live is not None and self.live.on and not self._running()
+                    and self._may_prepare() and self._closes_here())
+
+        async def ready() -> bool:
+            async with self._own_calls:
+                if not may():
+                    return False
+                try:
+                    return (await prepare()).get("isError") is not True
+                except Exception as error:  # noqa: BLE001
+                    log.info("Getting the session's own driver ready failed: %s", type(error).__name__)
+                    return False
+
+        if may():
+            self._own_ready = asyncio.create_task(ready())
 
     def _may_prepare(self) -> bool:
         return not self._arbiter.paused and self._every_app_shown()
