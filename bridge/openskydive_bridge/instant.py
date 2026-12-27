@@ -641,6 +641,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         f"        if re.match({json.dumps(root)}, first):",
         "            matched[int(hidden[0][1])] = True",
         "    reports = [line.partition(': ')[2] for line in lines if line.startswith('Reported input window:')]",
+        "    print('FIXTURE metadata', len(named), len(matched), len(hidden), str(matched), str(reports), str([line[:100] for line in lines if line.startswith(('Window ', 'Directory partial:'))][:10]))",
         "    if any(ref != 'unknown' and not (ref.isdecimal() and int(ref) in matched) for ref in reports):",
         "        return None, set()",
         "    if not named or len(matched) != len(named) or any(line.startswith('Directory partial:') for line in lines):",
