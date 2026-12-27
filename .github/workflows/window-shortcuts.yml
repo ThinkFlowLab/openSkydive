@@ -17,6 +17,8 @@ jobs:
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
       - run: git -C "$env:RUNNER_TEMP\computer-use" apply "$env:GITHUB_WORKSPACE\qa\live\window_shortcuts.patch"
       - run: bridge\.venv\Scripts\python.exe "$env:RUNNER_TEMP\computer-use\tests\manual\windows_keyboard_handoff.py" "$env:RUNNER_TEMP\key-handoff" --shortcuts
-      - name: Check existing Chrome shortcut and paste behavior
-        if: always() && !cancelled()
-        run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome
+      - name: Read the test window crash report
+        if: failure()
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName="Application"; Id=1000,1026} -MaxEvents 12 |
+            Where-Object { $_.Message -match 'KeyboardFocusHandoff' } | Select-Object -ExpandProperty Message

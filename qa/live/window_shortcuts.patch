@@ -1,5 +1,5 @@
 diff --git a/tests/manual/fixtures/KeyboardFocusHandoff.cs b/tests/manual/fixtures/KeyboardFocusHandoff.cs
-index e872336..f0200f6 100644
+index e872336..e80f5ef 100644
 --- a/tests/manual/fixtures/KeyboardFocusHandoff.cs
 +++ b/tests/manual/fixtures/KeyboardFocusHandoff.cs
 @@ -114,7 +114,90 @@ namespace ComputerUse.Windows
@@ -107,7 +107,8 @@ index e872336..f0200f6 100644
 +            AppDomain.CurrentDomain.UnhandledException += (sender, e) => Console.Error.WriteLine(e.ExceptionObject);
              Native.Initialize();
              string output = args[0];
-             var app = new Application();
+-            var app = new Application();
++            var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
 +            app.DispatcherUnhandledException += (sender, e) => Console.Error.WriteLine(e.Exception);
              original = new TextBox {Text = "A"};
              neighbor = new TextBox {Text = "B"};
@@ -117,7 +118,7 @@ index e872336..f0200f6 100644
 +                Console.WriteLine("The test window opened");
                  handle = new WindowInteropHelper(window).Handle;
                  window.Activate();
-@@ -152,9 +237,11 @@ namespace ComputerUse.Windows
+@@ -152,11 +237,14 @@ namespace ComputerUse.Windows
                      try {
                          if (Native.GetForegroundWindow() != handle)
 -                            Native.Foreground(new NativeReadStore().RetainWindow(handle, R(), false).Native, true, R(), true);
@@ -127,10 +128,20 @@ index e872336..f0200f6 100644
 +                        using (var pairs = new DirectedInputChannel())
 +                            evidence = args.Length == 2 && args[1] == "--shortcuts" ? Shortcuts(pairs) : Run(pairs);
                          File.WriteAllText(output, Wire.Json(Wire.Obj("sharedHWND", handle.ToInt64(), "cases", evidence)));
++                        Console.WriteLine("The driver closed and the report is on disk");
                      } catch (Exception error) {
 +                        Console.Error.WriteLine(error);
                          File.WriteAllText(output, Wire.Json(Wire.Obj("error", error.ToString())));
-                     } finally { window.Dispatcher.BeginInvoke(new Action(app.Shutdown)); }
+-                    } finally { window.Dispatcher.BeginInvoke(new Action(app.Shutdown)); }
++                    } finally { window.Dispatcher.BeginInvoke(new Action(window.Close)); }
+                 });
+                 test.SetApartmentState(ApartmentState.MTA);
+@@ -164,4 +252,5 @@ namespace ComputerUse.Windows
+             };
+             app.Run(window);
++            Console.WriteLine("The test window closed");
+             return 0;
+         }
 diff --git a/tests/manual/windows_keyboard_handoff.py b/tests/manual/windows_keyboard_handoff.py
 index 07ba88a..4a99f05 100644
 --- a/tests/manual/windows_keyboard_handoff.py
