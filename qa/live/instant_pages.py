@@ -224,6 +224,16 @@ class Browser:
     def _open(self, *rest: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen([*self._chrome, *rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def addresses(self) -> dict[str, str]:
+        return {page["id"]: page["url"] for page in self._devtools.targets()}
+
+    def open_address(self, address: str) -> bool:
+        self._open(address)
+        return True
+
+    def wait_for_site(self, correct: Callable[[], bool]) -> None:
+        self._until(correct, "Chrome did not show the requested address in a new tab")
+
     def window(self) -> Window:
         return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")
 
