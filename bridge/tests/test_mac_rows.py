@@ -39,7 +39,7 @@ class WindowServer:
         self.released = True
 
 
-def test_window_order_from_native_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_window_order_from_native_rows(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     base = dict(owner="Google Chrome", pid=9, layer=0, alpha=1, bounds=dict(width=200, height=140))
     server = WindowServer([
         dict(base, num=0), dict(base, num=-5), dict(base, num=15, bounds=dict(width=251)),
@@ -52,6 +52,7 @@ def test_window_order_from_native_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(instant, "_mac_front_state", lambda: ("app", 9))
     read = instant._mac_target_reader(None)
     target = read()
+    assert "fixture row 3 199.0 140.0 0" in capsys.readouterr().err
     assert server.released and target == instant.Target("Google Chrome", 1, visible_count=2, mac_rows=(False, False, True, False, True))
     assert instant.target_matches(target, read(), EveryApp()) is None
     server.windows.pop(-2)

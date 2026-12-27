@@ -388,6 +388,7 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     if bound.title is not None and current.title != bound.title:
         return Message("done.titleChanged")
     if bound.visible_count is not None and (current.visible_count, current.mac_rows) != (bound.visible_count, bound.mac_rows):
+        print("fixture change", bound.visible_count, bound.mac_rows, current.visible_count, current.mac_rows, file=sys.stderr)
         return Message("done.windowsChanged")
     if isinstance(scope, OneApp) and current.app.casefold() != scope.name.casefold():
         return Message("done.otherApp")
@@ -1024,6 +1025,8 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int, tuple
         if width is None or height is None or min(width, height) <= 1:
             return False
         normal = _normal_row(width, height, _cf_int(entry, k_layer))
+        if owner == "Google Chrome":
+            print("fixture row", _cf_int(entry, k_num), width, height, _cf_int(entry, k_layer), file=sys.stderr)
         rows.setdefault(owner.casefold(), []).append(normal)
         return normal
 
