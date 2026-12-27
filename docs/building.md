@@ -101,15 +101,30 @@ Each of these builds is also installed over the last release (`qa/update/`), on 
 They do not see the warnings of Gatekeeper, SmartScreen or Smart App Control, nor a permission dialog: check those by
 hand.
 
+## Before publishing a draft release
+
+1. A `v*` tag starts Build installers. Check [release-check](https://github.com/ThinkFlowLab/openSkydive/actions/workflows/release-check.yml)
+   for the tagged commit on all three systems. A successful build also starts
+   [release-installed](https://github.com/ThinkFlowLab/openSkydive/actions/workflows/release-installed.yml).
+   Both checks run from `main`. Keep the `release-check` environment limited to that branch.
+2. Review the results before publishing. A missing run needs a manual check. Rerunning the build does not request
+   a fresh comparison. A red result needs investigation or an explicit decision to accept it.
+3. On a Mac follow [the spoken task instructions](../qa/live/README.md#spoken-tasks) once with `--runs 1`.
+   On a Windows 11 PC ask the installed app to calculate 12 × 7 in modern Calculator. The hosted Windows runner
+   uses classic Calculator.
+
 ## Compare a version with the last release
 
 The workflow `release-check` runs six demo tasks (calculator, long calculation, form, export, whiteboard, inbox) with the
 last release and with a commit on `main`, in turn on the same hosted machine. Each machine first checks Background mode
 with scripted steps. A failure stops that job before the first paid call. Select `-f system=macos` for macOS,
-`-f system=windows` for Windows or `-f system=all` for all three systems. The default is Linux. Each system compares its own results. The check fails when
-the commit has fewer right runs, takes more than 30 % longer, or needs more than two additional model calls in a task, twice in a row. Start it before
-you tag a release: `gh workflow run release-check.yml`, with `-f commit=<commit>` for an older commit and `-f items=calc` for
-one task. The run's summary shows every time and the cost.
+`-f system=windows` for Windows or `-f system=all` for all three systems. The default is Linux. Each system compares its own results.
+The check flags a lower success rate, a median time increase over 30% or a median increase of more than two
+model calls. It retries flagged and inconclusive tasks. It fails if the same flag appears twice, the retry is
+inconclusive, or the only comparable round has a flag. Each job summary shows the timings and reported cost.
+
+For a manual comparison run `gh workflow run release-check.yml --ref main`. Add `-f commit=<commit>` for an earlier
+commit or `-f items=calc` for one task.
 
 On macOS the hosted shell starts each checkout's driver with its desktop permissions. Both drivers use the debug
 build for this mode. The comparison measures these two source builds. Installed apps use the packaged release driver.
