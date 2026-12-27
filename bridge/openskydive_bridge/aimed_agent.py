@@ -49,7 +49,7 @@ class AimedAgent(InstantAgent):
                 [c.number, c.kind, c.enabled, c.on] for c in controls(seen) if c.name in {"Count up","Gift wrap","Rush order"}],
                 partial="partial" in seen, unavailable="unavailable" in seen,
                 outside="Only the window root's parent was not read." in seen,
-                budget="Related objects remain unread" in seen, read_from=bool(_READ_FROM.search(seen)))
+                budget="Related objects remain unread" in seen, gaps=re.findall(r"Probe ([A-Za-z_.]+)\.", seen)[:3])
         read_from = _READ_FROM.search(seen)
         self._run_log.mark("instant_looked", found=found is not None)
         if found is None or read_from is None:

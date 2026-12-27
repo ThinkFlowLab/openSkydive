@@ -13,17 +13,22 @@ Test: tests/regression/test_linux_read_ahead.py checks the root parent and six o
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 --- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-@@ -862,5 +862,8 @@
+@@ -862,5 +862,13 @@
          unread.difference_update(seen)
          if unread:
 -            reasons.append("Related objects remain unread within this node/depth/time budget.")
 +            if _outside_window(root.ref, relations, unread):
 +                reasons.append("Only the window root's parent was not read.")
 +            else:
-+                reasons.append("Related objects remain unread within this node/depth/time budget.")
++                gaps = {edge["property"] + "_" + edge["state"] for edge in relations
++                        if edge["state"] not in ("complete", "absent", "unsupported")}
++                pending_edges = {edge["property"] + ("_root" if edge["source"] == root.ref else "_nested")
++                                 for edge in relations if unread.intersection(edge["targets"])}
++                counts = "_".join(sorted(gaps | pending_edges))
++                reasons.append("Related objects remain unread. Probe " + counts + ".")
          if time.monotonic() >= self.until:
              reasons.append("Native collection time budget exhausted.")
-@@ -900,2 +903,14 @@
+@@ -900,2 +908,14 @@
              relation=relation,
          )
 +

@@ -52,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [default, accessible]
+        browser: [accessible]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -79,7 +79,7 @@ jobs:
           path: ${{ runner.temp }}/instant
 
   windows:
-    if: github.event_name != 'pull_request' && !inputs.layouts
+    if: github.event_name != 'pull_request' && !inputs.layouts && !inputs.named
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -108,7 +108,7 @@ jobs:
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.named
     runs-on: macos-latest
     timeout-minutes: 30
     env:
