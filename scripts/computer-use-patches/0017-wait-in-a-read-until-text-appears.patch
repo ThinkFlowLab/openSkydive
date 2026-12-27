@@ -14,7 +14,13 @@ What: `app.read(until_text="Example Domain", timeout_ms=5000)` reads the app aga
   spaces, line breaks, "+", quotes and backslashes counts as the same, also as an address writes them (%XX) and as a
   read writes them (JSON). When the text waited for is all of the typed text the two cannot be told apart: the read returns as soon as
   it is there, as before, and a line says so. The last typed text is kept in memory only, one per computer session.
+  A number of four or more digits is found with or without the separators of its thousands (a comma, a no-break, narrow
+  no-break or thin space), and only as a whole number: a calculator shows 39483 as 39,483, and the wait ran its full
+  5 s with the result on the screen. A comma after it or before it ("39,483, tax 5") does not hide it. The typed text is
+  left out in both forms. A number of up to three digits, and one parted by a point or an ordinary space, is looked for
+  as it stands.
   Not covered: an old page that also has the text, and a page that shows a part of its results first.
+  Also not covered: another number on the screen with the same digits, and "1,368" where the comma is a decimal mark.
   A page whose every result repeats the whole typed text runs to the time limit, and the line then says so.
   The workflow of the newer commit also said "wait briefly with time.sleep(seconds) and recheck": that sentence is
   taken out, since a model given both still wrote time.sleep(3) in four of six rounds.
@@ -60,7 +66,7 @@ index 6c0347a..617b469 100644
 +from computer_use.session import events
  from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
-@@ -58,4 +61,51 @@ from .visual import VisualElement
+@@ -58,4 +61,95 @@ from .visual import VisualElement
  
  _DRAG_STATE_TIMEOUT_SECONDS = 2
 +_UNTIL_TEXT_PAUSE_SECONDS = 0.1
@@ -71,6 +77,23 @@ index 6c0347a..617b469 100644
 +    r"""[\s+"\x00-\x1f\x7f-\x9f]|(?:\\|%(?:25)?5[Cc])(?:[bfnrt]|u[0-9a-f]{4})?"""
 +    r"""|%(?:25)?(?:[01][0-9A-Fa-f]|2[02Bb]|7[Ff])|%[Cc]2%[89][0-9A-Fa-f]|%[Ee]2%80%[Aa][89]"""
 +)
++
++# A whole number of four or more digits, as it is or with a comma or a narrow space between its thousands. An
++# ordinary space and "." are left out: they part two numbers, or a number from its decimals, more often.
++_THOUSANDS = ",\u00a0\u202f\u2009"
++_LONG_NUMBER = re.compile(
++    rf"(?<![0-9])(?<![0-9]\.)(?:[0-9]{{1,3}}([{_THOUSANDS}])[0-9]{{3}}(?:\1[0-9]{{3}})*|[0-9]{{4,}})(?![0-9])"
++)
++_TYPED_PART = re.compile(f"{_LONG_NUMBER.pattern}|[A-Za-z]+|[0-9]+|.")
++# The same separators, in an address too, inside a copy of the typed text.
++_TYPED_THOUSANDS = rf"(?:[{_THOUSANDS}]|(?i:%2C|%C2%A0|%E2%80%(?:AF|89))|{_SEPARATOR})?"
++
++
++def _thousands(number):
++    """The groups of a long number's digits, whatever stood between them."""
++    digits = re.sub("[^0-9]", "", number)
++    first = len(digits) % 3 or 3
++    return [digits[:first], *(digits[at:at + 3] for at in range(first, len(digits), 3))]
 +
 +
 +def _remember_typed(controller, args):
@@ -86,43 +109,70 @@ index 6c0347a..617b469 100644
 +    any result. Those copies hold the whole typed text, so a match inside the whole typed text does not count. An
 +    address may show a space as "+" and any character but a letter or digit of ASCII as %XX, and a read writes a
 +    value with a quote, a backslash or a line break in it as JSON.
++
++    A calculator shows 39483 as 39,483. A number of four or more digits is found with or without the separators of
++    its thousands, and not as a part of a longer number; everything else only as it stands.
 +    """
 +
 +    def __init__(self, text, typed):
-+        words, typed_words = ([word for word in re.split(f"(?:{_SEPARATOR})+", each) if word] for each in (text, typed))
 +        self.text, self._copies, self.only_typed = text, None, False
-+        self.is_typed = text in typed and words == typed_words
-+        if text in typed and not self.is_typed:
++        self._find = self._pattern(text).search
++        in_typed = self._find(typed) is not None
++        words, typed_words = self._words(text), self._words(typed)
++        self.is_typed = in_typed and words == typed_words
++        if in_typed and not self.is_typed:
 +            self._copies = re.compile(f"(?:{_SEPARATOR})++".join(
-+                "".join(map(self._as_shown, re.findall(r"[A-Za-z0-9]+|.", word))) for word in typed_words
++                "".join(self._as_shown(part[0]) for part in _TYPED_PART.finditer(word)) for word in typed_words
 +            ))
 +
 +    @staticmethod
++    def _pattern(text):
++        parts, end = [], 0
++        for at, number in enumerate(_LONG_NUMBER.finditer(text)):
++            groups = _thousands(number[0])
++            # The first separator, or none, also stands between all the other groups.
++            shown = f"{groups[0]}(?P<n{at}>[{_THOUSANDS}]?)" + f"(?P=n{at})".join(groups[1:])
++            if number.start() == 0:
++                # 394,835 is a part of 12,394,835; after fewer than three digits a comma parts two numbers.
++                shown = "(?<![0-9])" + (f"(?<![0-9][{_THOUSANDS}])" if len(groups[0]) == 3 else "") + shown
++            if number.end() == len(text):
++                shown += f"(?![0-9])(?!(?P=n{at})[0-9]{{3}}(?![0-9]))"
++            parts += [re.escape(text[end:number.start()]), shown]
++            end = number.end()
++        return re.compile("".join(parts) + re.escape(text[end:]))
++
++    @staticmethod
++    def _words(text):
++        text = _LONG_NUMBER.sub(lambda number: "".join(_thousands(number[0])), text)
++        return [word for word in re.split(f"(?:{_SEPARATOR})+", text) if word]
++
++    @staticmethod
 +    def _as_shown(part):
++        if _LONG_NUMBER.fullmatch(part):
++            return _TYPED_THOUSANDS.join(_thousands(part))
 +        code = quote(part, safe="", errors="replace")
-+        return part if code == part else f"(?:{re.escape(part)}|(?i:{code}))"
++        return re.escape(part) if code == part else f"(?:{re.escape(part)}|(?i:{code}))"
 +
 +    def is_in(self, shown):
-+        found = self.text in shown
++        found = self._find(shown) is not None
++        self.only_typed = False
 +        if found and self._copies is not None:
-+            found = self.text in self._copies.sub("\0", shown)
++            found = self._find(self._copies.sub("\0", shown)) is not None
 +            self.only_typed = not found
-+        else:
-+            self.only_typed = False
 +        return found
  
  
-@@ -318,4 +368,5 @@ class Computer:
+@@ -318,4 +412,5 @@ class Computer:
  
      def _global_input(self, intent, args, points=()):
 +        _remember_typed(self._controller, args)
          return operation(lambda: self._controller.run(ComputerInput(Intent(intent, args, global_input=True), points)))
  
-@@ -707,2 +758,3 @@ class App:
+@@ -707,2 +802,3 @@ class App:
                     settle="default",
 +                   until_text=None, timeout_ms=5000,
                     visual="never"):
-@@ -721,12 +773,51 @@ class App:
+@@ -721,12 +817,51 @@ class App:
          Attached references are numbered on a display-only image copy; the
          retained source screenshot stays unmarked for input mapping.
 +        ``until_text``: read again until the accessibility text contains it, for at most ``timeout_ms``, and
@@ -177,15 +227,15 @@ index 6c0347a..617b469 100644
 +            await asyncio.sleep(_UNTIL_TEXT_PAUSE_SECONDS)
  
      async def _read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
-@@ -980,2 +1071,3 @@ class App:
+@@ -980,2 +1115,3 @@ class App:
      def type_text(self, text, *, window=None):
 +        _remember_typed(self._controller, dict(text=text))
          _window(window)
-@@ -987,2 +1079,3 @@ class App:
+@@ -987,2 +1123,3 @@ class App:
      def paste(self, text, *, window=None):
 +        _remember_typed(self._controller, dict(text=text))
          _window(window)
-@@ -1087,4 +1180,5 @@ class Element:
+@@ -1087,4 +1224,5 @@ class Element:
  
      def _act(self, intent, args=None):
 +        _remember_typed(self._controller, args)
@@ -350,7 +400,7 @@ new file mode 100644
 index 0000000..4d10e57
 --- /dev/null
 +++ b/tests/regression/test_read_until_text.py
-@@ -0,0 +1,421 @@
+@@ -0,0 +1,493 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""App.read(until_text=...) returns as soon as the text is there, and says when it never came."""
@@ -718,6 +768,78 @@ index 0000000..4d10e57
 +        for part in (shown[:-6], shown[:-6].replace("x", "x x"), "x " + run * 300):
 +            assert awaited.is_in(part + " | Mate")
 +    assert time.process_time() - began < 1
++
++
++@pytest.mark.parametrize("wanted, shown", [
++    ("39483", "Display is 39,483"), ("39,483", "Display is 39483"), ("= 39483", "3 × 13,161 = 39,483"),
++    ("1234567.5", "1,234,567.5"), ("-39483", "-39,483"), ("1,368", "1\u202f368"),
++    ("3.1415", "3.14159"), ("39483", "39,483.5"), ("39483", "39483px"),
++    ("39483", "39\u202f483"), ("39483", "39\u00a0483"), ("39483", "39\u2009483"),
++])
++def test_a_long_number_is_found_with_or_without_its_thousands_separators(monkeypatch, wanted, shown):
++    screen = Screen(monkeypatch, (0, "Display is 0"), (0.7, shown))
++    assert screen.app.read(until_text=wanted).text == shown
++    assert screen.now < 1.5
++
++
++@pytest.mark.parametrize("wanted, shown", [
++    ("39483", "39,4835"), ("39483", "139,483"), ("39483", "39.483"), ("39483", "3,94,83"), ("39483", "39 483"),
++    ("39483", "39,484"), ("39483", "39\n483"), ("483", "39 4,83"), ("1,2", "12"), ("394", "39,4"),
++    ("39483", "394,835"), ("39,483", "1,394,83"), ("39483", "12,394,835"), ("394835", "12,394,835"),
++    ("394,835", "12,394,835"), ("39483", "39,483,500"), ("1234567", "1,234567"), ("1234567", "1,234\u202f567"),
++])
++def test_another_number_does_not_end_the_wait(wanted, shown):
++    assert not _Awaited(wanted, "").is_in(shown)
++
++
++@pytest.mark.parametrize("wanted", ["39483", "39,483"])
++@pytest.mark.parametrize("shown", [
++    "sum 39,483, tax 5", "39,483,", "39,483.", "Price,39,483", "No.39,483", "5,39,483", "39,483,5",
++    "39,483\u00a05 items", "39,483\u00a0500 items", "sum 39483, tax 5", "Price,39483", "1,39483,500",
++])
++def test_a_whole_number_is_found_whatever_stands_next_to_it(wanted, shown):
++    assert _Awaited(wanted, "").is_in(shown)
++
++
++@pytest.mark.parametrize("wanted", ["39483", "39,483"])
++@pytest.mark.parametrize("typed, field", [
++    ("39,483, b", "39483, b"), ("39483, b", "39,483, b"), ("a,39,483", "a,39483"), ("39\u00a0483 b", "39 483 b"),
++])
++def test_a_long_number_just_typed_next_to_a_comma_is_no_result(typed, field, wanted):
++    awaited = _Awaited(wanted, typed)
++    for shown in (typed, field, "?q=" + quote_plus(typed), "?q=" + quote_plus(field)):
++        assert not awaited.is_in(f"text field {shown}")
++        assert awaited.is_in(f"text field {shown} | 39,483, tax 5")
++
++
++def test_the_typed_text_is_taken_out_once():
++    assert _Awaited("3", "3\n=").is_in("33\n==")
++
++
++def test_a_point_in_the_typed_text_stands_only_for_itself():
++    assert _Awaited("39483", "39483.").is_in("Display is 39483 ")
++
++
++def test_a_short_number_is_looked_for_as_it_stands():
++    assert _Awaited("483", "").is_in("39,483") and _Awaited("9,4", "").is_in("39,483")
++
++
++@pytest.mark.parametrize("wanted", ["39483", "39,483", "39\u202f483"])
++@pytest.mark.parametrize("typed", ["39483 + 1", "39,483 + 1", "39\u202f483 + 1", "5,678 39483 + 1"])
++def test_a_long_number_just_typed_is_no_result_however_it_is_shown(typed, wanted):
++    awaited = _Awaited(wanted, typed)
++    plain = typed.replace(",", "").replace("\u202f", "")
++    for shown in (typed, plain, plain.replace("39483", "39,483"), quoted(typed), "?q=" + quote_plus(typed)):
++        assert not awaited.is_in(f"text field {shown}")
++        assert awaited.is_in(f"text field {shown} | Display is 39,483")
++        assert awaited.is_in(f"text field {shown} | Display is 39483")
++    assert not awaited.is_typed
++
++
++@pytest.mark.parametrize("wanted, typed", [("39483", "39,483"), ("39,483", "39483"), ("39,483", "39\u202f483")])
++def test_a_long_number_that_is_all_of_the_typed_text_cannot_be_told_apart(wanted, typed):
++    awaited = _Awaited(wanted, typed)
++    assert awaited.is_typed and awaited.is_in("Display is 39,483")
 +
 +
 +@pytest.mark.parametrize("ending", ["", " ", "\n"])
