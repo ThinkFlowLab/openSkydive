@@ -12,7 +12,6 @@ from tests import live_path  # noqa: F401 - makes qa/live importable
 pytest.importorskip("websockets")  # not in every environment that runs these tests
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "linux-remote-start"))
 import typed_commands  # noqa: E402
-from typed_commands import CASES  # noqa: E402
 
 APP, BROWSER, OTHER, TERMINAL, BAR = 77, "11", "12", "13", "14"
 TITLES = {BROWSER: "One - Google Chrome", OTHER: "Other - Google Chrome", TERMINAL: "a terminal", BAR: "openSkydive"}
@@ -24,13 +23,13 @@ class Desktop:
         self.active, self.last, self.minimized, self.workspace, self.bar, self.words = BROWSER, BROWSER, None, "0", False, ""
         self.pages, self.front, self.other, self.model, self.at = ["One", "Two", "Three"], 0, 900, [], None
         self.now, self.question = 0.0, False
-        self.pid = APP
         self.guard_checks = 0
 
     signal = property(lambda self: "confirm" if self.question else "done")
     requests = property(lambda self: [words for words, at in self.model if at <= self.now])  # the driver starts first
 
     def window(self) -> SimpleNamespace:
+        assert self.minimized is None and self.workspace == "0"
         return SimpleNamespace(front=SimpleNamespace(name=self.pages[self.front]), tabs=tuple(self.pages))
 
     def others(self) -> list[tuple]:
@@ -130,14 +129,14 @@ def tried(monkeypatch, tmp_path, desktop: Desktop) -> list[bool]:
     monkeypatch.setattr(typed_commands.AppLink, "open", AsyncMock(return_value=link))
     monkeypatch.setattr(typed_commands, "read_endpoint", str)
     desk = typed_commands.Desk(APP, desktop, desktop, typed_commands.window_of("^a terminal$"), tmp_path / "mcp.json")
-    return [typed_commands.judge(case, desk, tmp_path / "x.png")[0] for case in CASES]
+    return [typed_commands.judge(case, desk, tmp_path / "x.png")[0] for case in typed_commands.CASES]
 
 
 @pytest.mark.parametrize("shy, height, loses, y, clicks", (
     (False, 98, False, 325, 8), (False, 98, True, 325, 9), (True, 129, False, 325, 9), (True, 130, False, 368, 9)))
 def test_an_app_that_does_it_right_passes_every_case(monkeypatch, tmp_path, shy, height, loses, y, clicks):
     desktop = Desktop(right, shy=shy, height=height, loses=loses)
-    assert tried(monkeypatch, tmp_path, desktop) == [True] * len(CASES)
+    assert tried(monkeypatch, tmp_path, desktop) == [True] * len(typed_commands.CASES)
     assert desktop.guard_checks == 3
     assert (desktop.at, desktop.clicks) == ((550, y), clicks)
 
@@ -189,9 +188,9 @@ def test_the_script_says_how_many_went_right_and_ends_what_it_started(monkeypatc
 
     def judge(case: object, desk: object, picture: Path) -> tuple[bool, str, str]:
         pictures.append(picture.name)
-        if CASES.index(case) == 5 and wrong:
+        if typed_commands.CASES.index(case) == 5 and wrong:
             raise SystemExit("no bar")
-        return CASES.index(case) not in wrong, "before", "now"
+        return typed_commands.CASES.index(case) not in wrong, "before", "now"
 
     desktop = Desktop(right, shy=False, height=98, loses=False)
     for name, value in (("time", desktop), ("require_test_display", lambda: None), ("ScriptedModel", lambda replies: part("model")),
@@ -207,7 +206,7 @@ def test_the_script_says_how_many_went_right_and_ends_what_it_started(monkeypatc
 
 
 def test_a_late_observation_cannot_verify_a_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    moments = iter([0.0, 1.0, 2.0])
+    moments = iter([0.0, 0.5, 2.0])
     monkeypatch.setattr(typed_commands.time, "monotonic", lambda: next(moments))
     assert not typed_commands.until(lambda: True, 1)
 

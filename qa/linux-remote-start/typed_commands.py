@@ -1,4 +1,3 @@
-
 import argparse
 import asyncio
 import json
@@ -40,7 +39,7 @@ def until(what: Callable[[], object], seconds: float) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if what():
-            return True
+            return time.monotonic() < end
         time.sleep(0.1)
     return False
 
@@ -56,13 +55,13 @@ class Seen:
 class Desk:
     def __init__(self, app: int, browser: Browser, model: ScriptedModel, terminal: str, endpoint: Path) -> None:
         self.endpoint = endpoint
-        self._app, self._browser, self._model = app, browser, model
+        self._app, self._browser, self.model = app, browser, model
         self.terminal = terminal
         self.other, self.browser = window_of("^Other - "), window_of("^One - ")
 
     def seen(self) -> Seen:
         window = self._browser.window()
-        return Seen(window.front.name, len(window.tabs), tuple(self._browser.others()), len(self._model.requests))
+        return Seen(window.front.name, len(window.tabs), tuple(self._browser.others()), len(self.model.requests))
 
     def bar_has_the_keyboard(self) -> bool:
         return xdotool("getactivewindow", "getwindowpid") == str(self._app)
@@ -111,10 +110,6 @@ class Desk:
     def back(self) -> None:
         xdotool("set_desktop", "0")
         self.go_to(self.browser)
-
-    @property
-    def asked(self) -> int:
-        return len(self._model.requests)
 
     def type(self, words: str) -> None:
         xdotool("type", "--delay", "30", words)
@@ -194,9 +189,13 @@ def judge(case: Case, desk: Desk, picture: Path) -> tuple[bool, Seen, Seen]:
     desk.back()
     before = desk.seen()
     submitted = case.does(desk)
-    timely = submitted is not False and until(lambda: case.right(before, desk.seen()), ACTS_WITHIN_S)
-    if not case.changes and timely:
-        time.sleep(STAYS_FOR_S)
+    if case.changes:
+        timely = submitted is not False and until(lambda: case.right(before, desk.seen()), ACTS_WITHIN_S)
+    else:
+        timely = until(lambda: len(desk.model.requests) > before.asked, ACTS_WITHIN_S)
+        if timely:
+            time.sleep(STAYS_FOR_S)
+        desk.back()
     ImageGrab.grab().convert("RGB").save(picture)
     now = desk.seen()
     return timely and case.right(before, now), before, now
