@@ -139,7 +139,11 @@ class FakeChrome:
         self.asked.append((target["id"], method, params))
         if method == "Runtime.evaluate":
             return {"result": {"value": True}}
+        if method == "Browser.getWindowForTarget":
+            return {"windowId": target["window"]}
         if method == "Page.close":
+            if self._never == "close":
+                raise WebSocketException("connection failed")
             self.pages.remove(target)
             raise WebSocketException("the page is gone")
         if method == "Page.navigate":
@@ -231,6 +235,25 @@ def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
         urllib.request.urlopen(second[-1] + "x")
     browser.close()
     assert chrome.killed == 11 and not chrome.profile.exists()
+
+
+@pytest.mark.parametrize("initially_unreadable", [True, False])
+def test_an_unreadable_tab_is_still_open(monkeypatch, initially_unreadable: bool) -> None:
+    chrome = FakeChrome(never="close")
+    browser, _ = opened(monkeypatch, chrome)
+    looks = chrome.looks
+
+    def incomplete() -> list[dict]:
+        if initially_unreadable or any(method == "Page.close" for _, method, _ in chrome.asked):
+            return [row for row in looks() if row["title"] != "Other"]
+        return looks()
+
+    monkeypatch.setattr(chrome, "looks", incomplete)
+    try:
+        with pytest.raises(SystemExit, match="the other window did not close"):
+            browser.close_others()
+    finally:
+        browser.close()
 
 
 @pytest.mark.parametrize("no_answer", (None, ConnectionClosedOK(None, None), TimeoutError()), ids=("answers", "is gone", "is slow"))
