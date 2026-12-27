@@ -12,6 +12,7 @@ from openskydive_bridge.element_labels import ElementLabels, tree_labels
 from openskydive_bridge.read_ahead import LONG, GivenUp, aside, read_ahead, read_answers_ahead, while_wanted
 from openskydive_bridge.task_outcome import app_blocker
 
+from .test_element_labels import TOO_MUCH
 from .test_session import CLICK, Overlay, Scripted
 
 TREE = 'Window 0, App: "Mail"\nTree: full\n\t3 button Delete\n' + "\t4 text a line of a letter\n" * 1000
@@ -48,9 +49,9 @@ async def until(event):
             await asyncio.sleep(0.001)
 
 
-def reads_a_long_window_then_clicks(notes):
+def reads_a_long_window_then_clicks(notes, tree=TREE):
     async def run(on_event, authorize):
-        answer = SimpleNamespace(content=[SimpleNamespace(type="text", text=TREE)])
+        answer = SimpleNamespace(content=[SimpleNamespace(type="text", text=tree)])
 
         async def call():
             return answer
@@ -92,6 +93,43 @@ async def test_a_pause_while_a_long_result_is_read_takes_effect_and_the_next_ste
     await overlay.until("confirm")  # 3 is Delete, as only the long result says
     assert not notes
     await overlay.send("stop", task="t1")
+
+
+@pytest.mark.parametrize("kind", ["pause", "stop"])
+async def test_a_pause_or_a_stop_while_a_page_that_takes_the_most_work_is_read_goes_through(kind, monkeypatch):
+    """The driver's own reader, on a page whose reading takes the whole limit."""
+    begun, read = threading.Event(), ahead_module._readers[:]
+    monkeypatch.setattr(ahead_module, "_readers", [lambda text: begun.set(), *read])
+    notes = []
+    overlay = Overlay(Scripted(reads_a_long_window_then_clicks(notes, TOO_MUCH)))
+    await overlay.start()
+    await until(begun)
+    started = time.monotonic()
+    await overlay.send(kind, task="t1")
+    assert overlay.of("paused" if kind == "pause" else "stopped") and time.monotonic() - started < 0.4
+    assert not notes and ahead_module._ahead[0] != "\n" + TOO_MUCH  # it was still being read
+    await overlay.send("stop", task="t1")
+
+
+async def clicks_after(tree):
+    """What the task was told of its click, and whether the user was asked."""
+    notes = []
+    overlay = Overlay(Scripted(reads_a_long_window_then_clicks(notes, tree)))
+    await overlay.start()
+    async with asyncio.timeout(20):
+        while not notes and not overlay.of("confirm"):
+            await asyncio.sleep(0.01)
+    asked = bool(overlay.of("confirm"))
+    await overlay.send("stop", task="t1")
+    return asked
+
+
+async def test_a_click_after_a_page_too_much_to_read_is_asked_about():
+    assert await clicks_after(TOO_MUCH)
+
+
+async def test_a_click_after_a_long_page_without_a_risky_button_is_not_asked_about():
+    assert not await clicks_after(TREE.replace("Delete", "Export"))
 
 
 async def test_what_was_read_ahead_is_what_a_plain_read_gives(monkeypatch):

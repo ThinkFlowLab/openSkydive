@@ -19,6 +19,7 @@ from openskydive_bridge.preamble import _PREAMBLES
 from openskydive_bridge.scope import OneApp
 
 from .driver_fixtures import CALCULATOR
+from .test_element_labels import TOO_MUCH
 
 SYSTEM = {"role": "system", "content": "You are the jiuwen agent (a long prompt the brain does not send)."}
 TOOLS = [{"type": "function", "function": {"name": n, "description": "", "parameters": {"type": "object"}}}
@@ -2565,6 +2566,17 @@ def test_what_the_look_showed_is_known_for_the_question_before_a_risky_step_and_
     code = ask(b, history).calls[0]["args"]["code"]
     assert "element(90)" in code and "element(91)" not in code
     assert b._look_args(1, {"app": 1, "window": 3})["window"] == 3
+
+
+def test_after_a_page_too_much_to_read_a_click_may_be_asked_about_until_a_whole_read():
+    b, history = _grows_after(NEW_PAGE.format("unchanged"), WAIT)
+    page, click = WHOLE_PAGE.replace("Buy", "Next"), {"name": "click", "args": {"app": 1, "title": "Go on", "element": 90}}
+    ask(b, history + result(ask(b, history).calls[0]["id"], page, png(10, 12)))
+    assert not b._asks(click)
+    b._labels.saw(TOO_MUCH)
+    assert b._asks(click)
+    b._labels.saw(page)
+    assert not b._asks(click)
 
 
 @pytest.mark.parametrize("said", ["", "Not run: the user said no.", "Stopped: the user paused the task while this call ran.", "Error: no such tool"])

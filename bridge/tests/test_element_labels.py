@@ -9,13 +9,15 @@ import re
 import time
 import tracemalloc
 from collections import OrderedDict
+from pathlib import Path
 
 import pytest
 
 from openskydive_bridge import element_labels
 from openskydive_bridge.element_labels import (
-    MAX_ELEMENTS, MAX_RISKY, PER_ELEMENT, RISKY_PER_ELEMENT, ElementLabels, tree_labels,
+    MAX_ELEMENTS, MAX_RISKY, MAX_WORK, PER_ELEMENT, RISKY_PER_ELEMENT, ElementLabels, tree_labels,
 )
+from openskydive_bridge.element_sets import Work
 from openskydive_bridge.gate import needs_confirmation, risky_element
 
 # Three like buttons in a dialog: a heading on a line of its own, its members one tab deeper, without a role.
@@ -380,3 +382,44 @@ def test_ranges_kept_as_ranges_give_the_labels_that_writing_out_every_number_giv
 def test_a_row_of_digits_too_long_to_be_a_number_names_no_element():
     """int() refuses more than 4300 of them: the page's row made the whole result unread."""
     assert asks("Tree: full\n\t5 button Delete\n\t" + "1" * 5000 + " button a\n", 5)
+
+
+# A page whose short lines each name many elements again, one role after another: too much to read to the end.
+TOO_MUCH = 'Window 0, App: "Mail"\nTree: full\n' + "".join(
+    f"Elements {i * 2 % 5000} [r{i}]\n" if i % 50 else f"Elements [x{i}]: 1–5000\n" for i in range(5000))
+TREE_OF_3 = "Tree: full\n\t3 button Export\n"
+PRESS_3 = "app.element(3).click()"
+
+
+def test_a_tree_too_much_to_read_is_not_taken_for_one_without_a_risky_button():
+    labels = ElementLabels()
+    labels.saw(TREE_OF_3)
+    assert not labels.not_read(PRESS_3)
+    labels.saw(TOO_MUCH)
+    assert labels.not_read(PRESS_3) and labels.not_read('app.element("OK").click()')
+    assert tree_labels(TOO_MUCH) is element_labels.NOT_READ
+
+
+def test_a_result_longer_than_max_text_counts_as_not_read(monkeypatch):
+    monkeypatch.setattr(element_labels, "MAX_TEXT", len(TREE_OF_3) - 1)
+    labels = ElementLabels()
+    labels.saw(TREE_OF_3)
+    assert labels.not_read(PRESS_3)
+
+
+def test_after_a_whole_read_only_the_elements_it_shows_are_known_again():
+    labels = ElementLabels()
+    labels.saw(TOO_MUCH)
+    labels.saw("3 button Export", element=True)  # it may have changed since the step was planned
+    assert labels.not_read(PRESS_3)
+    labels.saw(TREE_OF_3)
+    assert not labels.not_read(PRESS_3) and labels.not_read("app.element(4).click()")
+    labels.renumbered(working=True)
+    assert labels.not_read(PRESS_3)
+
+
+@pytest.mark.parametrize("path", sorted((Path(__file__).parent / "fixtures").glob("driver*/*.txt")), ids=lambda p: p.stem)
+def test_a_real_window_stays_far_below_the_limit_at_any_length_that_is_read(path):
+    text, work = path.read_text(encoding="utf-8"), Work(MAX_WORK)
+    element_labels._tree_of(text, frozenset(), work)
+    assert (MAX_WORK - work._left) * element_labels.MAX_TEXT / len(text) < MAX_WORK / 4

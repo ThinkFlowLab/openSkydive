@@ -54,7 +54,9 @@ MAX_ELEMENTS = 5_000
 PER_ELEMENT = 4
 MAX_RISKY = 2 * MAX_ELEMENTS
 MAX_VERDICTS = 20_000
-MAX_WORK = 500_000  # steps that reading one tree may take (``element_sets.Work``); past it, none of it counts as read
+# Steps that reading one tree may take (``element_sets.Work``); past it, none of it counts as read, and the gate asks.
+# The recorded windows of tests/fixtures take 28 to 46 steps for 1000 characters, which is at most 92,000 at MAX_TEXT.
+MAX_WORK = 500_000
 MANY_IN_SETS = 50_000  # a tree whose lines name more numbers together than this is read by element_sets.py
 MADE_OF = 5  # how many variables a text may be put together through, one from another
 RISKY_PER_ELEMENT = 2
