@@ -20,7 +20,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
 from PIL import ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
-from instant_commands import lost_bookmarks, steps_for  # noqa: E402
+from instant_commands import edge_steps, lost_bookmarks, steps_for  # noqa: E402
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all, warm_up  # noqa: E402
 from instant_pages import Browser  # noqa: E402
 from openskydive_bridge.run_log import VARIABLE  # noqa: E402
@@ -40,6 +40,8 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
             session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
             warm_up(session)
             steps = steps_for(sys.platform)
+            if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "edge":
+                steps = edge_steps(steps, browser.panel_visible)
             failed = say_all(session, steps, film, ImageGrab.grab, out)
         kept = browser.quit()
     finally:
