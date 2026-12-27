@@ -150,6 +150,12 @@ def test_an_app_that_does_it_wrong_fails(monkeypatch, tmp_path, app, passed):
     assert tried(monkeypatch, tmp_path, Desktop(app, shy=False, height=98, loses=False)) == passed
 
 
+def test_fallback_requires_a_request_and_an_unchanged_browser():
+    before = typed_commands.Seen("One", 3, (), 1)
+    assert not typed_commands.went_to_the_model(before, before)
+    assert not typed_commands.went_to_the_model(before, typed_commands.Seen("Two", 3, (), 2))
+
+
 @pytest.mark.parametrize("given", (["--app", "a"], ["--out", "b"]))
 def test_both_paths_must_be_given(monkeypatch, given):
     monkeypatch.setattr(typed_commands.sys, "argv", ["x", *given])
@@ -205,26 +211,29 @@ def test_the_script_says_how_many_went_right_and_ends_what_it_started(monkeypatc
     assert pictures == [f"{number}.png" for number in range(1, 9)] * 2 and closed == ["app", "browser", "terminal", "model"] * 2
 
 
-def test_a_late_observation_cannot_verify_a_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    moments = iter([0.0, 0.5, 2.0])
+@pytest.mark.parametrize("start, finish", [(1.0, 1.0), (0.5, 1.0), (0.5, 2.0)])
+def test_a_late_observation_cannot_verify_a_command(monkeypatch, start, finish):
+    moments = iter([0.0, start, finish])
     monkeypatch.setattr(typed_commands.time, "monotonic", lambda: next(moments))
-    assert not typed_commands.until(lambda: True, 1)
+    observe = Mock(return_value=True)
+    assert not typed_commands.until(observe, 1) and observe.called == (start < 1)
 
 
-@pytest.mark.parametrize("event", ["confirm", "timeout", "done", None])
-def test_closing_without_asking_cannot_pass(monkeypatch, tmp_path, event):
+@pytest.mark.parametrize("event, closes", [("confirm", True), ("timeout", True), ("done", True), (None, True), ("done", False)])
+def test_closing_without_asking_cannot_pass(monkeypatch, tmp_path, event, closes):
     class NoQuestion(Desktop):
         signal = event
 
         def _command(self) -> None:
             super()._command()
-            if self.question:
+            if closes and self.question:
                 self.question = False
                 del self.pages[self.front]
                 self.front = 0
 
     desktop = NoQuestion(right, shy=False, height=98, loses=False)
     assert tried(monkeypatch, tmp_path, desktop)[-1] is False
+    assert len(desktop.pages) == (2 if closes else 3)
 
 
 def test_a_late_tab_change_fails(monkeypatch, tmp_path):
@@ -235,12 +244,3 @@ def test_a_late_tab_change_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(typed_commands, "ImageGrab", Mock())
     assert not typed_commands.judge(case, desk, tmp_path / "late.png")[0]
     desk.back.assert_called_once()
-
-
-def test_a_thinking_event_never_approves_a_tab_close(monkeypatch, tmp_path):
-    class NoConfirmEvent(Desktop):
-        signal = "done"
-
-    desktop = NoConfirmEvent(right, shy=False, height=98, loses=False)
-    assert not tried(monkeypatch, tmp_path, desktop)[-1]
-    assert len(desktop.pages) == 3
