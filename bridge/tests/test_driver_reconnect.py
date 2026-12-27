@@ -52,18 +52,19 @@ async def tools():
 @server.call_tool()
 async def call(name, arguments):
     code = arguments.get("code", name)
-    scope = (server.request_context.meta.model_extra or {}).get("computer-use-activity-scope") if server.request_context.meta else None
+    meta = server.request_context.meta
+    scope = meta and (meta.model_extra or {}).get("computer-use-activity-scope")
     note("turn ended" if scope and scope.get("end") else code)
     if code.endswith("end"):
         os._exit(3)
-    if code == "slow":
-        await anyio.sleep(60)
+    apart = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)  # the server's own pipes end with it
     if code == "busy worker":  # as the driver's: a process group of its own, which knows nothing of the server's end
         worker = "import sys, time\nwhile True:\n    open(sys.argv[1], 'a').write('.')\n    time.sleep(0.02)"
         subprocess.Popen([sys.executable, "-c", worker, sys.argv[1] + ".beats", "computer_use_mcp.runtime"],
-                         start_new_session=True)
+                         start_new_session=True, **apart)
     if code == "open app":
-        app = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+        app = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True,
+                               **apart)
         return [types.TextContent(type="text", text=str(app.pid))]
     return [types.TextContent(type="text", text="done")]
 
