@@ -137,3 +137,44 @@ def test_reveal_reports_a_failed_file_manager(tmp_path: Path, monkeypatch: pytes
     assert show is not None
     with pytest.raises(OSError):
         show("downloads", lambda: True)
+
+
+def test_permission_lost_during_lookup_blocks_the_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    folder = tmp_path / "Downloads"
+    folder.mkdir()
+    allowed = True
+
+    def lookup(platform: str, key: str) -> Path:
+        nonlocal allowed
+        allowed = False
+        return folder
+
+    show = computer_folders.download_revealer("darwin")
+    assert show is not None
+    with monkeypatch.context() as patches:
+        patches.setattr(computer_folders, "_directory", lookup)
+        patches.setattr(os, "scandir", Mock(side_effect=AssertionError("read directory without permission")))
+        assert not show("downloads", lambda: allowed)
+
+
+def test_stopping_a_scan_prevents_fetching_another_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    allowed = True
+
+    def entries():
+        def skipped(prefix: str) -> bool:
+            nonlocal allowed
+            allowed = False
+            return True
+
+        entry = Mock()
+        entry.name.startswith.side_effect = skipped
+        yield entry
+        pytest.fail("read another name")
+
+    listing = Mock()
+    listing.__enter__ = Mock(return_value=entries())
+    listing.__exit__ = Mock(return_value=False)
+    with monkeypatch.context() as patches:
+        patches.setattr(os, "scandir", Mock(return_value=listing))
+        assert computer_folders.latest_download(tmp_path, lambda: allowed) is None
