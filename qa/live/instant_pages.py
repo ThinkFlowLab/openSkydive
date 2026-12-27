@@ -31,7 +31,7 @@ CONTROLS = """<style>#held > * {position:fixed;left:40px;font-size:20px} #held >
 <input title="slider" type="range" style="top:280px"><textarea title="text" style="top:310px;width:120px">a b</textarea>
 <button title="button" style="top:380px">b</button><input title="check box" type="checkbox" style="top:420px">
 <a title="link" href="#held" style="top:450px">link</a><span style="top:480px"><input name="r" type="radio"><input title="radio" name="r" type="radio"></span>
-<div class="area" title="only an area scrolls" hidden><div style="height:5000px;background:repeating-linear-gradient(#fff 0 40px,#9cf 40px 80px)">area</div></div><div hidden>strip</div></div>
+<div class="area" tabindex="-1" title="only an area scrolls" hidden><div style="height:5000px;background:repeating-linear-gradient(#fff 0 40px,#9cf 40px 80px)">area</div></div><div hidden>strip</div></div>
 <script>
 const held = document.getElementById('held'), area = held.querySelector('.area'), named = title => held.querySelector(`[title="${title}"]`);
 const lists = held.querySelectorAll('select');
@@ -48,10 +48,12 @@ function give(title) {
   named('radio').checked = true;
   (area.hidden ? document.documentElement : area).scrollTop = 1500;
   document.activeElement.blur();
-  const holder = title === 'a page to write in' ? document.body : named(title.replace(' beside a strip', ''));
+  const page = ['page', 'a very long page', 'the page beside a strip', 'a page to write in'].includes(title);
+  const holder = page ? document.body : named(title.replace(' beside a strip', ''));
   holder?.focus({preventScroll: true});
-  if (holder && !strip.hidden) held.append(holder);
+  if (!page && !strip.hidden) held.append(holder);
   holder?.focus({preventScroll: true});
+  return document.hasFocus() && document.activeElement === holder;
 }
 function values() {
   return [...lists].map(list => list.selectedIndex).concat([...held.querySelectorAll('input')].map(one => one.checked + one.value)).join();
@@ -216,7 +218,9 @@ class Browser:
 
     def give_the_keyboard(self, control: str) -> None:
         """Puts the page Two back as it was, away from its top, with this control in use."""
-        self._devtools.ask(self._page_shown(), "Runtime.evaluate", {"expression": f"give({json.dumps(control)})"})
+        answer = self._devtools.ask(self._page_shown(), "Runtime.evaluate", {"expression": f"give({json.dumps(control)})"})
+        if answer.get("result", {}).get("value") is not True:
+            raise RuntimeError(f"Chrome could not focus {control}: {answer}")
         self._clock.sleep(0.15)  # the browser tells the system what has the keyboard a little later
 
     def back_to_the_page(self) -> None:
