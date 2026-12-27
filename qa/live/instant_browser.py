@@ -1,13 +1,4 @@
-"""Do the instant commands work in a real browser on a real desktop? No model, no key.
-
-  bridge/.venv/bin/python qa/live/instant_browser.py --out DIR
-
-It starts the bridge as the app does, opens two Chrome windows with pages of its own, sends the commands of
-``instant_commands.scrolling`` and ``STEPS`` one after another in one conversation, and asks the browser what it shows. A stand-in for the
-model counts what reaches it. It sends real keys to the front window: hands off while it runs. ``DIR`` gets a picture of
-the screen after each command, a film of the run and ``steps.jsonl``. A bookmark that Chrome did not keep is known only once
-Chrome has quit: it is in what this prints, and not in ``steps.jsonl``.
-"""
+"""Run instant_commands.steps_for on an isolated desktop. The test sends real keys and records the screen."""
 
 import argparse
 import os
