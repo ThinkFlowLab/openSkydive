@@ -92,6 +92,15 @@ async def test_input_the_app_shows_its_own_way_goes_on_at_once_and_the_result_en
     assert "the input arrived, in other words" in outcome.text
 
 
+@pytest.mark.parametrize("shown,finished", [(RESULT, True), (("Expression is", "Display is 0"), False)])
+async def test_a_last_click_with_its_check_beside_expect_is_pressed_and_still_checked(shown, finished):
+    press = {"kind": "click", "title": "Press equals", "element": 4, "label": "button Equals",
+             "expect": "tree_text", "text": "Display is 56088"}
+    desktop = Keypad(TAKEN, shown)
+    outcome, _ = await run(desktop, SUM, press)
+    assert desktop.ran == ["Type the sum", "Press equals"] and outcome.finished is finished
+
+
 @pytest.mark.parametrize("text,check,lines", [
     ("789+123", "789+", ("Expression is 789 +", "Display is 123")),  # a part of it
     ("123*456", "123×456", TAKEN),  # the model guessed the app's sign

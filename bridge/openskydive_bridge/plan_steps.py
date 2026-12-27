@@ -1375,7 +1375,11 @@ def read_step(data: object, tree: str | None) -> Step:
     risky = data.get("risky", False)
     if not isinstance(risky, bool):
         raise InvalidStep("risky must be true or false")
-    expect = _expect(data.get("expect"))
+    asked = data.get("expect")
+    if kind in ("click", "double_click") and text and asked in ("tree_text", {"kind": "tree_text"}):
+        # The check's text written beside `expect`, not in it. A click has no text of its own, so it can be nothing else.
+        asked, text = {"kind": "tree_text", "text": text}, None
+    expect = _expect(asked)
     if kind in ("click", "double_click") and (element is None) == (at is None):
         raise InvalidStep(f"{kind} needs exactly one of element or at")
     if kind == "scroll" and (element is None) == (at is None):
