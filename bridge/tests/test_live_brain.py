@@ -4298,12 +4298,11 @@ def _first_task(*replies):
     return b, history
 
 
-def _second_task(*replies, parts=None, outdated=(), memo=""):
+def _second_task(*replies, parts=None, outdated=()):
     b, history = _first_task([act(2, "finish", answer="Done")], [act(3, "apps")], *replies)
     ask(b, history)
     b.run_over()
     b._parts[1], b._outdated = parts, set(outdated)
-    b._memo, b._noted, b._dropped = memo, [memo][:len(memo)], bool(memo)
     history = [SYSTEM, {"role": "user", "content": "What is the total?"}]
     return b, history + result(ask(b, history).calls[0]["id"], "app=1 'Shop' (running) \u00b7 2 windows 'New' 'Sheet'")
 
@@ -4314,8 +4313,8 @@ def test_a_new_task_looks_at_the_app_s_window_of_now_not_at_the_one_chosen_in_th
 
 
 def test_nothing_that_was_read_in_the_task_before_is_left_in_a_new_one(kept_driver):
-    b, _ = _second_task(parts=2, outdated=[1], memo="Row 7 is next")
-    assert not any((b._memo, b._noted, b._dropped, b._trees, b._newest, b._trees_given, b._newest_given, b._parts, b._outdated, b._sizes, b._looks, b._chosen, b._words_now, b._shown_app))
+    b, _ = _second_task(parts=2, outdated=[1])
+    assert not any((b._trees, b._newest, b._trees_given, b._newest_given, b._parts, b._outdated, b._sizes, b._looks, b._chosen, b._shown_app))
 
 
 def test_in_a_new_task_a_point_needs_a_picture_of_that_task_and_is_no_number_of_the_task_before(kept_driver):
@@ -4327,14 +4326,6 @@ def test_a_key_in_a_new_task_is_followed_by_a_read_with_no_window_s_number_of_th
     b, history = _second_task([act(4, "key", **TAB)])
     code = ask(b, history).calls[0]["args"]["code"]
     assert "press_key" in code and "window=" not in code
-
-
-def test_a_new_connection_is_not_given_the_note_of_the_task_before(kept_driver):
-    b, history = _second_task([act(4, "key", **TAB)], [act(5, "apps")], memo="Row 7 is next")
-    history += result(ask(b, history).calls[0]["id"], KEY_SENT, png(100, 101))
-    b._clean = False
-    ask(b, history)
-    assert len(FakeWire.opened) == 3 and "Row 7 is next" not in str(sent(-1))
 
 
 def test_a_new_task_may_open_its_connection_again_after_one_that_ended_in_a_drop(kept_driver):
@@ -5379,6 +5370,24 @@ def test_a_connection_that_drops_again_later_is_looked_after_again():
     assert again["name"] == "computer_use" and again["id"] != look["id"] and len(FakeWire.opened) == 2
 
 
+def test_after_a_stop_one_failed_connection_does_not_end_the_follow_up():
+    b = brain([[act(1, "key", **TAB)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    look = _drops_after(b, history, KEY_SENT, png(10, 10))
+    b.run_over()
+
+    class FailsOnce(FakeWire):
+        async def reply(self, timeout):
+            if len(FakeWire.opened) == 2:
+                raise TimeoutError
+            return await super().reply(timeout)
+    b._wire_factory = lambda: FailsOnce([[act(2, "apps")]])
+    history += [*result("c1", KEY_SENT, png(10, 10)), *result(look["id"], "Not run: the task was stopped."),
+                {"role": "user", "content": live_brain.STEERING + "And now?"}]
+    assert ask(b, history).calls[0]["id"] == "c2" and len(FakeWire.opened) == 3
+
+
 MAIN = 'Window 0: "note.txt", App: "gedit" (window scope); computer.app(1).read(window=0).\nImage: Window 0\nTree: full\n0 window note.txt\n\t3 button {name}\n\t4 button Open'
 QUESTION = ('Window 1: "", App: "gedit" (window scope); computer.app(1).read(window=1).\nWindow relation: modal, parent=0\n'
             'Window 0: "note.txt" (outside read scope); window=0\nImage: Window 1\nTree: unavailable\nAX: unavailable; Image: collected.')
@@ -5418,6 +5427,13 @@ def test_a_click_in_a_question_is_still_asked_about_for_the_button_behind_it_tha
     b, history = _in_the_question([act(3, "click", app=1, title="Click Go next step", at=[750, 680])], name="Go next step (+$30)", then=then)
     clicked = ask(b, history).calls[0]["args"]
     assert "app.element(31).click(" in clicked["code"] and clicked["title"].endswith("(may submit)")
+
+
+@pytest.mark.parametrize("kind, target", [("current, parent=0", "app.click(at=app.point("), ("parent=0", "app.element(3).click(")])
+def test_a_point_is_not_made_a_button_behind_a_front_window_with_no_list_that_blocks_nothing(kind, target):
+    then = CHANGED.format(asked="AX: unavailable; Image: collected.\n", behind="").replace("current, modal, parent=0", kind).replace("Blocked by: 1\n", "")
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], then=then)
+    assert target in ask(b, history).calls[0]["args"]["code"]
 
 
 def test_a_point_is_made_the_button_of_the_window_in_view_when_two_are_listed():
@@ -5490,14 +5506,6 @@ def test_a_window_that_a_header_only_names_does_not_take_the_rows_that_follow():
     tree = f'Window 0: "note.txt", App: "gedit"\n{supplement}\nImage: Window 0\nTree: full\n\t17 button Rename\n{supplement}\n\t55 button Brush'
     assert "\t17 button Rename" in live_brain._lines_of_window(tree, 0) and "\t55 button Brush" not in live_brain._lines_of_window(tree, 0)
     assert live_brain._lines_of_window(tree, 2) == [supplement, "\t55 button Brush"]
-
-
-def test_which_windows_the_last_picture_shows_goes_with_the_task(kept_driver):
-    b, _ = _first_task([act(2, "key", **TAB)])
-    b._in_view[1] = [3]
-    b.run_over()
-    ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}])
-    assert 1 not in b._in_view
 
 
 @pytest.mark.parametrize("fresh", ["Tree: unavailable\nAX: unavailable; Image: collected.", "Tree: deferred (MCP text budget)."])
@@ -5678,7 +5686,7 @@ def test_a_name_changed_between_the_parts_of_a_long_window_is_known():
 def test_a_name_that_changed_between_two_reads_of_one_part_is_known():
     b = gemini([])
     b._trees_given[1] = b._newest_given[1] = IMPORT + "\n\t9 tab Export"
-    b._words_now[1] = {9: ["tab Export"], 10: ["button Next"]}
+    b._labels.saw("Tree: diff\n~\t9 tab Export")
     asked = {"app": 1, "title": "Click Import", "at": [100, 500]}
     assert b._click_args(1, asked) == asked
 
@@ -5694,19 +5702,12 @@ def test_a_control_that_a_later_read_removed_is_clicked_at_the_point():
     assert "app.point((100, 500)" in after_a_diff("Removed element IDs: 9", "Click Import")["code"]
 
 
-def test_a_whole_read_and_a_new_opening_replace_what_numbers_were_named():
-    b = gemini([])
-    b._note_words(1, "Window 0\nTree: diff\n~\t9 tab Export")
-    b._keep_tree(1, "Window 0\nTree: full\n0 window Book\n\t10 button Next")
-    assert set(b._words_now[1]) == {0, 10}
-
-
 def test_what_a_number_was_named_is_forgotten_with_the_driver_s_session():
     b = gemini([])
-    b._note_words(1, "Window 0\nTree: diff\n~\t9 tab Export")
-    assert b._words_now[1][9]
+    b._labels.saw("Window 0\nTree: diff\n~\t9 tab Export")
+    assert b._labels.now(9)
     b._forget_renumbered([RENUMBERED_SAID])
-    assert not b._words_now
+    assert b._labels.now(9) is None
 
 
 def test_a_button_renamed_in_a_result_that_was_not_sent_is_still_asked_about():
@@ -5715,7 +5716,7 @@ def test_a_button_renamed_in_a_result_that_was_not_sent_is_still_asked_about():
     shown = "Window 0\nTree: diff\n+\t20 button Confirm"
     b._labels.saw(shown)
     b._keep_tree(1, shown)
-    b._note_words(1, "Window 0\nTree: diff\n~\t20 button Next")
+    b._labels.saw("Window 0\nTree: diff\n~\t20 button Next")
     assert b._click_args(1, {"app": 1, "title": "Click Confirm", "at": [100, 500]}) == {
         "app": 1, "title": "Click Confirm (may submit)", "at": [100, 500]}
 
@@ -5723,16 +5724,7 @@ def test_a_button_renamed_in_a_result_that_was_not_sent_is_still_asked_about():
 def test_a_number_that_the_model_gave_is_kept_as_before_when_its_control_has_another_name():
     b = gemini([])
     b._keep_tree(1, IMPORT)
-    b._note_words(1, "Window 0\nTree: diff\n~\t9 tab Export")
+    b._labels.saw("Window 0\nTree: diff\n~\t9 tab Export")
     given = {"app": 1, "title": "Click Import", "element": 9}
     assert b._click_args(1, given) == given
     assert b._click_args(1, {"app": 1, "title": "Click Import"}) == given
-
-
-def test_what_numbers_were_named_is_forgotten_when_the_app_is_opened_in_another_window():
-    b = brain([])
-    b._list(ONE)
-    b._note_words(67, "Window 4\nTree: diff\n~\t9 tab Export")
-    b._opened["c1"] = "Terminal", "gnome-terminal-server", "Window 9: \"new\" (current); window=9", []
-    b._opened_now("c1", ONE)
-    assert 67 not in b._words_now

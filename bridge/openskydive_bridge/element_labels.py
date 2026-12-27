@@ -71,6 +71,7 @@ _MENU_ITEM = re.compile(r"(?:^|\s)menu item\b")  # the role the driver gives an 
 _LISTED_ONLY = re.compile(r"\((?:[^()\n]*, )?(?:outside read scope|not expanded)[,)]")
 _SUPPLEMENT = re.compile(r"\((?:[^()\n]*, )?App-level supplement[,)]")
 _TREE_LINE = re.compile(r"^Tree: ")
+_REMOVED = re.compile(r"^Removed element IDs: (\d+(?:, \d+)*)", re.M)
 
 
 class _Labels:
@@ -257,7 +258,7 @@ class ElementLabels:
         # Numbers last seen as items of a menu or popup that belongs to a window (a context menu): it closes when the
         # person answers a question about one of them, so such an item is not asked about (authorizer.MENU_CLOSES).
         self._menu: OrderedDict[int, None] = OrderedDict()
-        self._newest: OrderedDict[int, str] = OrderedDict()
+        self._newest: OrderedDict[int, list[str]] = OrderedDict()
         self._current: set[int] | None = None  # the numbers seen since the driver last began anew; None: all of them
         self._app: dict[int, str] = {}  # the app of each number the gate asks about, where the read says one
         self._apps: set[str] = set()  # every app read in this driver session
@@ -317,7 +318,8 @@ class ElementLabels:
         self._apps |= apps
         for number, labels in chain.from_iterable(each.found.items() for each in apart or [reading]):
             self._newest.pop(number, None)
-            self._newest[number] = "\n".join(labels.all())
+            self._newest[number] = labels.all()
+        self._newest.update((int(n), []) for gone in _REMOVED.findall(text) for n in gone.split(", "))
         while len(self._newest) > MAX_ELEMENTS:
             self._newest.popitem(last=False)
         for number, labels in reading.found.items():
@@ -367,7 +369,10 @@ class ElementLabels:
         return self._lines(_written_numbers(code))
 
     def newest(self, code: str) -> str:
-        return "\n".join(self._newest[number] for number in dict.fromkeys(_written_numbers(code)) if number in self._newest)
+        return "\n".join(words for number in dict.fromkeys(_written_numbers(code)) for words in self.now(number) or [])
+
+    def now(self, number: int) -> list[str] | None:
+        return self._newest.get(number)
 
     def to_ask_about(self, code: str, possible: Iterable[int] = (), apps: set[str] | None = None) -> str:
         """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
