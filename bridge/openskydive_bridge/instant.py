@@ -20,6 +20,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import unicodedata
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Mapping
@@ -417,8 +418,75 @@ def _presses(app: str, chord: str, rest: str, retry: bool) -> list[str]:
     return [*first, f"print({json.dumps(MARKER_PRESSED)})"]
 
 
-def _does(app: str, window: str, chord: str | None, observe: str, retry: bool) -> list[str]:
-    return [_look(app, window)] if chord is None else _presses(app, chord, f", window={window}{observe}", retry)
+_HISTORY = {"cmd+[": "Back", "cmd+]": "Forward"}
+
+
+def _mac_layout() -> str:
+    if sys.platform != "darwin" or threading.current_thread() is not threading.main_thread():
+        return ""
+    handles = _mac_cg_handles()
+    if not handles:
+        return ""
+    cf = handles["cf"]
+    carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+    carbon.TISCopyCurrentKeyboardLayoutInputSource.restype = ctypes.c_void_p
+    carbon.TISGetInputSourceProperty.restype = ctypes.c_void_p
+    carbon.TISGetInputSourceProperty.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    key = ctypes.c_void_p.in_dll(carbon, "kTISPropertyInputSourceID")
+    source = carbon.TISCopyCurrentKeyboardLayoutInputSource()
+    if not source:
+        return ""
+    try:
+        layout = carbon.TISGetInputSourceProperty(source, key)
+        buf = ctypes.create_string_buffer(256)
+        if layout and cf.CFStringGetCString(layout, buf, len(buf), 0x08000100):
+            return buf.value.decode()
+        return ""
+    finally:
+        cf.CFRelease(source)
+
+
+def _uses_history(name: str, chord: str) -> bool:
+    return chord in _HISTORY and name.casefold() in {"chrome", "google chrome"} and _mac_layout() in {
+        "com.apple.keylayout." + layout for layout in ("German", "French", "Spanish", "Spanish-ISO", "Italian")
+    }
+
+
+def _history(app: str, window: str, title: str | None, item: str) -> list[str]:
+    """History belongs to the active window. A visited page can have the same name as a command."""
+    quoted = json.dumps(title, ensure_ascii=False)
+    return [
+        f"browser = {app}",
+        f"ref = {window}",
+        'menu = browser.read(view="tree", menu_path=["History"], window=ref)',
+        "rows = [line.strip() for line in menu.text.splitlines()]",
+        f"heading = 'Window ' + str(ref) + ': ' + {quoted!r}",
+        "source = heading + ' (main, current, reports input, not expanded); window=' + str(ref)",
+        "scope = 'Scope: application menu.'",
+        "actions = rows[rows.index(scope)+1:] if rows.count(scope) == 1 else []",
+        f"label = 'menu item {item}, Shortcut: ⌘'",
+        "entries = [line.partition(' ') for line in actions]",
+        "items = [int(key) for key, _, text in entries if key.isdecimal() and text[:-1] == label]",
+        "focused = [line for line in rows if line.startswith('Window ') and 'reports input' in line.rsplit(chr(34), 1)[-1]]",
+        "group = []",
+        "for key, _, text in entries:",
+        "    if text == 'menu item (disabled)':",
+        "        break",
+        "    group.append(key)",
+        "if len(items) == 1 and str(items[0]) in group and focused == [source]:",
+        "    browser.element(items[0], window=ref).click()",
+        f"    print({json.dumps(MARKER_PRESSED)})",
+        "else:",
+        f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
+    ]
+
+
+def _does(app: str, window: str, chord: str | None, observe: str, retry: bool, name: str, title: str | None) -> list[str]:
+    if chord is None:
+        return [_look(app, window)]
+    if _uses_history(name, chord):
+        return _history(app, window, title, _HISTORY[chord])
+    return _presses(app, chord, f", window={window}{observe}", retry)
 
 
 def _look(app: str, window: str) -> str:
@@ -430,7 +498,7 @@ def _indented(lines: list[str], indent: str) -> list[str]:
 
 
 def _reuse(target: Target, platform: str, chord: str, binding: tuple[int, int] | None) -> tuple[int, int] | None:
-    if platform == "darwin" and (target.mac_rows or normalize_chord(chord) in RISKY_CHORDS):
+    if platform == "darwin" and (target.mac_rows or _uses_history(target.listed_as, chord) or normalize_chord(chord) in RISKY_CHORDS):
         return None
     return binding
 
@@ -528,7 +596,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        *_indented(_does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, retry), " " * 8),
+        *_indented(_does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, retry, app_name, title), " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -676,6 +744,8 @@ def _build_one_app_code(app_name: str, chord: str | None, title: str | None, sin
         _look("app", "window"),
         f"print({json.dumps(BINDING_PREFIX + 'app_id=0 window_ref=')} + str(window))",
     ] if chord is None else [f"app.press_key({json.dumps(chord)}, window=window)"]
+    if chord is not None and _uses_history(app_name, chord):
+        sends = _history("app", "window", title, _HISTORY[chord])
     return "\n".join([
         *_private_directory(app_name, title, single),
         *_indented(sends, "    "),
