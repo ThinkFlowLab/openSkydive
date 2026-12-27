@@ -637,6 +637,43 @@ def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Sco
     return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
 
 
+def _window_code(command: Shortcut, target: Target, title: str | None, platform: str, shared_app: str | None, cached: tuple[int, int] | None, *,
+                 surely: bool, skip_observe: bool) -> str:
+    chord, retry = command.keys[platform], platform != "win32"
+    if shared_app is not None:
+        return _build_one_app_code(shared_app, chord, title, command.times)
+    if cached is not None:
+        return _build_cached_every_app_code(
+            target.listed_as,
+            chord,
+            app_id=cached[0],
+            window_ref=cached[1],
+            verify_tab_change=command.retitles, times=command.times,
+            retry=retry,
+            before_title=title,
+            skip_postwrite_observe=skip_observe,
+        )
+    return _build_every_app_code(
+        target.listed_as,
+        chord,
+        title,
+        mac_rows=target.mac_rows,
+        visible_count=target.visible_count if platform == "darwin" else None,
+        verify_tab_change=command.retitles, times=command.times,
+        retry=retry,
+        surely=surely,
+        skip_postwrite_observe=skip_observe,
+    )
+
+
+def _only_to_the_app(code: str, scope: Scope) -> bool:
+    return not (takes_over_input(code) or keys_to_front(code) or scope.refusal(code) is not None or code_check.check(code) is not None)
+
+
+def _leaves_out_the_read(asked: bool | None) -> bool:
+    return supports_press_key_observe_none() if asked is None else bool(asked)
+
+
 def build_step(
     intent: Intent,
     *,
@@ -665,53 +702,14 @@ def build_step(
         return None
 
     chord = intent.command.keys[plat]
+    risky = normalize_chord(chord) in RISKY_CHORDS
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
-    bound_app: int | None = None
-    skip_observe = False
-    if isinstance(scope, OneApp):
-        code = _build_one_app_code(app_name, chord, clean_title, intent.command.times)
-    else:
-        verify_tab = intent.command.retitles
-        skip_observe = (
-            supports_press_key_observe_none()
-            if skip_postwrite_observe is None
-            else bool(skip_postwrite_observe)
-        )
-        cached_binding = _reuse(target, plat, chord, cached_binding)
-        if cached_binding is not None:
-            bound_app = cached_binding[0]
-            code = _build_cached_every_app_code(
-                target.listed_as,
-                chord,
-                app_id=cached_binding[0],
-                window_ref=cached_binding[1],
-                verify_tab_change=verify_tab,
-                times=intent.command.times,
-                retry=plat != "win32",
-                before_title=clean_title,
-                skip_postwrite_observe=skip_observe,
-            )
-        else:
-            code = _build_every_app_code(
-                target.listed_as,
-                chord,
-                clean_title,
-                mac_rows=target.mac_rows,
-                visible_count=target.visible_count if plat == "darwin" else None,
-                verify_tab_change=verify_tab,
-                times=intent.command.times,
-                retry=plat != "win32",
-                surely=normalize_chord(chord) in RISKY_CHORDS,
-                skip_postwrite_observe=skip_observe,
-            )
+    shared_app = app_name if isinstance(scope, OneApp) else None
+    cached = _reuse(target, plat, chord, cached_binding) if shared_app is None else None
+    skip_observe = shared_app is None and _leaves_out_the_read(skip_postwrite_observe)
+    code = _window_code(intent.command, target, clean_title, plat, shared_app, cached, surely=risky, skip_observe=skip_observe)
 
-    # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
-    if (
-        takes_over_input(code)
-        or keys_to_front(code)
-        or scope.refusal(code) is not None
-        or code_check.check(code) is not None
-    ):
+    if not _only_to_the_app(code, scope):
         return None
 
     zh = _use_zh(intent, language)
@@ -727,7 +725,6 @@ def build_step(
         dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
         skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
         failed_summary = failed_summary.worded(f"openSkydive 未能完成此命令：{title}。")
-    risky = normalize_chord(chord) in RISKY_CHORDS
 
     bound = Target(
         app=app_name,
@@ -752,7 +749,7 @@ def build_step(
         cjk=zh,
         risky=risky,
         skip_postwrite_observe=skip_observe,
-        bound_app=bound_app,
+        bound_app=None if cached is None else cached[0],
         real_keys=_on_the_keyboard(chord, plat),
     )
 
