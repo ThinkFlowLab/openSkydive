@@ -58,6 +58,10 @@ class KeptNames:
             return True
         return any(name in self._may_send for name in _used(tree.body))
 
+    def may_press(self, code: str) -> bool:
+        """Whether the code uses one of these names, and one of them may press a key."""
+        return self.used_by(code) and any("press_key" in step.code for step in self.stored)
+
     def allow(self, step: StoredStep) -> None:
         """Note a step that was just allowed, with what it was allowed with."""
         self._allowed = step

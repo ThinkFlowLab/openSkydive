@@ -51,7 +51,7 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 
 ### How sure is "asks first"?
 
-For most apps, openSkydive judges whether a step is risky only from the words the agent uses to describe it. This
+For most apps, openSkydive judges whether a step is risky from the words the agent uses to describe it and from the keys it presses. This
 catches most risky steps and misses some. Overwriting a file and closing without saving count as risky; a button that says
 only Replace does not, as in find and replace. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
@@ -61,6 +61,17 @@ With risk checks on, openSkydive asks before a direct window close. A request su
 “关闭计算器” permits one direct close of that app. If openSkydive cannot match the app to your request, it asks.
 The setting to ask before every step still applies.
 
+With *Ask before sending, deleting or paying* on, openSkydive asks before each step that uses a shortcut in
+[`RISKY_CHORDS`](../bridge/openskydive_bridge/chords.py). Examples include Ctrl+Enter to send, Cmd+W to close a tab,
+Alt+F4 to close a window and Shift+Delete to delete. The question names the shortcut and warns if it may run more than
+once. You may also see a question when Ctrl+Enter would insert a new line in your app.
+
+If the model computes a restricted shortcut during a step, driver patch 0071 blocks it unless you approved that shortcut
+for the step. The agent can request approval by spelling out the shortcut in a separate step. With an earlier driver,
+openSkydive asks before a step whose keys it cannot identify.
+
+Some shortcuts depend on the app or the menu. The shortcut check excludes Ctrl+D, Win+L, Cmd+Option+Backspace,
+Ctrl+Shift+H, Cmd+Shift+H and sequences such as Alt+F followed by C. Other checks can still ask about these steps.
 
 A click at a point, as on a page drawn as one picture, has no button name to go by. Before a step that clicks at a point,
 openSkydive reads the text there, or up to 24 pixels beside it, on your computer. It asks when that text names something
