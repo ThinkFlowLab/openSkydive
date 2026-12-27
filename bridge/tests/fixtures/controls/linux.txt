@@ -33,23 +33,8 @@ AX: collected; Image: not requested.
 								20 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 							21 text field (text-input) Address and search bar, Placeholder: Search Google or type a URL, Value: 127.0.0.1:37859/Two, Secondary Actions: activate, showContextMenu
 							44 container Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-								45 button (disabled, hidden) Value: ￼
-									46 unknown (disabled, hidden) Value: ""
-								47 button (disabled, hidden) Value: ￼
-									48 unknown (disabled, hidden) Value: ""
 								101 button Bookmark this tab, Value: ￼, Secondary Actions: showContextMenu
 									102 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							103 button (hidden) Clear input, Value: "", Secondary Actions: showContextMenu
-							104 static text (hidden) "", Secondary Actions: doDefault, showContextMenu
-						105 container (hidden) Value: ￼￼, Secondary Actions: doDefault, showContextMenu
-							106 button (hidden) Extensions, Value: "", Secondary Actions: open, showContextMenu
-							107 button (hidden) Close side panel, Value: "", Secondary Actions: showContextMenu
-						108 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						109 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-							110 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						111 button (hidden) Energy Saver is on, Value: "", Secondary Actions: showContextMenu
-						112 button (hidden) Performance issue alert, Value: "", Secondary Actions: showContextMenu
-						113 button (hidden) "Control your music, videos, and more", Value: "", Secondary Actions: showContextMenu
 						114 button You, Value: Sign in to Chrome?, Secondary Actions: showContextMenu
 						115 button (hidden) Hidden toolbar buttons, Value: "", Secondary Actions: open, showContextMenu
 						116 button Chrome, Description: Customize and control Google Chrome, Secondary Actions: open, showContextMenu

@@ -32,6 +32,10 @@ LIKE = {"checkbox": {"checkbox", "switch"}}
 _WORDS = re.compile(
     rf"(?:[\[(](?P<mark>[ x*-])[\])] )?(?P<role>(?<=\) )tab|{'|'.join(sorted(map(re.escape, KINDS), key=len, reverse=True))}|\S+)"
     r"(?= |$)(?: \((?P<states>(?-i:[a-z, -]+))\))?(?: (?P<name>.*))?", re.IGNORECASE | re.DOTALL)
+_INLINE_ACTION = re.compile(
+    rf"\[\d+ (?:[\[(][ x*\-][\])] )?(?:{'|'.join(re.escape(role) for roles in PRESSED.values() for role in roles)})(?=[\s,\]]|$)",
+    re.IGNORECASE,
+)
 _ATTRIBUTES = re.compile(
     r"(?:^|, )(?:Actions|Click|Activate|ID|Help|Landmark|Control value|Description|Document text|Document|Has popup|Maximum|Minimum|Multiple selection|"
     r"Offscreen|Placeholder|Protected|Range value|Secondary Actions|Selected children|Selection required|Shortcut|URL|Value): ",
@@ -145,6 +149,8 @@ def _incomplete(words: str) -> bool:
 
 def is_whole(tree: str) -> bool:
     """Whether the tree has the whole window, with no dialog in front of it. Only then is one match the only one."""
+    if _INLINE_ACTION.search(tree):
+        return False
     for labels in tree_labels(tree).values():
         for words in labels:
             if _incomplete(words):

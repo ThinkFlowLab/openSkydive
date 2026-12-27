@@ -296,3 +296,14 @@ def test_separate_quoted_controls_remain_available() -> None:
     page = tree('1 button "Save, then close" | 2 button "Reload"')
     assert named(page, "Save, then close", None).number == 1
     assert named(page, "Reload", None).number == 2
+
+
+@pytest.mark.parametrize("role", ["button", "link", "tab item", "check box", "switch", "radio button", "[x] checkbox", "按钮"])
+@pytest.mark.parametrize("parent", ["text field City", "region [5 container", "button Edit, Description: City"])
+def test_inline_actions_can_hide_a_duplicate(role: str, parent: str) -> None:
+    page = tree("1 button Clear", f"2 {parent} [3 {role} Clear]" + ("]" if "[" in parent else ""))
+    assert named(page, "Clear", None) is None
+
+
+def test_inline_text_does_not_make_another_button_ambiguous() -> None:
+    assert named(tree("1 button Clear", "2 text field City [3 region [4 static text Clear]]"), "Clear", None).number == 1
