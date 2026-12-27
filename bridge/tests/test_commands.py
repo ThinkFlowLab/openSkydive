@@ -338,7 +338,8 @@ def test_mac_browser_navigation_observes_the_system_window_order(words, titles, 
 
 
 @pytest.mark.parametrize("first", ["zoom in", "tab 2"])
-async def test_window_order_stays_safe_between_commands(first: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("hide", (True, False))
+async def test_window_order_stays_safe_between_commands(first: str, hide: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
     sent, events = [], []
     app = SimpleNamespace(press_key=lambda keys, *, window, **_: sent.append(window))
@@ -355,12 +356,19 @@ async def test_window_order_stays_safe_between_commands(first: str, monkeypatch:
     target = Target("Google Chrome", 7, visible_count=3, mac_rows=(True, False, True, True))
     session = Session(RecordingPlanner(), events.append, confirm=False, driving=Driving(Desktop(), events.append),
                       scope=EveryApp(), instant=True, instant_target=lambda: target)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
     try:
-        for index, words in enumerate((first, "tab 2", "close this tab")):
+        for index, words in enumerate((first, "tab 2", "zoom in", "close this tab")):
+            if index == 2 and hide:
+                target = Target("Google Chrome", 7, visible_count=3)
+                catalogue = listed("One", "Other", "Window")
+            if index == 3:
+                target = Target("Google Chrome", 7, visible_count=3, mac_rows=(True, False, True, True))
+                catalogue = listed(None, "Window", "One", "Other")
             events.clear()
             await session.handle(Command("start", {"task": str(index), "text": words, "mode": "act"}))
             await _wait_for(events, "done")
-        assert sent == [3, 3]
+        assert sent == [3, 3, 1 if hide else 3]
     finally:
         await session.close()
 
