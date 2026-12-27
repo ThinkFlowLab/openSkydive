@@ -26,6 +26,10 @@ on:
     - cron: "41 4 * * *"
   workflow_dispatch:
     inputs:
+      brave:
+        description: Run Linux checks in Brave unless Edge or Mac layouts are selected
+        type: boolean
+        default: false
       edge:
         description: Run Windows checks in Microsoft Edge unless Mac layouts are selected
         type: boolean
@@ -53,6 +57,8 @@ env:
 
 jobs:
   linux:
+    env:
+      OPENSKYDIVE_TEST_BROWSER: ${{ inputs.brave && 'brave' || 'chrome' }}
     if: github.event_name != 'pull_request' && !inputs.layouts && !inputs.edge && !inputs.candidate
     strategy:
       fail-fast: false
@@ -70,6 +76,15 @@ jobs:
           xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
           sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6
           scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+      - if: inputs.brave
+        run: |
+          repo=https://brave-browser-apt-release.s3.brave.com
+          key=/usr/share/keyrings/brave-browser-archive-keyring.gpg
+          curl -fsS "$repo/brave-browser-archive-keyring.gpg" | sudo tee "$key" >/dev/null
+          echo "deb [signed-by=$key] $repo/ stable main" | sudo tee /etc/apt/sources.list.d/brave-browser.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq 'brave-browser=1.*'
+          brave-browser --version
       - run: |
           if [ "${{ matrix.browser }}" = accessible ]; then
             export ACCESSIBILITY_ENABLED=1
@@ -86,7 +101,7 @@ jobs:
   windows:
     env:
       OPENSKYDIVE_TEST_BROWSER: ${{ inputs.edge && 'edge' || 'chrome' }}
-    if: github.event_name != 'pull_request' && !inputs.layouts
+    if: github.event_name != 'pull_request' && !inputs.layouts && (!inputs.brave || inputs.edge)
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -113,7 +128,7 @@ jobs:
           path: ${{ runner.temp }}/instant
 
   windows-keys:
-    if: inputs.candidate == '' && (github.event_name != 'workflow_dispatch' || (!inputs.layouts && !inputs.edge))
+    if: inputs.candidate == '' && (github.event_name != 'workflow_dispatch' || (!inputs.layouts && !inputs.edge && !inputs.brave))
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -127,7 +142,7 @@ jobs:
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:
-    if: github.event_name != 'pull_request' && (inputs.layouts || !inputs.edge)
+    if: github.event_name != 'pull_request' && (inputs.layouts || (!inputs.edge && !inputs.brave))
     runs-on: macos-latest
     timeout-minutes: 30
     env:

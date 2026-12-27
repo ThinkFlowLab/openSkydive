@@ -396,26 +396,32 @@ def test_mac_popup_closes_while_the_capture_indicator_remains(monkeypatch: pytes
         browser.close()
 
 
-def test_windows_edge_run_uses_the_same_isolated_profile_in_both_windows(monkeypatch, tmp_path):
+@pytest.mark.parametrize("name", ["edge", "brave"])
+def test_selected_browser_uses_the_same_isolated_profile_in_both_windows(monkeypatch, tmp_path, name):
     edge = tmp_path / "Microsoft" / "Edge" / "Application" / "msedge.exe"
-    edge.parent.mkdir(parents=True)
-    edge.touch()
+    brave = tmp_path / ("brave-browser.exe" if sys.platform == "win32" else "brave-browser")
+    program = edge if name == "edge" else brave
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
-    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", "edge")
+    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", name)
     chrome = FakeChrome()
     browser, _ = opened(monkeypatch, chrome)
     try:
-        assert [command[0] for command in chrome.starts] == [str(edge)] * 2
+        assert [command[0] for command in chrome.starts] == [str(program)] * 2
         assert all(f"--user-data-dir={chrome.profile}" in command for command in chrome.starts)
     finally:
         browser.close()
 
 
-def test_missing_edge_stops_the_run_before_opening_a_different_browser(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("name", "program"), [("edge", "msedge.exe"), ("brave", "brave-browser")])
+def test_missing_browser_stops_before_opening_a_different_browser(monkeypatch, tmp_path, name, program):
+    monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
-    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", "edge")
+    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", name)
     chrome = FakeChrome()
-    with pytest.raises(FileNotFoundError, match="msedge.exe"):
+    with pytest.raises(FileNotFoundError, match=program):
         opened(monkeypatch, chrome)
     assert not chrome.starts
 
