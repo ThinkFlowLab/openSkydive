@@ -26,6 +26,11 @@ folder window that is there.
 
 A running app is read as before (first_look.py), never opened again; the one the ear names is read when the words have
 its name in another case too (``running_named``).
+
+No model hears a typed task, or one that another program hands over (MCP), and the ear may name no app for a spoken
+one. Such a task opens an app first only when all of it is the one command to open that app (``typed``: "打开计算器", "open
+Calculator"), with the same checks of the name. Any more words may take the command back or ask something else
+("打开计算器，算了"), and are the brain's.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ import time
 from dataclasses import dataclass
 
 from .first_look import OWN_APP, _names, running_apps
+from .instant import whole_command
 
 SWITCH = "OPENSKYDIVE_OPEN_FIRST"
 
@@ -280,6 +286,19 @@ class Hints:
         hint = self._by_words.get((words or "").strip())
         self._by_words = {}
         return hint if hint is not None and self._clock() - hint.at <= self.TTL_S else None
+
+
+# Not "start": "start music" asks to play, also where an app is called Music.
+_OPEN = re.compile(r"(?:open|launch)\s+(?:the\s+)?(.+)|(?:打开|启动)\s*(.+)", re.IGNORECASE)
+
+
+def typed(words: str | None) -> Hint | None:
+    """The hint of a request for which no ear named an app: the whole of it is a command to open what may be an app's
+    name. Whether it is one is told by the apps of this computer (``open_or_why``), so other words open nothing."""
+    said = _OPEN.fullmatch(whole_command(words) or "")
+    name = said and (said[1] or said[2])
+    # Only the ear picks a place, from the fixed list: "open place:downloads" is no app's name.
+    return Hint(name, True, time.monotonic()) if name and not is_place(name) else None
 
 
 HINTS = Hints()  # one bridge process: LiveVoice remembers, the agent takes (an in-memory app list may replace it)

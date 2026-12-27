@@ -14,7 +14,7 @@ from openskydive_bridge import code_loop, live_port
 from openskydive_bridge.first_look import look_code
 from openskydive_bridge.open_first import (CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
                                            UNFINISHED_NOTE, Hints, choose_open, enabled, noted, only_answer,
-                                           open_or_why, running_named, split_listing, with_open_fields)
+                                           open_or_why, running_named, split_listing, typed, with_open_fields)
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
@@ -1262,3 +1262,51 @@ async def test_the_deletion_after_a_split_opening_is_the_agent_s_and_is_asked_ab
     await agent.run(act(words), "c", lambda kind, data: None, authorize)
     assert len(toolkit.calls) == 1 and len(sent) == 1 and words in sent[0]  # opened once, then the agent has it all
     assert len(asked) == 2 and deletion == ["Not run"]  # allowed the opening, not the deletion without a yes
+
+
+# A task that is typed, or handed over by another program (MCP): no model has judged its words.
+
+
+@pytest.mark.parametrize("words", ["打开计算器", "请帮我打开计算器。", "启动 计算器", "Open 计算器", "please launch 计算器"])
+async def test_a_typed_task_that_is_only_to_open_one_app_opens_it_without_the_brain(words):
+    toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    answer = await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert asked == [("Open 计算器", look_code("计算器"))] and sent == []
+    assert "计算器" in answer
+
+
+@pytest.mark.parametrize("words", [
+    "别打开计算器", "计算器怎么用", "打开计算器，算了", "打开计算器的时候报错", "打开计算器，算 12*7", "计算器", "打开计算器吗",
+    "Don't open 计算器", "open 计算器 and add 2 and 3", "How do I open 计算器", "打开微信", "打开计算器\n算 12*7"])
+async def test_any_other_typed_words_open_nothing_and_are_the_brain_s(words):
+    toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert len(sent) == 1 and asked == [] and toolkit.calls == []
+
+
+async def test_a_typed_open_that_failed_is_the_brain_s_and_a_dry_run_or_the_switch_off_opens_nothing():
+    for ok, acts, env, calls in ((False, True, {}, 1), (True, False, {}, 0), (True, True, OFF, 0)):
+        toolkit, sent, hints = Toolkit(ok=ok), [], Hints()
+        agent = agent_with(toolkit, sent, env=env, hints=hints)
+        await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器", acts=acts))
+        assert len(sent) == 1 and len(toolkit.calls) == calls
+
+
+def test_a_typed_name_that_two_apps_have_opens_neither():
+    hint = typed("open Notes")
+    assert (hint.app, hint.only) == ("Notes", True)
+    assert open_or_why(hint.app, "open Notes", [], [("Notes", 0, ()), ("Sticky", 0, ("Notes",))]) == (None, "unknown")
+    assert typed("start music") is None  # to play it, also where an app is called Music
+    assert typed(None) is None and typed("") is None and typed("open") is None
+
+
+@pytest.mark.parametrize("words", [
+    "open place:downloads", "打开 place:downloads", "open place:settings-vpn", "open place: Paris", "open place:"])
+async def test_typed_words_that_look_like_a_place_open_none_and_are_the_brain_s(places, words):
+    assert typed(words) is None
+    toolkit, sent, asked, hints = Toolkit(read=FOLDER), [], [], Hints()
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert len(sent) == 1 and asked == [] and toolkit.calls == []

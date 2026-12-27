@@ -183,6 +183,8 @@ class RealAgent:
                     words = self._asked_for()
                     hint = self._hints.take(words) if open_first.enabled(self._env) else None
                     named = "none" if hint is None else "given"
+                    if hint is None and open_first.enabled(self._env) and (hint := open_first.typed(words)):
+                        named = "typed"
                     if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
                         # Opens only in a run that acts on apps (Act mode), as the session says.
                         hint, named = None, "none" if hint is None else "not_used"
@@ -265,7 +267,8 @@ class RealAgent:
         given: the run ends with no model call (``_opened_only``).
 
         The run log's ``first_look`` line says what was chosen from, in counts and fixed words only, never a name or
-        the user's words: ``hint`` (``hinted``: the ear named an app to open or not, or this run does not use it),
+        the user's words: ``hint`` (``hinted``: the ear named an app to open or not, the words alone did, or this run
+        does not use it),
         ``windowed`` and ``named`` (the running apps with a window, and those the request
         names as they are written), ``closed`` and
         ``open`` (with a hint: the closed apps listed, those of a longer name included, and what
