@@ -949,8 +949,9 @@ def build_step(
     clean_title = target.clean_title
     shared_app = app_name if isinstance(scope, OneApp) else None
     menu = _menu_item(app_name, chord)
-    cached = _reuse(target, plat, chord, menu, cached_binding) if chord is not None and shared_app is None else None
-    skip_observe = chord is not None and shared_app is None and _leaves_out_the_read(skip_postwrite_observe)
+    window_keys = chord if plat != "linux" and shared_app is None else None
+    cached = _reuse(target, plat, window_keys, menu, cached_binding) if window_keys is not None else None
+    skip_observe = window_keys is not None and _leaves_out_the_read(skip_postwrite_observe)
     code = _window_code(intent.command, target, clean_title, plat, shared_app, cached, menu=menu, surely=risky, skip_observe=skip_observe)
 
     if code is None or not _only_to_the_app(code, scope):

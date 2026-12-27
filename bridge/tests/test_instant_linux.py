@@ -249,3 +249,13 @@ def test_another_window_cannot_receive_a_close(heading: str, outcome: str) -> No
     printed = run("close this tab", app)
     assert app.sent == ([("ctrl+w", 1)] if outcome == "sent" else [])
     assert (MARKER_SENT if outcome == "sent" else ABORT_PREFIX + outcome) in printed
+
+
+def test_linux_observes_each_press_even_when_a_cached_window_is_supplied() -> None:
+    step = instant.build_step(instant.match("next tab"), target=CHROME, scope=EveryApp(), platform="linux",
+                              cached_binding=(33, 99), skip_postwrite_observe=True)
+    app = LinuxApp([HI, OTHER], [OTHER], 0)
+    exec(step.code, {"computer": SimpleNamespace(app={"Google-chrome": app}.__getitem__)})
+    assert app.sent == [("ctrl+tab", 0)]
+    assert step.bound_app is None
+    assert not step.skip_postwrite_observe
