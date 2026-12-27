@@ -1,5 +1,3 @@
-"""A shortcut that sends, closes, quits or deletes asks first, whatever the step's title says, and says what it does."""
-
 import contextlib
 from types import SimpleNamespace
 
@@ -10,11 +8,13 @@ from openskydive_bridge.arbiter import pause_button
 from openskydive_bridge.chords import RISKY_CHORDS
 from openskydive_bridge.confirmation import allow_for
 from openskydive_bridge.gate import Gate
+from openskydive_bridge.fake_agent import DemoDesktop
 from openskydive_bridge.messages import Message
 from openskydive_bridge.real_agent import Call
 from openskydive_bridge.scope import EveryApp, OneApp
 
 from .driven_tasks import DrivenTasks
+from .test_driving import Driven, READ
 from .test_always_ask import authorizer_for
 from .test_terminal_input_asks import Steps
 
@@ -23,7 +23,6 @@ BOUND = 'app = computer.app("Notes")\n'
 
 
 async def asked(*steps: str, title: str = TITLE, read_apps: bool = True, element: str = "text area Note", **options) -> list[str]:
-    """The questions of the last of these steps, all in one task."""
     run = Steps(element, **options)
     if not read_apps:
         run.authorize, _, run.questions = authorizer_for()
@@ -33,8 +32,6 @@ async def asked(*steps: str, title: str = TITLE, read_apps: bool = True, element
         assert isinstance(outcome := await run.step(title, code), Call), outcome
     return run.questions
 
-
-# --- which keys --------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("read_apps", (True, False))
 @pytest.mark.parametrize("chord", RISKY_CHORDS)
@@ -99,8 +96,6 @@ def test_every_spelling_that_the_driver_takes_for_one_of_them_is_known():
     assert checked > 100
 
 
-# --- how the code presses it ---------------------------------------------------------------------------------------------
-
 WRITTEN = (
     BOUND + 'app.press_key("ctrl+w", window=1)',
     BOUND + 'app.press_key(key="ctrl+w")',
@@ -136,6 +131,8 @@ MADE = (
             'b, c, d, e, f, g, h, i, "ctrl+w"',
 )
 KEPT = (
+    (BOUND + 'def close():\n    app.press_key("ctrl+w")', "close()"),
+    (BOUND + 'p=getattr(app, "press" "_key")', 'p("ctrl+w")'),
     (BOUND + 'keys = "ctrl+w"', "app.press_key(keys)"),
     (BOUND + "press = app.press_key", 'press("ctrl+w")'),
     (BOUND + 'k = "a"\ndef f():\n    app.press_key(k)', 'k = "ctrl+w"\nf()'),
@@ -156,13 +153,11 @@ HARMLESS = (
 
 @pytest.fixture(params=(True, False), ids=("driver with 0071", "driver without"))
 def holds_back(request, monkeypatch) -> bool:
-    """Whether the driver refuses a shortcut that nobody was asked about."""
     monkeypatch.setattr(driver_patches, "offers_ask_first", lambda: request.param)
     return request.param
 
 
 class Notes:
-    """The computer, an app and an element at once. Its keys go through the driver's own function, where it has patch 0071."""
 
     text = "some text"
 
@@ -186,7 +181,6 @@ class Notes:
 
 
 async def run_for_real(steps) -> tuple[list[str], int]:
-    """The keys that these steps pressed in one worker of the driver, each told what the bridge tells it, and the questions."""
     ask_first = pytest.importorskip("computer_use.session.ask_first")
     client = pytest.importorskip("computer_use.client.computer")
 
@@ -266,13 +260,12 @@ async def test_the_driver_is_told_only_while_questions_are_asked(confirm, confir
 
 @pytest.mark.parametrize("code", (
     'for _ in range(3):\n    app.press_key("ctrl+w")', 'while app.read().text:\n    app.press_key("ctrl+w")',
+    'app.press_key("ctrl+w")\napp.press_key("ctrl+"+"w")', 'app.press_key("ctrl+w")\npress=app.press_key; press("ctrl+w")',
     'app.press_key("ctrl+w")\napp.press_key("ctrl+w")', 'def close():\n    app.press_key("ctrl+w")\nclose()\nclose()'))
-async def test_a_shortcut_that_may_be_pressed_again_is_said_to_be_so(code):
+async def test_a_shortcut_that_may_be_pressed_again_is_said_to_be_so(code, holds_back):
     [question] = await asked(BOUND + code)
     assert question.startswith(f"{TITLE}? Ctrl+W closes the window or tab. It may be pressed more than once.")
 
-
-# --- one question, and only where questions are asked --------------------------------------------------------------------
 
 @pytest.mark.parametrize("title, code, begins", (
     ("Send the mail", BOUND + 'app.press_key("cmd+enter")', "Send the mail? "),
@@ -387,3 +380,31 @@ def test_long_chains_of_shortcut_names_keep_the_same_decision() -> None:
     assignments = [f"key{i} = key{i-1}" for i in range(1, 1200)]
     code = "\n".join(['key0 = "ctrl+w"', *assignments, "app.press_key(key1199)"])
     assert chords.read_keys(code).known == ("ctrl+w",)
+
+
+async def test_demo_accepts_driver_restrictions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(driver_patches, "offers_ask_first", lambda: True)
+    driven = Driven(DemoDesktop())
+    await driven.begin()
+    await driven.step(READ)
+    answer = await driven.answered(1)
+    await driven.session.close()
+    assert answer.outcome == "ran" and not answer.is_error
+
+
+def test_unparsed_keys_are_unknown() -> None:
+    assert chords.read_keys("app.press_key(").unread
+
+
+@pytest.mark.driver_patches
+async def test_driver_probe_does_not_prevent_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "/nonexistent/driver-python")
+    driven = Driven()
+    await driven.begin()
+    await driven.until(lambda: driven.events)
+    await driven.session.close()
+
+
+async def test_direct_close_and_shortcut_share_one_question() -> None:
+    [question] = await asked(BOUND + 'app.close_window(0)\napp.press_key("ctrl+w")')
+    assert "close a window" in question and "Ctrl+W closes" in question

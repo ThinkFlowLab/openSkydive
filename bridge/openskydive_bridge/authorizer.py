@@ -544,7 +544,7 @@ class Authorizer:
         self._undone: list[_Undone] = []  # steps not run (``_not_run``)
         self._apps_read_at = 0.0  # when the last read of them began
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
-        self._driver_holds_back = driver_patches.offers_ask_first()
+        self._driver_blocks = None if driver_patches.driver_python() else driver_patches.offers_ask_first()
         self._asked_keys: tuple[str, tuple[int, int], tuple[str, ...]] | None = None  # see ``not_asked``
 
     async def __call__(
@@ -635,17 +635,16 @@ class Authorizer:
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
         looked_at = self.holds
         self._renewed()
+        pressed = await self._pressed(code)
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
         close = await self._window_close(code)
         if self.holds != looked_at:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
         untold, command = (command, None) if isinstance(command, str) else (None, command)
-        pressed = self._pressed(code)
-        risky |= bool(pressed.known or pressed.unread)
         numbers = element_numbers(code, names)
         apps = self._apps_of(code, names)
         not_read = self._labels.not_read(code, numbers.possible, numbers.known)
-        decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, close.risky)),
+        decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, close.risky, pressed.known, pressed.unread)),
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
@@ -747,16 +746,17 @@ class Authorizer:
         """The same until the run is held or gets a new instruction."""
         return self.holds, self._confirmations.withdrawals
 
-    def _pressed(self, code: str) -> Pressed:
-        """The keys of this step that are asked about. A driver that refuses a shortcut nobody was asked about needs no
-        question for keys that the code does not show."""
+    async def _pressed(self, code: str) -> Pressed:
+        if self._driver_blocks is None:
+            self._driver_blocks = await asyncio.to_thread(driver_patches.offers_ask_first)
         pressed = read_keys(code)
-        return replace(pressed, unread=not self._driver_holds_back and (pressed.unread or self._kept.may_press(code)))
+        if pressed.unread or self._kept.may_press(code):
+            return replace(pressed, again=frozenset(pressed.known), unread=not self._driver_blocks)
+        return pressed
 
     def not_asked(self, code: str) -> list[str] | None:
-        """The shortcuts that this call may not press, as the person was not asked about them; for the driver, which knows
-        what is pressed when it is. None: no question is asked about any, or the driver takes no such list."""
-        if not self._driver_holds_back or not self._gate.asks:
+        """Shortcuts the driver must refuse for this step."""
+        if not self._driver_blocks or not self._gate.checks_risk:
             return None
         asked = self._asked_keys[2] if self._asked_keys is not None and self._asked_keys[:2] == (code, self._moment) else ()
         return [chord for chord in RISKY_CHORDS if chord not in asked]
@@ -1080,8 +1080,8 @@ class Authorizer:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         unsure = bool(self.outcome and self.outcome.asking)
-        pressed = self._pressed(code)
-        if self._gate.check(title, code, taking_over, risky=any((self._labels.not_read(code), pressed.known, pressed.unread)),
+        pressed = await self._pressed(code)
+        if self._gate.check(title, code, taking_over, risky=any((self._labels.not_read(code), (await self._window_close(code)).risky, pressed.known, pressed.unread)),
                             label=self._labels.to_ask_about(code), always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True
         return (await self._runs_command(code))[1] is not None

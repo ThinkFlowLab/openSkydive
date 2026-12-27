@@ -107,20 +107,17 @@ def risky_chord(chord: str) -> str | None:
 
 
 def what_it_does(chord: str) -> Message | None:
-    """What a chord of the table does; None for any other, and for one that cannot be read."""
     return None if unreadable_chord(chord) else RISKY_CHORDS.get(normalize_chord(chord))
 
 
 @dataclass(frozen=True)
 class Pressed:
-    """The shortcuts of the table that a step's code shows it to press."""
 
     known: tuple[str, ...]  # normalized
     again: frozenset[str]  # those that may be pressed more than once
     unread: bool  # it may press keys that its code does not show as plain text
 
 
-# These expressions can run repeatedly.
 _AGAIN = (ast.For, ast.AsyncFor, ast.While, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.FunctionDef,
           ast.AsyncFunctionDef, ast.Lambda)
 
@@ -131,6 +128,10 @@ def read_keys(code: str) -> Pressed:
         nodes = list(ast.walk(ast.parse(code)))
     except (SyntaxError, ValueError):
         return Pressed((), frozenset(), True)
+    return _pressed_in(nodes)
+
+
+def _pressed_in(nodes: list[ast.AST]) -> Pressed:
     calls = {id(node.func): node for node in nodes if isinstance(node, ast.Call)}
     looped = {id(node) for loop in nodes if isinstance(loop, _AGAIN) for node in ast.walk(loop)}
     names = _given(nodes)
@@ -138,15 +139,14 @@ def read_keys(code: str) -> Pressed:
     keys = [_key_of(calls.get(id(node))) for node in presses]
     counts: Counter[str] = Counter()
     for node, key in zip(presses, keys):
-        for chord in _of_the_table(_texts(key, names)):
+        for chord in {normalize_chord(text) for text in _texts(key, names) if what_it_does(text) is not None}:
             counts[chord] += 2 if id(node) in looped else 1
-    looked_up = any(isinstance(node, ast.Constant) and node.value == "press_key" for node in nodes)  # getattr(app, "press_key")
-    unread = looked_up or not all(isinstance(key, ast.Constant) for key in keys)
+    unread = _unresolved(nodes, keys)
     return Pressed(tuple(sorted(counts)), frozenset(chord for chord, count in counts.items() if count > 1), unread)
 
 
-def _of_the_table(texts: set[str]) -> set[str]:
-    return {normalize_chord(text) for text in texts if what_it_does(text) is not None}
+def _unresolved(nodes: list[ast.AST], keys: list[ast.expr | None]) -> bool:
+    return any(isinstance(node, ast.Constant) and node.value == "press_key" for node in nodes) or not all(isinstance(key, ast.Constant) for key in keys)
 
 
 def _key_of(call: ast.Call | None) -> ast.expr | None:
@@ -156,7 +156,6 @@ def _key_of(call: ast.Call | None) -> ast.expr | None:
 
 
 def _given(nodes: list[ast.AST]) -> dict[str, list[ast.expr]]:
-    """What each name of the code is given, one by one or as a list to go through."""
     names: dict[str, list[ast.expr]] = {}
     for node in nodes:
         match node:
@@ -191,6 +190,5 @@ def _texts(value: ast.expr | None, names: dict[str, list[ast.expr]]) -> set[str]
 
 
 def shown_chord(name: str, platform: str) -> str:
-    """A normalized chord as a person knows it: Cmd+Enter on a Mac, Win+Enter on Windows."""
     names = {"super": {"darwin": "Cmd", "win32": "Win"}.get(platform, "Super"), "return": "Enter", "escape": "Esc"}
     return "+".join(names.get(part, part.capitalize()) for part in name.split("+"))

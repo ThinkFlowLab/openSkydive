@@ -13,6 +13,7 @@ import symtable
 from collections.abc import Iterator
 from typing import NamedTuple
 
+from .chords import read_keys
 from .gate import input_taken
 
 # What a chain from ``computer`` may go through and still give a handle, a read or its text: nothing that can hold a method.
@@ -59,8 +60,8 @@ class KeptNames:
         return any(name in self._may_send for name in _used(tree.body))
 
     def may_press(self, code: str) -> bool:
-        """Whether the code uses one of these names, and one of them may press a key."""
-        return self.used_by(code) and any("press_key" in step.code for step in self.stored)
+        saved = (read_keys(step.code) for step in self.stored)
+        return self.used_by(code) and any(keys.unread or keys.known for keys in saved)
 
     def allow(self, step: StoredStep) -> None:
         """Note a step that was just allowed, with what it was allowed with."""
