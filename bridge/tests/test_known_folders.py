@@ -95,6 +95,7 @@ def test_linux_opens_the_configured_directory_after_rechecking_permission(tmp_pa
     queries: list[list[str]] = []
 
     def xdg(command: list[str], **kwargs: object) -> bytes:
+        assert kwargs == {"stdin": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 1}
         queries.append(command)
         return (str(folder) + "\n").encode()
 
@@ -186,3 +187,9 @@ async def test_permission_ends_before_the_next_request() -> None:
         assert not permissions[0]()
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("installed", ["xdg-open", "xdg-user-dir"])
+def test_linux_needs_both_folder_tools(installed: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(computer_folders.shutil, "which", lambda name: name if name == installed else None)
+    assert computer_folders.folder_opener("linux") is None
