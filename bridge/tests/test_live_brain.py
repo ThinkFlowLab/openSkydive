@@ -5367,7 +5367,9 @@ def test_a_click_named_by_its_title_is_found_in_a_long_list_on_another_thread(mo
     here, real = [], live_brain._as_titled
     monkeypatch.setattr(live_brain, "_as_titled", lambda args, tree: here.append(threading.current_thread() is threading.main_thread()) or real(args, tree))
     found = asyncio.run(b._click_args(1, {"app": 1, "title": "Click Save", "right": right}))
-    assert found["element"] == 7 and here[-1] is False
+    b._trees_given[1] = b._trees[1]
+    asyncio.run(b._as_listed(1, {"app": 1, "title": "Click Save"}))
+    assert found["element"] == 7 and here[-2:] == [False, False]
 
 
 @pytest.mark.parametrize("unread", [False, True])
@@ -5393,4 +5395,22 @@ def test_a_row_of_digits_too_long_for_a_number_does_not_end_the_task(row):
 def test_a_list_that_names_many_numbers_on_every_line_is_shortened_quickly(line):
     started = time.thread_time()
     live_brain._slimmed("Tree: full\n" + f"{line}\n" * 20_000)
-    assert time.thread_time() - started < 3
+    assert time.thread_time() - started < 3 and live_brain._joined([(7, 8), (1, 9), (2, 3)]) == [(1, 9)]
+
+
+@pytest.mark.parametrize("line", ["Elements [button Row]: 100–5099", "Elements [button Row]: {0}001–{0}5000"])
+def test_an_older_list_whose_lines_name_many_numbers_together_is_compared_quickly(line):
+    rows = "\n".join(line.format(n) for n in range(1, 400))
+    started = time.thread_time()
+    kept = live_brain._still_in(f"Tree: full\n{rows}\n\t7 button Save\n\t8 button Next", f"Tree: full\n{rows}\n\t7 button Save\n\t8 button Close")
+    assert kept == "\t7 button Save" and time.thread_time() - started < 1
+
+
+@pytest.mark.parametrize("title", ["Confirm", "Close"])
+def test_an_older_list_stays_and_is_asked_about_when_the_part_read_next_is_too_much_to_read(title):
+    b = brain([])
+    for text, part in ((f"Tree: full\n0 window Shop\n\t7 button {title}", None), (NO_TREE, None), (TOO_MUCH, 2)):
+        b._labels.saw(text)
+        asyncio.run(b._keep_tree(1, text, part))
+    given = asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": title}))
+    assert given["element"] == 7 and b._asks({"name": "click", "args": given})
