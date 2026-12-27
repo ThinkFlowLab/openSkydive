@@ -10,13 +10,33 @@ from .controls import Control, scoped_tree
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text, tree_labels
-from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, not_done
+from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, linux_window_root, not_done
 from .instant_agent import InstantAgent, WindowNotFound
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 
 # The driver assigns element numbers within one running app.
-_READ_FROM = re.compile(rf"(?m)^(?:{APP_PREFIX}(.+)|Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.)$")
+_READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.$")
+_LINUX_FROM = re.compile(rf"(?m)^{APP_PREFIX}(.+) window=([0-9]+)$")
+
+
+def _linux_read(seen: str, title: str) -> tuple[str, re.Match[str] | None]:
+    markers = list(_LINUX_FROM.finditer(seen))
+    if len(markers) != 1:
+        return "", None
+    marker = markers[0]
+    tree = scoped_tree(seen[marker.end():])
+    ref = marker[2]
+    if not tree.startswith((f"Window {ref}, App: ", f"Window {ref}: {json.dumps(title, ensure_ascii=False)}, App: ")):
+        return "", None
+    reports = [line.partition(": ")[2] for line in tree.splitlines() if line.startswith("Reported input window:")]
+    if reports not in ([ref], ["unknown"]):
+        return "", None
+    if tree.startswith(f"Window {ref},"):
+        root = re.search(r"(?m)^[0-9]+ .*", tree)
+        if not root or not re.match(linux_window_root(title), root[0]):
+            return "", None
+    return tree, marker
 
 
 class AimedAgent(InstantAgent):
@@ -41,7 +61,7 @@ class AimedAgent(InstantAgent):
         if found is None or read_from is None or not words:
             raise WindowNotFound("unsure")
         authorize.saw(seen)
-        self._app = read_from[1] or read_from[2]
+        self._app = read_from[1]
         self._window, self._words = (read_from[0], seen.partition("\n")[0]), words
         self._control = found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
@@ -83,8 +103,10 @@ class AimedAgent(InstantAgent):
     async def _match(self) -> tuple[str, Control | None, re.Match[str] | None, list[str]]:
         command, heard = self._lookup.aim
         seen = await self._look(self._lookup.code)
-        read_from = _READ_FROM.search(seen)
-        seen = scoped_tree(seen)
+        if self._lookup.linux_lookup:
+            seen, read_from = _linux_read(seen, self._lookup.target.clean_title)
+        else:
+            read_from = _READ_FROM.search(seen)
         found = command.find(seen, heard["name"], command.kind(heard))
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words

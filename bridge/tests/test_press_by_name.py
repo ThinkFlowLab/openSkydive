@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
+from tests.test_instant_linux import tree_of
 from tests.test_commands import UNSENT, Refusing, listed
 from tests.test_instant import RecordingPlanner, _auto_ack_keys, _wait_for
 
@@ -370,10 +371,13 @@ async def test_a_look_that_a_pause_cut_is_made_again_after_it():
 @pytest.mark.asyncio
 async def test_on_linux_the_click_goes_to_the_app_by_the_name_it_was_found_with(monkeypatch):
     monkeypatch.setattr(session_mod, "PLATFORM", "linux")
-    desktop = Shop(*SAVE, before="INSTANT_APP Google chrome\n")
+    desktop = Shop(*SAVE)
+    header = """Window 0, App: "Google Chrome" (window scope); computer.app('application:1').read(window=0)."""
+    original = desktop._answer
+    reply = f"INSTANT_APP Google chrome window=0\n{header}\nReported input window: unknown\nTree: full\n0 window Shop - Google Chrome\n4 button Save"
+    desktop._answer = lambda code: reply if code == desktop.codes[0] else original(code)
     front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
     assert (await said("click save", desktop, front=lambda: front))[0] == "Pressed “Save”."
-    assert "print(\"INSTANT_APP \" + called)" in desktop.codes[0]
     assert desktop.codes[1] == desktop.codes[0]
     assert all(code.startswith('computer.app("Google chrome").element(4).') for code in desktop.codes[2:]) and desktop.pressed == [4]
 
@@ -613,11 +617,11 @@ async def test_explicit_control_names_still_click(words: str, row: str) -> None:
 async def test_linux_names_come_from_the_scoped_read(monkeypatch: pytest.MonkeyPatch, target: str, swap: bool, pressed: list[int]) -> None:
     monkeypatch.setattr(session_mod, "PLATFORM", "linux")
     note = "Window 1 tree partial: Only the parent of the requested node was not read."
-    intro = f"INSTANT_APP Google Chrome\nTree: full\nWindow 1: (current); window=1\n3 button Other\n{note}\n"
+    intro = f"Tree: full\nWindow 1: (current); window=1\n3 button Other\n{note}\nINSTANT_APP Google Chrome window=1\n"
     header = """Window 1, App: "Google Chrome" (window scope); computer.app('application:1').read(window=1)."""
     desktop = Shop("3 button Other", "4 button Save", before="")
     original = desktop._answer
-    reply = f"{intro}{header}\nTree: full\n0 window Shop\n4 button Save\n{note}"
+    reply = f"{intro}{header}\nReported input window: unknown\nTree: full\n0 window Shop - Google Chrome\n4 button Save\n{note}"
 
     def answer(code: str) -> str:
         if code != desktop.codes[0]:
@@ -630,3 +634,41 @@ async def test_linux_names_come_from_the_scoped_read(monkeypatch: pytest.MonkeyP
     front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
     await said("click " + target, desktop, front=lambda: front)
     assert desktop.pressed == pressed
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("directory, ref, title, focus, expect", [
+    ("Other", 0, "Shop", "0", []),
+    ("Shop", 1, "Shop", "unknown", []),
+    ("Shop", 0, "Other", "0", []),
+    ("Shop", 0, "Shop", "1", []),
+    ("Shop", 0, "Shop", "outside this observation", []),
+    ("Shop", 0, "Shop", "0", [4]),
+    ("Shop", 0, "Shop", "unknown", [4]),
+])
+async def test_linux_displayed_directory_never_supplies_the_click(monkeypatch, directory, ref, title, focus, expect):
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    desktop = Shop(*SAVE)
+    front = Target("chrome", 7, "Shop", program="Google-chrome")
+    original = desktop._answer
+
+    def answer(code: str) -> str:
+        if code != desktop.codes[0]:
+            return original(code)
+        printed = []
+
+        def read(**options: object) -> SimpleNamespace:
+            if "window" not in options:
+                observation = tree_of([directory]) + "\nTree: full\n0 window " + directory + "\n3 button Save"
+            else:
+                heading = f"""Window {ref}, App: "Google-chrome" (window scope); computer.app('application:1').read(window={ref})."""
+                observation = f"{heading}\nReported input window: {focus}\nTree: full\n0 window {title}\n4 button Save"
+            printed.append(observation)
+            return SimpleNamespace(text=observation)
+
+        computer = SimpleNamespace(app=lambda _: SimpleNamespace(read=read))
+        exec(code, {"computer": computer, "print": printed.append})
+        return "\n".join(printed)
+
+    desktop._answer = answer
+    await said("click save", desktop, front=lambda: front)
+    assert desktop.pressed == expect
