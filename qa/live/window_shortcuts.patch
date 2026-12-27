@@ -1,5 +1,5 @@
 diff --git a/tests/manual/fixtures/KeyboardFocusHandoff.cs b/tests/manual/fixtures/KeyboardFocusHandoff.cs
-index e872336..a3a2915 100644
+index e872336..f0200f6 100644
 --- a/tests/manual/fixtures/KeyboardFocusHandoff.cs
 +++ b/tests/manual/fixtures/KeyboardFocusHandoff.cs
 @@ -114,7 +114,90 @@ namespace ComputerUse.Windows
@@ -117,8 +117,11 @@ index e872336..a3a2915 100644
 +                Console.WriteLine("The test window opened");
                  handle = new WindowInteropHelper(window).Handle;
                  window.Activate();
-@@ -154,7 +239,9 @@ namespace ComputerUse.Windows
-                             Native.Foreground(new NativeReadStore().RetainWindow(handle, R(), false).Native, true, R(), true);
+@@ -152,9 +237,11 @@ namespace ComputerUse.Windows
+                     try {
+                         if (Native.GetForegroundWindow() != handle)
+-                            Native.Foreground(new NativeReadStore().RetainWindow(handle, R(), false).Native, true, R(), true);
++                            Native.Foreground(new NativeReadStore().RetainWindow(handle, R(), false).Native, true, R());
                          object evidence;
 -                        using (var pairs = new DirectedInputChannel()) evidence = Run(pairs);
 +                        using (var pairs = new DirectedInputChannel())
