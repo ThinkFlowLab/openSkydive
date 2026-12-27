@@ -8,7 +8,7 @@ from datetime import datetime
 import pytest
 
 from openskydive_bridge.commands.sound import NEAR, Level, NoSound, Sound
-from openskydive_bridge.computer_sound import computer_sound
+from openskydive_bridge.computer_sound import output_for
 from tests.test_local_answers import Told
 
 COMMANDS = (("volume to thirty", 30, False), ("louder", 40, False), ("小声一点", 30, False),
@@ -59,7 +59,9 @@ def check_output(device: Sound) -> None:
     reason="requires a disposable hosted runner",
 )
 def test_hosted_output() -> None:
-    device = computer_sound(sys.platform)
+    select = output_for(sys.platform)
+    assert select is not None
+    device = select()
     try:
         device.level()
     except NoSound as error:

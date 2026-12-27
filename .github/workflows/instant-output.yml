@@ -7,10 +7,12 @@ on:
       - bridge/openskydive_bridge/session.py
       - bridge/openskydive_bridge/commands/sound.py
       - bridge/openskydive_bridge/computer_sound.py
+      - bridge/openskydive_bridge/native_output.py
       - bridge/openskydive_bridge/local_agent.py
       - bridge/tests/live_output.py
       - bridge/tests/test_output_fixture.py
       - bridge/tests/test_sound.py
+      - bridge/tests/test_native_output.py
   workflow_dispatch:
 
 permissions:
