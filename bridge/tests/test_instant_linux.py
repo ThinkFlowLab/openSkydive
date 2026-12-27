@@ -271,6 +271,8 @@ def test_linux_observes_each_press_even_when_a_cached_window_is_supplied() -> No
 ])
 @pytest.mark.parametrize("root, sent", [
     (f"0 window (reports focus) {HI}, Actions: x", True),
+    (f"0 window {HI}, Value: ￼, Secondary Actions: doDefault, showContextMenu", True),
+    (f"0 window {HI}, Value: unrelated", False),
     (f"2 frame {HI}", True),
     (f"131 standard window {HI}, Document: http://localhost/, Actions: x", True),
     (f"0 window not {HI}", False),
@@ -323,3 +325,26 @@ def test_linux_does_not_borrow_a_title_from_another_tree(first: str) -> None:
     app = Mismatch([HI], [HI], 0)
     run("close this tab", app)
     assert app.sent == []
+
+
+@pytest.mark.parametrize("repeat, allowed", [
+    ("same", True), ("conflict", False), ("twice", False), ("no tree", False),
+])
+@pytest.mark.parametrize("slot", [1, 4])
+def test_linux_checks_the_repeated_heading_of_a_missing_tree(repeat: str, allowed: bool, slot: int) -> None:
+    heading = f"Window {slot}: {json.dumps(HI)} (current, not expanded); window={slot}"
+    other = f'Window 0: "{OTHER}" (not expanded); window=0'
+    after = heading.replace(json.dumps(HI), '"Different"') if repeat == "conflict" else heading
+    tree = [other, heading, "Tree: unavailable", after, "AX: unavailable; Image: not requested."]
+    if repeat == "twice":
+        tree.insert(1, heading)
+    if repeat == "no tree":
+        tree.remove("Tree: unavailable")
+
+    class Repeated(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text="\n".join(tree))
+
+    app = Repeated([HI], [HI], 0)
+    run("next tab", app)
+    assert app.sent == ([("ctrl+tab", slot)] if allowed else [])
