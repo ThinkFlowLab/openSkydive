@@ -5,6 +5,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -167,7 +168,13 @@ def port_in(profile: Path) -> int | None:
 
 
 def _test_browser() -> str:
-    if os.environ.get("OPENSKYDIVE_TEST_BROWSER") != "edge":
+    name = os.environ.get("OPENSKYDIVE_TEST_BROWSER")
+    if name == "brave":
+        brave = shutil.which("brave-browser")
+        if not brave:
+            raise FileNotFoundError("brave-browser")
+        return brave
+    if name != "edge":
         return _find_chrome()
     edge = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
     if not edge.is_file():

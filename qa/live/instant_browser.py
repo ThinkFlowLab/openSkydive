@@ -15,8 +15,22 @@ from bridge_task import Bridge  # noqa: E402
 from instant_commands import edge_steps, lost_bookmarks, steps_for  # noqa: E402
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all, warm_up  # noqa: E402
 from instant_pages import Browser  # noqa: E402
+from openskydive_bridge.instant import _linux_target_reader  # noqa: E402
+from openskydive_bridge.runs_commands import plain  # noqa: E402
+from openskydive_bridge.runs_commands_linux import LinuxApps  # noqa: E402
 from openskydive_bridge.run_log import VARIABLE  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
+
+
+def report_selectors() -> None:
+    read = _linux_target_reader()
+    target = read() if read else None
+    if not target or not target.program:
+        print("Browser match: no window class")
+        return
+    names = LinuxApps()().others
+    program = plain(target.program)
+    print(f"Browser match: process={plain(target.app) in names} class={program in names} spaced={program.replace('-', ' ') in names}")
 
 
 def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
@@ -31,6 +45,8 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
             opened.append(bridge := Bridge(out, TASK))
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:
             session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
+            if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "brave":
+                report_selectors()
             warm_up(session)
             steps = steps_for(sys.platform)
             if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "edge":
