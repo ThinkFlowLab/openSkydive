@@ -226,9 +226,8 @@ ENDS = ("Not finished yet, one question first: is the task about a list or a pag
 ADMITS = re.compile(r"\b(?:but|however|instead|wrong|incorrect|mistake|error|failed|unable|could not|cannot)\b|"
                     r"但|却|错|未能|无法|不正确", re.I)
 _CANNOT = re.compile(r"\b(?:could not|cannot|unable)\b|未能|无法", re.I)
-MISSED = ("Not finished: your last click changed nothing in the picture, so what it was for is not done. Look at the app, do it "
-          "again with an element number, and finish only when the picture shows it. If the task was done before that click, "
-          "call finish again.")
+MISSED = ("The last picture did not confirm the click. Check whether the task is complete before repeating it. "
+          "If you have confirmation, call finish again.")
 REFUSED_LAST = ("Not finished: your last action was refused and did nothing (see its result), so what it was for is not done. Look at "
                 "the app and do it another way. If the task was done without it, call finish again.")
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
@@ -250,9 +249,9 @@ _DIRECTION = re.compile("[\u200e\u200f]")  # the driver writes these between a d
 _GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
 REPEATED = ("Not run: this same action just failed ({error}), and nothing has changed since. Change it, or do "
             "something else.")
-NO_EFFECT = ("This picture is the same as the one before your click at a point: the click changed nothing. You may have "
-             "pointed beside the control: point at the control itself (for a row, its checkbox square), or use an "
-             "element number.")
+UNCHANGED_CLICK = ("The window still looks the same. The app might respond later. "
+                   "Check for confirmation before repeating the click.")
+NO_EFFECT = "Repeated attempts left the picture unchanged. Check the target before trying again."
 WORKED = " Your clicks at points that did change the picture in this app before: {points}."
 UNMOVED = "This picture is the same as the one before the scroll: the content did not move, so it ends here."
 NOTE = ("Stop acting for a moment. In words only, with no tool call, write a short progress note for yourself: "
@@ -1320,6 +1319,16 @@ def _action_key(call: dict) -> str:
     return json.dumps([call.get("name"), args], sort_keys=True, default=str)
 
 
+def _unchanged_probe(new: list[dict], probe: str, before: str) -> bool:
+    if len(new) != 3 or new[1].get("tool_call_id") != probe or not _picture_message(new[-1]):
+        return False
+    text = text_of(parts_of(new[1].get("content")))
+    if RENUMBERED_SAID in text or text.startswith(("ComputerUseError", "Stopped", "Not run", "Error")):
+        return False
+    images = pictures_of(parts_of(new[-1].get("content")))
+    return len(images) == 1 and hashlib.sha256(images[0].encode()).hexdigest() == before
+
+
 def _closed(error: BaseException) -> bool:
     """Whether an error is the realtime connection having been closed (websockets' ConnectionClosed family)."""
     return any(k.__name__.startswith("ConnectionClosed") for k in type(error).__mro__)
@@ -1384,6 +1393,7 @@ class LiveBrain:
         self._warned: set[int] = set()  # apps without a window the model was told about once
         self._reread: str | None = None
         self._checking: str | None = None
+        self._repeat: tuple[str, dict, str] | None = None
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
         self._noted: list[str] = []
         self._clean = True
@@ -1527,7 +1537,7 @@ class LiveBrain:
                 self._scrolled_any = False  # the end of the list was seen
             elif app in self._clicked and self._looks.get(app) == seen:
                 worked = self._worked.get(app)
-                await self._wire.text(NO_EFFECT + (WORKED.format(points=", ".join(
+                await self._wire.text(UNCHANGED_CLICK + (WORKED.format(points=", ".join(
                     json.dumps([round(v) for v in p]) for p in worked)) if worked else ""))
             elif app in self._clicked:
                 self._worked[app] = (self._worked.get(app, []) + self._aimed.pop(app, []))[-4:]
@@ -1616,9 +1626,7 @@ class LiveBrain:
         started = self._clock()
         self._clean = False
         try:
-            await self._send_new(new, opening=fresh)
-            self._sent = prints
-            reply = await self._actions(await self._ask_to_compare(rest))
+            reply = await self._turn(new, fresh, prints)
         except Exception as error:  # noqa: BLE001 - a closed connection or a reply that never came: tried again, once
             if not (_closed(error) or isinstance(error, TimeoutError)):
                 raise
@@ -1627,9 +1635,7 @@ class LiveBrain:
             # unfinished reply was run: its calls are handed out only once it is whole.
             self._note({"retry": type(error).__name__})
             await self._open(signature)
-            await self._send_new(rest, opening=True)
-            self._sent = prints
-            reply = await self._actions(await self._ask_to_compare(rest))
+            reply = await self._turn(rest, True, prints)
         reply.ms = int((self._clock() - started) * 1000)
         self._clean = True
         self.calls += 1
@@ -1871,9 +1877,55 @@ class LiveBrain:
         await self._send_new(users, opening=True)
         self._sent, self._clean = prints, True
 
-    async def _actions(self, asked: bool = False) -> Reply:
-        """The model's next actions as the agent's calls; actions that cannot be made into calls go back to it."""
+    async def _turn(self, new: list[dict], fresh: bool, prints: list[str]) -> Reply:
+        pending, self._repeat = self._repeat, None
+        if pending and not fresh:
+            probe, click, before = pending
+            if _unchanged_probe(new, probe, before):
+                self._pending.pop(probe)
+                self._own_given.add(probe)
+                self._sent = prints
+                return await self._actions(False, Reply(calls=[click]))
+            self._missed = False
+            await self._wire.output(click["id"], "Not run. Check the latest window before repeating the click.")
+        await self._send_new(new, opening=fresh)
+        self._sent = prints
+        asked = await self._ask_to_compare(self._rest)
         reply = await self._reply()
+        if not fresh and len(reply.calls) == 1 and self._repeats_click(reply.calls[0], new):
+            frames = pictures_of(parts_of(new[-1].get("content")))
+            if len(frames) > 1:
+                await self._wire.output(reply.calls[0]["id"], "Not run. The window changed during the click. "
+                                        "This earlier picture may show a temporary result. Check before repeating.")
+                await self._picture(frames[-2], None, False)
+                reply = await self._reply()
+            else:
+                return self._probe_repeat(reply)
+        return await self._actions(asked, reply)
+
+    def _repeats_click(self, call: dict, new: list[dict]) -> bool:
+        if call["name"] != "click" or not new or not _picture_message(new[-1]):
+            return False
+        previous = self._prior_result(new, new[-1])
+        if self._unlisted or self._names.get(previous) != "click" or previous != self._handed:
+            return False
+        key = _action_key(call)
+        if (key,) in self._banned or self._acting.get(previous) not in self._looks:
+            return False
+        return key == _action_key({"name": "click", "args": self._args[previous]}) and went_through(self._last_result)
+
+    def _probe_repeat(self, reply: Reply) -> Reply:
+        click = reply.calls[0]
+        app = self._acting[self._handed]
+        window = self._windows.get(app, 0)
+        look = self._look_first({"app": app})
+        code = f'app = computer.app({app})\nimport time\ntime.sleep(0.75)\napp.read(view="image", window={window})'
+        look["args"]["code"] = code
+        self._repeat = (look["id"], click, self._looks[app])
+        return Reply(calls=[look], usd=reply.usd)
+
+    async def _actions(self, asked: bool, reply: Reply) -> Reply:
+        """The model's next actions as the agent's calls; actions that cannot be made into calls go back to it."""
         self._acted = self._acted and not self._asked_anew
         self._compared = asked
         for _ in range(NUDGES):

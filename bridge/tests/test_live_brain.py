@@ -299,7 +299,11 @@ def test_an_action_that_was_skipped_or_never_runs_is_not_compared(mode, said):
     history = [SYSTEM, {"role": "user", "content": _PREAMBLES[mode] + "\n\nSave it"}]
     ask(b, history)
     history += result("c1", SENT if mode == "act" else said, png(100, 50))
-    ask(b, history)
+    follow = ask(b, history)
+    if mode == "act":
+        history += result(follow.calls[0]["id"], "Image: window 100x50 px", png(100, 50))
+        follow = ask(b, history)
+    assert follow.calls[0]["id"] == "c2"
     assert ask(b, history + result("c2", said)).text == "Save" and _reminders() == [live_brain.NUDGE]
 
 
@@ -1305,10 +1309,10 @@ def test_a_click_at_a_point_that_changes_nothing_is_said_so():
     ask(b, history)
     history += result("c2", DONE, pic)
     ask(b, history)
-    assert sent()[-2:] == [("text", live_brain.NO_EFFECT), ("reply",)]
+    assert sent()[-2:] == [("text", live_brain.UNCHANGED_CLICK), ("reply",)]
     history += result("c3", DONE, pic)
     ask(b, history)
-    assert sent().count(("text", live_brain.NO_EFFECT)) == 1  # an element click is not judged by pixels
+    assert sent().count(("text", live_brain.UNCHANGED_CLICK)) == 1  # an element click is not judged by pixels
 
 
 @pytest.mark.parametrize("words, picture", [("What is this?", png(5, 5)), ("Images loaded twice, why?", None)])
@@ -1362,7 +1366,7 @@ def test_a_click_that_changes_nothing_is_told_where_earlier_clicks_worked():
     ask(b, history)
     history += result("c3", DONE, png(10, 11))
     ask(b, history)
-    assert ("text", live_brain.NO_EFFECT + live_brain.WORKED.format(points="[140, 300]")) in sent()
+    assert ("text", live_brain.UNCHANGED_CLICK + live_brain.WORKED.format(points="[140, 300]")) in sent()
 
 
 def test_after_a_driver_reset_the_apps_are_listed_and_looked_at_before_anything_else():
@@ -3007,6 +3011,8 @@ def test_three_point_misses_survive_a_fresh_look_at_the_same_picture():
                [click(5)], [act(6, "look", app=1)], [click(7)], [act(8, "click", app=1, title="Click Verified", element=3)]])
     history = [SYSTEM, {"role": "user", "content": "Check Verified"}]
     for i in range(1, 7):
+        if i == 3:
+            history += result(ask(b, history).calls[0]["id"], "Image: window 524x310 px", pic)
         assert ask(b, history).calls[0]["id"] == f"c{i}"
         history += result(f"c{i}", DONE, pic)
     assert ask(b, history).calls[0]["id"] == "c8"
@@ -3027,3 +3033,34 @@ def test_mac_checkbox_uses_accessibility_action_and_rereads(monkeypatch, platfor
         assert live_brain.HAS_CLOSED.format(window=0) in code
     else:
         assert f"element({element}).click()" in code
+
+
+@pytest.mark.parametrize("target", [{"element": 9}, {"at": [123, 456]}])
+@pytest.mark.parametrize("outcome", ["same", "late", "missing", "paused", "steered", "reset"])
+def test_check_the_window_before_a_repeat(target: dict, outcome: str) -> None:
+    click = {"app": 1, "title": "Add", **target}
+    b = brain([[act(1, "look", app=1)], [act(2, "click", **click)], [act(3, "click", **click)], [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Add one"}]
+    picture = png(120, 80)
+    for name in ("Window 3: shop", DONE + "\nWindow 3: shop\nTree: unchanged"):
+        history += result(ask(b, history).calls[0]["id"], name, picture)
+    probe = ask(b, history)
+    call, = probe.calls
+    assert call["id"] != "c3"
+    assert 'app.read(view="image", window=3)' in call["args"]["code"]
+    seen = earlier(picture) if outcome == "late" else picture
+    note = {"paused": "Stopped: paused", "reset": RENUMBERED_SAID}.get(outcome, "Image: window 120x80 px")
+    history += result(call["id"], note, None if outcome == "missing" else seen)
+    if outcome == "steered":
+        history.append({"role": "user", "content": "[STEERING] Stop adding mugs"})
+    follow = ask(b, history)
+    if outcome == "same":
+        assert follow.calls[0]["id"] == "c3" and follow.usd == 0
+        assert sent().count(("reply",)) == 3
+        history += result("c3", DONE, earlier(picture))
+        assert ask(b, history).calls[0]["id"] == "c4"
+    else:
+        assert follow.calls[0]["id"] == "c4"
+        assert any(row[:2] == ("output", "c3") and "Not run" in row[2] for row in sent())
+        if outcome == "late":
+            assert ("picture", seen) in sent()
