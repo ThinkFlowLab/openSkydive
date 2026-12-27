@@ -58,7 +58,7 @@ def test_layout_probe_restores_the_original_even_if_chrome_switches_layout(monke
         out = tmp_path if failed else tmp_path / "new" / "session"
         assert run(out, selector) == int(failed)
         assert app.say.call_count == 21
-        assert "German PASS  1" in capsys.readouterr().out
+        assert capsys.readouterr().out.splitlines()[1].startswith("German PASS  1")
     assert session.call_args.kwargs["closes_small_windows"]
     assert commands.check_output.call_args_list == [call([selector], text=True, timeout=10)] * (1 + len(active))
     assert commands.run.call_args_list == [call([selector, source], check=True, timeout=10) for source in [*sources, "US"]]
