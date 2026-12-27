@@ -34,13 +34,15 @@ def test_layout_probe_requires_a_hosted_runner(monkeypatch, tmp_path, system, ac
 
 
 @pytest.mark.parametrize("switched,failed", [(True, False), (False, False), (False, True)])
-def test_layout_probe_restores_the_original_even_if_chrome_switches_layout(monkeypatch, tmp_path: Path, switched: bool, failed: bool) -> None:
+def test_layout_probe_restores_the_original_even_if_chrome_switches_layout(monkeypatch, tmp_path: Path, capsys, switched: bool, failed: bool) -> None:
     monkeypatch.setattr(instant_layouts.sys, "platform", "darwin")
     monkeypatch.setattr(instant_layouts.os, "environ", {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"})
     app = Mock(env={})
     row = {"words": "go back", "mode": "act", "seconds": 0.1, "faults": [], "said": "Done"}
     app.say.side_effect = [row] * 20 + [{**row, "faults": ["wrong tab"] if failed else []}]
-    for name in ("ScriptedModel", "Browser", "Bridge", "Session"):
+    session = Mock(return_value=app)
+    monkeypatch.setattr(instant_layouts, "Session", session)
+    for name in ("ScriptedModel", "Browser", "Bridge"):
         monkeypatch.setattr(instant_layouts, name, Mock(return_value=app))
     sources = ["com.apple.keylayout." + name for name in ("German", "French", "Spanish", "Spanish-ISO", "Italian")]
     active = ["US"] if switched else [source for source in sources for _ in HISTORY_AND_TABS]
@@ -53,6 +55,10 @@ def test_layout_probe_restores_the_original_even_if_chrome_switches_layout(monke
             run(tmp_path, selector)
         sources = sources[:1]
     else:
-        assert run(tmp_path, selector) == int(failed)
+        out = tmp_path if failed else tmp_path / "new" / "session"
+        assert run(out, selector) == int(failed)
         assert app.say.call_count == 21
+        assert "German PASS  1" in capsys.readouterr().out
+    assert session.call_args.kwargs["closes_small_windows"]
+    assert commands.check_output.call_args_list == [call([selector], text=True, timeout=10)] * (1 + len(active))
     assert commands.run.call_args_list == [call([selector, source], check=True, timeout=10) for source in [*sources, "US"]]
