@@ -5781,7 +5781,7 @@ def test_a_click_named_by_its_title_is_found_in_a_long_list_on_another_thread(mo
     here, real = [], live_brain._as_titled
     monkeypatch.setattr(live_brain, "_as_titled", lambda args, tree: here.append(threading.current_thread() is threading.main_thread()) or real(args, tree))
     found = asyncio.run(b._click_args(1, {"app": 1, "title": "Click Save", "right": right}))
-    b._trees_given[1] = b._trees[1]
+    b._newest_given[1] = b._trees[1]
     asyncio.run(b._as_listed(1, {"app": 1, "title": "Click Save"}))
     assert found["element"] == 7 and here[-2:] == [False, False]
 
