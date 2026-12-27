@@ -202,6 +202,8 @@ Each patch's note says what it does in full. In short:
 - `0077-identify-an-unread-window-parent-on-linux.patch` reports when the parent of the requested node
   is the only unread object. The desktop helper requests this detail with `COMPUTER_USE_UNREAD_PARENT=1`.
   Model requests and reads with missing descendants retain the general warning.
+- `0078-do-not-bring-back-the-old-clipboard-after-an-untaken-paste-on-linux.patch`: on Linux, when a program did not take
+  a pasted text in time, what was copied before does not return to the clipboard, where the program could paste it late.
 
 ## Adding a patch
 

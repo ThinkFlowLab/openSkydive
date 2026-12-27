@@ -301,13 +301,15 @@ These commands run on your computer without calling a model when the window in f
 openSkydive answers these questions on your computer in all modes, including when you share one app. The panel displays the result without sending it to cloud speech. A paused question waits for Resume. Time and date answers use the clock at resume.
 
 - Time and date examples include `what time is it?`, `what day is it?`, `现在几点了` and `今天星期几`.
+- Ask for a city’s local date and time with `what time is it in Tokyo?` or `伦敦现在几点`. The app uses a built-in list of 22 cities and the computer’s time zone database. Unknown cities go to the model.
+- Ask `how many days until 24 December?` or `到12月24日还有几天`. The app counts calendar days from today in your time zone. Without a year, it uses the next occurrence. Today counts as zero.
 - Arithmetic examples include `what is 12 times 7?`, `15% of 80` and `12乘以7等于多少`. Results below one in absolute value can show extra decimal places to preserve six significant digits.
 - Unit conversions include `5 miles in km`, `20 celsius in fahrenheit` and `5公里是多少英里`.
 
 The whole request must match a command. openSkydive sends ambiguous requests such as `next page`, `1,500 + 200`, `3 - 5`, `24/7` and `1920x1080` to the model. To ask for subtraction, say `what is 3 - 5` or `3 - 5 =`.
 
-On Linux, use `louder`, `quieter`, `volume to 30`, `mute` or `unmute` to change the computer’s audio output. Chinese commands include `大声点`, `小声一点`, `音量调到30`, `静音` and `取消静音`.
-The microphone stays unchanged. The panel reports successful changes without a cloud speech request. Relative commands change volume by ten percentage points. Raising the volume or setting a level also unmutes the output.
+On Linux, Windows and macOS, use `louder`, `quieter`, `volume to 30`, `mute` or `unmute` to change the computer’s audio output. Chinese commands include `大声点`, `小声一点`, `音量调到30`, `静音` and `取消静音`.
+Each command uses the output selected at the first read. The microphone stays unchanged. The panel reports successful changes without a cloud speech request. Relative commands change volume by ten percentage points. Raising the volume or setting a level also unmutes the output.
 The model receives the request when you share one app, require confirmation for every step or have no readable output level. Linux needs `pactl` from `pulseaudio-utils`.
 After a model task, phrases like `turn it up` and `volume 3` can refer to that task. Use `volume to 3` to set the output directly.
 
@@ -317,8 +319,8 @@ After a model response, `what's the date?` can refer to that response. The model
 you typed in a form.
 
 On Linux, instant browser commands require X11 and a window title the driver can match. Scrolling goes to the model.
-The model also receives the request in Private mode, when the bar has keyboard focus or when the driver cannot
-identify the window. Background mode asks before sending the keys.
+After you type a command, the bar requests focus for the last active window on this workspace. The window must still be visible and belong to the same process.
+The model receives the request in Private mode or when openSkydive cannot identify the active window. Background mode asks before sending the keys.
 
 For scrolling on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. If the page stays still, openSkydive tries the middle once. It skips that turn when it detects a focused number field. A wheel turn could change its value.
 openSkydive compares pictures of the window on your computer to check for movement. A playing video can look like scrolling.
