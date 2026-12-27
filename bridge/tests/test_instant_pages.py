@@ -3,6 +3,7 @@
 import http
 import json
 import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -12,7 +13,7 @@ import pytest
 
 pytest.importorskip("websockets")  # not in every environment that runs these tests
 from websockets.datastructures import Headers  # noqa: E402
-from websockets.exceptions import ConnectionClosedOK  # noqa: E402
+from websockets.exceptions import ConnectionClosedOK, WebSocketException  # noqa: E402
 from websockets.http11 import Response  # noqa: E402
 from websockets.sync.server import serve  # noqa: E402
 
@@ -20,11 +21,15 @@ from tests import live_path  # noqa: E402, F401 - makes qa/live importable
 import instant_browser  # noqa: E402
 import instant_pages  # noqa: E402
 from openskydive_bridge import instant  # noqa: E402
-from instant_commands import Tab, Window  # noqa: E402
+from instant_commands import STEPS, Tab, Window, scrolling  # noqa: E402
 from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
 
-LOOK = {"shown": True, "title": "One", "width": 900, "scroll": 5, "bottom": 4000, "loaded": 1.5, "ready": True, "focused": True, "text": "abc"}
+LOOK = {"shown": True, "title": "One", "width": 900, "scroll": 5, "bottom": 4000, "loaded": 1.5, "ready": True, "focused": True, "text": "abc",
+        "values": "5,50", "view": 600}
+
+
+COUNT = len(STEPS) + len(scrolling(sys.platform))
 
 
 def look(id: str, window: int, **changed) -> dict:
@@ -33,7 +38,7 @@ def look(id: str, window: int, **changed) -> dict:
 
 def test_the_window_under_test_is_the_one_that_is_not_another():
     looks = [look("b", 2), look("a", 2, shown=False), look("z", 1)]
-    assert window_in(looks, {1}) == Window(("a", "b"), Tab("One", 900, 5, 4000, 1.5, "abc", True))
+    assert window_in(looks, {1}) == Window(("a", "b"), Tab("One", 900, 5, 4000, 1.5, "abc", True, "5,50", 600))
 
 
 @pytest.mark.parametrize("looks", (
@@ -57,7 +62,8 @@ def test_bookmarks_and_port_are_read_from_the_profile(tmp_path):
     assert port_in(tmp_path) == 4711
 
 
-def test_only_the_third_page_has_a_field():
+def test_only_the_third_page_has_a_field_and_the_second_the_controls():
+    assert [name for name in instant_pages.COLOURS if "<select" in page(name)] == ["Two"] and "%" + "%" not in page("Two")
     assert "<title>One</title>" in page("One") and "textarea" not in page("One") and ">29</p>" in page("One") and ">30<" not in page("One")
     assert ">abc</textarea>" in page("Three")
 
@@ -131,6 +137,15 @@ class FakeChrome:
 
     def ask(self, target: dict, method: str, params: dict) -> dict:
         self.asked.append((target["id"], method, params))
+        if method == "Runtime.evaluate":
+            return {"result": {"value": True}}
+        if method == "Browser.getWindowForTarget":
+            return {"windowId": target["window"]}
+        if method == "Page.close":
+            if self._never == "close":
+                raise WebSocketException("connection failed")
+            self.pages.remove(target)
+            raise WebSocketException("the page is gone")
         if method == "Page.navigate":
             target["title"] = params["url"].rsplit("/", 1)[1]
         if method == "Browser.close" and self._never != "quit":
@@ -185,10 +200,10 @@ def test_popup_cleanup_waits_for_the_two_mac_windows(monkeypatch, stuck):
     try:
         if stuck:
             with pytest.raises(SystemExit, match="Chrome.*popup"):
-                browser.back_to_the_page()
+                browser.back_to_the_page(())
             assert at[0] - start == instant_pages.OPENS_WITHIN_S
         else:
-            browser.back_to_the_page()
+            browser.back_to_the_page(())
             assert list(windows) == []
     finally:
         browser.close()
@@ -205,17 +220,40 @@ def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
     assert [(id, method) for id, method, _ in chrome.asked] == [("Before", "Page.navigate"), ("Before", "Page.bringToFront")]
     assert browser.window().front.name == "One" and browser.window().tabs == ("Before", "Three", "Two")
     assert browser.others() == [("Other", 900, 5, 1.5)]
-    browser.back_to_the_page()
+    browser.back_to_the_page(())
     click = {"x": 5, "y": 5, "button": "left", "clickCount": 1}
     assert chrome.asked[2:] == [("Before", "Page.bringToFront", {}),
                                 ("Before", "Input.dispatchMouseEvent", {"type": "mousePressed", **click}),
                                 ("Before", "Input.dispatchMouseEvent", {"type": "mouseReleased", **click})]
+    browser.give_the_keyboard("check box")
+    assert chrome.asked[5:] == [("Before", "Runtime.evaluate", {"expression": 'give("check box")'})]
+    browser.close_others()
+    assert browser.others() == [] and browser.window().tabs == ("Before", "Three", "Two")
     with urllib.request.urlopen(second[-1]) as answer:
         assert "<title>Three</title>" in answer.read().decode() and answer.headers["Cache-Control"] == "no-store"
     with pytest.raises(urllib.error.HTTPError, match="404"):
         urllib.request.urlopen(second[-1] + "x")
     browser.close()
     assert chrome.killed == 11 and not chrome.profile.exists()
+
+
+@pytest.mark.parametrize("initially_unreadable", [True, False])
+def test_an_unreadable_tab_is_still_open(monkeypatch, initially_unreadable: bool) -> None:
+    chrome = FakeChrome(never="close")
+    browser, _ = opened(monkeypatch, chrome)
+    looks = chrome.looks
+
+    def incomplete() -> list[dict]:
+        if initially_unreadable or any(method == "Page.close" for _, method, _ in chrome.asked):
+            return [row for row in looks() if row["title"] != "Other"]
+        return looks()
+
+    monkeypatch.setattr(chrome, "looks", incomplete)
+    try:
+        with pytest.raises(SystemExit, match="the other window did not close"):
+            browser.close_others()
+    finally:
+        browser.close()
 
 
 @pytest.mark.parametrize("no_answer", (None, ConnectionClosedOK(None, None), TimeoutError()), ids=("answers", "is gone", "is slow"))
@@ -269,7 +307,7 @@ class Parts:
 
             def say(self, step: object) -> dict:
                 parts.done.append(f"said {step.words}")
-                return {"words": step.words, "mode": step.mode, "faults": [], "seconds": 1.0, "said": "Zoomed."}
+                return {"words": step.words, "keyboard_in": "", "mode": step.mode, "faults": [], "seconds": 1.0, "said": "Zoomed."}
 
             def quit(self) -> int:
                 parts.done.append(f"{name} quits")
@@ -288,7 +326,7 @@ NO_BOOKMARK = "FAIL 'bookmark this page': Chrome quit with 0 bookmark(s) in its 
     ([], 1, 0, "", 0), (["next tab"], 1, 1, "", 1), (["next tab", "next tab", "paste"], 1, 3, "", 1),
     ([], 0, 1, NO_BOOKMARK, 1), (["paste"], 0, 2, NO_BOOKMARK, 1), (["bookmark this page"], 0, 1, NO_BOOKMARK, 1),
 ))
-@pytest.mark.parametrize("platform, closes", (("win32", False), ("darwin", True)))
+@pytest.mark.parametrize("platform, closes", (("win32", False), ("darwin", True), ("linux", True)))
 def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, kept, count, said, code, platform, closes):
     parts = Parts(kept)
     monkeypatch.setattr(instant_browser.sys, "platform", platform)
@@ -302,7 +340,8 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", f"session {closes}", "said reset zoom",
                           "browser quits", "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
     assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
-    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{49 - count} of 49 commands did what they say\n"
+    total = len(STEPS) + 2 if platform == "linux" else COUNT
+    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{total - count} of {total} commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
 
 
@@ -326,3 +365,27 @@ def test_the_script_needs_a_folder(monkeypatch, capsys):
     with pytest.raises(SystemExit) as ended:
         instant_browser.main()
     assert ended.value.code == 2 and "--out" in capsys.readouterr().err
+
+@pytest.mark.parametrize("reply", [{"exceptionDetails": {"text": "Uncaught"}}, {"result": {"value": False}}, {}])
+def test_scroll_setup_requires_focus(monkeypatch: pytest.MonkeyPatch, reply: dict[str, object]) -> None:
+    chrome = FakeChrome()
+    browser, _ = opened(monkeypatch, chrome)
+    try:
+        monkeypatch.setattr(chrome, "ask", lambda *args: reply)
+        with pytest.raises(RuntimeError, match="slider"):
+            browser.give_the_keyboard("slider")
+    finally:
+        browser.close()
+
+
+def test_mac_popup_closes_while_the_capture_indicator_remains(monkeypatch: pytest.MonkeyPatch) -> None:
+    browser, _ = opened(monkeypatch, FakeChrome())
+    monkeypatch.setattr(instant_pages, "platform", "darwin")
+    badge = (False, True, True)
+    rows = iter([badge, (False, False, True, True), (True, False, True), badge])
+    monkeypatch.setattr(instant, "_mac_front_window", lambda pid: ("Chrome", 2, "One", 2, next(rows)))
+    try:
+        browser.back_to_the_page(browser.extra_rows())
+        assert list(rows) == []
+    finally:
+        browser.close()

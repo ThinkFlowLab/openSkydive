@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import code_check, commands, driver_patches, session as session_mod
-from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
+from openskydive_bridge.commands.shortcut import Shortcut, chord_of, ctrl_or_cmd, everywhere, sentence
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
@@ -25,8 +25,8 @@ MESSAGES = json.loads(Path(commands.__file__).parents[1].joinpath("messages.json
 
 @pytest.fixture(autouse=True)
 def _a_system_that_runs_them(monkeypatch):
-    """Sessions here run the commands also where the tests run on Linux."""
-    if session_mod.PLATFORM not in VERIFIED_PLATFORMS:
+    """The targets here are windows of macOS and Windows; test_instant_linux.py has those of Linux."""
+    if session_mod.PLATFORM == "linux":
         monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
 
 
@@ -46,8 +46,9 @@ def test_no_two_commands_have_the_same_name():
 
 
 def test_it_has_keys_that_can_be_read_on_every_system(command):
-    assert set(command.keys) >= VERIFIED_PLATFORMS
-    assert not [keys for keys in command.keys.values() if unreadable_chord(keys)]
+    expected = VERIFIED_PLATFORMS - {"linux"} if command in commands.scroll.COMMANDS else VERIFIED_PLATFORMS
+    assert set(command.keys) == expected
+    assert not [chord for way in command.keys.values() if (chord := chord_of(way)) is not None and unreadable_chord(chord)]
 
 
 def test_its_texts_are_in_the_catalogue(command):
@@ -74,8 +75,8 @@ def test_a_sentence_matches_as_a_whole_in_any_of_its_ways():
 
 
 def test_keys_by_system():
-    assert ctrl_or_cmd("r") == {"darwin": "cmd+r", "win32": "ctrl+r"}
-    assert everywhere("end") == {"darwin": "end", "win32": "end"}
+    assert ctrl_or_cmd("r") == {"darwin": "cmd+r", "win32": "ctrl+r", "linux": "ctrl+r"}
+    assert everywhere("end") == {"darwin": "end", "win32": "end", "linux": "end"}
 
 
 def test_a_command_for_some_browsers_is_none_in_the_others():
@@ -126,22 +127,23 @@ def test_a_negation_a_question_or_a_second_wish_is_for_the_model(words):
     assert match(words) is None
 
 
-CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible_count=1)
+CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible_count=1, program="chrome")
 
 
 @pytest.mark.parametrize("cached", (None, (3, 4)))
 @pytest.mark.parametrize("platform", sorted(VERIFIED_PLATFORMS))
-def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, platform, cached):
+def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, platform, cached, monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.instant._mac_layout", lambda: "com.apple.keylayout.US")
     step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
+    if platform == "linux" and command in commands.scroll.COMMANDS:
+        assert step is None
+        return
     assert step is not None
     sent = [line.strip() for line in step.code.splitlines() if ".press_key(" in line]
-    assert len(sent) == command.times and len(set(sent)) == 1  # the first of them may be tried twice (_presses)
-    assert json.dumps(command.keys[platform]) in sent[0] and "window=" in sent[0]
+    chord = chord_of(command.keys[platform])
+    assert len(sent) == (chord is not None)  # a wheel presses nothing (test_scroll_commands.py)
+    assert all(json.dumps(chord) in line and "window=" in line for line in sent)
     assert not takes_over_input(step.code) and not keys_to_front(step.code) and code_check.check(step.code) is None
-
-
-def test_private_mode_sends_the_keys_as_often():
-    assert private_keys('Window 2: "Docs"; window=2', CHROME, "scroll down a little") == [("down", 2)] * 4
 
 
 def test_only_closing_a_tab_asks_first():
@@ -198,7 +200,6 @@ def test_a_first_press_that_sent_nothing_is_tried_once_more():
 @pytest.mark.parametrize("words, errors, tried", (
     ("zoom in", (UNSENT, UNSENT), 2),
     ("zoom in", (PERHAPS,), 1),
-    ("scroll down a little", ("", UNSENT), 2),
 ))
 def test_a_press_that_may_have_been_sent_is_never_sent_again(words, errors, tried):
     window, _, error = pressed(words, *errors)
@@ -279,7 +280,7 @@ def test_which_commands_are_proven_by_a_new_window_title():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("before, words, at_once", (
     ("write the summary", "copy that", False), ("write the summary", "undo that", False), ("write the summary", "undo", False),
-    ("write the summary", "bookmark it", False), ("write the summary", "scroll down", True),
+    ("write the summary", "bookmark it", False), ("write the summary", "zoom in", True),
     ("select all", "copy that", True), ("zoom in", "undo", True),
 ))
 async def test_words_that_can_mean_the_models_answer_go_to_it_right_after_its_turn(before, words, at_once):
@@ -454,6 +455,7 @@ def test_private_shortcut_without_title_needs_one_visible_window():
     for count in (None, 0, 2):
         assert private_keys(tree, Target("Google Chrome", 7, visible_count=count), "zoom in") == []
     target = Target("Google Chrome", 7, visible_count=1)
+    assert private_keys(tree, target, "zoom in") == [("cmd+=", 2)]
     assert private_keys(tree + '\nWindow 3: "Other"; window=3', target, "zoom in") == []
 
 
