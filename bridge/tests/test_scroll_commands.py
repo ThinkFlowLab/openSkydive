@@ -185,6 +185,9 @@ async def test_without_one_window_and_its_picture_no_wheel_turns(monkeypatch, ch
 
 
 @pytest.mark.parametrize("headers, window", [
+    ('Window 3, App: "Google Chrome"\nTree: full\nAX: collected; Image: not requested.\n0 standard window Docs, Document: https://example.com/', 3),
+    ('Tree: full\nWindow 2: (main, current); window=2\nAX: collected; Image: collected.\nReported AX focus in window 2 at capture: element 8.\n0 standard window Docs', 2),
+    ('Window 3, App: "Google Chrome"\nTree: full\n0 standard window Mail, Actions: AXRaise', None),
     ('Window 1: "Docs" (not expanded); window=1\nWindow 0: (main); window=0', None),
     ('Window 1: "Docs"; window=1\nWindow 1: "Other"; window=1', None),
     ('Window 1: "Docs"; window=1\nReported input window: 0', None),
