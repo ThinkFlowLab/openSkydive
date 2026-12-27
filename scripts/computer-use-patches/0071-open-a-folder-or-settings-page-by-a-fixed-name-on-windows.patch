@@ -30,12 +30,17 @@ What: on Windows a folder or a Settings page opens by a fixed name.
   An app that is open already was read once before too.
   A window that shows only its frame is no longer taken for a read one. Patches before this one already read such a
   window again, but on Windows that never happened: every read names what the window stands in (the desktop) and never
-  reads it, so each tree counted as having a part missing; the buttons of the title bar counted as content, and so did an
-  empty pane that can take the focus. None of the three does now on Windows (publication/loading.rs). A window that this read
-  opened is looked at up to six times while only its frame is there, 0.2 s or a change apart, because a Settings page
-  draws later; other reads repeat once at most, as before. The first read of the Wi-Fi page had only the frame in 18 of
-  18 openings, and in 15 of 18 with the second read of the window that the paragraph above removes. A window that has
-  no elements of its own costs these looks, about 1 to 2 s.
+  reads it, so each tree counted as having a part missing; the buttons of the title bar counted as content, and so did
+  an empty pane that can take the focus. None of the three does now on Windows (publication/loading.rs). A window that
+  this read opened is looked at up to six times while only its frame is there, 0.2 s or a change apart, because a
+  Settings page draws later. Any other read repeats once at most. That is the old rule, but it takes effect on Windows
+  only now: each read of a window that offers nothing beyond such a frame waits up to 0.2 s and reads the tree once
+  more. A common title bar, with its system menu, still counts as content, so a window with one is read once.
+  Reading again does not take the picture again; the answer then says that the picture came first. The note that a
+  window's content is not exposed, and the picture of a related window that comes with it, now appear on Windows for
+  such windows too. The first read of the Wi-Fi page had only the frame in 18 of 18 openings, and in 15 of 18 with the
+  second read of the window that the paragraph above removes. An opened window that never shows more than the frame
+  costs these looks.
   A caller can say how long a read may take (computer-use-read-within, in milliseconds, in the call's metadata). The
   driver then ends its collecting in that time and answers with what it has read, marked as incomplete the way a read
   past its own budget is, and it leaves out the second pass over the whole tree when too little time is left for one.
@@ -43,7 +48,7 @@ What: on Windows a folder or a Settings page opens by a fixed name.
   openSkydive gives it for the read before the agent's first turn (session/read_within.py says that the driver can).
 Default behaviour changed: yes, for opening an app too: its window is enough, the driver no longer waits for the call,
   and the read that opens it waits for its elements.
-Systems: Windows. The macOS and Linux drivers are unchanged.
+Systems: Windows. The macOS and Linux drivers behave as before.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0070)
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
 Upstream: TODO
