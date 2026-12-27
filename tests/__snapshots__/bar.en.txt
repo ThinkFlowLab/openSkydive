@@ -3502,9 +3502,24 @@ data-chip: Collapse · K1
 - The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names lacks openSkydive's patch E1, or has an older version of it. openSkydive's setup does not change that Python: install a driver with the patches of scripts/computer-use-patches there, or unset OPENSKYDIVE_DRIVER_PYTHON.
 + The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
 
-## failed.instantUnsure, panel
+## failed.driverEnded, panel
 (as before, but)
 - The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
++ The computer-use driver stopped during this step. The step may or may not have run, and it is not run again. Look at the screen before you go on.
+
+## failed.driverNotRestarted, panel
+(as before, but)
+- The computer-use driver stopped during this step. The step may or may not have run, and it is not run again. Look at the screen before you go on.
++ The computer-use driver stopped and could not be started again. Try again, or restart openSkydive.
+
+## failed.driverLeftBehind, panel
+(as before, but)
+- The computer-use driver stopped and could not be started again. Try again, or restart openSkydive.
++ The computer-use driver stopped, and openSkydive could not make sure that its last step has ended, so it did not start the driver again. Check the screen, then restart openSkydive.
+
+## failed.instantUnsure, panel
+(as before, but)
+- The computer-use driver stopped, and openSkydive could not make sure that its last step has ended, so it did not start the driver again. Check the screen, then restart openSkydive.
 + This command may or may not have run: E1.
 
 ## failed.instantFailed, panel
@@ -3908,10 +3923,31 @@ data-chip: Expand · K1
 + title: The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
 + The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
 
-## failed.instantUnsure, pill
+## failed.driverEnded, pill
 (as before, but)
 - title: The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
 - The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
++ title: The computer-use driver stopped during this step. The step may or may not have run, and it is not run again. Look at the screen before you go on.
++ The computer-use driver stopped during this step. The step may or may not have run, and it is not run again. Look at the screen before you go on.
+
+## failed.driverNotRestarted, pill
+(as before, but)
+- title: The computer-use driver stopped during this step. The step may or may not have run, and it is not run again. Look at the screen before you go on.
+- The computer-use driver stopped during this step. The step may or may not have run, and it is not run again. Look at the screen before you go on.
++ title: The computer-use driver stopped and could not be started again. Try again, or restart openSkydive.
++ The computer-use driver stopped and could not be started again. Try again, or restart openSkydive.
+
+## failed.driverLeftBehind, pill
+(as before, but)
+- title: The computer-use driver stopped and could not be started again. Try again, or restart openSkydive.
+- The computer-use driver stopped and could not be started again. Try again, or restart openSkydive.
++ title: The computer-use driver stopped, and openSkydive could not make sure that its last step has ended, so it did not start the driver again. Check the screen, then restart openSkydive.
++ The computer-use driver stopped, and openSkydive could not make sure that its last step has ended, so it did not start the driver again. Check the screen, then restart openSkydive.
+
+## failed.instantUnsure, pill
+(as before, but)
+- title: The computer-use driver stopped, and openSkydive could not make sure that its last step has ended, so it did not start the driver again. Check the screen, then restart openSkydive.
+- The computer-use driver stopped, and openSkydive could not make sure that its last step has ended, so it did not start the driver again. Check the screen, then restart openSkydive.
 + title: This command may or may not have run: E1.
 + This command may or may not have run: E1.
 
