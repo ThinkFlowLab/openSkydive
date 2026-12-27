@@ -9,7 +9,7 @@ What: on Windows an app that is not running is found faster by its name, and a f
   pages of the Settings app. The driver knows the address of each (NativePlaces.cs); a caller cannot give a path or an
   address, and any other name after "place:" is an unknown app. A place is always opened, also when a window shows it:
   Windows then brings that window forward. The read is of the one window that shows the place, not of the other folder
-  windows. A place has no path and no identifier in the answer to the lookup.
+  windows. The identifier of a place in the answer to the lookup is its fixed name; it has no path.
 Default behaviour changed: yes, on Windows only.
 Systems: Windows. The macOS and Linux drivers are unchanged.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0068)
@@ -42,7 +42,7 @@ index 76eb9215e5c2e0f7f011e49b3dd6872627714039..b6edc7a993cef816e184cbb0aa6aa404
      return value
  
 diff --git a/computer_use_engine/interaction/read/app_read/pipeline.py b/computer_use_engine/interaction/read/app_read/pipeline.py
-index 83ae9485349ed64f52dfc45904608956a42e6f64..1d1be2c00f63dda2c650049ecc2e62e1daf603bb 100644
+index 83ae9485349ed64f52dfc45904608956a42e6f64..2b6d6e48c8ad61892fa40ba7524e800cc38a599c 100644
 --- a/computer_use_engine/interaction/read/app_read/pipeline.py
 +++ b/computer_use_engine/interaction/read/app_read/pipeline.py
 @@ -329,7 +329,13 @@ class _LaunchDispatch(Node["ApplicationSelection", "ApplicationSelection"]):
@@ -52,8 +52,8 @@ index 83ae9485349ed64f52dfc45904608956a42e6f64..1d1be2c00f63dda2c650049ecc2e62e1
 -            return replace(value, application=value.launch["application"], installation=installation)
 +            application, call = value.launch["application"], value.call
 +            windows = application.get("windows", ())
-+            # A place (NativePlaces.cs) has no path and no identifier: Windows reports the one window that shows it.
-+            place = value.application.get("path") is None and value.application.get("identifier") is None
++            # The identifier of a place is its fixed name (NativePlaces.cs): Windows reports the one window that shows it.
++            place = (value.application.get("identifier") or "").startswith("place:")
 +            if place and self.services.port.platform == "windows" and len(windows) == 1:
 +                call = replace(call, request=replace(call.request, window=windows[0]["window"]))
 +            return replace(value, call=call, application=application, installation=installation)
@@ -90,7 +90,7 @@ index 3c2802db4f81554fd90645bb3c9e4b38df2d5647..1f28def0a6454aa6eb852948d2841322
              var found = new List<IntPtr>();
              // Window classes are readable for every process, so an elevated
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
-index 88114699140ad479c9c94eccc976f9d522c1c053..23b0643ba6cd1e7f7745ccd12c3a6f69b4fd1863 100644
+index 88114699140ad479c9c94eccc976f9d522c1c053..60a0910f8f8cb481a93ae0e3eb81d7f3558d2cb1 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 @@ -22,6 +22,7 @@ namespace ComputerUse.Windows
@@ -116,7 +116,7 @@ index 88114699140ad479c9c94eccc976f9d522c1c053..23b0643ba6cd1e7f7745ccd12c3a6f69
                                   Wire.Obj("id", Retain(entry), "displayName", NativeReadStore.Text(entry.Name),
 -                                          "isRunning", false, "path", entry.Executable, "identifier", entry.ShellId))
 +                                          "isRunning", false, "path", entry.Executable,
-+                                          "identifier", entry.Place == null ? entry.ShellId : null))
++                                          "identifier", entry.Place == null ? entry.ShellId : entry.Place.Name))
                                       .ToArray()
                             : Running(Require(selector), request, notes);
              return Wire.Obj("kind", "applications", "session", session, "platform", "windows", "observed",
@@ -819,7 +819,7 @@ index 9741c9fe644e7d85e9d26dc99fe2610177a90718..dac00668cfbb3b542c6d79a3cca9720d
  
          static void Role(string expected, string name, uint pid, bool icons, bool empty)
 diff --git a/tests/regression/test_windows_application_directory.py b/tests/regression/test_windows_application_directory.py
-index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..356fd3d190e2b30ff4d3c69a939a43e850ff04c6 100644
+index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..ca80018a0bfed25c62fc70e3dac3f08bd410bbb3 100644
 --- a/tests/regression/test_windows_application_directory.py
 +++ b/tests/regression/test_windows_application_directory.py
 @@ -2,6 +2,7 @@
@@ -830,15 +830,32 @@ index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..356fd3d190e2b30ff4d3c69a939a43e8
  from types import SimpleNamespace
  from unittest.mock import AsyncMock
  
-@@ -92,6 +93,47 @@ def test_lost_installation_ticket_only_renews_an_exact_unsent_windows_launch(mon
+@@ -92,6 +93,63 @@ def test_lost_installation_ticket_only_renews_an_exact_unsent_windows_launch(mon
          assert bool(services.pending_launches) == (variant == "uncertain")
  
  
++# What NativeApplicationLaunch.Lookup gives for a folder or a Settings page.
++PLACE = {"id": "installation:place", "displayName": "place:downloads", "isRunning": False, "path": None,
++         "identifier": "place:downloads"}
++
++
++@pytest.mark.parametrize("identifier", ["place:downloads", None])
++def test_the_lookup_of_a_place_keeps_to_the_protocol(identifier):
++    found = directory(launchSelector="place:downloads", stopReasons=[], applications=[{**PLACE, "identifier": identifier}])
++    del found["scope"], found["nativeProcessNames"]
++    if identifier is None:
++        with pytest.raises(ValueError, match="launch candidate scope"):
++            decode_directory(found)
++    else:
++        assert select_application(decode_directory(found), "place:downloads", allow_catalogue_lookup=True) == PLACE
++
++
 +@pytest.mark.parametrize("platform, entry, windows, bound", [
 +    ("windows", {}, ["window:downloads"], "window:downloads"),
 +    ("windows", {}, [], None),  # its window is not there yet
 +    ("windows", {}, ["window:one", "window:two"], None),
-+    ("windows", {"path": r"C:\Test\edit.exe"}, ["window:editor"], None),  # an app is read with all its windows
++    # An app is read with all its windows.
++    ("windows", {"identifier": None, "path": r"C:\Test\edit.exe"}, ["window:editor"], None),
 +    ("windows", {"identifier": "org.editor"}, ["window:editor"], None),
 +    ("linux", {}, ["window:editor"], None),
 +])
@@ -867,8 +884,7 @@ index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..356fd3d190e2b30ff4d3c69a939a43e8
 +
 +    monkeypatch.setattr(WritePipeline, "run_in_call", dispatch)
 +    services = SimpleNamespace(port=SimpleNamespace(platform=platform), pending_launches={})
-+    place = {"id": "installation:place", "displayName": "place:downloads", "path": None, "identifier": None,
-+             "isRunning": False, **entry}
++    place = {**PLACE, **entry}
 +    call = Call(Request(), SimpleNamespace(launch=None))
 +    opened = asyncio.run(_LaunchDispatch(services)._arun(ApplicationSelection(call, place, None, directory()), None))
 +    assert opened.application["id"] == "application:explorer"
