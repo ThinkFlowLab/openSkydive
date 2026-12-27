@@ -58,7 +58,7 @@ from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED, NOT_RUN
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .element_labels import ElementLabels, did_nothing, same_element, tree_labels
+from .element_labels import NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .mapping import OWN_TITLES_ZH
@@ -67,7 +67,7 @@ from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
 from .read_ahead import ahead, aside, on_a_thread, read_ahead
 from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
-from .tree_lines import MAX_DIGITS, Span, elements_on, shared_role
+from .tree_lines import MAX_DIGITS, Span, by_themselves_on, shared_role
 from .typed_text import LINES, NOT_CONFIRMED, NOT_SELECTED, can_paste_over, entering, may_paste, pastes_slowly, quote as _quote
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
@@ -745,7 +745,7 @@ def _slimmed(text: str) -> str:
     return _pieces(text).slimmed
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=8)
 def _leave_out(text: str) -> str:
     """The whole result without what the model has no use for: the usual actions, the notes on the read, the browser's
     boilerplate and the driver's advice to code-writing models left out, and in a whole tree also hidden elements and
@@ -794,11 +794,13 @@ def _without_notes(lines: list[str]) -> list[str]:
 
 
 def _still_in(older: str, tree: str) -> str:
-    before, now = ({n: [_TICKED.sub("", w) for w in words] for n, words in tree_labels(t).items()} for t in (older, tree))
+    shown = [tree_labels(t) for t in (older, tree)]
+    if any(labels is NOT_READ for labels in shown):
+        return older
     lines = []
-    for line in older.split("\n") if before and now else []:
-        listed = elements_on(line)
-        same = [e for e in listed if same_element(before.get(e.number, []), now.get(e.number, []))]
+    for line in older.split("\n"):
+        listed = by_themselves_on(line)
+        same = [e for e in listed if same_element(*([_TICKED.sub("", w) for w in labels.get(e.number, [])] for labels in shown))]
         lines += [line] if same and len(same) == len(listed) else [f"\t{e.number} {e.words}" for e in same]
     return "\n".join(lines)
 
