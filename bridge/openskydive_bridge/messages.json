@@ -378,6 +378,8 @@
     "zoomIn": "Zoomed in.",
     "zoomOut": "Zoomed out.",
     "zoomReset": "Reset zoom.",
+    "menuSent": "Menu command sent.",
+    "guideHistory": "Choose {item} from the History menu.",
     "shortcutSent": "Shortcut sent.",
     "notMoved": "Scroll sent. Movement unconfirmed.",
     "dryRun": "Dry run: {title} (nothing clicked or pressed).",

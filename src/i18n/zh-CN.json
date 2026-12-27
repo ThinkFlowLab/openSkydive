@@ -1284,6 +1284,8 @@
       "zoomIn": "已放大。",
       "zoomOut": "已缩小。",
       "zoomReset": "已恢复默认大小。",
+      "menuSent": "已发送菜单命令。",
+      "guideHistory": "在 History 菜单中选择 {item}。",
       "shortcutSent": "已发送快捷键。",
       "notMoved": "已发送滚动操作，无法确认页面是否移动。",
       "dryRun": "预览完成：{title}（未执行）。",
