@@ -336,7 +336,7 @@ async def test_a_reply_loses_its_trees_and_keeps_its_error_and_what_openskydive_
 
 @pytest.mark.parametrize("note", [open_first.OPENED_NOTE, open_first.UNFINISHED_NOTE], ids=["opened", "unfinished"])
 async def test_the_first_look_keeps_whose_call_it_was(note, tmp_path):
-    note = note.format(app="Old")
+    note = open_first.noted(note, "Old")
     said, *_ = await a_long_task(tmp_path, [], first_look=exchange(look_code("Old"), "Open Old", tree("Old").strip() + note))
     assert was_cut(said[-1][0]) and said[-1][0].endswith(note) and len(said[-1][0]) < 2_000
 
