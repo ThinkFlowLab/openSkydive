@@ -41,7 +41,10 @@ def performed(words: str, menu: str, private: bool, cached: bool) -> list[tuple[
         return SimpleNamespace(text=menu)
 
     def element(ref: int, *, window: int) -> SimpleNamespace:
-        return SimpleNamespace(click=lambda: sent.append((ref, window)))
+        def perform_action(action: str) -> None:
+            assert action == "AXPress"
+            sent.append((ref, window))
+        return SimpleNamespace(perform_action=perform_action)
 
     app = SimpleNamespace(element=element, read=read, press_key=lambda key, **options: sent.append((key, options["window"])))
     computer = SimpleNamespace(app={target.app: app, 5: app}.__getitem__, list_windows=lambda app_name: listed(TITLE))
