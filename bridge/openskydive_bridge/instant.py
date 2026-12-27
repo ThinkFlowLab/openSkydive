@@ -6,10 +6,7 @@ Scope of the first milestone (#417):
 - Binds a concrete ``Target(app, window)`` before choosing the shortcut and rechecks it after
   any confirmation or pause: switching even between two windows of the same browser aborts
   dispatch instead of sending the shortcut to the newly focused window.
-- Uses directed ``computer.app(...).press_key(...)`` and ``computer.app(...).scroll(...)`` input only; never falls back to
-  global ``computer.press_key(...)`` (which ``Authorizer`` rejects on an unaimed run). On Windows the bridge allows the
-  step's one chord on the person's keyboard (driver patch 0063), which reaches the bound window only while it is in front;
-  the person gave the command, so it is not asked about.
+- Directs wheel turns and keys to the bound app. Windows permits one physical shortcut while the target remains in front.
 - Prefers false negatives (fall back to the planner before committing) over false positives.
 """
 
@@ -398,7 +395,7 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
 
 
 def _presses(app: str, chord: str, rest: str, retry: bool) -> list[str]:
-    """The lines that press the keys, to the app and never to whatever is in front.
+    """The lines that press the keys, each to the app and never to whatever is in front.
 
     With ``retry`` the press is tried once more when the driver says that it sent nothing: its first call can come before
     it is ready. Not on Windows, where the permission for the real keyboard ends with the first try."""
@@ -611,7 +608,7 @@ def _build_one_app_code(app_name: str, chord: str | None, title: str | None) -> 
     """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
 
     Calls ``app.read(view="tree")`` first so a fresh worker has a delivered input context,
-    then directs the picture or shortcut to the matching window.
+    then directs the picture or shortcut to a unique titled window.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
     titles = (json.dumps(title, ensure_ascii=False), json.dumps(title.removesuffix(" - " + app_name), ensure_ascii=False)) if title else ()
@@ -624,13 +621,16 @@ def _build_one_app_code(app_name: str, chord: str | None, title: str | None) -> 
         'obs = app.read(view="tree")',
         f"expected = {titles!r}",
         "rows = [line[7:].partition(': ') for line in obs.text.splitlines() if line.startswith('Window ') and line[7:8].isdecimal()]",
-        "headers = [r for r in rows if r[0].isdecimal() and r[1]]",
-        "active = [r for r in headers if 'current' in r[2].rsplit('\"', 1)[-1] or 'reports input' in r[2]]",
-        "mine = [r for r in headers if r[2].startswith(expected)]",
-        "if len(mine) != 1 or len(headers) != len(rows) or any(row != mine[0] for row in active) or 'Directory partial:' in obs.text:",
+        "headers = {int(i): text for i, sep, text in rows if i.isdecimal() and sep and text.startswith('\"')}",
+        "flags = {i: text.rsplit('\"', 1)[-1] for i, text in headers.items()}",
+        "active = {i for i, detail in flags.items() if 'current' in detail or 'reports input' in detail}",
+        "reports = [line.partition(': ')[2] for line in obs.text.splitlines() if line.startswith('Reported input window:')]",
+        "mine = [i for i, text in headers.items() if text.startswith(expected)]",
+        "if (len(mine) != 1 or len(headers) != len(rows) or active.difference(mine) or 'Directory partial:' in obs.text",
+        "        or any(ref not in ('unknown', str(mine[0])) for ref in reports)):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        "    window = int(mine[0][0])",
+        "    window = mine[0]",
         *_indented(sends, "    "),
         f"    print({json.dumps(MARKER_SENT)})",
     ]

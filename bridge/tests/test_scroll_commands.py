@@ -38,7 +38,6 @@ IN_THE_PAGE, IN_A_NUMBER = FOCUSED.format("HTML content", "x", '"AXShowMenu"'), 
 
 
 class Browser:
-
     def __init__(self, *errors: str, moves_at: tuple = (EDGE, MIDDLE), tree: str | None = IN_THE_PAGE) -> None:
         self._errors = iter(errors)
         self.windows = [SimpleNamespace(app_id=5, window_ref=9, title=CHROME.title, app_is_foreground=True)]
@@ -93,7 +92,6 @@ class Browser:
 
 
 class Desktop(FakeDesktop):
-
     def __init__(self, browser: Browser) -> None:
         super().__init__()
         self.browser = browser
@@ -110,7 +108,6 @@ class Desktop(FakeDesktop):
 
 
 class Conversation:
-
     def __init__(self, monkeypatch, platform: str, desktop: FakeDesktop, **given: object) -> None:
         monkeypatch.setattr(session_mod, "PLATFORM", platform)
         self.events: list[Event] = []
@@ -188,6 +185,10 @@ async def test_without_one_window_and_its_picture_no_wheel_turns(monkeypatch, ch
 
 
 @pytest.mark.parametrize("headers, window", [
+    ('Window 1: "Docs" (not expanded); window=1\nWindow 0: (main); window=0', None),
+    ('Window 1: "Docs"; window=1\nWindow 1: "Other"; window=1', None),
+    ('Window 1: "Docs"; window=1\nReported input window: 0', None),
+    ('Window 1: "Docs"; window=1\nWindow 0: "reports input"; window=0', 1),
     ('Window 1: "文档"; window=1', 1), ('Window 2: "文档 - Google Chrome"; window=2', 2),
     ('Window 1: "Docs", App: "Chrome"; computer.app("Chrome").read(window=1).', 1),
     ('Window 1: "Mail"; window=1\nWindow 2: "Docs - Google Chrome"; window=2', 2),
@@ -404,7 +405,6 @@ async def test_other_shortcuts_do_not_ask_what_has_the_keyboard(monkeypatch):
 
 
 async def test_the_look_at_the_keyboard_comes_after_the_bar_let_go_of_it(monkeypatch):
-    """Typed in the bar, the command starts while the bar's own field has the keyboard."""
     order: list[str] = []
     looks = iter((True, True))
 
