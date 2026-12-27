@@ -216,3 +216,11 @@ def test_a_numbered_child_cannot_be_chosen_as_part_of_a_button_name() -> None:
     shown = tree("1 button Open [4 region]", "2 button Cancel")
     assert named(shown, "Open [4 region]", None) is None
     assert named(shown, "Cancel", None).number == 2
+
+
+@pytest.mark.parametrize("caption", ["Pay", "Pay [2 invoices]", '"Pay [2 invoices]"'])
+@pytest.mark.parametrize("child", [" [303 region]", " [303 container [302 text costs]]"])
+def test_unavailable_button_with_an_inline_child(caption: str, child: str) -> None:
+    page = TREES["windows"].replace("304 button New tab [303 region]", f"304 button {caption}, Click: unavailable{child}")
+    assert not next(c for c in controls(page) if c.number == 304).enabled
+    assert named(page, "Pay", None) is None

@@ -37,7 +37,7 @@ _ATTRIBUTES = re.compile(
     r"Offscreen|Placeholder|Protected|Range value|Secondary Actions|Selected children|Selection required|Shortcut|URL|Value): ",
 )
 _FIELD = re.compile(r", [A-Z][A-Za-z ()-]*: ")
-_UNAVAILABLE = re.compile(r"(?:^|, )Click: unavailable(?:, |$)")
+_UNAVAILABLE = re.compile(r"(?:^|, )Click: unavailable\b")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _OFF = frozenset({"disabled", "reported disabled", "hidden"})
 _DROPPED = re.compile(r"""['"‘’“”«»「」『』.,:;!…·、。()\[\]{}\s]""")
