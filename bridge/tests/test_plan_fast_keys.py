@@ -9,6 +9,14 @@ from .test_always_ask import authorizer_for
 from .test_plan_runner import Calculator, plan
 
 
+def test_indirect_key_options_are_refused():
+    from openskydive_bridge.authorizer import SPELL_OUT_NOTE, bridge_only_note
+
+    for code in ('app.press_key("Return", **options)', 'partial(app.press_key, "Return")',
+                 'operator.methodcaller("press_key", "Return")(app)'):
+        assert bridge_only_note(code) == SPELL_OUT_NOTE
+
+
 class Screen(Calculator):
     fast_keys = True
 

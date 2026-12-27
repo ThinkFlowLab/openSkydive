@@ -301,9 +301,9 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-# The driver methods that take a BRIDGE_ONLY option (click, read, press_key), and the ways to call one with
+# The driver methods that take a BRIDGE_ONLY option (Computer.click, App.read), and the ways to call one with
 # arguments the code does not write at the call: a partial, a methodcaller, __call__, a partial's keywords.
-_TAKES_BRIDGE_ONLY = frozenset({"click", "read", "press_key"})
+_TAKES_BRIDGE_ONLY = frozenset({"click", "read"})
 _INDIRECT = frozenset({"partial", "partialmethod", "methodcaller", "__call__", "keywords"})
 SPELL_OUT_NOTE = ("Not run: in code that clicks or reads, write each argument of a call out by name, as "
                   "computer.click(target=...) or app.read(view=...): not through **, partial, methodcaller or "
@@ -362,6 +362,12 @@ def bridge_only_note(code: str) -> str | None:
     # code's own called ``keywords`` (a list of words to look for) does not reach them (review of #165).
     indirect = {_word(node) for node in nodes
                 if not (isinstance(node, ast.Name) and node.id == "keywords")} & _INDIRECT
+    # A direct key call with explicit options is independent of e.g. methodcaller("focus")
+    # elsewhere in the script. Let the file-name guard diagnose that focus change.
+    if "press_key" in words and (unread or indirect):
+        direct = {node.func for node in nodes if isinstance(node, ast.Call)}
+        if unread or any(_word(node) == "press_key" and node not in direct for node in nodes):
+            return SPELL_OUT_NOTE
     if words & _TAKES_BRIDGE_ONLY and (unread or indirect):
         return SPELL_OUT_NOTE
     return None
