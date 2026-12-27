@@ -474,3 +474,21 @@ def test_private_shortcut_reads_the_window_around_the_focused_field():
         assert private_keys(observed, target, "zoom in") == [("cmd+=", 0)]
         wrong = observed.replace("focus in window 0", "focus in window 1")
         assert private_keys(wrong, target, "zoom in") == []
+
+
+@pytest.mark.parametrize("extra", ['Window 3: "Directory partial: Test"; window=3', "1 text Directory partial: test"])
+@pytest.mark.parametrize("words,keys", [("zoom in", "cmd+="), ("close this tab", "cmd+w")])
+def test_private_window_diagnostics_are_separate_from_page_content(extra, words, keys):
+    tree = 'Window 2: "Docs"; window=2\n' + extra
+    assert private_keys(tree, CHROME, words) == [(keys, 2)]
+    assert private_keys(tree + "\nDirectory partial: timeout", CHROME, words) == []
+
+
+@pytest.mark.parametrize("heading", ["Menu source 3", "Popup source 3", "Application content source 3", "Interface source 3",
+                                     "Menu for window=2", "Popup for window=2", "Content for window=2"])
+@pytest.mark.parametrize("flag", ["current", "reports input"])
+def test_private_shortcut_rejects_an_active_supplement(heading, flag):
+    tree = f'Window 2: "Docs" (main, not expanded); window=2\n{heading}: "Other" ({flag}, not expanded)'
+    assert private_keys(tree, CHROME, "close this tab") == []
+    passive = tree.replace(f'"Other" ({flag},', f'"{flag}" (parent=2,')
+    assert private_keys(passive, CHROME, "zoom in") == [("cmd+=", 2)]

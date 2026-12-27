@@ -581,6 +581,10 @@ def _build_cached_every_app_code(
     ])
 
 
+_SUPPLEMENTS = ("Menu source ", "Popup source ", "Application content source ", "Interface source ",
+                "Menu for window=", "Popup for window=", "Content for window=")
+
+
 def _private_directory(app_name: str, title: str | None, single: bool) -> list[str]:
     """The driver can put a window name on its accessibility root or in its heading."""
     names = (title, title.removesuffix(" - " + app_name)) if title else ()
@@ -614,13 +618,15 @@ def _private_directory(app_name: str, title: str | None, single: bool) -> list[s
         "            actual = name[7:].partition(', Document: ')[0].partition(', Actions: ')[0]",
         f"            if actual in {names!r} or (not expected and actual):",
         "                headers[int(key[:-1])] = expected[0] if expected else actual",
+        f"supplements = [line.rsplit(chr(34), 1)[-1] for line in lines if line.startswith({_SUPPLEMENTS!r})]",
+        "occupied = any('current' in flags or 'reports input' in flags for flags in supplements)",
         "flags = {i: text.rsplit('\"', 1)[-1] for i, text in headers.items()}",
         "active = {i for i, detail in flags.items() if 'current' in detail or 'reports input' in detail}",
         "reports = [line.partition(': ')[2] for line in lines if line.startswith('Reported input window:')]",
         "focus = 'Reported AX focus in window '",
         "reports.extend(line[len(focus):].partition(' ')[0] for line in lines if line.startswith(focus))",
         f"mine = [i for i, text in headers.items() if text.startswith(expected) or ({single} and not expected and len(rows) == 1)]",
-        "if (len(mine) != 1 or len(headers) != len(rows) or active.difference(mine) or 'Directory partial:' in obs.text",
+        "if (occupied or len(mine) != 1 or len(headers) != len(rows) or active.difference(mine) or any(line.startswith('Directory partial:') for line in lines)",
         "        or any(ref not in ('unknown', str(mine[0])) for ref in reports)):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
