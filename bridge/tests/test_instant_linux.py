@@ -339,15 +339,37 @@ def test_linux_uses_the_accessible_browser_name_only_when_the_class_is_missing()
     assert app.sent == [("ctrl+=", 0)]
 
 
-@pytest.mark.parametrize("process,program", [("brave", "Brave-browser"), ("vivaldi", "vivaldi-stable")])
-def test_linux_looks_up_the_process_when_the_suffixed_class_is_missing(process: str, program: str) -> None:
-    title = f"Local page - {process.title()}"
-    app = LinuxApp([title], [title], 0)
-    apps = {program: LinuxApp(None, None, 0), process: app}
-    step = plan("zoom in", target=replace(CHROME, title=title, app=process, program=program), scope=EveryApp(), platform="linux")
+@pytest.mark.parametrize("process,program", [
+    ("brave", "Brave-browser"), ("vivaldi", "vivaldi-stable"),
+    ("firefox", "Firefox-developer-edition"), ("brave", "Brave-browser-beta"),
+])
+def test_linux_never_closes_a_same_titled_window_in_another_browser_channel(process: str, program: str, capsys: pytest.CaptureFixture[str]) -> None:
+    other = LinuxApp(["Budget"], ["Budget"], 0)
+    apps = {program: LinuxApp(None, None, 0), process: other, program.replace("-", " ").title(): other}
+    target = replace(CHROME, title="Budget", app=process, program=program)
+    step = plan("close this tab", target=target, scope=EveryApp(), platform="linux")
     assert step is not None
     exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app=apps.__getitem__)})
-    assert app.sent == [("ctrl+=", 0)]
+    assert other.sent == []
+    assert ABORT_PREFIX + "missing" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("process,program,accessible", [("code", "Code-OSS", "Code Oss"), ("brave", "Brave-browser", "Brave Browser")])
+def test_named_read_keeps_the_accessible_name_of_a_suffixed_class(process: str, program: str, accessible: str) -> None:
+    seen: list[int] = []
+
+    class Reader(LinuxApp):
+        def read(self, *, view: str, full: bool, **kwargs: int) -> SimpleNamespace:
+            if "window" in kwargs:
+                seen.append(kwargs["window"])
+            return super().read(view=view, full=full)
+
+    missing = LinuxApp(None, None, 0)
+    apps = {program: missing, process: missing, accessible: Reader(["Budget"], ["Budget"], 0)}
+    step = plan("click Save", target=replace(CHROME, title="Budget", app=process, program=program), scope=EveryApp(), platform="linux")
+    assert step is not None
+    exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app=apps.__getitem__)})
+    assert seen == [0]
 
 
 def test_a_window_relation_note_does_not_add_a_second_window() -> None:
