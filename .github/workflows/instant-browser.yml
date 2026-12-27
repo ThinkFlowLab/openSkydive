@@ -54,14 +54,15 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+        id: setup
       - run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\instant"
       - name: Measure Instant commands
-        if: inputs.candidate != ''
+        if: ${{ !cancelled() && inputs.candidate != '' && steps.setup.outcome == 'success' }}
         timeout-minutes: 5
         id: bench
         continue-on-error: true
         run: bridge\.venv\Scripts\python.exe -u qa\live\instant_bench.py --out "$env:RUNNER_TEMP\instant\bench"
-      - if: steps.bench.outcome == 'failure'
+      - if: ${{ !cancelled() && steps.bench.outcome == 'failure' }}
         run: echo "::warning::Instant Bench failed. Check the benchmark log and artifact."
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -95,14 +96,15 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+        id: setup
       - run: bridge/.venv/bin/python -u qa/live/instant_browser.py --out "$RUNNER_TEMP/instant"
       - name: Measure Instant commands
-        if: inputs.candidate != ''
+        if: ${{ !cancelled() && inputs.candidate != '' && steps.setup.outcome == 'success' }}
         timeout-minutes: 5
         id: bench
         continue-on-error: true
         run: bridge/.venv/bin/python -u qa/live/instant_bench.py --out "$RUNNER_TEMP/instant/bench"
-      - if: steps.bench.outcome == 'failure'
+      - if: ${{ !cancelled() && steps.bench.outcome == 'failure' }}
         run: echo "::warning::Instant Bench failed. Check the benchmark log and artifact."
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
