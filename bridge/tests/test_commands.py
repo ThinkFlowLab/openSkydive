@@ -511,3 +511,20 @@ def test_private_window_heading_uses_newlines_only(separator):
     tree = f'Window 3: "{title}"; window=3'
     target = Target("Google Chrome", 7, title=title, visible_count=1)
     assert private_keys(tree, target, "zoom in") == [("cmd+=", 3)]
+
+
+@pytest.mark.parametrize("extra", [", Document: https://example.com/", ', Actions: "AXRaise"', ", Description: ABC"])
+def test_private_shortcut_never_reads_driver_attributes_as_part_of_a_title(extra):
+    tree = f'Window 3, App: "Google Chrome"\nTree: full\n0 standard window Docs{extra}, Actions: "AXRaise"'
+    target = Target("Google Chrome", 7, title="Docs" + extra, visible_count=1)
+    assert private_keys(tree, target, "close this tab") == []
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x7f", "\x85", "\x9f"])
+def test_private_shortcut_recognizes_escaped_accessibility_titles(separator):
+    title = "Release" + separator + "Notes"
+    tree = f'Window 3, App: "Google Chrome"\nTree: full\n0 standard window {json.dumps(title)}, Actions: "AXRaise"'
+    target = Target("Google Chrome", 7, title=title, visible_count=1)
+    assert private_keys(tree, target, "zoom in") == [("cmd+=", 3)]
+    literal = Target("Google Chrome", 7, title=json.dumps(title)[1:-1], visible_count=1)
+    assert private_keys(tree, literal, "close this tab") == []

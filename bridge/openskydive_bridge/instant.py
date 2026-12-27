@@ -585,6 +585,11 @@ _SUPPLEMENTS = ("Menu source ", "Popup source ", "Application content source ", 
                 "Menu for window=", "Popup for window=", "Content for window=")
 
 
+def _root_title(quoted: str) -> str:
+    """The accessibility renderer escapes control characters and Unicode line separators."""
+    return re.sub(r"[\x7f-\x9f\u2028\u2029]", lambda m: f"\\u{ord(m[0]):04x}", quoted)
+
+
 def _private_directory(app_name: str, title: str | None, single: bool) -> list[str]:
     """The driver can put a window name on its accessibility root or in its heading."""
     names = (title, title.removesuffix(" - " + app_name)) if title else ()
@@ -616,9 +621,12 @@ def _private_directory(app_name: str, title: str | None, single: bool) -> list[s
         "        name = role.removeprefix('standard ').removeprefix('browser ')",
         "        if number.isdecimal() and name.startswith('window '):",
         "            actual = name[7:]",
-        f"            titles = expected if actual.startswith(chr(34)) else {names!r}",
-        "            matches = [t for t in titles if actual.startswith(t) and actual[len(t):].startswith((', Document: ', ', Actions: '))]",
-        "            if actual in titles or matches or (not expected and actual):",
+        "            if actual.startswith(chr(34)):",
+        f"                titles = {tuple(map(_root_title, quoted))!r}",
+        "                match = any(actual == t or actual.startswith(t + ', ') for t in titles)",
+        "            else:",
+        f"                match = actual.partition(',')[0] in {names!r}",
+        "            if match or (not expected and actual):",
         "                headers[int(key[:-1])] = expected[0] if expected else actual",
         f"supplements = [line.rsplit(chr(34), 1)[-1] for line in lines if line.startswith({_SUPPLEMENTS!r})]",
         "occupied = any('current' in flags or 'reports input' in flags for flags in supplements)",
