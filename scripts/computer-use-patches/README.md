@@ -195,7 +195,7 @@ Each patch's note says what it does in full. In short:
 - `0076-make-each-repeated-record-of-a-read-once-on-windows.patch`: on Windows a read makes a record that many elements
   share (a missing pattern, an empty relation, the list of fields) once, with its JSON, and uses it at every place. The
   reply and the point where a long read stops stay the same. Not for the Linux driver commit.
-- `0077-identify-an-unread-window-parent-on-linux.patch` reports when the parent of the Linux window
+- `0077-identify-an-unread-window-parent-on-linux.patch` reports when the parent of the requested node
   is the only unread object. Partial reads of controls retain the general warning.
 
 ## Adding a patch

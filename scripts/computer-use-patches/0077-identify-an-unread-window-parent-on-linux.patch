@@ -2,14 +2,14 @@ What: A full Linux window read can leave its parent application unread. The diag
   missing descendants also covers this case. A caller cannot tell whether another button
   with the same name might be missing from the window.
 Default behaviour changed: the driver reports a distinct reason when the only unread
-  reference is the window root's parent. Optional table and selection interfaces can be absent.
+  reference is the requested node's parent. Optional table and selection interfaces can be absent.
   The graph, limits and unread list stay the same.
 Systems: Linux.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
 Upstream: TODO
 Remove when: the driver identifies references outside the window in its partial reads.
-Test: tests/regression/test_linux_read_ahead.py checks the root parent and missing descendants.
+Test: tests/regression/test_linux_read_ahead.py checks window and element reads.
 
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 --- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
@@ -18,8 +18,8 @@ diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_a
          unread.difference_update(seen)
          if unread:
 -            reasons.append("Related objects remain unread within this node/depth/time budget.")
-+            if _outside_window(root.ref, relations, unread):
-+                reasons.append("Only the window root's parent was not read.")
++            if _only_parent_unread(root.ref, relations, unread):
++                reasons.append("Only the parent of the requested node was not read.")
 +            else:
 +                reasons.append("Related objects remain unread within this node/depth/time budget.")
          if time.monotonic() >= self.until:
@@ -29,7 +29,7 @@ diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_a
          )
 +
 +
-+def _outside_window(root: str, relations: list[dict], unread: set[str]) -> bool:
++def _only_parent_unread(root: str, relations: list[dict], unread: set[str]) -> bool:
 +    for edge in relations:
 +        optional = edge["property"].startswith(("Selection.", "TableCell.", "Table."))
 +        if optional and edge["state"] == "unsupported" and not edge.get("detail"):
@@ -43,7 +43,7 @@ diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_a
 diff --git a/tests/regression/test_linux_read_ahead.py b/tests/regression/test_linux_read_ahead.py
 --- a/tests/regression/test_linux_read_ahead.py
 +++ b/tests/regression/test_linux_read_ahead.py
-@@ -798,2 +798,40 @@
+@@ -798,2 +798,51 @@
      desktop.silent = False
      assert desktop.ask(driver)[1] and desktop.opened, "it was only busy: asked again at the next read"
 +
@@ -53,7 +53,7 @@ diff --git a/tests/regression/test_linux_read_ahead.py b/tests/regression/test_l
 +    app.nodes["/0"].parent = app.add("/app")
 +    snapshot = read(driver, app)
 +    assert len(snapshot["unread"]) == 1
-+    assert snapshot["stopReasons"] == ["Only the window root's parent was not read."]
++    assert snapshot["stopReasons"] == ["Only the parent of the requested node was not read."]
 +
 +
 +@pytest.mark.parametrize("gap", ["budget", "child", "parent", "same", "label", "pagination"])
@@ -74,7 +74,7 @@ diff --git a/tests/regression/test_linux_read_ahead.py b/tests/regression/test_l
 +            for i in range(129):
 +                app.add(f"/m{i}", app.nodes["/1"])
 +    snapshot = read(driver, app, max_nodes=2 if gap == "budget" else 2000)
-+    assert "Only the window root's parent was not read." not in snapshot["stopReasons"]
++    assert "Only the parent of the requested node was not read." not in snapshot["stopReasons"]
 +
 +
 +def test_a_window_without_selection_and_table_interfaces(driver):
@@ -83,4 +83,15 @@ diff --git a/tests/regression/test_linux_read_ahead.py b/tests/regression/test_l
 +    optional = ("Selection.selectedChildren", "TableCell.rowHeaderCells", "TableCell.columnHeaderCells", "Table.cells", "Table.viewportCandidates")
 +    with patch.object(driver.facts, "RELATIONS", driver.facts.RELATIONS + optional):
 +        snapshot = read(driver, app)
-+    assert snapshot["stopReasons"] == ["Only the window root's parent was not read."]
++    assert snapshot["stopReasons"] == ["Only the parent of the requested node was not read."]
++
++
++def test_an_element_read_can_leave_its_own_parent_outside(driver):
++    app = window(3)
++    ax = accessibility(driver, app, True)
++    store = driver.store.NativeStore(ax)
++    label = store.keep("w", app.nodes["/t1"])
++    snapshot = driver.facts.NativeFacts(ax, store, "s").collect(
++        dict(node=label, surface="w"), dict(fields=FIELDS, maxNodes=20, maxDepth=4, followRelations=[]), ax.ctx)
++    assert len(snapshot["unread"]) == 1
++    assert snapshot["stopReasons"] == ["Only the parent of the requested node was not read."]
