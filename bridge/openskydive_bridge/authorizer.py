@@ -407,8 +407,7 @@ def _in_a_row(code: str) -> bool:
     except (SyntaxError, ValueError):
         return False
     repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line)
-                or ast.unparse(line) == "import time" for line in tree.body)
+    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.Import)) or _only_reads(line) for line in tree.body)
             and not any(isinstance(node, repeats) for node in ast.walk(tree)))
 
 
