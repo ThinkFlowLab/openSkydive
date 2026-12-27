@@ -40,7 +40,7 @@ from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .read_ahead import ahead
 from .undo_log import UndoLog
-from .window_close import Close, close_target, requested_close
+from .window_close import NO_CLOSE, Close, WindowClose, close_target, requested_close
 from .quoted_text import unquoted
 from .redact import Redactor
 from .run import Run
@@ -639,7 +639,7 @@ class Authorizer:
         numbers = element_numbers(code, names)
         apps = self._apps_of(code, names)
         not_read = self._labels.not_read(code, numbers.possible, numbers.known)
-        decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, close is Close.UNCERTAIN)),
+        decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, close.risky)),
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
@@ -717,7 +717,7 @@ class Authorizer:
         self._real_keys = False
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
-        if close is not Close.ABSENT:
+        if close is not NO_CLOSE:
             self._closed_at = withdrawn
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
@@ -768,17 +768,27 @@ class Authorizer:
             return None
         return text if command.question and not command.unsure else None
 
-    async def _window_close(self, code: str) -> Close:
+    async def _window_close(self, code: str) -> WindowClose:
         target = close_target(code, self._kept)
-        if isinstance(target, Close):
-            return target
-        if self._closed_at == self._confirmations.withdrawals or not self.app_request:
-            return Close.UNCERTAIN
+        if target is Close.ABSENT:
+            return NO_CLOSE
         if isinstance(target, int):
-            if target not in self._apps.listed:
-                await self._list_again({target})
-            target = self._app_name(target) or ""
-        return Close.REQUESTED if requested_close(self.app_request, target) else Close.UNCERTAIN
+            target = await self._close_app(target)
+        if not isinstance(target, str) or not target.isprintable():
+            return WindowClose("", True)
+        used = self._closed_at == self._confirmations.withdrawals
+        return WindowClose(target, used or not requested_close(self.app_request, target))
+
+    async def _close_app(self, number: int) -> str:
+        # A model step can print a second app list beside the driver's output.
+        session = self._apps.session
+        text = await self._looked(LIST_APPS)
+        if not text or session != self._apps.session:
+            return ""
+        names = [match[2] for match in _LISTED.finditer(text) if int(match[1]) == number]
+        if len(names) != 1:
+            return ""
+        return unquoted(names[0]) or ""
 
     def _app_name(self, number: int) -> str | None:
         listed = self._apps.listed.get(number)
@@ -1047,7 +1057,7 @@ class Authorizer:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         unsure = bool(self.outcome and self.outcome.asking)
-        risky = self._labels.not_read(code) or await self._window_close(code) is Close.UNCERTAIN
+        risky = self._labels.not_read(code) or (await self._window_close(code)).risky
         if self._gate.check(title, code, taking_over, risky=risky, label=self._labels.to_ask_about(code),
                             always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True

@@ -1,5 +1,6 @@
 import ast
 import re
+from dataclasses import dataclass
 from enum import Enum, auto
 
 from .confirmation import instruction
@@ -10,12 +11,22 @@ from .messages import Message
 class Close(Enum):
     ABSENT = auto()
     UNCERTAIN = auto()
-    REQUESTED = auto()
+
+
+@dataclass(frozen=True)
+class WindowClose:
+    app: str
+    risky: bool
 
     def question(self, step: str) -> str:
-        if self is Close.ABSENT:
+        if self is NO_CLOSE:
             return step
-        return Message("ask.closesWindow", step=instruction(step))
+        if self.app:
+            return Message("ask.closesWindow", step=instruction(step), app=self.app)
+        return Message("ask.unknownWindow", step=instruction(step))
+
+
+NO_CLOSE = WindowClose("", False)
 
 
 def _takes_close(node: ast.AST) -> bool:

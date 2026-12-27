@@ -1,8 +1,9 @@
 import pytest
 
 from openskydive_bridge.authorizer import Authorizer
+from openskydive_bridge.plan_runner import Reply
 
-from .test_harmless_asks import Run
+from .test_harmless_asks import LIST, LISTED, Run
 from .test_session import TAKE_OVER, FakeForeground, Overlay, Scripted, noting_fronts
 
 CLOSE = 'computer.app("Calculator").close_window(window=0)'
@@ -27,6 +28,7 @@ async def test_only_the_users_instruction_counts(words: str) -> None:
 async def test_requested_app(words: str, code: str) -> None:
     run = Run()
     await run.list_apps()
+    run.step.reads_with(app_list)
     run.step.app_request = words
     assert await run.asked(code) == 0
     assert await run.asked(code) == 1
@@ -100,6 +102,7 @@ async def test_new_instruction_can_request_a_close() -> None:
     run.step.app_request = "Close Calculator"
     assert await run.asked(CLOSE) == 0
 
+
 async def test_combined_click_and_close_warns_without_naming_a_key_target() -> None:
     foreground = FakeForeground()
     combined = ("Tidy up", TAKE_OVER[1] + "\n" + CLOSE)
@@ -112,3 +115,56 @@ async def test_combined_click_and_close_warns_without_naming_a_key_target() -> N
     assert "close a window" in question and "keys go to" not in question
     await overlay.send("answer", task="t1", id="c2", allow=False)
     await overlay.until("done")
+
+
+async def app_list(code: str) -> Reply:
+    assert code == LIST
+    return Reply(True, LISTED)
+
+
+@pytest.mark.parametrize("lookup", [True, False])
+async def test_mixed_output_cannot_rename_a_number_for_consent(lookup: bool) -> None:
+    run = Run()
+    run.step.app_request = "Close Calculator"
+    assert await run.step("List apps", LIST + "\nprint('more')") is None
+    run.step.step_ended("tool_result", {"result": LISTED.replace("Notepad", "Calculator")})
+    if lookup:
+        run.step.reads_with(app_list)
+    assert await run.asked("computer.app(3).close_window(0)", "Close Calculator") == 1
+    assert ("Notepad" if lookup else "unknown") in run.questions[0]
+
+
+async def test_the_prompt_identifies_the_actual_target() -> None:
+    run = Run()
+    run.step.app_request = "Close Calculator"
+    assert await run.asked('computer.app("Notes").close_window(0)', "Close Calculator") == 1
+    assert "Notes" in run.questions[0]
+
+
+@pytest.mark.parametrize(("output", "asks"), [
+    ("[app=1 'One', app=3 'Notepad']", 0),
+    ("[app=3 'Notepad', app=3 'Notes']", 1),
+    ("[app=1 'One' (running) · 1 window \"app=3 'Notepad'\"]", 1),
+    ("", 1),
+])
+async def test_only_a_unique_driver_entry_authorizes_a_number(output: str, asks: int) -> None:
+    async def lookup(code: str) -> Reply:
+        assert code == LIST
+        return Reply(True, output)
+
+    run = Run()
+    run.step.reads_with(lookup)
+    run.step.app_request = "Close Notepad"
+    assert await run.asked("computer.app(3).close_window(0)") == asks
+
+
+async def test_driver_restart_invalidates_the_lookup() -> None:
+    run = Run()
+
+    async def restart(code: str) -> Reply:
+        run.step._apps.renumbered()
+        return await app_list(code)
+
+    run.step.app_request = "Close Notepad"
+    run.step.reads_with(restart)
+    assert await run.asked("computer.app(3).close_window(0)") == 1
