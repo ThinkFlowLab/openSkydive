@@ -35,7 +35,8 @@ class Talks(Protocol):
 class Shows(Protocol):
     def window(self) -> Window: ...
     def others(self) -> list[tuple]: ...
-    def back_to_the_page(self) -> None: ...
+    def extra_rows(self) -> tuple[bool, ...]: ...
+    def back_to_the_page(self, before: tuple[bool, ...]) -> None: ...
     def give_the_keyboard(self, control: str) -> None: ...
 
 
@@ -170,13 +171,15 @@ class Session:
         if step.keyboard_in:
             self.browser.give_the_keyboard(step.keyboard_in)
         before, others, asked = self.browser.window(), self.browser.others(), len(self.model.requests)
+        cleanup = step.opens_a_bubble and self.closes_small_windows
+        extra = self.browser.extra_rows() if cleanup else ()
         began = self.clock.now()
         for line in lines_for(step, self._last):
             self.bridge.send(line)
         ending, summary = self.ending(step.asks)
         took = self.clock.now() - began
-        if step.opens_a_bubble and self.closes_small_windows:
-            self.browser.back_to_the_page()
+        if cleanup:
+            self.browser.back_to_the_page(extra)
 
         changed: set[str] = set()
 

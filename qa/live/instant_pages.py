@@ -225,7 +225,11 @@ class Browser:
             raise RuntimeError(f"Chrome could not focus {control}: {answer}")
         self._clock.sleep(0.15)  # the browser tells the system what has the keyboard a little later
 
-    def back_to_the_page(self) -> None:
+    def extra_rows(self) -> tuple[bool, ...]:
+        window = instant._mac_front_window(self._process.pid) if platform == "darwin" else None
+        return window[4] if window else ()
+
+    def back_to_the_page(self, before: tuple[bool, ...]) -> None:
         """Clicks the page's margin, as a person would to close a small window of Chrome's."""
         page_shown = self._page_shown()
         self._devtools.ask(page_shown, "Page.bringToFront", {})
@@ -233,14 +237,14 @@ class Browser:
             self._devtools.ask(page_shown, "Input.dispatchMouseEvent", {"type": kind, "x": 5, "y": 5, "button": "left", "clickCount": 1})
 
         if platform == "darwin":
-            self._until(self._only_page_windows, "Chrome did not close its popup")
+            self._until(lambda: self._only_page_windows(before), "Chrome did not close its popup")
 
-    def _only_page_windows(self) -> bool:
+    def _only_page_windows(self, before: tuple[bool, ...]) -> bool:
         window = instant._mac_front_window(self._process.pid)
         if window is None:
             return False
         _, _, _, count, extra_rows = window
-        return count == len(self._others) + 1 and not extra_rows
+        return count == len(self._others) + 1 and extra_rows in ((), before)
 
     def others(self) -> list[tuple]:
         """What the other windows show, to see that no command reached them."""

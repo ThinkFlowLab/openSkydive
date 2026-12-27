@@ -53,7 +53,11 @@ class FakeBrowser:
     def window(self) -> Window:
         return self._windows.pop(0) if len(self._windows) > 1 else self._windows[0]
 
-    def back_to_the_page(self) -> None:
+    def extra_rows(self) -> tuple[bool, ...]:
+        return (False, True, True)
+
+    def back_to_the_page(self, before: tuple[bool, ...]) -> None:
+        assert before == (False, True, True)
         self.returned = getattr(self, "returned", 0) + 1
 
     def give_the_keyboard(self, control: str) -> None:
