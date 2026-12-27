@@ -3,7 +3,6 @@ name: release-installed
 on:
   workflow_run:
     workflows: [Build installers]
-    branches: ['v*']
     types: [completed]
   workflow_dispatch:
     inputs:

@@ -6,7 +6,6 @@ name: release-check
 on:
   workflow_run:
     workflows: [Build installers]
-    branches: ['v*']
     types: [requested]
   workflow_dispatch:
     inputs:
