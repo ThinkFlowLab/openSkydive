@@ -49,8 +49,7 @@ class DemoDesktop:
     def turn(self) -> AbstractAsyncContextManager[Any]:
         return nullcontext()
 
-    async def call(self, title: str, code: str, *, front_keys: bool = False,
-                   real_keys: str | None = None, ask_first: list[str] | None = None) -> Mapping[str, Any]:
+    async def call(self, title: str, code: str, **_options: object) -> Mapping[str, Any]:
         await asyncio.sleep(self._step_delay)
         return {"content": [{"type": "text", "text": f"Demo: nothing was clicked. Would have run:\n{code}"}], "isError": False}
 

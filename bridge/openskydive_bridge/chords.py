@@ -128,12 +128,12 @@ def read_keys(code: str) -> Pressed:
         nodes = list(ast.walk(ast.parse(code)))
     except (SyntaxError, ValueError):
         return Pressed((), frozenset(), True)
-    return _pressed_in(nodes)
-
-
-def _pressed_in(nodes: list[ast.AST]) -> Pressed:
-    calls = {id(node.func): node for node in nodes if isinstance(node, ast.Call)}
     looped = {id(node) for loop in nodes if isinstance(loop, _AGAIN) for node in ast.walk(loop)}
+    return _pressed_in(nodes, looped)
+
+
+def _pressed_in(nodes: list[ast.AST], looped: set[int]) -> Pressed:
+    calls = {id(node.func): node for node in nodes if isinstance(node, ast.Call)}
     names = _given(nodes)
     presses = [node for node in nodes if isinstance(node, ast.Attribute) and node.attr == "press_key"]
     keys = [_key_of(calls.get(id(node))) for node in presses]
