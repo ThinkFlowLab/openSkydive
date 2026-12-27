@@ -1,6 +1,8 @@
 """Open one standard directory in Finder or the XDG file manager."""
 
+import os
 import shutil
+import stat
 import subprocess
 from collections.abc import Callable
 from functools import partial
@@ -43,7 +45,54 @@ def _open(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
     return allowed() and launch([*command, str(folder) + "/"])
 
 
+def _available(platform: str, linux_tool: str) -> bool:
+    return platform == "darwin" or platform == "linux" and all(shutil.which(tool) for tool in ("xdg-user-dir", linux_tool))
+
+
 def folder_opener(platform: str) -> FolderOpener | None:
-    if platform == "darwin" or platform == "linux" and shutil.which("xdg-user-dir") and shutil.which("xdg-open"):
-        return partial(_open, platform)
-    return None
+    return partial(_open, platform) if _available(platform, "xdg-open") else None
+
+
+def latest_download(folder: Path, allowed: Callable[[], bool]) -> Path | None:
+    newest: Path | None = None
+    modified: int | None = None
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if not allowed():
+                return None
+            if entry.name.startswith(".") or entry.name.casefold().endswith((".part", ".crdownload", ".download", ".tmp")):
+                continue
+            info = entry.stat(follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            if modified is None or info.st_mtime_ns > modified:
+                newest, modified = Path(entry.path), info.st_mtime_ns
+            elif info.st_mtime_ns == modified:
+                newest = None
+    return newest
+
+
+def _reveal(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
+    if key != "downloads" or not allowed():
+        return False
+    folder = _directory(platform, key)
+    home = Path.home()
+    if folder is None or folder.resolve() != home.resolve() / folder.relative_to(home):
+        return False
+    item = latest_download(folder, allowed)
+    if item is None or not allowed():
+        return False
+    command = ["/usr/bin/open", "-R", str(item)] if platform == "darwin" else [
+        "gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
+        "--object-path", "/org/freedesktop/FileManager1", "--method", "org.freedesktop.FileManager1.ShowItems",
+        f"['{item.as_uri()}']", "",
+    ]
+    try:
+        subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=2)
+    except subprocess.SubprocessError as error:
+        raise OSError("file manager did not confirm selection") from error
+    return True
+
+
+def download_revealer(platform: str) -> FolderOpener | None:
+    return partial(_reveal, platform) if _available(platform, "gdbus") else None

@@ -407,6 +407,7 @@
     "musicNext": "Next song",
     "musicPrevious": "Previous song",
     "openFolder": "Open “{folder}”",
+    "showDownload": "Show the latest download",
     "openSite": "Open a website",
     "searchSite": "Search a website",
     "volumeKeys": "the volume keys",
@@ -518,6 +519,7 @@
     "musicNext": "Requested the next song.",
     "musicPrevious": "Requested the previous song.",
     "folderOpened": "Opening “{folder}”.",
+    "showDownload": "Showing the latest download.",
     "siteOpened": "Opening {page} in your browser.",
     "siteSearched": "Searching {site} in your browser."
   },

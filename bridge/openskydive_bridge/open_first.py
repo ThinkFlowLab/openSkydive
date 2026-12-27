@@ -341,6 +341,11 @@ def _typed_places() -> dict[tuple[str, str], str]:
 _TYPED_PLACES = _typed_places()
 
 
+def show_download(words: str) -> bool:
+    request = whole_command(words) or ""
+    return re.fullmatch(r"show (?:my |the )?(?:latest|most recent) download|显示我?(?:最近|最新)下载的文件", request.casefold()) is not None
+
+
 def known_folder(words: str) -> str | None:
     said = _OPEN.fullmatch(whole_command(words) or "")
     if not said:

@@ -302,6 +302,7 @@ class Session:
         self._appearance: Appearance | None = None
         self._player: Media | None = None
         self._open_folder: FolderOpener | None = None
+        self._downloads: FolderOpener | None = None
         self._open_page: Callable[[str], bool] | None = None
         self._weather: weather.Weather | None = None
         self._output: Callable[[], Sound] | None = None
@@ -583,22 +584,34 @@ class Session:
         if self._answers:
             self._open_folder = opener
 
+    def use_downloads(self, reveal: FolderOpener | None) -> None:
+        if self._answers:
+            self._downloads = reveal
+
     async def _folder(self, command: Command) -> bool:
+        if not self._remote_request_allowed(command):
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        if self._downloads is not None and open_first.show_download(command.text):
+            title, result = Message("step.showDownload"), Message("done.showDownload")
+            if chinese:
+                title, result = title.worded("显示最近下载的文件"), result.worded("正在显示最近下载的文件。")
+            return await self._send_folder(command, Page("downloads", title, result, chinese), self._downloads)
         opener = self._open_folder
-        if opener is None or not self._remote_request_allowed(command):
+        if opener is None:
             return False
         key = open_first.known_folder(command.text)
         if key is None:
             return False
         place = open_first.PLACES[key]
-        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         label = Message(f"folder.{key}")
         title = Message("step.openFolder", folder=label)
         result = Message("done.folderOpened", folder=label)
         if chinese:
             title, result = title.worded(f"打开{place.chinese}"), result.worded(f"正在打开{place.chinese}。")
-        destination = Page(key, title, result, chinese)
+        return await self._send_folder(command, Page(key, title, result, chinese), opener)
 
+    async def _send_folder(self, command: Command, destination: Page, opener: FolderOpener) -> bool:
         def allowed() -> bool:
             return self._instant_agent is agent and self._running() and self._local_change_allowed() and self._arbiter.free
 
