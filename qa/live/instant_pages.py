@@ -193,7 +193,7 @@ class Browser:
             raise
 
     def _open_pages(self) -> None:
-        self._devtools = DevTools(self._until(lambda: port_in(self._profile), "Chrome opened no debugging port"))
+        self._devtools = DevTools(self._until(lambda: port_in(self._profile), "The browser opened no debugging port"))
         self._others = self._until(lambda: {look["window"] for look in self._devtools.looks()}, "the first window did not open")
         # Started as a person would: Windows gives the front to a window of a program that was just started.
         self._open("--window-position=200,120", "--window-size=1000,700", *map(self._url, ("Before", "Two", "Three")))
@@ -234,7 +234,7 @@ class Browser:
         """Puts the page Two back as it was, away from its top, with this control in use."""
         answer = self._devtools.ask(self._page_shown(), "Runtime.evaluate", {"expression": f"give({json.dumps(control)})"})
         if answer.get("result", {}).get("value") is not True:
-            raise RuntimeError(f"Chrome could not focus {control}: {answer}")
+            raise RuntimeError(f"The browser could not focus {control}: {answer}")
         self._clock.sleep(0.15)  # the browser tells the system what has the keyboard a little later
 
     def extra_rows(self) -> tuple[bool, ...]:
@@ -249,7 +249,7 @@ class Browser:
             self._devtools.ask(page_shown, "Input.dispatchMouseEvent", {"type": kind, "x": 5, "y": 5, "button": "left", "clickCount": 1})
 
         if platform == "darwin":
-            self._until(lambda: self._only_page_windows(before), "Chrome did not close its popup")
+            self._until(lambda: self._only_page_windows(before), "The browser did not close its popup")
 
     def _only_page_windows(self, before: tuple[bool, ...]) -> bool:
         window = instant._mac_front_window(self._process.pid)
