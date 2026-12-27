@@ -274,7 +274,7 @@ def test_linux_observes_each_press_even_when_a_cached_window_is_supplied() -> No
     (f"0 window (new) {HI}", False),
     (f'0 window "{HI}', False),
     (f'0 window {HI}"', False),
-    (f'0 window "{HI}"', True),
+    (f'0 window {json.dumps(HI)}', True),
     (f"0 window (reports focus) {HI}, Actions: x", True),
     (f"0 window {HI}, Value: ￼, Secondary Actions: doDefault, showContextMenu", True),
     (f"0 window {HI}, Value: unrelated", False),
@@ -407,3 +407,26 @@ def test_linux_tree_selection_is_distinct_from_keyboard_focus(heading: str, focu
     app = ExpandedSibling([OTHER, HI], [OTHER], 0)
     run(words, app)
     assert [ref for _, ref in app.sent] == ([1] if allowed and words != "close this tab" else [])
+
+
+@pytest.mark.parametrize("heading", ["Menu source 3", "Popup source 3", "Interface source 3", "Application content source 3",
+                                     "Menu for window=0", "Popup for window=0", "Content for window=0"])
+def test_linux_checks_input_in_additional_headings(heading: str) -> None:
+    test_linux_refuses_incomplete_or_contradictory_window_lists(f'{heading}: "Other" (reports input)')
+
+
+@pytest.mark.parametrize("title,caption,send", [
+    ("Docs, Document: example", "Docs, Document: example", False),
+    ('"News | Wiki"', '"News | Wiki"', False),
+    ('Say "okay"', '"Say \\"okay\\""', True),
+    ("New\u2028Page", '"New\\u2028Page"', True),
+    ("First, Other", '"First, Other"', True),
+])
+def test_linux_root_name_is_separate_from_driver_fields(title: str, caption: str, send: bool) -> None:
+    class Browser(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text=f'Window 3, App: "Google-chrome"\nTree: full\n0 window {caption}, Actions: Press')
+    app = Browser([title], [title], 0)
+    step = plan("close this tab", target=replace(CHROME, title=title), scope=EveryApp(), platform="linux")
+    exec(step.code, {"computer": SimpleNamespace(app=lambda name: app)})
+    assert app.sent == ([("ctrl+w", 3)] if send else [])

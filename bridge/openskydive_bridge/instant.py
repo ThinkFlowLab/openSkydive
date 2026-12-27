@@ -698,14 +698,21 @@ def _build_cached_every_app_code(
     ])
 
 
+def _linux_title(title: str) -> str:
+    quoted = re.escape(_root_title(json.dumps(title, ensure_ascii=False)))
+    if "," in title or title.startswith(('"', "(reports focus) ")):
+        return quoted
+    return rf"(?:{quoted}|{re.escape(title)})"
+
+
 def _build_linux_code(target: Target, title: str | None, chord: str, command: Shortcut) -> str | None:
     """For Linux, whose driver has no list of windows: a read of the app names them, and the keys go to the one with ``title``."""
     if not (target.program and target.program.strip()) or title is None:
         return None
     sent = json.dumps(MARKER_SENT)
     accessible = target.program.replace("-", " ").title()
-    name = re.escape(title)
-    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\(reports focus\) )?(?:"{name}"|{name})(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
+    name = _linux_title(title)
+    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\(reports focus\) )?{name}(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
     recheck = [
         "current, reported = windows()",
         "if matching(current) != found or reported.difference(found):",
@@ -719,11 +726,14 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         f"app = computer.app({json.dumps(target.program)})",
         "def windows():",
         "    try:",
-        "        lines = app.read(view='tree', full=True).text.splitlines()",
+        "        lines = app.read(view='tree', full=True).text.split(chr(10))",
         "    except ComputerUseError as error:",
         "        if (error.code, error.target, error.effect) != ('element_not_found', 'application', 'none'):",
         "            raise",
         "        return {}, set()",
+        f"    supplements = [line.rsplit(chr(34), 1)[-1] for line in lines if line.startswith({_SUPPLEMENTS!r})]",
+        "    if any('current' in flags or 'reports input' in flags for flags in supplements):",
+        "        return None, set()",
         "    if 'Tree: unavailable' in lines:",
         "        index = lines.index('Tree: unavailable') + 1",
         "        if index < len(lines) and '(current, not expanded); window=' in lines[index] and lines[index] in lines[:index-1]:",
