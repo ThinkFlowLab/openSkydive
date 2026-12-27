@@ -244,7 +244,9 @@ async def _run(args, redactor: Redactor) -> None:
         print(encode_reply(step, redactor.scrub), file=events, flush=True)
 
     # First of all, so that what follows, the slow imports of the agent, is time this read gets before a command.
-    runs_commands = None if args.fake else ReadAhead(command_apps_reader())
+    runs_commands = None if args.fake else command_apps_reader()
+    if runs_commands is not None and (args.confirm_all or not args.no_confirm):  # only Safe mode reads the apps
+        runs_commands = ReadAhead(runs_commands)
     one_session = _one_session(args)
     plan_access = PlanAccess(write, time.time)
     agent = _agent(args, one_session, plan_access)

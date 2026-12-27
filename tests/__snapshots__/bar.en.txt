@@ -5138,9 +5138,14 @@ data-chip: Collapse · K1
 - E1 (in E1; what would run is not shown here)
 + E1 — E1
 
-## ask.overwrite, panel
+## ask.typesPassword, panel
 (as before, but)
 - E1 — E1
++ Type a password into the field E1 in E1
+
+## ask.overwrite, panel
+(as before, but)
+- Type a password into the field E1 in E1
 + Overwrite existing content
 
 ## ask.overwriteAt, panel
@@ -5564,10 +5569,17 @@ data-chip: Expand · K1
 + title: E1 — E1
 + E1 — E1
 
-## ask.overwrite, pill
+## ask.typesPassword, pill
 (as before, but)
 - title: E1 — E1
 - E1 — E1
++ title: Type a password into the field E1 in E1
++ Type a password into the field E1 in E1
+
+## ask.overwrite, pill
+(as before, but)
+- title: Type a password into the field E1 in E1
+- Type a password into the field E1 in E1
 + title: Overwrite existing content
 + Overwrite existing content
 
@@ -6674,11 +6686,16 @@ data-chip: Collapse · K1
 + 
 + E1
 
-## done.notCleared
+## done.clickedUnasked
 (as before, but)
 - E1
 - 
 - E1
++ A step may have clicked E1 (text on the screen), which was not planned. Look at the app.
+
+## done.notCleared
+(as before, but)
+- A step may have clicked E1 (text on the screen), which was not planned. Look at the app.
 + openSkydive could not confirm that the computer-use driver ended what this task's code left running. If the computer does something you did not ask for, press Stop, or quit and restart openSkydive.
 
 ## done.withheld

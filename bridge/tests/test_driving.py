@@ -3,6 +3,8 @@
 import asyncio
 import json
 
+import pytest
+
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.protocol import Event, StepAnswer, encode_reply, parse_command
 from openskydive_bridge.redact import Redactor
@@ -59,7 +61,7 @@ class Desk:
 
 
 class NoModel:
-    """The app's own agent, which a driven task must never call."""
+    """The app's own agent, which a driven task must never call. It has no model to judge a step (test_driving_judged.py)."""
 
     called = False
 

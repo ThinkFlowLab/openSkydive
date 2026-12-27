@@ -249,6 +249,13 @@ def test_a_toggle_click_must_be_checked_by_its_new_state():
     assert read_plan(app, FORM).steps[0].element == 14
 
 
+def test_only_a_step_said_not_to_be_risky_is_harmless():
+    """Left out, the model has not judged it: Safe mode then still asks about a command."""
+    for said, harmless in (({}, False), ({"risky": False}, True), ({"risky": True}, False)):
+        plan = {"app": "Safari", "steps": [step(element=8, label="Name", expect={"kind": "none"}, **said)]}
+        assert read_plan(plan, FORM).steps[0].harmless is harmless, said
+
+
 def test_typing_into_a_password_field_needs_the_users_yes():
     typed = read_plan({"app": "Safari", "steps": [
         {"kind": "type", "title": "Type the password", "element": 10, "label": "Password", "text": "x",

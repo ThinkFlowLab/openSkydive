@@ -3221,6 +3221,14 @@ mod tests {
     }
 
     #[test]
+    fn normal_mode_is_the_default_and_safe_mode_asks() {
+        let args = |settings: &Settings| invocation_for(settings, std::path::Path::new("/bridge"), false, false).args;
+        assert!(args(&Settings::default()).iter().any(|arg| arg == "--no-confirm"));
+        let safe = Settings { confirm_risky: true, ..Settings::default() };
+        assert!(!args(&safe).iter().any(|arg| arg == "--no-confirm"));
+    }
+
+    #[test]
     fn the_bridge_is_not_told_at_launch_whether_to_work_in_the_background() {
         // Each task says so with its mode (the overlay's Background mode), not the bridge's environment.
         let invocation = invocation_for(&Settings::default(), std::path::Path::new("/bridge"), false, false);

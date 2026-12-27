@@ -9,6 +9,7 @@ from .test_session import Overlay, SteerableScript
 FORM = 'Window 0, App: "Form".\nTree: full\n'
 BUTTONS = "\t12 button 保存 | 13 button 提交 | 14 button 发送 | 18 button 覆盖\n"
 CLICKS = {"save": 12, "submit": 13, "send": 14, "overwrite": 18, "replace": 19}
+GATE = "Press it?"  # the gate's own question about a button that sends or submits: the check's names the action
 # Steps that store a click and use it later, in the same worker.
 APP = 'app = computer.app("Form")\n'
 STORED = {"keep_send": APP + "press = app.element(14).click", "define_send": APP + "def press():\n    app.element(14).click()",
@@ -44,14 +45,15 @@ async def run(request, changes, *trees, click="", before="", whole=None, allow=T
         await press(click)
         return "ok"
 
-    overlay, answered = Overlay(SteerableScript(script), confirm=False), 0
+    overlay, answered = Overlay(SteerableScript(script), confirm=True), 0
 
     async def answer_until(done):
         nonlocal answered
         while not done():
             cards = overlay.of("confirm")
             if len(cards) > answered:
-                await overlay.send("answer", task="t", id=cards[answered].fields["id"], allow=allow)
+                await overlay.send("answer", task="t", id=cards[answered].fields["id"],
+                                   allow=cards[answered].fields["question"] == GATE or allow)
                 answered += 1
             await asyncio.sleep(0.002)
 
@@ -65,7 +67,8 @@ async def run(request, changes, *trees, click="", before="", whole=None, allow=T
                 await overlay.send("follow_up", task="t", text=change, steer=True)
             ready.set()
             await answer_until(overlay.session._worker.done)
-        return overlay.events[-1].type, notes, [card.fields["question"] for card in overlay.of("confirm")]
+        return overlay.events[-1].type, notes, [
+            card.fields["question"] for card in overlay.of("confirm") if card.fields["question"] != GATE]
     finally:
         await overlay.session.close()
 

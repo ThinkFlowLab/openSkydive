@@ -163,8 +163,9 @@ class Desktop(Protocol):
     # Optional, off without it: ``quick_clicks``, what a click says so that the driver does less after it
     # (driver_options.plan_quick_clicks; PlanRun._unseen and _quick say which clicks).
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
+    # harmless: the model said that it is not (passed only then).
     # quick marks a plan-generated click or final checked window key.
-    async def act(self, title: str, code: str, *, risky: bool = False,
+    async def act(self, title: str, code: str, *, risky: bool = False, harmless: bool = False,
                   ready: Callable[[], Awaitable[None]] | None = None, quick: bool = False) -> Reply | str | Held:
         """Ask the bridge, then (only on a yes, not paused or steered meanwhile) await ``ready`` and run it."""
         ...
@@ -777,7 +778,7 @@ class PlanRun:
         if step.kind == "key" and step.text and unreadable_chord(step.text):
             # The user is asked about keys this cannot read: the question shows them, as they will be sent.
             title = f"{title}: press {step.text!r} as written"
-        options: dict = {"risky": True} if risky else {}
+        options: dict = {"risky": True} if risky else {"harmless": True} if step.harmless else {}
         if ready is not None:
             options["ready"] = ready
         if quick:

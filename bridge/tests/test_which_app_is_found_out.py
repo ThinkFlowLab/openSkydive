@@ -12,6 +12,7 @@ import pytest
 
 from openskydive_bridge import authorizer
 from openskydive_bridge.arbiter import pause_button, stop
+from openskydive_bridge.first_look import look_code
 from openskydive_bridge.plan_runner import PlanRun, Reply
 from openskydive_bridge.real_agent import RealAgent
 from openskydive_bridge.runs_commands import MAY_HAVE_MOVED, Apps
@@ -47,7 +48,7 @@ class Stuck(Fake):
 async def computer(tmp_path):  # async: it lets go before the loop waits for its threads
     made = []
 
-    def build(terminal=False, processes=(), windows=(), front=FOLDER, stuck=True, **more):
+    def build(terminal=False, processes=(), windows=(), front=FOLDER, stuck=True, safe=True, **more):
         others = [Window(700 + one.pid, one.pid, "Other", f"Other {one.pid}") for one in OTHERS]
         fake = Stuck(tmp_path, [EXPLORER, NOTEPAD, *CALCULATOR, *OTHERS, *(TERMINAL if terminal else []), *processes],
                      [DESKTOP, FOLDER, NOTE, SUM, *others, *([SHELL] if terminal else []), *windows], front,
@@ -57,7 +58,7 @@ async def computer(tmp_path):  # async: it lets go before the loop waits for its
         made.append(fake)
         apps = WindowsApps(fake, [])
         apps._scan_start_menu = lambda: fake.go_on.wait(WAIT)  # noqa: SLF001
-        run = Run(apps, confirm=False)
+        run = Run(apps, confirm=safe)
         run.computer = apps
         return run
 
@@ -76,6 +77,8 @@ async def listed(run):
 @pytest.mark.parametrize("name", TASKS)
 async def test_each_task_goes_on_at_once_while_the_other_programs_take_30_seconds_to_read(computer, name, terminal):
     run = await listed(computer(terminal))
+    looks_with(run, lambda code: (True, EVERY))
+    run.step.app_request = name
     for code in TASKS[name][0]:
         began = time.monotonic()
         assert await go(run, code, name) is None
@@ -116,6 +119,12 @@ async def test_keys_to_the_app_in_front_need_that_app_only(computer):
 
 # --- the app is found out ---------------------------------------------------------------------------------------------
 
+def read_before(run, *apps):
+    """The model was shown these apps, so none is read anew before it types there (test_password_questions has the rest)."""
+    for app in apps:
+        run.step._secrets.saw(f'Window 0, App: "{app}"\nTree: full\n1 text Hello\n')  # noqa: SLF001
+
+
 def looks_with(run, shown, told=lambda number: {1: "explorer", 3: "notepad", 11: "计算器"}.get(number)):
     looks = []
 
@@ -135,9 +144,11 @@ def looks_with(run, shown, told=lambda number: {1: "explorer", 3: "notepad", 11:
 async def test_a_number_of_the_task_before_is_looked_up_and_the_step_runs(computer, name, terminal):
     run = computer(terminal)
     looks = looks_with(run, lambda code: (True, EVERY))
+    read_before(run, "explorer", "notepad", "计算器")
+    run.step.app_request = name
     for code in TASKS[name][0]:
         assert await go(run, code, name) is None
-    assert run.questions == [] and looks == [LIST] * (name not in ("open Notepad", "close Calculator"))
+    assert run.questions == [] and looks == [LIST] * (name != "open Notepad")  # before a close: which app it is
 
 
 @pytest.mark.parametrize("told, answer", [
@@ -184,6 +195,34 @@ async def test_a_closed_terminal_under_any_name_is_asked_about(computer, kind, w
     run.computer._system._kinds["warp.exe"] = kind  # noqa: SLF001
     looks_with(run, opened(run, Process(95, 10, "warp.exe"), Window(950, 95, window_class, "~"), "Warp Preview"))
     assert await run.asked('computer.app("Warp Preview").type_text("dir")') == 1
+
+
+PLACES = {  # by the name it opens with: its window, and the app the driver shows for it
+    "place:downloads": (Window(960, 10, "CabinetWClass", "下载"), "文件资源管理器"),
+    "place:settings-wifi": (Window(961, 80, "ApplicationFrameWindow", "设置"), "设置")}
+
+
+@pytest.mark.parametrize("safe", [False, True], ids=["normal mode", "safe mode"])
+@pytest.mark.parametrize("held", [False, True], ids=["named again", "kept in a variable"])
+@pytest.mark.parametrize("place, act, normal, asks", [
+    ("place:downloads", 'press_key("Delete")', 0, 1),
+    ("place:downloads", 'press_key("Return")', 0, 1),  # it may start a program
+    ("place:downloads", 'press_key("shift+delete")', 1, 1),
+    ("place:settings-wifi", 'press_key("Tab")', 0, 0),
+    ("place:settings-wifi", 'type_text("Wi-Fi")', 0, 0)])
+async def test_a_place_opened_by_its_fixed_name_is_asked_about_as_the_app_that_shows_it(
+        computer, place, act, normal, asks, held, safe):
+    """No list of apps has the name of a place: its window tells the app. Opening it asks nothing."""
+    window, app = PLACES[place]
+    run = computer(windows=[window], stuck=False, safe=safe)
+    shown = f'Window 0: "{window.title}", App: "{app}"; computer.app(\'instance:0A:1\').read(window=0).\nTree: full\n\t3 list item a.txt\n'
+    looks_with(run, lambda code: (True, shown))
+    assert await run.step("Open it", look_code(place)) is None
+    run.step.step_ended("tool_result", {"result": shown})
+    assert run.questions == []
+    code = f"app.{act}" if held else f'computer.app("{place}").{act}'
+    assert await run.step("Go on", code) is None
+    assert len(run.questions) == (asks if safe else normal)
 
 
 # --- what is left -----------------------------------------------------------------------------------------------------
@@ -299,6 +338,7 @@ async def test_after_three_steps_not_run_the_model_is_told_to_say_so_and_the_per
 async def test_a_step_not_run_is_done_by_the_same_app_under_another_name_and_ends_with_a_new_instruction(computer):
     run = await listed(computer())
     looks_with(run, lambda code: (False, "Error: no such app"))
+    read_before(run, "计算器")
     assert (await run.step("Add", 'computer.app("Rechner").type_text("1")')).startswith("Not run: openSkydive could not read")
     assert run.step.not_done()
     assert await go(run, f'computer.app("计算器").type_text("1")') is None
@@ -337,6 +377,7 @@ async def test_an_app_seen_and_closed_since_is_looked_at_again(computer, before,
     system = run.computer._system  # noqa: SLF001
     looks = looks_with(run, lambda code: (False, "Error: it is closed"))
     run.step.saw(shown("Foo Term", "me@desk"))
+    read_before(run, "Foo Term")
     code = 'computer.app("Foo Term").type_text("dir\\n")'
     if before == "typed into":
         assert await run.asked(code) == 1 and looks == []
@@ -385,13 +426,14 @@ async def test_an_app_the_driver_shows_under_another_name_is_read_once(computer)
                                                 "computer.app('instance:0A:1').read(window=0).\nTree: full\n\t3 text\n"))
     for _ in range(3):
         assert await run.asked('computer.app("Calculator").type_text("1")') == 0
-    assert looks == ['computer.app(\'Calculator\').read(view="image")']
+    assert looks == ['computer.app(\'Calculator\').read(view="image")',
+                     'computer.app("calculator").read(view="tree", full=True)']  # whether it has a field for a password
 
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
 async def test_an_open_app_under_another_name_is_not_waited_for(computer, monkeypatch, terminal):
-    """Its window was there before the look, so no command line of its own can be about to start. Nor is a tree read,
-    which would change what the driver tells the model as new."""
+    """Its window was there before the look, so no command line of its own can be about to start. Its tree is read
+    once, for a field for a password: that changes what the driver tells the model as new, so never again."""
     run = computer(terminal)
     looks = looks_with(run, lambda code: (True, 'Window 0: "计算器", App: "计算器"; '
                                                 "computer.app('instance:0A:1').read(window=0).\n"))
@@ -399,7 +441,8 @@ async def test_an_open_app_under_another_name_is_not_waited_for(computer, monkey
         began = time.monotonic()
         assert await run.asked('computer.app("Calculator").type_text("1")') == 0
         assert time.monotonic() - began < QUICK
-    assert looks == ['computer.app(\'Calculator\').read(view="image")']
+    assert looks == ['computer.app(\'Calculator\').read(view="image")',
+                     'computer.app("calculator").read(view="tree", full=True)']  # whether it has a field for a password
 
 
 async def test_an_app_that_cannot_be_read_is_told_as_that(computer):
@@ -411,6 +454,7 @@ async def test_an_app_that_cannot_be_read_is_told_as_that(computer):
 
 async def test_a_number_ends_when_the_connection_resets_the_worker_by_itself(computer):
     run, resets = await listed(computer()), []
+    read_before(run, "notepad")
     assert await go(run, 'computer.app(3).type_text("1")') is None
 
     async def look(code):
@@ -461,7 +505,7 @@ async def test_the_task_does_not_end_as_done_with_a_step_that_was_never_sent(the
         for code in then:
             assert await authorize("Write the note", code) is None
         return "All done"
-    overlay = Overlay(Scripted(run), confirm=False)
+    overlay = Overlay(Scripted(run), confirm=True)
     overlay.session._runs_commands = lambda: Apps(hosts=frozenset({"code"}))  # noqa: SLF001
     await overlay.start()
     await overlay.until(ends)

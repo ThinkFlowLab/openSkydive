@@ -10,6 +10,7 @@ from PIL import Image
 from openskydive_bridge import authorizer as authorizer_module
 from openskydive_bridge import driver_options
 from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE, quick_element_click
+from openskydive_bridge.code_apps import Reading
 from openskydive_bridge.gate import Gate, takes_over_input
 from openskydive_bridge.jiuwen_agent import JiuwenAgent, ToolkitDesktop
 from openskydive_bridge.plan_runner import PlanRun, PlanState, Reply
@@ -333,9 +334,9 @@ async def test_the_plans_word_is_kept_when_the_step_is_judged_again_after_a_wait
     found = [None, object(), None, None]  # the first look, the one after the wait, and both looks of the second time
     looks = []
 
-    async def runs_command(code):
+    async def runs_command(code, asked=False):
         looks.append(code)
-        return object(), found[len(looks) - 1]
+        return Reading(code, [], {}, {}), found[len(looks) - 1]
 
     authorizer._commands = SimpleNamespace(allowed=lambda *_: None, sends=lambda reading: False)
     authorizer._runs_command = runs_command

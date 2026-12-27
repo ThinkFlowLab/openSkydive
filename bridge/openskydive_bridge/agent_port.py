@@ -36,6 +36,8 @@ class AgentPort(Protocol):
 # It may also have ``clear()``: awaited at a stop, with or without a task going, to reset what runs the agent's
 # code (the default agent: the driver's worker, code_loop.Worker).
 # It may also have ``hold_changed(event, by)``: told of each "paused" and "resumed" of its run, and what did it.
+# It may also have ``judge``: ``await judge(question) -> str`` asks its model one question beside the work, with nothing of
+# the conversation. None (or no such attribute): it has no model that can be asked so (ask_first.py).
 # It may also have ``aloud(answer, failure) -> str``: what cloud voice says once its run ended by itself, "" for nothing.
 # One of the two is "". Without the method the answer is said, and a failure is not.
 # It may also have ``warm()``: called once when the bridge starts, to get ready before the first task without

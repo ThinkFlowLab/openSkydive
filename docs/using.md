@@ -6,8 +6,8 @@
 
 | Mode | What happens |
 | --- | --- |
-| Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
-| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. On Windows an [instant command](#instant-commands-no-model-call) uses the real keyboard without that question, because you gave the command yourself. |
+| Act | The agent does the task. It brings the app it works in to the front, so you see what it does. When it asks first is up to [Normal or Safe mode](#normal-and-safe-mode). |
+| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, asks first in Safe mode and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. On Windows an [instant command](#instant-commands-no-model-call) uses the real keyboard without that question, because you gave the command yourself. |
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
 | Guide | The agent shows you each step to do yourself. It circles spots on your main screen. For a spot on another screen it draws no circle, and the step says so. |
 
@@ -49,29 +49,84 @@ from the Microsoft Store or is File Explorer, else by the name Task Manager show
 app, 200 characters per note. The check before risky steps never reads notes, and the agent is told that
 notes change no confirmation. *Never send notes* keeps them stored and sends none.
 
+### Normal and Safe mode
+
+Pick one in Settings → Privacy and safety. A choice you saved before stays as it was.
+
+- **Normal mode** (the default) does what you asked without asking again, also when it sends, pays, moves a file to
+  the Trash or the Recycle Bin, or **runs a command in a terminal or the Run dialog**. It still asks before it deletes
+  something for good, before it pays when you did not say both how much and to whom, and before it types a password. On
+  Windows it also asks once before the agent presses a shortcut with Ctrl or Alt, such as Ctrl+S, on your keyboard in the
+  app in front; Background and Private mode do not. openSkydive knows the shortcuts
+  that delete files for good, such as Shift+Delete. For the rest it asks the task's own model: once about the task, while
+  the agent plans its first step, and, unless the answer is that the task would never do either, again before each step
+  that clicks or types. A payment goes without a question only when the amount, with its currency, and the whole name of
+  the payee stand in your last words and in the window it works in, which openSkydive reads once more right before, and
+  the step does nothing but that one click or key. A name with letters or another word right beside it may be part of a
+  longer one, so it asks then too: "Pay $50 to Ben" is clear to it, "Send Ben $50" is not. Asking is what it falls back
+  on: no answer means it asks you, and so does a step whose effect cannot be seen, because its code cannot be read or
+  because it clicks a point or presses a key in an app whose text is not known or too long to send. When something was
+  clicked or typed in a window since it was read, openSkydive reads it again before it judges the next step there, and
+  asks you when that fails. The model can still miss one. With no model to ask, as with a brain that runs over a live
+  connection, openSkydive asks as in Safe mode.
+- **Safe mode** asks as well before a step that looks like sending, deleting or paying, before input that may run a
+  command unless the agent says it is harmless, before a step that takes over the real mouse and keyboard, and each time
+  repeated clicking starts.
+
+**Passwords** are treated the same in both modes. Before it types a password to sign in with, openSkydive reads the
+window, asks with the names of the app and the field but without the password, and reads the window again after your yes.
+Every other field for a password or a code is yours to type, also when you gave the text in your request: a code, a PIN, a
+payment password, a new password, a password in a window of the system that openSkydive knows, and one in a window that
+cannot be read whole or that has a button for sending, deleting or paying. The agent then asks you to type it, and to say
+when to go on. A step that does more than type the password into one named field is not run. A field that is not marked as
+one, and whose name does not say so, may not be recognized.
+
+Known problem: in a web page the password may not arrive in the field, although you agreed and the step was sent. Look at
+the field before you sign in, and type the password yourself if it is empty.
+
+Before it first types into an app that it has not seen yet, openSkydive reads the window for such a field,
+unless the step names a field that it knows. An app that is not open yet is opened in one step and typed into in the next.
+
+A task that [another agent](mcp.md) hands over follows the same choice. For one that it drives itself, your
+model judges each step in the same way, but your own words are not known: every step judged to pay is asked about. In
+Private mode those steps are not sent to your model, and openSkydive asks as in Safe mode.
+
+When an app itself asks whether to save your changes or replace a file, and you did not say which, the agent is told to
+leave that window to you, in both modes. openSkydive also refuses a press on such a button when it recognizes the
+question on screen. It does not recognize one answered with a key or by a click at a point, and does not check the steps of a task that
+another agent drives.
+
+In Normal mode, if a step may have clicked something that was not planned, the task goes on and says so at the end. In
+Safe mode it pauses. In both modes, touching the mouse or keyboard pauses as [Modes](#modes) says, Esc Esc stops, and
+Private mode holds.
+
 ### How sure is "asks first"?
 
-For most apps, openSkydive judges whether a step is risky from the words the agent uses to describe it and from the keys it presses. This
-catches most risky steps and misses some. Overwriting a file and closing without saving count as risky; a button that says
+This is about Safe mode, except where it says otherwise. For most apps, openSkydive judges whether a step is risky
+from the words the agent uses to describe it and from the keys it presses. This catches most risky steps and misses some. Overwriting a file and closing without saving count as risky; a button that says
 only Replace does not, as in find and replace. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
-every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
-that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
+every click or keystroke*. With it on, every step that changes anything waits for you. On macOS and Windows, a save,
+submit or send that an edit request does not name asks as well.
 
-With risk checks on, openSkydive asks before a direct window close. A request such as “Close Calculator” or
+In Safe mode, openSkydive asks before a direct window close. A request such as “Close Calculator” or
 “关闭计算器” permits one direct close of that app. If openSkydive cannot match the app to your request, it asks.
-The setting to ask before every step still applies.
+In Normal mode it closes the window without asking, and a question that the app itself then shows is left to you as
+described above. The setting to ask before every step still applies.
 
-With *Ask before sending, deleting or paying* on, openSkydive asks before each step that uses a shortcut in
+In Safe mode, openSkydive also asks before each step that uses a shortcut in
 [`RISKY_CHORDS`](../bridge/openskydive_bridge/chords.py). Examples include Ctrl+Enter to send, Cmd+W to close a tab,
 Alt+F4 to close a window and Shift+Delete to delete. The question names the shortcut and warns if it may run more than
-once. You may also see a question when Ctrl+Enter would insert a new line in your app.
+once. You may also see a question when Ctrl+Enter would insert a new line in your app. Normal mode asks only about those
+that delete for good: Shift+Delete, Shift+Backspace, and the shortcuts that empty the Trash.
 
 If the model computes a restricted shortcut during a step, driver patch 0071 blocks it unless you approved that shortcut
-for the step. The agent can request approval by spelling out the shortcut in a separate step. With an earlier driver,
-openSkydive asks before a step whose keys it cannot identify.
+for the step. In Normal mode that holds for the shortcuts that delete for good. The agent can request approval by spelling
+out the shortcut in a separate step. With an earlier driver, Safe mode asks before a step whose keys openSkydive cannot
+identify.
 
-Some shortcuts depend on the app or the menu. The shortcut check excludes Ctrl+D, Win+L, Cmd+Option+Backspace,
-Ctrl+Shift+H, Cmd+Shift+H and sequences such as Alt+F followed by C. Other checks can still ask about these steps.
+Some shortcuts depend on the app or the menu. The shortcut check excludes Ctrl+D, Win+L, Ctrl+Shift+H, Cmd+Shift+H and
+sequences such as Alt+F followed by C, and it counts Cmd+Option+Backspace only where the Finder gets it.
+Other checks can still ask about these steps.
 
 A click at a point, as on a page drawn as one picture, has no button name to go by. Before a step that clicks at a point,
 openSkydive reads the text there, or up to 24 pixels beside it, on your computer. It asks when that text names something
@@ -84,8 +139,9 @@ risky, such as a price. It does not ask in these cases:
 - The last pictures the agent was given do not show that window, or there was a separate one for each of several windows.
 - An earlier click of the same step changes the text.
 
-Input to an app that runs what it is given as a command does not depend on those words, and has no switch. openSkydive
-asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
+Input to an app that runs what it is given as a command does not depend on those words. In Normal mode it is not asked
+about, unless it may delete for good or make such a payment. In Safe mode, unless the agent says that the
+command is harmless and the question could show all of it, openSkydive asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
 while its terminal pane is open), Script Editor and Automator on macOS, and the Run dialog and PowerShell ISE on
 Windows. The question shows the whole typed command, and **Allow** stays greyed out until all of it was on screen. For text from
 the clipboard, a dropped file or a Run button, it says that it cannot show what would run. It does not ask again for the
@@ -111,9 +167,10 @@ except in a terminal; other shortcuts that may do more than edit or move still a
 On Linux, several lines are pasted into a terminal only when the question showed all of them and you allowed it. Some
 terminal programs run each line as soon as it arrives, and openSkydive cannot stop that midway; the question says so.
 
-On Windows and Linux, search boxes and launchers ask only about what is typed or pasted into them. File Explorer on
+In Safe mode on Windows and Linux, search boxes and launchers ask only about what is typed or pasted into them. File Explorer on
 Windows does so while its address bar, one of its menus or one of its dialogs is open. Otherwise it asks only
-about keys that may delete or start a file, undo something or open a menu, so making and naming a folder does not ask,
+about keys that may delete or start a file, undo something
+or open a menu, so making and naming a folder does not ask,
 and neither does Ctrl+L, which only goes to the address bar: what is typed there does.
 Not covered: Spotlight, a terminal inside a web page or a remote desktop, an app that runs code typed into its own
 window without a terminal (such as IDLE, RStudio or a database tool), and opening a script file by double-clicking it.
@@ -358,6 +415,6 @@ On Windows, Chrome and Edge show a small window of their own after `bookmark thi
 
 On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window comes to the front just before it is sent, nothing is pressed and the request goes to the model. openSkydive allows exactly that shortcut for that one step, outside the step's code, so a step that a model writes cannot ask for it. In Private mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` these requests go to the model.
 
-A Windows app such as Calculator does not take Enter, Esc, the arrow keys or shortcuts that are sent to its window either. When a step of the agent presses one there while the app is in front, it goes through the real keyboard in the same way, in Private mode too: it is pressed once, after a last look that the app is still in front. Letters and digits are still sent to the window. In Background mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` every key is, so such an app still does nothing with Enter or Esc there.
+A Windows app such as Calculator does not take Enter, Esc, the arrow keys or shortcuts that are sent to its window either. When a step of the agent presses one there while the app is in front, it goes through the real keyboard in the same way, in Private mode too: it is pressed once, after a last look that the app is still in front. For Enter, Esc and the arrow keys this changes nothing about what is asked first. A shortcut with Ctrl or Alt is asked about first, in [both modes](#normal-and-safe-mode). Letters and digits are still sent to the window. In Background mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` every key is, so such an app still does nothing with Enter or Esc there.
 
 Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. In Guide it presses and scrolls nothing and tells you what to do yourself. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

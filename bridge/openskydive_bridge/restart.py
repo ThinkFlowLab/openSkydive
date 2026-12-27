@@ -269,6 +269,9 @@ def _in_function(code: str) -> str:
             + "\n_openskydive_names()\ndel _openskydive_names")
 
 
+LIST_NAMES = _in_function(OPENING_LIST)  # the running apps with all their names
+
+
 def _names_code(platform: str = sys.platform) -> str:
     """The listing that goes with a name no app answers to: the running apps, then the closed ones; on Linux also when
     it is not sure that these are closed."""
@@ -417,7 +420,7 @@ class Refresher:
         """Whether one running app with an open window has this name, so that a read by it opens nothing."""
         from .first_look import running_apps
 
-        result = await self._listing("before_new_read", code=_in_function(OPENING_LIST))
+        result = await self._listing("before_new_read", code=LIST_NAMES)
         if result is None or getattr(result, "isError", False):
             return False
         wanted = name.strip().casefold()

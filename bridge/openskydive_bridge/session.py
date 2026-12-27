@@ -19,6 +19,7 @@ from .agent_port import AgentPort, OnEvent
 from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
+from .ask_first import EARLIER, AskFirst
 from . import close_app, open_first
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
@@ -28,6 +29,7 @@ from .foreground import BringsWindows, Foreground, Shower, while_wanted
 from .gate import Decision, Gate
 from .languages import language as picked_language
 from .messages import Message
+from .password_fields import without_passwords
 from .page_focus import PageFocus
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
@@ -289,6 +291,7 @@ class Session:
         # The words of the last task, typed or said, once it ended by itself with its answer: a sentence said while it
         # ran may follow it (live_voice). "" after a stop, a failure, a driven task or a task that never began.
         self._last_request = ""
+        self._asked_in: tuple[str, list[str]] = "", []  # the conversation asked in last, and its newest requests
         self._requests: list[str] = [""]  # the words of the newest task and of every change it took, typed or said
         self._asked_for = ""  # the words of the task being begun
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
@@ -336,6 +339,8 @@ class Session:
         try:
             if command.type == "private_mode":
                 self._private = True
+                if self._driver is not None and self._authorize is not None and self._authorize.ask_first is not None:
+                    self._authorize.ask_first.without_model()
                 if self._brain_must_stop():
                     self._arbiter.signal(stop())
             elif self._running() and self._run.task == command.task:
@@ -413,11 +418,11 @@ class Session:
             await self._instant_agent.close()
 
     def _outcome(self, text: str) -> TaskOutcome | None:
-        # These checks parse macOS accessibility roles and Calculator's two-line display.
-        if self._mode != "act" or sys.platform != "darwin":
+        if self._mode != "act" or sys.platform not in ("darwin", "win32"):
             return None
         app = self._scope.name if isinstance(self._scope, OneApp) else None
-        return TaskOutcome(text, app)
+        # The checks of the result parse macOS accessibility roles and Calculator's two-line display.
+        return TaskOutcome(text, app, results=sys.platform == "darwin")
 
     def _take_mode(self, command: Command) -> None:
         self._mode = command.mode
@@ -797,6 +802,8 @@ class Session:
             if self._mode == "act" and not self._background:
                 authorize.bring_forward_with(self._show)
             self._say_model()
+            if authorize.ask_first is not None:
+                authorize.ask_first.begin()
             authorize.undo = self._undo_for(self._agent)  # from here it is the agent's request
             return await self._agent.run(self._request(command, self._with_recaps(command)), conversation_id, on_event, authorize)
 
@@ -844,7 +851,10 @@ class Session:
         """Check the result against the request and every change to it."""
         authorize = self._authorize
         authorize.app_request, authorize.app_blocker = words, ""
-        if authorize.outcome is None:  # not on macOS, or not in Act mode: nothing is checked
+        authorize.app_question.heard(words)
+        if authorize.ask_first is not None:
+            authorize.ask_first.heard(without_passwords(words, self._requests))
+        if authorize.outcome is None:  # on Linux, or not in Act mode: nothing is checked
             return
         authorize.outcome = authorize.outcome.after(words)
         authorize.save = (TextEditSave.requested(self._mode, words) if authorize.save is None else
@@ -1043,6 +1053,7 @@ class Session:
 
     async def _forget_what_was_read(self, private: bool) -> None:
         """The driver of the app's agent is kept between tasks, with the windows they read: it begins anew."""
+        self._asked_in = "", []
         chosen = getattr(self._agent, "private_mode", None)
         if callable(chosen):
             await chosen(private)
@@ -1598,6 +1609,8 @@ class Session:
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
         authorize.undo = self._undo_for(agent)
+        if self._mode == "act":
+            authorize.ask_first = self._ask_first(self._conversations[task], asked_for, authorize)
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         authorize.first_task = first_task
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
@@ -1606,6 +1619,7 @@ class Session:
             return
         if self._mode == "act" and asked_for:
             authorize.app_request = asked_for
+            authorize.app_question.heard(asked_for)
             authorize.outcome = self._outcome(asked_for)
             if authorize.outcome:
                 outcome = authorize.outcome
@@ -1623,10 +1637,27 @@ class Session:
         run.say("thinking")
         if self._driver is None and self._instant_agent is None:
             self._say_model()
+        if authorize.ask_first is not None and self._instant_agent is None:
+            authorize.ask_first.begin()  # beside the model's first call, so the first step need not wait for it
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
         self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
+
+    def _ask_first(self, conversation: str, asked_for: str, authorize: Authorizer) -> AskFirst:
+        """What judges this task's steps, told what the user asked for before it in the same conversation."""
+        if self._asked_in[0] != conversation:
+            self._asked_in = conversation, []
+        earlier = self._asked_in[1]
+        # A task another agent drives (MCP) has no model of the user's, but for this. In Private mode it has none at all.
+        unshared = self._driver is not None and not self._every_app_shown()
+        judge = None if self._brain_stopped or unshared else getattr(self._agent, "judge", None)
+        asked_for = without_passwords(asked_for)
+        judges = AskFirst(judge, asked_for, earlier, lambda text: authorize.hides(authorize.scrub(text)))
+        if asked_for:
+            earlier.append(asked_for)
+            del earlier[:-EARLIER]
+        return judges
 
     def _undo_for(self, agent: AgentPort) -> UndoLog | None:
         """Where this run keeps what it types over: anew for each request that may act. A command without a model types
@@ -1760,7 +1791,7 @@ class Session:
             run.done(summary)
             if not stopped and not ended_before and run.ended and self._run is run:
                 self._last_request = run.asked_for  # ended by itself, with its answer
-                finished, result = True, summary
+                finished, result = True, run.hidden(run.noted(summary))
         finally:
             authorize.ended(stopped)
             authorize.undo = None  # only the session has the record now, and forgets it in time

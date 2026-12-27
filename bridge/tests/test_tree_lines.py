@@ -17,7 +17,7 @@ from openskydive_bridge.plan_steps import (
     read_plan,
     words_of,
 )
-from openskydive_bridge.tree_lines import Element, elements_on, shared_role
+from openskydive_bridge.tree_lines import Element, elements_on, pieces_on, shared_role
 
 from .test_plan_runner import instant, press
 from .test_plan_runner import plan as calculator_plan
@@ -291,3 +291,14 @@ async def test_run_plan_presses_keys_that_stand_in_a_row():
     desktop = InRows("never", None)
     outcome = await PlanRun(desktop, sleep=instant)(calculator_plan(press(9, "7", "7"), press(10, "8", "78")))
     assert [number for number, _, _ in desktop.clicked] == [9, 10] and outcome.complete, outcome.text
+
+
+@pytest.mark.parametrize("line, head, pieces", [
+    ("9 button 7 | 10 button 8", "", [(9, "9 button 7"), (10, "10 button 8")]),
+    ("9 checkbox Rush | none | 10 button Yes | No", "", [(9, "9 checkbox Rush | none"), (10, "10 button Yes | No")]),
+    ("Row 1: Bob | (column unknown) 10 button Delete", "Row 1: ", [(10, "(column unknown) 10 button Delete")]),
+    ("Item [element 10]: container Bob | 11 button X", "", [(10, "Item [element 10]: container Bob"), (11, "11 button X")]),
+    ("Price | none", "", []),
+])
+def test_each_element_of_a_line_has_all_that_stands_from_there_to_the_next(line, head, pieces):
+    assert pieces_on(line) == (head, pieces)

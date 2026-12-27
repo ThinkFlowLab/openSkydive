@@ -83,6 +83,24 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (3 dollars by default) per bridge run.
+- **The check for deleting and paying** asks the task model's provider beside the work, in both modes. It sends your
+  words for the task and the last ones before it in the conversation, and for a step that clicks or types also its
+  title, its code, the code of earlier steps that it uses, the text of the app it works in and what was typed just
+  before. Where that app is not on record, it is read once more. Nothing of a step that may type into a password or
+  code field is sent, nor of a later step that uses such a step's code, and what was typed there is taken out of later
+  titles, code, screen text, questions and logs while the task runs; it is kept in memory only. A password that
+  openSkydive recognizes in your words ("the password is ...") is taken out of them before they are sent for this
+  check; one said in another way ("X is my password") may not be recognized. In Private mode none of this is sent. The
+  steps of a task that another agent drives through MCP are sent in the same way, without what that agent said of the
+  task, and only in Act and Background: in Private mode none is, and turning it on during such a task ends the sending
+  for the rest of that task and takes back a question that waits for its answer. Nothing is sent when no such model is
+  set up.
+- **A password that you give in a request** is part of your words. openSkydive types it for you only
+  after you agreed, in both modes ([more](using.md#normal-and-safe-mode)). Said with Cloud voice on, it goes as sound to the voice
+  provider. Said or typed, it goes to the task model's provider, with your request, with the code of the step that
+  types it, and again with later requests in the same conversation. On your computer it stays in plain text in the
+  history, unless that is off or the task ran in Private mode, and in the computer-use driver's own log, in Private
+  mode too. Both are described below. To keep it out of all of these, do not give it: type it yourself.
 - **My language**, when you pick one in Settings → Appearance, goes only to providers you already use: its name with
   each request to the task model's provider (and to the Qwen brain), and a language hint to GPT Realtime, OpenRouter
   or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes
@@ -201,7 +219,8 @@ Forecasts come from the Norwegian Meteorological Institute (MET Norway) under
 - **Windows and Linux** have no permission for openSkydive to request for reading the screen, clicking or typing. On
   Windows, voice depends on the microphone settings of the system.
 
-To ask before a command runs, openSkydive reads on your computer which apps are installed and running, and which of
+To ask before a command runs (in Safe mode, and in Normal mode only for a step the agent marks as deleting for good or
+paying), openSkydive reads on your computer which apps are installed and running, and which of
 them have a command-line session: once when it starts, and before each step that sends input. That list is not kept or
 sent. The question shows the app's name and the command, with known keys removed. With Cloud voice on, its provider can
 get these words as it does any other question's: to read them out, and to let you answer by voice.
@@ -361,7 +380,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   through a socket on 127.0.0.1. Whatever they get also goes to their own model provider. Of a task any agent
   started, every connected agent gets the step titles, the question a step waits on, why the task paused, and the
   summary or failure. Step titles and reasons are written from what is on your screen, so they can name what is
-  there. An agent that drives also gets the screenshots and text its own steps return. openSkydive's MCP server
+  there. An agent that drives also gets the screenshots and text its own steps return, and the text that openSkydive
+  read of the same app right before a step to check it. Those checks go to your own task model's provider, as said above.
+  openSkydive's MCP server
   takes keys and paths out of those titles, questions, reasons, summaries and failures, but only the paths: a
   path in your user folder becomes `~` plus the rest (`~/Documents/Q3 report.pdf` still names the folder and
   file), and any other path keeps its last part (`…/plan.txt`). Your name anywhere else, such as in a window

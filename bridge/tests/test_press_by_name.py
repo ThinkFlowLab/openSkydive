@@ -269,7 +269,7 @@ def test_control_is_what_the_tree_says():
 
 @pytest.mark.asyncio
 async def test_a_step_that_only_an_agent_can_put_another_way_goes_to_it(monkeypatch):
-    async def unread(self, code):
+    async def unread(self, code, asked=False):
         return None, authorizer.APPS_NOT_READ
 
     monkeypatch.setattr(authorizer.Authorizer, "_runs_command", unread)

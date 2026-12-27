@@ -61,7 +61,7 @@ class Changing(Calculator):
         found = element_reply(self.tree(), number)
         return None if found is None else found.splitlines()[2].split(" ", 1)[1]
 
-    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+    async def act(self, title: str, code: str, *, risky: bool = False, harmless: bool = False, ready=None):
         self.acts += 1
         self.log.append(("act", code))
         self.risky.append(risky)
@@ -306,7 +306,7 @@ async def test_a_question_the_gate_asks_on_its_own_is_followed_by_a_fresh_look()
     desktop = Changing("never", None)
     act = desktop.act
 
-    async def gate_asks(title, code, *, risky=False, ready=None):
+    async def gate_asks(title, code, *, risky=False, harmless=False, ready=None):
         if f".element({EIGHT})." in code:
             clock.now += 2.0
             desktop.to, desktop.changed = f"{EIGHT} button Pay +¥30", True
@@ -502,7 +502,7 @@ async def test_a_reset_of_the_driver_after_a_rename_still_hands_back_the_new_num
     desktop = Changing("before_check", FOXTROT)
     act = desktop.act
 
-    async def reset_after_the_first(title, code, *, risky=False, ready=None):
+    async def reset_after_the_first(title, code, *, risky=False, harmless=False, ready=None):
         reply = await act(title, code, risky=risky, ready=ready)
         watch.current = False  # the driver's worker was reset: the numbers are new at the next read
         return reply
@@ -549,7 +549,7 @@ def computes(desktop: Changing, result: str, element: int = 9) -> None:
     """Pressing the element shows a result the plan did not enter, so a check of it may end the task."""
     act = desktop.act
 
-    async def pressed(title, code, *, risky=False, ready=None):
+    async def pressed(title, code, *, risky=False, harmless=False, ready=None):
         reply = await act(title, code, risky=risky, ready=ready)
         if f".element({element})." in code:
             desktop.display = result
@@ -785,7 +785,7 @@ async def test_numbers_of_an_earlier_driver_session_are_not_looked_at_again():
         desktop, watch = Changing("never", f"{EIGHT} button Delete all"), Watch()
         act = desktop.act
 
-        async def acted(title, code, *, risky=False, ready=None, act=act, desktop=desktop, watch=watch):
+        async def acted(title, code, *, risky=False, harmless=False, ready=None, act=act, desktop=desktop, watch=watch):
             reply = await act(title, code, risky=risky, ready=ready)
             if f".element({EIGHT})." in code:
                 watch.current, desktop.changed = False, True  # the driver starts anew: 10 is another button now
@@ -819,7 +819,7 @@ async def test_a_press_whose_answer_never_came_is_looked_at_too():
     desktop = Changing("at_click", FOXTROT)
     act = desktop.act
 
-    async def unanswered(title, code, *, risky=False, ready=None):
+    async def unanswered(title, code, *, risky=False, harmless=False, ready=None):
         await act(title, code, risky=risky, ready=ready)
         if f".element({EIGHT})." in code:
             raise TimeoutError
@@ -854,7 +854,7 @@ async def test_a_press_found_unchanged_before_the_next_step_is_not_held_to_a_cha
     desktop = Changing("never", to)
     act = desktop.act
 
-    async def acted(title, code, *, risky=False, ready=None):
+    async def acted(title, code, *, risky=False, harmless=False, ready=None):
         reply = await act(title, code, risky=risky, ready=ready)
         if ".element(9)." in code:
             desktop.changed, desktop.display = True, "56"
@@ -880,7 +880,7 @@ class TwoRenamed(Changing):
         tree = super().tree()
         return tree.replace("9 button 7 ", f"9 {self.nine} ") if self.nine_changed else tree
 
-    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+    async def act(self, title: str, code: str, *, risky: bool = False, harmless: bool = False, ready=None):
         reply = await super().act(title, code, risky=risky, ready=ready)
         if ".element(9)." in code:
             self.nine_changed = True
@@ -920,7 +920,7 @@ class Cells(Changing):
         super().__init__(*args, **kwargs)
         self.extra = ROWS
 
-    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+    async def act(self, title: str, code: str, *, risky: bool = False, harmless: bool = False, ready=None):
         reply = await super().act(title, code, risky=risky, ready=ready)
         if f".element({PAID})." in code:
             self.extra = ROWS.replace("51 cell Now", "51 cell Now | 52 cell Sent")
@@ -947,7 +947,7 @@ async def test_a_plan_whose_own_time_ran_out_at_a_press_gives_the_tree_it_has():
     desktop = Changing("never", None)
     act = desktop.act
 
-    async def hang(title, code, *, risky=False, ready=None):
+    async def hang(title, code, *, risky=False, harmless=False, ready=None):
         if f".element({EIGHT})." in code:
             if ready is not None:
                 await ready()

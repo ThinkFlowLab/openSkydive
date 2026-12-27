@@ -187,6 +187,8 @@ pub struct Settings {
     pub mic_on: bool,
     /// Dictation listens again after each task of the person's.
     pub keep_listening: bool,
+    /// Safe mode: ask before each step that sends, deletes or pays. Off is Normal mode, the default, which does what the
+    /// person said without asking, commands included, except deleting for good and paying what they did not name.
     pub confirm_risky: bool,
     /// Ask before every step that clicks or types, not only the ones that look risky.
     pub confirm_all: bool,
@@ -321,7 +323,7 @@ impl Default for Settings {
             mode: OverlayMode::default(),
             mic_on: true,
             keep_listening: false,
-            confirm_risky: true,
+            confirm_risky: false,
             confirm_all: false,
             pause_on_input: true,
             voice_approvals: true,
@@ -932,9 +934,9 @@ mod tests {
     }
 
     #[test]
-    fn defaults_have_the_mic_on_and_confirmations_on() {
+    fn defaults_have_the_mic_on_and_normal_mode() {
         let settings = Settings::default();
-        assert!(settings.mic_on && settings.confirm_risky && settings.keep_history);
+        assert!(settings.mic_on && !settings.confirm_risky && settings.keep_history);
         assert!(!settings.mcp_enabled && !settings.private_mode);
         assert!(!settings.confirm_all);
         assert!(settings.pause_on_input);
@@ -1383,6 +1385,13 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_to_be_asked_in_an_older_file_is_kept() {
+        for (file, asks) in [(r#"{"confirmRisky":true}"#, true), (r#"{"confirmRisky":false}"#, false), ("{}", false)] {
+            assert_eq!(serde_json::from_str::<Settings>(file).unwrap().confirm_risky, asks, "{file}");
+        }
+    }
+
+    #[test]
     fn a_voices_name_is_the_one_in_the_file() {
         use VoiceSource::{AsrChat, Dictation, Gemini, GptLive, OpenAi, OpenRouter, Qwen};
         for source in [Dictation, Gemini, OpenAi, OpenRouter, Qwen, GptLive, AsrChat] {
@@ -1404,6 +1413,7 @@ mod tests {
             model: ModelRef::parse("ollama/qwen3-vl").unwrap(),
             private_mode: true,
             private_app: Some("Mail".into()),
+            confirm_risky: true,
             confirm_all: true,
             keep_history: false,
             mic_on: false,
@@ -2170,7 +2180,7 @@ mod tests {
         let before = Settings::default();
         let changed = [
             Settings {
-                confirm_risky: false,
+                confirm_risky: true,
                 ..before.clone()
             },
             Settings {

@@ -283,6 +283,11 @@ class JiuwenAgent(RealAgent):
     def _record_local(self, tool: str, record: dict) -> None:
         self._run_log.mark(tool, **record)
 
+    @property
+    def judge(self):
+        """None with a realtime brain: its connection takes the task's own turns only."""
+        return None if live_brain.chosen(self._env) else super().judge
+
     def _build(self):
         # A live brain replaces the configured provider, including its credential requirements.
         settings = None if live_brain.chosen(self._env) else from_env(self._env)
@@ -401,14 +406,15 @@ class JiuwenAgent(RealAgent):
                               fast_keys=driver_options.plan_fast_keys(self._env),
                               asks=self._part("asks", None))
 
-    async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
+    async def _gated(self, title: str, code: str, *, risky: bool = False, harmless: bool = False,
+                     always_ask: bool = False,
                      repeat: object | None = None, probe: bool = False, preview: str | None = None,
                      screen_text: list[str] | None = None, target: str | None = None,
                      quick: bool = False, bridge_owned: bool = False, names: dict | None = None) -> str | None:
         """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about.
 
-        ``risky`` (a run_plan step marked or found risky), ``always_ask`` and ``repeat``
-        (watch_and_click's one question, asked even with confirmations off, and its later clicks),
+        ``risky`` (a run_plan step marked or found risky), ``harmless`` (one marked as not), ``always_ask`` and ``repeat``
+        (watch_and_click's one question, asked in Safe mode, and its later clicks),
         ``probe`` (whether the code could run at all, asking nothing), ``quick`` (run_plan's own click or key with
         no picture after it), ``bridge_owned`` (static bridge-generated Instant steps allowed to pass
         ``observe="none"``), ``preview``, ``screen_text`` and ``target`` (what the area mode shows with its
@@ -421,7 +427,7 @@ class JiuwenAgent(RealAgent):
         if self.steered():
             return STEERED_NOTE
         options: dict = {name: True for name, value in
-                         (("risky", risky), ("always_ask", always_ask), ("probe", probe), ("quick", quick),
+                         (("risky", risky), ("harmless", harmless), ("always_ask", always_ask), ("probe", probe), ("quick", quick),
                           ("bridge_owned", bridge_owned)) if value}
         options |= {name: value for name, value in
                     (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target),
@@ -504,10 +510,11 @@ class ToolkitDesktop:
         self._saw = saw or (lambda text: None)  # the labels in what a read shows, for the bridge's gate
         self._saw_element = saw_element or self._saw  # a read of one element, known by its code: its words only
 
-    async def act(self, title: str, code: str, *, risky: bool = False, ready=None,
+    async def act(self, title: str, code: str, *, risky: bool = False, harmless: bool = False, ready=None,
                   quick: bool = False) -> Reply | str | Held:
         holds = self._holds()
-        note = await self._authorize(title, code, risky=risky, **({"quick": True} if quick else {}))
+        note = await self._authorize(title, code, risky=risky, **({"harmless": True} if harmless else {}),
+                                     **({"quick": True} if quick else {}))
         if self._steered():
             self._undispatched()
             return HELD  # a new instruction came while asked about: the plan stops at this boundary

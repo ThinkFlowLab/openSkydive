@@ -215,7 +215,7 @@ async def test_edit_does_not_authorize_saving():
         assert "Not run" in await authorize("完成编辑", "save_button = app.element(12)\nsave_button.click()")
         return "结束"
 
-    overlay = Overlay(Scripted(script), confirm=False)
+    overlay = Overlay(Scripted(script), confirm=True)
     try:
         await overlay.send("start", task="t", text="把备注替换为巴黎", mode="act")
         await overlay.until("confirm")
@@ -301,7 +301,7 @@ async def test_overwrite_button_needs_a_clear_confirmation(label):
         await authorize("完成编辑", "app.element(12).click()")
         return "结束"
 
-    overlay = Overlay(Scripted(script), confirm=False)
+    overlay = Overlay(Scripted(script), confirm=True)
     try:
         await overlay.send("start", task="t", text="修改备注并保存", mode="act")
         await overlay.until("confirm")
@@ -710,6 +710,16 @@ async def test_other_platforms_do_not_use_mac_tree_rules(monkeypatch, platform):
     monkeypatch.setattr(sys, "platform", platform)
     assert "AXPress" not in mode_preamble("act")
     assert (await replay(ADD, 'App: "Calculator"\nTree: full\n1 entry Value: 85'))[0] == "done"
+
+
+async def test_windows_checks_the_actions_but_no_fields_and_sums(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    form = 'App: "Form"\nTree: full\n5 edit 城市, Value: 纽约\n12 button 保存'
+    ended, notes = await replay("把城市改成青岛，不要保存", form, code="app.element(12).click()")
+    assert ended == "failed" and "did not request save" in notes[0]
+    assert (await replay("把城市改成青岛，不要保存", form))[0] == "done"  # what the field shows is not judged
 
 
 @pytest.mark.parametrize("window", ["加法计算器", "加法窗口"])

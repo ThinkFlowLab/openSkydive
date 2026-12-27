@@ -42,6 +42,7 @@ MAC = Apps(commands=names(["Terminal", "com.apple.Terminal", "Script Editor", "�
 WINDOWS = Apps(commands=names(["Windows Terminal", "Run", "powershell"]), launchers=names(["SearchHost"]),
                others=names(["Notepad"]), front_name="Notepad", run_keys=frozenset({chord("win+r"), chord("alt+f2")}))
 TERMINAL_OPEN = replace(MAC, open=True)
+TAKES_OVER = "Take over your mouse and keyboard to look up the folder?"  # the gate's own question, about no command
 
 
 class Steps:
@@ -49,7 +50,7 @@ class Steps:
 
     def __init__(self, element: str, scope=EveryApp(), confirm=True, apps=MAC):
         self.apps = apps
-        self.authorize, _, self.questions = authorizer_for(runs_commands=lambda: self.apps)
+        self.authorize, _, self.questions = authorizer_for(confirm=confirm, runs_commands=lambda: self.apps)
         self.authorize._gate = Gate("act", scope, confirm=confirm)  # noqa: SLF001
         self._bindings = Bindings()
         tree = f"Element 7:\nTree: full\n7 {element}\n9 {element}\n"
@@ -147,12 +148,8 @@ async def test_the_question_shows_the_command_and_not_the_models_title():
         'Run in Terminal: "rm -rf ~/Work⏎"?']
 
 
-async def test_a_command_is_asked_about_with_confirmations_off():
-    assert await asked('computer.app("Terminal").type_text("ls\\n")', confirm=False)
-
-
 async def test_every_command_is_asked_about():
-    steps = in_terminal(confirm=False)
+    steps = in_terminal(confirm=True)
     for name in ("a", "b", "b"):
         await steps.step("Run it", f'computer.app("Terminal").type_text("ls {name}\\n")')
     assert len(steps.questions) == 3
@@ -165,7 +162,7 @@ async def test_every_command_is_asked_about():
 ])
 async def test_a_command_sent_another_way_is_asked_about(before, code):
     assert await asked(code, before=before)
-    assert await asked(code, before=before, confirm=False)
+    assert await asked(code, before=before, confirm=True)
 
 
 async def test_a_text_the_code_makes_is_said_to_be_missing():
@@ -240,38 +237,37 @@ async def test_an_enter_after_a_pause_is_asked_about():
 
 @pytest.mark.parametrize("app", ["Script Editor", "脚本编辑器"])
 async def test_a_script_typed_into_script_editor_is_asked_about(app):
-    assert await asked(f'computer.app("{app}").type_text("do shell script \\"ls\\"")', confirm=False) == [
+    assert await asked(f'computer.app("{app}").type_text("do shell script \\"ls\\"")', confirm=True) == [
         f'Run in {app}: "do shell script "ls""?']
 
 
 async def test_the_run_button_of_script_editor_is_asked_about():
     code = 'computer.app("Script Editor").element(7).click()'
-    assert await asked(code, element="button Run", title="Run it", confirm=False) == [
+    assert await asked(code, element="button Run", title="Run it", confirm=True) == [
         "Run it (in Script Editor, which can run commands; what would run is not shown here)?"]
-    assert await asked(code, element="text area Script", confirm=False) == []  # only puts the cursor there
+    assert await asked(code, element="text area Script", confirm=True) == []  # only puts the cursor there
 
 
 async def test_a_command_in_the_windows_run_dialog_is_asked_about():
     code = 'computer.app("Run").type_text("cmd /c del x\\n")'
-    assert await asked(code, apps=WINDOWS, confirm=False) == ['Run in Run: "cmd /c del x⏎"?']
+    assert await asked(code, apps=WINDOWS, confirm=True) == ['Run in Run: "cmd /c del x⏎"?']
 
 
 @pytest.mark.parametrize("keys", ["Win+R", "super+r", "Alt+F2"])
 async def test_the_run_dialog_opened_and_typed_into_in_one_step_is_asked_about(keys):
     code = f'computer.app("Notepad").press_key("{keys}")\ncomputer.app("Notepad").type_text("calc\\n")'
-    assert await asked(code, apps=WINDOWS, confirm=False)
+    assert await asked(code, apps=WINDOWS, confirm=True)
 
 
 async def test_a_launcher_is_asked_about_for_typing_only():
-    assert await asked('computer.app("SearchHost").type_text("cmd")', apps=WINDOWS, confirm=False)
+    assert await asked('computer.app("SearchHost").type_text("cmd")', apps=WINDOWS, confirm=True)
     assert await asked('computer.app("SearchHost").element(7).click()', element="button Best match", apps=WINDOWS,
-                       confirm=False) == []
+                       confirm=True) == []
 
 
-@pytest.mark.parametrize("confirm", [True, False])
-async def test_other_input_of_the_same_step_stays_in_the_question(confirm):
+async def test_other_input_of_the_same_step_stays_in_the_question():
     """The command's own words must not hide that the step also deletes a note."""
-    steps = Steps("button Delete", confirm=confirm)
+    steps = Steps("button Delete", confirm=True)
     await steps.step("Delete the note and list the files",
                      'computer.app("Notes").element(7).click()\ncomputer.app("Terminal").type_text("ls\\n")')
     assert steps.questions == ['Delete the note and list the files — Run in Terminal: "ls⏎"?']
@@ -291,7 +287,7 @@ FILE, SHELL = 'computer.app("Finder").point((5, 5), window=0)', 'computer.app("T
 
 async def test_pasted_text_is_asked_about_and_shown():
     for code in ('computer.app("Terminal").paste("rm x\\n")', 'computer.app("Terminal").element(7).paste("rm x\\n")'):
-        assert await asked(code, confirm=False) == ['Run in Terminal: "rm x⏎"?']
+        assert await asked(code, confirm=True) == ['Run in Terminal: "rm x⏎"?']
 
 
 async def test_text_that_may_be_pasted_is_asked_about_and_shown(monkeypatch):
@@ -300,7 +296,7 @@ async def test_text_that_may_be_pasted_is_asked_about_and_shown(monkeypatch):
         for more in ({}, {"element": 7}, {"element": 7, "replace": True}):
             code = live_brain.translate("type", {"app": 1, "title": "Go on", "text": text, "enter": True, **more}, None)["code"]
             code = code.replace("computer.app(1)", 'computer.app("Terminal")')
-            assert ".paste(" in code and await asked(code, confirm=False) == [f'Run in Terminal: "{text}⏎"?']
+            assert ".paste(" in code and await asked(code, confirm=True) == [f'Run in Terminal: "{text}⏎"?']
 
 
 @pytest.mark.parametrize("was, now", [
@@ -312,7 +308,7 @@ async def test_only_the_bridges_own_way_to_enter_a_text_is_shown_as_one_text(mon
     assert was in own and typed_text.as_typed(own) == "app.type_text('rm x')"
     other = own.replace(was, now)
     assert typed_text.as_typed(other) == other
-    asks = await asked('app = other = computer.app("Terminal")\n' + other, confirm=False)
+    asks = await asked('app = other = computer.app("Terminal")\n' + other, confirm=True)
     assert len(asks) == 1 and asks[0] != 'Run in Terminal: "rm x"?'
 
 
@@ -371,7 +367,7 @@ async def test_one_yes_covers_a_text_and_the_lines_pasted_after_it(monkeypatch):
 @pytest.mark.parametrize("keys", ["cmd+v", "Ctrl+Shift+V", "shift+Insert"])
 async def test_a_paste_shortcut_is_asked_about_and_says_its_text_is_not_shown(keys, monkeypatch):
     monkeypatch.setattr(authorizer, "sys", SimpleNamespace(platform="darwin"))
-    assert await asked(f'computer.app("Terminal").press_key("{keys}")', confirm=False) == [
+    assert await asked(f'computer.app("Terminal").press_key("{keys}")', confirm=True) == [
         f"Press {keys} in Terminal and paste text that is not shown here?"]
 
 
@@ -382,7 +378,7 @@ async def test_a_paste_shortcut_is_asked_about_and_says_its_text_is_not_shown(ke
 async def test_a_click_that_may_run_something_is_asked_about(app, element):
     apps = replace(MAC, commands=MAC.commands | names(["Automator"]))
     assert await asked(f'computer.app("{app}").element(7).click()', element=element, title="Go on", apps=apps,
-                       confirm=False) == [f"Go on (in {app}, {UNSEEN})?"]
+                       confirm=True) == [f"Go on (in {app}, {UNSEEN})?"]
 
 
 @pytest.mark.parametrize("code", [
@@ -392,15 +388,15 @@ async def test_a_click_that_may_run_something_is_asked_about(app, element):
     f"computer.begin_drag({FILE}).move_and_observe({SHELL}, app=computer.app('Finder'))",
 ])
 async def test_text_or_a_file_dragged_into_a_terminal_is_asked_about(code):
-    assert await asked(code, element="text area", title="Move the file", apps=FINDER, confirm=False)
+    assert await asked(code, element="text area", title="Move the file", apps=FINDER, confirm=True)
 
 
 async def test_a_drag_to_a_bare_place_of_the_screen_which_may_be_the_terminals_is_not_run():
-    assert await asked_or_not_run(f"computer.drag({FILE}, (900, 40))", apps=FINDER, confirm=False) == NOT_NAMED
+    assert await asked_or_not_run(f"computer.drag({FILE}, (900, 40))", apps=FINDER, confirm=True) == NOT_NAMED
 
 
 async def test_a_drag_begun_in_an_earlier_step_is_asked_about_when_it_reaches_the_terminal():
-    steps = Steps("text area", apps=FINDER, confirm=False)
+    steps = Steps("text area", apps=FINDER, confirm=True)
     await steps.step("Pick it up", f"g = computer.begin_drag({FILE})")
     before = len(steps.questions)
     await steps.step("Move it", f"g.move_to({SHELL})")
@@ -412,7 +408,7 @@ async def test_a_drag_within_other_apps_is_not_asked_about_beside_an_open_termin
     for code in (f"computer.drag({FILE}, {note})", f"g = computer.begin_drag({FILE})\ng.move_to({note})\ng.release()",
                  'computer.app("Notes").drag((1, 1), (5, 5))',
                  'g = computer.app("Notes").begin_drag((1, 1))\ng.move_to((5, 5))\ng.release()'):
-        questions = await asked(code, title="Move the file", apps=FINDER, confirm=False)
+        questions = await asked(code, title="Move the file", apps=FINDER, confirm=True)
         assert not any("command" in question for question in questions), code
 
 
@@ -430,7 +426,7 @@ AWAY = replace(MAC, others=names(["Notes", "TextEdit", "Finder"]), hosts=names([
     (CLICK, "print(computer.app('Terminal').read())\ncomputer.type_text('ls\\n')"),
 ])
 async def test_keys_through_computer_are_asked_about_when_a_terminal_may_be_in_front(before, code):
-    assert await asked(code, before=before, element="button Go", apps=AWAY, confirm=False)
+    assert await asked(code, before=before, element="button Go", apps=AWAY, confirm=True)
 
 
 @pytest.mark.parametrize("before, code", [
@@ -441,12 +437,12 @@ async def test_keys_through_computer_are_asked_about_when_a_terminal_may_be_in_f
 ])
 async def test_keys_after_something_that_may_bring_a_terminal_to_the_front_are_not_run_in_the_same_step(before, code):
     """The person could not tell where they would go either. In a step of their own the app in front is known."""
-    assert await asked_or_not_run(code, before=before, element="button Go", apps=AWAY, confirm=False) == MAY_HAVE_MOVED
+    assert await asked_or_not_run(code, before=before, element="button Go", apps=AWAY, confirm=True) == MAY_HAVE_MOVED
 
 
 async def test_keys_through_computer_after_a_click_into_the_text_are_not():
     code = "computer.click(target=computer.app('Notes').element(7))\ncomputer.type_text('Milk')"
-    assert await asked(code, element="text area Note", apps=AWAY, confirm=False) == []
+    assert await asked(code, element="text area Note", apps=AWAY, confirm=True) == [TAKES_OVER]
 
 
 @pytest.mark.parametrize("opens", [
@@ -455,14 +451,14 @@ async def test_keys_through_computer_after_a_click_into_the_text_are_not():
 async def test_text_after_something_that_may_open_a_pane_in_a_developer_tool_is_not_run_in_the_same_step(opens):
     before = 'app = computer.app("Code")'
     assert await asked_or_not_run(f'{opens}\napp.type_text("rm x\\n")', before=before, element="button Terminal",
-                                  apps=AWAY, confirm=False) == MAY_HAVE_MOVED
+                                  apps=AWAY, confirm=True) == MAY_HAVE_MOVED
     for quiet in ('app.type_text("x = 1")', 'app.press_key("cmd+a")\napp.type_text("x = 1")', opens):
-        assert await asked(quiet, before=before, element="button Terminal", apps=AWAY, confirm=False) == [], quiet
+        assert await asked(quiet, before=before, element="button Terminal", apps=AWAY, confirm=True) == [], quiet
 
 
 async def test_the_key_that_opens_the_pane_and_the_text_typed_into_it_are_asked_about():
     assert await asked('app.press_key("ctrl+`")\napp.type_text("rm x\\n")', before='app = computer.app("Code")',
-                       element="button Terminal", apps=AWAY, confirm=False)
+                       element="button Terminal", apps=AWAY, confirm=True)
 
 
 @pytest.mark.parametrize("before, code", [
@@ -474,7 +470,7 @@ async def test_the_key_that_opens_the_pane_and_the_text_typed_into_it_are_asked_
     ("", 'a = []\ndef add(l):\n    l.append(computer.app("Terminal"))\nadd(a)\na[-1].type_text("ls")'),
 ])
 async def test_a_terminal_reached_through_a_default_a_key_or_another_name_is_asked_about(before, code):
-    assert await asked(code, before=before, confirm=False)
+    assert await asked(code, before=before, confirm=True)
 
 
 PUTS = ["[a.append(x) for x in [{}]]", "any(a.append(x) for x in [{}])", "add = a.append\nadd({})",
@@ -486,7 +482,7 @@ PUTS = ["[a.append(x) for x in [{}]]", "any(a.append(x) for x in [{}])", "add = 
 @pytest.mark.parametrize("put", PUTS)
 async def test_a_command_put_into_a_list_is_never_shown_as_the_one_that_was_there(put):
     """The step's own check refuses some of these forms (code_check); this one must not count on it."""
-    steps = in_terminal(confirm=False)
+    steps = in_terminal(confirm=True)
     code = f'{BOUND}\na = ["ls\\n"]\n{put.format(chr(34) + "rm x" + chr(34))}\napp.type_text(a[-1])'
     assert await steps.authorize("Do it", code) is None
     [question] = steps.questions
@@ -495,7 +491,7 @@ async def test_a_command_put_into_a_list_is_never_shown_as_the_one_that_was_ther
 
 @pytest.mark.parametrize("put", PUTS)
 async def test_a_terminal_put_into_a_list_is_asked_about(put):
-    steps = in_terminal(confirm=False)
+    steps = in_terminal(confirm=True)
     added = put.format("computer.app('Terminal')")
     await steps.authorize("Do it", f'a = [computer.app("Notes")]\n{added}\na[-1].type_text("ls")')
     assert steps.questions
@@ -504,23 +500,23 @@ async def test_a_terminal_put_into_a_list_is_asked_about(put):
 @pytest.mark.parametrize("button", ["right", "middle"])
 async def test_a_click_that_may_paste_or_open_a_menu_is_asked_about_in_the_text_too(button):
     code = f'computer.app("Terminal").element(7).click(button="{button}")'
-    assert await asked(code, element="text area shell", confirm=False)
+    assert await asked(code, element="text area shell", confirm=True)
 
 
 async def test_the_question_names_a_drop_that_comes_before_the_enter():
     code = f'computer.drag({FILE}, {SHELL})\ncomputer.app("Terminal").press_key("Enter")'
-    [question] = await asked(code, apps=FINDER, confirm=False)
+    [question] = await asked(code, apps=FINDER, confirm=True)
     assert "what a click or a drop runs there, which is not shown here" in question
 
 
 async def test_what_goes_to_two_apps_is_not_shown_as_one_command():
     code = 'computer.app("Terminal").type_text("rm ")\ncomputer.app("Script Editor").type_text("x")'
-    assert await asked(code, confirm=False) == ['Run in Terminal: "rm "; then in Script Editor: "x"?']
+    assert await asked(code, confirm=True) == ['Run in Terminal: "rm "; then in Script Editor: "x"?']
 
 
 async def test_a_paste_between_two_texts_is_shown_where_it_is():
     code = f'{BOUND}\napp.type_text("rm ")\napp.press_key("cmd+v")\napp.type_text(" x")'
-    [question] = await asked(code, confirm=False)
+    [question] = await asked(code, confirm=True)
     assert question.index('"rm "') < question.index("cannot be shown") < question.index('" x"')
 
 
@@ -530,7 +526,7 @@ async def test_a_paste_between_two_texts_is_shown_where_it_is():
     f'{BOUND}\nif app:\n    app.type_text("a")\nelse:\n    app.type_text("b")',
 ])
 async def test_texts_the_code_may_type_in_another_order_are_not_shown_as_one_command(code):
-    [question] = await asked(code, confirm=False)
+    [question] = await asked(code, confirm=True)
     assert question.startswith('Run in Terminal: "a", "b"')
     assert question.endswith("(the code decides which of these run, how often and in what order)?")
 
@@ -545,7 +541,7 @@ async def test_the_enter_after_an_agreed_command_counts_only_where_the_command_i
 
 
 async def test_the_enter_is_asked_about_after_a_command_that_may_be_there_in_part():
-    steps = in_terminal(confirm=False)
+    steps = in_terminal(confirm=True)
     await steps.step("Type it", 'computer.app("Terminal").type_text("rm -rf /tmp/x")', worked=False)
     await steps.step("Run it", 'computer.app("Terminal").press_key("Enter")')
     assert len(steps.questions) == 2
@@ -555,7 +551,7 @@ async def test_the_enter_is_asked_about_after_a_command_that_may_be_there_in_par
 
 async def test_a_step_is_not_run_when_the_apps_take_too_long_to_read(monkeypatch):
     monkeypatch.setattr(authorizer, "READ_APPS_S", 0.05)
-    steps = Steps("text area Note", confirm=False)
+    steps = Steps("text area Note", confirm=True)
 
     def slow():
         time.sleep(0.4)
@@ -568,7 +564,7 @@ async def test_a_step_is_not_run_when_the_apps_take_too_long_to_read(monkeypatch
 async def test_the_bridge_goes_on_while_a_step_waits_for_the_apps_to_be_read(monkeypatch):
     """Pause, Stop and the voice run on the same loop as this check."""
     monkeypatch.setattr(authorizer, "READ_APPS_S", 0.2)
-    steps, reading, go = Steps("text area Note", confirm=False), threading.Event(), threading.Event()
+    steps, reading, go = Steps("text area Note", confirm=True), threading.Event(), threading.Event()
 
     def slow():
         reading.set()
@@ -626,18 +622,17 @@ async def test_a_new_instruction_while_the_apps_are_read_again_drops_the_step(mo
 
 # --- names an earlier run left in the worker ----------------------------------------------------------------------------
 
-@pytest.mark.parametrize("confirm", [True, False])
-async def test_a_method_an_earlier_run_left_in_the_worker_is_not_run(confirm):
+async def test_a_method_an_earlier_run_left_in_the_worker_is_not_run():
     """The next run gets the same worker, names and all, when its reset was not confirmed."""
-    first = in_terminal(confirm=False, apps=TERMINAL_OPEN)
+    first = in_terminal(confirm=True, apps=TERMINAL_OPEN)
     await first.step("Open it", 'send = computer.app("Terminal").type_text')
-    after = in_terminal(confirm=confirm, apps=TERMINAL_OPEN)
+    after = in_terminal(confirm=True, apps=TERMINAL_OPEN)
     after.authorize.keep_names_in(first.authorize._kept)  # noqa: SLF001
     assert await after.step("Go on", 'send("ls\\n")') == NOT_NAMED and after.questions == []
 
 
 async def test_a_task_that_goes_on_with_a_new_instruction_still_knows_its_own_names():
-    steps = in_terminal(confirm=False, apps=TERMINAL_OPEN)
+    steps = in_terminal(confirm=True, apps=TERMINAL_OPEN)
     await steps.step("Open it", 'write = computer.app("Notes").type_text')
     steps.authorize.keep_names_in(steps.authorize._kept)  # noqa: SLF001 - each instruction begins a run
     await steps.step("Write", 'write("Milk")')
@@ -645,24 +640,24 @@ async def test_a_task_that_goes_on_with_a_new_instruction_still_knows_its_own_na
 
 
 async def test_a_name_this_run_gives_again_is_not_taken_for_the_earlier_one():
-    first = in_terminal(confirm=False, apps=TERMINAL_OPEN)
+    first = in_terminal(confirm=True, apps=TERMINAL_OPEN)
     await first.step("Open it", 'send = computer.app("Terminal").type_text')
-    after = in_terminal(confirm=False, apps=TERMINAL_OPEN)
+    after = in_terminal(confirm=True, apps=TERMINAL_OPEN)
     after.authorize.keep_names_in(first.authorize._kept)  # noqa: SLF001
     await after.step("Write", 'send = computer.app("Notes").type_text\nsend("Milk")')
-    assert after.questions == []
+    assert after.questions == ["Write?"]  # the gate's own, about a name that an earlier run left; no command in it
 
 # --- an app that cannot be told ----------------------------------------------------------------------------------------
 
 async def test_input_to_an_app_that_is_not_open_is_not_run():
     """It may be a closed terminal, which the driver would open for it. Opened first, the app is one that is known."""
-    assert await asked_or_not_run('computer.app("Warp Preview").type_text("ls")', confirm=False) == NOT_OPEN
+    assert await asked_or_not_run('computer.app("Warp Preview").type_text("ls")', confirm=True) == NOT_OPEN
     assert await asked_or_not_run('computer.app("Warp Preview").element(7).click()', element="button Run",
-                                  confirm=False) == NOT_OPEN
+                                  confirm=True) == NOT_OPEN
 
 
 async def test_an_open_app_that_no_list_has_is_asked_about_beside_an_open_terminal():
-    steps = in_terminal(confirm=False, apps=TERMINAL_OPEN)
+    steps = in_terminal(confirm=True, apps=TERMINAL_OPEN)
     steps.authorize.saw(window("Warp Preview", "instance:0A1B:107"))
     await steps.step("Go on", 'computer.app("Warp Preview").type_text("ls")')
     assert steps.questions == ['Run in "Warp Preview", which may run it as a command: "ls"?']
@@ -670,12 +665,12 @@ async def test_an_open_app_that_no_list_has_is_asked_about_beside_an_open_termin
 
 async def test_input_to_an_app_the_code_does_not_name_is_not_run_while_a_command_app_is_open():
     code = 'that.type_text("ls")'
-    assert await asked(code, apps=MAC, confirm=False) == []
-    assert await asked_or_not_run(code, apps=TERMINAL_OPEN, confirm=False) == NOT_NAMED
+    assert await asked(code, apps=MAC, confirm=True) == []
+    assert await asked_or_not_run(code, apps=TERMINAL_OPEN, confirm=True) == NOT_NAMED
 
 
 async def test_everything_is_asked_about_when_the_apps_cannot_be_read():
-    steps = Steps("text area Note", confirm=False)
+    steps = Steps("text area Note", confirm=True)
 
     def broken():
         raise OSError("ps failed")
@@ -686,24 +681,25 @@ async def test_everything_is_asked_about_when_the_apps_cannot_be_read():
 
 async def test_keys_through_computer_follow_the_click_that_aimed_them():
     click = 'computer.click(target=computer.app("{}").point((5, 5), window=0))'
-    assert await asked('computer.type_text("ls")', before=click.format("Terminal"), confirm=False)
-    assert await asked('computer.type_text("Milk")', before=click.format("Notes"), confirm=False) == []
+    assert [q for q in await asked('computer.type_text("ls")', before=click.format("Terminal"), confirm=True) if "ls" in q]
+    assert set(await asked('computer.type_text("Milk")', before=click.format("Notes"), confirm=True)) == {TAKES_OVER}
     front = replace(TERMINAL_OPEN, front=Kind.COMMANDS, front_name="Terminal")
-    assert await asked('computer.type_text("ls")', before=click.format("Notes"), apps=front, confirm=False)
+    assert [q for q in await asked('computer.type_text("ls")', before=click.format("Notes"), apps=front, confirm=True)
+            if "ls" in q]
 
 
 async def test_other_input_beside_an_open_terminal_is_not_asked_about():
     code = 'computer.app("Notes").type_text("Milk\\n")\ncomputer.app("TextEdit").element(7).click()'
-    assert await asked(code, apps=TERMINAL_OPEN, confirm=False) == []
+    assert await asked(code, apps=TERMINAL_OPEN, confirm=True) == []
 
 
 async def test_reading_and_scrolling_a_terminal_is_not_asked_about():
     assert await asked('app = computer.app("Terminal")\nprint(app.read())\napp.element(7).scroll(3)',
-                       apps=TERMINAL_OPEN, confirm=False) == []
+                       apps=TERMINAL_OPEN, confirm=True) == []
 
 
 async def test_a_failed_step_leaves_the_name_both_apps_and_is_asked_about():
-    steps = in_terminal(confirm=False)
+    steps = in_terminal(confirm=True)
     await steps.step("Open Terminal", 'app = computer.app("Terminal")')
     await steps.step("Open Notes", 'app = computer.app("Notes")', worked=False)
     await steps.step("Write", 'app.type_text("Milk")')

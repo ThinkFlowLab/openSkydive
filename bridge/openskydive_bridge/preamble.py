@@ -66,7 +66,7 @@ _TEXT_FILE = (
     "Unless the request says how, create a plain text file in Notepad, not in File Explorer: press ctrl+n for a new tab. "
     "If Notepad then asks whether to save text that was already open, choose Cancel and ask the user what to do with it. "
     "In the new tab type the text, press ctrl+s, and in the dialog that opens type the full path with its ending, "
-    "such as D:\\notes.txt, as the file name and click Save. If the dialog asks to replace a file, ask the user first. "
+    "such as D:\\notes.txt, as the file name and click Save. "
 )
 _WINDOWS_BATCH = _TYPE_WHOLE + _BATCH + _TEXT_FILE + (
     "Include predictable type and key steps for the same target in that plan. "
@@ -93,11 +93,16 @@ _VERIFY = (
     "On macOS only when a checkbox needs changing, use app.element(id).perform_action('AXPress') "
     "once, then read again. Do not save or submit merely because you edited text. "
 )
+# Normal mode does not ask before a window is closed or a file saved over: the app does (app_question.py).
+_APP_QUESTION = (
+    " If an app asks whether to save changes or to replace something and the request does not say which, do not answer for "
+    "the user: leave its question open and end, telling them what it asks."
+)
 _INPUT = (
     # The gate asks before any step that takes over the mouse and keyboard (gate.takes_over_input).
     "Use App and Element calls, such as app.element(...).click() or app.type_text(...), wherever they work: "
     "they act on one app in the background. Input through computer itself, such as computer.click or "
-    "computer.type_text, takes over the user's mouse and keyboard, so the user is asked first. "
+    "computer.type_text, takes over the user's mouse and keyboard, so the user may be asked first. "
     # Keys through computer go to the app in front (Authorizer): they run only where a global click aimed them.
     "computer.type_text, press_key and paste type into the app in front, so they run only after a "
     "computer.click or computer.drag has put it there."
@@ -165,6 +170,8 @@ def mode_preamble(mode: str, language: str | None = None, *, user_language: str 
         text = _TITLES + _VERIFY + _INPUT + _RESTART + _LANGUAGE
     else:
         text = _PREAMBLES[mode]
+    if mode == "act":
+        text = text.removesuffix(_LANGUAGE) + _APP_QUESTION + _LANGUAGE
     code = _CODE if sys.platform == "darwin" else _CODE + _NO_LIST_WINDOWS
     if sys.platform == "win32":
         code += f" {WINDOW_FOR_KEYS} {TEXT_INSIDE}"

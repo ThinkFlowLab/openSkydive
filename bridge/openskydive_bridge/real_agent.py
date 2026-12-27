@@ -11,7 +11,7 @@ import json
 import logging
 import sys
 import time
-from typing import Any, Callable, Mapping, NamedTuple
+from typing import Any, Awaitable, Callable, Mapping, NamedTuple
 
 from . import code_loop, point_labels
 from .agent_port import Authorize, OnEvent
@@ -25,6 +25,7 @@ from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBER
                         WINDOW_FOR_KEYS, IdLedger, kept_behind, names_a_window, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
+    ConfigError,
     CHATGPT,
     DROP_OUTDATED_THINKING,
     THINKING_BINDING_BETA,
@@ -119,6 +120,7 @@ class RealAgent:
         self._other_apps = other_apps
         self._screenshots = ScreenshotBudget()
         self._agent = None
+        self._beside = None  # the same model, asked beside the work (``judge``)
         self._building: asyncio.Future | None = None  # the build under way in a worker thread, if any
         self._on_event: OnEvent = _ignore
         self._authorize: Authorize = _refuse
@@ -400,6 +402,24 @@ class RealAgent:
     async def clear(self) -> None:
         """Reset the driver's worker if anything ran in it since its last reset: a stop with no task going."""
         await self._worker.clear()
+
+    @property
+    def judge(self) -> Callable[[str], Awaitable[str]] | None:
+        """Asks the configured model one question beside the work (ask_first.py); None where none is configured."""
+        try:
+            from_env(self._env)
+        except ConfigError:
+            return None
+        return self._judged
+
+    async def _judged(self, question: str) -> str:
+        await self._built()  # what a model needs is loaded by then
+        if self._beside is None:
+            self._beside = self._model(from_env(self._env), beside=True)
+        began = time.perf_counter()
+        reply = await self._beside.invoke([{"role": "user", "content": question}])
+        self._mark("judged", ms=round((time.perf_counter() - began) * 1000))
+        return reply.content if isinstance(reply.content, str) else ""
 
     async def _built(self):
         """The agent, built on first use in a worker thread: the build takes seconds (3.2 s on the desktop),
@@ -992,7 +1012,8 @@ class RealAgent:
         self._driver_renewed()
         return self.ledger.current(plan_app(app))
 
-    def _model(self, settings: ModelSettings):
+    def _model(self, settings: ModelSettings, beside: bool = False):
+        """``beside``: for questions beside the work, which have no screenshots to budget."""
         from computer_use_agent.resilience import install_stream_retry
         from openjiuwen.core.common.security.url_utils import UrlUtils
         from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelRequestConfig
@@ -1028,7 +1049,8 @@ class RealAgent:
         model_proxy.give_to(UrlUtils)
         _reach(model._client, settings.api_base, settings.through_gateway)
         install_stream_retry(model)
-        self._screenshots.install(model)
+        if not beside:
+            self._screenshots.install(model)
         return model
 
 
