@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from .element_labels import MAX_LABEL, own_words, tree_labels
 from .plan_steps import unusable, window_state
-from .tree_lines import starts_with_number
+from .tree_lines import elements_on, starts_with_number
 
 PRESSED = {
     "button": ("button", "push button", "pop up button", "pop-up button", "menu button", "toggle button", "split button", "按钮"),
@@ -227,6 +227,39 @@ def named(tree: str, name: str, kind: str | None) -> Control | None:
     return _the_one(tree, lambda c: bool(wanted) and c.enabled and c.kind != "shown" and _has_name(c, wanted, kind))
 
 
+def checkbox(tree: str, name: str, suffix: str | None) -> Control | None:
+    names = {plain(name), plain(name + (suffix or ""))} - {""}
+    found = _the_one(tree, [c for c in controls(tree) if c.kind in LIKE["checkbox"] and c.enabled and plain(c.name) in names])
+    return found if found is not None and found.on is not None else None
+
+
+def _outside_page(tree: str) -> Iterator[tuple[int, str]]:
+    document = None
+    for line in tree.splitlines():
+        depth = len(line) - len(line.lstrip("\t"))
+        if document is not None and depth > document:
+            continue
+        document = None
+        if re.match(r"\t*(?:Region: )?\d+ (?:document|HTML content|web area)\b", line):
+            document = depth
+        else:
+            yield depth, line
+
+
+def _strip_items(tree: str) -> set[int]:
+    """Only direct children of the browser tab strip can switch pages."""
+    items: set[int] = set()
+    strip = None
+    for depth, line in _outside_page(tree):
+        if strip is not None and depth <= strip:
+            strip = None
+        if re.match(r"\t*Region: \d+ tab (?:group\b|Multiple selection:)", line):
+            strip = depth
+        elif strip is not None and depth == strip + 1:
+            items.update(item.number for item in elements_on(line))
+    return items
+
+
 def _apart(text: str) -> str:
     """The words of a text, each as ``plain`` has it, with one space around each."""
     return f" {' '.join(filter(None, map(plain, _TOKEN.findall(text))))} "
@@ -235,7 +268,8 @@ def _apart(text: str) -> str:
 def titled(tree: str, words: str, kind: str | None) -> Control | None:
     """Match whole words, or a substring for Chinese and Japanese titles."""
     said = _apart(words)
+    items = _strip_items(tree)
     inside = bool(_NO_SPACES.search(said))
     return _the_one(tree, [
-        control for control in controls(tree) if said.strip() and control.kind == "tab" and control.enabled
+        control for control in controls(tree) if control.number in items and said.strip() and control.kind == "tab" and control.enabled
         and (said in _apart(control.name) or inside and plain(words) in plain(control.name))])
