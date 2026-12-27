@@ -6806,9 +6806,19 @@ data-chip: Collapse · K1
 - It is E1.
 + E1, E1.
 
-## done.dayUntil
+## done.timeUnavailable
 (as before, but)
 - E1, E1.
++ I could not check the time again.
+
+## done.datePassed
+(as before, but)
+- I could not check the time again.
++ E1 has passed.
+
+## done.dayUntil
+(as before, but)
+- E1 has passed.
 + E1 day until E1.
 
 ## done.daysUntil

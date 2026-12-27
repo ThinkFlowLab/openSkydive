@@ -2,6 +2,7 @@
 
 import json
 import queue
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from PIL import Image
 
 from tests import live_path  # noqa: F401 - makes qa/live importable
 from instant_commands import STEPS, Step, Tab, Window, nothing, scrolls_a_page, shows
+import instant_live
 from instant_live import Clock, Film, Session, ending_in, lines_for, reply_to, say_all, told, warm_up
 
 ONE, TWO = Window(("a", "b"), Tab("One", width=900)), Window(("a", "b"), Tab("Two", width=900))
@@ -332,3 +334,14 @@ def test_a_command_that_is_alone_is_said_after_the_other_window_closed():
     said.say(Step("a", nothing))
     assert browser.closed == 0
     assert said.say(Step("b", nothing, alone=True))["faults"] == [] and browser.closed == 1
+
+
+@pytest.mark.parametrize("minute,valid", [(29, False), (30, True), (31, True), (32, False)])
+def test_calendar_reply_uses_the_minute_of_the_command(monkeypatch: pytest.MonkeyPatch, minute: int, valid: bool) -> None:
+    times = iter(datetime(2026, 6, 30, 16, value, tzinfo=timezone.utc) for value in (30, 31))
+    monkeypatch.setattr(instant_live, "clock_now", lambda: next(times))
+    time = Time()
+    reply = {"type": "done", "summary": f"Tokyo, 2026-07-01 01:{minute}."}
+    trial = session(time, FakeBridge(time, [reply]), FakeBrowser(ONE))
+    step = next(s for s in STEPS if s.words == "what time is it in Tokyo?")
+    assert (not trial.say(step)["faults"]) == valid

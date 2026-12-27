@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 
@@ -60,3 +60,18 @@ def test_a_leap_day_after_a_century_boundary() -> None:
 
 def test_the_date_range_ends_at_the_last_supported_year() -> None:
     assert answer("how many days until 1 January", None, lambda: at("9999-12-31"), after_the_model=False) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words,reply", [("what time is it in Tokyo", "I could not check the time again."), ("东京几点", "无法重新查询时间。")])
+async def test_a_zone_lost_during_the_command_stays_local(monkeypatch: pytest.MonkeyPatch, words: str, reply: str) -> None:
+    lookups = iter([True, False])
+
+    def zone(name: str) -> ZoneInfo:
+        if next(lookups):
+            return ZoneInfo(name)
+        raise ZoneInfoNotFoundError(name)
+
+    monkeypatch.setattr(answers, "ZoneInfo", zone)
+    result = await Told().says(words)
+    assert result.said == [reply] and not result.planner.queries and not result.desktop.calls

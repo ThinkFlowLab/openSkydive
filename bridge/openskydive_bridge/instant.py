@@ -405,6 +405,16 @@ def answer(text: str, language: str | None, now: Callable[[], datetime], *, afte
     return None if reply is None else reply.spoken(_speaks_chinese(language, bool(_CJK.search(text))))
 
 
+def unavailable_answer(first: Message, text: str, language: str | None) -> Message:
+    """The clock or zone changed after the question was accepted."""
+    if first.code in {"done.dayUntil", "done.daysUntil"}:
+        day = first.values["date"]
+        message, chinese = Message("done.datePassed", date=day), f"{day} 已经过了。"
+    else:
+        message, chinese = Message("done.timeUnavailable"), "无法重新查询时间。"
+    return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
+
+
 def sound_change(text: str, language: str | None) -> tuple[Change, re.Match[str], bool] | None:
     """The change of the sound that a request is, what was heard in it, and whether to answer in Chinese."""
     if not (said := _numeric_command(text)) or (asked := commands.change(said.casefold())) is None:

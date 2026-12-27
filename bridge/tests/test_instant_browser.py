@@ -2,6 +2,7 @@
 
 import sys
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -225,9 +226,15 @@ def test_edge_uses_the_same_checks_for_the_other_commands() -> None:
 
 
 @pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
-def test_calendar_answers_are_checked_without_model_calls(platform: str) -> None:
-    for words in ("what time is it in Tokyo?", "伦敦现在几点", "how many days until 24 December?", "到12月24日还有几天"):
-        step = next(s for s in steps_for(platform) if s.words == words)
-        assert not step.asks_model
-        assert faults(step, START, START, seen(START, model_calls=1, said=step.says))
-        assert not faults(step, START, START, seen(START, said=step.says))
+@pytest.mark.parametrize("words,reply", [
+    ("what time is it in Tokyo?", "Tokyo, 2026-07-01 01:30."), ("伦敦现在几点", "伦敦，2026-06-30 17:30。"),
+    ("how many days until 24 December?", "177 days until 2026-12-24."), ("到12月24日还有几天", "距离 2026-12-24 还有 177 天。"),
+])
+def test_calendar_answers_are_checked_without_model_calls(platform: str, words: str, reply: str) -> None:
+    observed = (datetime(2026, 6, 30, 16, 30, tzinfo=timezone.utc),)
+    step = next(s for s in steps_for(platform) if s.words == words)
+    assert not step.asks_model
+    assert faults(step, START, START, seen(START, moments=observed, model_calls=1, said=reply))
+    assert not faults(step, START, START, seen(START, moments=observed, said=reply))
+    for wrong in ("", step.says + "oops", reply.replace("2026", "2027"), reply.replace("2026", "2025")):
+        assert faults(step, START, START, seen(START, moments=observed, said=wrong))

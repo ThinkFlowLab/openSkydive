@@ -1365,6 +1365,8 @@
       "unmuted": "电脑的声音已打开，麦克风没有变化。",
       "time": "现在是 {clock}。",
       "cityTime": "{city}，{clock}。",
+      "timeUnavailable": "无法重新查询时间。",
+      "datePassed": "{date} 已经过了。",
       "dayUntil": "距离 {date} 还有 {count} 天。",
       "daysUntil": "距离 {date} 还有 {count} 天。",
       "today1": "今天是星期一，{date}。",

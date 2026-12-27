@@ -459,6 +459,8 @@
     "unmuted": "The computer's sound is on. Your microphone did not change.",
     "time": "It is {clock}.",
     "cityTime": "{city}, {clock}.",
+    "timeUnavailable": "I could not check the time again.",
+    "datePassed": "{date} has passed.",
     "dayUntil": "{count} day until {date}.",
     "daysUntil": "{count} days until {date}.",
     "today1": "Today is Monday, {date}.",

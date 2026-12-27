@@ -446,14 +446,13 @@ class Session:
         def answer() -> Message | None:
             return instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
 
-        if answer() is None:
+        first = answer()
+        if first is None:
             return False
 
         async def deliver() -> Message:
             await self._arbiter.admit()
-            result = answer()
-            assert result is not None
-            return result
+            return answer() or instant_mod.unavailable_answer(first, command.text, language)
 
         self._last_without_model = self._last_answered = command.task
         await self._run_local(command, LocalAgent(deliver))
