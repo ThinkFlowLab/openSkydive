@@ -16,8 +16,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 from ipaddress import ip_address
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
 import certifi
@@ -30,6 +32,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from openskydive_bridge import chatgpt_account
 from openskydive_bridge.chatgpt_account import SCOPES, client, run
+
+from .test_windows_certificates import failure, windows_stores
 
 HOST = "urn:uuid:7c1d3a54-1c8e-4a55-9a83-0c4a4d3a2f10"
 ISSUED = "oaiapp_test"
@@ -450,6 +454,32 @@ def test_the_certificates_of_this_computer_and_of_certifi_are_trusted(monkeypatc
     trust(monkeypatch, trusted)
     with client(address) as http:
         assert http.post(address).status_code == 307
+
+
+@pytest.mark.parametrize("source", ["CA", "ROOT", "SSL_CERT_FILE"])
+def test_fallback_keeps_private_roots(
+    source: str, company_server: tuple[str, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    address, trusted = company_server
+    root = ssl.PEM_cert_to_DER_cert(trusted.read_text(encoding="ascii"))
+    if source == "SSL_CERT_FILE":
+        monkeypatch.setenv(source, str(trusted))
+
+    def certificates(name: str) -> list[tuple[bytes, str, bool]]:
+        if name == source:
+            return [(root, "x509_asn", True)]
+        raise failure(-2146881269)
+
+    def post(request: object, http: httpx.Client, opened: Callable[[str], None]) -> dict[str, int]:
+        return {"status": http.post(address).status_code}
+
+    monkeypatch.setattr(chatgpt_account, "ISSUER", address)
+    monkeypatch.setattr(chatgpt_account, "_answer", post)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=BytesIO(b"{}")))
+    with windows_stores() as stores:
+        stores.side_effect = certificates
+        assert chatgpt_account.main() == 0
+    assert json.loads(capsys.readouterr().out) == {"status": 307}
 
 
 def test_a_token_is_not_sent_on_and_a_proxy_is_used_only_where_the_computer_says_so(monkeypatch):
