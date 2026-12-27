@@ -157,6 +157,15 @@ Each GitHub runner installs its package and asks the app through MCP to calculat
 Calculator. It then sends two Escape presses after the first input on a local form. The app must report a stop within
 1.5 seconds and the form must record no more edits or clicks for three seconds. These tasks use the release-check key.
 
+After those checks pass, each runner tests the pinned Nullius driver and SkyBench grader offline. If the tests pass,
+the installed app attempts Job Application seeds 2, 4 and 5 in order. The three systems run in parallel. macOS uses
+Safari, Linux uses Chrome or Chromium and Windows uses Edge. Each attempt starts with fresh app settings.
+These nine attempts make additional paid calls through the Nullius relay. The six-task comparison runs separately.
+
+Read each job summary or download its `skybench-*` artifact within 14 days. Each completed row gives the outcome,
+correct field count, time, model calls and reported cost. A pass requires all 15 fields. An ungraded row indicates
+an execution error. An absent row means the runner did not report that attempt. SkyBench results are advisory.
+
 ## Sign Mac releases as one app
 
 macOS keeps a permission for the app it was given to. It recognises an app signed without a certificate by its exact
