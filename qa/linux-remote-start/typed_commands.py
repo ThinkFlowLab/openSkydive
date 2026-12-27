@@ -1,4 +1,3 @@
-"""Check typed browser requests on an isolated X11 desktop with two Chrome windows."""
 
 import argparse
 import json
@@ -30,7 +29,6 @@ def xdotool(*args: str) -> str:
 
 
 def window_of(title: str) -> str:
-    """The newest window whose title matches."""
     if not until(lambda: xdotool("search", "--name", title), 20):
         raise SystemExit(f"no window {title!r}; there are {xdotool('search', '--onlyvisible', '--name', '.+', 'getwindowname', '%@').splitlines()}")
     return xdotool("search", "--name", title).splitlines()[-1]
@@ -73,7 +71,6 @@ class Desk:
         time.sleep(0.5)
 
     def open_bar(self) -> None:
-        """With its shortcut. Some window managers show the bar and leave the keyboard where it was: then with a click too."""
         if not self._bar():
             xdotool("key", "ctrl+shift+space")
             until(self._bar, 5)
@@ -85,7 +82,6 @@ class Desk:
         return xdotool("search", "--onlyvisible", "--name", f"^{BAR}$").splitlines()
 
     def click_bar(self) -> None:
-        """Clicks into the text box of the bar, or of its panel, which has a line above it."""
         shape = dict(line.split("=") for line in xdotool("getwindowgeometry", "--shell", self._bar()[-1]).splitlines())
         down = 25 if int(shape["HEIGHT"]) < 130 else 68
         xdotool("mousemove", str(int(shape["X"]) + 150), str(int(shape["Y"]) + down), "click", "1")
@@ -107,7 +103,6 @@ class Desk:
             self.click_bar()
 
     def back(self) -> None:
-        """The first workspace and the browser's window, as they were."""
         xdotool("set_desktop", "0")
         self.go_to(self.browser)
 
@@ -140,7 +135,6 @@ def typed(words: str, window: str, *changes: Callable[[Desk], object]) -> Callab
 
 
 def after_a_click(desk: Desk) -> None:
-    """The person used the bar over one window, went to the other one by themselves, and clicks the bar there."""
     desk.go_to(desk.browser)
     desk.open_bar()
     desk.go_to(desk.other)

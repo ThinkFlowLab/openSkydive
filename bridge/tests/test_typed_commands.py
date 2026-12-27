@@ -1,5 +1,3 @@
-"""How qa/linux-remote-start/typed_commands.py uses a desktop and judges the app, on a made-up one."""
-
 import json
 import sys
 from collections.abc import Callable
@@ -27,7 +25,6 @@ class Desktop:
         self.now, self.question = 0.0, False
         self.pid = APP
 
-    # Chrome's debugging port, the model's stand-in and the clock
     requests = property(lambda self: [words for words, at in self.model if at <= self.now])  # the driver starts first
 
     def window(self) -> SimpleNamespace:
@@ -130,7 +127,7 @@ def test_an_app_that_does_it_right_passes_every_case(monkeypatch, tmp_path, shy,
 
 
 @pytest.mark.parametrize("app, passed", (
-    (lambda desktop: None, [False, False, False, True, False, True, True, False]),  # as on Linux before: all to the model
+    (lambda desktop: None, [False, False, False, True, False, True, True, False]),
     (lambda desktop: BROWSER, [True, True, True, False, False, False, False, True]),  # to the browser, whatever was in front
     (lambda desktop: "0", [False] * 8),  # to nobody
 ))

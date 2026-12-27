@@ -120,3 +120,16 @@ fn the_window_manager_receives_only_a_valid_request_from_the_bar() {
         }
     }
 }
+
+#[test]
+fn the_watcher_waits_for_the_active_window_property() {
+    let (screen, _server) = pair();
+    let changed = |atom| {
+        Event::PropertyNotify(x::PropertyNotifyEvent {
+            atom,
+            ..Default::default()
+        })
+    };
+    assert!(screen.focus_changed(changed(101)));
+    assert!(!screen.focus_changed(changed(103)));
+}

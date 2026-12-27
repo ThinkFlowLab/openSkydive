@@ -91,27 +91,34 @@ impl Screen {
                 *last = previous(*last, active);
             }
             loop {
-                match self.connection.wait_for_event()? {
-                    Event::PropertyNotify(change) if change.atom == self.atoms._NET_ACTIVE_WINDOW => break,
-                    _ => continue,
+                if self.focus_changed(self.connection.wait_for_event()?) {
+                    break;
                 }
             }
         }
     }
 
-    fn activate(&self, saved: Owner) -> Result<bool, ReplyError> {
+    fn focus_changed(&self, event: Event) -> bool {
+        matches!(event, Event::PropertyNotify(change) if change.atom == self.atoms._NET_ACTIVE_WINDOW)
+    }
+
+    fn visible(&self, saved: Owner) -> Result<bool, ReplyError> {
         let window = saved.0;
         let state = self.numbers(window, self.atoms._NET_WM_STATE)?;
         let on = self.numbers(window, self.atoms._NET_WM_DESKTOP)?;
         let shown = self.numbers(self.root, self.atoms._NET_CURRENT_DESKTOP)?;
         let hidden = state.contains(&self.atoms._NET_WM_STATE_HIDDEN);
-        if !can_return(
+        Ok(can_return(
             saved,
             self.pid(window)?,
             hidden,
             on.first().copied(),
             shown.first().copied(),
-        ) {
+        ))
+    }
+
+    fn activate(&self, saved: Owner) -> Result<bool, ReplyError> {
+        if !self.visible(saved)? {
             return Ok(false);
         }
         let current = self.active()?;
@@ -121,7 +128,7 @@ impl Screen {
         if !from_bar(*LAST.lock().unwrap(), saved, current.map(|(_, pid)| pid)) {
             return Ok(false);
         }
-        self.request_focus(window)?;
+        self.request_focus(saved.0)?;
         Ok(true)
     }
 
@@ -192,7 +199,8 @@ mod tests {
     fn only_an_external_window_replaces_the_previous_one() {
         let saved = Some((43, 21));
         assert_eq!(previous(saved, Some((15, std::process::id()))), saved);
-        assert_eq!(previous(saved, Some((15, 123))), Some((15, 123)));
+        let other = Some((15, std::process::id().wrapping_add(1)));
+        assert_eq!(previous(saved, other), other);
         assert_eq!(previous(saved, None), None);
     }
 
