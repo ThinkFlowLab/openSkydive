@@ -3,9 +3,8 @@
 import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
+from importlib import import_module
 from threading import Event
-
-import certifi
 
 CRYPT_E_ASN1_BADTAG = -2146881269
 _STORE_LOADER = "_load_windows_store_certs"
@@ -27,7 +26,7 @@ def windows_certificates() -> Iterator[Event]:
         except OSError as error:
             if purpose != ssl.Purpose.SERVER_AUTH or getattr(error, "winerror", None) != CRYPT_E_ASN1_BADTAG:
                 raise
-            context.load_verify_locations(cafile=certifi.where())
+            context.load_verify_locations(cafile=import_module("certifi").where())
             used_bundle.set()
             return None
 

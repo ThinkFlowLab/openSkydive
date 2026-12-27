@@ -55,7 +55,7 @@ class CheckLeftOut(unittest.TestCase):
         for listing, listed in zip(listings, lists):
             listing.write_text(textwrap.dedent(listed).lstrip(), encoding="utf-8")
         env = dict(os.environ, PYTHONPATH=str(BRIDGE))
-        return subprocess.run([sys.executable, "-B", "-s", str(SCRIPT), *map(str, listings), str(self.site)],
+        return subprocess.run([sys.executable, "-B", "-S", str(SCRIPT), *map(str, listings), str(self.site)],
                               capture_output=True, text=True, env=env)
 
     def test_a_clean_tree_passes(self) -> None:
