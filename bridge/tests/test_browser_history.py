@@ -10,8 +10,8 @@ from openskydive_bridge.instant import Target, build_step, match
 from openskydive_bridge.scope import EveryApp, OneApp
 from tests.test_commands import listed
 
-TITLE = "Docs - Google Chrome"
-ROW = f'Window 1: {json.dumps(TITLE)} (main, current, reports input, not expanded); window=1'
+TITLE = "Docs über Küche - Google Chrome"
+ROW = f'Window 1: {json.dumps(TITLE, ensure_ascii=False)} (main, current, reports input, not expanded); window=1'
 MENU = f"""{ROW}
 Window 2: "Other" (outside read scope); window=2
 Scope: application menu.
@@ -78,3 +78,9 @@ def test_other_layouts_keep_the_shortcut(monkeypatch: pytest.MonkeyPatch, layout
 
 def test_the_menu_reference_can_change() -> None:
     assert performed("go back", MENU.replace("2 menu item Back", "52 menu item Back"), False, False) == [(52, 1)]
+
+def test_a_standard_keyboard_keeps_the_cached_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(instant, "_mac_layout", lambda: "com.apple.keylayout.US")
+    target = Target("Google Chrome", 7, TITLE, visible_count=1)
+    step = build_step(match("go back"), target=target, scope=EveryApp(), platform="darwin", cached_binding=(3, 5))
+    assert step is not None and step.bound_app == 3
