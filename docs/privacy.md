@@ -407,6 +407,10 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
   pictures; the two picture switches below are off until you tick them.
   A desktop task still uses its own configured model and sharing rules.
+  That model also gets one sentence outside a task: words the voice calls a stop, said while the task is paused or nothing
+  runs, that are more than a plain "stop" or "cancel" ("把计算器关掉"). It is asked whether they are for the task or for
+  something else. Only the text of that sentence is sent, to the model's own address with its key.
+  With a ChatGPT plan, nothing is sent.
   - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
     `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
     Where a proxy is set on the computer, Cloud voice connects through it. The proxy sees that address, not the speech.

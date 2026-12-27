@@ -174,7 +174,7 @@ def _live_voice(args, session):
     from .app_link import mcp_file
     from .live_voice import Ledger, LiveVoice
     from .local_words import default_spotter
-    from . import speech_detect
+    from . import speech_detect, stop_meaning
     from .run_log import RunLog, folder
 
     def build(hands, emit):
@@ -188,7 +188,7 @@ def _live_voice(args, session):
         ledger = Ledger(mcp_file(os.environ, sys.platform, Path.home()).parent / "live-voice-spend.jsonl")
         live = LiveVoice(lambda: providers["gemini"](), hands, emit, mark, ledger=ledger,
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
-                         require_local=True)
+                         require_local=True, what_stops=stop_meaning.asks(os.environ))
         live.providers = providers.copy()
         live.keep_open = frozenset({"qwen", "gemini", "openai", "openrouter"})  # while voice is on, the connection stays open, idle or not
         if openai:

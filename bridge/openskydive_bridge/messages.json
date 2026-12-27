@@ -165,6 +165,7 @@
     "nothingRuns": "No task is running, so there is nothing to pause",
     "cannotResume": "paused by the pause button: press Resume",
     "stopIsPause": "Paused. Say continue, or say exit to end the task",
+    "stillPaused": "Still paused. Say stop to end the task, or say continue",
     "wordPaused": "Paused: you said stop or wait. Say continue, or press Resume",
     "changeTaken": "Change taken. {why}",
     "heldNotCaught": "Didn't catch that: paused. Say continue, or press Resume",
