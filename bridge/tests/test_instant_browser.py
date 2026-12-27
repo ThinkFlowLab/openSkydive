@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    STEPS, edge_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
+    STEPS, brave_steps, edge_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands, weather  # noqa: E402
@@ -262,3 +262,19 @@ def test_weather_trial_previews_the_city_without_a_model(platform: str, words: s
     assert faults(step, START, START, seen(START, said=reply, model_calls=1))
     assert faults(step, START, START, seen(START, said=reply + "oops"))
     assert faults(step, START, START, seen(now(scroll=120), said=reply))
+
+
+def test_brave_opens_a_downloads_tab_and_keeps_all_other_checks() -> None:
+    chrome = steps_for("linux")
+    brave = brave_steps(chrome)
+    download = next(step for step in brave if step.words == "show the downloads page")
+    opened = replace(now(name="Downloads"), tabs=(*START.tabs, "d"))
+    assert not faults(download, START, START, seen(opened))
+    assert faults(download, START, START, seen(now(name="Downloads")))
+    assert faults(download, START, START, seen(opened, model_calls=1))
+    other = replace(opened, front=replace(PAGE, name="Download history"))
+    assert faults(download, START, START, seen(other))
+    original = next(step for step in chrome if step.words == download.words)
+    assert not faults(original, START, START, seen(other))
+    assert faults(original, START, START, seen(opened))
+    assert [s for s in brave if s != download] == [s for s in chrome if s != original]
