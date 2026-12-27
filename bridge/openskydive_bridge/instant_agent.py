@@ -409,8 +409,12 @@ class InstantAgent:
     async def _ready(self, step: InstantStep, authorize: Authorize) -> InstantStep:
         return step
 
-    def _is_for_the_agent(self, why: str) -> bool:
-        return False
+    def _refused(self, step: InstantStep, why: str) -> str:
+        if self._mode != "act":
+            return step.shown_summary(self._mode)
+        if self._on_invalidate_binding is not None:
+            self._on_invalidate_binding()
+        return _not_sent(step, why)
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
         step = self._step
@@ -475,13 +479,7 @@ class InstantAgent:
             # in EveryApp is read-only perf_counter timing), so clean completion keeps the desktop worker warm.
             if execution.outcome == "not_run":
                 outcome, failed_with = "not_run", _kind(execution.note)
-                if self._mode != "act":
-                    return step.shown_summary(self._mode)
-                if self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
-                if self._is_for_the_agent(execution.note):
-                    raise WindowNotFound("unsure")
-                return _not_sent(step, execution.note)
+                return self._refused(step, execution.note)
 
             if execution.uncertain:
                 outcome = "uncertain"

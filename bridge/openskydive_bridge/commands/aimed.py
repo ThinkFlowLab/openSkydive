@@ -20,6 +20,8 @@ _NO_NAMES = frozenset({
 class Aimed:
     """``step`` and ``done`` are codes in messages.json, each with the control's name in it."""
 
+    retitles = False
+    may_mean_the_answer = False
     action: str
     words: re.Pattern[str]  # with a group ``name``, and ``kind`` where one may be said
     find: Callable[[str, str, str | None], Control | None]  # in the driver's tree, by the name and the kind; None: for the agent

@@ -408,7 +408,7 @@ class Session:
     def _instant_intent(self, command: Command) -> instant_mod.Intent | None:
         """The instant command that is asked for, unless its words can mean what the model just did or said."""
         intent = instant_mod.match(command.text)
-        if intent is not None and not isinstance(intent.command, instant_mod.Aimed) and intent.command.may_mean_the_answer and self._follows_the_model(command):
+        if intent is not None and intent.command.may_mean_the_answer and self._follows_the_model(command):
             return None
         return intent
 

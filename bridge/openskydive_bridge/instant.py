@@ -458,10 +458,9 @@ def _build_every_app_code(
     title: str | None,
     *,
     mac_rows: tuple[bool, ...],
-    read_controls: bool,
+    command: Shortcut | Aimed,
     visible_count: int | None = None,
-    verify_tab_change: bool,
-    retry: bool,
+    platform: str,
     surely: bool,
     skip_postwrite_observe: bool = False,
 ) -> str:
@@ -546,12 +545,12 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        *_indented(["computer.app(row.app_id).read(view='tree', window=row.window_ref, full=True)"] if read_controls else
-                   _does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, retry), " " * 8),
+        *_indented(["computer.app(row.app_id).read(view='tree', window=row.window_ref, full=True)"] if isinstance(command, Aimed) else
+                   _does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, platform != "win32"), " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
-    if verify_tab_change:
+    if command.retitles:
         lines.extend([
             "        before = (row.title or '').strip()",
             "        if before:",
@@ -625,6 +624,12 @@ def _build_cached_every_app_code(
         f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
         f"print({json.dumps(MARKER_VERIFIED)} if (now and not unchanged) else {json.dumps(MARKER_SENT)})",
     ])
+
+
+def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
+    if chord is None:
+        return [f"print({json.dumps(APP_PREFIX)} + called)", "app.read(view='tree', window=found[0], full=True)", "return"]
+    return _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck)
 
 
 def _build_linux_code(target: Target, title: str | None, chord: str | None, command: Shortcut | Aimed) -> str | None:
@@ -706,11 +711,10 @@ def _build_linux_code(target: Target, title: str | None, chord: str | None, comm
         f"        print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
         "        return",
         "    t1 = time.perf_counter()",
-        *_indented([f"print({json.dumps(APP_PREFIX)} + called)", "app.read(view='tree', window=found[0], full=True)", "return"]
-                   if chord is None else _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck), "    "),
+        *_indented(_linux_action(chord, recheck), "    "),
         "    input_ms = (time.perf_counter() - t1) * 1000.0",
         f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
-        f"    print({json.dumps(MARKER_VERIFIED)} if (windows()[0] or {{}}).get(found[0]) is False else {sent})" if isinstance(command, Shortcut) and command.retitles else f"    print({sent})",
+        f"    print({json.dumps(MARKER_VERIFIED)} if (windows()[0] or {{}}).get(found[0]) is False else {sent})" if command.retitles else f"    print({sent})",
         "try_shortcut()",
     ])
 
@@ -830,10 +834,9 @@ def _window_code(command: Shortcut, target: Target, title: str | None, platform:
         chord,
         title,
         mac_rows=target.mac_rows,
-        read_controls=False,
+        command=command,
         visible_count=target.visible_count if platform == "darwin" else None,
-        verify_tab_change=command.retitles,
-        retry=retry,
+        platform=platform,
         surely=surely,
         skip_postwrite_observe=skip_observe,
     )
@@ -881,15 +884,19 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
     return dry, skipped
 
 
+def _excluded(target: Target) -> bool:
+    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None
+
+
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
-    if isinstance(scope, OneApp) or intent.heard is None or target.app.casefold() == OWN_PROGRAM or target.small_window is not None:
+    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target):
         return None
     if platform == "linux":
         code = _build_linux_code(target, target.clean_title, None, command)
     else:
         code = _build_every_app_code(target.listed_as, None, target.clean_title, mac_rows=target.mac_rows,
                                      visible_count=target.visible_count if platform == "darwin" else None,
-                                     verify_tab_change=False, retry=False, surely=True, read_controls=True)
+                                     command=command, platform=platform, surely=True)
     if code is None or not _only_to_the_app(code, scope):
         return None
     zh = _use_zh(intent, language)
@@ -901,6 +908,10 @@ def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, pla
     return InstantStep(action=command.action, title=title, code=code, verified_summary="", sent_summary="", dry_summary=dry,
                        guide_summary=title, failed_summary=Message("failed.instantFailed", title=title),
                        skipped_summary=skipped, target=target, cjk=zh, aim=(command, intent.heard))
+
+
+def _identified(target: Target) -> bool:
+    return bool(target.app.strip()) and target.window not in (None, "")
 
 
 def build_step(
@@ -917,7 +928,7 @@ def build_step(
     plat = _platform_key(platform)
     if plat not in VERIFIED_PLATFORMS:
         return None
-    if target is None or not target.app.strip() or target.window in (None, ""):
+    if target is None or not _identified(target):
         return None
 
     app_name = target.app.strip()

@@ -52,8 +52,11 @@ class AimedAgent(InstantAgent):
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
         return self._click(step, command, found)
 
-    def _is_for_the_agent(self, why: str) -> bool:
-        return why in (MENU_CLOSES, WRITE_THE_NUMBER) or self._authorize.not_done() is not None
+    def _refused(self, step: InstantStep, why: str) -> str:
+        message = super()._refused(step, why)
+        if self._mode == "act" and (why in (MENU_CLOSES, WRITE_THE_NUMBER) or self._authorize.not_done() is not None):
+            raise WindowNotFound("unsure")
+        return message
 
     def _worded(self, code: str, chinese: str, zh: bool) -> Message:
         message = Message(code, name=self._control.name)

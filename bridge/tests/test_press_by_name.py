@@ -6,9 +6,11 @@ import re
 import threading
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
+from tests.test_commands import listed
 from tests.test_instant import RecordingPlanner, _auto_ack_keys, _wait_for
 
 import openskydive_bridge.session as session_mod
@@ -425,3 +427,32 @@ async def test_changed_link_action_or_selection_stops_the_click(line: str):
     desktop = Shop("4 link Save, Secondary Actions: jump", then={2: (line,)})
     summary, _, model = await said("click save", desktop)
     assert not desktop.pressed and not model and "changed" in summary
+
+
+@pytest.mark.parametrize("target", [Target("Shop", 7, "X", small_window=9), Target("Shop", 7, "X", small_window=0)])
+def test_dialog_in_front_of_the_selected_window_requires_a_new_plan(target):
+    assert plan("click save", target=target, scope=EveryApp(), platform="darwin") is None
+
+
+@pytest.mark.parametrize("titles,expected", [(("Shop",), [1]), (("Other", "Shop"), [2]), (("Shop", "Shop"), [])])
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_lookup_reads_just_the_tree_of_the_named_window(titles, expected, platform):
+    reads, lists = [], []
+
+    def catalogue(app_name):
+        lists.append(app_name)
+        return listed(*titles)
+
+    app = SimpleNamespace(read=lambda **kwargs: reads.append(kwargs))
+    computer = SimpleNamespace(app=lambda number: app, list_windows=catalogue)
+    target = Target("Shop", 7, "Shop", visible_count=len(titles))
+    exec(plan("click save", target=target, scope=EveryApp(), platform=platform).code, {"computer": computer})
+    assert reads == [dict(view="tree", window=ref, full=True) for ref in expected]
+    assert lists == ["Shop"]
+
+
+def test_private_dialog_and_untitled_window_are_not_guessed():
+    app = SimpleNamespace(read=lambda **kwargs: pytest.fail("unidentified window"))
+    computer = SimpleNamespace(app=lambda number: app, list_windows=lambda app_name: listed(None, "Shop"))
+    target = Target("Shop", 7, visible_count=1)
+    exec(plan("click save", target=target, scope=EveryApp(), platform="darwin").code, {"computer": computer})
