@@ -9,6 +9,8 @@ What: on Windows an empty frame of a Store app is no window of that app when the
   An empty frame that is the app's only window stays in the list: the app is starting. The open step then looks again
   for up to 1 s, ends as soon as there is content, and takes the frame when there is none. It never fails because of it,
   and it sends no second request to open the app.
+  Such a frame can stay when the app's window closes. Once left out, it stays out until it has content, so the app then
+  counts as closed. Seen with Calculator: the frame that was left counted as its window again, and reading it took 2.3 s.
   A window that is minimized or on another virtual desktop has its content outside the frame too, so it is never taken
   for an empty one. When a window is brought back, an empty frame is the last choice, as an owned or a tool window is.
   Its content is in the frame again about 20 ms after the window is back. A read that restores a window waits for that
@@ -23,10 +25,19 @@ Remove when: the pinned commit leaves such frames out of an app's windows.
 Test: tests/native/windows/EmptyFrameTests.cs
 
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 1f28def0a6454aa6eb852948d2841322d6e55c2b..77c3b020940cb7311899834fb42f52ed13538895 100644
+index 1f28def0a6454aa6eb852948d2841322d6e55c2b..964714faa0a3d4c9583f41dba1079ec85ee40ec0 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
-@@ -26,7 +26,7 @@ namespace ComputerUse.Windows
+@@ -17,6 +17,8 @@ namespace ComputerUse.Windows
+         internal string Application, RootNode;
+         // A hint for a cold keyboard queue, never a pinned node or a focus claim.
+         internal string LastSelection;
++        // An empty frame that was seen beside a window of its application.
++        internal bool ExtraFrame;
+         internal string ApplicationIdentifier, ApplicationName;
+         internal string DisplayName
+         {
+@@ -26,7 +28,7 @@ namespace ComputerUse.Windows
  
      internal sealed class NativeWindowCatalogue
      {
@@ -35,7 +46,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..77c3b020940cb7311899834fb42f52ed
          // Complete Win32 name coverage may include unretained processes.
          // A name alone cannot establish a window or rule out a launch match.
          internal Dictionary<string, object>[] NativeProcessNames;
-@@ -439,10 +439,17 @@ namespace ComputerUse.Windows
+@@ -439,10 +441,18 @@ namespace ComputerUse.Windows
                  result.NativeProcessNames = primaryApplications.Select(item =>
                      Wire.Obj("application", item.Key, "name", Text(item.Value)))
                      .Concat(unresolved.Select(name => Wire.Obj("application", null, "name", name))).ToArray();
@@ -47,13 +58,14 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..77c3b020940cb7311899834fb42f52ed
 +        internal static List<NativeWindowRecord> WithoutEmptyFrames(List<NativeWindowRecord> found)
 +        {
 +            return NativeEmptyFrame.Listed(found, x => x.ApplicationIdentifier == null ? null : x.Application,
-+                                           x => NativeWindowDiscovery.EmptyFrame(x.Native.Handle));
++                                           x => NativeWindowDiscovery.EmptyFrame(x.Native.Handle),
++                                           x => x.ExtraFrame, (x, extra) => x.ExtraFrame = extra);
 +        }
 +
          internal void CloseApplicationNames()
          {
              applicationNames.Dispose();
-@@ -531,7 +538,8 @@ namespace ComputerUse.Windows
+@@ -531,7 +541,8 @@ namespace ComputerUse.Windows
                  // Taskbar style and ownership indicate a preference for the
                  // ordinary document. A tool may itself be the working window.
                  bool other = Native.GetWindow(window.Handle, 4) != IntPtr.Zero ||
@@ -134,10 +146,10 @@ index aecbc90eeaeb7c36de0dc2c35fc00c75186cf90b..094922811978375f1ed936f76bc275c5
                      finally
 diff --git a/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs b/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..39518180a58edc1aae6efbd823bddce09fabc8d9
+index 0000000000000000000000000000000000000000..1fdbacb00b477462da71d440f889aac3723f4b10
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,74 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -165,14 +177,19 @@ index 0000000000000000000000000000000000000000..39518180a58edc1aae6efbd823bddce0
 +        }
 +
 +        // The windows without the empty frames of an application that also has
-+        // another window. The only window of one that is starting stays, and so
-+        // does a frame whose application is not known (null).
-+        internal static List<T> Listed<T>(List<T> windows, Func<T, string> application, Func<T, bool> empty)
++        // another window. Such a frame can outlive that window, so it stays out
++        // (extra) until it has content. The only window of an application that
++        // is starting stays, and so does a frame whose application is not known
++        // (null).
++        internal static List<T> Listed<T>(List<T> windows, Func<T, string> application, Func<T, bool> empty,
++                                          Func<T, bool> extra, Action<T, bool> setExtra)
 +        {
 +            var frames = new HashSet<T>(windows.Where(empty));
-+            if (frames.Count == 0) return windows;
 +            var shown = new HashSet<string>(windows.Where(x => !frames.Contains(x)).Select(application));
-+            return windows.Where(x => !frames.Contains(x) || application(x) == null || !shown.Contains(application(x))).ToList();
++            foreach (var window in windows)
++                setExtra(window, frames.Contains(window) &&
++                                 (extra(window) || application(window) != null && shown.Contains(application(window))));
++            return windows.Where(x => !extra(x)).ToList();
 +        }
 +
 +        // Whether a window that is read is still coming back from minimized. Its
@@ -239,13 +256,14 @@ index cafc6c83d6b94fdf6ab98bdc7e1cb11dc85f2977..0a105b69776d037a843a34389fb11636
          static List<IntPtr> Supplement(List<string> notes)
 diff --git a/tests/native/windows/EmptyFrameTests.cs b/tests/native/windows/EmptyFrameTests.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..391c8200f209053809db8275676efc58ae3cfcc8
+index 0000000000000000000000000000000000000000..c213d8853cd33e3067ebb7c285352b803e24d7c4
 --- /dev/null
 +++ b/tests/native/windows/EmptyFrameTests.cs
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,90 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
++using System.Collections.Generic;
 +using System.Linq;
 +
 +namespace ComputerUse.Windows
@@ -273,6 +291,13 @@ index 0000000000000000000000000000000000000000..391c8200f209053809db8275676efc58
 +
 +            Listed("?:-,?:real", "?:-,?:real", "nor does a frame whose app is not known");
 +
++            // One list after the other, as the driver sees them.
++            Follow("calc:real > ", "calc:-,calc:real > calc:-", "the frame left when the app's window closes is no window");
++            Follow("calc:real >  > calc:real", "calc:-,calc:real > calc:- > calc:-,calc:real", "nor when the app is opened again");
++            Follow("calc:real > calc:now", "calc:-,calc:real > calc:now", "it is one as soon as it has content");
++            Follow("calc:real > calc:now > calc:-", "calc:-,calc:real > calc:now > calc:-", "and then it is known no longer as extra");
++            Follow("calc:- > calc:-", "calc:- > calc:-", "an app that is starting keeps its window for as long as it takes");
++
 +            Require(NativeEmptyFrame.Restoring(true, true, () => false), "a window still minimized is not back");
 +            Require(NativeEmptyFrame.Restoring(true, false, () => true), "nor is one whose content is not in it yet");
 +            Require(!NativeEmptyFrame.Restoring(true, false, () => false), "a window with its content is back");
@@ -298,8 +323,25 @@ index 0000000000000000000000000000000000000000..391c8200f209053809db8275676efc58
 +
 +        static void Listed(string expected, string windows, string message)
 +        {
-+            var left = NativeEmptyFrame.Listed(windows.Split(',').ToList(), x => x[0] == '?' ? null : x.Split(':')[0], x => x.EndsWith("-"));
-+            Require(String.Join(",", left) == expected, message);
++            Follow(expected, windows, message);
++        }
++
++        // The first window of each list is the same one throughout.
++        static void Follow(string expected, string lists, string message)
++        {
++            bool first = false;
++            var seen = lists.Split(new[] { " > " }, StringSplitOptions.None).Select(windows =>
++            {
++                var all = windows.Split(',').ToList();
++                var others = new HashSet<string>();
++                return String.Join(",", NativeEmptyFrame.Listed(all, x => x[0] == '?' ? null : x.Split(':')[0], x => x.EndsWith("-"),
++                    x => x == all[0] ? first : others.Contains(x), (x, extra) =>
++                    {
++                        if (x == all[0]) first = extra;
++                        else if (extra) others.Add(x);
++                    }));
++            });
++            Require(String.Join(" > ", seen) == expected, message);
 +        }
 +
 +        static void Require(bool condition, string message)
