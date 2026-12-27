@@ -253,7 +253,7 @@ class CaptureAgent(PreviewAgent):
         return result.worded(f"已将 {saved.name} 保存到 {saved.parent.name}。") if self._chinese else result
 
 
-class LockAgent(LocalAgent):
+class LockAgent(PreviewAgent):
     def __init__(self, lock: LockScreen, epoch: Callable[[], int | None], preview: CommandPreview, chinese: bool) -> None:
         self._lock, self._epoch, self._preview, self._chinese = lock, epoch, preview, chinese
 
