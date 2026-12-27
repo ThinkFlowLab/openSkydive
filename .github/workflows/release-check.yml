@@ -1,14 +1,22 @@
 # Compares a commit with the last release before it is published: speed, results and model calls of six demo tasks with the
-# real model (qa/release/release_compare.py). Started by hand from main. It costs money: the key is the secret
+# real model (qa/release/release_compare.py). Runs from main for a tag or a manual request. It costs money: the key is the secret
 # OPENROUTER_API_KEY of the environment release-check, which only main may use.
 name: release-check
 
 on:
+  workflow_run:
+    workflows: [Build installers]
+    types: [requested]
   workflow_dispatch:
     inputs:
       commit:
         description: The commit to check. It must be on main. Empty is the newest one.
         type: string
+      system:
+        description: Desktop for the six-task comparison. Instant always checks Windows and macOS.
+        type: choice
+        options: [linux, macos, windows, all]
+        default: linux
       items:
         description: Tasks, separated by commas. Empty is all six.
         type: string
@@ -17,58 +25,127 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-check
+  group: release-check-${{ github.event.workflow_run.id || 'manual' }}
 
 jobs:
-  linux:
-    if: github.ref == 'refs/heads/main'
+  versions:
+    if: >-
+      github.repository == 'ThinkFlowLab/openSkydive' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    environment: release-check
-    timeout-minutes: 180
+    timeout-minutes: 5
+    outputs:
+      last: ${{ steps.versions.outputs.last }}
+      new: ${{ steps.versions.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Find the two versions
+      - id: versions
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ inputs.commit }}
         run: |
-          new="$(git rev-parse --verify "${COMMIT:-HEAD}^{commit}")"
-          # The commit's own code runs beside the key.
-          git merge-base --is-ancestor "$new" origin/main || { echo "::error::$new is not on main"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            new=$(jq '.workflow_run' "$GITHUB_EVENT_PATH" | bash qa/release/verify-build.sh --requested)
+          else
+            new="$(git rev-parse --verify --end-of-options "${COMMIT:-HEAD}^{commit}")"
+            git merge-base --is-ancestor "$new" origin/main || { echo "::error::$new is not on main"; exit 1; }
+          fi
           tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
           last="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
+          git merge-base --is-ancestor "$last" origin/main || { echo "::error::Release outside main"; exit 1; }
           echo "Last release $tag ($last), new version $new"
-          printf 'LAST=%s\nNEW=%s\n' "$last" "$new" >>"$GITHUB_ENV"
+          printf 'last=%s\nnew=%s\n' "$last" "$new" >>"$GITHUB_OUTPUT"
+
+  instant:
+    needs: versions
+    uses: ./.github/workflows/instant-browser.yml
+    with:
+      candidate: ${{ needs.versions.outputs.new }}
+
+  compare:
+    needs: versions
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON((github.event_name == 'workflow_run' || inputs.system == 'all') && '["linux","macos","windows"]' || inputs.system == 'macos' && '["macos"]' || inputs.system == 'windows' && '["windows"]' || '["linux"]') }}
+    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-latest' || format('{0}-latest', matrix.system) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      LAST: ${{ needs.versions.outputs.last }}
+      NEW: ${{ needs.versions.outputs.new }}
+      PYTHONUTF8: "1"
+      BRIDGE_PYTHON: ${{ matrix.system == 'windows' && 'bridge/.venv/Scripts/python.exe' || 'bridge/.venv/bin/python' }}
+    environment: release-check
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install both versions, each with its own driver
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
           sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth xdotool libxtst6 at-spi2-core x11-utils \
-            gnome-calculator fonts-noto-cjk
-          for version in last new; do
-            commit="$LAST"; [ "$version" = last ] || commit="$NEW"
-            git worktree add -q --detach "$RUNNER_TEMP/$version" "$commit"
-            "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
-          done
-      - name: Compare them
+            gnome-calculator fonts-noto-cjk python3-tk
+      - name: Restore warm results for the last release
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .release-baseline/warm.json
+          key: warm-v1-${{ matrix.system }}-${{ env.LAST }}-latest
+          restore-keys: warm-v1-${{ matrix.system }}-${{ env.LAST }}-
+      - name: Install the candidate and its driver
+        run: |
+          git worktree add -q --detach "$RUNNER_TEMP/new" "$NEW"
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -File "$RUNNER_TEMP/new/scripts/setup-agent.ps1" -CuDir "$RUNNER_TEMP/new-driver"
+          else
+            bash qa/release/desktop.sh "$RUNNER_TEMP/new/scripts/setup-agent.sh" "$RUNNER_TEMP/new-driver"
+          fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            test -x "$RUNNER_TEMP/new-driver/os_adapter/macos/.build/parent/computer-use-driver"
+          fi
+      - name: Check Background mode on the candidate
+        timeout-minutes: 15
+        run: |
+          cd "$RUNNER_TEMP/new"
+          bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$RUNNER_TEMP/new/$BRIDGE_PYTHON" -u qa/live/background.py --out "$RUNNER_TEMP/background"
+      - name: Compare three attempts per task with the saved release
         timeout-minutes: 160 # the artifact still has every run of an unfinished check
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          DEMO_BROWSER_NO_SANDBOX: "1"
           ITEMS: ${{ inputs.items || 'calc,calc-long,form,export,whiteboard,inbox' }}
         run: |
           [ -n "$OPENROUTER_API_KEY" ] || { echo "::error::The environment release-check has no OPENROUTER_API_KEY"; exit 1; }
-          xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- sh -ec \
-            'openbox & sleep 1; python3 -u qa/release/release_compare.py --items "$ITEMS" --out "$RUNNER_TEMP/release-check" \
-              --last "$LAST" "$RUNNER_TEMP/last/bridge/.venv/bin/python" \
-              --new "$NEW" "$RUNNER_TEMP/new/bridge/.venv/bin/python" --summary "$GITHUB_STEP_SUMMARY"'
+          bash qa/release/desktop.sh "$RUNNER_TEMP/new/$BRIDGE_PYTHON" -u qa/release/release_compare.py \
+            --items "$ITEMS" --out "$RUNNER_TEMP/release-check" --last "$LAST" .release-baseline/warm.json \
+            --new "$NEW" "$RUNNER_TEMP/new/$BRIDGE_PYTHON" --summary "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-check-linux
+          name: release-check-${{ matrix.system }}
           path: ${{ runner.temp }}/release-check/**/runs.jsonl
           retention-days: 14
+      - name: Stage a complete candidate for future comparisons
+        if: ${{ !cancelled() }}
+        id: stage
+        run: |
+          if [ -f "$RUNNER_TEMP/release-check/warm.json" ]; then
+            mkdir -p .release-baseline
+            cp "$RUNNER_TEMP/release-check/warm.json" .release-baseline/warm.json
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save warm results for this commit
+        if: ${{ !cancelled() && steps.stage.outputs.complete == 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .release-baseline/warm.json
+          key: warm-v1-${{ matrix.system }}-${{ env.NEW }}-${{ github.run_id }}-${{ github.run_attempt }}

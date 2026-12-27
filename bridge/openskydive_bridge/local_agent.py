@@ -1,12 +1,14 @@
-"""Run local answers and volume changes through the agent interface."""
+"""Run local answers, volume changes and browser requests through the agent interface."""
 
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import ParamSpec, TypeVar
 
 from .agent_port import Authorize, OnEvent
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
+from .commands.websites import Page
 from .driver import plain_failure
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -103,3 +105,48 @@ class SoundAgent(LocalAgent):
         if epoch != self._epoch() or abs(actual.percent - wanted.percent) > NEAR:
             raise NoSound("output changed before unmuting")
         return None
+
+
+@dataclass(frozen=True)
+class CommandPreview:
+    mode: str
+    admit: Callable[[], Awaitable[None]]
+
+    async def before(self, title: Message, chinese: bool) -> Message | None:
+        await self.admit()
+        match self.mode:
+            case "guide":
+                return title
+            case "dry":
+                dry = Message("done.dryRun", title=title)
+                return dry.worded(f"预览完成：{title}（未执行）。") if chinese else dry
+            case "act":
+                return None
+            case _:
+                return Message("done.interrupted")
+
+
+class BrowserAgent(LocalAgent):
+    def __init__(self, page: Page, opener: Callable[[str], bool], allowed: Callable[[], bool], preview: CommandPreview) -> None:
+        self._page, self._open, self._allowed, self._preview = page, opener, allowed, preview
+
+    def aloud(self, answer: str, failure: str) -> str:
+        return failure or ("" if answer == self._page.result else answer)
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        page = self._page
+        if (preview := await self._preview.before(page.title, page.chinese)) is not None:
+            return preview
+        if (note := await authorize(str(page.title), "")) is not None:
+            return note
+        if not self._allowed():
+            return Message("done.interrupted")
+        on_event("acted", {})
+        try:
+            if await _in_time(self._open, page.address):
+                return page.result
+        except TimeoutError as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=page.title)) from error
+        except OSError as error:
+            raise AgentFailed(Message("failed.instantFailed", title=page.title)) from error
+        raise AgentFailed(Message("failed.instantFailed", title=page.title))

@@ -19,7 +19,8 @@ from .window_frames import FrameSource
 class RunPlanTool(Tool):
     def __init__(self, desktop: Callable[[], Desktop], state: PlanState,
                  record: Callable[[Outcome], None] = lambda outcome: None,
-                 watch: Callable[[], Watch] = Unwatched, frames: Callable[[], FrameSource | None] = lambda: None):
+                 watch: Callable[[], Watch] = Unwatched, frames: Callable[[], FrameSource | None] = lambda: None,
+                 not_in_front: Callable[[], str | None] = lambda: None):
         super().__init__(
             ToolCard(id=f"openskydive.{TOOL}", name=TOOL, description=TOOL_DESCRIPTION, idempotent=False,
                      input_params=TOOL_SCHEMA,
@@ -32,8 +33,10 @@ class RunPlanTool(Tool):
         self._record = record
         self._watch = watch
         self._frames = frames  # pictures of the window, for region_change checks
+        self._not_in_front = not_in_front  # what the model is told when the plan's app stayed behind (Authorizer)
 
     async def invoke(self, inputs, **kwargs):
+        self._not_in_front()  # of a step before this plan that never gave its result
         try:
             outcome = await PlanRun(self._desktop(), watch=self._watch(), frames=self._frames(),
                                     state=self._state)(inputs)
@@ -44,8 +47,9 @@ class RunPlanTool(Tool):
             raise
         self._record(outcome)
         self._state.ran(outcome)
-        return ToolOutput(success=outcome.complete, data={"content": outcome.text},
-                          error=None if outcome.complete else outcome.text)
+        behind = self._not_in_front()
+        text = outcome.text if behind is None else f"{outcome.text}\n\n{behind}"
+        return ToolOutput(success=outcome.complete, data={"content": text}, error=None if outcome.complete else text)
 
     async def stream(self, inputs, **kwargs):
         yield await self.invoke(inputs, **kwargs)

@@ -1,0 +1,580 @@
+What: on Windows an app is found by the name it has in another language, when its own files give one.
+  A Chinese Windows shows Calculator, Notepad and Paint under their Chinese names only. A person or a model that says
+  the English name got "not found" first, and then had to read the list of apps: 10 of 12 opens in a test, 1.3 to 1.9 s
+  each. The names come from files on the computer, and there is no list of names in the driver: a Start menu shortcut's
+  file keeps the name it was installed with, and a Store app has its name in its own default language in its resources.
+  On a Chinese Windows 10 with 225 apps, 56 have such a name. Reading them takes about 1 s in the background when the
+  worker starts, and about 0.06 s when it is read again. Looking one up then takes about 10 ms.
+  Both ways of asking use them: opening an app by a name, and list_apps(closed=name), where the row has the name as an
+  alias.
+  A name that the Start menu shows, or a program's file name, goes first and never waits for these names. The whole name
+  must match. When two apps have the same one, the call is refused with both, as for two apps of one Start menu name.
+  A match is checked against the system before it is used.
+  Not found: an app whose files have no other name (Settings and Photos on Windows 10), and a Chinese name on an English
+  Windows, unless the app's files have it.
+  Not seen for up to 60 seconds: an app installed under exactly such a name since the list was read.
+Default behaviour changed: yes, on Windows only: a name that found nothing before can now find an app.
+Systems: Windows. The macOS and Linux drivers are unchanged.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0073)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
+Upstream: TODO
+Remove when: the pinned commit finds an app by its name in another language.
+Test: tests/unit_tests/test_closed_apps_by_name.py; the native rules in tests/native/windows/LaunchNameTests.cs
+
+diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
+index 84d75335887cebbb9eb1479d23ffe2fff89830ba..ed7c3b807acdc06cfd5ddd7b89344c90bb26445a 100644
+--- a/computer_use_engine/native/query/closed_apps.py
++++ b/computer_use_engine/native/query/closed_apps.py
+@@ -30,10 +30,12 @@ if TYPE_CHECKING:
+     from computer_use.protocol.records import Record
+ 
+ # A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes,
+-# or what computer.app() opens by a fixed name: 6 has the folders and Settings pages of Windows (NativePlaces.cs).
+-REVISION = 6
++# or what computer.app() opens by a fixed name: 6 has the folders and Settings pages of Windows (NativePlaces.cs),
++# 7 has the name in another language that a Windows application's own files give it (NativeRegisteredNames.cs).
++REVISION = 7
+ 
+-# The driver's lookups: by an exact name, ID or program, and by a part of the Start menu name.
++# The driver's lookups: by an exact name, ID or program, and by a part of the Start menu name or of the name the
++# application's own files give it in another language, which its row has as an alias.
+ EXACT, PART = "nativeWindowsApplicationLookup", "nativeWindowsApplicationNamePart"
+ LOOKUP_TIMEOUT_MS = 1500
+ MAX_NAME = 128
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+index e6411a9096db467a68423626c718571fd3477d52..aecbc90eeaeb7c36de0dc2c35fc00c75186cf90b 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+@@ -127,16 +127,23 @@ namespace ComputerUse.Windows
+             string selector = Wire.Str(query, key);
+             var rows = key != "installation"
+                            ? (key == "launchSelector" ? NativeApplicationShell.Find(selector.Trim(), request)
+-                                                      : NativeApplicationShell.FindNamePart(selector.Trim(), request)).Select(entry =>
+-                                 Wire.Obj("id", Retain(entry), "displayName", NativeReadStore.Text(entry.Name),
+-                                          "isRunning", false, "path", entry.Executable,
+-                                          "identifier", entry.Place == null ? entry.ShellId : entry.Place.Name))
+-                                     .ToArray()
++                                                      : NativeApplicationShell.FindNamePart(selector.Trim(), request))
++                                     .Select(Row).ToArray()
+                            : Running(Require(selector), request, notes);
+             return Wire.Obj("kind", "applications", "session", session, "platform", "windows", "observed",
+                             NativeReadBackend.Stamp(start), "stopReasons", notes, key, selector, "applications", rows);
+         }
+ 
++        object Row(NativeApplicationEntry entry)
++        {
++            var row = Wire.Obj("id", Retain(entry), "displayName", NativeReadStore.Text(entry.Name),
++                               "isRunning", false, "path", entry.Executable,
++                               "identifier", entry.Place == null ? entry.ShellId : entry.Place.Name);
++            if (entry.Alias != null)
++                row.Add("aliases", new[] { NativeReadStore.Text(entry.Alias) });
++            return row;
++        }
++
+         internal object Inspect(NativeWriteOperation write, Dictionary<string, object> target, Request request)
+         {
+             request.Check();
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+index cd0745c31b3d6e692ccf09a31618023894dc531e..4531a45c453ff248f32cd63fad5ca86b8414cce4 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+@@ -12,11 +12,12 @@ namespace ComputerUse.Windows
+ {
+     internal sealed class NativeApplicationEntry
+     {
+-        internal readonly string Name, ShellId, Executable;
++        internal readonly string Name, ShellId, Executable, Alias;
+         internal readonly NativePlace Place;
+ 
+-        internal NativeApplicationEntry(string name, string shellId, string executable)
++        internal NativeApplicationEntry(string name, string shellId, string executable, string alias = null)
+         {
++            Alias = alias;
+             Name = name;
+             ShellId = shellId;
+             Executable = executable;
+@@ -39,8 +40,11 @@ namespace ComputerUse.Windows
+     internal static class NativeApplicationShell
+     {
+         const string AppsFolder = "shell:AppsFolder";
+-        static readonly NativeLaunchTable Names =
++        static readonly NativeLaunchTable Shown =
+             new NativeLaunchTable(NativeAppsFolder.Read, NativeAppsFolder.Current, () => Wire.Now);
++        static readonly NativeLaunchDirectory Names = new NativeLaunchDirectory(Shown, new NativeLaunchTable(
++            check => NativeRegisteredNames.Read(Shown.All(check), ReadPackageManifest, check),
++            NativeAppsFolder.Current, () => Wire.Now));
+ 
+         internal static void Prepare() { Names.Prepare(); }
+ 
+@@ -173,17 +177,19 @@ namespace ComputerUse.Windows
+ 
+         static NativeApplicationEntry[] Entries(IEnumerable<NativeLaunchName> names)
+         {
+-            return names.Select(item => new NativeApplicationEntry(item.Name, item.Id, ExecutablePath(item.Target)))
++            return names.Select(item => new NativeApplicationEntry(item.Name, item.Id, ExecutablePath(item.Target),
++                                                                      item.Alias))
+                         .OrderBy(entry => entry.Name).ThenBy(entry => entry.ShellId).ToArray();
+         }
+ 
+-        // The entries that the table has for this ID, name or program. None sends Find to Windows itself.
++        // The entries that the tables have for this ID, name or program, and else for this name in another language.
++        // None sends Find to Windows itself.
+         static NativeApplicationEntry[] Known(string selector, Request request)
+         {
+             try
+             {
+-                var names = Names.Match(item => item.HasId(selector) || item.Named(selector), () => CheckLookup(request), false);
+-                return Entries(names.Any(item => item.HasId(selector)) ? names.Where(item => item.HasId(selector)) : names);
++                var names = Names.Shown(selector, () => CheckLookup(request));
++                return Entries(names.Length > 0 ? names : Names.Registered(selector, () => CheckLookup(request)));
+             }
+             catch (COMException) { return new NativeApplicationEntry[0]; }
+         }
+@@ -259,14 +265,14 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
+-        // Every entry with this text in its Start menu name, for a caller that must
++        // Every entry with this text in its Start menu name or its name in another language, for a caller that must
+         // know what else a name could mean. Opening an application uses Find.
+         internal static NativeApplicationEntry[] FindNamePart(string part, Request request)
+         {
+             CheckLookup(request);
+             try
+             {
+-                return Entries(Names.Match(item => item.HasPart(part), () => CheckLookup(request), true));
++                return Entries(Names.WithPart(part, () => CheckLookup(request)));
+             }
+             catch (COMException error)
+             {
+diff --git a/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
+index 209357bdf4d5b3fa895d063ed1a050ec412af510..e2564fd4b1bf0eb985eb34dab32e32f910347638 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
+@@ -10,8 +10,15 @@ namespace ComputerUse.Windows
+ {
+     internal struct NativeLaunchName
+     {
+-        internal readonly string Name, Id, Target;
+-        internal NativeLaunchName(string name, string id, string target = null) { Name = name; Id = id; Target = target; }
++        // Alias: a name that the application's own files give it in another language than the Start menu shows.
++        internal readonly string Name, Id, Target, Alias;
++        internal NativeLaunchName(string name, string id, string target = null, string alias = null)
++        {
++            Name = name;
++            Id = id;
++            Target = target;
++            Alias = alias;
++        }
+ 
+         internal bool HasPart(string part) { return Name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0; }
+ 
+@@ -82,6 +89,9 @@ namespace ComputerUse.Windows
+             return changed ? new NativeLaunchName[0] : found;
+         }
+ 
++        // Every entry as the table has it, not checked against Windows.
++        internal NativeLaunchName[] All(Action check) { return Names(check, false); }
++
+         static NativeLaunchName[] Once(IEnumerable<NativeLaunchName> names)
+         {
+             return names.GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase).Select(same => same.Last()).ToArray();
+@@ -110,6 +120,57 @@ namespace ComputerUse.Windows
+         }
+     }
+ 
++    // The Start menu's names, and the names that the applications' own files give them. The latter take longer to read,
++    // so a name that the Start menu shows never waits for them, and it goes before one that only a file gives.
++    internal sealed class NativeLaunchDirectory
++    {
++        readonly NativeLaunchTable shown, registered;
++
++        internal NativeLaunchDirectory(NativeLaunchTable shown, NativeLaunchTable registered)
++        {
++            this.shown = shown;
++            this.registered = registered;
++        }
++
++        internal void Prepare()
++        {
++            shown.Prepare();
++            registered.Prepare();
++        }
++
++        internal NativeLaunchName[] Shown(string selector, Action check)
++        {
++            var names = shown.Match(item => item.HasId(selector) || item.Named(selector), check, false);
++            return names.Any(item => item.HasId(selector)) ? names.Where(item => item.HasId(selector)).ToArray() : names;
++        }
++
++        internal NativeLaunchName[] Registered(string name, Action check)
++        {
++            return registered.Match(item => String.Equals(item.Alias, name, StringComparison.OrdinalIgnoreCase), check,
++                                    false);
++        }
++
++        // The entries with this text in a name. For an entry that only its files call by the text, those with its
++        // Start menu name in theirs come too: they are what else the person can mean by that name.
++        internal NativeLaunchName[] WithPart(string part, Action check)
++        {
++            var found = shown.Match(item => item.HasPart(part), check, false);
++            if (found.Any(item => String.Equals(item.Name, part, StringComparison.OrdinalIgnoreCase)))
++                return found;
++            var called = Registered(part, check);
++            var all = called.Concat(registered.Match(item => Has(item.Alias, part), check, false)).Concat(found)
++                            .Concat(called.SelectMany(own => shown.Match(item => item.HasPart(own.Name), check, false)))
++                            .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase).Select(same => same.First())
++                            .ToArray();
++            return all.Length > 0 ? all : shown.Match(item => item.HasPart(part), check, true);
++        }
++
++        static bool Has(string name, string part)
++        {
++            return name != null && name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0;
++        }
++    }
++
+     // AppsFolder read in one pass. Shell.Application gives the same names, IDs and targets, with calls to
+     // another thread for every entry, and its late binding costs a new driver 0.2 s and more.
+     internal static class NativeAppsFolder
+@@ -118,7 +179,7 @@ namespace ComputerUse.Windows
+         const uint Folders = 0x20, NonFolders = 0x40, DisplayName = 0, ParsingName = 0x8001, // SHCONTF_*, SHGDN_*
+                    ParentParsingName = 0x80018001; // SIGDN_PARENTRELATIVEPARSING
+ 
+-        const string TargetPath = "System.Link.TargetParsingPath";
++        internal const string TargetPath = "System.Link.TargetParsingPath";
+ 
+         internal static NativeLaunchName[] Read(Action check)
+         {
+@@ -206,6 +267,33 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // The name that the Shell shows for an item, then these properties of it; null for each that it does not tell.
++        internal static string[] Texts(string path, params string[] keys)
++        {
++            var texts = new string[keys.Length + 1];
++            Guid type = typeof(IShellItem2).GUID;
++            object raw;
++            if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref type, out raw) < 0 || raw == null)
++                return texts;
++            try
++            {
++                var item = (IShellItem2)raw;
++                texts[0] = Text(item, DisplayName);
++                for (int index = 0; index < keys.Length; index++)
++                {
++                    PropertyKey key;
++                    IntPtr value;
++                    if (PSGetPropertyKeyFromName(keys[index], out key) >= 0 && item.GetString(ref key, out value) >= 0)
++                        texts[index + 1] = Take(value);
++                }
++                return texts;
++            }
++            finally
++            {
++                Marshal.ReleaseComObject(raw);
++            }
++        }
++
+         static void Check(int result)
+         {
+             if (result < 0)
+diff --git a/os_adapter/windows/Sources/Windowing/NativeRegisteredNames.cs b/os_adapter/windows/Sources/Windowing/NativeRegisteredNames.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e17d23e2d1624acc6876df1268ed6c0191f3dc3
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeRegisteredNames.cs
+@@ -0,0 +1,170 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.IO;
++using System.Linq;
++using System.Runtime.InteropServices;
++using System.Text;
++using System.Xml;
++
++namespace ComputerUse.Windows
++{
++    // The names that installed applications have in another language than the one the Start menu shows them in: a
++    // Chinese Windows shows Calculator and Notepad under their Chinese names only. Both come from files on this
++    // computer: a shortcut's file keeps the name it was installed with while the Shell shows a translation, and a
++    // package has its name in its own default language beside those of its language packs. A name is never guessed
++    // or translated here, so an application whose files have no other name gets none.
++    internal static class NativeRegisteredNames
++    {
++        const string PackageFolder = "System.AppUserModel.PackageInstallPath", AppId = "System.AppUserModel.ID";
++        const string Resource = "ms-resource:";
++        // What was read of a shortcut's file, by its path and time, and of an entry's package, by its ID and Start menu
++        // name. Reading them is slow, and the table that asks reads one time after another.
++        static readonly Dictionary<string, string[]> Files = new Dictionary<string, string[]>(),
++                                                     Packaged = new Dictionary<string, string[]>();
++
++        // `manifest` reads the manifest in a package's folder; null when it cannot be read.
++        internal static NativeLaunchName[] Read(NativeLaunchName[] entries, Func<string, XmlDocument> manifest,
++                                                Action check)
++        {
++            return Shortcuts(entries, check).Concat(Packages(entries, manifest, check)).ToArray();
++        }
++
++        static IEnumerable<NativeLaunchName> Shortcuts(NativeLaunchName[] entries, Action check)
++        {
++            foreach (var root in new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs })
++                foreach (string file in ShortcutsIn(Environment.GetFolderPath(root)))
++                {
++                    check();
++                    string[] texts = Texts(file);
++                    foreach (var name in OfShortcut(Path.GetFileNameWithoutExtension(file), texts[0], texts[1], texts[2],
++                                                    entries))
++                        yield return name;
++                }
++        }
++
++        static string[] Texts(string file)
++        {
++            try
++            {
++                return Once(Files, file + "|" + File.GetLastWriteTimeUtc(file).Ticks,
++                            () => NativeAppsFolder.Texts(file, NativeAppsFolder.TargetPath, AppId));
++            }
++            catch (IOException) { return new string[3]; }
++            catch (UnauthorizedAccessException) { return new string[3]; }
++        }
++
++        // The Start menu shows a shortcut under the name that the Shell shows for its file. Only an entry of that name
++        // that has the same application ID or starts the same program is the shortcut's.
++        internal static IEnumerable<NativeLaunchName> OfShortcut(string file, string shown, string target, string id,
++                                                                 IEnumerable<NativeLaunchName> entries)
++        {
++            if (String.IsNullOrEmpty(shown) || Same(file, shown) || Same(file + ".lnk", shown))
++                return new NativeLaunchName[0];
++            return entries.Where(item => Same(item.Name, shown) &&
++                                         (Same(item.Id, id) ||
++                                          !String.IsNullOrEmpty(target) && Same(item.Target, target)))
++                          .Select(item => Called(item, file)).ToArray();
++        }
++
++        static IEnumerable<string> ShortcutsIn(string folder)
++        {
++            var folders = new Stack<string>();
++            if (!String.IsNullOrEmpty(folder))
++                folders.Push(folder);
++            while (folders.Count > 0)
++            {
++                string[] files;
++                try
++                {
++                    string next = folders.Pop();
++                    files = Directory.GetFiles(next, "*.lnk");
++                    foreach (string inner in Directory.GetDirectories(next))
++                        if ((File.GetAttributes(inner) & FileAttributes.ReparsePoint) == 0)
++                            folders.Push(inner);
++                }
++                catch (IOException) { continue; }
++                catch (UnauthorizedAccessException) { continue; }
++                foreach (string file in files)
++                    yield return file;
++            }
++        }
++
++        static IEnumerable<NativeLaunchName> Packages(NativeLaunchName[] entries, Func<string, XmlDocument> read,
++                                                      Action check)
++        {
++            foreach (var entry in entries)
++            {
++                if (entry.Id.IndexOf('!') < 0)
++                    continue;
++                check();
++                string name = Once(Packaged, entry.Id + "|" + entry.Name, () => {
++                    string folder = NativeAppsFolder.Texts(@"shell:AppsFolder\" + entry.Id, PackageFolder)[1];
++                    return String.IsNullOrEmpty(folder) ? null : new[] { PackageName(read(folder), folder, entry.Id) };
++                })[0];
++                if (!String.IsNullOrWhiteSpace(name) && !Same(name, entry.Name))
++                    yield return Called(entry, name);
++            }
++        }
++
++        // A file that could not be read (null) is read again the next time.
++        static string[] Once(Dictionary<string, string[]> held, string key, Func<string[]> read)
++        {
++            string[] texts;
++            if (held.TryGetValue(key, out texts))
++                return texts;
++            texts = read();
++            if (texts == null || texts[0] == null)
++                return texts ?? new string[1];
++            return held[key] = texts;
++        }
++
++        static string PackageName(XmlDocument manifest, string folder, string id)
++        {
++            string name = manifest == null ? null : Declared(manifest, id.Substring(id.IndexOf('!') + 1));
++            if (name == null || !name.StartsWith(Resource, StringComparison.OrdinalIgnoreCase))
++                return name;
++            var package = (XmlElement)manifest.SelectSingleNode("/*[local-name()='Package']/*[local-name()='Identity']");
++            string source = package == null ? null : Indirect(folder, package.GetAttribute("Name"), name);
++            var text = new StringBuilder(256);
++            return source != null && SHLoadIndirectString(source, text, (uint)text.Capacity, IntPtr.Zero) == 0
++                       ? text.ToString() : null;
++        }
++
++        internal static string Declared(XmlDocument manifest, string application)
++        {
++            return manifest.SelectNodes("/*[local-name()='Package']/*[local-name()='Applications']/" +
++                                        "*[local-name()='Application']")
++                           .Cast<XmlElement>().Where(app => Same(app.GetAttribute("Id"), application))
++                           .SelectMany(app => app.SelectNodes("*[local-name()='VisualElements']/@DisplayName").Cast<XmlNode>())
++                           .Select(name => name.Value).FirstOrDefault();
++        }
++
++        // The package's own resource file, and not the package: with the package, Windows would answer from the language
++        // packs beside it, with the name that the Start menu has already.
++        internal static string Indirect(string folder, string package, string name)
++        {
++            string key = name.Substring(Resource.Length);
++            if (key.StartsWith("//"))
++                return "@{" + folder + @"\resources.pri?" + name + "}";
++            key = key.TrimStart('/');
++            if (!key.StartsWith("resources/", StringComparison.OrdinalIgnoreCase))
++                key = "resources/" + key;
++            return "@{" + folder + @"\resources.pri?" + Resource + "//" + package + "/" + key + "}";
++        }
++
++        static NativeLaunchName Called(NativeLaunchName entry, string name)
++        {
++            return new NativeLaunchName(entry.Name, entry.Id, entry.Target, name.Trim());
++        }
++
++        static bool Same(string left, string right)
++        {
++            return String.Equals(left, right, StringComparison.OrdinalIgnoreCase);
++        }
++
++        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
++        static extern int SHLoadIndirectString(string source, StringBuilder text, uint size, IntPtr reserved);
++    }
++}
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index cb3221ad71b8c485fe0de798361ddbd068421a10..6dbc9a228bdbce9f59356e34f9ff7d3331c409c5 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -13,7 +13,7 @@
+     <Compile Include="$(NativeSources)/Windowing/NativeApplicationEnd.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeEndedWindows.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
+-    <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs;$(NativeSources)/Windowing/NativeRegisteredNames.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativePlaces.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellOpening.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
+diff --git a/tests/native/windows/LaunchNameTests.cs b/tests/native/windows/LaunchNameTests.cs
+index fc2c683fd3d85d920de194b400ad6ef9800525ce..8cf007b08cbd4062435ddaf4ef5517273d9f8708 100644
+--- a/tests/native/windows/LaunchNameTests.cs
++++ b/tests/native/windows/LaunchNameTests.cs
+@@ -3,6 +3,7 @@
+ using System;
+ using System.Collections.Generic;
+ using System.Linq;
++using System.Xml;
+ 
+ namespace ComputerUse.Windows
+ {
+@@ -47,6 +48,73 @@ namespace ComputerUse.Windows
+             Require(calc.Named("calculator") && calc.Named("CALC") && calc.Named("calc.exe"), "a name or its program matches");
+             Require(!calc.Named("calcul") && !calc.Named("c") && !new NativeLaunchName("Guide", "g", @"C:\calc.txt").Named("calc"),
+                     "a part of a name, an ID or a document does not");
++            OtherLanguage();
++            RegisteredNames();
++        }
++
++        // The Start menu shows Chinese names; the applications' files have English ones.
++        static void OtherLanguage()
++        {
++            var calc = new NativeLaunchName("计算器", "calc");
++            var note = new NativeLaunchName("记事本", "note", @"C:\Windows\notepad.exe");
++            var shown = new[] { calc, note, new NativeLaunchName("记事本 (测试版)", "beta"), new NativeLaunchName("Mail", "real"),
++                                new NativeLaunchName("邮件", "post"), new NativeLaunchName("录音机", "one"),
++                                new NativeLaunchName("新录音机", "two") };
++            var registered = new[] { Called(calc, "Calculator"), Called(note, "Notepad"), Called(shown[4], "Mail"),
++                                     Called(shown[5], "Recorder"), Called(shown[6], "Recorder") };
++            var gone = new HashSet<string>();
++            int slow = 0;
++            Func<NativeLaunchName, bool> current = item => !gone.Contains(item.Id);
++            var names = new NativeLaunchDirectory(new NativeLaunchTable(check => shown, current, () => 0),
++                                                  new NativeLaunchTable(check => { slow++; return registered; }, current, () => 0));
++            Func<NativeLaunchName[], string> ids = found => String.Join(", ", found.Select(item => item.Id));
++            Action none = () => { };
++
++            Require(ids(names.Shown("计算器", none)) == "calc" && ids(names.Shown("notepad", none)) == "note" &&
++                    ids(names.WithPart("记事本", none)) == "note, beta" && slow == 0,
++                    "a name that the Start menu shows does not wait for the names in the files");
++            Require(names.Shown("Calculator", none).Length == 0 && ids(names.Registered("calculator", none)) == "calc",
++                    "an application is found by its name in another language");
++            Require(names.Registered("Calc", none).Length == 0, "a part of that name is not the name");
++            Require(ids(names.Registered("Recorder", none)) == "one, two", "a name of two applications gives both");
++            Require(ids(names.Shown("Mail", none)) == "real" && ids(names.WithPart("Mail", none)) == "real",
++                    "the name that the Start menu shows goes first");
++            var parts = names.WithPart("Notepad", none);
++            Require(ids(parts) == "note, beta" && parts[0].Alias == "Notepad", "the longer names of the found one come too");
++            Require(names.WithPart("zz", none).Length == 0, "a text in no name finds nothing");
++            gone.Add("calc");
++            Require(names.Registered("Calculator", none).Length == 0, "a removed application is not given");
++        }
++
++        static void RegisteredNames()
++        {
++            var entries = new[] { new NativeLaunchName("记事本", "note", @"C:\Windows\notepad.exe"),
++                                  new NativeLaunchName("记事本", "other", @"D:\other.exe"),
++                                  new NativeLaunchName("控制面板", "panel", "::{1}") };
++            Func<string, string, string, string, string> own = (file, shown, target, id) => String.Join(", ",
++                NativeRegisteredNames.OfShortcut(file, shown, target, id, entries).Select(item => item.Id + "=" + item.Alias));
++            Require(own("Notepad", "记事本", @"c:\windows\NOTEPAD.EXE", null) == "note=Notepad", "a shortcut keeps its first name");
++            Require(own("Control Panel", "控制面板", "控制面板", "panel") == "panel=Control Panel", "its ID says whose it is");
++            Require(own("Notepad", "记事本", null, null) == "", "a shortcut that tells no program is nobody's");
++            Require(own("记事本", "记事本", @"C:\Windows\notepad.exe", null) == "" &&
++                    own("记事本", "记事本.lnk", @"C:\Windows\notepad.exe", null) == "", "the same name is no other name");
++
++            var manifest = new XmlDocument();
++            manifest.LoadXml("<Package xmlns='p' xmlns:u='u'><Applications><Application Id='A'><u:VisualElements DisplayName='One'/>" +
++                             "</Application><Application Id='B'><u:VisualElements DisplayName='ms-resource:Two'/></Application>" +
++                             "</Applications></Package>");
++            Require(NativeRegisteredNames.Declared(manifest, "b") == "ms-resource:Two" &&
++                    NativeRegisteredNames.Declared(manifest, "C") == null, "each application of a package has its own name");
++            Func<string, string> source = name => NativeRegisteredNames.Indirect(@"C:\P", "Pkg", name);
++            Require(source("ms-resource:App/Name") == @"@{C:\P\resources.pri?ms-resource://Pkg/resources/App/Name}" &&
++                    source("ms-resource:/Resources/Name") == @"@{C:\P\resources.pri?ms-resource://Pkg/Resources/Name}" &&
++                    source("ms-resource://Own/Files/Name") == @"@{C:\P\resources.pri?ms-resource://Own/Files/Name}",
++                    "a name is read from the package's own resource file");
++        }
++
++        static NativeLaunchName Called(NativeLaunchName entry, string alias)
++        {
++            return new NativeLaunchName(entry.Name, entry.Id, entry.Target, alias);
+         }
+ 
+         static void Require(bool condition, string message)
+diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
+index d2c8e5ae841a37126d099ff89ea1fa143e75d9a0..806a74a1c11cfd8df96e29d5563fcf61cd102bfc 100644
+--- a/tests/unit_tests/test_closed_apps_by_name.py
++++ b/tests/unit_tests/test_closed_apps_by_name.py
+@@ -152,6 +152,18 @@ class DesktopWindows:
+     is_frame = staticmethod(lambda row: row[2])
+ 
+ 
++def test_an_app_is_closed_under_the_name_its_files_give_it_in_another_language(programs):
++    # A Chinese Windows shows 记事本; its launch row has the shortcut's own name too, and so has nothing else.
++    notepad = {**NOTEPAD, "displayName": "记事本", "aliases": ["Notepad"]}
++    beta = start_entry("记事本 (测试版)", r"C:\beta.exe", "beta")
++    directory = Directory("windows", [], [notepad, beta])
++    assert names(directory, "Notepad") == [("记事本", False), ("记事本 (测试版)", False)]
++    second = {**beta, "aliases": ["Notepad"]}
++    assert names(Directory("windows", [], [notepad, second]), "Notepad") == []  # it does not say which one is meant
++    programs.append(Program("notepad.exe", NOTEPAD["path"]))
++    assert names(directory, "Notepad") == []
++
++
+ def test_only_a_window_that_a_desktop_holds_makes_its_application_open():
+     closed_frame, elsewhere = (False, "Calculator!App", True), (True, "Photos!App", True)
+     assert windows_desktops.identifiers_of(DesktopWindows(closed_frame, elsewhere, (True, None, False))) == {"Photos!App"}

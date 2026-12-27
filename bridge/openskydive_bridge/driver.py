@@ -36,7 +36,7 @@ class Desktop(Protocol):
         ...
 
     async def call(self, title: str, code: str, *, real_keys: str | None = None,
-                   front_keys: bool = ..., ask_first: list[str] | None = ...) -> Mapping[str, Any]:
+                   front_keys: bool | dict[str, str] = ..., ask_first: list[str] | None = ...) -> Mapping[str, Any]:
         """The computer_use tool's result as MCP sends it: ``content`` blocks and ``isError``.
 
         ``real_keys``: the chord this call may press once on the person's keyboard, which only Instant's own step names.
@@ -138,9 +138,9 @@ def plain_failure(error: Exception, failed: Message | None) -> Exception:
     return AgentFailed(failed)
 
 
-def _key_options(authorize: Authorize, code: str) -> dict[str, bool | list[str]]:
-    front_keys = getattr(authorize, "front_keys", None)
-    allowed: dict[str, bool | list[str]] = {"front_keys": True} if front_keys is not None and front_keys(code) else {}
+def _key_options(authorize: Authorize, code: str) -> dict[str, bool | dict[str, str] | list[str]]:
+    permission = getattr(authorize, "front_keys", lambda _: False)(code)
+    allowed: dict[str, bool | dict[str, str] | list[str]] = {"front_keys": permission} if permission else {}
     blocked = getattr(authorize, "not_asked", lambda _: None)(code)
     if blocked is not None:
         allowed["ask_first"] = blocked
@@ -267,6 +267,9 @@ async def run_step(
     cleared = worker.cleared_note()
     if cleared is not None:
         content = ({"type": "text", "text": cleared}, *content)
+    not_in_front = getattr(authorize, "not_in_front", None)
+    if not_in_front is not None and (behind := not_in_front(code)):
+        content = (*content, {"type": "text", "text": behind})
     return StepExecution("ran", content=content, is_error=result.get("isError") is True)
 
 

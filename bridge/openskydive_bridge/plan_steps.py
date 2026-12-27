@@ -341,13 +341,15 @@ def _one_form(words: str) -> str:
 
 # Digits in groups of three, all parted by the same mark: a comma, or the no-break, narrow no-break or thin space of
 # other region formats. An ordinary space also parts two numbers, and a point is a decimal mark: neither counts.
-# With such a space beside another digit, or a decimal part after the spaces, the text stays as it is.
+# With such a space beside another digit, or a decimal part after the spaces, the text stays as it is. A comma or a point
+# is part of the number only with a digit on its other side: "Total 39,483, tax 5" has 39483. The driver's wait for a
+# text (scripts/computer-use-patches/0017) finds these numbers too.
 _GAPS = "\u00a0\u202f\u2009"
 _GROUPED = re.compile(
-    rf"(?<![\d.,])(?<!\d[{_GAPS}])\d{{1,3}}(?:(?:,\d{{3}})+|([{_GAPS}])\d{{3}}(?:\1\d{{3}})*(?!\.\d))(?![\d,]|[{_GAPS}]\d)")
+    rf"(?<!\d)(?<!\d[.,{_GAPS}])\d{{1,3}}(?:(?:,\d{{3}})+|([{_GAPS}])\d{{3}}(?:\1\d{{3}})*(?!\.\d))(?![,{_GAPS}]?\d)")
 
 
-def _ungrouped(text: str) -> str:
+def ungrouped(text: str) -> str:
     """The text with each number written without the marks between its groups of three digits."""
     return _GROUPED.sub(lambda m: m[0].replace(m[1] or ",", ""), text)
 
@@ -356,9 +358,9 @@ _QUOTED_WHOLE_NUMBER = re.compile(r'"([-−]?\d{4,})(?:"|\Z)')  # a check may le
 
 
 def _plain_numbers(text: str) -> str:
-    """``_ungrouped``, and without the quotes around a whole number: the driver quotes a text that has a comma,
+    """``ungrouped``, and without the quotes around a whole number: the driver quotes a text that has a comma,
     so the same number is ``text "1,368"`` in one app and ``text 1368`` in another."""
-    return _QUOTED_WHOLE_NUMBER.sub(r"\1", _ungrouped(text))
+    return _QUOTED_WHOLE_NUMBER.sub(r"\1", ungrouped(text))
 
 
 def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | None = None) -> int:
@@ -371,9 +373,9 @@ def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | Non
     if _FOCUS_MARK not in text:
         tree = _tree_without_focus(tree)
     text, words = visible(text), visible(words_of(tree))
-    if re.search(r"\d{4}", _ungrouped(text)) and "Value:" not in text:
+    if re.search(r"\d{4}", ungrouped(text)) and "Value:" not in text:
         text, words = _plain_numbers(text), _plain_numbers(words)
-        entered = entered and tuple([_ungrouped(t) for t in part] for part in entered)
+        entered = entered and tuple([ungrouped(t) for t in part] for part in entered)
     if entered is not None:
         words = _hide_input(words, *entered)
     if _UNCLOSED_NUMBER.search(text):
@@ -508,7 +510,7 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     text or of a run of pressed keys, however either groups its digits; or, with those entries (whole) blotted
     out of both trees, the text no longer shows more often after the steps than before them."""
     typed, runs = entered(steps)
-    for form in (_ungrouped, _joined):
+    for form in (ungrouped, _joined):
         sources = [form(source) for source in (*typed, *runs)]
         value = form(visible(text)).strip().strip("\"'").strip()
         parts = value.split(None, 1)
@@ -766,7 +768,7 @@ def _own_words(words: str) -> tuple[list[str], set[int]]:
     so neither ends in 2."""
     shown: list[str] = []
     starts = set()
-    for word in _ungrouped(visible(_ROLE.sub("", _spoken(words)))).split():
+    for word in ungrouped(visible(_ROLE.sub("", _spoken(words)))).split():
         starts.add(len(shown))
         shown += _tokens(word)
     return shown, starts
@@ -774,7 +776,7 @@ def _own_words(words: str) -> tuple[list[str], set[int]]:
 
 def _tokens(text: str) -> list[str]:
     """Runs of letters or digits, and each sign, without the quotes the driver puts around a text."""
-    return re.findall(r"[^\W_]+|[^\w\s\"]|_", _ungrouped(visible(text)).casefold())
+    return re.findall(r"[^\W_]+|[^\w\s\"]|_", ungrouped(visible(text)).casefold())
 
 
 def _same_start(before, shown) -> int:
@@ -919,7 +921,7 @@ def _name_after_states(words: str) -> frozenset[str]:
 
 
 def _words(text: str) -> list[str]:
-    return re.findall(r"[^\W_]+", _ungrouped(visible(text)).casefold())
+    return re.findall(r"[^\W_]+", ungrouped(visible(text)).casefold())
 
 
 def tree_words(tree: str) -> dict[int, str]:
@@ -1673,8 +1675,8 @@ def _at(step: Step) -> str:
 def step_code(app: Selector, step: Step, *, quick: str = "") -> str | None:
     """The SDK code that carries out this step through the app's object input; None for a wait.
 
-    ``quick``: what a click of an element says so that the driver cuts short what it does after it
-    (``driver_options.plan_quick_clicks``; ``PlanRun._unseen`` and ``_quick`` say when)."""
+    ``quick`` supplies a bridge-only observation option for a click or a checked final key.
+    PlanRun decides when the plan itself checks the result."""
     target = _place(app, step)
     window = "" if step.window is None else f", window={step.window}"
     match step.kind:
@@ -1688,7 +1690,8 @@ def step_code(app: Selector, step: Step, *, quick: str = "") -> str | None:
         case "type":
             return f"{target}.type_text({json.dumps(step.text, ensure_ascii=False)}{window})"
         case "key":
-            return f"{target}.press_key({json.dumps(step.text, ensure_ascii=False)}{window})"
+            observation = f", {quick}" if quick else ""
+            return f"{target}.press_key({json.dumps(step.text, ensure_ascii=False)}{window}{observation})"
         case "scroll":
             where = "" if step.element is not None else f", {_at(step)}"
             return f"{target}.scroll({json.dumps(step.direction)}{where}, pages={step.pages:g})"

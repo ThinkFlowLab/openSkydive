@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from openskydive_bridge import chords, driver_patches
+from openskydive_bridge import authorizer, chords, driver_patches
 from openskydive_bridge.arbiter import pause_button
 from openskydive_bridge.chords import RISKY_CHORDS
 from openskydive_bridge.confirmation import allow_for
@@ -21,6 +21,12 @@ from .test_terminal_input_asks import Steps
 
 TITLE = "Go on with the note"
 BOUND = 'app = computer.app("Notes")\n'
+
+
+@pytest.fixture(autouse=True)
+def directed_shortcut_questions(monkeypatch):
+    """Test risk warnings independently of Windows keyboard permission."""
+    monkeypatch.setattr(authorizer, "sys", SimpleNamespace(platform="darwin"))
 
 
 async def asked(*steps: str, title: str = TITLE, read_apps: bool = True, element: str = "text area Note", **options) -> list[str]:

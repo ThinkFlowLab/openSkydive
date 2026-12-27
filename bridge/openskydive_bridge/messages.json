@@ -260,6 +260,7 @@
     "takeOver": "Take over your mouse and keyboard to {step}?",
     "takeOverPlain": "Take over your mouse and keyboard?",
     "keysGoTo": "{question} The keys go to {app}, the app in front now.",
+    "shortcut": "Allow one press of {keys} on your keyboard in {app} for “{step}”?",
     "presses": "{question} {keys} {does}.",
     "pressesAgain": "{question} {keys} {does}. It may be pressed more than once.",
     "pressesUnread": "{question} It may press keys that cannot be shown before it runs.",
@@ -383,6 +384,8 @@
     "volume": "Set the volume",
     "mute": "Mute the sound",
     "unmute": "Turn the sound on",
+    "openSite": "Open a website",
+    "searchSite": "Search a website",
     "volumeKeys": "the volume keys",
     "muteKey": "the mute key",
     "tab8": "Switch to tab 8"
@@ -470,7 +473,9 @@
     "today5": "Today is Friday, {date}.",
     "today6": "Today is Saturday, {date}.",
     "today7": "Today is Sunday, {date}.",
-    "result": "{result}."
+    "result": "{result}.",
+    "siteOpened": "Opening {page} in your browser.",
+    "siteSearched": "Searching {site} in your browser."
   },
   "undo": {
     "putBack": "Put back the text in {fields}.",

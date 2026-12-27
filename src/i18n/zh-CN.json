@@ -1166,6 +1166,7 @@
       "takeOver": "接管你的鼠标和键盘来执行以下操作：{step}？",
       "takeOverPlain": "接管你的鼠标和键盘？",
       "keysGoTo": "{question}按键会发送到 {app}，即当前最前面的应用。",
+      "shortcut": "允许为“{step}”在前台的 {app} 中用键盘按一次 {keys} 吗？",
       "presses": "{question}{keys} 会{does}。",
       "pressesAgain": "{question}{keys} 会{does}。可能会按下不止一次。",
       "pressesUnread": "{question}它可能按下运行前无法显示的按键。",
@@ -1289,6 +1290,8 @@
       "volume": "调整音量",
       "mute": "静音",
       "unmute": "取消静音",
+      "openSite": "打开网站",
+      "searchSite": "搜索网站",
       "volumeKeys": "音量键",
       "muteKey": "静音键",
       "tab8": "切换到第 8 个标签页"
@@ -1376,7 +1379,9 @@
       "today5": "今天是星期五，{date}。",
       "today6": "今天是星期六，{date}。",
       "today7": "今天是星期日，{date}。",
-      "result": "{result}。"
+      "result": "{result}。",
+      "siteOpened": "正在浏览器中打开 {page}。",
+      "siteSearched": "正在浏览器中搜索 {site}。"
     },
     "undo": {
       "putBack": "已恢复 {fields} 中原来的文字。",

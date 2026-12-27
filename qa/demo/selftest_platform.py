@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import http.client, http.server, importlib.util, json, os, socket, socketserver, subprocess, sys, tempfile, threading, time
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -65,7 +66,42 @@ def units() -> None:
         check("calc display: cleared entry", dp.calc_display(linux_tree.replace('"84"', '""')) == "")
         check("calc display: a number unquoted", dp.calc_display(linux_tree.replace('"84"', '84')) == "84")
         check("calc cleared accepts empty and 0", dp.calc_cleared("") and dp.calc_cleared("0") and not dp.calc_cleared("7"))
-    check("windows display regex", dp.WIN_DISPLAY.findall(win_tree) == ["84"])
+    with patch.object(dp, "WINDOWS", True):
+        for value in ("0", "84", "3964"):
+            tree = f'6 text (read-only, reports focus) Result, Value: "{value} "\n7 text 84'
+            check(f"classic result {value}", dp.calc_display(tree) == value)
+            check(f"modern result {value}", dp.calc_display(f"3 text Display is {value}") == value)
+        check("grouped classic display", dp.calc_display('6 text Result, Value: "3,964 "') == "3964")
+        check("grouped modern display", dp.calc_display('Display is 3,964, Click: deferred') == "3964")
+        check("decimal comma", dp.calc_display("Display is 8,4") is None)
+        check("classic decimal comma", dp.calc_display('6 text Result, Value: "39,64 "') is None)
+        check("latest display", dp.calc_display("Display is 0\nDisplay is 84") == "84")
+        check("ignore history", dp.calc_display("4 text Running History\n7 text 84") is None)
+        for name in ("Calculator", "win32calc"):
+            computer = Mock()
+            computer.list_apps.return_value = ["'Calculator' (installed)", f"'{name}' (running)"]
+            check(f"find {name}", dp._calc_ref(computer) == 1)
+        windows_reset()
+        with patch.object(dp.subprocess, "run") as stop, patch.object(dp.time, "sleep"):
+            dp.quit_calc()
+            command = stop.call_args.args[0][-1]
+            check("close classic calculator", "win32calc" in command)
+            check("close modern calculator", "CalculatorApp" in command)
+            check("fail if closing Calculator fails", stop.call_args.kwargs.get("check"))
+
+
+def windows_reset() -> None:
+    fake = Mock(CALC_WANT={"calc": "84", "calc-long": "3964"}, TASKS={"form": "Google Chrome"})
+    dp.install_calc(fake)
+    with patch.object(dp, "quit_calc") as close, patch.object(dp, "open_calc") as launch, \
+         patch.object(dp, "calc_tree") as read:
+        for task in fake.CALC_WANT:
+            for shown in ("0", "7"):
+                read.return_value = f'6 text Result, Value: "{shown} "'
+                result, _, _ = fake.prepare(task, HERE)
+                check("read a fresh Windows display without sending keys", not read.call_args.kwargs["clear"])
+                check("verify the Windows reset", result["reset_ok"] == (shown == "0"))
+        check("restart Windows Calculator on every run", close.call_count == launch.call_count == 4)
 
 
 def form_launch(bridge_task) -> dict:

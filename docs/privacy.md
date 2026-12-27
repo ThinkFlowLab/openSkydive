@@ -155,6 +155,13 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Websites and searches
+
+In Act mode, a local website command sends the address to your default browser. The browser contacts the requested site.
+For a search, the browser sends your search words to the site you name, such as YouTube or GitHub. A request to search
+the web goes to Google. The address and search words can appear in browser history and in your account on the site.
+See the [site names and addresses](../bridge/openskydive_bridge/commands/websites.py). You can also name a domain directly.
+
 ## Permissions
 
 - **Accessibility and Screen Recording on macOS** go to **Jiuwen CUA** (`com.openjiuwen.cua`), the computer-use helper
@@ -297,6 +304,15 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   Replay uses a local server and does not call a model service.
 - **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the
   demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
+  GitHub Actions caches `.release-baseline/warm.json` with the commit, OS, model, task names, warm outcomes,
+  validity flags, elapsed seconds and model call counts. Anyone who can read the cache can read these measurements.
+- `release-installed` installs the tagged build on GitHub runners. It sends Calculator and a local test form to
+  OpenRouter through the installed app. It uses a temporary settings folder with the microphone and task history off.
+  The Mac runner grants the installed helper Accessibility and Screen Recording for the test. The app log and local
+  MCP connection details stay on the runner. For SkyBench, the runner downloads pinned versions of Nullius and
+  SkyBench from GitHub. The installed app sends observations of fictional job applications through a local Nullius
+  relay to OpenRouter. The relay uses the release key. GitHub displays the outcome, field counts, timing, call count
+  and cost for each form. The downloadable score files expire after 14 days. The relay logs stay on the runner.
 
 ## Reading the screen on your computer
 

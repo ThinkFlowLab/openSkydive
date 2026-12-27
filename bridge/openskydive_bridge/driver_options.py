@@ -119,6 +119,20 @@ def supported() -> bool:
 
 
 @functools.cache
+def key_observation_supported() -> bool:
+    try:
+        return _all_taken(_installed(), ("App", "press_key", "observe"))
+    except (ImportError, ValueError, AgentFailed):
+        return False
+
+
+def plan_fast_keys(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
+    settings = os.environ if env is None else env
+    return ((system or sys.platform) == "win32" and settings.get("OPENSKYDIVE_PLAN_FAST_KEYS") == "1"
+            and key_observation_supported())
+
+
+@functools.cache
 def element_click_supported(option: str) -> bool:
     """Whether the installed driver takes this option (``UNSEEN``: patch 0027, ``REPORTED``: 0013); logged once when
     it does not (not asked on macOS)."""

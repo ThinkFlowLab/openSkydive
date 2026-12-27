@@ -65,6 +65,7 @@ Each patch's note says what it does in full. In short:
   so a model need not guess a sleep while a page loads. Only the read it returns is shown to the model. The search it
   just typed does not count as a result (unless `until_text` is all of it), though the window title, the tab, the
   address and the search box all show it.
+  A number of four or more digits is found with or without the separators of its thousands (39483 and 39,483).
 - `0020-say-why-the-keyboard-cannot-type-a-text-on-linux.patch`: on Linux, text that cannot be typed with the keyboard
   layout is refused with that reason and a pointer to `paste(text)`, not with "No confirmed route".
 - `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
@@ -192,6 +193,9 @@ Each patch's note says what it does in full. In short:
   the Linux driver commit.
 - `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows.patch` gives a browser time to read a Windows
   paste when the clipboard started empty. A newer copy ends the wait.
+- `0074-find-an-app-by-its-name-in-another-language-on-windows.patch`: a Chinese Windows shows Calculator under its Chinese
+  name only. An app is also found by the name that its own files give it in another language. The driver has no list of names.
+  Not for the Linux driver commit.
 - `0075-bring-a-window-forward-without-a-key-on-windows.patch`: brings a window to the front without a key event, which
   a host took for the person's own and paused. When Windows refuses, a short process of the driver makes
   the call. The fallback that pressed Escape on a hidden window in front is gone. Not for the
@@ -204,6 +208,27 @@ Each patch's note says what it does in full. In short:
   Model requests and reads with missing descendants retain the general warning.
 - `0078-do-not-bring-back-the-old-clipboard-after-an-untaken-paste-on-linux.patch`: on Linux, when a program did not take
   a pasted text in time, what was copied before does not return to the clipboard, where the program could paste it late.
+- `0079-apply-a-number-typed-into-a-number-field.patch`: on Linux a plain number that replaces the text of a number field
+  by element number becomes its value, or the answer says that it did not.
+- `0080-choose-a-list-item-by-its-number.patch`: on Linux a click by number on an item of a list of a web page in a
+  Chromium program chooses it by its own action.
+- `0081-close-the-shell-overview-before-input-to-a-program.patch`: on Linux input to a window of a program closes the
+  overview of GNOME Shell first, if it is open.
+- `0082-keep-the-number-of-a-spreadsheet-cell.patch`: on Linux a LibreOffice Calc cell keeps its element number from one
+  read to the next and after a pause, so it can still be clicked, and unchanged cells are not sent again.
+- `0083-click-spreadsheet-cells-and-past-tooltips.patch`: on Linux a LibreOffice Calc cell can be clicked by number, and
+  so can a target that a tooltip covers. Needs 0021.
+- `0084-leave-closed-menus-out-of-a-window-read.patch`: on Linux a window read lists a closed menu without its items, and
+  at most 32 cells of a spreadsheet: the first selected ones, then the first on screen. In LibreOffice Calc this
+  halves the text.
+- `0085-act-on-controls-under-a-windows-second-root.patch`: on Linux LibreOffice's toolbar buttons can be clicked by
+  number.
+- `0086-aim-again-when-a-control-moves-before-the-click.patch`: on Linux a click by number reaches a control whose bounds
+  the program corrects only when the pointer moves in its window, as LibreOffice Calc does after its start.
+- `0087-bind-a-windows-shortcut-to-its-approved-window.patch`: a host can authorize one shortcut for one foreground
+  window. A different process ID or window handle stops the press.
+- `0088-refuse-unsafe-windows-shortcuts.patch`: Windows refuses shortcuts that would post a key with temporary
+  modifiers. Ctrl and Alt shortcuts require a separate permission to use the keyboard. Needs 0087.
 
 ## Adding a patch
 

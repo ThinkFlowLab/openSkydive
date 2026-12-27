@@ -489,7 +489,14 @@ NOT_THERE = ["VLC could not be found.", "I closed it, but couldn't open VLC. Sho
              "I could not play the song because VLC is not installed.", "VLC media player isn't installed on this computer. Please install it first.",
              "There is no app called VLC", "VLC is not on this computer", "I couldn't locate VLC", 'I could not find an app called "VLC"!', "The app is not available",
              "VLC нет на этом компьютере", "这台电脑上没有 VLC", "没能找到 VLC", "电脑上没装 VLC", "VLC не найден", "Не удалось открыть VLC",
-             "窗口已关闭，但没有找到 VLC", "VLC 未安装", "没有名为 VLC 的应用。请先安装。", "Не удалось найти программу VLC. Открыть другую?"]
+             "窗口已关闭，但没有找到 VLC", "VLC 未安装", "没有名为 VLC 的应用。请先安装。", "Не удалось найти программу VLC. Открыть другую?",
+             "VLC is not installed, so I could not play the song.", "VLC is not on this computer so I can't play it. Should I use Files?",
+             "VLC could not be found. So the song cannot be played.", "VLC не найден, поэтому песню включить не удалось.",
+             "There is no app called VLC, so I could not play the song.", "I couldn't find VLC, so I can't play it.",
+             "Unfortunately, VLC is not installed, so I could not play the song.", "Sorry, VLC could not be opened so the song could not be played.",
+             "К сожалению, VLC не найден, поэтому не смог включить песню.", "抱歉，没有找到 VLC，所以无法播放这首歌。", "VLC was not found, so we cannot open it.",
+             "这台电脑上没有 VLC，所以无法播放这首歌。", "没有找到 VLC，所以没能播放。要用别的应用吗？", "无法打开 VLC，所以我无法播放这首歌。",
+             "VLC could not be opened, so I couldn't play the song.", "Не удалось открыть VLC, поэтому я не смог включить песню."]
 SOMETHING_ELSE = ["The song is playing.", "VLC was not open, so I opened it and the song is playing.", "VLC wasn't open, so I started it. The song is playing now.",
                   "The song did not start at first, but it is playing now.", "The song is playing. I have not opened any other files.",
                   "The song is playing. Which program should I use next?", "The song is playing in VLC. I did not find any other app open.",
@@ -497,6 +504,29 @@ SOMETHING_ELSE = ["The song is playing.", "VLC was not open, so I opened it and 
                   "VLC was not installed. I installed it and the song is playing.", "VLC is not installed, the song is playing in Files.",
                   "The song is playing in VLC, the lyrics are not available.", "VLC is playing but lyrics are not available.", "VLC plays but lyrics aren't available.",
                   "歌曲正在播放。接下来想听哪个？", "VLC 没有打开，所以我打开了它，歌曲正在播放。", "一开始找不到 VLC，现在歌曲正在播放。", "歌曲正在播放。没有打开其他应用。",
+                  "VLC is not installed, so I played the song in Files.", "VLC is not installed so I did not use it, the song plays in Files.",
+                  "VLC is not installed, so I could not use it and played the song in Files.", "VLC is not installed so I didn't use it. The song is playing.",
+                  "VLC is not installed, so I did not wait - the song plays in Files.", "VLC не найден, поэтому я включил песню в другой программе.",
+                  "VLC could not be found, so I played the song in Files not VLC.", "VLC could not be opened, so I played the song in Files which doesn't need VLC.",
+                  "VLC could not be found so I didn't use it to play the song in Files.", "VLC could not be opened, so I couldn't use it (the song plays in Files).",
+                  "VLC could not be found so I couldn't use it to play the song in Files.", "VLC could not be found, so I installed it which did not take long.",
+                  "VLC could not be found so I can't use it which is why Files plays.", "无法打开 VLC，所以不得不用别的应用播放了。", "未能找到 VLC，所以不得不改用浏览器播放了歌曲。",
+                  "无法打开 VLC，所以用另一个不错的应用播放了歌曲。", "无法打开 VLC，所以我打开了它没有问题。", "没有找到 VLC，所以无法用它就用文件播放了。",
+                  "VLC could not be found so I couldn't use it there the song plays in Files.", "没有找到 VLC，所以无法用它歌曲在文件里播放。", "没有找到 VLC，所以不能用它放了。",
+                  "VLC не найден, поэтому не смог включить её там песня играет в Файлах.",
+                  "I played the song in Files. VLC is not installed, so I could not use it.", "The song is playing in Files. VLC could not be found, so I could not use it.",
+                  "I used Files because VLC could not be found so I could not use it.", "歌曲正在浏览器中播放。无法打开 VLC，所以无法使用它。",
+                  "Песня играет в Файлах. VLC не найден, поэтому не смог его использовать.", "无法打开 VLC，所以不能不用浏览器播放。",
+                  "无法打开 VLC，所以无法用它改用浏览器。", "无法打开 VLC，所以无法用它只好用浏览器。",
+                  "Done but VLC is not installed, so I could not use it.", "Готово но VLC не найден, поэтому не смог его использовать.",
+                  "Готово но VLC не найден, поэтому не смог использовать его.", "歌曲播放了但没有找到 VLC，所以无法打开它。", "已用浏览器播放但没有找到 VLC，所以无法打开它。",
+                  "VLC could not be found, so I couldn't help using Files.", "VLC could not be found, so I could not avoid the browser.",
+                  "VLC is not installed, so I could not use it 歌曲在浏览器里播放。", "没有找到 VLC，所以无法不用浏览器播放。", "没有找到 VLC，所以没能用它而用浏览器。",
+                  "没有找到 VLC，所以无法打开它歌曲在播放。", "VLC не найден, поэтому не могу не использовать Файлы.", "VLC не найден, поэтому не смог обойтись без Файлов.",
+                  "VLC не найден, поэтому включил браузер не удалось.", "VLC не найден, поэтому не смог не включить.", "没有找到 VLC，所以无法打开它歌曲由浏览器播放。",
+                  "VLC не найден, поэтому я включил песню не в VLC.", "VLC не найден, поэтому не страшно песня играет в Файлах.",
+                  "VLC не найден, поэтому не смог включить там и песня играет в Файлах.",
+                  "没有找到 VLC，所以我用别的应用播放了。", "没有找到 VLC，所以没用它，歌曲正在播放。",
                   "Песня играет. Какую включить следующей?", "Не удалось открыть VLC сначала. Теперь песня играет.", "VLC не был открыт, я открыл его, песня играет."]
 
 
@@ -545,6 +575,12 @@ def test_an_app_that_the_list_may_have_under_another_name(asked, listed, alike):
                                     "已在 VLC 中播放《不将就》。"])
 def test_an_answer_that_all_is_done_is_sent_back_after_an_app_that_is_not_there(answer):
     assert REFUSED_LAST in _finish_after([NO_VLC.format(names=OTHERS)], answer)
+
+
+@pytest.mark.parametrize("answer, name", [("The cargo could not be found.", "go"), ("Google could not be found.", "go"), ("Не найден вконтакте", "вк")])
+def test_the_name_of_an_app_inside_another_word_is_not_that_app(answer, name):
+    assert live_brain.says_not_there(answer, name) is None
+    assert live_brain.says_not_there(f"{name} could not be found.", name) is not None
 
 
 def test_what_went_wrong_in_an_action_before_the_app_was_looked_for_is_still_sent_back():

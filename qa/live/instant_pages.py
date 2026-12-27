@@ -224,6 +224,24 @@ class Browser:
     def _open(self, *rest: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen([*self._chrome, *rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def addresses(self) -> dict[str, str]:
+        return {page["id"]: page["url"] for page in self._devtools.targets()}
+
+    def open_address(self, address: str) -> bool:
+        self._open(address)
+        return True
+
+    def wait_for_site(self, correct: Callable[[dict[str, str]], bool]) -> dict[str, str]:
+        def snapshot() -> dict[str, str]:
+            pages = self.addresses()
+            return pages if correct(pages) else {}
+
+        try:
+            return self._until(snapshot, "Chrome did not show the requested address in a new tab")
+        except SystemExit as error:
+            pages = self.addresses()
+            raise SystemExit(f"{error}. Chrome has {len(pages)} pages: {pages}") from error
+
     def window(self) -> Window:
         return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")
 
@@ -234,8 +252,11 @@ class Browser:
         owners = result.stdout.splitlines()
         return len(owners) == 1 and re.match(re.escape(title) + r"(?: and [0-9]+ more pages?)? - ", owners[0]) is not None
 
+    def shown_id(self) -> str:
+        return next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+
     def _page_shown(self) -> dict:
-        front_id = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+        front_id = self.shown_id()
         return next(target for target in self._devtools.targets() if target["id"] == front_id)
 
     def give_the_keyboard(self, control: str) -> None:

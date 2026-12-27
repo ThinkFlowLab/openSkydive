@@ -2452,6 +2452,7 @@ def test_a_real_calculator_s_keys_are_found_by_name():
 
 def test_a_number_with_the_driver_s_marks_and_spaces_in_it_is_one_number():
     assert live_brain._long_numbers("4 text \u200e129\u200e\u202f\u200e312\u200e+\u200e1\u202f231") == ["129312", "1231"]
+    assert live_brain._long_numbers("4 text 129\u2009312, 1,231, 5") == ["129312", "1231"]
 
 
 @pytest.mark.parametrize("title, element, hit", [("Type 7", 7, 10), ("Type 1", 18, 17), ("Type 1", 17, 17),
@@ -3166,7 +3167,7 @@ def _finish_with_a_number(first, *shown, took=TYPED, answer="It is 987654.", wor
     *[(_typing("Total"), [SHORT_LIST + "\n" + left_out, *then]) for then in ([], [CHANGES], [TYPED]) for left_out in (
         "\t\tChildren: 40/5000 read, offset 200; partial; cursor below", "\t\tChildren: showing 40 of 5000 items; partial: children not fully read",
         "\t\tChildren: total 5000; partial: slow", "\t\tChildren: 40/5000 read, offset 4960; end of direct children",
-        "Window 0 tree partial: observation stopped at the time limit")],
+        "Window 0 tree partial: observation stopped at the time limit", "Captured tree partial: slow", "Application menu tree partial: slow")],
     (_typing("Total"), [SHORT_LIST, CHANGES + "\n+\t\tChildren: 40/5000 read; partial"])])
 def test_a_number_that_was_typed_or_that_no_whole_list_lacks_is_to_be_compared_with_the_picture_once(first, shown, words):
     assert _finish_with_a_number(first, *shown, words=words) == ("It is 987654.", 1, 0)
@@ -3177,6 +3178,7 @@ def test_a_number_that_was_typed_or_that_no_whole_list_lacks_is_to_be_compared_w
     (_typing("Total"), [SHORT_LIST + "\n\tChildren [elements 1–3]: 0/20 read; partial; each read()"]),
     (_typing("Total"), [SHORT_LIST.replace("full", "full (current UI only)")]), (_typing("Total"), [SHORT_LIST.replace("Total", "partial total")]),
     (_typing("Total"), [SHORT_LIST]), (_typing("Total"), [SHORT_LIST, CHANGES]), (_typing("987654"), [SHORT_LIST.replace("1234", "98765")]),
+    (_typing("Total"), [SHORT_LIST, "Action [dispatched]\nTree: unchanged"]), (_typing("Total"), [SHORT_LIST + "\nTree: unchanged"]),
     (_typing("987654"), [SHORT_LIST.replace("1234", "9876554")]), (_typing("987654"), [SHORT_LIST, CHANGES.replace("1235", "97654")])])
 def test_a_number_that_nobody_typed_or_that_lost_a_digit_is_not_taken(first, shown):
     assert _finish_with_a_number(first, *shown) == ("I do not know", 0, 3)
@@ -4690,6 +4692,239 @@ def test_a_button_that_only_a_part_not_read_had_does_not_mark_a_step_as_one_that
         assert asyncio.run(b._click_args(1, point)) == point
 
 
+SHEET = 'Window 2: "Sheet", App: "Shop"\nTree: full\n0 window Sheet\n\t7 button Close\n\t14 text Total 1235'
+KEY_SENT = "Action [dispatched]: #1 Window 2 / key. Sent."
+TAB = {"app": 1, "key": "Tab", "title": "Go on"}
+
+
+@pytest.fixture(params=["darwin", "win32"])
+def kept_driver(request, monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", request.param)
+
+
+def _first_task(*replies):
+    b = brain([[act(1, "look", app=1, window=2)], *replies])
+    b._numbers[1] = {1, 2}
+    history = [SYSTEM, {"role": "user", "content": "Open the sheet"}]
+    history += result(ask(b, history).calls[0]["id"], SHEET, png(100, 100))
+    return b, history
+
+
+def _second_task(*replies, parts=None, outdated=()):
+    b, history = _first_task([act(2, "finish", answer="Done")], [act(3, "apps")], *replies)
+    ask(b, history)
+    b.run_over()
+    b._parts[1], b._outdated = parts, set(outdated)
+    history = [SYSTEM, {"role": "user", "content": "What is the total?"}]
+    return b, history + result(ask(b, history).calls[0]["id"], "app=1 'Shop' (running) \u00b7 2 windows 'New' 'Sheet'")
+
+
+def test_a_new_task_looks_at_the_app_s_window_of_now_not_at_the_one_chosen_in_the_task_before(kept_driver):
+    b, history = _second_task([act(4, "look", app=1)])
+    assert "window=" not in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_nothing_that_was_read_in_the_task_before_is_left_in_a_new_one(kept_driver):
+    b, _ = _second_task(parts=2, outdated=[1])
+    assert not any((b._trees, b._newest, b._trees_given, b._newest_given, b._parts, b._outdated, b._sizes, b._looks, b._chosen, b._shown_app))
+
+
+def test_in_a_new_task_a_point_needs_a_picture_of_that_task_and_is_no_number_of_the_task_before(kept_driver):
+    b, history = _second_task([act(4, "click", app=1, at=[500, 500], title="Close")], [act(5, "apps")])
+    assert ask(b, history).calls[0]["id"] == "c5" and live_brain.NO_PICTURE in str(every_sent())
+
+
+def test_a_key_in_a_new_task_is_followed_by_a_read_with_no_window_s_number_of_the_task_before(kept_driver):
+    b, history = _second_task([act(4, "key", **TAB)])
+    code = ask(b, history).calls[0]["args"]["code"]
+    assert "press_key" in code and "window=" not in code
+
+
+@pytest.mark.parametrize("acts", [False, True])
+def test_a_number_is_not_held_against_what_the_task_before_listed(kept_driver, acts):
+    b, history = _second_task(*[[act(4, "key", **TAB)]] * acts, *[[act(n, "finish", answer="The total is 1234")] for n in range(5, 9)])
+    if acts:
+        history += result(ask(b, history).calls[0]["id"], KEY_SENT, png(100, 101))
+    assert ask(b, history).text == "The total is 1234" and "The app is right and your answer is not" not in str(every_sent())
+
+
+def test_an_answer_with_no_step_is_not_held_against_the_last_result_of_the_task_before(kept_driver):
+    b, history = _first_task([act(2, "finish", answer="Done")], *[[act(n, "finish", answer="The total is 1234")] for n in range(3, 7)])
+    ask(b, history)
+    b.run_over()
+    assert ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}]).text == "The total is 1234"
+    assert "The app is right and your answer is not" not in str(every_sent())
+
+
+def test_a_new_connection_is_not_given_what_the_task_before_listed(kept_driver):
+    b, history = _second_task([act(4, "key", **TAB)], [act(5, "apps")])
+    history += result(ask(b, history).calls[0]["id"], KEY_SENT, png(100, 101))
+    b._clean = False
+    ask(b, history)
+    assert len(FakeWire.opened) == 3 and "Total 1235" not in str(sent(-1))
+
+
+def test_a_new_task_after_one_that_could_not_connect_again_starts_clean_too(kept_driver):
+    b, history = _first_task([act(2, "key", **TAB)])
+    history += result(ask(b, history).calls[0]["id"], KEY_SENT)
+    b._clean, wires = False, b._wire_factory
+
+    class Refuses(FakeWire):
+        async def text(self, words):
+            raise TimeoutError
+    b._wire_factory = lambda: Refuses([])
+    with pytest.raises(Exception):
+        ask(b, history)
+    b.run_over()
+    b._wire_factory = lambda: FakeWire([[act(3, "look", app=1)]])
+    assert "window=" not in ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}]).calls[0]["args"]["code"]
+    assert not b._trees and not b._sizes
+
+
+@pytest.mark.parametrize("shown, title", [
+    ("Tree: deferred (18000 elements).", "Confirm (may submit)"), ("Tree: unavailable", "Confirm (may submit)"), ("Tree: full\n0 window Sheet", "Confirm"),
+    (f"{RENUMBERED_SAID}\nTree: deferred (18000 elements).", "Confirm"), (f"{RENUMBERED_SAID}\nTree: unavailable", "Confirm")])
+def test_a_button_that_the_task_before_listed_is_still_asked_about_until_the_window_is_listed_again(kept_driver, monkeypatch, shown, title):
+    monkeypatch.setitem(globals(), "SHEET", SHEET.replace("button Close", "button Confirm"))
+    b, history = _second_task([act(4, "look", app=1)], [act(5, "apps")], [act(6, "apps")])
+    history += result(ask(b, history).calls[0]["id"], f'Window 2: "Sheet", App: "Shop"\n{shown}', png(100, 101))
+    ask(b, history)
+    b._sizes[1] = (100, 100)
+    b._outdated.update([1] * ("deferred" in shown))
+    args = asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": "Confirm"}))
+    assert args["title"] == title and args.get("element") is None
+
+
+def test_a_new_connection_is_not_given_the_progress_note_of_the_task_before(kept_driver):
+    b, history = _first_task([act(2, "finish", answer="Done")], [act(3, "apps")])
+    ask(b, history)
+    b.run_over()
+    b._memo, b._clean = "The total is 1235", False
+    ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}])
+    assert b._memo == "" and "The total is 1235" not in str(sent(-1))
+
+
+def test_a_new_task_after_a_stop_in_a_group_starts_as_any_other(kept_driver):
+    b, history = _first_task([act(n, "click", app=1, title=f"Press {n}", element=n) for n in range(1, 7)], [act(8, "apps")])
+    b._start = True
+    ask(b, history)
+    assert b._queue
+    b._failed["key"] = 1
+    b.run_over()
+    assert ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}]).calls[0]["args"]["title"] == "List the running apps"
+    assert not b._failed
+
+
+def test_a_scroll_of_the_task_before_does_not_hold_up_the_end_of_a_new_one(kept_driver):
+    b, history = _first_task([act(2, "scroll", app=1, title="Go down", direction="down")], [act(3, "look", app=2)], [act(4, "finish", answer="Done")])
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 2 / scroll. Sent.", png(100, 101))
+    assert b._scrolled_any
+    b.run_over()
+    history = [SYSTEM, {"role": "user", "content": "Look at the mail"}]
+    history += result(ask(b, history).calls[0]["id"], 'Window 0: "Inbox", App: "Mail"\nTree: full\n0 window Inbox', png(100, 100))
+    assert ask(b, history).text == "Done"
+
+
+@pytest.mark.parametrize("how", ["new connection", "pause", "goes on", "change", "history cut"])
+def test_within_one_task_the_window_its_picture_and_its_list_are_kept(kept_driver, how):
+    b, history = _first_task([act(2, "key", **TAB)], [act(3, "apps")], [act(4, "apps")])
+    history += result(ask(b, history).calls[0]["id"], INTERRUPTED if how == "pause" else KEY_SENT)
+    b._clean = how != "new connection"
+    if how == "goes on":
+        b.run_over()
+    if how in ("goes on", "change"):
+        history.append({"role": "user", "content": "And now?" if how == "goes on" else live_brain.STEERING + "And now?"})
+    if how == "history cut":
+        history[2] = {**history[2], "content": "cut"}
+    ask(b, history)
+    assert b._chosen[1] == b._windows[1] == 2 and b._sizes[1] == (100, 100) and "Total 1235" in b._trees[1]
+    assert "Total 1235" in str(sent(-1))
+    point = {"app": 1, "at": [500, 500], "title": "Close"}
+    assert asyncio.run(b._click_args(1, point))["element"] == 7 and b._look_args(1, {"app": 1})["window"] == 2
+
+
+def _not_listed_shop(*replies):
+    b = brain([[act(1, "look", app=1)], *replies])
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    ask(b, history)
+    tree = "Tree: full\n0 window Shop\n\t7 button Confirm\n\t8 button Next"
+    b._labels.saw(tree)
+    asyncio.run(b._keep_tree(1, tree))
+    return b, history + result("c1", NO_TREE, png(100, 100))
+
+
+def test_a_click_that_may_submit_in_a_window_not_listed_waits_for_the_newest_picture():
+    clicks = [act(2, "click", app=1, at=[100, 100], title="Next"), act(3, "click", app=1, at=[500, 500], title="Confirm")]
+    b, history = _not_listed_shop(clicks, [act(4, "apps")])
+    calls = ask(b, history).calls
+    assert len(calls) == 1 and "Confirm" not in calls[0]["args"]["title"] and calls[0]["args"]["code"].count(".click(") == 1
+
+
+def test_clicks_that_ask_nothing_in_a_window_not_listed_still_go_together():
+    clicks = [act(2, "click", app=1, at=[100, 100], title="Next"), act(3, "click", app=1, at=[500, 500], title="Close")]
+    b, history = _not_listed_shop(clicks, [act(4, "apps")])
+    assert "".join(c["args"]["code"] for c in ask(b, history).calls).count(".click(") == 2
+
+
+def test_a_right_click_in_a_window_not_listed_is_asked_about_as_a_right_click():
+    b, history = _not_listed_shop([act(4, "apps")])
+    ask(b, history)
+    clicked = asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": "Right-click Confirm", "right": True}))
+    assert clicked["title"] == "Right-click Confirm (may submit)" and clicked["right"] is True
+
+
+@pytest.mark.parametrize("texts, outdated", [
+    (["Tree: full\n6 button Confirm\n7 button Next", NO_TREE], True), ([NO_TREE, "Tree: full\n6 button Confirm\n7 button Next"], False)])
+def test_the_last_window_of_a_result_says_whether_its_elements_are_listed(texts, outdated):
+    b = brain([])
+    b._sizes[1] = (100, 100)
+    b._labels.saw("\n".join(texts))
+    asyncio.run(b._keep_tree(1, "\n".join(texts)))
+    assert [bool(b._asks({"name": "click", "args": asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": "Confirm"}))}))] == [True]
+    point = {"app": 1, "at": [500, 500], "title": "Next"}
+    assert ("element" not in asyncio.run(b._click_args(1, point))) is outdated
+
+
+def test_the_picture_of_an_opened_window_too_large_to_list_can_be_pointed_in():
+    b, history = _open_then([act(2, "click", app=67, title="Click there", at=[500, 500])], [act(3, "apps")],
+                            said='Window 3, App: "gnome-terminal-server"\n' + NO_TREE, listing=FOUND)
+    click = ask(b, history).calls[0]
+    assert click["id"] == "c2" and b._sizes[67] == (100, 100) and "window=3" in click["args"]["code"]
+
+
+@pytest.mark.parametrize("opened", [False, True])
+@pytest.mark.parametrize("after", ["", "\nTree: unchanged", "\nTree: diff\n+\t15 button Later"])
+def test_a_number_is_not_held_against_a_list_of_a_window_that_is_no_longer_shown(opened, after):
+    start = act(1, "open", app_name="Terminal", title="Open Terminal") if opened else act(1, "look", app=67)
+    b = brain([[start], [act(2, "key", app=67, key="Tab", title="Go on")], *[[act(n, "finish", answer="The total is 1234")] for n in range(3, 8)]])
+    b._list(RUNNING if opened else FOUND)
+    b._windows[67] = 0
+    asyncio.run(b._keep_tree(67, "Tree: full\n0 window Sheet\n\t14 text Total 1235"))
+    history = [SYSTEM, {"role": "user", "content": "What is the total?"}]
+    history += result(ask(b, history).calls[0]["id"], 'Window 3, App: "gnome-terminal-server"\n' + NO_TREE, png(100, 100))
+    if opened:
+        history += result(ask(b, history).calls[0]["id"], FOUND)
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 3 / key. Sent." + after, png(100, 101))
+    assert ask(b, history).text == "The total is 1234"
+    assert "The app is right and your answer is not" not in str(sent())
+
+
+def test_a_button_listed_before_its_app_opened_a_window_too_large_to_list_is_still_asked_about():
+    b, history = _open_then([act(2, "click", app=67, title="Click Confirm", at=[500, 500])], [act(3, "apps")],
+                            said='Window 3, App: "gnome-terminal-server"\n' + NO_TREE, listing=FOUND)
+    asyncio.run(b._keep_tree(67, "Tree: full\n0 window Shop\n\t7 button Confirm"))
+    b._labels.saw("Tree: full\n0 window Shop\n\t7 button Confirm")
+    clicked = ask(b, history).calls[0]["args"]
+    assert clicked["title"] == "Click Confirm (may submit)" and ".element(" not in clicked["code"]
+
+
+def test_the_picture_of_an_opened_app_that_names_no_window_and_lists_nothing_is_not_pointed_in():
+    said = 'App: "gnome-terminal-server"\n' + NO_TREE.split("Image 2.1")[0]
+    b, history = _open_then([act(2, "apps")], said=said, listing=FOUND)
+    ask(b, history)
+    assert 67 not in b._sizes
+
+
 def test_a_long_title_is_cut_before_it_is_marked():
     name = "Confirm " + "the order of the green chair " * 6
     b = brain([])
@@ -4899,6 +5134,51 @@ def test_what_may_be_used_or_named_is_not_taken_for_an_empty_element(line):
 def test_how_much_of_a_list_was_read_stays():
     said = "\t\tChildren: 3/10 read; partial: 7 more"
     assert _slimmed("\t5 list Files", said) == ["\t5 list Files", said]
+
+
+UNREAD = "Children: 0/31 read; partial: later"
+
+
+@pytest.mark.parametrize("role", ["list", "list box", "table", "tree", "tree table", "outline", "grid", "browser", "list (focusable)", "(*) list", "[x] table"])
+def test_a_named_list_whose_rows_were_not_read_does_not_look_empty(role):
+    assert _slimmed(f"\t5 {role} Messages", "\t\t" + UNREAD, "\t6 button Go") == [
+        f"\t5 {role} Messages", "\t\tChildren: 0/31 read", "\t6 button Go"]
+
+
+@pytest.mark.parametrize("line", ["5 list", "5 list (focusable)", "5 list item Mail", "5 tree item Mail", "5 menu File", "5 button List"])
+def test_rows_not_read_are_said_only_of_a_named_list(line):
+    assert _slimmed("\t" + line, "\t\t" + UNREAD, "\t6 button Go") == ["\t" + line, "\t6 button Go"]
+
+
+def test_an_empty_list_and_a_note_on_another_element_say_nothing_of_rows():
+    assert _slimmed("\t5 list Messages", "\t\t" + UNREAD.replace("31", "0"), "\t\tElement 6: " + UNREAD) == ["\t5 list Messages"]
+    assert _slimmed("\t5 list Messages", "\t\tElement 5: " + UNREAD) == ["\t5 list Messages", "\t\tElement 5: Children: 0/31 read"]
+
+
+def test_rows_not_read_of_a_list_beside_another_element_are_said_too():
+    line = "\t4 button Go | 5 list Messages"
+    assert _slimmed(line, "\t\tElement 5: " + UNREAD) == [line, "\t\tElement 5: Children: 0/31 read"]
+    assert _slimmed(line, "\t\tElement 4: " + UNREAD) == [line]
+
+
+def test_many_notes_below_one_long_line_take_no_time():
+    line = "\t" + " | ".join(f"{n} list Row {n}" for n in range(3000))
+    started = time.monotonic()
+    shown = live_brain._without_notes([line, *(f"\t\tElement {n}: {UNREAD}" for n in range(3000))])
+    assert len(shown) == 3001 and time.monotonic() - started < 2
+
+
+def test_rows_not_read_of_the_element_below_a_list_are_not_the_list_s():
+    assert _slimmed("\t5 list Messages", "\t6 button Go", "\t\t" + UNREAD) == ["\t5 list Messages", "\t6 button Go"]
+    kept = ["\t5 list Messages", "\t\tChildren: 0/31 read", "\t6 button Go"]
+    assert _slimmed("\t5 list Messages", "\t\t" + UNREAD, "\t6 button Go", "\t\t" + UNREAD) == kept
+
+
+def test_a_list_that_changed_says_too_that_its_rows_were_not_read():
+    said = live_brain.slim("Tree: diff\n+\t5 list Messages\n+\t\t" + UNREAD)
+    assert said.splitlines() == ["Tree: diff", "+\t5 list Messages", "+\t\tChildren: 0/31 read"]
+    said = live_brain.slim("Tree: diff\n+\t5 list (hidden) Messages\n+\t\t" + UNREAD)
+    assert said.splitlines() == ["Tree: diff"]
 
 
 def test_an_action_of_an_element_written_on_another_ones_line_is_kept():
@@ -5330,8 +5610,10 @@ def _ends_after(said, *group, answer="Done", more=()):
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{CLOSED}\n{WHOLE}", (OK, THEN), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{CLOSED}\n{ENDED}", (OK, THEN), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{READ_FAILED}", (OK, THEN), False),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\nComputerUseError: inspect [native request]: target process exited or changed", (OK, THEN), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\nComputerUseError: the observed application lifetime expired\nEffect: none", (OK, THEN), False),
     (f"{DONE_IN_2}\n{ENDED}", (OK,), False),
+    (f"{DONE_IN_2}\nComputerUseError: click [Element 9]: element 9 is gone\nEffect: none", (OK,), False),
     ("Stopped after 15 s: a computer_use call may not run longer.", (OK, THEN), True),
     ("Stopped after 15 s: a computer_use call may not run longer.", (OK, OK), True),
     ("Stopped after 15 s: a computer_use call may not run longer.", (OK,), False),
@@ -5385,9 +5667,70 @@ def test_a_field_whose_text_was_selected_and_pasted_over_counts_as_one_step(on_l
     ([_line(7, "click"), _line(4, "key"), _line(4, "paste"), _line(4, "key"), READ_FAILED], (OK, _filled(4, enter=True)), False),
     ([_line(7, "click"), _line(4, "key"), "ComputerUseError: paste [Window 2 / Element 4]: refused\nEffect: none"], (OK, _filled(4)), True),
     ([_line(7, "click"), _line(8, "key"), "ComputerUseError: the app went away\nEffect: none"], (OK, _filled(8, "a\nb")), True),
-    ([_line(4, "key"), _line(4, "paste"), "ComputerUseError: the app went away\nEffect: none"], (_filled(4), _filled(4, "Ann")), True)])
+    ([_line(4, "key"), _line(4, "paste"), "ComputerUseError: the app went away\nEffect: none"], (_filled(4), _filled(4, "Ann")), True),
+    ([_line(4, "key"), _line(4, "paste"), "ComputerUseError: paste [Window 2 / Element 4]: element is gone\nEffect: none"],
+     (_filled(4), {**_filled(4), "replace": False}), True)])
 def test_what_was_put_into_a_field_is_counted_by_the_drivers_own_lines(on_linux, said, group, back):
     assert _ends_after(["\n".join(said)], *group) == [live_brain.STOPPED_EARLY] * back
+
+
+def _done_after_typing(said, looks, **typed):
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, title="Write it", element=4, **typed)], *[[act(3, "look", app=1)]] * looks,
+               *[[act(n, "finish", answer="Done")] for n in range(4, 9)]])
+    history = [SYSTEM, {"role": "user", "content": "Write it"}]
+    for text in (DIALOG, said, *[DIALOG] * looks):
+        history += result(ask(b, history).calls[0]["id"], text, png(9, 9))
+    assert ask(b, history).text == "Done"
+    return live_brain.STOPPED_EARLY in str(every_sent())
+
+
+@pytest.mark.parametrize("looks", [0, 1])
+@pytest.mark.parametrize("typed, said, unlooked, looked", [
+    ({"text": "Анна", "enter": True}, NOT_TAKEN, True, True), ({"text": "Анна"}, NOT_TAKEN, True, False),
+    ({"text": "Анна"}, "Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.", False, False),
+    ({"text": "Анна", "enter": True}, "Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.\nAction [dispatched]: #2 Window 0 / Element 4 / key. Sent.", False, False)])
+def test_text_that_may_not_be_in_and_an_enter_not_pressed_are_not_taken_for_done(on_linux, looks, typed, said, unlooked, looked):
+    assert _done_after_typing(said, looks, **typed) is (looked if looks else unlooked)
+
+
+PASTED = "Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent."
+NO_ENTER = "ComputerUseError: pressKey [Window 0]: the key was not sent\nEffect: none"
+LEFT_EMPTY = f"{_line(4, 'replace')}\nComputerUseError: paste [Window 0 / Element 4]: the paste was not started.\nEffect: none"
+CUT_TYPING = "ComputerUseError: typeText [Window 0 / Element 4]: the typing stopped\nEffect: possible"
+
+
+@pytest.mark.parametrize("looks", [0, 1])
+@pytest.mark.parametrize("typed, said, unlooked, looked", [
+    ({"text": "Bob", "enter": True}, f"{_line(4, 'typeText')}\n{NO_ENTER}", True, True), ({"text": "Анна", "enter": True}, f"{PASTED}\n{NO_ENTER}", True, True),
+    ({"text": "Анна", "replace": True}, LEFT_EMPTY, True, True), ({"text": "Bob"}, CUT_TYPING, True, False),
+    ({"text": "Bob", "enter": True}, f"{_line(4, 'typeText')}\nComputerUseError: working window lifetime ended\nEffect: none", True, True), ({"text": "Bob"}, f"{_line(4, 'typeText')}\n{READ_FAILED}", False, False)])
+def test_a_text_that_was_put_in_only_in_part_is_not_taken_for_done(on_linux, looks, typed, said, unlooked, looked):
+    assert _done_after_typing(said, looks, **typed) is (looked if looks else unlooked)
+
+
+@pytest.mark.parametrize("name, app, said, seen", [
+    ("look", 1, WHOLE, True), ("wait", 1, WHOLE, True), ("look", 2, WHOLE, False), ("apps", 1, WHOLE, False), ("look", 1, READ_FAILED, False),
+    ("look", 1, "Not run: the user said no.", False), ("wait", 1, "Stopped after 15 s.", False)])
+def test_only_a_look_at_the_same_app_that_went_through_shows_the_text(name, app, said, seen):
+    b = brain([])
+    b._names, b._args = {"c1": "type", "c2": name}, {"c1": {"app": 1, "text": "Анна", "element": 4}}
+    b._acting = {"c1": 1, "c2": app}
+    b._rest = result("c1", NOT_TAKEN) + result("c2", said)
+    assert b._last_stopped_early() is not seen
+
+
+@pytest.mark.parametrize("kept", [False, True])
+def test_a_look_that_the_model_was_not_given_does_not_show_it_the_text(kept):
+    b = brain([])
+    b._names, b._args = {"c1": "type", "c2": "look"}, {"c1": {"app": 1, "text": "Анна", "element": 4}}
+    b._rest, b._kept_ids = result("c1", NOT_TAKEN) + result("c2", WHOLE), {"c2"} if kept else set()
+    assert b._last_stopped_early() is kept
+
+
+@pytest.mark.parametrize("text, enter, back", [("one\ntwo", True, True), ("one\ntwo", False, False), ("one", True, False)])
+def test_an_enter_that_a_mac_leaves_for_later_is_not_taken_for_done(monkeypatch, text, enter, back):
+    monkeypatch.setattr(live_brain.sys, "platform", "darwin")
+    assert _done_after_typing("Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.", 1, text=text, enter=enter) is back
 
 
 @pytest.mark.parametrize("platform, line", [("linux", "\n"), ("darwin", "\r\n"), ("win32", "\r\n")])

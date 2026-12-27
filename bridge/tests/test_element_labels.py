@@ -342,6 +342,29 @@ def test_a_plain_sighting_keeps_a_risky_label():
     assert _clicks_first(reads, 1)
 
 
+def test_after_the_driver_began_anew_a_number_has_no_newest_name_until_it_is_read_again():
+    labels = ElementLabels()
+    labels.saw("Tree: full\n4 button Send")
+    labels.renumbered(True)
+    assert labels.newest("app.element(4).click()") == ""
+    labels.saw("Tree: full\n4 button Save")
+    assert labels.newest("app.element(4).click()") == "button Save"
+
+
+def test_the_newest_names_of_only_so_many_numbers_are_kept(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.element_labels.MAX_ELEMENTS", 2)
+    labels = ElementLabels()
+    labels.saw("Tree: full\n4 button Send\n5 button Save\n6 button Copy")
+    assert [labels.newest(f"app.element({n}).click()") for n in (4, 5, 6)] == ["", "button Save", "button Copy"]
+
+
+@pytest.mark.parametrize("first, then", [("取消", "完成"), ("完成", "取消")])
+def test_the_newest_name_is_that_of_the_last_read_of_a_result_with_several(first, then):
+    labels = ElementLabels()
+    labels.saw(f"Window 0: \"A\"\nTree: full\n\t4 button {first}\n\t5 button Send\nWindow 0: \"A\"\nTree: diff\n\t4 button {then}\n")
+    assert labels.newest("app.element(4).click()") == f"button {then}" and "button Send" in labels.newest("app.element(5).click()")
+
+
 def test_the_latest_words_of_a_number_are_those_of_its_last_read_and_none_once_the_gate_asks_about_it():
     labels = ElementLabels()
     assert labels.latest(4) == ""
@@ -469,3 +492,11 @@ def test_a_real_window_stays_far_below_the_limit_at_any_length_that_is_read(path
     text, work = path.read_text(encoding="utf-8"), Work(MAX_WORK)
     element_labels._tree_of(text, frozenset(), work)
     assert (MAX_WORK - work._left) * element_labels.MAX_TEXT / len(text) < MAX_WORK / 4
+
+
+@pytest.mark.parametrize("then, named", [("Elements [button Save]: 1–5000\n" * 11, "button Save"), (TOO_MUCH, "button Cancel")])
+def test_a_list_of_very_many_numbers_gives_the_newest_name_and_one_too_much_to_read_gives_none(then, named):
+    labels = ElementLabels()
+    labels.saw("Tree: full\n4 button Cancel")
+    labels.saw(then if then == TOO_MUCH else "Tree: full\n" + then)
+    assert labels.newest("app.element(4).click()") == named

@@ -5026,9 +5026,14 @@ data-chip: Collapse · K1
 - Take over your mouse and keyboard?
 + E1 The keys go to E1, the app in front now.
 
-## ask.presses, panel
+## ask.shortcut, panel
 (as before, but)
 - E1 The keys go to E1, the app in front now.
++ Allow one press of E1 on your keyboard in E1 for “E1”?
+
+## ask.presses, panel
+(as before, but)
+- Allow one press of E1 on your keyboard in E1 for “E1”?
 + E1 E1 E1.
 
 ## ask.pressesAgain, panel
@@ -5407,10 +5412,17 @@ data-chip: Expand · K1
 + title: E1 The keys go to E1, the app in front now.
 + E1 The keys go to E1, the app in front now.
 
-## ask.presses, pill
+## ask.shortcut, pill
 (as before, but)
 - title: E1 The keys go to E1, the app in front now.
 - E1 The keys go to E1, the app in front now.
++ title: Allow one press of E1 on your keyboard in E1 for “E1”?
++ Allow one press of E1 on your keyboard in E1 for “E1”?
+
+## ask.presses, pill
+(as before, but)
+- title: Allow one press of E1 on your keyboard in E1 for “E1”?
+- Allow one press of E1 on your keyboard in E1 for “E1”?
 + title: E1 E1 E1.
 + E1 E1 E1.
 
@@ -6390,10 +6402,24 @@ data-chip: Expand · K1
 + title: Turn the sound on
 + Turn the sound on
 
-## step.volumeKeys
+## step.openSite
 (as before, but)
 - title: Turn the sound on
 - Turn the sound on
++ title: Open a website
++ Open a website
+
+## step.searchSite
+(as before, but)
+- title: Open a website
+- Open a website
++ title: Search a website
++ Search a website
+
+## step.volumeKeys
+(as before, but)
+- title: Search a website
+- Search a website
 + title: the volume keys
 + the volume keys
 
@@ -6866,9 +6892,19 @@ data-chip: Collapse · K1
 - Today is Sunday, E1.
 + E1.
 
-## undo.putBack
+## done.siteOpened
 (as before, but)
 - E1.
++ Opening E1 in your browser.
+
+## done.siteSearched
+(as before, but)
+- Opening E1 in your browser.
++ Searching E1 in your browser.
+
+## undo.putBack
+(as before, but)
+- Searching E1 in your browser.
 + Put back the text in E1.
 
 ## undo.already

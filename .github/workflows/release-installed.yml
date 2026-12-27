@@ -1,0 +1,152 @@
+name: release-installed
+
+on:
+  workflow_run:
+    workflows: [Build installers]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Run ID of a successful Build installers tag push
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'ThinkFlowLab/openSkydive' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.build.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run || github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" | bash qa/release/verify-build.sh
+          echo "run=$BUILD_RUN" >>"$GITHUB_OUTPUT"
+
+  installed:
+    needs: verify
+    environment: release-check
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            artifact: linux-deb
+          - os: windows-latest
+            artifact: windows-exe
+          - os: macos-latest
+            artifact: macos-signed
+    runs-on: ${{ matrix.os }}
+    env:
+      BRIDGE_PYTHON: ${{ startsWith(matrix.os, 'windows-') && 'runtime/python.exe' || 'runtime/bin/python3' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ needs.verify.outputs.run }}
+          github-token: ${{ github.token }}
+          path: installer
+      - name: Install the release on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./installer/*.deb xvfb openbox xauth dbus-x11 xdotool gnome-calculator x11-utils
+          package=$(dpkg-deb -f installer/*.deb Package)
+          dpkg -L "$package" | awk '/^\/usr\/bin\/[^/]+$/ {print "APP=" $0} /^\/usr\/lib\/[^/]+\/bridge$/ {print "BRIDGE=" $0}' >>"$GITHUB_ENV"
+      - name: Install the signed Mac app and check helper permissions
+        if: runner.os == 'macOS'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          qa/update/macos.sh --install-only installer
+          echo 'APP=/Applications/openSkydive.app/Contents/MacOS/openskydive' >>"$GITHUB_ENV"
+          echo 'BRIDGE=/Applications/openSkydive.app/Contents/Resources/bridge' >>"$GITHUB_ENV"
+      - name: Install the Windows release
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          MSYS_NO_PATHCONV=1 installer/*-setup.exe /S
+          echo "APP=$LOCALAPPDATA/openSkydive/openskydive.exe" >>"$GITHUB_ENV"
+          echo "BRIDGE=$LOCALAPPDATA/openSkydive/bridge" >>"$GITHUB_ENV"
+      - name: Check Calculator and double Escape through the installed app
+        timeout-minutes: 10
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          cd "$BRIDGE"
+          bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$BRIDGE_PYTHON" -B -s -E -u "$GITHUB_WORKSPACE/qa/release/installed.py" "$APP"
+      - name: Fetch the Nullius SkyBench driver
+        id: nullius
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ThinkFlowLab/nullius
+          ref: 8e699a004dced654710c1a3f4114a6fb60752fbd
+          path: build/nullius
+          persist-credentials: false
+      - name: Fetch the SkyBench challenges and grader
+        id: challenges
+        if: steps.nullius.outcome == 'success'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0xtigerclaw/skybench
+          ref: 9a0a27cf4cc5c65a6203036c614753c4d52b8614
+          path: build/skybench
+          persist-credentials: false
+      - name: Check SkyBench grading and the local app connection offline
+        id: controls
+        if: steps.challenges.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          NULLIUS_UPSTREAM: ${{ github.workspace }}/build/skybench
+        run: |
+          cd "$BRIDGE"
+          "$BRIDGE_PYTHON" -B -s -E "$GITHUB_WORKSPACE/qa/release/tests/test_skybench.py"
+      - name: Grade three SkyBench job applications through Nullius (advisory)
+        if: steps.controls.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 40
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NULLIUS_UPSTREAM: ${{ github.workspace }}/build/skybench
+        run: |
+          cd "$BRIDGE"
+          relay_key="$OPENROUTER_API_KEY"
+          unset OPENROUTER_API_KEY
+          printf '%s' "$relay_key" | bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$BRIDGE_PYTHON" -B -s -E -u \
+            "$GITHUB_WORKSPACE/qa/release/skybench_release.py" "$APP" "$RUNNER_TEMP/skybench.jsonl"
+      - name: Save completed SkyBench scores
+        if: always() && steps.controls.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skybench-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/skybench.jsonl
+          retention-days: 14

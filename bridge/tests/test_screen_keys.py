@@ -106,6 +106,86 @@ def test_only_names_of_one_character_are_keys_and_the_other_buttons_stay_as_they
     assert "0, 1, 2, 3, 4, 5, 6, 7, 8, 9, +, = (read again" in shown
 
 
+PAD_NAMES = ("Seven", "Eight", "Nine", "Four", "Five", "Six", "One", "Two", "Three", "Zero")
+PAD_FACES = "7894561230"
+
+
+def _faced(names, faces, depth=2, first=61):
+    """Buttons as Windows 11's Calculator lists them: a name in words, and under it the text drawn on the key."""
+    tabs, numbers = "\t" * depth, range(first, first + 2 * len(names), 2)
+    return "\n".join(f"{tabs}{n} button {name}, Visual label: {n + 1}\n{tabs}\t{n + 1} text (read-only) {face}"
+                     for n, name, face in zip(numbers, names, faces, strict=True))
+
+
+STORE_HEAD = "Window 0: \"Calculator\", App: \"Calculator\"; computer.app('application:e0').read(window=0).\nTree: full\n"
+STORE_TOP = ('\t15 text (heading level 1) "Display is 0"\n\t33 container Display controls\n'
+             + _faced(["Clear"], ["C"], first=38) + "\n\t60 container Number pad\n")
+STORE_END = "\n\t49 container Standard operators\n" + _faced(["Plus", "Equals"], ["\ue948", "\ue94e"], first=90)
+
+
+def _store(names=PAD_NAMES, faces=PAD_FACES):
+    return STORE_HEAD + STORE_TOP + _faced(names, faces) + STORE_END
+
+
+@pytest.mark.parametrize("names", [
+    PAD_NAMES, ("Sieben", "Acht", "Neun", "Vier", "Fünf", "Sechs", "Eins", "Zwei", "Drei", "Null"),
+])
+def test_a_keypad_whose_digits_are_drawn_on_named_keys_is_one_line_in_any_language(names):
+    shown = _show(ScreenKeys(), _store((*names, "Decimal separator"), PAD_FACES + "."))
+    assert shown.startswith(STORE_HEAD + STORE_TOP + "\t\ton-screen keys, typed all at once")
+    assert shown.endswith("7, 8, 9, 4, 5, 6, 1, 2, 3, 0, . (read again to click one)" + STORE_END)
+
+
+def test_the_numbers_of_named_keys_come_back_on_a_second_look():
+    keys = ScreenKeys()
+    assert _show(keys, _store()) != _store()
+    assert _show(keys, _store()) == _store()
+    assert _show(keys, _store(), TYPE) != _store()
+
+
+def test_named_keys_whose_drawn_text_is_no_character_to_type_keep_their_lines():
+    """"C" on Clear is no letter to type, and a symbol such as a tick is no character of a keyboard."""
+    others = _faced(["Clear", "Backspace", "Pay now", "Submit payment", "Delete everything"],
+                    ["C", "\ue94f", "Pay", "\u2713", "\u00d7"], first=81)
+    shown = _show(ScreenKeys(), STORE_HEAD + _faced(PAD_NAMES, PAD_FACES) + "\n" + others)
+    assert shown.startswith(STORE_HEAD + others + "\n\t\ton-screen keys")
+    assert "1, 2, 3, 0 (read again" in shown
+
+
+@pytest.mark.parametrize("text", [
+    _store((*PAD_NAMES, "Ten"), (*PAD_FACES, "10")),                                 # a grade from 0 to 10
+    _store(PAD_NAMES[:-1], PAD_FACES[:-1]),                                          # no zero
+    _store([f"Open channel {face}" for face in PAD_FACES]),                          # a name that says more
+    _store().replace("Visual label: 62", "Visual label: 99"),                        # the text is not that key's
+    _store().replace("Visual label: 62", 'Visual label: 62, Shortcut: "Alt, 7"'),    # a key that says more
+])
+def test_other_named_buttons_are_left_alone(text):
+    assert _show(ScreenKeys(), text) == text
+
+
+def test_a_read_cut_off_after_a_named_key_stays_as_it_is():
+    text = STORE_HEAD + _faced(PAD_NAMES, PAD_FACES).rsplit("\n", 1)[0]
+    assert _show(ScreenKeys(), text) == text
+
+
+@pytest.mark.parametrize("pad", [
+    _faced(PAD_NAMES[:-1], PAD_FACES[:-1]) + "\n\t\t90 button 0",
+    "\t\t60 button 7\n" + _faced(PAD_NAMES[1:], PAD_FACES[1:]),
+])
+def test_a_keypad_of_named_and_plain_keys_is_one_line_and_loses_nothing_beside_it(pad):
+    shown = _show(ScreenKeys(), STORE_HEAD + STORE_TOP + pad + STORE_END)
+    assert shown.startswith(STORE_HEAD + STORE_TOP + "\t\ton-screen keys")
+    assert shown.endswith("7, 8, 9, 4, 5, 6, 1, 2, 3, 0 (read again to click one)" + STORE_END)
+
+
+def test_a_sum_left_open_on_a_keypad_of_named_keys_is_told():
+    keys = ScreenKeys()
+    _show(keys, _store())
+    _show(keys, TYPED.replace("application:1a", "application:e0"), _code("99-42"))
+    assert _show(keys, _store().replace("Display is 0", "Display is 42")).endswith(SAID)
+    assert _show(keys, _store().replace('(heading level 1) "Display is 0"', "(42)")).endswith(SAID)
+
+
 def test_text_that_is_no_window_is_left_alone():
     assert _show(ScreenKeys(), KEYS) == KEYS
 

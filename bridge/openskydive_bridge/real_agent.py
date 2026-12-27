@@ -571,11 +571,11 @@ class RealAgent:
         """The call, saying that the driver may press an app's keys on the person's keyboard, where the task's mode
         allows that (patch 0069). Without the word it sends them to the app's window."""
         allowed = getattr(self._authorize, "front_keys", None)
-        if allowed is None or not isinstance(code, str) or not allowed(code):
+        if allowed is None or not isinstance(code, str) or not (permission := allowed(code)):
             return inputs
         if self._takes_front is None:
             self._takes_front = driver_patches.offers_front_keys()
-        return {**inputs, FRONT_KEYS: True} if self._takes_front else inputs
+        return {**inputs, FRONT_KEYS: permission} if self._takes_front else inputs
 
     def _with_read_within(self, inputs: Any, preparing: "_Preparing") -> Any:
         """The first look, saying how long it may collect (patch 0072): a window with much in it then comes back in time
@@ -843,6 +843,9 @@ class RealAgent:
                     and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
                 where = f"\n{WINDOW_FOR_KEYS}" if sys.platform == "win32" else ""
                 outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
+            not_in_front = getattr(self._authorize, "not_in_front", None)
+            if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front(code)):
+                _with_note(outcome, behind, after=True)
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
@@ -1123,11 +1126,11 @@ def _blocks(output: Any) -> list | None:
     return [block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)]
 
 
-def _with_note(output: Any, note: str | None) -> Any:
-    """The tool's output with ``note`` before its text (the toolkit's ToolOutput: data["content"])."""
+def _with_note(output: Any, note: str | None, after: bool = False) -> Any:
+    """The tool's output with ``note`` before or ``after`` its text (the toolkit's ToolOutput: data["content"])."""
     data = getattr(output, "data", None)
     if note is not None and isinstance(data, dict) and isinstance(data.get("content"), str):
-        data["content"] = f"{note}\n\n{data['content']}"
+        data["content"] = f"{data['content']}\n\n{note}" if after else f"{note}\n\n{data['content']}"
     return output
 
 

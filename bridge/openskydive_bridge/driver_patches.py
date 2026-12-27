@@ -138,7 +138,7 @@ def _ask(python: str) -> Mapping[str, list[str]]:
     wanted = [("computer_use_mcp", marker) for marker, _ in REQUIRED.values()]
     wanted += [("computer_use", ELEMENT_BASELINE[0]), ("computer_use", CLOSED_APPS[0]),
                ("computer_use", AGREED_PASTE[0]), ("computer_use", ASK_FIRST[0]), ("computer_use", READ_WITHIN[0]),
-               ("computer_use", BRING_FORWARD[0]),
+               ("computer_use", BRING_FORWARD[0]), ("computer_use", FRONT_KEYS[0]),
                ("computer_use", SOURCE)]
     try:
         found = json.loads(_run(python, _ASK_FILES, json.dumps(wanted)))
@@ -288,8 +288,14 @@ def _offers(marker: str, revision: int) -> bool:
     return any(_revision(folder / marker) >= revision for folder in folders)
 
 
+def shortcut_driver_ready() -> bool:
+    return _offers(FRONT_KEYS[0], 4)
+
+
 def require() -> None:
     """Raise AgentFailed, saying which patch and what to do, when the installed driver lacks one."""
     gone = missing()
+    if not gone and sys.platform == "win32" and not shortcut_driver_ready():
+        gone.append("0088-refuse-unsafe-windows-shortcuts.patch")
     if gone:
         raise AgentFailed(Message("failed.unpatched" if driver_python() is None else "failed.unpatchedElsewhere", names=", ".join(gone)))

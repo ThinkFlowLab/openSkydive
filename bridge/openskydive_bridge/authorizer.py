@@ -12,10 +12,10 @@ from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
-from . import driver_patches
+from . import driver_patches, foreground
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
-from .chords import RISKY_CHORDS, Pressed, read_keys
-from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
+from .chords import RISKY_CHORDS, Pressed, app_shortcut, normalize_chord, read_keys, shown_chord
+from .confirmation import PLAIN_ALLOW, STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
 from .foreground import Foreground, Shower, Wanted, while_wanted
 from .messages import Message
 from .gate import (
@@ -35,7 +35,7 @@ from .gate import (
 )
 from .closed_last import ClosedLast
 from .code_apps import Reading
-from .element_labels import ElementLabels, result_text
+from .element_labels import ElementLabels, did_nothing, result_text
 from .element_numbers import element_numbers
 from .id_ledger import apps_of
 from .hands_off import OWN_SLACK, HandsOff, may_drag
@@ -49,8 +49,8 @@ from .quoted_text import unquoted
 from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
-from .app_names import AppNames
-from .runs_commands import TYPES, Apps, CommandInput, Found, Reader, _shown, _straight
+from .app_names import AppNames, Listed
+from .runs_commands import TYPES, Apps, CommandInput, Found, Reader, _only_reads, _shown, _straight
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -158,6 +158,14 @@ def _lists_apps(code: str) -> bool:
                and node.func.attr == "list_apps" for node in ast.walk(tree))
 
 
+def not_in_front_note(bound: int | str) -> str:
+    """What the model is told when the window of the app its code binds (``computer.app(bound)``) stayed where it was. It
+    names the app only as that code does, and comes after the result: how a result begins says whether its step failed."""
+    return (f"The window of computer.app({bound!r}) was not brought to the front: it may still be behind another window. "
+            "This is only about which window the user sees; the result above stands. Do not say the window is in front "
+            "unless a result shows it.")
+
+
 NOT_RUN = {
     "act": "Not run: the user chose Skip. Do something else, or finish.",
     "dry": "Not run: this is a dry run. The step was added to the plan shown to the user.",
@@ -169,14 +177,20 @@ NOT_RUN = {
 # would then be pressed on a menu gone (v8.1 test 12-21: Notes' "删除", asked about twice, the note left).
 MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu closes when the user answers the "
                "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
-MENU_MAY_CLOSE = MENU_CLOSES + " If the menu is closed already, press Escape first."
+MENU_MAY_CLOSE = MENU_CLOSES + (" If the menu is closed already, press Escape first. If that would close a window "
+                                "that has opened since, click there by element number, or first click something there that asks nothing.")
 _RIGHT_CLICK = re.compile(r"ClickOption\([^()\n]*[\"']right[\"']")
+_ESCAPE = re.compile(r"['\"]esc(?:ape)?['\"]", re.I)
+_A_MENU = re.compile(r"^(?:Menu|Popup) (?:for window\b|source \d+:)(?![^\n]*\(main\b)", re.M)
+_A_CHILD = re.compile(r'^Window \d+: "(?:[^"\\\n]|\\.)*" \((?![^()\n]*\bmodal\b)[^()\n]*\bparent=\d', re.M)
+_TREE_SHOWN = re.compile(r"^Tree: (?:full|diff|unchanged)", re.M)
 _AT_A_POINT = re.compile(r"\.click\([^\n]*\bat\s*=")
 WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (their numbers come from the screen's text "
                     "or from an earlier call), and the app shows buttons the user must be asked about. Write each "
                     "element's number in this call, as in app.element(12).click().")
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
+SHORTCUT_REFUSED = "The approved window must be in front. No shortcut was sent. Use its menu or button."
 INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
 
 # Driver options openSkydive's own code passes, through the driver patches (scripts/computer-use-patches): a click
@@ -358,6 +372,12 @@ def bridge_only_note(code: str) -> str | None:
     # code's own called ``keywords`` (a list of words to look for) does not reach them (review of #165).
     indirect = {_word(node) for node in nodes
                 if not (isinstance(node, ast.Name) and node.id == "keywords")} & _INDIRECT
+    # A direct key call with explicit options is independent of e.g. methodcaller("focus")
+    # elsewhere in the script. Let the file-name guard diagnose that focus change.
+    if "press_key" in words and (unread or indirect):
+        direct = {node.func for node in nodes if isinstance(node, ast.Call)}
+        if unread or any(_word(node) == "press_key" and node not in direct for node in nodes):
+            return SPELL_OUT_NOTE
     if words & _TAKES_BRIDGE_ONLY and (unread or indirect):
         return SPELL_OUT_NOTE
     return None
@@ -398,6 +418,25 @@ def agreed_click(code: str) -> tuple[str | int, float, float, int] | None:
     return None
 
 
+def quick_window_key(code: str) -> bool:
+    """Only the bridge-generated, window-addressed form may omit a post-key picture."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return False
+    match tree.body:
+        case [ast.Expr(value=ast.Call(
+                func=ast.Attribute(value=ast.Call(
+                    func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
+                    args=[ast.Constant(value=app)], keywords=[]), attr="press_key"),
+                args=[ast.Constant(value=key)],
+                keywords=[ast.keyword(arg="window", value=ast.Constant(value=window)),
+                          ast.keyword(arg="observe", value=ast.Constant(value="none"))]))]:
+            return (type(app) in (str, int) and type(window) is int and window >= 0
+                    and isinstance(key, str) and key.lower() in ("ctrl+s", "return", "enter"))
+    return False
+
+
 def quick_element_click(code: str) -> bool:
     """Whether the code is exactly ``computer.app(<app>).element(<number>).click(observe="none")``, or the same with
     ``settle="reported"`` (on Linux): the click run_plan writes for a step whose result nobody looks at
@@ -419,6 +458,33 @@ def quick_element_click(code: str) -> bool:
     return False
 
 
+def _in_a_row(code: str) -> bool:
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return False
+    repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.Import)) or _only_reads(line) for line in tree.body)
+            and not any(isinstance(node, repeats) for node in ast.walk(tree)))
+
+
+def _closes_the_menu(code: str) -> str:
+    if not _in_a_row(code) or len(apps_of(code)) != 1:
+        return ""
+    tree = ast.parse(code)
+    calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and is_input(ast.unparse(node))), key=lambda call: (call.end_lineno, call.end_col_offset))
+    options = {ast.unparse(target) for line in tree.body if isinstance(line, ast.Assign) and _RIGHT_CLICK.search(ast.unparse(line.value))
+               for target in line.targets}
+    after: list[str] = []
+    for call in calls:
+        given = [ast.unparse(value) for value in (*call.args, *(word.value for word in call.keywords))]
+        right = any(_RIGHT_CLICK.search(value) or value in options for value in given)
+        after = [] if right else [*after, "click" if call.func.attr == "click" else
+                                  "escape" if call.func.attr == "press_key" and given and _ESCAPE.fullmatch(given[0]) else ""]
+    return "escape" if "escape" in after else "click" if "click" in after else ""
+
+
 @dataclass(frozen=True)
 class _Undone:
     """A step that was not run."""
@@ -428,6 +494,15 @@ class _Undone:
     withdrawals: int  # the count then
     texts: frozenset[str]  # what it was to type, of which nothing was typed since
     late: bool  # what its app is was not known in time
+
+
+@dataclass(frozen=True)
+class _Shortcut:
+    chord: str
+    window: tuple[str, str]
+
+    def question(self, step: str) -> Message:
+        return Message("ask.shortcut", keys=shown_chord(normalize_chord(self.chord), "win32"), app=self.window[0], step=step)
 
 
 class Authorizer:
@@ -523,6 +598,8 @@ class Authorizer:
         self.first_task = False  # whether no task came before this one in its conversation; set by the session
         self.app_request = self.app_blocker = ""
         self._menu_in: set = set()
+        self._menu_before: set | None = None
+        self._menu_closing = ""
         self._closed_at = -1
         self._closed_last = ClosedLast()
         self._labels = ElementLabels()  # what the trees this run read show on each element
@@ -543,6 +620,7 @@ class Authorizer:
         # The driver session (AppNames.session), when the step last allowed lists the apps: its result is read for them.
         self._listing: int | None = None
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
+        self._not_in_front: dict[int | str, str] = {}  # the apps that stayed behind, and the step of each (``not_in_front``)
         self._commands = (CommandInput(runs_commands, self.scrub, lambda number: self._labels.words(number))
                           if runs_commands is not None else None)
         self.keep_names_of(self._labels, self._apps)
@@ -554,6 +632,7 @@ class Authorizer:
         self._apps_read_at = 0.0  # when the last read of them began
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
         self._driver_blocks = None if driver_patches.driver_python() else driver_patches.offers_ask_first()
+        self._shortcut: tuple[str, tuple[int, int], dict[str, str]] | None = None
         self._asked_keys: tuple[str, tuple[int, int], tuple[str, ...]] | None = None  # see ``not_asked``
 
     async def __call__(
@@ -587,9 +666,9 @@ class Authorizer:
         instruction (``revoke_all``), the caller's ``revoke``, and the task. ``probe`` only asks the gate whether the code could run at all
         (mode and scope), without asking you, waiting, or noting anything.
 
-        ``quick`` is run_plan's word that it wrote this click itself, whose picture nobody looks at: only
-        ``quick_element_click`` may then say observe= or settle=. It changes nothing else: the step is judged, asked about
-        and noted as any other.
+        ``quick`` is run_plan's word that it wrote this click or key itself, whose picture nobody looks at: only
+        ``quick_element_click`` or ``quick_window_key`` may then use the corresponding bridge-only option.
+        The step is judged, asked about and noted as any other.
 
         ``preview`` (with ``screen_text``, the text read from the window, and ``target``, the
         assistant's own words for what it clicks) is shown with the question, apart from it. A question
@@ -617,18 +696,18 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
-        self._agreed_paste = None
+        self._agreed_paste = self._shortcut = None
         if self.outcome and (why := self._refused(self.outcome, title, code)):
             return why
         if self.outcome and (question := self.outcome.question(title, self.save.sure_path if self.save else "")):
             always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
-        own = repeat is not None or bridge_owned or (quick and quick_element_click(code))
+        own = repeat is not None or bridge_owned or (quick and (quick_element_click(code) or quick_window_key(code)))
         bridge_only = None if own else bridge_only_note(code)
         if bridge_only is not None:
             # Only openSkydive's own calls may say observe= or settle=: the repeated clicking's clicks
-            # (``agreed_click``), Instant's steps, and run_plan's quick clicks.
+            # (``agreed_click``), Instant's steps, and run_plan's quick clicks and keys.
             return bridge_only
         self.under_way = False  # a call that asks comes after the end of the one before it
         withdrawn = self._confirmations.withdrawals  # a new instruction from here on: this call was planned before it
@@ -657,14 +736,17 @@ class Authorizer:
         decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, close.risky, pressed.known, pressed.unread)),
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
-        if command is not None and decision is Decision.ALLOW:
-            decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
         match decision:
             case OutOfScope(note=note):
                 return note
             case Decision.REFUSE:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
+        shortcut = await self._foreground_shortcut(code, bridge_owned)
+        if isinstance(shortcut, str):
+            return shortcut
+        if command is not None or shortcut:
+            decision = Decision.CONFIRM
         if untold is not None:
             return self._not_run(title, reading, untold)
         if decision is Decision.ALLOW and not numbers.known and self._gate.check(
@@ -687,10 +769,7 @@ class Authorizer:
         # A pause while the question is open invalidates the action, even if a
         # yes and a quick resume both arrive before the waiting task wakes.
         asked_at = self.holds
-        question = title if command is None else self._command_question(title, command, shown)
-        if command is not None:
-            shown = {**(shown or {}), "whole": True}  # the overlay allows it only once all of it was on screen
-        if asked and not await self._ask(close.question(question), taking_over, keys and not aimed_here, pressed, shown):
+        if asked and not await self._ask(title, command, close, shown, taking_over, keys and not aimed_here, pressed, shortcut):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
@@ -703,8 +782,9 @@ class Authorizer:
             return REPEAT_ENDED  # paused, stopped or revoked while it waited: the agreement does not outlast that
         # Handing back focus and Esc can both yield to the microphone. Even a quick
         # pause/resume invalidates the target we just checked.
-        self._admission = (self.holds, withdrawn)
-        await self._show_app(code)  # a pause or new instruction while it is brought forward: before_dispatch stops it
+        self._admission = (asked_at if shortcut else self.holds, withdrawn)
+        if shortcut is None:
+            await self._show_app(code)
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
         # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
@@ -724,19 +804,22 @@ class Authorizer:
                 return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat,
                                            preview=preview, screen_text=screen_text, target=target, quick=quick,
                                            names=names)
-        if not bridge_owned and self.front_keys(code):
-            # The driver presses them only while that app, not the bar, is in front.
-            await self._bar_let_go()
+        if not await self._keys_ready(code, bridge_owned, shortcut):
+            return SHORTCUT_REFUSED
         await self._make_way(code, taking_over or continuing, repeat)
         if note := self.before_dispatch():
             return note
         self._step = code if taking_over or continuing else None
         self.under_way = True
-        self._real_keys = False
+        self._real_keys = shortcut is not None
+        self._shortcut = self._permission(code, shortcut)
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         if is_input(code):
-            self._menu_in = apps_of(code) if _RIGHT_CLICK.search(code) else set()
+            opens = _RIGHT_CLICK.search(code) is not None
+            self._menu_before = set() if asked else self._menu_in
+            self._menu_in = apps_of(code) if opens else self._menu_before
+            self._menu_closing = _closes_the_menu(code) if self._menu_in & apps_of(code) else ""
         if close is not NO_CLOSE:
             self._closed_at = withdrawn
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
@@ -784,10 +867,36 @@ class Authorizer:
             return None
         return self._agreed_paste[1]
 
-    def front_keys(self, code: str) -> bool:
-        """Whether the driver may press this step's keys on the person's keyboard where a Windows app in front takes
-        them no other way (patch 0069). Never in Background mode: a step that needs the real keyboard asks first
-        there, and nobody is asked about these. The driver then sends them to the app's window, as before."""
+    async def _foreground_shortcut(self, code: str, bridge_owned: bool) -> _Shortcut | str | None:
+        if bridge_owned or not self._allows_front(code):
+            return None
+        chord = app_shortcut(code)
+        if not chord or not self._gate.allows_foreground_shortcut:
+            return None
+        moment = self._moment
+        if not await self._bar_let_go() or not (window := foreground.shortcut_window()):
+            return SHORTCUT_REFUSED
+        return _Shortcut(chord, window) if self._moment == moment else INTERRUPTED
+
+    async def _keys_ready(self, code: str, bridge_owned: bool, shortcut: _Shortcut | None) -> bool:
+        if bridge_owned or not self._allows_front(code):
+            return shortcut is None
+        released = await self._bar_let_go()
+        return shortcut is None or released and foreground.shortcut_window() == shortcut.window
+
+    def _permission(self, code: str, shortcut: _Shortcut | None) -> tuple[str, tuple[int, int], dict[str, str]] | None:
+        if shortcut is None:
+            return None
+        return code, self._moment, {"chord": shortcut.chord, "window": shortcut.window[1]}
+
+    def front_keys(self, code: str) -> bool | dict[str, str]:
+        """Consume this step's permission for one shortcut or allow ordinary foreground keys."""
+        permission, self._shortcut = self._shortcut, None
+        if permission and permission[:2] == (code, self._moment):
+            return permission[2]
+        return self._allows_front(code) and not app_shortcut(code)
+
+    def _allows_front(self, code: str) -> bool:
         return (sys.platform == "win32" and not self._hands_only_taking_over
                 and (presses_keys(code) or self._kept.used_by(code)))
 
@@ -1066,7 +1175,7 @@ class Authorizer:
                     return f"{why} For another control, name the control again in the same step."
                 asking += outcome.asking
         listed = self._labels.as_listed(code)
-        why = outcome.refusal(listed, self._labels.of(listed), title)
+        why = outcome.refusal(listed, self._labels.of(listed), title, self._labels.newest(listed))
         outcome.asking = list(dict.fromkeys(asking + outcome.asking))
         return why
 
@@ -1141,9 +1250,11 @@ class Authorizer:
             name = bound
         else:
             return None
-        if self._gate.check("", f"computer.app({name!r}).read()") is not Decision.ALLOW:
-            return None  # in Private mode, by its name only the shared app
-        return name, titles
+        return (name, titles) if self._in_scope(name) else None
+
+    def _in_scope(self, name: str) -> bool:
+        """Whether a look may reach this app: in Private mode, by its name only the shared one."""
+        return self._gate.check("", f"computer.app({name!r}).read()") is Decision.ALLOW
 
     def app_name_of(self, code: str) -> str | None:
         """The name of the app the code binds first, by which another driver process finds it too."""
@@ -1159,13 +1270,36 @@ class Authorizer:
         brought back at once where it can be: the step itself is then stopped by ``before_dispatch``."""
         if self._show is None:
             return
-        app = self._app_of(code)
-        if app is None or app[0].casefold() == self._shown:
+        bound, held = _bound_app(code), self.holds
+        if bound is None:
             return
-        held, user_unread = self.holds, self._user_app is None
+        self._not_in_front.pop(bound, None)
+        app = self._app_of(code)
+        name = app[0] if app is not None else None
+        if name is not None and name.casefold() == self._shown:
+            return
+        shown = app is not None and await self._bring_forward(app, held)
+        if not shown and not self._will_not_run(held) and not self._has_window(bound):
+            # The model has the app from elsewhere (``list_windows``), or it had no window when it was listed.
+            entry = await self._look_up(bound)
+            if (not self._will_not_run(held) and entry is not None and self._in_scope(entry[0])
+                    and (entry[2] or app is None and entry[2] is None)):
+                name = name or entry[0]
+                shown = await self._bring_forward(entry[:2], held)
+        else:
+            entry = self._listed_app(bound)
+        if self._will_not_run(held):
+            return
+        if shown:
+            self._shown = name.casefold()  # as the next step's ``_app_of`` names it
+            return
+        log.info("Could not bring the task's app forward (it may not be running yet)")
+        if entry[2] if entry is not None else isinstance(bound, int) and self._may_list():
+            self._not_in_front[bound] = code
 
-        def wanted() -> bool:
-            return self.holds == held and self._arbiter.free and self._confirmations.withdrawals == self._admission[1]
+    async def _bring_forward(self, app: tuple[str, tuple[str, ...]], held: int) -> bool:
+        """Whether this app, by its name and window titles, is in front now and the step still runs."""
+        user_unread = self._user_app is None
 
         def bring(wanted: Wanted) -> tuple[int | None, bool, int | None]:
             user = self._front() if user_unread else None  # your app, before the agent brought any forward
@@ -1173,22 +1307,57 @@ class Authorizer:
             return user, shown, self._front() if shown else None
 
         try:
-            user, shown, left = await while_wanted(bring, wanted)
+            user, shown, left = await while_wanted(bring, lambda: not self._will_not_run(held))
         except Exception:  # noqa: BLE001 - showing is a courtesy: a failure never stops the step
             log.warning("Bringing the task's app forward failed", exc_info=True)
             user, shown, left = None, False, None
         if user_unread and self._user_app is None:
             self._user_app = user
-        if not wanted():
+        if self._will_not_run(held):
             # The step will not run. Your app comes back as at a Pause: not when your hands paused it (you are at
             # the desk, in the app you chose), and only if the app in front is still the one just brought there.
             if shown and self._arbiter.holder != "user_input":
                 await asyncio.to_thread(self._take_back, left)
-            return
-        if shown:
-            self._shown = app[0].casefold()
-        else:
-            log.info("Could not bring the task's app forward (it may not be running yet)")
+            return False
+        return shown
+
+    def _listed_app(self, bound: int | str, listed: Mapping[int, Listed] | None = None) -> Listed | None:
+        """The app this number, name or id stands for in ``listed``, or in the last app list."""
+        listed = self._apps.listed if listed is None else listed
+        if isinstance(bound, int):
+            return listed.get(bound)
+        names = {name.casefold() for name in (bound, self._apps.of(bound)) if name}
+        return next((app for app in listed.values() if app[0].casefold() in names), None)
+
+    def _has_window(self, bound: int | str) -> bool:
+        """Whether the last app list showed this app with a window."""
+        app = self._listed_app(bound)
+        return app is not None and bool(app[2])
+
+    def _may_list(self) -> bool:
+        return self._gate.check("", LIST_APPS) is Decision.ALLOW  # not in Private mode
+
+    async def _look_up(self, bound: int | str) -> Listed | None:
+        """The app as a new list of the apps shows it, or as the last one did when none can be made. A number counts only
+        while it is the app the model was told of (``_list_again``)."""
+        if not self._may_list():
+            return self._listed_app(bound)
+        if isinstance(bound, int):
+            await self._list_again({bound})
+            return self._listed_app(bound)
+        text = await self._looked(LIST_APPS)
+        return self._listed_app(bound, None if text is None else _apps_in(text))
+
+    def _will_not_run(self, held: int) -> bool:
+        """Whether the admitted step was paused, stopped or given a new instruction since ``held``."""
+        return self.holds != held or not self._arbiter.free or self._confirmations.withdrawals != self._admission[1]
+
+    def not_in_front(self, code: str | None = None) -> str | None:
+        """What the model is told, once and with the step's result, when the app it acts on is not in front as in Act mode
+        it should be; None when it is, or is not open yet. ``code``: the step the result is of, as a step that never ran
+        left its words behind; None for a whole plan."""
+        behind, self._not_in_front = self._not_in_front, {}
+        return "\n".join(not_in_front_note(bound) for bound, step in behind.items() if code in (None, step)) or None
 
     def _take_back(self, left: int | None) -> None:
         app = self._user_app
@@ -1271,12 +1440,24 @@ class Authorizer:
         """Whether nothing holds the run now: no pause, no stop, and nobody speaking to it."""
         return self._arbiter.free
 
+    def _note_menu(self, said: str) -> None:
+        last = said.rsplit("Action [", 1)[-1]
+        read = _TREE_SHOWN.search(last) is not None
+        if did_nothing(said):
+            self._menu_in = self._menu_before
+        elif "ComputerUseError" not in said and not _A_MENU.search(last if read else said) and (
+                self._menu_closing == "escape" or self._menu_closing == "click" and read and not _A_CHILD.search(last)):
+            self._menu_in = set()
+
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""
         code, self._step = self._step, None
         self.under_way = False
         if code is not None:
             self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
+        if kind == "tool_result" and self._menu_before is not None:
+            self._note_menu(result_text(data.get("result")))
+        self._menu_before, self._menu_closing = None, ""
         if kind == "tool_result":
             self.saw(data.get("result"), added=data.get("added") is True)
             if self._listing is not None:
@@ -1487,15 +1668,26 @@ class Authorizer:
         self._arbiter.signal(user_input(YOU_MOVED))
         await self._arbiter.admit()
 
-    async def _ask(self, title: str, taking_over: bool, keys: bool, pressed: Pressed, shown: dict | None = None) -> bool:
-        request_id, answer = self._confirmations.open()
-        outcome, withdrawn = self.outcome, self._confirmations.withdrawals
-        if taking_over:
+    def _key_question(self, title: str, taking_over: bool, keys: bool, pressed: Pressed, shortcut: _Shortcut | None) -> tuple[str, str]:
+        if shortcut:
+            question, allow = shortcut.question(instruction(title)), PLAIN_ALLOW
+        elif taking_over:
             into = self._name(self._keys_go_to) if keys else None
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
         else:
             question, allow = question_for(title), allow_for(title, pressed)
-        self._run.say("confirm", id=request_id, question=naming_keys(question, pressed), allow=allow, **(shown or {}))
+        return naming_keys(question, pressed), allow
+
+    async def _ask(self, title: str, command: Found | None, close: WindowClose, shown: dict | None,
+                            taking_over: bool, keys: bool, pressed: Pressed, shortcut: _Shortcut | None) -> bool:
+        if command is not None:
+            title = self._command_question(title, command, shown)
+            shown = {**(shown or {}), "whole": True}
+        title = close.question(title)
+        request_id, answer = self._confirmations.open()
+        outcome, withdrawn = self.outcome, self._confirmations.withdrawals
+        question, allow = self._key_question(title, taking_over, keys, pressed, shortcut)
+        self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
         try:
             yes = await answer
             if outcome and self._confirmations.withdrawals == withdrawn:  # a withdrawn question has no answer
