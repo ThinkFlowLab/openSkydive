@@ -201,6 +201,10 @@ async def test_a_local_answer_stays_out_of_cloud_speech(words: str) -> None:
 @pytest.mark.parametrize("decision", ["resume", "stop"])
 @pytest.mark.parametrize("words,expected", [("what time is it?", "It is 00:01."), ("what day is it?", "Today is Sunday, 2026-12-27."),
                                              ("现在几点了？", "现在是 00:01。"), ("今天星期几", "今天是 2026 年 12 月 27 日，星期日。"),
+                                             ("how many days until 26 December 2026?", "2026-12-26 has passed."),
+                                             ("到2026年12月26日还有几天", "2026-12-26 已经过了。"),
+                                             ("how many days until 26 December?", "364 days until 2027-12-26."),
+                                             ("到12月26日还有几天", "距离 2027-12-26 还有 364 天。"),
                                              ("12 times 7", "84."), ("80的15%", "12。"), ("5 miles in km", "8.04672 km.")])
 async def test_voice_pause_before_a_local_answer(monkeypatch, words: str, expected: str, decision: str, worker_started: bool) -> None:
     clock = Mock()

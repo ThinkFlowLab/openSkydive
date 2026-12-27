@@ -58,6 +58,17 @@ conversation grew by about 2,400 tokens per model call (median, at most 5,400). 
 model calls, so it ends at about 110,000 to 230,000 tokens: inside the 1,000,000-token window of Haiku 5.5 and
 Sonnet 5.5, but a model with a window of 128,000 tokens or so can reach it.
 
+A long conversation is also shortened within an instruction, because every reply slows down with all the model is given,
+cached or not. Once a call has taken 90,000 input tokens, the agent keeps the last four screenshots the model has read
+and the first 800 characters of each window read, as soon as that takes at least half of the conversation away. These
+stay whole: for the two apps used last, the last full tree of each window and what was read after it; results the model
+has not read yet; errors, action receipts, text the code printed apart from a window, the agent's own notes, a read of a
+single element and what each step of a plan did. After a cut, on macOS and Windows the next read of every window gives it
+whole; on Linux a read says only what changed, unless it is asked for with `full=True`. A cut loses the prompt cache once,
+and every call after it sends less: replayed over the records of 81 tasks on Linux, the model cost stayed about the same.
+The run log has `history_shortened` for each time. With Anthropic's own API nothing is cut this way, since the model would
+lose the reasoning it signed over the earlier messages, and neither is a realtime brain's conversation.
+
 A new task in the same conversation does not bring along what the tasks before it saw. Before its first model call,
 the earlier tasks are cut down to what you asked, the calls that were made, and their results, errors and notes
 (also of an action whose outcome is not confirmed). Window text and tool screenshots are left out, pictures you gave

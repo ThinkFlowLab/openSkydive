@@ -22,6 +22,7 @@ from openskydive_bridge.point_labels import GivenPictures, PointLabels, Seen, pi
 from openskydive_bridge.real_agent import RealAgent, _slow, screen
 from openskydive_bridge.window_frames import RULERS
 
+from .test_live_brain import SYSTEM, TOOLS, act, brain, result
 from .test_session import Overlay
 
 SIZE = (1280, 800)
@@ -74,7 +75,7 @@ class Page:
             def point(self, xy, window=None):
                 return xy
 
-            def click(self, at=None):
+            def click(self, *_, at=None):
                 page.pressed.append(page.label)
 
             def read(self, view="tree", visual="never", **_):
@@ -86,7 +87,7 @@ class Page:
                                        visual=SimpleNamespace(elements=lines if page.texts else [], detail=""))
 
         with contextlib.redirect_stdout(out):
-            exec(code, {"computer": SimpleNamespace(app=lambda *_, **__: App())})
+            exec(code, {"computer": SimpleNamespace(app=lambda *_, **__: App()), "ClickOption": lambda **_: None})
         blocks = [{"type": "text", "text": f'Window {self.window}: "Page", App: "Counter"\n{"" if self.mute else out.getvalue()}'}]
         return blocks + (picture(self.size, self.window, "") if "image" in pictures else [])
 
@@ -388,6 +389,169 @@ async def test_a_click_of_the_live_brain_is_asked_about(window):
     click = translate("click", {"app": 1, "title": "Add", "at": [478, 426]}, (900, 700), window=window)["code"]
     _, question = await until_asked(PageAgent(page := TwoWindows("加急 +¥30", "加急 +¥30"), look, click))
     assert question is not None and page.pressed == []
+
+
+class Desk(Page):
+    listed = "gnome-terminal-server"
+
+    def run(self, code):
+        if "list_apps()" in code:
+            return [{"type": "text", "text": f"app=2 '{self.listed}' (running) \u00b7 1 window 'Page'"}]
+        blocks = super().run(code.replace('view="both"', 'view="image"'))
+        said = blocks[0]["text"].split("\n", 1)[1]
+        head = f'Window 0, App: "{self.listed}"\nImage: Window 0\nTree: full\n0 window Page\n\t1 image Board\n'
+        blocks[0]["text"] = "Action [dispatched]\n" * (".click(" in code) + head + said
+        return blocks
+
+    async def call(self, name, inputs):
+        out = await super().call(name, inputs)
+        out.data["content"] = "\n".join(block["text"] for block in out.data["mcp_result"]["content"] if block["type"] == "text")
+        return out
+
+
+class LiveAgent(PageAgent):
+    def __init__(self, page, *replies):
+        super().__init__(page)
+        self.page = page
+        self.brain = brain([[reply] for reply in replies])
+        self.brain.opened = self._pictures.also
+
+    async def run(self, query, conversation_id, on_event, authorize):
+        self._on_event, self._authorize = on_event, authorize
+        history = [SYSTEM, {"role": "user", "content": query}]
+        while not self.page.pressed:
+            call = (await self.brain.ask(history, TOOLS)).calls[0]
+            checked = await screen(dict(call["args"]), authorize, element_check=self._element_check())
+            if isinstance(checked, Call):
+                data = (await self.toolkit.call("computer_use", checked.arguments)).data
+                shown = [block["data"] for block in data["mcp_result"]["content"] if block["type"] == "image"]
+                history += result(call["id"], data["content"], *shown[-1:])
+            else:
+                self.notes.append(checked)
+                history += result(call["id"], checked)
+        return "done"
+
+
+OPENS = act(1, "open", app_name="Terminal", title="Open Terminal")
+POINTS = act(2, "click", app=2, title="Add one more", at=[618, 356])
+
+
+@pytest.mark.parametrize("first", [OPENS, {**OPENS, "args": {**OPENS["args"], "app_name": "gnome-terminal-server"}}, act(1, "look", app=2)])
+async def test_the_first_live_click_at_a_point_after_an_open_is_asked_about_as_after_a_look(first):
+    _, question = await until_asked(LiveAgent(page := Desk("Pay $30"), first, POINTS))
+    assert "Pay $30" in str(question.fields["question"]) and page.pressed == []
+    _, question = await until_asked(agent := LiveAgent(page := Desk("9"), first, POINTS))
+    assert question is None and page.pressed == ["9"] and page.reads == 1 and agent.notes == []
+
+
+@pytest.mark.parametrize("typed", ["  Terminal ", "Terminal" + "l" * 90])
+async def test_a_name_that_open_shortens_still_leads_to_the_text_under_the_point(typed):
+    _, question = await until_asked(LiveAgent(page := Desk("Pay $30"), {**OPENS, "args": {**OPENS["args"], "app_name": typed}}, POINTS))
+    assert "Pay $30" in str(question.fields["question"]) and page.pressed == []
+
+
+class Listed(Desk):
+    rows = ("button Save", "button Save draft", "button Send", "button Replace", "[x] checkbox Verified", "[ ] checkbox Urgent")
+
+    looks = 0
+
+    async def call(self, name, inputs):
+        out = await super().call(name, inputs)
+        now = "Tree: deferred (18000 elements)." if self.looks else "Tree: full\n0 window Page" + "".join(f"\n\t{n} {row}" for n, row in enumerate(self.rows, 5))
+        out.data["content"] = out.data["content"].replace("Tree: full\n0 window Page\n\t1 image Board", now)
+        self.looks += 1
+        return out
+
+
+class ListedAgent(LiveAgent):
+    def __init__(self, page, *replies):
+        super().__init__(page, *replies)
+        self.brain.by_number = self.ledger.labels.stand_for
+
+    async def run(self, query, conversation_id, on_event, authorize):
+        self.ledger.began(True)
+        authorize.keep_names_of(self.ledger.labels, self.ledger.app_names)
+        self._on_event, self._authorize = on_event, authorize
+        history = [SYSTEM, {"role": "user", "content": query}]
+        while (reply := await self.brain.ask(history, TOOLS)).calls:
+            call = reply.calls[0]
+            checked = await screen(dict(call["args"]), authorize, element_check=self._element_check())
+            if isinstance(checked, Call):
+                data = (await self.toolkit.call("computer_use", checked.arguments)).data
+                on_event("tool_result", {"name": "computer_use", "result": {"content": [{"type": "text", "text": data["content"]}]}})
+                shown = [block["data"] for block in data["mcp_result"]["content"] if block["type"] == "image"]
+                history += result(call["id"], data["content"], *shown[-1:])
+            else:
+                self.notes.append(checked)
+                history += result(call["id"], checked)
+        self.brain.run_over()
+        self.ledger.ended()
+        return reply.text
+
+
+EDITED, UNSAVED, SAVED = "Fill in the form", "Fill in the form, don't save it", "Fill in the form and save it"
+
+
+async def clicked_at_points(request, *steps, tasks=1):
+    looks = [act(n, "look", app=2) for n in (1, 2)]
+    steps = [step if isinstance(step, dict) else act(10 + n, "click", app=2, title=step, at=[618, 356]) for n, step in enumerate(steps)]
+    between = [act(3, "finish", answer="ok")] if tasks == 2 else []
+    agent = ListedAgent(page := Listed("Board"), looks[0], *between, looks[1], *steps, *(act(90 + n, "finish", answer="ok") for n in range(4)))
+    overlay = Overlay(agent)
+    async with asyncio.timeout(10):
+        for n in range(tasks):
+            await overlay.send("start", task=f"t{n}", text=request, mode="act")
+            while not (asked := overlay.of("confirm")) and len([e for e in overlay.events if e.type in ("done", "failed")]) <= n:
+                await asyncio.sleep(0.001)
+    if asked:
+        await overlay.send("answer", task=asked[0].fields["task"], id=asked[0].fields["id"], allow=False)
+    await asyncio.wait_for(overlay.session._worker, 5)
+    await overlay.session.close()
+    said = " ".join(agent.notes)
+    return "asked" if asked else "refused" if "did not request" in said or "already has" in said else "ran", len(page.pressed)
+
+
+def steps_at(*titles, places=((100, 100), (618, 356))):
+    return act(20, "steps", app=2, actions=[{"do": "click", "title": title, "at": list(at)} for title, at in zip(titles, places)])
+
+
+@pytest.mark.parametrize("tasks", [1, 2])
+@pytest.mark.parametrize("request_, step, found", [
+    (UNSAVED, "Choose Save", ("refused", 0)), (UNSAVED, "Click Save draft", ("refused", 0)), (EDITED, "Click Save draft", ("asked", 0)),
+    (SAVED, "Click Save draft", ("ran", 1)), (SAVED, "Click Replace", ("asked", 0)),
+    (UNSAVED, "Click Saved items", ("ran", 1)), (UNSAVED, "Click Save as type", ("ran", 1)),
+    (UNSAVED, act(20, "click", app=2, title="Right-click Save", at=[618, 356], right=True), ("ran", 1)),
+    (UNSAVED, steps_at("Click the name field", "Click Save draft"), ("refused", 0)), (EDITED, steps_at("Click Save", "Click the name field"), ("asked", 0)),
+    (UNSAVED, steps_at("Click Save", "Click Verified", places=((618, 356), (618, 356))), ("refused", 0)),
+    (UNSAVED, steps_at("Click Verified", "Click Save", places=((618, 356), (618, 356))), ("refused", 0))])
+async def test_a_live_click_at_a_point_is_judged_as_the_listed_button_its_title_names(request_, step, found, tasks):
+    assert await clicked_at_points(request_, step, tasks=tasks) == found
+
+
+@pytest.mark.parametrize("title, found", [("勾选 Verified", ("refused", 0)), ("勾选 Urgent", ("ran", 1))])
+async def test_a_live_click_at_the_point_of_a_box_that_is_ticked_already_is_refused(title, found):
+    assert await clicked_at_points("勾选“Verified”，勾选“Urgent”", title) == found
+
+
+@pytest.mark.parametrize("title, found", [("Click Save draft", ("refused", 0)), ("Click Save file", ("ran", 1))])
+async def test_a_new_task_judges_a_point_by_the_part_of_a_long_list_that_the_last_one_was_given(monkeypatch, title, found):
+    many = tuple(f"text Row number {n} with some more words in it to make it long" for n in range(1500))
+    monkeypatch.setattr(Listed, "rows", ("button Save draft", *many, "button Save draft", "button Save file"))
+    assert await clicked_at_points(UNSAVED, title, tasks=2) == found
+
+
+async def test_the_next_click_at_the_same_point_is_judged_by_its_own_title():
+    assert (await clicked_at_points(UNSAVED, "Click Save", "Click the board"))[1] == 1
+
+
+def test_a_number_told_for_an_app_has_the_pictures_the_app_was_opened_with():
+    given = GivenPictures()
+    given.given(LOOK, {}, PICTURE, 1)
+    given.also("Counter", 3)
+    given.also("Another", 4)
+    assert given.of(3, 1) == given.of("Counter", 1) != [] and given.of(4, 1) == [] and given.of(3, 2) == []
+    given.given(LOOK.replace('"Counter"', "3"), {}, SimpleNamespace(data={"mcp_result": {"content": picture((9, 9), 0, "")}}), 1)
+    assert given.of("Counter", 1) == [] and given.of(3, 1)[0].size != DELIVERED
 
 
 @pytest.mark.parametrize("look, window", [(LOOK, 1), (OTHER, 0)])

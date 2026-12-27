@@ -255,6 +255,7 @@ export interface OverlayState {
   followUp: boolean;
   /** Another agent asked for the task (`run_task` or `drive`): its words stay out of the person's next task. */
   fromAgent: boolean;
+  localSubmission: boolean;
   /** The last new instruction typed while this task runs, and those the agent took, in order. */
   steering: Steering | null;
   instructions: Steering[];
@@ -500,6 +501,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     request: "",
     sent: null,
     followUp: false,
+    localSubmission: false,
     fromAgent: false,
     steering: null,
     instructions: [],
@@ -719,6 +721,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     request: text,
     inputPauses: state.pauseOnInput,
     followUp: turns.length > 0,
+    localSubmission: !action.fromAgent,
     fromAgent,
     agentsMode: action.agentsMode,
     turns,

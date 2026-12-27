@@ -310,6 +310,16 @@ jobs:
           scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
             'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/safety_x11.py'
+      - name: A browser command typed into the bar reaches the window the person was in
+        run: |
+          sudo apt-get install -y -qq metacity xterm xfonts-base wmctrl
+          failed=0
+          for manager in openbox metacity; do
+            WM=$manager xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- sh -ec \
+              '$WM & sleep 3; bridge/.venv/bin/python -u qa/linux-remote-start/typed_commands.py \
+                --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/typed/$WM"' || failed=1
+          done
+          exit "$failed"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -318,6 +328,7 @@ jobs:
             ${{ runner.temp }}/linux-remote-start
             ${{ runner.temp }}/escape-test
             ${{ runner.temp }}/safety-x11/*.bridge.stderr.log
+            ${{ runner.temp }}/typed
 
   # qa/demo's offline self-tests (qa/demo/README.md): every page under scripted right and wrong agents in a headless
   # Chrome (the runner's /usr/bin/google-chrome), the runner's units and configuration switches with a full fake run,

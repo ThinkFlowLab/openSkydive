@@ -42,7 +42,7 @@ def test_what_is_answered(words, answered):
 
 
 @pytest.mark.parametrize("words", (
-    "what is 7 / 0", "7 divided by 0", "5 miles in kilos", "5 celsius in km", "what time is it in Tokyo", "what is the meaning of life", "12 times", "1 2 3", "5",
+    "what is 7 / 0", "7 divided by 0", "5 miles in kilos", "5 celsius in km", "what time is it in Tokyo tomorrow", "what is the meaning of life", "12 times", "1 2 3", "5",
     "1 Mm to m", "1 ML to L", "5 m in Mm", "5 litres in ML", "1920×1080", "800 × 600",
     "3 - 5", "10 - 12", "9 / 11", "24 / 7", "555 - 1234", "1 / 3", "how much is 24/7", "1,5000 + 1", "12,3456 + 1",
     "24/7", "9/11", "what is 9/11?", "what is 24/7", "7-11", "2026-12", "1920x1080", "1920 x 1080", "what is 1920x1080", "3-2",

@@ -48,6 +48,8 @@ impl<P: FrontApp> FocusMemo<P> {
 pub type SystemFocus = FocusMemo<platform::System>;
 
 pub fn system_focus() -> SystemFocus {
+    #[cfg(target_os = "linux")]
+    platform::watch();
     FocusMemo::new(platform::System)
 }
 
@@ -210,7 +212,12 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 mod platform {
     #[derive(Clone, Copy)]
     pub struct System;

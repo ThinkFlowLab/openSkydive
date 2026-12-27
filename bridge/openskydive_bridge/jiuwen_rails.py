@@ -9,7 +9,7 @@ from computer_use_agent.history import (_HISTORY, _digest, compact_observations,
 from computer_use_agent.rails import ComputerUseRail
 from openjiuwen.core.single_agent.rail.base import AgentRail
 
-from . import earlier_tasks
+from . import earlier_tasks, long_history
 from .error_kind import error_kind
 from .failure import is_context_full
 from .plan_runner import APP_NOW
@@ -35,17 +35,21 @@ class HintRail(AgentRail):
     messages are not signed yet, and the cached prefix changes at most once a turn. A turn that begins a new task
     first leaves out the window text and screenshots of the tasks before it (earlier_tasks.py).
 
-    The one exception is a model that refuses the conversation as too long. It is then shortened and the same call
-    is made again; what the model signed or cached is lost, and the task goes on.
+    There are two exceptions. A model that refuses the conversation as too long has it shortened and the same call
+    is made again; what the model signed or cached is lost, and the task goes on. And with ``shortens`` a long
+    conversation is shortened within a turn too (long_history.py): a reply slows down with all it is given, cached or not.
     """
 
     def __init__(self, toolkit, shortened: Callable[[], Awaitable[None]], short_keypads: bool = True,
-                 new_task: Callable[[], bool] = lambda: False):
+                 new_task: Callable[[], bool] = lambda: False, shortens: bool = False,
+                 mark: Callable[..., None] = lambda event, **fields: None):
         """``shortened``: told when window text the model was given is cut, since a later read may refer to it.
         ``new_task``: whether the turn that begins is a new task's first, not a later one of the same task."""
         super().__init__()
         self._hints, self._short_keypads = ComputerUseRail(toolkit), short_keypads
         self._shortened, self._new_task = shortened, new_task
+        self._shortens, self._mark = shortens, mark
+        self._input = 0
         self.screen_keys = ScreenKeys()
         self._turn_begins = False
         self.compacted_turns = 0
@@ -62,8 +66,14 @@ class HintRail(AgentRail):
             arguments = getattr(ctx.inputs, "tool_args", None)
             _rewrite(message, lambda parts: self.screen_keys.show(parts, ctx.inputs.tool_name, arguments))
 
+    async def after_model_call(self, ctx):
+        self._input = _usage(getattr(ctx.inputs, "response", None)).get("prompt_tokens", 0)
+
     async def before_model_call(self, ctx):
-        if not self._turn_begins or ctx.context is None:
+        if ctx.context is None:
+            return
+        if not self._turn_begins:
+            await self._shorten(ctx.context)
             return
         self._turn_begins = False
         messages = list(ctx.context.get_messages())
@@ -83,6 +93,17 @@ class HintRail(AgentRail):
             self.compacted_turns += 1
         if cut:
             await self._shortened()
+
+    async def _shorten(self, context):
+        if not self._shortens or self._input < long_history.LONG:
+            return
+        before = context.get_messages()
+        messages = list(before)
+        if long_history.shorten(messages):
+            context.set_messages(messages)
+            self._mark("history_shortened", prompt_tokens=self._input)
+            if any(old is not new and old.role == "tool" for old, new in zip(before, messages)):
+                await self._shortened()
 
     async def on_model_exception(self, ctx):
         if ctx.context is None or not is_context_full(ctx.exception):

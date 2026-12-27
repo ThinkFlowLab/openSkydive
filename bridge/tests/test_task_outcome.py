@@ -7,8 +7,12 @@ from types import SimpleNamespace
 
 import pytest
 from openskydive_bridge import live_brain
+from openskydive_bridge.element_labels import ElementLabels
 from openskydive_bridge.task_outcome import TaskOutcome
 
+from openskydive_bridge import task_outcome
+
+from .test_always_ask import authorizer_for
 from .test_session import Overlay, Scripted
 
 FORM = 'Window 0, App: "Form".\nTree: full\n'
@@ -789,6 +793,14 @@ def test_direct_typing_cannot_fall_back_to_the_caption_after_a_plan_refusal():
     assert not task.refusal(wrong, "")
 
 
+@pytest.mark.parametrize("call", ['type_text("Ada")', 'paste("Ada\\nByron")'])
+def test_text_is_not_put_into_a_fields_caption(call):
+    rules = task_outcome.TaskOutcome("Write the name in the form")
+    rules.captions = {5: 6}
+    assert "element 5 is a caption" in rules.refusal(f"app = computer.app(1)\napp.element(5).{call}", "")
+    assert rules.refusal(f"app = computer.app(1)\napp.element(6).{call}", "") is None
+
+
 @pytest.mark.parametrize("value,mark,expected", [("hello world", "x", "done"), ("hello World", "x", "failed"),
                                                 ("hello world", " ", "failed"), ("hello", "x", "failed")])
 async def test_mac_text_field_with_visual_label_and_format_instruction(value, mark, expected):
@@ -880,7 +892,7 @@ async def streamed(monkeypatch, request, desk, *replies):
     from .test_live_brain import ENV, FakeWire, act
 
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
-    says = [live_brain.Reply(text=reply, input_tokens=10) if isinstance(reply, str) else
+    says = [reply if isinstance(reply, live_brain.Reply) else live_brain.Reply(text=reply, input_tokens=10) if isinstance(reply, str) else
             [act(f"{n}_{k}", name, app=1, **more) for k, (name, more) in enumerate(reply if isinstance(reply, list) else [reply])]
             for n, reply in enumerate(replies)]
     left = [*says, *([act(90 + n, "finish", answer="已完成")] for n in range(5))]
@@ -941,12 +953,55 @@ async def test_text_typed_as_the_form_closed_is_judged_by_what_a_look_shows(monk
     assert (await streamed(monkeypatch, NAMED, Desk(), LOOK, [MORE, CONFIRM], LOOK))[0] == "failed"
 
 
+async def test_a_look_for_a_new_connection_does_not_forget_a_form(monkeypatch):
+    from .test_live_brain import act
+
+    grown = live_brain.Reply(calls=[act(7, "click", app=1, **CONFIRM[1])], input_tokens=live_brain.QwenWire.reopen_at + 1)
+    ended, codes = await streamed(monkeypatch, TICKED, Desk(stays=True), LOOK, TICK, grown)
+    assert ended == "done" and codes[-1] != codes[-2] and re.search(r"full=True\)$", codes[-1])
+
+
+class Renaming(Desk):
+    ok = property(lambda self: "OK" if self.box == "x" else "取消", lambda self, name: None)
+
+
+async def test_a_button_that_was_named_cancel_before_does_not_cancel_the_form(monkeypatch):
+    assert (await streamed(monkeypatch, TICKED, Renaming(), LOOK, TICK, CONFIRM))[0] == "done"
+
+
+@pytest.mark.parametrize("names, met", [(["取消"], False), (["取消", "完成"], True), (["取消", "Submit"], True), (["完成", "取消"], False)])
+async def test_a_click_by_point_on_a_listed_button_counts_by_the_name_that_button_has_now(names, met):
+    point = "app.click(at=app.point((500, 500), window=2))"
+    check, labels = TaskOutcome("勾选加急"), ElementLabels()
+    authorize, _, _ = authorizer_for(confirm=True)
+    authorize.outcome, authorize._labels = check, labels
+    for name in names:
+        tree = f'Window 0, App: "Form".\nTree: full\n9 [x] checkbox 加急 | 4 button {name}'
+        check.saw(tree)
+        labels.saw(tree)
+    labels.stand_for({point: "app.element(4).click()"})
+    assert await authorize("关闭", point) is None
+    check.saw(f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "Form".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu')
+    assert (check.failure() is None) is met
+
+
+@pytest.mark.parametrize("request_text, good, bad", [("勾选加急", "9 [x] checkbox 加急", "9 [ ] checkbox 加急"),
+                                                     ("把“Name”改为“Bob”", "8 text field Name, Value: Bob", "8 text field Name, Value: Ann")])
+def test_what_is_later_shown_as_wrong_is_no_longer_kept(request_text, good, bad):
+    closed = f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "Form".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu'
+    check = TaskOutcome(request_text)
+    for step, shown in ("button OK", good), ("button OK", closed), ("button Edit", bad), ("button Reset", good), ("button Cancel", closed):
+        check.refusal("app.element(4).click()", step)
+        check.saw(shown if shown is closed else f'Window 0, App: "Form".\nTree: full\n{shown}')
+    assert check.failure() is not None
+
+
 def test_a_dialog_that_is_cancelled_does_not_touch_another_app():
     form = 'Window 0, App: "Form".\nTree: full\n9 [x] checkbox 加急'
     check = TaskOutcome("勾选加急")
-    for app, met in (("Mail", True), ("Form", False)):
+    for app, button, met in (("Mail", "取消", True), ("Form", "取消", False), ("Form", "好", True)):
         check.saw(form)
-        check.refusal("app.element(4).click()", "button 取消", "关闭")
+        check.refusal("app.element(4).click()", f"button {button}", "关闭")
         check.saw(f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "{app}".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu')
         assert (check.failure() is None) is met
 
@@ -955,7 +1010,8 @@ def test_a_dialog_that_is_cancelled_does_not_touch_another_app():
     ("button 取消", "app.element(9).click()", True), ("按钮 (default) Cancel", "app.element(9).click()", True),
     ('button (collapsed) Cancel, Value: "", Actions: AXShowMenu', "app.element(9).click()", True),
     ("button Cancel order", "app.element(9).click()", False), ("button Cancel order, Value: 1", "app.element(9).click()", False), ("[x] checkbox 取消", "app.element(9).click()", False),
-    ("button 不存储", "app.element(9).click()", True), ("button Don’t Save, Actions: AXPress", "app.element(9).click()", True),
+    *((f"button {name}", "app.element(9).click()", True) for name in ("不存储", "不保存", "不儲存", "不存檔", "放弃更改", "Don't Save…")),
+    ("button Delete", "app.element(9).click()", False), ("button Don’t Save, Actions: AXPress", "app.element(9).click()", True),
     ("button Discard Changes", "app.element(9).click()", True), ("button Save", "app.element(9).click()", False),
     ("", 'app.press_key("Esc")', True), ("", 'app.press_key("Return")', False), ("", 'app.type_text("button cancel")', False)])
 def test_only_a_step_that_cancels_counts_as_one(labels, code, cancels):
@@ -963,6 +1019,17 @@ def test_only_a_step_that_cancels_counts_as_one(labels, code, cancels):
     check.refusal(code, labels)
     check.refusal("app.read()", "button 取消")
     assert check._cancelled is cancels
+
+
+@pytest.mark.parametrize("box", ["9 [ ] checkbox 加急", "9 [x] checkbox 加急"])
+def test_a_right_click_on_a_named_box_is_not_taken_for_ticking_it(monkeypatch, box):
+    monkeypatch.setattr("sys.platform", "darwin")
+    check = TaskOutcome("勾选加急")
+    check.saw(f'Window 0, App: "Form".\nTree: full\n{box}')
+    click = live_brain.translate("click", {"app": 1, "element": 9, "title": "右键点击加急", "right": True}, None)["code"]
+    assert 'button="right"' in click and check.refusal(click, "") is None
+    for option in ("", "ClickOption(count=2)", 'ClickOption(button="left")', 'ClickOption(count=2, button="right")', "option"):
+        assert check.refusal(f"app.element(9).click({option})", "")
 
 
 KEYS_SHOWN = ("Window 0, App: \"Calc\"; computer.app('application:1a').read(window=0).\nTree: full\n0 window Calculator\n\t2 dialog\n"

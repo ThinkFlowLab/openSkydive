@@ -382,9 +382,11 @@ class ElementLabels:
         # Numbers last seen as items of a menu or popup that belongs to a window (a context menu): it closes when the
         # person answers a question about one of them, so such an item is not asked about (authorizer.MENU_CLOSES).
         self._menu: OrderedDict[int, None] = OrderedDict()
+        self._newest: OrderedDict[int, str] = OrderedDict()
         self._current: set[int] | None = None  # the numbers seen since the driver last began anew; None: all of them
         self._app: dict[int, str] = {}  # the app of each number the gate asks about, where the read says one
         self._apps: set[str] = set()  # every app read in this driver session
+        self._by_number: dict[str, str] = {}
         self.highest = 0  # the highest number seen: how many the driver has given
         # Once a tree was too much to read, any number may be one of its buttons: those a whole read showed since are not.
         self._read_since: set[int] | None = None
@@ -394,6 +396,7 @@ class ElementLabels:
         """The driver gives new numbers from here on. ``working``: a task goes on, which keeps what it read until it ends:
         one question too many is safe."""
         self._earlier, self.highest = _Seen(), 0
+        self._newest.clear()
         self._current = set()
         self._unread_before = self._read_since is not None
         self._read_since = set() if self._unread_before else None
@@ -436,6 +439,7 @@ class ElementLabels:
             self._read_since, self._unread_before = set(), False
             return
         self.highest = max(self.highest, tree.found.highest)
+        self._keep_newest(tree)
         found = self._to_keep(tree) if tree.large else tree.found
         if self._read_since is not None and not element:
             self._read_since.update(found)
@@ -461,6 +465,13 @@ class ElementLabels:
         last = chain(tree.last, self._task.words, self._task.risky, self._earlier.risky, self._app, self._menu)
         return {number: tree.found[number] for number in tree.found.in_order(last)}
 
+    def _keep_newest(self, tree: "_Tree") -> None:
+        for number in tree.found.in_order(chain(tree.last, self._newest)) if tree.large else tree.found:
+            self._newest.pop(number, None)
+            self._newest[number] = tree.newest.get(number) or "\n".join(tree.found[number].all())
+        while len(self._newest) > MAX_ELEMENTS:
+            self._newest.popitem(last=False)
+
     def _menu_to_keep(self, tree: "_Tree") -> Mapping[int, bool]:
         if not tree.large:
             return tree.in_menus
@@ -475,6 +486,10 @@ class ElementLabels:
         found = [*task.risky.get(number, []), *earlier.risky.get(number, []), *task.of(number), *earlier.of(number)]
         return list(dict.fromkeys(found))
 
+    def latest(self, number: int) -> str:
+        unread = self._read_since is not None and number not in self._read_since
+        return "" if unread or number in self._task.risky else next(iter(self._task.words.get(number, [])), "")
+
     def around(self, number: int) -> int | None:
         """The button last seen with ``number`` as the text inside it, in whichever app."""
         latest = chain.from_iterable(chain(((n, words[-1]) for n, words in reversed(seen.risky.items())),
@@ -482,10 +497,21 @@ class ElementLabels:
                                      for seen in (self._task, self._earlier))
         return next((n for n, words in latest if words.startswith("button ") and text_inside(words) == number), None)
 
+    def stand_for(self, clicks: dict[str, str]) -> None:
+        self._by_number = clicks
+
+    def as_listed(self, code: str) -> str:
+        for point, element in self._by_number.items():
+            code = code.replace(point, element)
+        return code
+
     def of(self, code: str) -> str:
         """Every label the elements this code names had in the trees seen so far, one line each: what the code surely acts
         on, for a rule that stops a step without asking."""
         return self._lines(_written_numbers(code))
+
+    def newest(self, code: str) -> str:
+        return "\n".join(self._newest[number] for number in dict.fromkeys(_written_numbers(code)) if number in self._newest)
 
     def to_ask_about(self, code: str, possible: Iterable[int] = (), apps: set[str] | None = None) -> str:
         """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
@@ -847,6 +873,14 @@ def result_text(result: Any) -> str:
     return _text(result)
 
 
+_EFFECT = re.compile(r"^Effect: (\w+)", re.M)
+
+
+def did_nothing(text: str) -> bool:
+    return ("ComputerUseError" in text and set(_EFFECT.findall(text)) == {"none"}
+            and not any(sent in text for sent in ("Action [", "Launch: ", "OUTCOME: unconfirmed")))
+
+
 def _text(result: Any) -> str:
     if isinstance(result, str):
         return result
@@ -873,6 +907,7 @@ class _Tree(NamedTuple):
     large: bool  # it shows more numbers than are kept; of a large one:
     last: frozenset[int]  # those that would be kept if it were all there is
     last_in_menus: frozenset[int]
+    newest: Mapping[int, str]  # of a result with several trees, the words in the last one that shows each number
 
 
 @ahead
@@ -886,7 +921,7 @@ def _read_tree(text: str) -> _Tree | None:
         return _tree_of(text, apps, Work(MAX_WORK))
     except TooMuch:
         nothing = ByNumber(OneByOne(), {})
-        return _Tree(False, nothing, nothing, apps, None, False, frozenset(), frozenset())
+        return _Tree(False, nothing, nothing, apps, None, False, frozenset(), frozenset(), {})
 
 
 def _tree_of(text: str, apps: frozenset[str], work: Work) -> _Tree:
@@ -894,10 +929,15 @@ def _tree_of(text: str, apps: frozenset[str], work: Work) -> _Tree:
     units = _units_of(text, lines)
     shown = InOrder(units) if units else None
     reading, menus = (_SetReading(units, shown, work), _SetMenus(units, work)) if units else (_Reading(work), _Menus(work))
+    apart, again = [], Work(MAX_WORK)
+    several = not units and sum(map(bool, map(_TREE_LINE.match, lines))) > 1
     for line, whole in while_wanted(zip(lines, _outside_element_reads(lines))):
         if line.strip(" \t"):  # an empty line says nothing
             read_line = _Line(line)
             reading.take(read_line)
+            if several:
+                apart += [_Reading(again)] if not apart or _TREE_LINE.match(line) else []
+                apart[-1].take(read_line)
             if whole:  # where a menu can be seen whole
                 menus.take(line, read_line)
     if units:
@@ -914,7 +954,8 @@ def _tree_of(text: str, apps: frozenset[str], work: Work) -> _Tree:
         _ = found.highest, found.places, in_menus.places  # worked out here, on whichever thread this is
     read = _ELEMENT_READ.match(text)
     return _Tree(True, found, in_menus, apps,
-                 int(read[1]) if read else None, large, last, last_in_menus)
+                 int(read[1]) if read else None, large, last, last_in_menus,
+                 {number: "\n".join(labels.all()) for each in apart for number, labels in each.found.items()})
 
 
 # The driver's attributes after an element's name ("Value: ...", "Secondary Actions: ..."), and a child written

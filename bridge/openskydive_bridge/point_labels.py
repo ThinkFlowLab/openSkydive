@@ -135,6 +135,10 @@ class GivenPictures:
     def of(self, app: int | str, session: object) -> list[Seen]:
         return self._last.get(app, []) if session == self._session else []
 
+    def also(self, app: str, number: int) -> None:
+        if app in self._last:
+            self._last[number] = self._last[app]
+
     def given(self, code: str, names: dict, output: Any, session: object) -> None:
         """A call's result as the model gets it. A picture of an app the code does not write out counts for none."""
         if session != self._session:
