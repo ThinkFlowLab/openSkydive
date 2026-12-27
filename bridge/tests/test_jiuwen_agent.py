@@ -1320,7 +1320,7 @@ async def test_a_plans_report_says_that_its_app_stayed_behind(needs_computer_use
     said = ["It stayed behind.", "Of a step cut off before."]
     tool = RunPlanTool(lambda: Calculator(), PlanState(), not_in_front=said.pop)
     done = await tool.invoke({"app": "Calculator", "steps": [_press(9, "7")]})
-    assert done.success and done.data["content"].startswith("It stayed behind.\n\n")
+    assert done.success and done.data["content"].endswith("\n\nIt stayed behind.")
 
 
 async def test_a_click_that_changed_the_display_is_not_replayed_on_a_failed_check(needs_computer_use, monkeypatch):

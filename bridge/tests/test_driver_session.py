@@ -104,7 +104,8 @@ async def test_the_result_says_that_the_app_stayed_behind_and_only_the_models_ow
     await agent._limited_call(driver.call, "computer_use", step, plan_step=True)
     assert said_once == [behind]  # a plan's step: its report says so
     out = await toolkit.call("computer_use", step)
-    assert said(out) == ("It stayed behind.\n\n" if behind else "") + "Action [dispatched]"
+    # After the result: whether a step failed is read from how its result begins.
+    assert said(out) == "Action [dispatched]" + ("\n\nIt stayed behind." if behind else "")
 
 
 CLICK = "app = computer.app(1)\napp.element(3).click()"

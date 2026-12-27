@@ -159,9 +159,9 @@ def _lists_apps(code: str) -> bool:
 
 def not_in_front_note(bound: int | str) -> str:
     """What the model is told when the window of the app its code binds (``computer.app(bound)``) stayed where it was. It
-    names the app only as that code does."""
+    names the app only as that code does, and comes after the result: how a result begins says whether its step failed."""
     return (f"The window of computer.app({bound!r}) was not brought to the front: it may still be behind another window. "
-            "This is only about which window the user sees; the result below stands. Do not say the window is in front "
+            "This is only about which window the user sees; the result above stands. Do not say the window is in front "
             "unless a result shows it.")
 
 

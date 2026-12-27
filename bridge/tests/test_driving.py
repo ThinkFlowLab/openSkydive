@@ -252,7 +252,7 @@ async def test_a_step_on_an_app_whose_number_is_not_known_says_its_window_stayed
     await driven.step(("Read", "computer.app(4).read()"))
     await driven.until(lambda: driven.answer(1))
     texts = [block["text"] for block in driven.answer(1).content]
-    assert "computer.app(4) was not brought to the front" in texts[0] and texts[1] == "ran computer.app(4).read()"
+    assert texts[0] == "ran computer.app(4).read()" and "computer.app(4) was not brought to the front" in texts[1]
     await driven.session.close()
 
 

@@ -48,7 +48,7 @@ class RunPlanTool(Tool):
         self._record(outcome)
         self._state.ran(outcome)
         behind = self._not_in_front()
-        text = outcome.text if behind is None else f"{behind}\n\n{outcome.text}"
+        text = outcome.text if behind is None else f"{outcome.text}\n\n{behind}"
         return ToolOutput(success=outcome.complete, data={"content": text}, error=None if outcome.complete else text)
 
     async def stream(self, inputs, **kwargs):

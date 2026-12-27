@@ -839,13 +839,13 @@ class RealAgent:
                 self._given(code, _content(outcome), _blocks(outcome))  # not one the model does not get
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
-            not_in_front = getattr(self._authorize, "not_in_front", None)
-            if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front(code)):
-                note = behind if note is None else f"{note} {behind}"
             if (not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get()
                     and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
                 where = f"\n{WINDOW_FOR_KEYS}" if sys.platform == "win32" else ""
                 outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
+            not_in_front = getattr(self._authorize, "not_in_front", None)
+            if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front(code)):
+                _with_note(outcome, behind, after=True)
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
@@ -1126,11 +1126,11 @@ def _blocks(output: Any) -> list | None:
     return [block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)]
 
 
-def _with_note(output: Any, note: str | None) -> Any:
-    """The tool's output with ``note`` before its text (the toolkit's ToolOutput: data["content"])."""
+def _with_note(output: Any, note: str | None, after: bool = False) -> Any:
+    """The tool's output with ``note`` before or ``after`` its text (the toolkit's ToolOutput: data["content"])."""
     data = getattr(output, "data", None)
     if note is not None and isinstance(data, dict) and isinstance(data.get("content"), str):
-        data["content"] = f"{note}\n\n{data['content']}"
+        data["content"] = f"{data['content']}\n\n{note}" if after else f"{note}\n\n{data['content']}"
     return output
 
 
