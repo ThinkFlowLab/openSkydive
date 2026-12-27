@@ -6789,11 +6789,11 @@ data-chip: Collapse · K1
 ## done.muted
 (as before, but)
 - The volume is at E1%.
-+ The computer's sound is muted. Your microphone is not.
++ The computer's sound is muted. Your microphone setting is unchanged.
 
 ## done.unmuted
 (as before, but)
-- The computer's sound is muted. Your microphone is not.
+- The computer's sound is muted. Your microphone setting is unchanged.
 + The computer's sound is on. Your microphone did not change.
 
 ## done.time

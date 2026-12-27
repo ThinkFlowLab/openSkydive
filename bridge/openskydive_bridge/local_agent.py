@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import ParamSpec, TypeVar
 
 from .agent_port import Authorize, OnEvent
-from .commands.sound import Change, NoSound, Sound, stayed
+from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
 from .driver import plain_failure
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -36,9 +36,9 @@ class LocalAgent:
 class SoundAgent(LocalAgent):
     """Read the output again after a pause because the user may have changed it."""
 
-    def __init__(self, change: Change, heard: re.Match[str], sound: Sound, *, mode: str, chinese: bool) -> None:
+    def __init__(self, change: Change, heard: re.Match[str], sound: Sound, epoch: Callable[[], int], *, mode: str, chinese: bool) -> None:
         self._change, self._heard, self._sound = change, heard, sound
-        self._mode, self._chinese = mode, chinese
+        self._mode, self._chinese, self._epoch = mode, chinese, epoch
         self._heard_anyway = ""  # the answer that cloud voice does not say
 
     def aloud(self, answer: str, failure: str) -> str:
@@ -65,15 +65,20 @@ class SoundAgent(LocalAgent):
 
     async def _changed(self, on_event: OnEvent, authorize: Authorize) -> str:
         title = str(self._change.title.message)
-        if (note := await authorize(title, "")) is not None:  # waits while the task is paused
-            return note
-        before = await _in_time(self._sound.level)
+        for _ in range(2):
+            epoch = self._epoch()
+            before = await _in_time(self._sound.level)
+            if (note := await authorize(title, "")) is not None:
+                return note
+            if epoch == self._epoch():
+                break
+        else:
+            raise NoSound("output interrupted twice")
         if (wanted := self._change.wants(self._heard, before)) is None:
             raise NoSound("no such level")
         on_event("acted", {})
         if wanted.percent != before.percent:
-            await _in_time(self._sound.set_percent, wanted.percent, before.percent)
-            if (note := await authorize(title, "")) is not None:
+            if (note := await self._set_level(before, wanted, epoch, authorize)) is not None:
                 return note
         if wanted.muted != before.muted:
             await _in_time(self._sound.set_muted, wanted.muted)
@@ -83,3 +88,14 @@ class SoundAgent(LocalAgent):
         done = self._change.done(now).spoken(self._chinese)
         self._heard_anyway = done if self._change.quiet else ""
         return done
+
+    async def _set_level(self, before: Level, wanted: Level, epoch: int, authorize: Authorize) -> str | None:
+        await _in_time(self._sound.set_percent, wanted.percent, before.percent)
+        if wanted.muted == before.muted:
+            return None
+        actual = await _in_time(self._sound.level)
+        if (note := await authorize(str(self._change.title.message), "")) is not None:
+            return note
+        if epoch != self._epoch() or abs(actual.percent - wanted.percent) > NEAR:
+            raise NoSound("output changed before unmuting")
+        return None

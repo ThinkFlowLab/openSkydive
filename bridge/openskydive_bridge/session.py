@@ -466,6 +466,11 @@ class Session:
     def _output_allowed(self) -> bool:
         return not (self._private or isinstance(self._scope, OneApp) or self._confirm_all)
 
+    def _output_epoch(self) -> int:
+        if not self._output_allowed():
+            raise NoSound("output access withdrawn")
+        return self._arbiter.epoch
+
     async def _sound_changed(self, command: Command) -> bool:
         asked = instant_mod.sound_change(command.text, _language_name(command))
         if asked is None or self._sound is None or not self._output_allowed():
@@ -473,19 +478,16 @@ class Session:
         change, heard, chinese = asked
         if change.may_mean_the_answer and self._follows_the_model(command):
             return False
-        level = await self._sound_level()
+        level = await self._sound_level(self._sound)
         if level is None or not self._output_allowed() or change.wants(heard, level) is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, SoundAgent(change, heard, self._sound, mode=self._mode, chinese=chinese))
+        await self._run_local(command, SoundAgent(change, heard, self._sound, self._output_epoch, mode=self._mode, chinese=chinese))
         return True
 
-    async def _sound_level(self) -> Level | None:
-        """None on a computer that cannot say it."""
-        if self._sound is None:
-            return None
+    async def _sound_level(self, sound: Sound) -> Level | None:
         try:
-            return await asyncio.wait_for(asyncio.to_thread(self._sound.level), SOUND_READ_TIMEOUT_S)
+            return await asyncio.wait_for(asyncio.to_thread(sound.level), SOUND_READ_TIMEOUT_S)
         except (NoSound, TimeoutError):
             return None
 

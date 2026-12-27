@@ -15,6 +15,7 @@ from openskydive_bridge.instant import answer, match, sound_change
 from openskydive_bridge.local_agent import SoundAgent
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import OneApp
+from tests.test_instant import _wait_for
 from tests.test_local_answers import Told, _on_a_mac, clock  # noqa: F401 - the fixture is used here too
 
 
@@ -100,7 +101,7 @@ async def goes_on(title: str, code: str) -> None:
 
 def agent_for(words: str, sound: FakeSound) -> SoundAgent:
     change, heard, _ = sound_change(words, None)
-    return SoundAgent(change, heard, sound, mode="act", chinese=False)
+    return SoundAgent(change, heard, sound, lambda: 0, mode="act", chinese=False)
 
 
 @pytest.mark.asyncio
@@ -122,7 +123,9 @@ async def test_after_a_pause_the_level_of_now_counts():
         if not sound.set:
             sound.now = Level(20, False)
 
-    assert await agent_for("louder", sound).run("", "", lambda kind, data: None, pauses) == "The volume is at 30%."
+    agent = agent_for("louder", sound)
+    agent._epoch = lambda: sound.now.percent
+    assert await agent.run("", "", lambda kind, data: None, pauses) == "The volume is at 30%."
 
 
 @pytest.mark.asyncio
@@ -132,7 +135,7 @@ async def test_after_a_pause_the_level_of_now_counts():
 async def test_what_cloud_voice_says_of_it(words, mode, said):
     """A volume is heard, and after "mute" nothing is; what did not happen is said."""
     change, heard, _ = sound_change(words, None)
-    agent = SoundAgent(change, heard, FakeSound(50, words == "unmute"), mode=mode, chinese=False)
+    agent = SoundAgent(change, heard, FakeSound(50, words == "unmute"), lambda: 0, mode=mode, chinese=False)
     answer = await agent.run("", "", lambda kind, data: None, goes_on)
     assert agent.aloud(answer, "") == (answer if said else "") and agent.aloud("", "It failed.") == "It failed."
 
@@ -188,7 +191,7 @@ def test_chinese_numbers(words, value):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("words, said, now", (
     ("volume 30", "The volume is at 30%.", (30, False)), ("音量调到30", "音量为 30%。", (30, False)),
-    ("mute", "The computer's sound is muted. Your microphone is not.", (50, True)), ("静音", "电脑已静音，麦克风没有静音。", (50, True)),
+    ("mute", "The computer's sound is muted. Your microphone setting is unchanged.", (50, True)), ("静音", "电脑已静音，麦克风没有变化。", (50, True)),
     ("unmute", "The computer's sound is on. Your microphone did not change.", (50, False)),
     ("取消静音", "电脑的声音已打开，麦克风没有变化。", (50, False))))
 async def test_a_change_needs_no_window_no_model_and_no_question(words, said, now):
@@ -243,7 +246,7 @@ async def test_nothing_is_set_when_the_task_may_not_go_on():
 
     change, heard, _ = sound_change("静音", None)
     sound = FakeSound()
-    agent = SoundAgent(change, heard, sound, mode="act", chinese=True)
+    agent = SoundAgent(change, heard, sound, lambda: 0, mode="act", chinese=True)
     assert await agent.run("静音", "c", lambda kind, data: None, refuses) == "Not run: Mute the sound" and sound.set == []
     await agent.close()
 
@@ -276,8 +279,8 @@ class Tool:
         self._answers = answers
         monkeypatch.setattr(computer_sound.subprocess, "run", self._run)
 
-    def _run(self, command: tuple[str, ...], *, env: dict[str, str], check: bool, timeout: float, **_: object) -> SimpleNamespace:
-        assert env["LC_ALL"] == "C" and "PATH" in env and check and timeout
+    def _run(self, command: tuple[str, ...], *, env: dict[str, str], check: bool, timeout: float, capture_output: bool, text: bool) -> SimpleNamespace:
+        assert env["LC_ALL"] == "C" and "PATH" in env and check and timeout and capture_output and text
         self.asked.append(command)
         return SimpleNamespace(stdout=next((said for word, said in self._answers.items() if word in " ".join(command)), ""))
 
@@ -418,3 +421,41 @@ def test_windows_says_when_it_did_not_mute(monkeypatch):
 def test_a_thread_that_windows_had_started_already_is_not_ended(monkeypatch):
     audio = CoreAudio(monkeypatch, started=-2147417850)
     assert WindowsSound().level() == Level(42, True) and audio.events == CLOSED[:3]
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level", [100, 65])
+async def test_an_ignored_or_inaccurate_volume_write_never_unmutes(level: int) -> None:
+    sound = FakeSound(100, True)
+    def drift(wanted: int, now: int) -> None:
+        sound.now = Level(level, True)
+    sound.set_percent = drift
+    told = await Told(sound=sound).says("volume to 10")
+    assert sound.now.muted and "failed" in told.kinds and not told.planner.queries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restriction", ["pause", "private_mode"])
+@pytest.mark.parametrize("words", ["louder", "unmute"])
+async def test_restrictions_during_the_final_read(restriction: str, words: str) -> None:
+    sound, reading, release = FakeSound(50, True), asyncio.Event(), threading.Event()
+    loop, calls = asyncio.get_running_loop(), []
+    def slow() -> Level:
+        calls.append(sound.now)
+        if len(calls) == 2:
+            loop.call_soon_threadsafe(reading.set)
+            assert release.wait(2)
+        return calls[-1]
+    sound.level = slow
+    told = Told(sound=sound)
+    await told.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
+    await asyncio.wait_for(reading.wait(), 2)
+    command = Command(restriction, {"task": "t", "on": True})
+    told.session.arrived(command)
+    await told.session.handle(command)
+    sound.now = Level(10, True)
+    release.set()
+    if restriction == "pause":
+        await told.session.handle(Command("resume", {"task": "t"}))
+    await _wait_for(told._events, "failed", "done")
+    await told.session.close()
+    assert sound.now == (Level(10, True) if restriction == "private_mode" else Level(20 if words == "louder" else 10, False))

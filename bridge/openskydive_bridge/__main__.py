@@ -272,8 +272,7 @@ async def _run(args, redactor: Redactor) -> None:
         run_log_folder=None if args.fake else _run_log_folder(),
         plan_access=plan_access,
     )
-    if not args.fake:
-        session.use_output(computer_sound(sys.platform))
+    session.use_output(computer_sound(sys.platform))
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))

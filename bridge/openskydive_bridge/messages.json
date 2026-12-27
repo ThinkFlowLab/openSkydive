@@ -455,7 +455,7 @@
     "tab7": "Switched to tab 7.",
     "tab8": "Switched to tab 8.",
     "volume": "The volume is at {percent}%.",
-    "muted": "The computer's sound is muted. Your microphone is not.",
+    "muted": "The computer's sound is muted. Your microphone setting is unchanged.",
     "unmuted": "The computer's sound is on. Your microphone did not change.",
     "time": "It is {clock}.",
     "today1": "Today is Monday, {date}.",

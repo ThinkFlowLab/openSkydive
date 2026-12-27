@@ -118,7 +118,7 @@ CHANGES = (
     Change("volume_or_book", sentence(rf"(?:the )?volume (?P<a>{_NUMBER})"), _SET, _to, _volume, may_mean_the_answer=True, key=_VOLUME_KEYS, quiet=True),
     Change("mute", sentence(rf"mute{_OUTPUT}", r"turn (?:the )?sound off|turn off (?:the )?sound", r"静音|关[掉闭]?声音"),
            Reply(Message("step.mute"), "静音"), _muted,
-           lambda level: Reply(Message("done.muted"), "电脑已静音，麦克风没有静音。"), may_mean_the_answer=False, key=_MUTE_KEY, quiet=True),
+           lambda level: Reply(Message("done.muted"), "电脑已静音，麦克风没有变化。"), may_mean_the_answer=False, key=_MUTE_KEY, quiet=True),
     Change("unmute", sentence(rf"unmute{_OUTPUT}", r"turn (?:the )?sound (?:back )?on|turn on (?:the )?sound", r"取消静音|打?开声音"),
            Reply(Message("step.unmute"), "取消静音"), _unmuted,
            lambda level: Reply(Message("done.unmuted"), "电脑的声音已打开，麦克风没有变化。"), may_mean_the_answer=False, key=_MUTE_KEY, quiet=False),
