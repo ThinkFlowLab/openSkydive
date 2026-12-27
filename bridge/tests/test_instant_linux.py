@@ -552,3 +552,35 @@ def test_unrequested_switch_does_not_bind_an_unrelated_window(monkeypatch):
     monkeypatch.setattr(x11, "open_display", lambda: display)
     monkeypatch.setattr(instant, "_linux_program", {7: "openskydive", 42: "chrome"}.get)
     assert instant.desktop_target_reader("linux", None)() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prompt", [0, 21])
+@pytest.mark.parametrize("window,pid,title,sends", [(9, 42, HI, 1), (10, 42, HI, 0), (9, 43, HI, 0), (9, 42, OTHER, 0)])
+async def test_typed_close_after_approval(monkeypatch, prompt, window, pid, title, sends):
+    display = Display()
+
+    def returned(current, seconds):
+        assert current == prompt and 0 < seconds < session_mod.TARGET_READ_TIMEOUT_S
+        display._of.update(_NET_WM_PID=[pid], _NET_ACTIVE_WINDOW=[window], _NET_WM_NAME=[title])
+        return True
+
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    monkeypatch.setattr(session_mod, "APP_INPUT_TAKES_OVER", True)
+    monkeypatch.setattr(display, "wait_for_switch", returned)
+    monkeypatch.setattr(x11, "open_display", lambda: display)
+    monkeypatch.setattr(instant, "_linux_program", {7: "openskydive", 42: "chrome", 43: "chrome"}.get)
+    planner, desktop, events = RecordingPlanner(), FakeDesktop(), []
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=instant.desktop_target_reader("linux", None))
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    try:
+        await session.handle(Command("start", {"task": "t", "text": "close this tab", "mode": "act", "x11_target": [9, 42]}))
+        question = await _wait_for(events, "confirm")
+        assert not desktop.calls
+        display._of.update(_NET_WM_PID=[7], _NET_ACTIVE_WINDOW=[prompt])
+        await session.handle(Command("answer", {"id": question.fields["id"], "allow": True}))
+        await _wait_for(events, "done", "failed")
+        assert len(desktop.calls) == sends and not planner.queries
+    finally:
+        await session.close()
