@@ -614,11 +614,11 @@ def _build_one_app_code(app_name: str, chord: str | None, title: str | None) -> 
     refuses ambiguous multi-window states, and dispatches ``app.press_key(chord)`` only. Without a ``chord`` it takes a picture.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
+    titles = (json.dumps(title, ensure_ascii=False), json.dumps(title.removesuffix(" - " + app_name), ensure_ascii=False)) if title else ()
     if chord is None:
-        unclear = "len(mine) != 1"
+        unclear = "len(mine) != 1 or len(headers) != len(rows) or any(row != mine[0] for row in active) or 'Directory partial:' in obs.text"
         sends = [
-            'window = int(mine[0].rsplit("window=", 1)[1].split()[0].rstrip(".;,)"))',
+            "window = int(mine[0][0])",
             _look("app", "window"),
             f"print({json.dumps(BINDING_PREFIX + 'app_id=0 window_ref=')} + str(window))",  # the app goes by its name here
         ]
@@ -628,9 +628,11 @@ def _build_one_app_code(app_name: str, chord: str | None, title: str | None) -> 
     lines = [
         f"app = computer.app({app_lit})",
         'obs = app.read(view="tree")',
-        f"expected = {title_lit}",
-        "headers = [line for line in obs.text.splitlines() if line.startswith('Window ') or 'window=' in line]",
-        "mine = headers if len(headers) == 1 else [h for h in headers if expected is not None and expected in h]",
+        f"expected = {titles!r}",
+        "rows = [line[7:].partition(': ') for line in obs.text.splitlines() if line.startswith('Window ') and line[7:8].isdecimal()]",
+        "headers = [r for r in rows if r[0].isdecimal() and r[1]]",
+        "active = [r for r in headers if 'current' in r[2].rsplit('\"', 1)[-1] or 'reports input' in r[2]]",
+        "mine = [r for r in headers if r[2].startswith(expected)]",
         f"if {unclear}:",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
@@ -724,7 +726,6 @@ def _looks_first(step: InstantStep, wheel: Wheel, shared_app: str | None) -> Ins
 
 
 def _only_to_the_app(code: str, scope: Scope) -> bool:
-    """Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check."""
     return not (takes_over_input(code) or keys_to_front(code) or scope.refusal(code) is not None or code_check.check(code) is not None)
 
 

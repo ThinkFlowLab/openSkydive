@@ -40,11 +40,7 @@ def turn_lines(app: str, seen: Seen, wheel: Wheel, sent: str) -> list[str]:
         f"after = app.scroll({json.dumps(wheel.direction)}, at=({across:.1f}, {down:.1f}), pages={wheel.pages}, window={seen.window_ref}).observation",
         f"print({json.dumps(sent)})",
         "if after is None or after.screenshot is None:",
-        "    try:",
-        f'        app.read(view="image", window={seen.window_ref})',
-        # On macOS the driver can give the window another number after a turn; the app's window that is current is then this one.
-        "    except Exception:",
-        '        app.read(view="image")',
+        f'    app.read(view="image", window={seen.window_ref})',
         "text = '' if after is None else after.text",
         "held = text.partition('at capture: element ')[2].partition('.')[0]",
         "if not held or any(line.strip().startswith(held + ' ') and 'AXIncrement' in line for line in text.splitlines()):",

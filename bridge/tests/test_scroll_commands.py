@@ -40,7 +40,6 @@ IN_THE_PAGE, IN_A_NUMBER = FOCUSED.format("HTML content", "x", '"AXShowMenu"'), 
 
 
 class Browser:
-    """A wheel turn needs the image coordinates from a completed read."""
 
     def __init__(self, *errors: str, moves_at: tuple = (EDGE, MIDDLE), tree: str | None = IN_THE_PAGE) -> None:
         self._errors = list(errors)
@@ -86,7 +85,6 @@ class Browser:
         self._given.clear()
 
     def picture(self) -> bytes:
-        """The window: the browser's bars, then a line of the page whose height tells how far it is scrolled."""
         shown, out = Image.new("RGB", (1064, 638), "white"), io.BytesIO()
         top = 200 + round(min(self.at, 1) * 370)
         shown.paste("black", (100, top, 400, top + 12))
@@ -100,7 +98,6 @@ class Browser:
 
 
 class Desktop(FakeDesktop):
-    """Runs the steps' code against ``browser`` as the driver's worker does."""
 
     def __init__(self, browser: Browser) -> None:
         super().__init__()
@@ -159,7 +156,6 @@ async def test_the_wheel_turns_at_the_right_edge_of_that_window_and_no_key_is_pr
 
 
 async def test_each_turn_has_a_picture_of_its_own(monkeypatch):
-    """The driver takes no place in the picture of a page that was shown before."""
     browser = Browser()
     said = Conversation(monkeypatch, "darwin", Desktop(browser))
     for number, words in enumerate(("scroll down", "tab 2", "scroll up a little"), 1):
@@ -199,10 +195,19 @@ async def test_without_one_window_and_its_picture_no_wheel_turns(monkeypatch, ch
     await said.session.close()
 
 
-@pytest.mark.parametrize("titles, window", ((("Docs",), 1), (("Mail", CHROME.title), 2), ((CHROME.title, CHROME.title), None), ((), None)))
-async def test_private_mode_turns_the_wheel_in_the_shared_app_only(monkeypatch, titles, window):
-    browser = Browser()
-    browser.windows = [SimpleNamespace(window_ref=ref, title=title) for ref, title in enumerate(titles, 1)]
+@pytest.mark.parametrize("headers, window", [
+    ('Window 1: "Docs", App: "Chrome"; computer.app("Chrome").read(window=1).', 1),
+    ('Window 1: "Mail"; window=1\nWindow 2: "Docs - Google Chrome"; window=2', 2),
+    ('Window 1: "Docs - Google Chrome"; window=1\nWindow 2: "Docs - Google Chrome"; window=2', None),
+    ('Window 1: "Docs - Google Chrome" (not expanded); window=1\nWindow 0: (current, reports input); window=0', None),
+    ('Window 1: "Docs - Google Chrome"; window=1\nWindow 0, App: "Chrome"; window=0', None),
+    ('Window 1: "Mail" (current); window=1', None), ('0 text Docs - Google Chrome window=3', None), ("", None),
+])
+async def test_private_mode_turns_the_wheel_in_the_shared_app_only(monkeypatch, headers, window):
+    class Shared(Browser):
+        def read(self, *, view, window=None):
+            return SimpleNamespace(text=headers) if view == "tree" else super().read(view=view, window=window)
+    browser = Shared()
     said = Conversation(monkeypatch, "darwin", Desktop(browser), scope=OneApp("Google Chrome"))
     for _ in range(2):
         done = await said.say("scroll down")
@@ -232,7 +237,6 @@ def never() -> int:
 
 
 async def test_where_the_edge_does_not_scroll_the_wheel_turns_in_the_middle(monkeypatch):
-    """A strip of icons at the right edge, as in a mail program."""
     browser = Browser(moves_at=(MIDDLE,))
     said = Conversation(monkeypatch, "darwin", Desktop(browser))
     done = await said.say("scroll down")
@@ -258,7 +262,6 @@ async def test_a_page_that_stands_still_says_so_and_no_number_field_gets_the_whe
 
 
 async def test_a_refused_second_turn_does_not_go_to_the_agent(monkeypatch):
-    """The first turn was sent."""
     browser = Browser("", GONE, moves_at=(MIDDLE,))
     said = Conversation(monkeypatch, "darwin", Desktop(browser))
     done = await said.say("scroll down")
@@ -268,7 +271,6 @@ async def test_a_refused_second_turn_does_not_go_to_the_agent(monkeypatch):
 
 @pytest.mark.parametrize("looks, turns, asked", ((1, 0, 1), (2, 0, 1), (3, 1, 0), (4, 2, 0)))
 async def test_a_small_window_that_stays_in_front_leaves_it_to_the_agent_until_a_turn_was_sent(monkeypatch, looks, turns, asked):
-    """Chrome's window for a new bookmark, where nothing can bring the page's window to the front."""
     left = [CHROME] * looks
     small = replace(CHROME, small_window=8)
     browser = Browser(moves_at=())
@@ -290,21 +292,17 @@ async def test_a_turn_without_a_picture_after_it_is_told_as_unsure(monkeypatch):
     await said.session.close()
 
 
-@pytest.mark.parametrize("failures, ended", ((1, "done"), (2, "failed")))
-async def test_a_picture_after_the_turn_that_fails_is_taken_once_more_and_the_turn_is_not(monkeypatch, failures, ended):
+async def test_a_sibling_picture_cannot_prove_a_turn(monkeypatch):
     class Losing(Browser):
-        left = failures
-
         def read(self, *, view: str, window: int | None = None) -> SimpleNamespace:
-            if self.scrolled and self.left:
-                self.left -= 1
-                raise RuntimeError("The fixed working window lifetime ended.\nEffect: none")
+            if self.scrolled and window is not None:
+                raise RuntimeError(GONE)
             return super().read(view=view, window=window)
 
     browser = Losing()
     said = Conversation(monkeypatch, "darwin", Desktop(browser))
     end = await said.say("scroll down")
-    assert (end.type, len(browser.scrolled), said.planner.queries) == (ended, 1, [])
+    assert (end.type, len(browser.scrolled), said.planner.queries) == ("failed", 1, [])
     await said.session.close()
 
 
@@ -438,7 +436,6 @@ def test_a_script_reaches_only_its_app(code, scope, kept):
 
 
 def window_with(*boxes: tuple[int, int, int, int], size: tuple[int, int] = (1064, 638)) -> str:
-    """A picture of a window with these black boxes in it."""
     shown, out = Image.new("RGB", size, "white"), io.BytesIO()
     for box in boxes:
         shown.paste("black", box)
@@ -470,7 +467,6 @@ def test_a_window_of_another_size_cannot_be_compared():
 
 
 def test_the_picture_of_the_window_is_not_the_one_of_a_small_window_over_it():
-    """Chrome shows its zoom in a window of its own, and the driver gives a picture of each."""
     window, small = window_with(LINE), window_with(size=(332, 102))
     for pictures in ((window, small), (small, window)):
         assert picture_in([{"type": "text", "text": "Image 1"}, *({"type": "image", "data": data} for data in pictures)]) == window
