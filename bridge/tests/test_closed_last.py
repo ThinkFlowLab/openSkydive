@@ -23,6 +23,13 @@ CLOSED = ('OUTCOME: unconfirmed - the input may already have been delivered.\n\n
           "Action [dispatched]: #1 Window 1 / Element 110 / click. Native object operation returned.\n"
           "Related observation [unavailable] for action #1: The requested observation content is unavailable.\n"
           "Original window: closed.\ndispatched closed")
+# A dialog closed, and the driver shows the app's other window: its tree stands before the line.
+DIALOG = (OPEN + "\nAfter action: no newly observed window entries; catalogue complete. Original window: closed. "
+          "Other windows are listed without expansion.\n\n"
+          "Action [dispatched]: #1 Window 2 / Element 140 / click. Native object operation returned.\nOriginal window: closed.")
+# The app has no window left at all.
+NO_WINDOW = ('App: "notepad".\nCurrent catalogue: no observable windows.\nOriginal window lifetime: closed.\n'
+             "After action: no newly observed window entries; catalogue complete.")
 FAMILY = ("After action: no newly observed window entries; catalogue complete. Original window: closed. "
           "Other windows are listed without expansion.")
 WRITE = "Open Notepad and write three lines. Do not save"
@@ -97,7 +104,7 @@ async def test_a_window_read_since_leaves_the_answer(needs_computer_use):
 
 
 @pytest.mark.parametrize(("text", "opened"), [
-    ("Close Notepad", False), ("关掉记事本", False),
+    ("Close Notepad", False), ("关掉记事本", False),  # it was open, and nothing was typed
     ("Close Notepad", True),  # it was not open: looking at it opened it
     # No order to close by its words, but nothing else was done:
     ("Get rid of that Notepad window, I do not need the text", False),
@@ -181,6 +188,8 @@ def _raw(text, error=False):
 @pytest.mark.parametrize(("results", "told"), [
     ([_raw(OPENED), _raw(CLOSED)], True),
     ([_raw(OPENED), _raw(FAMILY)], True),
+    ([_raw(OPENED), _raw(NO_WINDOW)], True),
+    ([_raw(OPENED), _raw(DIALOG)], False),  # the app's other window is shown
     ([_raw(OPENED), _raw(CLOSED), _raw("ComputerUseError: no window", error=True)], True),  # nothing was seen
     ([_raw(OPENED), _raw(CLOSED), _raw("")], True),
     ([_raw(OPENED + "\n" + CLOSED)], True),  # read, then closed, in one step
@@ -196,6 +205,35 @@ def test_what_leaves_a_closed_window_last(results, told):
         last.saw(result)
     assert (last.note(WRITE) is not None) is told
     assert last.note(WRITE) is None  # once in a task
+
+
+CHINESE = OPENED.replace("Untitled - Notepad", '无标题 - 记事本, Secondary Actions: "Window.Close"')
+
+
+@pytest.mark.parametrize(("words", "opened", "told"), [
+    # Work, then the close, in one breath: read as a name, "打开记事本写三行字再" is no app of this task's.
+    ("打开记事本写三行字再关掉", CHINESE, True),
+    ("在记事本写三行字并关闭", CHINESE, True),
+    ("Close Notepad after writing three lines", OPENED, True),
+    # Only a close, by the name the driver gives the app or its window shows.
+    ("Close Notepad", OPENED, False),
+    ("关掉记事本", CHINESE, False),
+    ("把记事本关掉吧", CHINESE, False),
+])
+def test_an_order_to_close_names_an_app_of_the_task(words, opened, told):
+    last = ClosedLast()
+    last.saw(_raw(opened))
+    last.saw(_raw(CLOSED))
+    assert (last.note(words) is not None) is told
+
+
+def test_the_name_a_step_used_is_an_app_of_the_task():
+    """No window shows the user's word here; the driver took it for the app."""
+    last = ClosedLast()
+    last.ran('app = computer.app("记事本")\nprint(app.read())')
+    last.saw(_raw(OPENED))
+    last.saw(_raw(CLOSED))
+    assert last.note("关掉记事本") is None
 
 
 @pytest.mark.parametrize("code", ['app.element(95).type_text("a")', 'computer.paste("a")'])
