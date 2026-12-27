@@ -184,7 +184,7 @@ class Session:
             window = self.browser.window()
             if self.browser.others() != others:
                 changed.add("another window changed")
-            if step.keyboard_in and window.front.values != before.front.values:
+            if step.keyboard_in and (window.front.values != before.front.values or window.front.text != before.front.text):
                 changed.add("a control value changed")
             return Seen(window, ending, len(self.model.requests) - asked, "another window changed" in changed)
 
