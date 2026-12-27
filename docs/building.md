@@ -101,6 +101,18 @@ Each of these builds is also installed over the last release (`qa/update/`), on 
 They do not see the warnings of Gatekeeper, SmartScreen or Smart App Control, nor a permission dialog: check those by
 hand.
 
+## Compare a version with the last release
+
+The workflow `release-check` runs six demo tasks (calculator, long calculation, form, export, whiteboard, inbox) with the
+last release and with a commit on `main`, in turn on one hosted Linux machine. It fails when the commit has fewer right
+runs, takes more than 30 % longer, or needs more than two additional model calls in a task, twice in a row. Start it before
+you tag a release: `gh workflow run release-check.yml`, with `-f commit=<commit>` for an older commit and `-f items=calc` for
+one task. The run's summary shows every time and the cost.
+
+It uses the real model and costs money. Set it up once: in **Settings → Environments**, make `release-check`, limit it to
+the branch `main`, and add an OpenRouter key with a spending limit as the secret `OPENROUTER_API_KEY`. A run sends the
+demo pages' made-up contents to OpenRouter.
+
 ## Sign Mac releases as one app
 
 macOS keeps a permission for the app it was given to. It recognises an app signed without a certificate by its exact

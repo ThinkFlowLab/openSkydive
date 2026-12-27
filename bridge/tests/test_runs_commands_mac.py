@@ -1,10 +1,15 @@
 """Which Mac apps run their input as commands, from a made-up disk, process table and ``lsappinfo``."""
 
+import os
 import plistlib
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from openskydive_bridge import runs_commands_mac
 from openskydive_bridge.runs_commands import Kind, chord, command_apps_reader
 from openskydive_bridge.runs_commands_mac import MacApps, bundle, with_terminal
 
@@ -12,11 +17,29 @@ SHELL = [{"CFBundleTypeRole": "Shell", "LSItemContentTypes": ["public.unix-execu
 PS = "/bin/ps"
 
 
+def mac_path(path: Path | str) -> str:
+    return os.path.splitdrive(path)[1].replace("\\", "/") if sys.platform == "win32" else str(path)
+
+
 def app(folder: Path, name: str, bundle_id: str, **info) -> str:
     contents = folder / f"{name}.app" / "Contents"
     (contents / "Resources").mkdir(parents=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": bundle_id, **info}))
-    return str(contents.parent)
+    return mac_path(contents.parent)
+
+
+@pytest.fixture(autouse=True)
+def mac_paths(monkeypatch, tmp_path):
+    """On Windows the made-up disk's paths read as a Mac's: "/" between folders, and no drive (the current one is meant)."""
+    if sys.platform != "win32":
+        return
+
+    def scandir(folder: str) -> list:
+        return [SimpleNamespace(name=one.name, path=f"{mac_path(folder)}/{one.name}", is_dir=one.is_dir, is_symlink=one.is_symlink)
+                for one in os.scandir(folder)]
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runs_commands_mac, "os", SimpleNamespace(**{**vars(os), "scandir": scandir}))
 
 
 @pytest.fixture
@@ -158,7 +181,7 @@ def nested() -> bytes:
             + at.to_bytes(8, "big"))
 
 
-BROKEN = (CUT_OFF, NO_DATE, NO_ENCODING, KEY_ALONE, A_LIST, nested(), b"\xff\xfe", b"\x00\xd8", b"bplist00")
+BROKEN = (b"", CUT_OFF, NO_DATE, NO_ENCODING, KEY_ALONE, A_LIST, nested(), b"\xff\xfe", b"\x00\xd8", b"bplist00")
 
 
 @pytest.mark.parametrize("raw", BROKEN, ids=lambda raw: str(raw[:12] + raw[-20:]))
@@ -169,6 +192,103 @@ def test_an_app_whose_own_file_cannot_be_read_may_be_a_shell_and_the_others_stay
     apps = reader(folder, [broken], broken)()
     assert {"terminal", "broken"} <= apps.commands and "notes" in apps.others
     assert apps.front is Kind.COMMANDS
+
+
+class Lock:
+    def __init__(self) -> None:
+        self.taken: dict[Path, int] = {}
+
+    def __call__(self, path: Path) -> None:
+        self.taken[path] = path.stat().st_mode
+        if sys.platform == "win32":  # there chmod only stops writing: everyone is denied reading, and what is in it too
+            self._windows(path, "/deny", f"*S-1-1-0:{'(OI)(CI)' if path.is_dir() else ''}(RD)")
+        else:
+            path.chmod(0)
+
+    def give_back(self, path: Path) -> None:
+        mode = self.taken.pop(path)
+        if sys.platform == "win32":
+            self._windows(path, "/remove:d", "*S-1-1-0")
+        else:
+            path.chmod(mode)
+
+    @staticmethod
+    def _windows(path: Path, *change: str) -> None:
+        subprocess.run(["icacls", str(path), *change], check=True, capture_output=True)
+
+
+@pytest.fixture
+def locked():
+    """Takes every permission from a file or folder, and gives them back at the end so that it can be removed."""
+    if sys.platform != "win32" and os.geteuid() == 0:
+        pytest.skip("root opens every file")
+    lock = Lock()
+    yield lock
+    for path in list(lock.taken):
+        lock.give_back(path)
+
+
+@pytest.mark.parametrize("place", ("Contents/Info.plist", "Contents", ""))
+def test_an_app_whose_own_file_may_not_be_opened_may_be_a_shell_and_the_others_stay_known(mac, locked, place):
+    folder, paths = mac
+    closed = app(folder, "Closed", "com.example.closed")
+    locked(Path(closed, place))
+    apps = reader(folder, [closed], closed)()
+    assert {"terminal", "closed"} <= apps.commands and "notes" in apps.others
+    assert (apps.open, apps.front) == (True, Kind.COMMANDS)
+
+
+def test_an_app_without_a_file_of_its_own_is_an_ordinary_app(mac):
+    folder, paths = mac
+    phone = folder / "Phone.app"
+    (phone / "Wrapper").mkdir(parents=True)
+    apps = reader(folder, [str(phone)], str(phone))()
+    assert "phone" in apps.others - apps.commands
+    assert (apps.open, apps.front, apps.front_known) == (False, None, True)
+
+
+def test_a_running_program_that_is_no_bundle_is_an_ordinary_app(mac):
+    folder, paths = mac
+    program = folder / "sharingd"
+    program.write_bytes(b"program")
+    apps = reader(folder, [str(program)], str(program))()
+    assert "sharingd" in apps.others - apps.commands
+    assert (apps.open, apps.front) == (False, None)
+
+
+def test_an_app_is_read_again_only_when_its_file_has_changed(mac):
+    folder, paths = mac
+    own = Path(paths["notes"], "Contents/Info.plist")
+    apps = reader(folder, [paths["notes"]], paths["notes"])
+    apps()
+    before = own.stat().st_mtime
+    own.write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.updated"}))
+    os.utime(own, (before, before))
+    assert "com.apple.notes" in apps().others
+    os.utime(own, (before + 60, before + 60))
+    assert "com.example.updated" in apps().others
+
+
+def test_an_app_that_may_be_opened_later_is_read_then(mac, locked):
+    folder, paths = mac
+    own = Path(paths["notes"], "Contents/Info.plist")
+    locked(own)
+    apps = reader(folder, [paths["notes"]], paths["notes"])
+    assert "notes" in apps().commands
+    locked.give_back(own)  # its time of change stays the same
+    assert "com.apple.notes" in apps().others and "notes" not in apps().commands
+
+
+@pytest.mark.parametrize("place", ("InfoPlist.loctable", "de.lproj/InfoPlist.strings"))
+def test_a_file_of_names_that_may_not_be_opened_only_leaves_out_its_names(mac, locked, place):
+    folder, paths = mac
+    closed = app(folder, "Closed", "com.example.closed")
+    strings_of(closed)
+    names_file = Path(closed, "Contents/Resources", place)
+    names_file.write_bytes(plistlib.dumps({"CFBundleName": "关闭"}))
+    locked(names_file)
+    apps = reader(folder, [closed], closed)()
+    assert {"closed", "com.example.closed", "notes"} <= apps.others and "关闭" not in apps.others | apps.commands
 
 
 @pytest.mark.parametrize("raw", BROKEN, ids=lambda raw: str(raw[:12] + raw[-20:]))

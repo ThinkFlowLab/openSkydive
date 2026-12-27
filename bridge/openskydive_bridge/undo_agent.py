@@ -20,13 +20,14 @@ from uuid import uuid4
 from .agent_port import OnEvent
 from .authorizer import Authorizer
 from .code_loop import begin_run, reset_when_held
-from .driver import Driving, StepExecution, run_step
-from .element_labels import identity, tree_labels
+from .driver import Driving, StepExecution, plain_failure, run_step
+from .element_labels import NOT_READ, identity, tree_labels
 from .first_look import running_apps
 from .gate import _role_and_name
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 from .plan_steps import app_handle
+from .read_ahead import aside
 from .restart import OPENING_LIST
 from .undo_log import MAX_READ, Field, UndoLog, Why, may_be_secret, own_lines, texts
 
@@ -61,6 +62,7 @@ class Ending(StrEnum):
 
 
 _RIGHT = (Ending.PUT_BACK, Ending.ALREADY)
+_BROKEN = Message("failed.undoFailed")
 _NOT_KEPT = {Why.PASSWORD: "password", Why.CUT: "cut"}  # else "notKept"
 
 
@@ -93,20 +95,18 @@ class UndoAgent:
         try:
             right, said = await self._undo(_Steps(self.driving, on_event, authorize))
             said = worker.told(said)
-            if not right:
-                raise AgentFailed(said)
-            return said
         except asyncio.CancelledError:
             worker.clear_soon()
             raise
-        except AgentFailed:
-            raise
-        except Exception:
+        except Exception as error:
             await worker.clear()
-            raise
+            raise plain_failure(error, _BROKEN)
         finally:
             watching.cancel()
             self.undo = UndoLog()  # only the session has the texts now, and forgets them in time
+        if not right:
+            raise AgentFailed(said)
+        return said
 
     async def close(self) -> None:
         await self.driving.worker.clear()
@@ -204,8 +204,11 @@ class _Steps:
         others = _OTHER_WINDOW.findall(first)
         views = [first] + [await self._look(Message("step.look"), _only_at(mark) + f'{app}.read(view="tree", full=True, window={ref})')
                            for ref in others[:MAX_WINDOWS]]
+        shown = [(view, await aside(tree_labels, view)) for view in views]
+        if any(labels is NOT_READ for _, labels in shown):  # another field may be like this one
+            raise _NotDone
         windows = {number: _title(view) if len(others) <= MAX_WINDOWS else None
-                   for view in views for number, words in tree_labels(view).items()
+                   for view, labels in shown for number, words in labels.items()
                    if not may_be_secret(words) and {*map(identity, own_lines(words))} & {*field.identities}}
         said = await self._texts(field.app, windows, mark) if windows else {}
         found = [_Found(number, windows[number], text) for number, text in said.items() if number in windows]
@@ -249,7 +252,7 @@ class _Steps:
         return _text(ran)
 
     async def _run(self, title: str, code: str, on_event: OnEvent, **asks: bool) -> StepExecution:
-        return await run_step(self.driving.desktop, self.driving.worker, title, code, on_event, self.authorize, **asks)
+        return await run_step(self.driving.desktop, self.driving.worker, title, code, on_event, self.authorize, failed=_BROKEN, **asks)
 
 
 def _only_at(mark: str) -> str:

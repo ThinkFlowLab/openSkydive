@@ -146,6 +146,21 @@ exit codes mean. `--selftest` checks its judging on any system, with no window.
 Calculator's buttons never change. `qa/live/plan_late_changes.py` does the same on a local page that
 changes at once on a click and where, 0.2 to 1.3 s later, the next button is renamed, moves or is covered by a dialog of the page. The page reports what each click hit.
 
+## Instant commands in a real browser (macOS, Windows)
+
+```sh
+bridge/.venv/bin/python qa/live/instant_browser.py --out DIR
+```
+
+It opens a Chrome with a profile of its own, says the commands of `instant_commands.STEPS` through the bridge and asks Chrome what it
+shows after each. No model and no key: a stand-in counts the requests that would go to one. It presses real keys, so hands off
+while it runs. A new command gets a line in `STEPS`. The `instant-browser` workflow runs it on GitHub's desktops.
+
+On Windows the workflow also runs `qa/live/browser_keys.py`: the driver presses, types and pastes for one of two windows of
+Chrome, Edge and Firefox, with that window, the other one or Notepad in front, and with another key held. What it sends must
+reach that window or be refused, and the person's clipboard must be as it was. It uses the clipboard and the keyboard: hands
+off while it runs.
+
 ## Background mode (macOS, Windows, Linux)
 
 `qa/live/background.py` opens two windows: the form page in a browser (the target) and, over it, a small text window

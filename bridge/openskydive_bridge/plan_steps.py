@@ -16,13 +16,19 @@ import json
 import os
 import math
 import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import wraps
+from itertools import islice
+from typing import TypeVar
 
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
-from .element_labels import tree_labels
+from .element_labels import MAX_ELEMENTS, NOT_READ, numbers_with, tree_labels
+from .element_sets import TooMuch
 from .gate import _ROLES, risky_element, risky_words
-from .tree_lines import elements_on
+from .read_ahead import while_wanted
+from .tree_lines import Element, alike_on, by_themselves_on, elements_on, words_on
 
 TOOL = "run_plan"
 KINDS = ("click", "double_click", "type", "key", "scroll", "wait")
@@ -325,15 +331,14 @@ _TOGGLE = re.compile(
 )
 
 
-def tree_elements(tree: str) -> frozenset[int]:
-    """The element numbers a tree shows."""
-    return frozenset(element.number for line in tree.splitlines() for element in elements_on(line))
-
-
 def _element(tree: str, number: int) -> tuple[str, str]:
     """The line an element is on and its own words. A number inside an element's text ("Total: 5 items") is not
     an element."""
     for line in tree.splitlines():
+        if alike := alike_on(line):
+            if number in alike:
+                return line.strip(), alike.words
+            continue
         for element in elements_on(line):
             if element.number == number:
                 return line.strip(), element.words
@@ -377,7 +382,7 @@ def words_of(tree: str) -> str:
 
 
 def _without_numbers(line: str) -> str:
-    for element in reversed(elements_on(line)):
+    for element in reversed(by_themselves_on(line)):
         if element.at is not None:
             line = line[:element.at] + line[element.at:].lstrip("0123456789")
     return line
@@ -407,7 +412,7 @@ def _tree_without_focus(tree: str) -> str:
 
 
 def _line_without_focus(line: str) -> str:
-    for element in reversed(elements_on(line)):
+    for element in reversed(by_themselves_on(line)):
         if element.at is not None:
             start = element.at + len(f"{element.number} ")
             line = line[:start] + without_focus(element.words) + line[start + len(element.words):]
@@ -634,6 +639,23 @@ class Arrival:
     signs: bool = False
 
 
+T = TypeVar("T")
+
+
+def _when_too_much(answer: T) -> Callable[[Callable[..., T]], Callable[..., T]]:
+    """What a check answers when a tree names too many elements to look at each (``_each_element``)."""
+    def checked(check: Callable[..., T]) -> Callable[..., T]:
+        @wraps(check)
+        def checks(*given) -> T:
+            try:
+                return check(*given)
+            except TooMuch:
+                return answer
+        return checks
+    return checked
+
+
+@_when_too_much(None)
 def input_arrived(step: Step, steps, first: str, before: str, after: str, fresh: bool, interpreted: bool) -> Arrival | None:
     """Whether a step's input arrived where it had to, or None: it did not, it cannot be told, or the check says more
     than the input. ``steps`` ran so far, this one last; ``first`` is the tree from before the entry it belongs to
@@ -657,7 +679,7 @@ def input_arrived(step: Step, steps, first: str, before: str, after: str, fresh:
     field = step.element if step.element is not None else _focused_field(after)
     if field is not None and _is_text_field(element_label(after, field)):
         return _in_field(step, steps, field, before, after, fresh)
-    if step.element is not None or any(_is_text_field(element_label(tree, n)) for tree in (before, after) for n in focused(tree)):
+    if step.element is not None or _focused_fields(before) or _focused_fields(after):
         return None
     return _in_window(step, steps, first, before, after, fresh, interpreted)
 
@@ -683,6 +705,7 @@ def _on_its_way(typed: str, before: str, now: str) -> bool:
     return any(at + _same_start(typed, now[at:]) >= len(now) - end for at in range(_same_start(before, now) + 1))
 
 
+@_when_too_much(None)
 def went_to_field(step: Step, tree: str) -> tuple[int, str] | None:
     """Where a step's input went, the element it names or the text field with the focus, and what that shows now: its
     value, or its words when the tree gives none."""
@@ -721,7 +744,7 @@ def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bo
 
     if old.get(shows) != new[shows] and ends_in(shows, typed) and named(shows):
         return held(shows, 0)
-    for other in new:
+    for other in while_wanted(new):
         if other == shows or other not in base or base[other] == new[other] or (
                 old.get(other) == new[other] and old.get(shows) == new[shows]):
             continue
@@ -735,7 +758,7 @@ def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bo
     worked_out = any(  # "3 +" after 1+2+1: the app has gone past what was typed, so the 1 beside it is the last one
         base[n] != new[n] and new[n] and not new[n][-1].isalnum()
         and not any(ends_in(n, typed[:cut]) for cut in range(1, len(typed) + 1))
-        for n in new if n != shows and n in base)
+        for n in while_wanted(new) if n != shows and n in base)
     return Arrival(filling=not worked_out and _plain_text(entry).startswith(part))
 
 
@@ -761,6 +784,7 @@ def _ends_in(before: list[str], shown: list[str], typed: list[str]) -> bool:
         for n, (a, b) in enumerate(zip(typed, shown[start:])))
 
 
+@_when_too_much(False)
 def result_of_entry(text: str, steps, before: str, after: str) -> bool:
     """Whether a check names the whole result that now stands where the entry before the last step stood: the element
     with the focus ended in the last part of that entry, and ends in the result, with the rest of it as before."""
@@ -875,7 +899,7 @@ def _field_name(words: str) -> frozenset[str]:
     return _name_after_states(words) or frozenset(_words(name[len(role):]))
 
 
-_STATED = re.compile(r'^[^("]*\([^()]*\b(?:focusable|text-input)\b[^()]*\)')
+_STATED = re.compile(r'^[^("]*\((?=[^()]*\))[^()]*\b(?:focusable|text-input)\b[^()]*\)')
 
 
 def _name_after_states(words: str) -> frozenset[str]:
@@ -890,7 +914,20 @@ def _words(text: str) -> list[str]:
 
 def tree_words(tree: str) -> dict[int, str]:
     """Every element's number and words, in the tree's order."""
-    return {element.number: element.words for line in tree.splitlines() for element in elements_on(line)}
+    return {element.number: element.words for element in _each_element(tree)}
+
+
+def _each_element(tree: str) -> Iterator[Element]:
+    """Every element on every line. A short line can name thousands together, and a page can write many such lines: past
+    MAX_ELEMENTS named so, which no window comes near, nothing is said of the tree (``TooMuch``)."""
+    together = 0
+    for line in while_wanted(tree.splitlines()):
+        elements = elements_on(line)
+        if elements and alike_on(line):
+            together += len(elements)
+            if together > MAX_ELEMENTS:
+                raise TooMuch
+        yield from elements
 
 
 def _spoken(words: str) -> str:
@@ -914,8 +951,17 @@ def _innermost_focus(tree: str) -> int | None:
 
 
 def _focused_field(tree: str) -> int | None:
-    fields = [number for number in focused(tree) if _is_text_field(element_label(tree, number))]
+    fields = _focused_fields(tree)
     return fields[0] if len(fields) == 1 else None
+
+
+def _focused_fields(tree: str) -> list[int]:
+    having = focused(tree)
+    labels: dict[int, str] = {}
+    for element in _each_element(tree):
+        if element.number in having:
+            labels.setdefault(element.number, element.words)  # as ``element_label``
+    return [number for number, words in labels.items() if _is_text_field(words)]
 
 
 def _is_text_field(words: str) -> bool:
@@ -953,7 +999,10 @@ def may_do_harm(step: Step, tree: str) -> bool:
     What the app does with a plain Return, a terminal say, only the bridge knows (``Desktop.asks``)."""
     if step.kind == "wait":
         return False
-    labels = [step.label or "", *(tree_labels(tree).get(step.element, []) if step.element is not None else [])]
+    shown = tree_labels(tree) if step.element is not None else {}
+    if shown is NOT_READ:
+        return True
+    labels = [step.label or "", *shown.get(step.element, [])]
     if step.at is not None or step.risk() or risky_words(step.title) or risky_element("\n".join(labels)):
         return True
     name = _key_name(step) if step.kind == "key" else ""
@@ -963,7 +1012,7 @@ def may_do_harm(step: Step, tree: str) -> bool:
 def has_secret_field(tree: str | None) -> bool:
     """Whether the tree shows a password field anywhere."""
     return tree is not None and any(
-        _SECRET.search(element.words) for line in tree.splitlines() if _SECRET.search(line) for element in elements_on(line))
+        _SECRET.search(words) for line in tree.splitlines() if _SECRET.search(line) for words in words_on(line))
 
 
 def is_secret_field(tree: str, number: int | None) -> bool:
@@ -1155,6 +1204,7 @@ def clicked_field(steps) -> Step | None:
     return None
 
 
+@_when_too_much("the app shows too many elements to tell which one has the focus")
 def why_not_into(field: int, window: int | None, tree: str) -> str | None:
     """Why text for this text field is not sent to it, or None: the tree, read since the click on it, says that it has
     the focus, alone among the text fields, and that no dialog is there. ``window`` is the one the step names; that
@@ -1399,7 +1449,7 @@ def _check_element(element: int, label: str | None, tree: str | None) -> None:
         raise InvalidStep("give `label` with `element`: the words after its number in the tree")
     if tree is None:
         return
-    if element not in tree_elements(tree):
+    if not element_line(tree, element):
         raise InvalidStep(f"element {element} is not in the app's tree now; read the app again")
     shown = element_label(tree, element)
     if shown and not labels_match(label, shown, str(element)):
@@ -1440,7 +1490,7 @@ def _digit_key(title: str, element: int, label: str | None, tree: str) -> tuple[
         raise InvalidStep(f"the step is titled {title!r}, which can mean a place in a code, and its element is the key "
                           f"{element_label(tree, element)!r}; title the step with the key it presses, such as "
                           "'Press 7', and use the number written in front of that key in the tree")
-    keys = [number for number, labels in shown.items() if _digit(labels) == digit]
+    keys = [*islice(numbers_with(shown, lambda labels: _digit(labels) == digit), 2)]
     if len(keys) == 1:
         return keys[0], element_label(tree, keys[0])
     raise InvalidStep(f"the step is titled {title!r} and its element is the key {element_label(tree, element)!r}; "

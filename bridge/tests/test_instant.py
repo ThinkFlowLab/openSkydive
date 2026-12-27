@@ -221,29 +221,12 @@ def test_first_pr_tab_and_zoom_matches(text, expected_action):
 
 
 @pytest.mark.parametrize("text", [
-    # Deferred commands (must stay on planner in first PR)
+    # Not commands
     "下一页",
     "上一页",
-    "page down",
-    "page up",
-    "scroll down",
-    "scroll up",
-    "往下滚",
     "again",
     "a little more",
-    "reload",
-    "刷新",
-    "刷新页面",
-    "go back",
-    "后退",
-    "go forward",
-    "前进",
-    "new tab",
-    "新建标签页",
     "find",
-    "页内查找",
-    "undo",
-    "撤销",
     # Negations & questions
     "don't zoom in",
     "do not switch to next tab",
@@ -812,9 +795,9 @@ async def test_private_mode_chosen_while_the_window_is_looked_up_keeps_the_reque
     events: list[Event] = []
 
     class PrivateMeanwhile(FakeDesktop):
-        async def call(self, title, code):
+        async def call(self, title, code, **options):
             await session.handle(Command("private_mode", {"on": True}))
-            return await super().call(title, code)
+            return await super().call(title, code, **options)
 
     session = Session(
         FailIfCalledPlanner(),
@@ -1882,7 +1865,7 @@ async def test_instant_stage_timing_separates_all_stages_and_writes_privacy_safe
     from openskydive_bridge.instant import InstantTiming, TIMING_PREFIX
 
     class TimedDesktop(FakeDesktop):
-        async def call(self, title: str, code: str) -> Mapping[str, Any]:
+        async def call(self, title: str, code: str, *, real_keys: str | None = None) -> Mapping[str, Any]:
             self.calls.append((title, code))
             if "after = computer.list_windows" in code:
                 text = f"{TIMING_PREFIX}lookup=11.2 input=184.6 verify=9.4\n{MARKER_VERIFIED}"
@@ -1977,11 +1960,13 @@ async def test_instant_stage_timing_separates_all_stages_and_writes_privacy_safe
 
 
 @pytest.mark.asyncio
-async def test_instant_stage_timing_reports_combined_driver_time_in_private_mode_and_dry_guide_not_run():
+async def test_instant_stage_timing_reports_combined_driver_time_in_private_mode_and_dry_guide_not_run(monkeypatch):
     """OneApp (Private mode) forbids imports so driver_timing_combined=True is explicitly reported;
     Dry run and Guide record outcome='not_run' with zero driver calls."""
     from openskydive_bridge.instant import InstantTiming
 
+    # On Windows a shortcut in Private mode goes to the agent (tested above): no driver time to report there.
+    monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
     events: list[Event] = []
     timings: list[InstantTiming] = []
     desktop = FakeDesktop(reply_text=MARKER_SENT)
@@ -2257,7 +2242,7 @@ async def test_instant_window_binding_cache_hits_on_warm_worker_and_invalidates_
             self.press_calls: list[tuple[int, str, int, str]] = []
             self.force_abort = False
 
-        async def call(self, title: str, code: str) -> Mapping[str, Any]:
+        async def call(self, title: str, code: str, *, real_keys: str | None = None) -> Mapping[str, Any]:
             self.calls.append((title, code))
             if self.force_abort:
                 return {"content": [{"type": "text", "text": f"{TIMING_PREFIX}lookup=4.0\n{ABORT_PREFIX}ambiguous"}], "isError": False}
@@ -2817,7 +2802,7 @@ def test_windows_reads_the_browser_under_the_bar_with_its_program(monkeypatch, t
         def _listed(self):
             return [(1, "openSkydive", instant.OWN_PROGRAM), (42, title, "chrome")]
 
-    monkeypatch.setattr(instant, "_user32", lambda: SimpleNamespace(GetForegroundWindow=lambda: 1))
+    monkeypatch.setattr(instant, "_user32", lambda: SimpleNamespace(GetForegroundWindow=lambda: 1, IsWindowEnabled=lambda window: True))
     monkeypatch.setattr(instant, "_kernel32", lambda: SimpleNamespace())
     monkeypatch.setattr(instant, "_declare_show", lambda user32, kernel32: None)
     monkeypatch.setattr(instant, "WindowsShow", Show)

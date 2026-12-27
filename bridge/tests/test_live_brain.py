@@ -7,6 +7,7 @@ import importlib.util
 import json
 import re
 import struct
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,7 @@ from openskydive_bridge.preamble import _PREAMBLES
 from openskydive_bridge.scope import OneApp
 
 from .driver_fixtures import CALCULATOR
+from .test_element_labels import TOO_MUCH
 
 SYSTEM = {"role": "system", "content": "You are the jiuwen agent (a long prompt the brain does not send)."}
 TOOLS = [{"type": "function", "function": {"name": n, "description": "", "parameters": {"type": "object"}}}
@@ -588,7 +590,7 @@ def test_the_log_has_no_text(tmp_path):
     log = tmp_path / "brain.jsonl"
     b = brain([[act(1, "type", app=1, title="secret title", text="secret")]], OPENSKYDIVE_BRAIN_LOG=str(log))
     ask(b, [SYSTEM, {"role": "user", "content": "secret task"}])
-    assert "secret" not in log.read_text()
+    assert "secret" not in log.read_text(encoding="utf-8")
 
 
 def test_choice_and_relay_address_are_checked():
@@ -701,7 +703,7 @@ def test_a_new_connection_gets_the_part_the_model_read_last():
     ask(b, history)
     history += result("c1", long_page(), png(10, 10))
     ask(b, history)
-    assert "400 button Send feedback" in b._stored_tree(1, "Tree: changes")
+    assert "400 button Send feedback" in asyncio.run(b._stored_tree(1, "Tree: changes"))
     assert "400 button Send feedback" in live_brain.recap(history, b._names, b._args)[0]
 
 
@@ -746,16 +748,16 @@ def test_an_error_after_a_long_list_of_marked_changes_is_told(mark):
 @pytest.mark.parametrize("rows", [5, 400])
 def test_a_new_connection_is_given_an_element_at_the_edge_that_comes_last(rows, last):
     b = brain([])
-    b._keep_tree(1, f"{long_page(rows)}\n{last}\n\n{LATE_ERROR}", 9)
-    stored = b._stored_tree(1, "Tree: changes")
+    asyncio.run(b._keep_tree(1, f"{long_page(rows)}\n{last}\n\n{LATE_ERROR}", 9))
+    stored = asyncio.run(b._stored_tree(1, "Tree: changes"))
     assert stored.count(last.split("\n")[-1]) == 1 and "The window did not answer." not in stored
 
 
 def test_a_new_connection_is_not_given_the_error_that_followed_an_older_tree():
     for tree in (long_page(), long_page(5), "Tree: full\n0 window Story number 1 of"):
         b = brain([])
-        b._keep_tree(1, f"{tree}\n\n{LATE_ERROR}")
-        stored = b._stored_tree(1, "Tree: changes")
+        asyncio.run(b._keep_tree(1, f"{tree}\n\n{LATE_ERROR}"))
+        stored = asyncio.run(b._stored_tree(1, "Tree: changes"))
         assert "Story number 1 of" in stored and "The window did not answer." not in stored
 
 
@@ -2576,6 +2578,17 @@ def test_what_the_look_showed_is_known_for_the_question_before_a_risky_step_and_
     assert b._look_args(1, {"app": 1, "window": 3})["window"] == 3
 
 
+def test_after_a_page_too_much_to_read_a_click_may_be_asked_about_until_a_whole_read():
+    b, history = _grows_after(NEW_PAGE.format("unchanged"), WAIT)
+    page, click = WHOLE_PAGE.replace("Buy", "Next"), {"name": "click", "args": {"app": 1, "title": "Go on", "element": 90}}
+    ask(b, history + result(ask(b, history).calls[0]["id"], page, png(10, 12)))
+    assert not b._asks(click)
+    b._labels.saw(TOO_MUCH)
+    assert b._asks(click)
+    b._labels.saw(page)
+    assert not b._asks(click)
+
+
 @pytest.mark.parametrize("said", ["", "Not run: the user said no.", "Stopped: the user paused the task while this call ran.", "Error: no such tool"])
 def test_after_an_action_that_showed_nothing_there_is_no_look(said):
     b, history = _grows_after(said, WAIT)
@@ -3873,7 +3886,7 @@ def test_what_was_known_of_the_app_is_kept_only_when_the_open_shows_the_same_win
     b._list(RUNNING)
     b._sizes[67], b._looks[67], b._chosen[67] = (300, 300), "old", 3
     b._windows.update({67: window} if window is not None else {})
-    b._keep_tree(67, "Tree: full\n7 button Confirm")
+    asyncio.run(b._keep_tree(67, "Tree: full\n7 button Confirm"))
     b._labels.saw("Tree: full\n7 button Confirm")
     history = [SYSTEM, {"role": "user", "content": "Go"}]
     history += result(ask(b, history).calls[0]["id"], said, picture)
@@ -3935,7 +3948,7 @@ def test_what_another_window_listed_is_not_used_when_the_open_gives_no_list_at_a
     b, history = _open_then([act(2, "click", app=67, title="Click Confirm", at=[500, 500])], [act(3, "apps")],
         said='Window 4, App: "gnome-terminal-server"\nImage: Window 4', listing=FOUND)
     b._windows[67] = 3
-    b._keep_tree(67, "Tree: full\n7 button Confirm")
+    asyncio.run(b._keep_tree(67, "Tree: full\n7 button Confirm"))
     assert ask(b, history).calls[0]["id"] == "c3" and "7 button" not in str([b._newest.get(67), b._newest_given.get(67), b._trees.get(67)])
 
 
@@ -4036,13 +4049,13 @@ def test_a_point_is_not_turned_into_a_number_of_a_window_that_is_no_longer_liste
     history += result("c1", "Tree: full\n0 window Mail\n\t7 button Close", png(100, 100))
     ask(b, history)
     point = {"app": 1, "at": [500, 500], "title": "Close"}
-    assert b._click_args(1, point)["element"] == 7
+    assert asyncio.run(b._click_args(1, point))["element"] == 7
     ask(b, history + result("c2", "Tree: deferred (MCP text budget).", png(100, 100)))
-    assert b._click_args(1, point) == point
-    b._keep_tree(1, "Tree: diff\n+\t9 button Later")
-    assert b._click_args(1, point) == point
-    b._keep_tree(1, "Tree: full\n\t12 button Close")
-    assert b._click_args(1, point)["element"] == 12
+    assert asyncio.run(b._click_args(1, point)) == point
+    asyncio.run(b._keep_tree(1, "Tree: diff\n+\t9 button Later"))
+    assert asyncio.run(b._click_args(1, point)) == point
+    asyncio.run(b._keep_tree(1, "Tree: full\n\t12 button Close"))
+    assert asyncio.run(b._click_args(1, point))["element"] == 12
 
 
 @pytest.mark.parametrize("name", ["Confirm", "Buy now $5"])
@@ -4054,11 +4067,11 @@ def test_a_button_to_ask_about_is_still_asked_about_when_its_window_is_no_longer
     b._sizes[1] = (100, 100)
     point = {"app": 1, "at": [500, 500], "title": name}
     for text in ("Tree: deferred (MCP text budget).", "Tree: diff\n+\t9 button Later"):
-        b._keep_tree(1, text)
-        clicked = b._click_args(1, point)
+        asyncio.run(b._keep_tree(1, text))
+        clicked = asyncio.run(b._click_args(1, point))
         assert "element" not in clicked and clicked["at"] == [500, 500] and clicked["title"].startswith(name)
         assert b._asks({"name": "click", "args": clicked}) and ("may submit" in clicked["title"]) is (name == "Confirm")
-        assert b._click_args(1, {**point, "title": "Close"}) == {**point, "title": "Close"}
+        assert asyncio.run(b._click_args(1, {**point, "title": "Close"})) == {**point, "title": "Close"}
 
 
 def test_a_right_click_on_such_a_button_is_still_asked_about_too():
@@ -4066,13 +4079,13 @@ def test_a_right_click_on_such_a_button_is_still_asked_about_too():
     history = [SYSTEM, {"role": "user", "content": "Go on"}]
     ask(b, history)
     ask(b, history + result("c1", "Tree: full\n0 window Shop\n\t7 button Confirm\n\t8 button Close", png(100, 100)))
-    b._keep_tree(1, "Tree: deferred (MCP text budget).")
+    asyncio.run(b._keep_tree(1, "Tree: deferred (MCP text budget)."))
     for name, asks in (("Confirm", True), ("Close", False)):
         args = {"app": 1, "at": [500, 500], "title": name, "right": True}
-        clicked = b._click_args(1, args)
+        clicked = asyncio.run(b._click_args(1, args))
         assert clicked["right"] is True and b._asks({"name": "click", "args": clicked}) is asks
         assert asks or clicked == args
-    assert b._click_args(1, {**args, "title": "Right-click Confirm"})["title"] == "Right-click Confirm (may submit)"
+    assert asyncio.run(b._click_args(1, {**args, "title": "Right-click Confirm"}))["title"] == "Right-click Confirm (may submit)"
 
 
 @pytest.mark.parametrize("text", ["two\nlines", "Анна"])
@@ -4096,23 +4109,23 @@ def _two_mails():
 def test_a_click_in_a_window_not_listed_never_goes_to_another_windows_button(title):
     b = _two_mails()
     call = {"name": "click", "args": {"app": 1, "at": [500, 500], "title": title}}
-    code = b._translated(call, 1, True)["code"]
+    code = asyncio.run(b._translated(call, 1, True))["code"]
     assert "app.click(at=app.point((50, 50), window=5))" in code and "element(" not in code
 
 
 def test_a_press_by_name_takes_no_number_from_a_list_that_no_longer_holds():
     b = _two_mails()
-    assert all("element" not in click for click in b._presses({"app": 1, "names": ["Close", "Send"]}))
-    b._keep_tree(1, "Tree: diff\n+\t9 button Later")
-    assert b._presses({"app": 1, "names": ["Later"]})[0]["element"] == 9
+    assert all("element" not in click for click in asyncio.run(b._presses({"app": 1, "names": ["Close", "Send"]})))
+    asyncio.run(b._keep_tree(1, "Tree: diff\n+\t9 button Later"))
+    assert asyncio.run(b._presses({"app": 1, "names": ["Later"]}))[0]["element"] == 9
 
 
 def test_a_new_connection_is_not_given_a_list_that_no_longer_holds():
     b = _two_mails()
-    assert b._stored_tree(1, "Action [dispatched]: #1") is None
-    b._keep_tree(1, "Tree: full\n\t12 button Close")
-    assert "12 button Close" in b._stored_tree(1, "Action [dispatched]: #1")
-    assert b._stored_tree(1, NO_TREE) is None and 1 in b._outdated
+    assert asyncio.run(b._stored_tree(1, "Action [dispatched]: #1")) is None
+    asyncio.run(b._keep_tree(1, "Tree: full\n\t12 button Close"))
+    assert "12 button Close" in asyncio.run(b._stored_tree(1, "Action [dispatched]: #1"))
+    assert asyncio.run(b._stored_tree(1, NO_TREE)) is None and 1 in b._outdated
 
 
 def test_a_picture_of_two_windows_is_clicked_in_the_first_and_both_may_be_looked_at():
@@ -4126,20 +4139,20 @@ def test_a_picture_of_two_windows_is_clicked_in_the_first_and_both_may_be_looked
 
 def test_once_a_window_is_listed_again_or_the_driver_starts_anew_its_list_is_used():
     point = {"app": 1, "at": [500, 500], "title": "Close"}
-    for again in (lambda b: b._keep_tree(1, "Tree: full\n\t12 button Close"), lambda b: b._forget_renumbered([live_brain.RENUMBERED_SAID])):
+    for again in (lambda b: asyncio.run(b._keep_tree(1, "Tree: full\n\t12 button Close")), lambda b: b._forget_renumbered([live_brain.RENUMBERED_SAID])):
         b = _two_mails()
         again(b)
         b._trees[1] = b._trees_given[1] = "\t12 button Close"
-        b._keep_tree(1, "Tree: diff\n+\t9 button Later")
-        assert b._click_args(1, point)["element"] == 12
-        assert b._click_args(1, {**point, "title": "Later"})["element"] == 9
+        asyncio.run(b._keep_tree(1, "Tree: diff\n+\t9 button Later"))
+        assert asyncio.run(b._click_args(1, point))["element"] == 12
+        assert asyncio.run(b._click_args(1, {**point, "title": "Later"}))["element"] == 9
 
 
 def test_a_part_read_after_a_window_was_not_listed_is_not_joined_to_the_older_list():
     b = _two_mails()
     assert 1 in b._outdated and b._trees_given[1]
     older = b._trees_given[1]
-    b._keep_tree(1, "Tree: full\n\t12 button Close", 2)
+    asyncio.run(b._keep_tree(1, "Tree: full\n\t12 button Close", 2))
     numbers = [number for number, _ in live_brain._CONTROL_LINE.findall(older)]
     assert numbers and all(f"\t{number} " not in b._trees_given[1] for number in numbers if number != "12")
     assert "12 button Close" in b._trees_given[1]
@@ -4147,10 +4160,10 @@ def test_a_part_read_after_a_window_was_not_listed_is_not_joined_to_the_older_li
 
 def _read_again(first, then, title):
     b = brain([])
-    b._keep_tree(1, first)
-    b._keep_tree(1, NO_TREE)
-    b._keep_tree(1, then, 2)
-    return b, b._click_args(1, {"app": 1, "at": [500, 500], "title": title}).get("element")
+    asyncio.run(b._keep_tree(1, first))
+    asyncio.run(b._keep_tree(1, NO_TREE))
+    asyncio.run(b._keep_tree(1, then, 2))
+    return b, asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": title})).get("element")
 
 
 @pytest.mark.parametrize("name", ["Edit", "Confirm"])
@@ -4251,8 +4264,8 @@ def test_a_button_that_only_the_record_of_a_new_connection_showed_is_still_asked
 
 def test_a_tick_box_that_only_what_changed_shows_is_a_tick_box():
     b = _two_mails()
-    b._keep_tree(1, "Tree: diff\n+\t9 check box Agree")
-    assert b._box_of(act(1, "click", app=1, element=9, title="Tick Agree")) == (1, 9)
+    asyncio.run(b._keep_tree(1, "Tree: diff\n+\t9 check box Agree"))
+    assert asyncio.run(b._box_of(act(1, "click", app=1, element=9, title="Tick Agree"))) == (1, 9)
 
 
 def test_a_button_that_only_a_part_not_read_had_does_not_mark_a_step_as_one_that_may_submit():
@@ -4262,8 +4275,8 @@ def test_a_button_that_only_a_part_not_read_had_does_not_mark_a_step_as_one_that
     b._labels.saw(tree)
     point = {"app": 1, "at": [500, 500], "title": "Confirm"}
     for read in (tree, NO_TREE):
-        b._keep_tree(1, read)
-        assert b._click_args(1, point) == point
+        asyncio.run(b._keep_tree(1, read))
+        assert asyncio.run(b._click_args(1, point)) == point
 
 
 def test_a_long_title_is_cut_before_it_is_marked():
@@ -4272,23 +4285,23 @@ def test_a_long_title_is_cut_before_it_is_marked():
     b._sizes[1] = (100, 100)
     for tree in (f"Tree: full\n0 window Shop\n\t7 button {name.strip()}", NO_TREE):
         b._labels.saw(tree)
-        b._keep_tree(1, tree)
-    title = b._click_args(1, {"app": 1, "at": [500, 500], "title": name.strip()})["title"]
+        asyncio.run(b._keep_tree(1, tree))
+    title = asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": name.strip()}))["title"]
     assert title == name[:90] + " (may submit)"
 
 
 def test_two_clicks_on_a_tick_box_are_one_when_its_window_is_no_longer_listed():
     b = brain([])
-    b._keep_tree(1, "Tree: full\n0 window Shop\n\t5 check box Agree")
+    asyncio.run(b._keep_tree(1, "Tree: full\n0 window Shop\n\t5 check box Agree"))
     clicks = [act(i, "click", app=1, element=5, title="Tick Agree") for i in (1, 2)]
-    b._keep_tree(1, NO_TREE)
-    assert b._box_of(clicks[0]) == b._box_of(clicks[1]) == (1, 5)
+    asyncio.run(b._keep_tree(1, NO_TREE))
+    assert asyncio.run(b._box_of(clicks[0])) == asyncio.run(b._box_of(clicks[1])) == (1, 5)
 
 
 def test_the_newest_read_is_asked_first():
     b = _two_mails()
-    b._keep_tree(1, "Tree: diff\n+\t9 button Close")
-    assert b._click_args(1, {"app": 1, "at": [500, 500], "title": "Close"})["element"] == 9
+    asyncio.run(b._keep_tree(1, "Tree: diff\n+\t9 button Close"))
+    assert asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": "Close"}))["element"] == 9
 
 
 SENT_CLICK = "Action [dispatched]: #1 Window 0 / Element 5 / click."
@@ -4461,8 +4474,8 @@ def test_a_hidden_element_of_any_kind_is_left_out_and_no_click_goes_to_it(kind):
     tree = f"Tree: full\n0 window Draw\n\t5 {kind} (hidden) Help\n\t\t6 button Child\n\t7 static text Help | 8 button Go"
     assert live_brain.slim(tree).splitlines()[2:] == ["\t7 static text Help | 8 button Go"]
     b = brain([])
-    b._keep_tree(1, tree)
-    assert b._click_args(1, {"app": 1, "at": [500, 500], "title": "Help"}).get("element") != 5
+    asyncio.run(b._keep_tree(1, tree))
+    assert asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": "Help"})).get("element") != 5
 
 
 @pytest.mark.parametrize("line", ["5 separator (clickable)", "5 separator (selected)", "5 section (focusable)", "5 link Home | 3 panel",
@@ -4972,3 +4985,70 @@ def test_a_group_that_did_nothing_or_an_honest_answer_is_sent_back_only_once():
 def test_an_action_after_the_group_that_stopped_lets_the_task_end():
     after = [f"{DONE_IN_2}\n{ENDED}", f"{DONE_IN_2}\n{WHOLE}"]
     assert _ends_after(after, OK, THEN, more=[[act(20, "click", app=1, element=9, title="Next")]]) == []
+
+
+@pytest.mark.parametrize("right", [None, True])
+def test_a_stop_while_a_long_list_is_searched_for_a_click_takes_effect_at_once_and_leaves_no_click(monkeypatch, right):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click Save", right=right), act(3, "key", app=1, key="Tab", title="Next")], [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", "Window 0\nTree: full\n" + "\n".join(f"\t{n} text Row {n} of the list" for n in range(100, 3000)) + "\n\t7 button Save", png(100, 100))
+    searching, stopped = threading.Event(), threading.Event()
+
+    def slow(args, tree):
+        searching.set()
+        stopped.wait(10)
+        return args
+
+    async def stop():
+        asked = asyncio.create_task(b.ask(history, TOOLS))
+        while not searching.is_set() and not asked.done():
+            await asyncio.sleep(0.001)
+        asked.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asked
+        assert not stopped.is_set()
+        stopped.set()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(live_brain, "_as_titled", slow)
+        asyncio.run(stop())
+    b.run_over()
+    history.append({"role": "user", "content": live_brain.STEERING + "And now?"})
+    assert [c["id"] for c in ask(b, history).calls] == ["c4"] and not b._queue and "c2" not in b._acting
+
+
+@pytest.mark.parametrize("right", [None, True])
+def test_a_click_named_by_its_title_is_found_in_a_long_list_on_another_thread(monkeypatch, right):
+    b = brain([])
+    asyncio.run(b._keep_tree(1, "Window 0\nTree: full\n" + "\n".join(f"\t{n} text Row {n} of the list" for n in range(100, 3000)) + "\n\t7 button Save"))
+    here, real = [], live_brain._as_titled
+    monkeypatch.setattr(live_brain, "_as_titled", lambda args, tree: here.append(threading.current_thread() is threading.main_thread()) or real(args, tree))
+    found = asyncio.run(b._click_args(1, {"app": 1, "title": "Click Save", "right": right}))
+    assert found["element"] == 7 and here[-1] is False
+
+
+@pytest.mark.parametrize("unread", [False, True])
+def test_a_point_on_a_listed_control_is_asked_about_as_its_number_when_a_list_was_too_much_to_read(unread):
+    b = brain([])
+    first = "Window 0\nTree: full\n0 window Shop\n\t7 button Next"
+    b._labels.saw(first)
+    asyncio.run(b._keep_tree(1, first))
+    if unread:
+        b._labels.saw(TOO_MUCH)
+    asyncio.run(b._keep_tree(1, NO_TREE))
+    given = asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": "Next"}))
+    assert "element" not in given and given["title"] == ("Next (may submit)" if unread else "Next")
+
+
+@pytest.mark.parametrize("row", ["\t{} button Go", "\tValue [elements {}-9]: x", "\t5 button Go | {} button Stop"])
+def test_a_row_of_digits_too_long_for_a_number_does_not_end_the_task(row):
+    row = row.format("7" * 5000)
+    assert _slimmed(row) == [row]
+
+
+@pytest.mark.parametrize("line", ["Elements 1–5000 [button]", "\tValue [elements 1-9000]: x", "Elements [button]: 1–5000"])
+def test_a_list_that_names_many_numbers_on_every_line_is_shortened_quickly(line):
+    started = time.thread_time()
+    live_brain._slimmed("Tree: full\n" + f"{line}\n" * 20_000)
+    assert time.thread_time() - started < 3

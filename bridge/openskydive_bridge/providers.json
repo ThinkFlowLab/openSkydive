@@ -70,5 +70,14 @@
     "keyPage": null,
     "keyOptional": true,
     "suggestedModel": ""
+  },
+  {
+    "id": "chatgpt",
+    "name": "ChatGPT plan",
+    "address": "https://api.openai.com/v1",
+    "keyVariable": null,
+    "keyPage": null,
+    "keyOptional": false,
+    "suggestedModel": "gpt-6.1-terra"
   }
 ]

@@ -2,6 +2,7 @@ import { defaultBindings, NO_KEY_TROUBLE, type KeyTrouble, type Platform } from 
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import type { VoiceSource } from "../src/ui/voiceChecklist";
+import { FakeChatGPT } from "./fakeChatGPT";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
 
 export const DEFAULTS: Settings = {
@@ -40,6 +41,7 @@ export class FakeSettingsApi implements SettingsApi {
   saved: Settings[] = [];
   rejectWith: string | null = null;
   entries: HistoryItem[] = [];
+  chatgpt = new FakeChatGPT();
   keyFound = true;
   async load() {
     return structuredClone(this.settings);
@@ -76,7 +78,7 @@ export class FakeSettingsApi implements SettingsApi {
   async keyStatus(provider: string) {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
     const source: KeyStatus["source"] = variable !== null && this.keyFound ? "keychain" : null;
-    return { variable, found: variable === null || this.keyFound, source, addressFound: false };
+    return { variable, found: provider === "chatgpt" ? this.chatgpt.now.plan === true : variable === null || this.keyFound, source, addressFound: false };
   }
   brains: Record<BrainId, BrainStatus> | Error = {
     "qwen-omni": { available: true, missing: [], capUsd: 3 },

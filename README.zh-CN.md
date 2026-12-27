@@ -134,7 +134,7 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
 
 | 选择 | 连接 | Mac 上开启两项权限 |
 | --- | --- | --- |
-| ![向导第一页询问用什么执行任务：云端模型、自己的模型或 Demo](assets/appearance/setup-start.png) | ![连接页：六个服务商选项、建议模型、密钥栏和 Connect 按钮](assets/appearance/setup-model.png) | ![权限页列出辅助功能和录屏，并显示各自的状态](assets/appearance/setup-permissions.png) |
+| ![向导第一页询问用什么执行任务：云端模型、自己的模型或 Demo](assets/appearance/setup-start.png) | ![连接页：六个服务商选项、ChatGPT 套餐、建议模型、密钥栏和 Connect 按钮](assets/appearance/setup-model.png) | ![权限页列出辅助功能和录屏，并显示各自的状态](assets/appearance/setup-permissions.png) |
 
 如果快捷键无响应或被其他应用占用，从菜单栏或系统托盘选择 **Open openSkydive**，再到 **Settings → Shortcuts** 修改。**连按两次 Esc** 可停止任务。
 
@@ -157,7 +157,7 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
    | Ollama | `qwen3.5:9b` | 无需密钥 |
    | LM Studio 或其他服务器 | 无。请填写服务器使用的完整模型 ID。 | 仅在服务器要求时填写 |
 
-   [所有服务商和建议模型](docs/models.md)。使用 Ollama 时，先打开 [Ollama](https://ollama.com/download)，运行 `ollama pull qwen3.5:9b`（下载约 7 GB）。内存允许时，将上下文长度设为 64k。Ollama 和 LM Studio 也可以运行在另一台电脑上，修改 **Address** 即可。[本地模型要求](docs/models.md#run-the-agent-on-a-local-model)
+   [所有服务商和建议模型](docs/models.md)。使用本地模型时，需要你自己运行模型服务，例如 Ollama 或 LM Studio。使用 Ollama 时，先打开 [Ollama](https://ollama.com/download)，运行 `ollama pull qwen3.5:9b`（下载约 7 GB）。内存允许时，将上下文长度设为 64k。Ollama 和 LM Studio 也可以运行在另一台电脑上，修改 **Address** 即可。[本地模型要求](docs/models.md#run-the-agent-on-a-local-model)
 
 2. **连接模型。** 使用云端模型时，在 **API key** 栏填写对应服务商的密钥。若已显示密钥可用，留空即可。点 **Connect**，模型响应后点 **Continue**。
 3. **在 Mac 上给 Jiuwen CUA 授权。** 在向导中点 **Open System Settings**，分别在**辅助功能**和**录屏与系统录音**中开启 **Jiuwen CUA**。列表里没有时，把引导中的应用图标拖入列表。两项都开启后，向导会自动进入下一步。[开关已开启但仍在等待？](#检查安装状态)
@@ -358,7 +358,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json
 | --- | --- | --- |
 | 系统 | macOS 14 或更高版本、Windows x64 和 Linux x64（X11） | Mac 版 ChatGPT 桌面应用，需要 macOS 26 或更高版本 |
 | 使用条件 | 按 [Apache-2.0](LICENSE) 许可免费使用，不需要账号。你向模型服务商付费；在自己电脑上运行的模型不花钱。 | ChatGPT Pro（欧洲经济区、英国和瑞士除外），或 Business Premium 席位。ChatGPT Plus 不包含。 |
-| 模型 | 任意：OpenRouter、Anthropic、OpenAI、Google、DeepSeek、Ollama、LM Studio 或兼容 OpenAI 接口的服务器 | OpenAI 的模型 |
+| 模型 | 任意：OpenRouter、Anthropic、OpenAI、ChatGPT 套餐、Google、DeepSeek、Ollama、LM Studio 或兼容 OpenAI 接口的服务器 | OpenAI 的模型 |
 | 源代码 | 开放。你可以阅读、修改和复刻。 | 不开放 |
 | 模型得到什么 | 你的任务，以及智能体所操作应用的无障碍文本和截图；在 [Private mode](docs/private-mode.md) 下只有一个应用的。打开云端语音时，语音服务商会收到你说的话。 | 语音模式下的实时屏幕视频和麦克风声音 |
 | 有风险的步骤之前 | 在发送、删除或付款前会尽量先问你。Dry run、Guide 和 *Ask before every click or keystroke* 可以进一步限制它。 | 在发送消息或分享敏感信息前会先问你 |
@@ -375,7 +375,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算：持续移动鼠标约半秒，它会立刻暂停。在 Linux（X11）上，按键、点击或滚动滚轮也会让它立刻暂停。其他情况（Windows 和 macOS 上的按键、点击和滚轮，正在拖动的步骤，以及 Wayland）会在这一步结束时暂停（前提是你还在继续操作）。
 - **[中途改变任务](docs/using.md#change-course-mid-task)。** 在它工作时输入“不是 30，改成 20”。
 - **[Private mode](docs/private-mode.md)。** 智能体只在你选择的一个应用里工作。openSkydive 会在每一步运行前检查它的代码。故意绕过检查的代码仍可能接触到其他应用。
-- **[任意模型](docs/models.md)。** OpenRouter、Anthropic、OpenAI、Google、DeepSeek、Ollama、LM Studio，或任何兼容 OpenAI 接口的服务器。
+- **[任意模型](docs/models.md)。** OpenRouter、Anthropic、OpenAI、[ChatGPT 套餐](docs/chatgpt-plan.md)、Google、DeepSeek、Ollama、LM Studio，或任何兼容 OpenAI 接口的服务器。
 - **[MCP 服务器](docs/mcp.md)。** Claude Code、Codex、Cursor 和其他 MCP 客户端可以发起任务，任务会显示在浮层里。
 - **[界面布局](docs/using.md#appearance)。** 操作条在屏幕顶部打开，可以拖到任意位置；吉祥物 Glide 默认待在角落里，可以关闭。
 - **本地历史记录。** 完成的任务列在你的电脑上，不含截图。面板里的 **History** 显示每个任务的完整内容，也可以把它的请求放回输入框里修改。
@@ -493,11 +493,13 @@ flowchart TB
 
 ### 需要订阅 ChatGPT 吗？
 
-不需要。openSkydive 不使用 ChatGPT。你可以使用 OpenRouter、Anthropic、OpenAI、Google 或 DeepSeek 的密钥，或者不用密钥，使用自己电脑上的模型。见[模型](docs/models.md)。
+不需要。你可以使用 OpenRouter、Anthropic、OpenAI、Google 或 DeepSeek 的密钥，或者不用密钥，使用自己电脑上的模型。见[模型](docs/models.md)。如果你有 ChatGPT 套餐，也可以[登录后用它运行任务](docs/chatgpt-plan.md)，不需要密钥。
 
 ### 能用本地模型吗？
 
-可以。在 Settings → Models 里选择 Ollama 或 LM Studio，模型调用就会留在你的电脑上，除非你填写了另一台电脑的地址。见[我们测试过什么，以及有哪些限制](docs/models.md#run-the-agent-on-a-local-model)。模型设置不影响语音。使用 **Dictation**（听写）时，在 macOS 上语音留在你的 Mac 上；在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。云端语音会把你的声音发送给语音服务商，使用本地模型时也一样；**Local ASR + Chat** 只把文字发送给你配置的聊天服务器。想留在本地，请打字输入任务。见[哪些内容会离开你的电脑](#哪些内容会离开你的电脑)。
+可以，但模型服务需要你自己运行。先安装 Ollama 或 LM Studio，在里面下载模型，并让服务保持运行；它可以在这台电脑上，也可以在你的另一台电脑上。然后在 Settings → Models 里选择它。模型调用会留在你的电脑上，除非你填写了另一台电脑的地址。见[我们测试过什么，以及有哪些限制](docs/models.md#run-the-agent-on-a-local-model)。模型设置不影响语音。使用 **Dictation**（听写）时，在 macOS 上语音留在你的 Mac 上；在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。云端语音会把你的声音发送给语音服务商，使用本地模型时也一样；**Local ASR + Chat** 只把文字发送给你配置的聊天服务器。想留在本地，请打字输入任务。见[哪些内容会离开你的电脑](#哪些内容会离开你的电脑)。
+
+**本机点击助手**（快速本地模型）是另一个可选模型，不需要服务器。它帮智能体在屏幕上找到目标，例如“蓝色按钮”，还可以连续点击。openSkydive 在这台电脑上直接加载它。模型文件需要你自己下载；在 Windows 和 Linux 上还要安装 PyTorch，并且默认需要 NVIDIA 显卡。在 Linux 上，连续点击还需要 RapidOCR。它目前主要加快连续点击，任务仍由你在 Settings → Models 里选择的模型执行。[设置本机点击助手](docs/local-model.md#with-the-installed-app)（英文）
 
 ### 没有密钥能试用吗？
 

@@ -11,7 +11,7 @@ INSTALLERS = ("openSkydive-macOS.dmg", "openSkydive-Windows-setup.exe", "openSky
 
 
 def release_job() -> str:
-    text = BUILD.read_text()
+    text = BUILD.read_text(encoding="utf-8")
     return text[text.index("\n  release:"):]
 
 

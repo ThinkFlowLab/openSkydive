@@ -19,6 +19,9 @@ Linux desktop session (X11 or Wayland), the model chosen in Settings → Models,
 the keychain or the environment, and whether the agent runtime loads. It prints the names of keys and where it
 found them, never the keys. It exits with 0 when the agent has everything it needs, and with 1 otherwise.
 
+With **ChatGPT plan** picked, the line about the key says whether you are signed in and may use the plan. Without `--ping`, OpenAI is not asked. With it,
+the check renews the sign-in when it is about to end, and sends one short request on your plan.
+
 If the check reports a missing key, compare the provider in **Settings → Models** with the variable in
 the report. For example, OpenAI uses `OPENAI_API_KEY`, and the default provider, OpenRouter, uses
 `OPENROUTER_API_KEY`. The Models page says under **API key** whether the picked provider's key is set.

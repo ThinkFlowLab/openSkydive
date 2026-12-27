@@ -7,7 +7,6 @@ import pytest
 
 from openskydive_bridge import agent_choice, chat_wire, live_brain, model_config, protocol
 from openskydive_bridge.failure import reason_for
-from openskydive_bridge.instant_agent import _error_text
 from openskydive_bridge.messages import Message, says
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import NOT_INSTALLED
@@ -133,10 +132,3 @@ async def test_a_local_server_that_is_not_there_is_told_with_what_to_do():
         await wire._ask()
     reason = reason_for(gone.value)
     assert reason.code == "failed.localNotRunning" and dict(reason.values) == {"place": "127.0.0.1:9", "variable": model_config.CUSTOM_BASE_VARIABLE}
-
-
-@pytest.mark.parametrize(("content", "text", "code"), [((), "The instant desktop action failed.", "failed.instantFailed"),
-                                                       (({"text": "Error: gone\nnow"},), "Error: gone now", None)])
-def test_a_shortcut_that_failed_says_what_the_driver_said_or_that_it_failed(content, text, code):
-    said = _error_text(content)
-    assert said == text and getattr(said, "code", None) == code

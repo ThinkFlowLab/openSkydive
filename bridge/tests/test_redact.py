@@ -25,6 +25,11 @@ def test_each_providers_key_is_scrubbed_even_without_a_bearer_prefix(variable):
     assert redactor.scrub(f"request failed: {KEY}") == f"request failed: {REDACTED}"
 
 
+def test_a_bare_access_token_is_hidden():
+    token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.c2lnbmF0dXJlLW9mLXRoZS10b2tlbg"
+    assert Redactor.from_env({}).scrub(f"refused {token}, sorry") == f"refused {REDACTED}, sorry"
+
+
 class FrameworkError(Exception):
     """Stands for openJiuwen's wrapper, whose own text says nothing useful."""
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import httpx
@@ -15,6 +15,7 @@ from .failure import message_in
 from .messages import Message
 from .model_config import CUSTOM_BASE_VARIABLE, CUSTOM_KEY_VARIABLE, MODEL_VARIABLE, ConfigError
 from .redact import Redactor
+from .sse import events
 
 ONLY_HERE = Message("failed.localOnly", variable=CUSTOM_BASE_VARIABLE)
 BROKE_OFF = Message("failed.localStopped")
@@ -139,7 +140,7 @@ class ChatWire:
 
     async def _turn(self, response: httpx.Response) -> _Turn:
         turn = _Turn()
-        async for event in _events(response):
+        async for event in events(response):
             if event.get("error"):
                 raise ConnectionClosedByModel(self._because(BROKE_OFF, event))
             turn.add(event)
@@ -171,17 +172,6 @@ def _authorization(key: str) -> dict[str, str]:
     if not (key.isascii() and key.isprintable()):
         raise ConfigError(Message("failed.badKeyCharacter", variable=CUSTOM_KEY_VARIABLE))
     return {"Authorization": f"Bearer {key}"} if key else {}
-
-
-async def _events(response: httpx.Response) -> AsyncIterator[dict]:
-    """The stream's JSON events. Lines end at a newline only: httpx's own reader also cuts at U+2028 inside a text."""
-    rest = b""
-    async for chunk in response.aiter_bytes():
-        *lines, rest = (rest + chunk).split(b"\n")
-        for line in lines:
-            data = line.removeprefix(b"data:").strip()
-            if line.startswith(b"data:") and data != b"[DONE]":
-                yield json.loads(data)
 
 
 def _arguments(text: str) -> dict:

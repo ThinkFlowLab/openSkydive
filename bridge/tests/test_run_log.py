@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from openskydive_bridge.plan_runner import PlanRun
-from openskydive_bridge.run_log import RunLog, folder
+from openskydive_bridge.run_log import _RUN_NAME, RunLog, folder
 
 from .test_plan_runner import Calculator, instant
 
@@ -40,6 +40,16 @@ def test_each_mark_is_one_line_timed_from_the_start(tmp_path):
     log.mark("agent_built", ms=250.0)
     assert lines(log.path) == [{"event": "task_received", "t_ms": 0.0, "query_len": 12},
                                {"event": "agent_built", "t_ms": 250.0, "ms": 250.0}]
+
+
+def test_two_runs_that_start_at_the_same_moment_have_a_file_each(tmp_path, monkeypatch):
+    # Windows' clock moves in steps of 15.6 ms, so what the name takes from it has 8 values in a second.
+    monkeypatch.setattr("openskydive_bridge.run_log.time.monotonic_ns", lambda: 999_999)
+    first, second = (RunLog.start(tmp_path, now=lambda: 1_790_000_000.0) for _ in range(2))
+    first.mark("one")
+    second.mark("two")
+    assert [lines(run.path)[0]["event"] for run in (first, second)] == ["one", "two"]
+    assert len(list(tmp_path.iterdir())) == 2 and all(_RUN_NAME.fullmatch(path.name) for path in tmp_path.iterdir())
 
 
 def test_only_the_latest_runs_are_kept(tmp_path):

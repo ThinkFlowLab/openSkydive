@@ -11,7 +11,7 @@ COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # ponytail: a "## " line inside a pasted code block ends its section early; skip fenced blocks if that misfires.
 HEADING = re.compile(r"^## +(.+?)[ \t]*$", re.MULTILINE)
 # The lines that close a description, after any list marker GitHub draws: under any heading, they are not its answer.
-# Descriptions already open on GitHub have "AI tools used:" at the end of an "I read every line of the diff" box.
+# Descriptions already open on GitHub have a `scripts/test.sh` box, or "AI tools used:" inside an "I read" box.
 CLOSING = re.compile(r"(?:[-*+]|\d+[.)])[ \t]+"
                      r"(?:\[[ xX]\][ \t]+(?:`scripts/test\.sh` passes|I read every line of the diff)|AI tools used:)")
 AI_TOOLS = re.compile(r"AI tools used:[ \t]*\S")
