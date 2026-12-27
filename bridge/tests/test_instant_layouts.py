@@ -81,3 +81,5 @@ def test_the_layout_check_reads_the_editor_even_in_a_background_tab() -> None:
     dev.ask.return_value = {"result": {"value": ["abc", 1, 2]}}
     assert instant_layouts.Browser.editor_selection(browser) == ("abc", 1, 2)
     assert dev.ask.call_args.args[0] == target
+    assert dev.ask.call_args.args[1] == "Runtime.evaluate"
+    assert dev.ask.call_args.args[2]["returnByValue"] is True
