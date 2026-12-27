@@ -207,43 +207,6 @@ AX: collected; Image: not requested.
 								200 static text 26, Secondary Actions: clickAncestor, showContextMenu
 							201 unknown Value: 27, Secondary Actions: clickAncestor, showContextMenu
 								202 static text 27, Secondary Actions: clickAncestor, showContextMenu
-							203 unknown Value: 28, Secondary Actions: clickAncestor, showContextMenu
-								204 static text 28, Secondary Actions: clickAncestor, showContextMenu
-							205 unknown Value: 29, Secondary Actions: clickAncestor, showContextMenu
-								206 static text 29, Secondary Actions: clickAncestor, showContextMenu
-						207 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						208 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-							209 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						210 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						211 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						212 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						213 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						214 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						215 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-							216 static text (hidden) 127.0.0.1:37859, Description: http://127.0.0.1:37859/Two, Value: "", Secondary Actions: doDefault, showContextMenu
-							217 button (hidden) Close this view, Value: "", Secondary Actions: showContextMenu
-						218 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						219 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					220 separator (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-						221 slider (hidden) Split View Resize Handle (draggable), Maximum: 0.0, Small step: 0.0, Value: "", Range value: 0.0, Secondary Actions: doDefault, showContextMenu
-					222 container (hidden) Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-						223 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-							224 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						225 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						226 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						227 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-							228 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						229 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						230 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-							231 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						232 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						233 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						234 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						235 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						236 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						237 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-							238 static text (hidden) "", Secondary Actions: doDefault, showContextMenu
-							239 button (hidden) Close this view, Value: "", Secondary Actions: showContextMenu
 						240 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 						241 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 					242 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu

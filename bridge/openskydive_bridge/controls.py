@@ -6,11 +6,10 @@ import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from .element_labels import own_words, tree_labels
+from .element_labels import MAX_LABEL, own_words, tree_labels
 from .plan_steps import unusable, window_state
 from .tree_lines import starts_with_number
 
-# As the driver writes the roles on each system, in the system's language where it leaves them so.
 PRESSED = {
     "button": ("button", "push button", "pop up button", "pop-up button", "menu button", "toggle button", "split button", "按钮"),
     "link": ("link", "链接"),
@@ -19,7 +18,6 @@ PRESSED = {
     "switch": ("toggle switch", "switch", "切换按钮", "开关按钮"),
     "radio": ("radio button", "单选按钮"),
 }
-# Static labels can repeat the name of the button they describe.
 SHOWN = (
     "text", "static text", "heading", "image", "icon", "container", "group", "region", "pane", "panel", "frame", "window",
     "standard window", "document", "document web", "web area", "html content", "scroll area", "section", "paragraph", "label", "tab group",
@@ -27,14 +25,13 @@ SHOWN = (
 )
 FIELDS = ("text field", "text area", "text entry", "textfield", "文本栏", "文本框", "文本区域")
 KINDS = {role: kind for kind, roles in PRESSED.items() for role in roles} | dict.fromkeys(SHOWN, "shown") | dict.fromkeys(FIELDS, "other")
-# The words a person may add to a name, for each kind, and what else counts as one.
 SAID = {
     "button": ("button", "按钮"), "link": ("link", "链接"), "tab": ("tab", "标签页", "选项卡", "标签"), "checkbox": ("checkbox", "check box", "复选框"),
 }
 LIKE = {"checkbox": {"checkbox", "switch"}}
 _WORDS = re.compile(
     rf"(?:[\[(](?P<mark>[ x*-])[\])] )?(?P<role>{'|'.join(sorted(map(re.escape, KINDS), key=len, reverse=True))}|\S+)"
-    r"(?= |$)(?: \((?P<states>[^()]*)\))?(?: (?P<name>.*))?", re.IGNORECASE | re.DOTALL)
+    r"(?= |$)(?: \((?P<states>(?-i:[a-z, -]+))\))?(?: (?P<name>.*))?", re.IGNORECASE | re.DOTALL)
 _ATTRIBUTES = re.compile(
     r"(?:^|, )(?:Actions|Click|Activate|Control value|Description|Document text|Document|Has popup|Maximum|Minimum|Multiple selection|"
     r"Offscreen|Placeholder|Protected|Range value|Secondary Actions|Selected children|Selection required|Shortcut|URL|Value): ",
@@ -46,11 +43,8 @@ _HYPHEN = re.compile(r"(?<=\w)[-‐‑–—_](?=\w)")
 _WHOLE = re.compile(r"(?m)^Tree: full$")
 _PARTLY = re.compile(r"\b(?:partial|incomplete|unavailable)\b")
 _MEMORY = re.compile(r" - [^-]+ - [\d.,]+ [KMG]B$")  # what a browser adds to the title of a tab now and then
-# Linux reports unread related objects for both short trees and trees cut off by a collection limit.
-_BESIDE = "tree partial: Related objects remain unread within this node/depth/time budget."
-_SURELY_ALL = 1000
 _JUMPS = re.compile(r", Secondary Actions: (?:.*, )?jump\b")
-_NOWHERE = re.compile(r"(?m)^Window bounds of element \d+ .*?\bunknown: ([\d–, ]+)")
+_NOWHERE = re.compile(r"(?m)^(?:Window|Viewport) bounds of element \d+ .*?\bunknown: ([\d–, ]+)")
 _SPAN = re.compile(r"(\d+)(?:–(\d+))?")
 
 
@@ -113,11 +107,18 @@ def controls(tree: str) -> Iterator[Control]:
         yield from sorted(read, key=lambda control: control.kind == "other")[:1]
 
 
+def _static(words: str) -> bool:
+    line = _WORDS.fullmatch(own_words(words))
+    return line is not None and KINDS.get(line["role"].casefold()) == "shown"
+
+
 def is_whole(tree: str) -> bool:
     """Whether the tree has the whole window, with no dialog in front of it. Only then is one match the only one."""
+    for labels in tree_labels(tree).values():
+        for words in labels:
+            if len(words) >= MAX_LABEL and not _static(words):
+                return False
     said = [line for line in tree.splitlines() if not starts_with_number(line.lstrip("+~ \t"))]
-    if any(line.endswith(_BESIDE) for line in said) and len(tree_labels(tree)) < _SURELY_ALL:
-        said = [line for line in said if not line.endswith(_BESIDE)]
     return bool(_WHOLE.search(tree)) and not any(map(_PARTLY.search, said)) and unusable(window_state(tree)) is None
 
 
@@ -143,7 +144,7 @@ def _has_name(control: Control, wanted: str, kind: str | None) -> bool:
 
 def _with_kind(wanted: str, kind: str) -> set[str]:
     """The name with the word for its kind, which may be a part of it ("Download button")."""
-    return {wanted + plain(word) for word in SAID[kind]}
+    return {wanted + plain(word) for word in SAID.get(kind, ())}
 
 
 def named(tree: str, name: str, kind: str | None) -> Control | None:

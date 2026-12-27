@@ -29,7 +29,7 @@ def test_names_are_the_same_but_for_case_spaces_and_punctuation(one, other, same
 
 
 def test_the_controls_of_a_real_window(recorded):
-    assert is_whole(recorded)
+    assert is_whole(recorded) == (recorded != TREES["linux"])
     shown = {control.name: (control.kind, control.enabled, control.on) for control in controls(recorded)}
     assert shown["Count up"] == ("button", True, None)
     assert shown["Locked"] == ("button", False, None)
@@ -46,6 +46,9 @@ def test_the_controls_of_a_real_window(recorded):
 ))
 def test_only_the_one_control_with_that_name_is_found(recorded, name, kind, found):
     control = named(recorded, name, kind)
+    if recorded == TREES["linux"]:
+        assert control is None
+        return
     assert (control and control.name) == found
 
 
@@ -94,17 +97,18 @@ def test_words_of_the_app_do_not_make_a_window_a_part():
     assert is_whole(tree("1 button Save", "2 text Payment incomplete"))
 
 
-def test_linux_calls_every_window_partial_and_only_a_large_one_may_be():
+def test_linux_collectors_can_omit_children_at_any_size():
     note = "Window 1 tree partial: Related objects remain unread within this node/depth/time budget.\n"
     many = tuple(f"{number} text x" for number in range(2, 1000))
-    assert named(tree("1 button Save") + note, "save", None).number == 1
+    assert named(tree("1 button Save") + note, "save", None) is None
     assert named(tree("1 button Save", *many) + note, "save", None) is None
     assert named(tree("1 button Save") + note.replace("budget.", "budget. Native collection time budget exhausted."), "save", None) is None
 
 
-def test_a_button_that_the_system_knows_no_place_of_is_not_there():
+@pytest.mark.parametrize("bounds", ["Window", "Viewport"])
+def test_a_button_with_unknown_geometry_is_unavailable(bounds):
     shown = tree("1 button Home", "2 button Save", "9 button More")
-    placed = "Window bounds of element 0 (reported geometry): outside: 2; unknown: 1, 5–12, …\n"
+    placed = f"{bounds} bounds of element 0 (reported geometry): outside: 2; unknown: 1, 5–12, …\n"
     assert [named(shown + placed, name, None) for name in ("home", "more")] == [None, None]
     assert named(shown + placed, "save", None).number == 2
     assert named(shown, "home", None).number == 1
@@ -141,3 +145,23 @@ def test_only_links_with_a_jump_action_use_it() -> None:
 
 def test_malformed_quoted_labels_are_never_shortened() -> None:
     assert named(tree('1 button "C:\\q", Actions: AXPress'), r"C:\q", None) is None
+
+
+@pytest.mark.parametrize("prefix", ["(Do not)", "(2)", "(PDF)"])
+def test_name_prefix_is_preserved(prefix: str) -> None:
+    shown = tree(f"1 button {prefix} Save")
+    assert named(shown, "Save", None) is None
+    assert named(shown, f"{prefix} Save", None).number == 1
+
+
+@pytest.mark.parametrize("role,kind", [("switch", "switch"), ("radio button", "radio")])
+def test_match_kind_without_spoken_suffix(role: str, kind: str) -> None:
+    assert named(tree("1 button Other", f"2 {role} Save"), "Save", kind).number == 2
+
+
+def test_cut_label_cannot_confirm_a_shorter_name() -> None:
+    assert named(tree("1 button Save" + " " * 200 + "and delete"), "Save", None) is None
+
+
+def test_cut_button_cannot_hide_a_duplicate() -> None:
+    assert named(tree('1 button Save', '2 button Save, Description: ' + 'x' * 200), 'Save', None) is None
