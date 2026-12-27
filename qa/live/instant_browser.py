@@ -33,6 +33,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
             steps = named_steps(sys.platform, chrome_flags) if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true" else steps_for(sys.platform)
             if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "edge":
                 steps = edge_steps(steps, browser.panel_visible)
+            steps = (*steps, *(steps[-4:-1] * 5))
             failed = say_all(session, steps, film, ImageGrab.grab, out)
         kept = browser.quit()
     finally:

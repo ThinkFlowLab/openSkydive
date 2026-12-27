@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import re
 from dataclasses import replace
 
@@ -7,6 +8,7 @@ from .agent_port import OnEvent
 from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
 from .code_loop import Cut, limited
 from .commands.aimed import Aimed
+from . import controls as sample
 from .controls import Control, controls, scoped_tree
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
@@ -115,6 +117,15 @@ class AimedAgent(InstantAgent):
         else:
             read_from = _READ_FROM.search(seen)
         found = command.find(seen, heard["name"], command.kind(heard))
+        if os.environ.get("GITHUB_ACTIONS") and os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true":
+            items = sample._strip_items(seen)
+            self._run_log.mark("fixture_match", whole=sample.is_whole(seen), size=len(seen),
+                complete=sample._complete_headers(seen), usable=sample.unusable(sample.window_state(seen)) is None,
+                scope=read_from is not None, inline=bool(sample._INLINE_ACTION.search(seen)),
+                summary=bool(sample._WHOLE.search(seen)),
+                short=sum(sample._incomplete(w) for labels in tree_labels(seen).values() for w in labels),
+                tabs=[[c.number, c.enabled, c.on, c.number in items, sample._nowhere(seen, c.number),
+                    len(c.name), " two " in sample._apart(c.name)] for c in controls(seen) if c.kind == "tab"][:8])
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words
 

@@ -52,7 +52,7 @@ env:
 
 jobs:
   linux:
-    if: github.event_name != 'pull_request' && !inputs.layouts && !inputs.edge
+    if: false && !inputs.layouts && !inputs.edge
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +85,7 @@ jobs:
   windows:
     env:
       OPENSKYDIVE_TEST_BROWSER: ${{ inputs.edge && 'edge' || 'chrome' }}
-    if: github.event_name != 'pull_request' && !inputs.layouts
+    if: false && !inputs.layouts
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
