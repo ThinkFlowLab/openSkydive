@@ -44,7 +44,7 @@ class UndoDesktop:
     async def turn(self):
         yield
 
-    async def call(self, title, code):
+    async def call(self, title, code, *, front_keys=False):
         self.calls.append((str(title), code))
         if self.before_call is not None:
             await self.before_call(title, code)

@@ -19,7 +19,7 @@ from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 
 CODE = 'computer.app("Google Chrome").press_key("ctrl+w", window=1)'
-NAMES = ("real_keys", "_real_keys", "realKeys", "computer-use-real-keys", "_meta", "meta")
+NAMES = ("real_keys", "_real_keys", "realKeys", "computer-use-real-keys", "_meta", "meta", "_front_keys", "front_keys")
 
 
 def value_of(name):
@@ -36,6 +36,10 @@ def test_only_a_windows_driver_with_the_patch_s_file_is_told(tmp_path, monkeypat
     monkeypatch.setattr(driver_patches, "_find", lambda name: SimpleNamespace(submodule_search_locations=[tmp_path]))
     monkeypatch.setattr(driver_patches.sys, "platform", platform)
     assert driver_patches.offers_real_keys() is offered
+    assert driver_patches.offers_front_keys() is False  # that came with patch 0069, revision 2
+    if revision is not None:
+        (tmp_path / "session" / "real_keys.py").write_text('"""x"""\nREVISION = 2\n')
+        assert driver_patches.offers_front_keys() is (platform == "win32")
 
 
 async def test_the_desktop_gives_the_chord_with_that_call_only():
@@ -53,6 +57,80 @@ async def test_the_desktop_gives_the_chord_with_that_call_only():
     await desktop.call("Next tab", CODE)
     arguments = {"title": "Next tab", "code": CODE}
     assert sent == [("computer_use", arguments, {"real_keys": "ctrl+w"}), ("computer_use", arguments, {})]
+
+
+@pytest.mark.parametrize("offered", (True, False))
+async def test_the_desktop_says_which_call_may_press_an_app_s_keys(monkeypatch, offered):
+    sent = []
+
+    class Connection:
+        async def call(self, name, arguments):
+            sent.append(arguments)
+            return SimpleNamespace(model_dump=lambda **_: {"content": [], "isError": False})
+
+    monkeypatch.setattr(driver_patches, "offers_front_keys", lambda: offered)
+    desktop = ComputerUseDesktop()
+    desktop._connection = Connection()
+    await desktop.call("Close", CODE, front_keys=True)
+    await desktop.call("Close", CODE)
+    arguments = {"title": "Close", "code": CODE}
+    assert sent == [{**arguments, "_front_keys": True} if offered else arguments, arguments]
+
+
+class Yes:
+    """Allows every step, and says whether its keys may be pressed on the keyboard for an app in front."""
+
+    def __init__(self, front):
+        self.front = front
+
+    async def __call__(self, title, code, **options):
+        return None
+
+    def front_keys(self, code):
+        return self.front
+
+
+@pytest.mark.parametrize("front", (True, False))
+async def test_a_step_run_without_a_model_says_it_when_its_mode_allows_it(front):
+    from openskydive_bridge.code_loop import Worker
+    from openskydive_bridge.driver import run_step
+
+    desktop = Desktop()
+    await run_step(desktop, Worker(), "Close", CODE, lambda kind, data: None, Yes(front))
+    assert desktop.calls == [("Close", CODE, {"front_keys": True} if front else {})]
+
+
+async def test_the_demo_s_desktop_takes_the_word():
+    from openskydive_bridge.code_loop import Worker
+    from openskydive_bridge.driver import run_step
+    from openskydive_bridge.fake_agent import DemoDesktop
+
+    said = []
+    await run_step(DemoDesktop(), Worker(), "Close", CODE, lambda kind, data: said.append((kind, repr(data))), Yes(True))
+    assert any(kind == "tool_result" and "nothing was clicked" in data for kind, data in said)
+
+
+@pytest.mark.parametrize("kind", ("jiuwen", "classic"))
+@pytest.mark.parametrize("front", (True, False))
+async def test_a_model_s_step_says_it_when_its_mode_allows_it(monkeypatch, kind, front):
+    """Not when the model writes it: that word is dropped."""
+    pytest.importorskip("openjiuwen")
+    from .test_call_target_check import Desk, agent_with_rail
+
+    sent = []
+
+    class Recorded(Desk):
+        async def dispatch(self, tool, inputs):
+            sent.append(dict(inputs))
+            return SimpleNamespace(success=True, data={"content": "ok"}, error=None)
+
+    monkeypatch.setattr(driver_patches, "offers_element_baseline", lambda: False)
+    monkeypatch.setattr(driver_patches, "offers_front_keys", lambda: True)
+    agent, _ = agent_with_rail(kind, Recorded(), monkeypatch)
+    agent._authorize = Yes(front)
+    arguments = {"title": "Close", "code": CODE}
+    await agent._toolkit.call("computer_use", {**arguments, "_front_keys": True})
+    assert sent == [{**arguments, "_front_keys": True} if front else arguments]
 
 
 class Desktop:

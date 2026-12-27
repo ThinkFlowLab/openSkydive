@@ -1,0 +1,74 @@
+# A click that an app answers late, in a real Chrome on real Windows, macOS and Linux desktops: qa/live/slow_click.py.
+# A stand-in on the runner takes the model's place: no key, no paid call. It also runs on drafts.
+name: slow-click
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/slow-click.yml
+      - bridge/openskydive_bridge/live_brain.py
+      - bridge/openskydive_bridge/late_answer.py
+      - bridge/openskydive_bridge/chat_wire.py
+      - bridge/openskydive_bridge/jiuwen_agent.py
+      - bridge/openskydive_bridge/real_agent.py
+      - qa/demo/demo_platform.py
+      - qa/live/bridge_task.py
+      - qa/live/form_page.py
+      - qa/live/instant_bench.py
+      - qa/live/slow_click.*
+      - scripts/computer-use*
+      - scripts/computer-use-patches/**
+      - scripts/setup-agent.*
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  slow-click:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # The driver as a child of this job's shell, which GitHub's Macs already let control apps and see the screen.
+      COMPUTER_USE_MACOS_DRIVER: parent
+      # Ubuntu blocks the sandbox of a browser that was not installed as a package of its own; the page is local.
+      DEMO_BROWSER_NO_SANDBOX: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - if: runner.os == 'Windows'
+        run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth xdotool libxtst6 at-spi2-core python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0
+      - if: runner.os != 'Windows'
+        run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+      - shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) bridge/.venv/Scripts/python.exe -u qa/live/slow_click.py --out "$RUNNER_TEMP/slow-click" ;;
+            macOS) bridge/.venv/bin/python -u qa/live/slow_click.py --out "$RUNNER_TEMP/slow-click" ;;
+            Linux) xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- sh -ec \
+              'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/slow_click.py --out "$RUNNER_TEMP/slow-click"' ;;
+          esac
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slow-click-${{ runner.os }}
+          path: ${{ runner.temp }}/slow-click

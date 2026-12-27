@@ -1188,16 +1188,18 @@ async def test_clicking_and_typing_in_one_step_may_run():
     assert fronts == [USER_APP]
 
 
-async def test_the_question_before_typing_names_the_app_the_keys_go_to():
+@pytest.mark.parametrize("step, expected", (
+    (TYPE, "Take over your mouse and keyboard to type the name? The keys go to Contacts, the app in front now."),
+    (("Fill in the name", "computer.click(target=p)\ncomputer.type_text('Ann')"), "Take over your mouse and keyboard to fill in the name?"),
+))
+async def test_the_question_before_typing_names_the_app_the_keys_go_to(step, expected):
     foreground, fronts = FakeForeground(), []
-    overlay = Overlay(Scripted(noting_fronts(foreground, TAKE_OVER, TYPE, fronts=fronts)), foreground=foreground)
+    overlay = Overlay(Scripted(noting_fronts(foreground, TAKE_OVER, step, fronts=fronts)), foreground=foreground)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=True)
     await overlay.until("confirm", count=2)
-    assert overlay.of("confirm")[1].fields["question"] == (
-        "Take over your mouse and keyboard to type the name? The keys go to Contacts, the app in front now."
-    )
+    assert overlay.of("confirm")[1].fields["question"] == expected
     await overlay.send("answer", task="t1", id="c2", allow=True)
     await overlay.until("done")
 

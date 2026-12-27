@@ -1,7 +1,7 @@
 # The instant commands (no model) in a real Chrome on a real Windows and a real macOS desktop: qa/live/instant_browser.py.
 # The bridge runs as the app starts it. A stand-in takes the model's place and counts requests: no key, no paid call.
 # windows-keys: the driver's keys and pastes for two windows of Chrome, Edge and Firefox (qa/live/browser_keys.py).
-# It also runs on drafts, which is where a new command is tried out, and once a day, as Chrome and the systems change.
+# Pull requests run windows-keys. Daily and manual runs also test Instant commands.
 # Linux is not here: the instant commands do not run there.
 name: instant-browser
 
@@ -38,6 +38,7 @@ env:
 
 jobs:
   windows:
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -65,6 +66,7 @@ jobs:
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
     env:

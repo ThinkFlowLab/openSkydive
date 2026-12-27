@@ -82,7 +82,7 @@ async def test_a_command_that_failed_is_said():
 
 async def test_a_command_whose_driver_never_answered_is_said():
     class Gone(FakeDesktop):
-        async def call(self, title, code, *, real_keys=None):
+        async def call(self, title, code, *, real_keys=None, front_keys=False):
             raise RuntimeError("driver exited")
 
     app = await begun(Gone())
@@ -137,7 +137,7 @@ async def test_a_model_that_fails_with_a_command_says_as_little_as_with_any_task
 
 async def test_a_command_that_worked_but_left_a_warning_is_said():
     class Unsure(FakeDesktop):
-        async def call(self, title, code, *, real_keys=None):
+        async def call(self, title, code, *, real_keys=None, front_keys=False):
             worker = app.session._driving.worker
             worker.unconfirmed, worker._told_user = True, False
             return await super().call(title, code, real_keys=real_keys)

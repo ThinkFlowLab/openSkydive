@@ -756,6 +756,10 @@ class Gate:
     def mode(self) -> str:
         return self._mode
 
+    @property
+    def checks_risk(self) -> bool:
+        return self._mode == "act" and (self._confirm or self._confirm_all)
+
     def check(self, title: str, code: str, takes_over: bool = False, *, risky: bool = False,
               label: str = "", always_ask: bool = False, kept: bool = False) -> Decision | OutOfScope:
         """``always_ask``: ask even with confirmations off (repeated clicking that holds your mouse a while).

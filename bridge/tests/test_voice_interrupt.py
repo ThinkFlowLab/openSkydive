@@ -172,7 +172,7 @@ class SlowDesktop(Desk):
         self.reset_seen = asyncio.Event()
         self.resets = 0
 
-    async def call(self, title, code):
+    async def call(self, title, code, *, front_keys=False):
         if self.calls:
             return await super().call(title, code)
         self.calls.append((title, code))
