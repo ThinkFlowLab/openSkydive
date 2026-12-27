@@ -35,13 +35,15 @@ FIND_TITLE, CLOSE_TITLE = "Find the window to close", "Close the window"
 MARK = "openskydive-close:"
 
 ONE, SEVERAL, MEANT, NONE = "one", "several", "meant", "none"
+# Not looked for or not told (this system, one app shared, the driver busy, late or failed), and called off meanwhile.
+UNKNOWN, CALLED_OFF = "unknown", "called_off"
 CLOSED, STILL_OPEN, UNSURE, NOT_SENT = "closed", "still_open", "unsure", "not_sent"
 
 _LEAD = r"(?:(?:请|麻烦你?|你?帮我|你?给我|现在|先)\s*)*"
 _CLOSE_ZH = r"(?:关掉|关闭|关上|关下|关一下|关了|关|退出|退了)"
 _TAIL = r"(?:一下|掉)?\s*(?:吧|啦|了|呀|啊|哈)*"
 _ORDERS = tuple(re.compile(p, re.IGNORECASE) for p in (
-    _LEAD + r"[把将]\s*(?P<app>.+?)\s*(?:给我|都)?\s*" + _CLOSE_ZH + _TAIL,
+    _LEAD + r"[把将]\s*(?:这个|那个)?\s*(?P<app>.+?)\s*(?:给我|给|都)?\s*" + _CLOSE_ZH + _TAIL,
     _LEAD + r"(?:关掉|关闭|关上|关了|关下|关一下|关|退出)(?:一下)?\s*(?:这个|那个)?\s*(?P<app>.+?)\s*(?:吧|啦|呀|啊|哈)*",
     # "计算器关了" alone may tell that it is closed: that order needs its 吧 (or 关掉, 关一下).
     _LEAD + r"(?P<app>.+?)\s*(?:给我|帮我)?\s*(?:关掉|关闭|关一下|关下)\s*(?:吧|啦|呀|啊|哈)*",
@@ -57,7 +59,7 @@ _KIND_OF = re.compile(r"(?:的?(?:窗口|程序|应用程序|应用|软件)|\s+(
 _POLITE_ZH = re.compile(r"你?(?:能不能|可不可以|可以|能)\s*(?:帮我|给我)\s*(?P<order>.+?)吗?\??")
 # What is in the place of the name and is none: "先别把计算器关掉", "把它关掉", "关机", "关掉任务".
 _NO_NAME = re.compile(r"把|将|别|不|甭|勿|怎么|干嘛|为什么|其他|就|\b(?:not|never|don't|and|then|what|you|it)\b", re.IGNORECASE)
-_NO_APP = frozenset(("掉", "上", "下", "了", "一下", "机", "吧", "它", "他", "她", "这个", "那个", "这", "那", "窗口", "任务", "这个任务",
+_NO_APP = frozenset(("掉", "给", "上", "下", "了", "一下", "机", "吧", "它", "他", "她", "这个", "那个", "这", "那", "窗口", "任务", "这个任务",
                      "当前任务", "全部", "所有", "it", "this", "that", "them", "down", "everything", "all", "task", "job", "work", "window"))
 _QUITS = re.compile(r"退出|退了|\b(?:quit|exit)\b", re.IGNORECASE)
 
@@ -105,15 +107,13 @@ def quits(text: str) -> bool:
 
 @dataclass(frozen=True)
 class Found:
-    """What this computer runs by that name. ``MEANT``: by the name the ear gave only, not by the user's own word."""
+    """What this computer runs by that name. ``MEANT``: by the name the ear gave only, not by the user's own word.
+    ``NONE`` only when it was looked for and is not there."""
 
     what: str
     app: str = ""  # its name as this computer shows it
     app_id: int = 0
     window: int = 0
-
-
-NOTHING = Found(NONE)
 
 
 def find_code(names: tuple[str, ...], meant: str = "") -> str:
@@ -169,12 +169,13 @@ def _printed(result: Mapping) -> str:
 
 
 def found_in(result: Mapping) -> Found:
+    """``UNKNOWN`` for anything that does not say so."""
     try:
         what, app, app_id, window = ast.literal_eval(_printed(result))
         found = Found(str(what), str(app), int(app_id), int(window))
     except (ValueError, SyntaxError, TypeError):
-        return NOTHING
-    return found if found.what in (ONE, SEVERAL, MEANT) else NOTHING
+        return Found(UNKNOWN)
+    return found if found.what in (ONE, SEVERAL, MEANT, NONE) else Found(UNKNOWN)
 
 
 def came_of(result: Mapping) -> str:

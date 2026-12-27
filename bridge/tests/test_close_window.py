@@ -27,7 +27,7 @@ def on_windows(monkeypatch):
 # --- the sentence -----------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("said, name", [
     ("把计算器关掉", "计算器"), ("帮我把计算器关一下", "计算器"), ("计算器关了吧", "计算器"), ("关一下计算器", "计算器"),
-    ("请把 计算 器 关掉。", "计算器"), ("能帮我把计算器关掉吗？", "计算器"), ("关闭计算器窗口", "计算器"), ("退出微信", "微信"),
+    ("请把 计算 器 关掉。", "计算器"), ("能帮我把计算器关掉吗？", "计算器"), ("关闭计算器窗口", "计算器"), ("把那个计算器关掉", "计算器"), ("把计算器给关了", "计算器"), ("退出微信", "微信"),
     ("please close the calculator", "calculator"), ("Can you close Notepad?", "notepad"), ("Quit Notepad.", "notepad"),
     ("Close the calculator, please.", "calculator"), ("shut the calculator down", "calculator")])
 def test_a_whole_order_to_close_names_its_app(said, name):
@@ -40,7 +40,7 @@ def test_a_whole_order_to_close_names_its_app(said, name):
     "别关计算器", "不要关计算器", "不要把计算器关掉", "先别把计算器关掉", "计算器别关掉", "Don't close the calculator",
     "never close the calculator", "计算器关了", "计算器关了吗", "计算器怎么关不掉", "关计算器干嘛", "为什么把计算器关了", "他说把计算器关掉",
     "把计算器关了，然后别做了", "把计算器关了再打开记事本", "close the calculator and stop", "close the calculator then open Notepad",
-    "停掉计算器的任务", "停止音乐", "停", "退出吧", "退出", "关掉", "关机", "把它关掉", "关掉任务", "Quit what you're doing.", "Quit this job.", "Shut it down.", "关掉音乐其他的都取消", "Did you close the calculator?", ""])
+    "停掉计算器的任务", "停止音乐", "停", "退出吧", "退出", "关掉", "关机", "把它关掉", "把那个关掉", "把这个给关了", "关掉任务", "Quit what you're doing.", "Quit this job.", "Shut it down.", "关掉音乐其他的都取消", "Did you close the calculator?", ""])
 def test_any_other_sentence_orders_no_window_closed(said):
     assert "计算器" not in close_app.asked(said) and not close_app.asked(said)
 
@@ -98,6 +98,7 @@ class Desk(FakeDesktop):
         super().__init__()
         self.found, self.came, self.wait_at, self.go = found, came, wait_at, asyncio.Event()
         self.at = asyncio.Event()
+        self.find_fails = False
 
     async def call(self, title, code, **_):
         self.calls.append((title, code))
@@ -105,7 +106,8 @@ class Desk(FakeDesktop):
             self.at.set()
             await self.go.wait()
         text = repr(self.found) if title == close_app.FIND_TITLE else repr(self.came)
-        return {"content": [{"type": "text", "text": f"{close_app.MARK} {text}"}], "isError": self.came == "error" and title == close_app.CLOSE_TITLE}
+        return {"content": [{"type": "text", "text": f"{close_app.MARK} {text}"}], "isError": (
+            self.find_fails if title == close_app.FIND_TITLE else self.came == "error")}
 
     @property
     def closes(self):
@@ -226,6 +228,7 @@ async def test_nothing_is_closed_once_the_user_stops_it(by, wait_at):
     await saying
     await until(lambda: not app.live._closings)
     assert desk.closes == 0
+    assert not app.of("voice_request") and SAID not in " ".join(app.agent.steered)  # nor is the task's model asked to
     if app.session._running() and by != "private":
         assert app.session._arbiter.paused
     await app.session.close()
@@ -307,6 +310,72 @@ async def test_a_step_planned_before_the_window_closed_is_not_done_after():
     await app.session.close()
 
 
+async def held_by_nothing(app):
+    """The user speaks while a question is on screen, which takes no hold; the question is gone before the ear answers."""
+    was, app.session._open_question = app.session._open_question, lambda: ("q1", "")
+    await app.speak(SAID)
+    app.session._open_question = was
+    assert app.session._running() and not app.session._arbiter.paused
+
+
+async def test_a_task_that_speaking_did_not_hold_is_held_while_the_window_closes():
+    app = await app_with(desk := Desk(wait_at=close_app.CLOSE_TITLE), step_delay=0.01)
+    await held_by_nothing(app)
+    await app.backend.says(order(), DONE)
+    await desk.at.wait()
+    assert holder(app) == "voice_soft"
+    await asyncio.sleep(0.05)
+    steps = len(app.of("step"))
+    await asyncio.sleep(0.1)
+    assert len(app.of("step")) == steps
+    desk.go.set()
+    await until(lambda: len(app.of("step")) > steps and told(app))
+    assert desk.closes == 1 and not app.session._arbiter.paused and told(app) == ["已关闭计算器"]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("then", ["stop", "pause", "speech"])
+async def test_that_hold_is_not_let_go_over_what_the_user_does_meanwhile(then):
+    app = await app_with(desk := Desk(wait_at=close_app.CLOSE_TITLE), step_delay=0.01)
+    await held_by_nothing(app)
+    await app.backend.says(order(), DONE)
+    await desk.at.wait()
+    if then == "speech":
+        assert app.live._hands.soft_hold()
+    else:
+        await app.send(then, task="t1")
+    desk.go.set()
+    await until(lambda: not app.live._closings)
+    assert desk.closes == 1 and app.session._running() == (then != "stop")
+    assert then == "stop" or app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_nothing_is_closed_beside_an_open_question_or_a_task_nothing_holds(monkeypatch):
+    app = await app_with(desk := Desk())
+    monkeypatch.setattr(type(app.session._confirmations), "waiting", property(lambda _: True))
+    closing = app.session._close_window(close_app.Found("one", "计算器", 7, 3), lambda: True)
+    assert not app.session._arbiter.paused  # a hold would void the answer to it
+    monkeypatch.setattr(type(app.session._confirmations), "waiting", property(lambda _: False))
+    assert await closing == close_app.NOT_SENT and desk.closes == 0
+    await app.session.close()
+
+
+async def test_a_task_that_stays_paused_after_a_cut_step_is_said_to_be(monkeypatch):
+    monkeypatch.setattr(session_module, "STEP_OVER_S", 0.05)
+    app = await app_with(desk := Desk(wait_at=close_app.CLOSE_TITLE))
+    await until(lambda: app.of("step"))
+    app.session._authorize.under_way = True
+    await app.speak(SAID)
+    await app.backend.says(order(), DONE)
+    await desk.at.wait()
+    app.live._hands.soft_hold()
+    desk.go.set()
+    await until(lambda: not app.live._closings)
+    assert holder(app) == "voice" and "已关闭计算器。任务仍暂停" in told(app)[-1]
+    await app.session.close()
+
+
 # --- not closed from here ---------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("words, more", [
     ("把计算器关了，然后别做了", {}), ("别关计算器", {}), ("计算器怎么关不掉", {}), (SAID, {"only_close": False}),
@@ -344,10 +413,42 @@ async def test_a_window_this_computer_cannot_tell_is_for_the_tasks_model(found):
     await app.session.close()
 
 
-async def test_a_paused_task_is_not_ended_over_a_window_that_is_not_there():
-    app = await app_with(desk := Desk(found=("none", "", 0, 0)), "paused")
+@pytest.mark.parametrize("kind", ["stop", "pause"])
+@pytest.mark.parametrize("state, says_so", [
+    ("running", "没找到要关的窗口"), ("paused", "没找到要关的窗口，任务仍暂停。说“停”结束任务，或说“继续”"), ("idle", "没找到要关的窗口")])
+async def test_a_window_that_is_not_there_is_said_and_changes_no_task(state, says_so, kind):
+    app = await app_with(desk := Desk(found=("none", "", 0, 0)), state)
+    await says(app, call=order(kind))
+    await until(lambda: holder(app) != "voice_soft")
+    assert desk.closes == 0 and told(app) == [says_so] and untouched(app) and not app.agent.steered
+    assert app.session._running() == (state != "idle") and app.session._arbiter.paused == (state == "paused")
+    await app.session.close()
+
+
+@pytest.mark.parametrize("state", ["running", "paused"])
+@pytest.mark.parametrize("why", ["linux", "one_app", "busy", "late", "failed", "garbled"])
+async def test_a_window_not_looked_for_is_for_the_tasks_model_and_never_said_to_be_missing(monkeypatch, why, state):
+    desk = Desk(wait_at=close_app.FIND_TITLE if why == "late" else None)
+    app = await app_with(desk, state)
+    if why == "linux":
+        monkeypatch.setattr(session_module.sys, "platform", "linux")
+    elif why == "one_app":
+        app.session._scope = OneApp("Notes")
+    elif why == "busy":
+        app.session._instant_agent = object()
+    elif why == "late":
+        monkeypatch.setattr(close_app, "FIND_TIMEOUT_S", 0.05)
+    elif why == "failed":
+        desk.find_fails = True
+    else:
+        desk.found = "?"
     await says(app)
-    assert desk.closes == 0 and app.session._running() and app.session._arbiter.paused and "没找到" in told(app)[-1]
+    await until(lambda: any(SAID in text for text in app.agent.steered))
+    assert desk.closes == 0 and app.session._running() and not any("没找到" in t or "单独" in t for t in told(app))
+    if state == "running":
+        await until(lambda: not app.session._arbiter.paused)
+    desk.go.set()
+    app.session._instant_agent = None
     await app.session.close()
 
 

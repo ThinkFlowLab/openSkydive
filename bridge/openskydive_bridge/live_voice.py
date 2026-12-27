@@ -161,12 +161,12 @@ HELD_START_ZH = HELD_NOT_CAUGHT.worded("没听清后面这句，任务先暂停�
 # A stop is a pause (the user's decision, 2026-12-21): the task ends on an exit said while it is paused, or the button.
 STOP_IS_PAUSE = Message("voiceSaid.stopIsPause")
 STILL_PAUSED = Message("voiceSaid.stillPaused")
-NOT_FOUND = Message("voiceSaid.windowNotFound")
 CLOSED_NONE = Message("voiceSaid.closedNone")
 # The same in Chinese, for a user who spoke Chinese.
 _WINDOW_ZH = {
     "voiceSaid.stillPaused": "任务仍暂停。说“停”结束任务，或说“继续”",
-    "voiceSaid.windowNotFound": "没找到要关的窗口，任务仍暂停。说“停”结束任务，或说“继续”",
+    "voiceSaid.windowNotFound": "没找到要关的窗口",
+    "voiceSaid.windowNotFoundPaused": "没找到要关的窗口，任务仍暂停。说“停”结束任务，或说“继续”",
     "voiceSaid.closedNone": "任务已暂停，没有关窗口。要关窗口，请单独再说一次",
     "voiceSaid.windowClosed": "已关闭{name}",
     "voiceSaid.windowClosedPaused": "已关闭{name}。任务仍暂停，说“继续”接着做",
@@ -2845,6 +2845,7 @@ class LiveVoice:
         heard = " ".join(turn.heard).strip()
         if not self._may_close(turn, event, heard):
             return event
+        kind = event.args.get("kind")
         h, only, since, resumed = self._hands, event.args.get("only_close") is True, self._clock(), self._resumed
 
         def still() -> bool:
@@ -2853,8 +2854,10 @@ class LiveVoice:
 
         found = await h.find_window(heard, str(event.args.get("close_app") or "")[:80])
         self._mark("live_close_found", turn=turn.n, what=found.what, only=only, ms=round(1000 * (self._clock() - since)))
-        if not still():
-            return event
+        if found.what == close_app.CALLED_OFF or not still():
+            # The task's model is not given it as a request: the user stopped, paused or went on speaking since.
+            whole = " ".join(turn.heard).strip() == heard
+            return replace(event, args={**event.args, "kind": PAUSE}) if only and whole and kind == STOP else event
         if only and found.what == close_app.ONE:
             turn.called = turn.closes = turn.handled = True
             turn.intent = dict(event.args)
@@ -2865,13 +2868,20 @@ class LiveVoice:
             return None
         if only and found.what != close_app.NONE:
             return replace(event, args={**event.args, "kind": "change" if h.running() else "request"})
-        if event.args.get("kind") == STOP and turn.paused_at_start:
+        # Nothing to close is no stop either: a running task goes on, a paused one stays so, and the bar says why.
+        if only and kind in (STOP, PAUSE) or kind == STOP and turn.paused_at_start:
             turn.called = turn.handled = True
             turn.intent = dict(event.args)
-            self._alert(_in_words(NOT_FOUND if found.what == close_app.NONE else STILL_PAUSED, heard))
-            await self._answer(event, "not done: the task stays paused")
+            missing = Message("voiceSaid.windowNotFound" + ("Paused" if self._stays_paused() else ""))
+            self._alert(_in_words(missing if found.what == close_app.NONE else STILL_PAUSED, heard))
+            await self._answer(event, "not done: nothing was closed, and the task is as it was")
             return None
         return event
+
+    def _stays_paused(self) -> bool:
+        """Whether the task is paused now, the hold while the user speaks aside."""
+        h = self._hands
+        return h.running() and (h.paused() or h.paused_by_hands() or h.paused_by_other())
 
     async def _close_it(self, turn: _Turn, heard: str, found: close_app.Found, closed: Awaitable[str]) -> None:
         """Tells the user what came of it. The session holds the task meanwhile, and lets it go on or not."""
@@ -2883,9 +2893,8 @@ class LiveVoice:
             if self._hands.running():
                 self._hands.pause()
         self._mark("live_window_closed", turn=turn.n, came=came, ms=round(1000 * (self._clock() - since)))
-        paused = self._hands.running() and (turn.paused_at_start or came != close_app.CLOSED)
         note = {close_app.CLOSED: "windowClosed", close_app.NOT_SENT: "windowNotClosed"}.get(came, "windowStillOpen")
-        self._alert(_in_words(Message("voiceSaid." + note + ("Paused" if paused else ""), name=found.app), heard))
+        self._alert(_in_words(Message("voiceSaid." + note + ("Paused" if self._stays_paused() else ""), name=found.app), heard))
 
     async def _after_the_first(self, turn: _Turn, event: LiveEvent) -> None:
         """A second call. A change, a request, a pause or a stop in the user's words cancels a yes that waits, and so does

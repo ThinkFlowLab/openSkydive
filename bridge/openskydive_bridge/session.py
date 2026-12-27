@@ -937,13 +937,13 @@ class Session:
 
         def soft_hold() -> bool:
             self._stop_closing()  # the user speaks again: a window not closed yet is not closed
-            if self._closing is not None:
-                self._closing.let_go = False  # the hold is the new sentence's
             # While voice may answer the question on screen, the run already waits at it and does nothing. Speaking then
             # takes no hold: a hold while a question is open voids its answer (Authorizer), so a spoken yes would never
             # run. A spoken pause, stop or change still does what it does; with the switch off, nothing changes.
             if self._open_question() is not None:
                 return False
+            if self._closing is not None:
+                self._closing.let_go = False  # the hold is the new sentence's
             # A sentence that starts while the last one still holds keeps that hold: it is this sentence's to let go.
             return self._arbiter.signal(voice_soft_hold(), running=self._running()) or self._arbiter.holder == VOICE_SOFT
 
@@ -1043,15 +1043,18 @@ class Session:
         return self._mode == "act" and gate.check(close_app.CLOSE_TITLE, code) is Decision.ALLOW
 
     async def _find_window(self, words: str, meant: str) -> close_app.Found:
-        """The one window that the user's sentence orders closed. ``SEVERAL`` also when it may not be closed from here."""
+        """The one window that the user's sentence orders closed. ``SEVERAL`` also when the gate would
+        ask; ``UNKNOWN`` when it cannot be looked for from here or no answer came."""
         names = close_app.asked(words)
         if not names or not self._closes_here():
-            return close_app.NOTHING
+            return close_app.Found(close_app.UNKNOWN)
         before = self._called_off
         result = await self._ask_driver(close_app.FIND_TITLE, close_app.find_code(names, meant),
                                         close_app.FIND_TIMEOUT_S, self._closes_here)
-        if result is None or before != self._called_off:
-            return close_app.NOTHING
+        if before != self._called_off:
+            return close_app.Found(close_app.CALLED_OFF)
+        if result is None:
+            return close_app.Found(close_app.UNKNOWN)
         found = close_app.found_in(result)
         if found.what == close_app.ONE and (not self._gate_lets_close(found)
                                             or sys.platform == "darwin" and close_app.quits(words)):
@@ -1060,8 +1063,12 @@ class Session:
 
     def _close_window(self, found: close_app.Found, still: Callable[[], bool]) -> Awaitable[str]:
         """Holds the task from this call on, not from when the loop comes to it: the sentence may end in between, and that
-        lets a held task go. Seen through once begun, also when voice is switched off."""
+        lets a held task go. One that nothing holds is held here: speaking takes no hold while a question is on screen,
+        and that may be answered by now. Seen through once begun, also when voice is switched off."""
         closing = self._closing = _Closing()
+        # Not while a question is open: a hold voids its answer, and nothing is closed then (``may`` below).
+        if self._running() and not self._arbiter.paused and not self._confirmations.waiting:
+            closing.let_go = self._arbiter.signal(voice_soft_hold(), running=True)  # no sentence is there to end it
         closing.task = asyncio.ensure_future(self._close_now(closing, found, still))
         return asyncio.shield(closing.task)
 
@@ -1076,7 +1083,7 @@ class Session:
         def may() -> bool:
             return (not (closing.stopped or closing.over) and still() and self._closes_here()
                     and self._gate_lets_close(found) and (self._run if self._running() else None) is run
-                    and not self._confirmations.waiting)
+                    and not self._confirmations.waiting and (run is None or self._arbiter.paused))
 
         def sent() -> bool:
             if not may():

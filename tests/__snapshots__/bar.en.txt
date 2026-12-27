@@ -4485,13 +4485,20 @@ data-chip: Expand · K1
 (as before, but)
 - title: Still paused. Say stop to end the task, or say continue
 - Still paused. Say stop to end the task, or say continue
-+ title: No window by that name is open. Still paused: say stop to end the task, or say continue
-+ No window by that name is open. Still paused: say stop to end the task, or say continue
++ title: No window by that name was found
++ No window by that name was found
+
+## voiceSaid.windowNotFoundPaused
+(as before, but)
+- title: No window by that name was found
+- No window by that name was found
++ title: No window by that name was found. Still paused: say stop to end the task, or say continue
++ No window by that name was found. Still paused: say stop to end the task, or say continue
 
 ## voiceSaid.closedNone
 (as before, but)
-- title: No window by that name is open. Still paused: say stop to end the task, or say continue
-- No window by that name is open. Still paused: say stop to end the task, or say continue
+- title: No window by that name was found. Still paused: say stop to end the task, or say continue
+- No window by that name was found. Still paused: say stop to end the task, or say continue
 + title: Paused. No window was closed: to close it, say only that
 + Paused. No window was closed: to close it, say only that
 
