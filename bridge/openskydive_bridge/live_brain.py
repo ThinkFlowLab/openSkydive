@@ -248,7 +248,7 @@ _LEFT_OUT = re.compile(r"^[+~]?[\t ]*(?:(?:Element \d+: )?Children\b(?![^:\n]*: 
                        r"(?:Window|Captured|Application)[^:\n]* tree partial:)", re.M)
 _ELEMENT_NUMBER = re.compile(r"(?:^[+~-]?[\t ]*|\| ?|\bElement )\d+(?=[ :])", re.M)
 _DIRECTION = re.compile("[\u200e\u200f]")  # the driver writes these between a display's numbers
-_GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
+_GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0\u2009,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
 REPEATED = ("Not run: this same action just failed ({error}), and nothing has changed since. Change it, or do "
             "something else.")
 NO_EFFECT = ("This picture is the same as the one before your click at a point: the click changed nothing. You may have "

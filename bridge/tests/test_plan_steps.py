@@ -170,6 +170,15 @@ def test_a_number_is_found_with_a_narrow_or_fixed_space_between_its_groups(text,
     assert count_shown(text.replace("_", gap), shown.replace("_", gap)) == times
 
 
+@pytest.mark.parametrize("gap", [",", "\u202f", "\u00a0", "\u2009"], ids=["comma", "narrow no-break", "no-break", "thin"])
+@pytest.mark.parametrize("shown, times", [
+    ("Total 39_483, tax 5", 1), ("39_483,", 1), ("Price,39_483", 1), ("No.39_483", 1), ("39_483, 39_483.", 2),
+    ("39_483,5", 0), ("5,39_483", 0), ("0.39_483", 0), ("39_483,500", 0), ("139_483, 5", 0), ("39_4835, 5", 0),
+])
+def test_a_number_with_its_groups_parted_is_found_beside_a_comma_or_a_point_of_the_sentence(shown, times, gap):
+    assert count_shown("39483", "4 text " + shown.replace("_", gap)) == times
+
+
 @pytest.mark.parametrize("shown", ["1 368", "1.368", "1\u202f368\u00a0500", "1\n368", "1\t368"])
 def test_an_ordinary_space_a_point_or_mixed_spaces_do_not_group_a_number(shown):
     assert count_shown("1368", f"4 text {shown}") == 0

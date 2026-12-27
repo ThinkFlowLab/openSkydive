@@ -405,7 +405,7 @@ def test_digit_check_uses_title_only_for_a_single_click():
     assert not check.refusal("app.element(13).click()", "", "输入第二项")
 
 
-@pytest.mark.parametrize("separator", ["\u202f", "\xa0", ","])
+@pytest.mark.parametrize("separator", ["\u202f", "\xa0", "\u2009", ","])
 async def test_mac_calculator_groups_of_three(separator):
     req = "用计算器计算 377 乘以 3"
     result = CALC + f"4 text ‎377‎×‎3\n6 text ‎1{separator}131"

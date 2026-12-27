@@ -14,7 +14,7 @@ from typing import NamedTuple
 from .element_labels import MAX_TEXT, result_text, without_element_reads
 from .gate import input_taken, is_input
 from .messages import Message
-from .plan_steps import caption_fields
+from .plan_steps import caption_fields, ungrouped
 from .quoted_text import closed_quotes
 from .read_ahead import LONG, ahead
 from .voice_numbers import han_digits, joined_signs
@@ -61,9 +61,7 @@ _DIGIT = re.compile(r'\b(\d{1,8}) (?:button|按钮) ([0-9])(?=\s|,|$)')
 _OPERATOR = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:加|减|乘|[+×−-])(?=\s|,|$)')
 _EQUALS = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:等于|=|Equals)(?=\s|,|$)')
 _DIGIT_TITLE = re.compile(r'(?:点击|按下|click|press)\s*(?:数字键?|digit|button)?\s*[“"]?([0-9])[”"]?\s*(?:按钮)?[.。]?', re.I)
-_DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f]+)[ \t]*$', re.M)
-# Only remove separators from complete thousands groups. A comma can be a decimal mark.
-_GROUP = re.compile(r'(?<![\d.,\u00a0\u202f])\d{1,3}([,\u00a0\u202f])\d{3}(?:\1\d{3})*(?![\d.,\u00a0\u202f])')
+_DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f\u2009]+)[ \t]*$', re.M)
 _CALC_TEXT = re.compile(r'^[+~]?[ \t]*\d+ text ([^\n]*\d[^\n]*)$', re.M)
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _HAN = "[零〇一二两三四五六七八九十百千万]+"
@@ -104,10 +102,6 @@ def _arithmetic(words: str) -> str:
     return joined_signs(re.sub(r"(?<=\d)点(?=\d)", ".", expression))
 
 
-def _ungrouped(text: str) -> str:
-    return _GROUP.sub(lambda m: m[0].replace(m[1], ""), text)
-
-
 def _longer(request: str, calc: tuple[str, str, str] | None) -> _Longer | None:
     if calc is None:
         return None
@@ -117,7 +111,7 @@ def _longer(request: str, calc: tuple[str, str, str] | None) -> _Longer | None:
             if found.groups() == calc:
                 before, after = expression[:found.start()].strip(" (（"), expression[found.end():]
                 times_next = calc[1] in "+-加减" and re.match(r"\s*[×*xX÷/乘除]", after) is not None
-                others = Counter(_NUMBER.findall(_ungrouped(expression))) - Counter(calc)
+                others = Counter(_NUMBER.findall(ungrouped(expression))) - Counter(calc)
                 return _Longer(expression, frozenset(others), bool(before) or times_next)
     return None
 
@@ -480,7 +474,7 @@ class TaskOutcome:
 
     def _calculator(self, part: str) -> None:
         part = part.replace("\u200e", "")
-        values = [_ungrouped(value) for value in _DISPLAY.findall(part)]
+        values = [ungrouped(value) for value in _DISPLAY.findall(part)]
         self.pending = values[0] if len(values) == 1 else ""
         if not values:
             if "Tree: full" in part:
@@ -504,7 +498,7 @@ class TaskOutcome:
         """Whether Calculator shows another finished calculation that can be the longer one."""
         if self.longer is None:
             return False
-        shown = [_ungrouped(line).strip().replace("−", "-") for line in _CALC_TEXT.findall(part)][:-1]
+        shown = [ungrouped(line).strip().replace("−", "-") for line in _CALC_TEXT.findall(part)][:-1]
         return self.expression not in shown and any(
             self._continues(line, answer) for line in shown if not re.fullmatch(r"-?[\d.,]+", line))
 

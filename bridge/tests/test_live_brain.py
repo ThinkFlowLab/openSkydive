@@ -2443,6 +2443,7 @@ def test_a_real_calculator_s_keys_are_found_by_name():
 
 def test_a_number_with_the_driver_s_marks_and_spaces_in_it_is_one_number():
     assert live_brain._long_numbers("4 text \u200e129\u200e\u202f\u200e312\u200e+\u200e1\u202f231") == ["129312", "1231"]
+    assert live_brain._long_numbers("4 text 129\u2009312, 1,231, 5") == ["129312", "1231"]
 
 
 @pytest.mark.parametrize("title, element, hit", [("Type 7", 7, 10), ("Type 1", 18, 17), ("Type 1", 17, 17),
