@@ -13,6 +13,7 @@ from .commands.media import Media, MediaError, Request
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
 from .commands.websites import Page
 from .computer_appearance import Appearance
+from .computer_capture import Capture
 from .driver import plain_failure
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -217,3 +218,42 @@ class ThemeAgent(PreviewAgent):
         finally:
             expired.set()
         raise AgentFailed(Message("failed.instantFailed", title=title))
+
+
+class CaptureAgent(LocalAgent):
+    def __init__(self, save: Capture, epoch: Callable[[], int | None], mode: str, chinese: bool) -> None:
+        self._save, self._epoch, self._mode, self._chinese = save, epoch, mode, chinese
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        title = Message("step.screenshot")
+        if self._chinese:
+            title = title.worded("截取所有屏幕")
+        match self._mode:
+            case "guide":
+                return title
+            case "dry":
+                dry = Message("done.dryRun", title=title)
+                return dry.worded(f"预览完成：{title}（未执行）。") if self._chinese else dry
+            case "act":
+                return await self._save_picture(title, on_event, authorize)
+            case _:
+                return Message("done.interrupted")
+
+    async def _save_picture(self, title: Message, on_event: OnEvent, authorize: Authorize) -> str:
+        if (note := await authorize(str(title), "")) is not None:
+            return note
+        epoch = self._epoch()
+        if epoch is None:
+            return Message("done.interrupted")
+        on_event("acted", {})
+        expired = Event()
+        try:
+            saved = await _in_time(self._save, lambda: self._epoch() == epoch and not expired.is_set())
+        except TimeoutError as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=title)) from error
+        except (OSError, subprocess.SubprocessError) as error:
+            raise AgentFailed(Message("failed.instantFailed", title=title)) from error
+        finally:
+            expired.set()
+        result = Message("done.screenshot", file=saved.name, folder=saved.parent.name)
+        return result.worded(f"已将 {saved.name} 保存到 {saved.parent.name}。") if self._chinese else result

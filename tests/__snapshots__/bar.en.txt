@@ -6421,10 +6421,17 @@ data-chip: Expand · K1
 + title: Turn the sound on
 + Turn the sound on
 
-## step.darkOn
+## step.screenshot
 (as before, but)
 - title: Turn the sound on
 - Turn the sound on
++ title: Take a screenshot of all displays
++ Take a screenshot of all displays
+
+## step.darkOn
+(as before, but)
+- title: Take a screenshot of all displays
+- Take a screenshot of all displays
 + title: Turn dark mode on
 + Turn dark mode on
 
@@ -6985,9 +6992,14 @@ data-chip: Collapse · K1
 - Today is Sunday, E1.
 + E1.
 
-## done.darkOn
+## done.screenshot
 (as before, but)
 - E1.
++ Saved E1 in E1.
+
+## done.darkOn
+(as before, but)
+- Saved E1 in E1.
 + Dark mode is on.
 
 ## done.darkOff

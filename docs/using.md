@@ -313,6 +313,8 @@ openSkydive answers these questions on your computer in all modes, including whe
 
 The whole request must match a command. openSkydive sends ambiguous requests such as `next page`, `1,500 + 200`, `3 - 5`, `24/7` and `1920x1080` to the model. To ask for subtraction, say `what is 3 - 5` or `3 - 5 =`.
 
+On Windows or Linux with X11, say `take a screenshot` to save a PNG of all displays. The local command requires Pillow and a folder that allows hard links. A second capture with the same name fails. Guide and Dry run leave the screen unread. Private mode, sharing one app or requiring confirmation for every step blocks local capture.
+
 On Windows or GNOME, use `dark mode on` or `dark mode off` to change the desktop theme. Windows changes both the system and app settings. On GNOME, turning dark mode off restores the default preference. Apps can ignore that preference.
 
 To enable [weather forecasts](privacy.md#optional-weather-forecasts), launch the app with `OPENSKYDIVE_WEATHER=met.no`.

@@ -41,10 +41,11 @@ from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands.media import Media
 from .computer_appearance import Appearance
+from .computer_capture import Capture
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener
-from .local_agent import BrowserAgent, CommandPreview, LocalAgent, MediaAgent, SoundAgent, ThemeAgent
+from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAgent, MediaAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -295,6 +296,7 @@ class Session:
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
+        self._capture: Capture | None = None
         self._appearance: Appearance | None = None
         self._player: Media | None = None
         self._open_folder: FolderOpener | None = None
@@ -437,7 +439,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme, self._screenshot):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -469,6 +471,20 @@ class Session:
 
         self._last_without_model = self._last_answered = command.task
         await self._run_local(command, LocalAgent(deliver))
+        return True
+
+    def use_capture(self, capture: Capture | None) -> None:
+        if self._answers:
+            self._capture = capture
+
+    async def _screenshot(self, command: Command) -> bool:
+        if self._capture is None or not self._local_change_allowed() or self._follows_the_model(command):
+            return False
+        if not instant_mod.wants_screenshot(command.text):
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, CaptureAgent(self._capture, self._desktop_epoch, self._mode, chinese))
         return True
 
     def use_appearance(self, change: Appearance | None) -> None:

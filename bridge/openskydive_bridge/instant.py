@@ -434,6 +434,15 @@ def unavailable_answer(first: Message, text: str, language: str | None) -> Messa
     return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
 
 
+_SCREENSHOT = sentence(r"(?:(?:take|make|grab) a )?screen ?shot(?: of (?:the|my) (?:whole |entire )?screen)?",
+                       r"截(?:个|一?张)?(?:屏|图)|截取屏幕|屏幕截图")
+
+
+def wants_screenshot(text: str) -> bool:
+    said = whole_command(text)
+    return bool(said and _SCREENSHOT.fullmatch(said.casefold()))
+
+
 _DARK = r"(?:深色|暗黑|暗色|黑暗)模式"
 _ON = r"(?:打开|开启|切换到|切到|换成|使用)"
 
