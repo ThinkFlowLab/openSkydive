@@ -80,7 +80,7 @@ TABS = ("4 (*) tab (selected) Inbox (3) - Mail", "5 ( ) tab Pull requests - Memo
 ))
 async def test_a_browser_tab_is_found_by_words_of_its_title(words, summary, pressed):
     after = tuple(line.replace("( ) tab", "(*) tab (selected)") for line in TABS)
-    desktop = Shop("Region: 3 tab group", *("\t" + line for line in TABS), then={2: TABS, 4: after})
+    desktop = Shop("Region: 3 tab group", *("\t" + line for line in TABS), then={4: after})
     assert (await said(words, desktop, front=lambda: CHROME_FRONT))[0] == summary and desktop.pressed == pressed
 
 
@@ -222,3 +222,18 @@ def test_a_child_label_cannot_hide_a_duplicate_box_or_tab(child: str) -> None:
     tabs = f"Tree: full\nRegion: 4 tab group\n\t1 ( ) tab Save - Memory usage - 33.1 MB [{child}]\n\t2 ( ) tab Save"
     assert checkbox(boxes, "Save", None) is None
     assert titled(tabs, "Save", None) is None
+
+@pytest.mark.asyncio
+async def test_a_second_matching_tab_before_dispatch_cancels_the_click():
+    group = ("Region: 3 tab group", *("\t" + line for line in TABS))
+    desktop = Shop(*group, then={2: (*group, "\t8 ( ) tab Pull requests")})
+    summary, _, model = await said("go to the pull requests tab", desktop, front=lambda: CHROME_FRONT)
+    assert summary.startswith("Not run:") and desktop.pressed == [] and model == []
+
+
+@pytest.mark.asyncio
+async def test_another_matching_checkbox_during_approval_cancels_the_click():
+    box = "4 [ ] checkbox Delete all"
+    desktop = Shop(box, then={2: (box, "5 [ ] checkbox Delete all")})
+    summary, _, model = await said("tick delete all", desktop, allow=True)
+    assert summary.startswith("Not run:") and desktop.pressed == [] and model == []
