@@ -112,7 +112,7 @@ def what_it_does(chord: str) -> Message | None:
 
 @dataclass(frozen=True)
 class Pressed:
-
+    stored: bool
     known: tuple[str, ...]  # normalized
     again: frozenset[str]  # those that may be pressed more than once
     unread: bool  # it may press keys that its code does not show as plain text
@@ -127,7 +127,12 @@ def read_keys(code: str) -> Pressed:
     try:
         nodes = list(ast.walk(ast.parse(code)))
     except (SyntaxError, ValueError):
-        return Pressed((), frozenset(), True)
+        return Pressed(False, (), frozenset(), True)
+    match nodes[0]:
+        case ast.Module(body=[ast.Assign(targets=[ast.Name()], value=ast.Attribute(attr="press_key", value=receiver))]):
+            match receiver:
+                case ast.Name() | ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"), args=[ast.Constant()], keywords=[]):
+                    return Pressed(True, (), frozenset(), False)
     looped = {id(node) for loop in nodes if isinstance(loop, _AGAIN) for node in ast.walk(loop)}
     return _pressed_in(nodes, looped)
 
@@ -142,7 +147,7 @@ def _pressed_in(nodes: list[ast.AST], looped: set[int]) -> Pressed:
         for chord in {normalize_chord(text) for text in _texts(key, names) if what_it_does(text) is not None}:
             counts[chord] += 2 if id(node) in looped else 1
     unread = _unresolved(nodes, keys)
-    return Pressed(tuple(sorted(counts)), frozenset(chord for chord, count in counts.items() if count > 1), unread)
+    return Pressed(False, tuple(sorted(counts)), frozenset(chord for chord, count in counts.items() if count > 1), unread)
 
 
 def _unresolved(nodes: list[ast.AST], keys: list[ast.expr | None]) -> bool:

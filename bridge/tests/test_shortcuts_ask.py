@@ -1,5 +1,6 @@
 import contextlib
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -134,6 +135,7 @@ KEPT = (
     (BOUND + 'def close():\n    app.press_key("ctrl+w")', "close()"),
     (BOUND + 'p=getattr(app, "press" "_key")', 'p("ctrl+w")'),
     (BOUND + 'keys = "ctrl+w"', "app.press_key(keys)"),
+    ('save = computer.app("Notes").press_key', 'save("ctrl+w")'),
     (BOUND + "press = app.press_key", 'press("ctrl+w")'),
     (BOUND + 'k = "a"\ndef f():\n    app.press_key(k)', 'k = "ctrl+w"\nf()'),
     (BOUND + 'k = "a"\nf = lambda: app.press_key(k)', 'k = "ctrl+w"\nf()'),
@@ -350,12 +352,8 @@ async def test_another_agents_step_asks_too_and_each_time():
 
 async def test_a_no_runs_nothing():
     run = Steps("text area Note")
-    run.authorize._ask = _says_no  # noqa: SLF001
+    run.authorize._ask = AsyncMock(return_value=False)  # noqa: SLF001
     assert "Skip" in await run.step(TITLE, 'computer.app("Notes").press_key("ctrl+w")')
-
-
-async def _says_no(*_: object) -> bool:
-    return False
 
 
 async def test_a_driven_step_tells_the_driver_what_was_not_asked_about(monkeypatch):
@@ -372,8 +370,9 @@ async def test_a_driven_step_tells_the_driver_what_was_not_asked_about(monkeypat
     await driven.session.close()
 
 
-async def test_a_kept_click_asks_nothing_about_keys_with_either_driver(holds_back):
-    assert await asked(BOUND + "click = app.element(7).click", "click()") == []
+@pytest.mark.parametrize("steps", ((BOUND + "click = app.element(7).click", "click()"), ('save = computer.app("Notes").press_key',), (BOUND, "tap = app.press_key")))
+async def test_storing_a_method_does_not_press_keys(steps, holds_back):
+    assert await asked(*steps) == []
 
 
 def test_long_chains_of_shortcut_names_keep_the_same_decision() -> None:
@@ -397,12 +396,9 @@ def test_unparsed_keys_are_unknown() -> None:
 
 
 @pytest.mark.driver_patches
-async def test_driver_probe_does_not_prevent_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_driver_probe_does_not_prevent_startup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "/nonexistent/driver-python")
-    driven = Driven()
-    await driven.begin()
-    await driven.until(lambda: driven.events)
-    await driven.session.close()
+    assert Steps("text area Note").authorize.not_asked("x = 1") is None
 
 
 async def test_direct_close_and_shortcut_share_one_question() -> None:

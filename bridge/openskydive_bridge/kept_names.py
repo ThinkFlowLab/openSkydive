@@ -61,7 +61,7 @@ class KeptNames:
 
     def may_press(self, code: str) -> bool:
         saved = (read_keys(step.code) for step in self.stored)
-        return self.used_by(code) and any(keys.unread or keys.known for keys in saved)
+        return self.used_by(code) and any(keys.stored or keys.unread or keys.known for keys in saved)
 
     def allow(self, step: StoredStep) -> None:
         """Note a step that was just allowed, with what it was allowed with."""
