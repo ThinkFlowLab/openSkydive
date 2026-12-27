@@ -2179,7 +2179,7 @@ class LiveBrain:
                 self._sizes[same[0]] = size
                 self.opened(asked, same[0])
                 self._looks[same[0]], self._pictured[same[0]] = hashlib.sha256(pictures[-1].encode()).hexdigest(), pictures[-1]
-                self._known[same[0]] = controls(_not_hidden(said))
+                self._known.setdefault(same[0], {}).update(controls(_not_hidden(said)))
         return "\n".join([*[RENUMBERED_SAID][:RENUMBERED_SAID in text], OPENED_AS.format(app=same[0], name=name) if sure else OPENED_UNSURE,
                           *[NO_WINDOW_YET][:sure and self._windows.get(same[0], 0) is None],
                           *(line[0] for line in (() if sure and RENUMBERED_SAID not in text else _RUNNING_LINE.finditer(text)))])
