@@ -174,6 +174,13 @@ def _chain(error: Exception) -> str:
     return "\n".join(f"{type(cause).__name__}\n{cause}" for cause in causes(error))
 
 
+class Reobserve(Message):
+    def __new__(cls, look: InstantStep) -> "Reobserve":
+        note = super().__new__(cls, "done.windowsChanged")
+        note.look = look
+        return note
+
+
 class LeftToTheAgent(Message):
     """What the last look before the step found: nothing was sent, and the request goes to the agent."""
 
@@ -291,6 +298,10 @@ class InstantAgent:
         if self._on_timing is not None:
             self._on_timing(timing)
 
+    @property
+    def current_step(self) -> InstantStep:
+        return self._step
+
     def _desktop_for_the_step(self) -> Desktop | _WithRealKeys:
         return self._desktop if self._step.real_keys is None else _WithRealKeys(self._desktop, self._step.real_keys)
 
@@ -330,6 +341,9 @@ class InstantAgent:
         while True:
             try:
                 ended = await self._run_step(on_event, authorize)
+                if isinstance(ended, Reobserve) and not looked_again:
+                    looked_again = True
+                    ended = await self._observe_again(ended, on_event, authorize)
                 if isinstance(ended, LeftToTheAgent):
                     raise WindowNotFound("not_foreground")
             except WindowNotFound:
@@ -342,6 +356,21 @@ class InstantAgent:
             if isinstance(ended, str):
                 return ended
             self._step = ended
+
+    async def _observe_again(self, note: Reobserve, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
+        before = self._step.seen
+        assert before is not None
+        self._step = note.look
+        try:
+            fresh = await self._run_step(on_event, authorize)
+        except WindowNotFound:
+            return note
+        if isinstance(fresh, str):
+            return fresh
+        after = fresh.seen
+        if after is None or (after.app_id, after.window_ref) != (before.app_id, before.window_ref):
+            return note
+        return fresh
 
     async def _ended(self, kind: str, content: tuple[Mapping[str, Any], ...],
                      binding: tuple[int, int] | None) -> tuple[str, str | InstantStep]:

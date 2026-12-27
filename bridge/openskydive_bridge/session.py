@@ -9,7 +9,7 @@ import logging
 import sys
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -34,7 +34,7 @@ from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
-from .instant_agent import InstantAgent, LeftToTheAgent
+from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -502,11 +502,23 @@ class Session:
     async def _ready_for(self, step: InstantStep, current: Target | None) -> str | None:
         """Why the step may not go to the window found just before it, or None once that window is in front of its small one."""
         changed = instant_mod.target_matches(step.target, current, self._scope)
+        if changed is not None and current is not None:
+            return self._changed_window(step, current, changed)
         if changed is not None or current.small_window is None:
             return changed
         meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(self._show, BringsWindows)
         in_front = meant and await asyncio.to_thread(self._show.bring, current.window)
         return None if in_front else LeftToTheAgent("done.notInFront")
+
+    def _changed_window(self, step: InstantStep, current: Target, changed: Message) -> Message:
+        # The first Mac capture can add a sharing indicator to the driver's window list.
+        if step.seen is None or step.seen.place != 0 or changed.code != "done.windowsChanged":
+            return changed
+        if replace(step.target, mac_rows=current.mac_rows) != current:
+            return changed
+        intent = instant_mod.Intent(commands.ALL[step.action], step.cjk)
+        look = instant_mod.build_step(intent, target=current, scope=self._scope, platform=PLATFORM)
+        return Reobserve(look) if look is not None and look.turn is not None else changed
 
     async def _run_instant(
         self,
@@ -534,7 +546,7 @@ class Session:
                 return Message("done.windowUnread")
             if self._private:
                 return Message("done.privateNow")
-            return await self._ready_for(step, current)
+            return await self._ready_for(agent.current_step, current)
 
         def save_binding(app_id: int, window_ref: int) -> None:
             if (

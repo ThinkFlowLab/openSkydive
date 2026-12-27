@@ -504,3 +504,34 @@ async def test_target_change_after_a_wheel_turn_reports_that_attempt(monkeypatch
     assert len(browser.scrolled) == 1 and not said.planner.queries
     assert result.fields["summary"].code == "done.notMoved"
     await said.session.close()
+
+
+@pytest.mark.parametrize("rows", [(False, True), (True, False, False)])
+@pytest.mark.parametrize("change", ["badge", "title", "window", "count", "reference", "again"])
+async def test_mac_capture_rechecks_the_same_page_before_turning(monkeypatch, rows, change):
+    browser = Browser()
+    original = browser.windows[0]
+    extra = SimpleNamespace(app_id=5, window_ref=42, title="Sharing", app_is_foreground=True)
+
+    def target():
+        if not browser.pictures:
+            return CHROME
+        if change == "again" and browser.pictures > 1:
+            return CHROME
+        main = replace(CHROME, mac_rows=rows)
+        original.window_ref = 17 if change == "reference" else 9
+        browser.windows = [original if page else extra for page in rows]
+        return {
+            "title": replace(main, title="Other"),
+            "window": replace(main, window=8),
+            "count": replace(main, visible_count=2),
+        }.get(change, main)
+
+    said = Conversation(monkeypatch, "darwin", Desktop(browser), instant_target=target)
+    try:
+        await said.say("scroll down")
+        assert [ref for *_, ref in browser.scrolled] == ([9] if change == "badge" else [])
+        assert browser.lists == (2 if change in {"badge", "reference", "again"} else 1)
+        assert not said.planner.queries
+    finally:
+        await said.session.close()
