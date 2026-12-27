@@ -58,7 +58,8 @@ def _completed(entry: os.DirEntry[str]) -> int | None:
     if entry.name.startswith(".") or entry.name.casefold().endswith((".part", ".crdownload", ".download", ".tmp")):
         return None
     info = entry.stat(follow_symlinks=False)
-    if getattr(info, "st_file_attributes", 0) & windows_folders.SKIP_ATTRIBUTES:
+    attributes = getattr(info, "st_file_attributes", None)
+    if attributes and attributes & windows_folders.SKIP_ATTRIBUTES:
         return None
     return info.st_mtime_ns if stat.S_ISREG(info.st_mode) else None
 
@@ -95,6 +96,10 @@ def _reveal(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
     item = latest_download(folder, allowed)
     if item is None or not allowed():
         return False
+    return _select_item(platform, item, allowed)
+
+
+def _select_item(platform: str, item: Path, allowed: Callable[[], bool]) -> bool:
     if platform == "win32":
         return windows_folders.select_item(item, allowed)
     command = ["/usr/bin/open", "-R", str(item)] if platform == "darwin" else [
