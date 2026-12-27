@@ -121,6 +121,7 @@ async def task(folder, terminal, listed=True):
 @pytest.mark.parametrize("shows", SHOWS)
 async def test_in_the_models_own_code(tmp_path, name, terminal, shows):
     run = await task(tmp_path, terminal)
+    run.step.app_request = name
     for code in TASKS[name][0]:
         assert await go(run, showing(code, shows), name) is None
     assert run.questions == []
@@ -138,6 +139,7 @@ async def test_with_numbers_this_task_has_not_listed_every_step_runs_too(tmp_pat
     for number, called in ({1: "explorer", 3: "notepad", 11: "计算器"} if told else {}).items():
         run.step._apps.tell(number, called)  # noqa: SLF001
     run.step.reads_with(look)
+    run.step.app_request = name
     for code in TASKS[name][0]:
         assert await go(run, code, name) is None
     assert run.questions == []

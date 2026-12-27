@@ -4924,9 +4924,14 @@ data-chip: Collapse · K1
 - E1?
 + Continue?
 
-## ask.takeOver, panel
+## ask.closesWindow, panel
 (as before, but)
 - Continue?
++ E1 (this step may close a window)
+
+## ask.takeOver, panel
+(as before, but)
+- E1 (this step may close a window)
 + Take over your mouse and keyboard to E1?
 
 ## ask.takeOverPlain, panel
@@ -5170,10 +5175,17 @@ data-chip: Expand · K1
 + title: Continue?
 + Continue?
 
-## ask.takeOver, pill
+## ask.closesWindow, pill
 (as before, but)
 - title: Continue?
 - Continue?
++ title: E1 (this step may close a window)
++ E1 (this step may close a window)
+
+## ask.takeOver, pill
+(as before, but)
+- title: E1 (this step may close a window)
+- E1 (this step may close a window)
 + title: Take over your mouse and keyboard to E1?
 + Take over your mouse and keyboard to E1?
 

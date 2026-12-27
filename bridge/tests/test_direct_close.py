@@ -1,0 +1,85 @@
+import pytest
+
+from openskydive_bridge.authorizer import Authorizer
+
+from .test_harmless_asks import Run
+from .test_session import Overlay, Scripted
+
+CLOSE = 'computer.app("Calculator").close_window(window=0)'
+
+
+@pytest.mark.parametrize("words", [
+    "", "Check the total", "Do not close Calculator", "Type 'close Calculator'",
+    "Close Calendar", "Close Calculator if it is empty", "How do I close Calculator?",
+])
+async def test_only_the_users_instruction_counts(words: str) -> None:
+    run = Run()
+    run.step.app_request = words
+    assert await run.asked(CLOSE, "Close Calculator") == 1
+
+
+@pytest.mark.parametrize(("words", "code"), [
+    ("Close Calculator", CLOSE),
+    ("Please close Calculator.", CLOSE),
+    ("关闭计算器", 'computer.app("计算器").close_window(0)'),
+    ("Close Notepad", "computer.app(3).close_window(0)"),
+])
+async def test_requested_app(words: str, code: str) -> None:
+    run = Run()
+    await run.list_apps()
+    run.step.app_request = words
+    assert await run.asked(code) == 0
+    assert await run.asked(code) == 1
+
+
+@pytest.mark.parametrize("code", [
+    'computer.app("Notes").close_window(0)', "computer.app(77).close_window(0)",
+    "app.close_window(0)", "getattr(app, 'close_window')(0)", "for i in range(3): " + CLOSE,
+    CLOSE + "\n" + CLOSE, 'computer.app("Calculator").close_window(window=number)',
+    'computer.app("Calculator").close_window(0)\ncomputer.app("Notes").close_window(1)',
+])
+async def test_uncertain_or_multiple_targets(code: str) -> None:
+    run = Run()
+    run.step.app_request = "Close Calculator"
+    assert await run.asked(code) == 1
+    assert "close a window" in run.questions[0]
+
+
+async def test_stored_close_requires_consent_at_use() -> None:
+    run = Run()
+    assert await run.asked("finish = computer.app('Notes').close_window") == 1
+    assert await run.asked("finish(0)") == 1
+
+
+async def test_close_setting_and_other_risks() -> None:
+    run = Run(confirm=False)
+    assert await run.asked(CLOSE) == 0
+    run = Run()
+    run.step.app_request = "Close Calculator"
+    assert await run.asked(CLOSE, "Discard changes") == 1
+    assert await run.asked('print("close_window")') == 0
+
+
+@pytest.mark.parametrize(("words", "all_steps"), [("Close Calculator", True), ("Read the result", False)])
+async def test_skip_prevents_close(words: str, all_steps: bool) -> None:
+    answers = []
+
+    async def run(on_event: object, authorize: Authorizer) -> str:
+        answers.append(await authorize("Check the value", CLOSE))
+        return "Done"
+
+    overlay = Overlay(Scripted(run), confirm_all=all_steps)
+    await overlay.send("start", task="t1", text=words, mode="act")
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=False)
+    await overlay.until("done")
+    assert len(answers) == 1 and "Skip" in answers[0]
+
+
+async def test_preview_leaves_the_request_available_until_the_step_runs() -> None:
+    run = Run()
+    assert await run.step.asks("Tidy up", CLOSE)
+    run.step.app_request = "Close Calculator"
+    assert not await run.step.asks("Tidy up", CLOSE)
+    assert await run.asked(CLOSE) == 0
+    assert await run.step.asks("Tidy up", CLOSE)

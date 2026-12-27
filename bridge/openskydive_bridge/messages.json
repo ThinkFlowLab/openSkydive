@@ -222,6 +222,7 @@
   "ask": {
     "question": "{step}?",
     "goOn": "Continue?",
+    "closesWindow": "{step} (this step may close a window)",
     "takeOver": "Take over your mouse and keyboard to {step}?",
     "takeOverPlain": "Take over your mouse and keyboard?",
     "keysGoTo": "{question} The keys go to {app}, the app in front now.",
