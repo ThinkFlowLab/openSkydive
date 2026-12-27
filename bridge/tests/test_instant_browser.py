@@ -188,7 +188,8 @@ def test_the_linux_run_checks_the_model_fallback_and_a_single_window(platform: s
     assert [step.words for step in steps if not step.alone] == [step.words for step in STEPS[:-1]]
     for step in steps:
         intent = match(step.words)
-        assert step.asks_model == (intent is None or intent.action.startswith("scroll_"))
+        local_question = commands.question(step.words.casefold()) is not None
+        assert step.asks_model == (not local_question if intent is None else intent.action.startswith("scroll_"))
         if intent and step.asks_model:
             assert not faults(step, START, START, seen(START, model_calls=1))
             assert faults(step, START, START, seen(now(scroll=120), model_calls=1))
