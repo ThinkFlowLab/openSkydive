@@ -2,8 +2,8 @@
 
 "把计算器关掉" is an order for a window, not for the task. It is carried out here only when all three agree: the ear says
 that closing an app is all of the sentence (``only_close``), the whole sentence is such an order (``asked``), and this
-computer runs exactly one app of that name with exactly one window (``find_code``). With any of them missing nothing is
-closed here, and the sentence goes the way it always went.
+computer shows exactly one window of that name (``find_code``): the only window of one app, or of a folder. With any of
+them missing nothing is closed here, and the sentence goes the way it always went.
 
 ``close_window`` is the window's own normal close. What the app asks then ("save?") is the user's to answer.
 """
@@ -61,6 +61,9 @@ _POLITE_ZH = re.compile(r"你?(?:能不能|可不可以|可以|能)\s*(?:帮我|
 _NO_NAME = re.compile(r"把|将|别|不|甭|勿|怎么|干嘛|为什么|其他|就|\b(?:not|never|don't|and|then|what|you|it)\b", re.IGNORECASE)
 _NO_APP = frozenset(("掉", "给", "上", "下", "了", "一下", "机", "吧", "它", "他", "她", "这个", "那个", "这", "那", "窗口", "任务", "这个任务",
                      "当前任务", "全部", "所有", "it", "this", "that", "them", "down", "everything", "all", "task", "job", "work", "window"))
+# "下载文件夹", "Downloads folder", "下载窗口" as ``plain`` leaves them: what can name a folder. Without such a word "关闭下载"
+# may mean the downloading, "关闭此电脑" the computer.
+_FOLDER = re.compile(r"(.+?)(?:的?(?:文件夹|窗口|folder|window))+")
 _QUITS = re.compile(r"退出|退了|\b(?:quit|exit)\b", re.IGNORECASE)
 
 
@@ -114,49 +117,98 @@ class Found:
     app: str = ""  # its name as this computer shows it
     app_id: int = 0
     window: int = 0
+    folder: str = ""  # the name of the folder it shows, when a folder was named
+
+    @property
+    def name(self) -> str:
+        """What the user is told was closed."""
+        return self.folder or self.app
 
 
-def find_code(names: tuple[str, ...], meant: str = "") -> str:
-    """Reads the running apps' names and, of the one named, its windows. Does nothing to any of them."""
-    return f"""import time
-names, meant = {names!r}, {plain(meant)!r}
+# Runs in the driver. ``names``: the user's words for one window; ``meant``: the name that a model gives it.
+_FIND = """import re, time
 def plain(name):
     return ''.join(str(name).casefold().split())
 apps = [a for a in computer.list_apps() if a.is_running]
 def shown(wanted):
     rows = [a for a in apps if any(plain(n) in wanted for n in (a.display_name, *(a.aliases or ())))]
-    return sorted({{str(a.display_name) for a in rows if not plain(a.display_name).startswith('openskydive')}})
-said = shown(names)
-found = said or shown([meant] if meant else [])
-if not found:
-    print({MARK!r}, repr(('none', '', 0, 0)))
-elif len(found) > 1:
-    print({MARK!r}, repr(('several', '', 0, 0)))
-elif not said:
-    print({MARK!r}, repr(('meant', found[0], 0, 0)))
-else:
+    return sorted({str(a.display_name) for a in rows if not plain(a.display_name).startswith('openskydive')})
+def windows_of(app):
     for last in (False, True):
-        cat = computer.list_windows(app_name=found[0])
+        cat = computer.list_windows(app_name=app)
         if last or (cat.windows and not cat.stop_reasons):
-            break
+            return cat
         time.sleep(0.1)
-    if len(cat.windows) == 1 and not cat.stop_reasons:
-        row = cat.windows[0]
-        print({MARK!r}, repr(('one', found[0], row.app_id, row.window_ref)))
-    else:
-        print({MARK!r}, repr(('several', found[0], 0, 0)))"""
+def folder_names(title, app):
+    # The title is the folder's name or, as a setting of File Explorer, its path. Newer versions put their own name behind it.
+    title = title.removesuffix(' - ' + app)
+    if not re.match(r'[A-Za-z]:\\\\|\\\\\\\\', title):
+        return [title]
+    names = [title.rstrip('\\\\').rpartition('\\\\')[2]]
+    import ctypes
+    from ctypes import wintypes
+    if title[1] == ':' and ctypes.WinDLL('kernel32').GetDriveTypeW(title[:3]) != 4:  # a network drive may not answer
+        # "D:\\\\Downloads" is shown as "下载": the name that Windows gives the folder in its own language.
+        class Info(ctypes.Structure):
+            _fields_ = [('icon', wintypes.HANDLE), ('index', ctypes.c_int), ('attributes', wintypes.DWORD),
+                        ('name', wintypes.WCHAR * 260), ('type', wintypes.WCHAR * 80)]
+        ask = ctypes.WinDLL('shell32').SHGetFileInfoW
+        ask.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(Info), wintypes.UINT, wintypes.UINT]
+        ask.restype = ctypes.c_void_p
+        info = Info()
+        if ask(title, 0, ctypes.byref(info), ctypes.sizeof(info), 0x200):
+            names.insert(0, info.name)
+    return names
+def find():
+    said = shown(names)
+    if len(said) > 1:
+        return ('several', '', 0, 0)
+    if said:
+        cat = windows_of(said[0])
+        if len(cat.windows) == 1 and not cat.stop_reasons:
+            return ('one', said[0], cat.windows[0].app_id, cat.windows[0].window_ref)
+        return ('several', said[0], 0, 0)
+    # A folder's window is File Explorer's: "explorer" in every language. Other apps' titles are not looked at: a web page
+    # chooses its own.
+    exact, near, unsure = [], False, False
+    for app in shown(['explorer']) if folders else ():
+        cat = windows_of(app)
+        unsure = unsure or bool(cat.stop_reasons)
+        for row in cat.windows:
+            shows = folder_names(str(row.title or ''), app)
+            if any(plain(n) in folders for n in shows):
+                exact.append(('one', app, row.app_id, row.window_ref, shows[0]))
+            near = near or any(f in plain(n) for f in folders for n in shows)  # with other tabs, or a longer name
+    if len(exact) == 1 and not unsure:
+        return exact[0]
+    if exact or near or unsure:
+        return ('several', '', 0, 0)
+    also = shown([meant]) if meant else []
+    return ('several', '', 0, 0) if len(also) > 1 else ('meant', also[0], 0, 0) if also else ('none', '', 0, 0)
+"""
+
+
+def find_code(names: tuple[str, ...], meant: str = "") -> str:
+    """Which one window these words name: an app's only window or, when no app has the name, a folder's. Reads names and
+    titles, prints no title but the folder's own, and does nothing to any window."""
+    folders = tuple(dict.fromkeys(m[1] for n in names if (m := _FOLDER.fullmatch(n))))
+    return (f"names, folders, meant = {names!r}, {folders + names if folders else ()!r}, {plain(meant)!r}\n{_FIND}"
+            f"print({MARK!r}, repr(find()))")
 
 
 def close_code(found: Found) -> str:
-    """Asks that window to close, once, and looks whether the app still shows one."""
+    """Asks that window to close, once, and looks whether it is gone: for an app, whether it shows any window (one that
+    asks whether to save is new); File Explorer may well show other folders."""
+    left = f"[w for w in cat.windows if w.window_ref == {int(found.window)}]" if found.folder else "cat.windows"
     return f"""import time
 computer.app({int(found.app_id)}).close_window({int(found.window)})
 for look in range(8):
     cat = computer.list_windows(app_name={found.app!r})
-    if not cat.windows and not cat.stop_reasons:
+    left = {left}
+    if not left and not cat.stop_reasons:
         break
     time.sleep(0.15)
-print({MARK!r}, repr('closed' if not cat.windows and not cat.stop_reasons else 'still_open' if cat.windows else 'unsure'))"""
+print({MARK!r}, repr('closed' if not left and not cat.stop_reasons else 'still_open' if left else 'unsure'))"""
 
 
 def _printed(result: Mapping) -> str:
@@ -171,8 +223,8 @@ def _printed(result: Mapping) -> str:
 def found_in(result: Mapping) -> Found:
     """``UNKNOWN`` for anything that does not say so."""
     try:
-        what, app, app_id, window = ast.literal_eval(_printed(result))
-        found = Found(str(what), str(app), int(app_id), int(window))
+        what, app, app_id, window, *folder = ast.literal_eval(_printed(result))
+        found = Found(str(what), str(app), int(app_id), int(window), *map(str, folder))
     except (ValueError, SyntaxError, TypeError):
         return Found(UNKNOWN)
     return found if found.what in (ONE, SEVERAL, MEANT, NONE) else Found(UNKNOWN)

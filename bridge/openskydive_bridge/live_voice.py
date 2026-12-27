@@ -2894,7 +2894,7 @@ class LiveVoice:
                 self._hands.pause()
         self._mark("live_window_closed", turn=turn.n, came=came, ms=round(1000 * (self._clock() - since)))
         note = {close_app.CLOSED: "windowClosed", close_app.NOT_SENT: "windowNotClosed"}.get(came, "windowStillOpen")
-        self._alert(_in_words(Message("voiceSaid." + note + ("Paused" if self._stays_paused() else ""), name=found.app), heard))
+        self._alert(_in_words(Message("voiceSaid." + note + ("Paused" if self._stays_paused() else ""), name=found.name), heard))
 
     async def _after_the_first(self, turn: _Turn, event: LiveEvent) -> None:
         """A second call. A change, a request, a pause or a stop in the user's words cancels a yes that waits, and so does

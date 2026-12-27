@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 import io
+import sys
 from types import SimpleNamespace as Row
 
 import pytest
@@ -87,6 +88,84 @@ def test_the_window_is_asked_to_close_once(stays, came, monkeypatch):
     monkeypatch.setattr("time.sleep", lambda _: None)
     computer = Computer({"计算器": [3]}, stays)
     assert close_app.came_of(ran(close_app.close_code(close_app.Found("one", "计算器", 7, 3)), computer)) == came
+    assert computer.closed == [(7, 3)]
+
+
+# --- a folder, by the title of its File Explorer window ----------------------------------------------------------------
+class Explorer:
+    """File Explorer (its name follows the display language, its process name does not) beside other apps."""
+
+    def __init__(self, titles, others=(), name="文件资源管理器", stays=False):
+        self.titles, self.others, self.name, self.stays, self.closed, self.listed = dict(titles), others, name, stays, [], []
+
+    def list_apps(self):
+        return [Row(display_name=self.name, aliases=("explorer",), is_running=True),
+                *(Row(display_name=n, aliases=(), is_running=True) for n in self.others)]
+
+    def list_windows(self, app_name):
+        self.listed.append(app_name)
+        titles = {1: "Program Manager", **self.titles} if app_name == self.name else {90: "下载"}
+        return Row(windows=[Row(app_id=7, window_ref=ref, title=t) for ref, t in titles.items()], stop_reasons=[])
+
+    def app(self, app_id):
+        def close_window(ref):
+            self.closed.append((app_id, ref))
+            if not self.stays:
+                del self.titles[ref]
+        return Row(close_window=close_window)
+
+
+def folder(said, computer, meant=""):
+    return close_app.found_in(ran(close_app.find_code(close_app.asked(said), meant), computer))
+
+
+@pytest.mark.parametrize("said, title", [
+    ("关闭下载文件夹", "下载"), ("把下载文件夹关掉", "下载"), ("关闭下载的文件夹", "下载"), ("关闭下载窗口", "下载"),
+    ("关闭下载文件夹窗口", "下载"), ("Close the Downloads folder.", "Downloads"), ("close the downloads window", "Downloads"),
+    ("关闭下载文件夹", "下载 - 文件资源管理器"), ("Close the Downloads folder.", r"D:\Downloads"),
+    ("Close the Downloads folder.", r"\\server\share\Downloads"), ("关闭报表文件夹", r"E:\工作\报表")])
+def test_a_folder_is_found_by_the_title_of_its_window(said, title):
+    found = folder(said, Explorer({3: title, 4: "图片"}))
+    assert (found.what, found.app_id, found.window) == ("one", 7, 3)
+    assert found.name.casefold() in ("下载", "downloads", "报表")  # what the user is told was closed
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows names its folders")
+def test_a_window_titled_with_its_path_is_found_by_the_name_windows_shows(tmp_path):
+    """File Explorer can be set to show the whole path: "D:\\Downloads" is the folder that Windows shows as 下载."""
+    place = tmp_path / "Downloads"
+    place.mkdir()
+    (place / "desktop.ini").write_text("[.ShellClassInfo]\nLocalizedResourceName=下载\n", encoding="utf-16")
+    import ctypes
+    ctypes.windll.kernel32.SetFileAttributesW(str(place), 1)  # read-only: Windows looks into desktop.ini
+    assert folder("关闭下载文件夹", Explorer({3: str(place)})).window == 3
+
+
+@pytest.mark.parametrize("said, titles, others, what", [
+    ("关闭下载文件夹", {3: "下载", 5: r"D:\下载"}, (), "several"),  # two of that name
+    ("关闭下载文件夹", {3: "下载 和另外 1 个标签页 - 文件资源管理器"}, (), "several"),  # it would close the other tab too
+    ("关闭下载文件夹", {3: "下载资料"}, (), "several"), ("关闭下载文件夹", {3: "图片"}, (), "none"),
+    ("关闭下载文件夹", {}, ("浏览器",), "none"),  # another app's window titled 下载
+    ("关闭下载", {3: "下载"}, (), "none"),  # may be the downloading that is meant
+    ("关闭此电脑", {3: "此电脑"}, (), "none"),  # or the computer
+    ("关闭微信窗口", {3: "微信"}, ("微信",), "one")])
+def test_any_other_folder_window_is_not_closed_at_once(said, titles, others, what):
+    computer = Explorer(titles, others)
+    found = folder(said, computer)
+    assert found.what == what and found.window != 3 and not computer.closed
+
+
+def test_naming_an_app_looks_at_no_folder():
+    computer = Explorer({3: "微信"}, ("微信",))
+    folder("关闭微信窗口", computer)
+    assert computer.listed == ["微信"]
+
+
+@pytest.mark.parametrize("stays, came", [(False, "closed"), (True, "still_open")])
+def test_a_folder_is_closed_once_its_own_window_is_gone(stays, came, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    computer = Explorer({3: "下载", 4: "图片"}, stays=stays)
+    assert close_app.came_of(ran(close_app.close_code(folder("关闭下载文件夹", computer)), computer)) == came
     assert computer.closed == [(7, 3)]
 
 
@@ -461,4 +540,13 @@ async def test_where_the_gate_would_not_let_it_nothing_is_closed(how):
         app.session._confirm_all = True
     await says(app)
     assert desk.closes == 0
+    await app.session.close()
+
+
+async def test_a_folder_said_aloud_is_closed_beside_the_task_and_named():
+    desk = Desk(found=("one", "文件资源管理器", 7, 3, "下载"))
+    app = await app_with(desk)
+    await says(app, "关闭下载文件夹")
+    assert desk.closes == 1 and app.session._running()
+    assert told(app)[-1] == "已关闭下载"
     await app.session.close()

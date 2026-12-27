@@ -136,8 +136,9 @@ Every change to cloud voice is checked against this rule.
   paused or none is there, and neither ends nor queues anything. It does so only when the ear says closing is all you
   asked, your whole sentence is such an order, and exactly one open window of one running app has that name; every other
   sentence goes the usual way ("别关计算器" closes nothing, "把计算器关了，然后别做了" pauses the task). The computer looks the name up
-  itself: no list of apps is sent. A running task waits meanwhile, its step under way gets 1.5 seconds to end, its model
-  is told that you closed a window (not which), and it goes on by itself; a paused one stays paused. Where the app may
+  itself: no list of apps is sent. On Windows "关闭下载文件夹" or "close the Downloads window" closes that folder the same way,
+  when exactly one File Explorer window shows it and no app has the name; a window with more tabs goes to the task's model.
+  A running task waits meanwhile, its step under way gets 1.5 seconds to end, its model is told that you closed a window (not which), and it goes on by itself; a paused one stays paused. Where the app may
   be asking whether to save, the task stays paused and the answer is yours. Pause, Stop, Private mode, or speaking again
   before the window is asked to close calls it off. With Ask before every action on, or outside Act mode, the task's
   model gets the request instead. Not on Linux. On macOS "quit" goes to the model too: closing a window does not quit an app.
