@@ -15,7 +15,7 @@ Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 000
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned driver preserves both Linux names and passes the desktop locale.
-Test: tests/unit_tests/test_linux_running_app_names.py passed 31 cases. Seven reproduced the mixed-class collision.
+Test: tests/unit_tests/test_linux_running_app_names.py passed 34 cases. Ten reproduced class collisions.
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
 index 9313b2c..4ee8536 100644
@@ -41,7 +41,7 @@ index 9313b2c..4ee8536 100644
          # process itself, but stdio's default environment only carries OS basics,
          # so an exported knob would never reach the server. Explicit config.env
 diff --git a/computer_use_engine/native/query/directory.py b/computer_use_engine/native/query/directory.py
-index 31a80f6..54330ab 100644
+index 31a80f6..4fff689 100644
 --- a/computer_use_engine/native/query/directory.py
 +++ b/computer_use_engine/native/query/directory.py
 @@ -12,6 +12,7 @@ from enum import Enum
@@ -52,15 +52,18 @@ index 31a80f6..54330ab 100644
  WINDOWS_APPLICATION_LOOKUP = "nativeWindowsApplicationLookup"
 
 
-@@ -125,6 +126,12 @@ def select_application(directory, selector, *, allow_catalogue_lookup=False):
+@@ -125,6 +126,15 @@ def select_application(directory, selector, *, allow_catalogue_lookup=False):
              if any(value.casefold() == name for value in [item["displayName"], *item.get("aliases", [])]):
                  matches.append(item)
      active = [item for item in matches if item["isRunning"]]
 +    if directory.get("platform") == "linux" and len(active) == 1:
 +        # A browser with web apps can report a class that is not an alias of the whole process.
-+        key = "x11.wm-class:" + name
-+        if any(item["isRunning"] and item["id"] != active[0]["id"]
-+               and any(value.casefold() == key for value in item.get("matchKeys", ())) for item in entries):
++        prefix = "x11.wm-class:"
++        if any(
++            key.startswith(prefix) and key.removeprefix(prefix).strip().casefold() == name
++            for item in entries if item["isRunning"] and item["id"] != active[0]["id"]
++            for key in item.get("matchKeys", ())
++        ):
 +            _refuse("ambiguous_target", "Another running application reports this X11 class.", "application")
      matches = active or matches
      if directory["stopReasons"]:
@@ -269,10 +272,10 @@ index 268e4f6..6eba6dd 100644
      def validate(self, ctx=None):
 diff --git a/tests/unit_tests/test_linux_running_app_names.py b/tests/unit_tests/test_linux_running_app_names.py
 new file mode 100644
-index 0000000..68ae1c1
+index 0000000..4604f56
 --- /dev/null
 +++ b/tests/unit_tests/test_linux_running_app_names.py
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,277 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""On Linux a running application also has the names of the installed entry whose program it runs."""
@@ -540,4 +543,13 @@ index 0000000..68ae1c1
 +    directory = accessible_directory(monkeypatch, {7: "Work", 8: "Editor-dev"}, windows)
 +    with pytest.raises(ComputerUseError) as raised:
 +        select_application(directory, "Editor-dev")
++    assert raised.value.code == "ambiguous_target"
++
++
++@pytest.mark.parametrize("padded", ["Editor-dev ", " Editor-dev", "\tEditor-DEV "])
++def test_an_x11_key_must_collide_after_selector_trimming(monkeypatch, padded):
++    windows = [window(7, padded, padded), window(8, "Editor-dev", "Editor-dev")]
++    directory = accessible_directory(monkeypatch, {7: "Work", 8: "Editor-dev"}, windows)
++    with pytest.raises(ComputerUseError) as raised:
++        select_application(directory, padded)
 +    assert raised.value.code == "ambiguous_target"
