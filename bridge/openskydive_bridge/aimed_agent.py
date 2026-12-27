@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import re
 from dataclasses import replace
 
@@ -9,7 +10,7 @@ from .agent_port import OnEvent
 from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
 from .code_loop import Cut, limited
 from .commands.aimed import Aimed
-from .controls import Control, controls
+from .controls import Control, controls, is_whole
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text
@@ -43,6 +44,10 @@ class AimedAgent(InstantAgent):
             raise WindowNotFound("unsure")
         seen = await self._look(step.code)
         found = command.find(seen, heard["name"], command.kind(heard))
+        if os.environ.get("GITHUB_ACTIONS") and os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true":
+            self._run_log.mark("fixture_match", whole=is_whole(seen), size=len(seen), counts=[
+                [c.number, c.kind, c.enabled, c.on] for c in controls(seen) if c.name in {"Count up","Gift wrap","Rush order"}],
+                partial="partial" in seen, unavailable="unavailable" in seen)
         read_from = _READ_FROM.search(seen)
         self._run_log.mark("instant_looked", found=found is not None)
         if found is None or read_from is None:
@@ -105,6 +110,9 @@ class AimedAgent(InstantAgent):
     async def _now(self) -> Control | None:
         """The control as the app shows it now; None when it is gone or could not be read."""
         seen = await self._look(element_read_code(self._app, self._control.number))
+        if os.environ.get("GITHUB_ACTIONS") and os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true":
+            self._run_log.mark("fixture_element", number=self._control.number, size=len(seen),
+                counts=[[c.number, c.kind, c.name == self._control.name, c.on] for c in controls(seen)][:6])
         return next((one for one in controls(seen) if one.number == self._control.number), None)
 
     async def _look(self, code: str) -> str:
