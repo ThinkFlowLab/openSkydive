@@ -189,7 +189,7 @@ class MediaAgent(PreviewAgent):
         return self._request.result
 
 
-class ThemeAgent(LocalAgent):
+class ThemeAgent(PreviewAgent):
     def __init__(self, dark: bool, chinese: bool, change: Appearance, epoch: Callable[[], int | None], preview: CommandPreview) -> None:
         self._dark, self._chinese, self._change, self._epoch, self._preview = dark, chinese, change, epoch, preview
 
