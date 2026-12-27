@@ -1,0 +1,415 @@
+What: on Windows an app that is not running is found faster by its name.
+  The names, ids and programs of the installed apps are read together, once when the worker starts and again when they
+  are asked for and older than 60 seconds. Before, one opening read the whole list of installed apps up to three times.
+  A match is checked against the system before it is used: an app that was removed or changed since is not started from
+  the list, and a name that matches nothing is looked for in a new list, so an app installed a moment ago is found.
+  Not seen for up to 60 seconds: a second app of a name that one app already had when the list was read.
+Default behaviour changed: yes, on Windows only.
+Systems: Windows. The macOS and Linux drivers are unchanged.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0069)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
+Upstream: TODO
+Remove when: the pinned commit keeps a list of the installed apps.
+Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/LaunchNameTests.cs
+
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+index 88114699140ad479c9c94eccc976f9d522c1c053..2c3494cba695334842c20923d0c49295417ca5f3 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+@@ -22,6 +22,7 @@ namespace ComputerUse.Windows
+         {
+             this.session = session;
+             this.store = store;
++            NativeApplicationShell.Prepare();
+         }
+ 
+         string Retain(NativeApplicationEntry entry)
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+index de1702d3c75fee888e39f3f5e05f4090e52d717c..f21941cab50b08a56c47edadf55df73d8ebf8af4 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+@@ -33,6 +33,10 @@ namespace ComputerUse.Windows
+     internal static class NativeApplicationShell
+     {
+         const string AppsFolder = "shell:AppsFolder";
++        static readonly NativeLaunchTable Names =
++            new NativeLaunchTable(NativeAppsFolder.Read, NativeAppsFolder.Current, () => Wire.Now);
++
++        internal static void Prepare() { Names.Prepare(); }
+ 
+         internal static bool Same(string left, string right)
+         {
+@@ -101,15 +105,6 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
+-        static bool ExecutableName(string executable, string selector)
+-        {
+-            if (String.IsNullOrEmpty(executable))
+-                return false;
+-            string name = Path.GetFileName(executable);
+-            return Same(Path.GetExtension(name), ".exe") &&
+-                   (Same(name, selector) || Same(Path.GetFileNameWithoutExtension(name), selector));
+-        }
+-
+         static XmlDocument ReadPackageManifest(string path)
+         {
+             try
+@@ -135,9 +130,9 @@ namespace ComputerUse.Windows
+             {
+                 if (!Same(app.GetAttribute("Id"), application))
+                     continue;
+-                return ExecutableName(app.GetAttribute("Executable"), selector) ||
++                return NativeLaunchName.Program(app.GetAttribute("Executable"), selector) ||
+                        app.SelectNodes(".//*[local-name()='ExecutionAlias']").Cast<XmlElement>()
+-                          .Any(alias => ExecutableName(alias.GetAttribute("Alias"), selector));
++                          .Any(alias => NativeLaunchName.Program(alias.GetAttribute("Alias"), selector));
+             }
+             return false;
+         }
+@@ -170,6 +165,23 @@ namespace ComputerUse.Windows
+             return matches.Values.ToArray();
+         }
+ 
++        static NativeApplicationEntry[] Entries(IEnumerable<NativeLaunchName> names)
++        {
++            return names.Select(item => new NativeApplicationEntry(item.Name, item.Id, ExecutablePath(item.Target)))
++                        .OrderBy(entry => entry.Name).ThenBy(entry => entry.ShellId).ToArray();
++        }
++
++        // The entries that the table has for this ID, name or program. None sends Find to Windows itself.
++        static NativeApplicationEntry[] Known(string selector, Request request)
++        {
++            try
++            {
++                var names = Names.Match(item => item.HasId(selector) || item.Named(selector), () => CheckLookup(request), false);
++                return Entries(names.Any(item => item.HasId(selector)) ? names.Where(item => item.HasId(selector)) : names);
++            }
++            catch (COMException) { return new NativeApplicationEntry[0]; }
++        }
++
+         internal static NativeApplicationEntry[] Find(string selector, Request request)
+         {
+             CheckLookup(request);
+@@ -177,6 +189,9 @@ namespace ComputerUse.Windows
+             if (path != null)
+                 return File.Exists(path) ? new[] { new NativeApplicationEntry(Path.GetFileNameWithoutExtension(path), null, path) }
+                                          : new NativeApplicationEntry[0];
++            var known = Known(selector, request);
++            if (known.Length > 0)
++                return known;
+ 
+             object shell = null, folder = null, items = null;
+             try
+@@ -204,7 +219,7 @@ namespace ComputerUse.Windows
+                         var entry = Entry(raw, name, id);
+                         if (Same(id, selector))
+                             return new[] { entry };
+-                        if (Same(name, selector) || ExecutableName(entry.Executable, selector))
++                        if (Same(name, selector) || NativeLaunchName.Program(entry.Executable, selector))
+                             matches[id] = entry;
+                         else if (matches.Count == 0 && id.IndexOf('!') >= 0)
+                         {
+@@ -242,13 +257,7 @@ namespace ComputerUse.Windows
+             CheckLookup(request);
+             try
+             {
+-                var entries = new List<NativeApplicationEntry>();
+-                foreach (var item in NativeLaunchName.WithPart(part, NativeAppsFolder.Read(() => CheckLookup(request))))
+-                {
+-                    CheckLookup(request);
+-                    entries.Add(new NativeApplicationEntry(item.Name, item.Id, ExecutablePath(NativeAppsFolder.Target(item.Id))));
+-                }
+-                return entries.OrderBy(entry => entry.Name).ThenBy(entry => entry.ShellId).ToArray();
++                return Entries(Names.Match(item => item.HasPart(part), () => CheckLookup(request), true));
+             }
+             catch (COMException error)
+             {
+diff --git a/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
+index 5eb6f2fe2a1f2741ab9681d61af166ed893916fd..209357bdf4d5b3fa895d063ed1a050ec412af510 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
+@@ -4,19 +4,109 @@ using System;
+ using System.Collections.Generic;
+ using System.Linq;
+ using System.Runtime.InteropServices;
++using System.Threading;
+ 
+ namespace ComputerUse.Windows
+ {
+     internal struct NativeLaunchName
+     {
+-        internal readonly string Name, Id;
+-        internal NativeLaunchName(string name, string id) { Name = name; Id = id; }
++        internal readonly string Name, Id, Target;
++        internal NativeLaunchName(string name, string id, string target = null) { Name = name; Id = id; Target = target; }
+ 
+-        // Each entry once, by its ID.
+-        internal static NativeLaunchName[] WithPart(string part, NativeLaunchName[] names)
++        internal bool HasPart(string part) { return Name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0; }
++
++        internal bool HasId(string id) { return String.Equals(Id, id, StringComparison.OrdinalIgnoreCase); }
++
++        // The name in the Start menu or the file name of the program, with or without its extension.
++        internal bool Named(string selector)
++        {
++            return String.Equals(Name, selector, StringComparison.OrdinalIgnoreCase) || Program(Target, selector);
++        }
++
++        internal static bool Program(string executable, string selector)
++        {
++            if (String.IsNullOrEmpty(executable))
++                return false;
++            string name = executable.Substring(executable.LastIndexOfAny(new[] { '\\', '/' }) + 1);
++            return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
++                   (String.Equals(name, selector, StringComparison.OrdinalIgnoreCase) ||
++                    String.Equals(name.Substring(0, name.Length - 4), selector, StringComparison.OrdinalIgnoreCase));
++        }
++    }
++
++    // The Start menu's entries, read once and kept for a short time, so that a lookup by name does not read
++    // them all again. Nothing opens on the table's word alone: an entry that it gives is checked against
++    // Windows first, and a name that it does not have is looked up in Windows.
++    internal sealed class NativeLaunchTable
++    {
++        internal const double KeepMs = 60000;
++        readonly Func<Action, NativeLaunchName[]> read;
++        readonly Func<NativeLaunchName, bool> current;
++        readonly Func<double> now;
++        readonly object reading = new object();
++        NativeLaunchName[] held;
++        double since;
++
++        internal NativeLaunchTable(Func<Action, NativeLaunchName[]> read, Func<NativeLaunchName, bool> current, Func<double> now)
++        {
++            this.read = read;
++            this.current = current;
++            this.now = now;
++        }
++
++        // Reads the entries before the first lookup needs them. A failure is left to that lookup.
++        internal void Prepare()
++        {
++            var thread = new Thread(() => {
++                try { Names(() => { }, false); }
++                catch (Exception) { }
++            });
++            thread.IsBackground = true;
++            thread.Start();
++        }
++
++        // The entries that match, each ID once. None can mean that the table is older than the entry:
++        // `renew` then reads the entries again, for a caller with no other way to look.
++        internal NativeLaunchName[] Match(Func<NativeLaunchName, bool> wanted, Action check, bool renew)
++        {
++            double asked = now();
++            var found = Once(Names(check, false).Where(wanted));
++            bool changed = !found.All(current);
++            if (!changed && found.Length > 0)
++                return found;
++            bool old;
++            lock (reading)
++                old = since < asked;
++            if (old && (renew || changed))
++                return Once(Names(check, true).Where(wanted));
++            return changed ? new NativeLaunchName[0] : found;
++        }
++
++        static NativeLaunchName[] Once(IEnumerable<NativeLaunchName> names)
+         {
+-            return names.Where(item => item.Name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0)
+-                        .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase).Select(same => same.Last()).ToArray();
++            return names.GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase).Select(same => same.Last()).ToArray();
++        }
++
++        // A lookup during a read waits for that read, within its own limits.
++        NativeLaunchName[] Names(Action check, bool again)
++        {
++            while (!Monitor.TryEnter(reading, 20))
++                check();
++            try
++            {
++                if (again || held == null || now() - since >= KeepMs)
++                {
++                    held = null;
++                    double start = now();
++                    held = read(check);
++                    since = start;
++                }
++                return held;
++            }
++            finally
++            {
++                Monitor.Exit(reading);
++            }
+         }
+     }
+ 
+@@ -28,6 +118,8 @@ namespace ComputerUse.Windows
+         const uint Folders = 0x20, NonFolders = 0x40, DisplayName = 0, ParsingName = 0x8001, // SHCONTF_*, SHGDN_*
+                    ParentParsingName = 0x80018001; // SIGDN_PARENTRELATIVEPARSING
+ 
++        const string TargetPath = "System.Link.TargetParsingPath";
++
+         internal static NativeLaunchName[] Read(Action check)
+         {
+             IntPtr root = IntPtr.Zero;
+@@ -35,11 +127,13 @@ namespace ComputerUse.Windows
+             IEnumIDList items = null;
+             try
+             {
+-                Guid id = AppsFolder, type = typeof(IShellFolder).GUID;
++                Guid id = AppsFolder, type = typeof(IShellFolder2).GUID;
+                 Check(SHGetKnownFolderIDList(ref id, 0, IntPtr.Zero, out root));
+                 Check(SHBindToObject(IntPtr.Zero, root, IntPtr.Zero, ref type, out raw));
+-                var folder = (IShellFolder)raw;
++                var folder = (IShellFolder2)raw;
+                 Check(folder.EnumObjects(IntPtr.Zero, Folders | NonFolders, out items));
++                PropertyKey target;
++                Check(PSGetPropertyKeyFromName(TargetPath, out target));
+                 var names = new List<NativeLaunchName>();
+                 while (items != null)
+                 {
+@@ -54,7 +148,7 @@ namespace ComputerUse.Windows
+                     {
+                         string name = Text(folder, item, DisplayName), parsing = Text(folder, item, ParsingName);
+                         if (!String.IsNullOrWhiteSpace(name) && !String.IsNullOrWhiteSpace(parsing))
+-                            names.Add(new NativeLaunchName(name, parsing));
++                            names.Add(new NativeLaunchName(name, parsing, Target(folder, item, ref target)));
+                     }
+                     finally
+                     {
+@@ -73,23 +167,38 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
+-        // The program that an entry's shortcut starts; null when it tells none or the entry is gone.
+-        internal static string Target(string id)
++        internal static bool Current(NativeLaunchName entry)
++        {
++            string target;
++            return Find(entry.Id, out target) && String.Equals(target, entry.Target, StringComparison.OrdinalIgnoreCase);
++        }
++
++        static string Target(IShellFolder2 folder, IntPtr item, ref PropertyKey key)
++        {
++            object value;
++            return folder.GetDetailsEx(item, ref key, out value) < 0 ? null : value as string;
++        }
++
++        // Whether the entry is there, and the program that its shortcut starts; null when it tells none.
++        static bool Find(string id, out string target)
+         {
++            target = null;
+             Guid type = typeof(IShellItem2).GUID;
+             object raw;
+             if (SHCreateItemFromParsingName(@"shell:AppsFolder\" + id, IntPtr.Zero, ref type, out raw) < 0 || raw == null)
+-                return null;
++                return false;
+             try
+             {
+                 var item = (IShellItem2)raw;
+                 string parsing = Text(item, ParentParsingName);
+                 if (!String.Equals(parsing, id, StringComparison.OrdinalIgnoreCase))
+-                    return null;
++                    return false;
+                 PropertyKey key;
+                 IntPtr value;
+-                return PSGetPropertyKeyFromName("System.Link.TargetParsingPath", out key) >= 0 &&
+-                       item.GetString(ref key, out value) >= 0 ? Take(value) : null;
++                if (PSGetPropertyKeyFromName(TargetPath, out key) >= 0 &&
++                    item.GetString(ref key, out value) >= 0)
++                    target = Take(value);
++                return true;
+             }
+             finally
+             {
+@@ -115,7 +224,7 @@ namespace ComputerUse.Windows
+             finally { Marshal.FreeCoTaskMem(value); }
+         }
+ 
+-        static string Text(IShellFolder folder, IntPtr item, uint kind)
++        static string Text(IShellFolder2 folder, IntPtr item, uint kind)
+         {
+             ShellText text;
+             IntPtr value;
+@@ -128,8 +237,8 @@ namespace ComputerUse.Windows
+         [StructLayout(LayoutKind.Sequential, Size = 272)]
+         struct ShellText { long first; }
+ 
+-        [ComImport, Guid("000214E6-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+-        interface IShellFolder
++        [ComImport, Guid("93F2F68C-1D1B-11D3-A30E-00C04F79ABD1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        interface IShellFolder2
+         {
+             void ParseDisplayName();
+             [PreserveSig] int EnumObjects(IntPtr window, uint flags, out IEnumIDList items);
+@@ -140,6 +249,12 @@ namespace ComputerUse.Windows
+             void GetAttributesOf();
+             void GetUIObjectOf();
+             [PreserveSig] int GetDisplayNameOf(IntPtr item, uint flags, out ShellText name);
++            void SetNameOf();
++            void GetDefaultSearchGUID();
++            void EnumSearches();
++            void GetDefaultColumn();
++            void GetDefaultColumnState();
++            [PreserveSig] int GetDetailsEx(IntPtr item, ref PropertyKey key, [MarshalAs(UnmanagedType.Struct)] out object value);
+         }
+ 
+         [ComImport, Guid("000214F2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+diff --git a/tests/native/windows/LaunchNameTests.cs b/tests/native/windows/LaunchNameTests.cs
+index 593f0d9882b6c2b2d1844e9a9fde65030d67193d..fc2c683fd3d85d920de194b400ad6ef9800525ce 100644
+--- a/tests/native/windows/LaunchNameTests.cs
++++ b/tests/native/windows/LaunchNameTests.cs
+@@ -1,6 +1,7 @@
+ // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+ using System;
++using System.Collections.Generic;
+ using System.Linq;
+ 
+ namespace ComputerUse.Windows
+@@ -12,9 +13,40 @@ namespace ComputerUse.Windows
+             var names = new[] { new NativeLaunchName("Notes", "1"), new NativeLaunchName("Notes (Beta)", "2"),
+                                 new NativeLaunchName("Paint", "3"), new NativeLaunchName("Notes", "ONE"),
+                                 new NativeLaunchName("Notes", "one") };
+-            Func<string, string> found = part => String.Join(", ", NativeLaunchName.WithPart(part, names).Select(item => item.Id));
+-            Require(found("nOTES") == "1, 2, one", "every entry with the text in its name is found, each ID once");
+-            Require(found("zz") == "", "a text in no name finds nothing");
++            double now = 0;
++            int reads = 0;
++            var gone = new HashSet<string>();
++            Func<NativeLaunchTable> table = () => new NativeLaunchTable(
++                check => { check(); reads++; now += 1; return names; }, item => !gone.Contains(item.Id), () => now);
++            Func<NativeLaunchTable, string, bool, string> parts = (from, part, renew) =>
++                String.Join(", ", from.Match(item => item.HasPart(part), () => { }, renew).Select(item => item.Id));
++            var held = table();
++            Require(parts(held, "nOTES", true) == "1, 2, one", "every entry with the text in its name is found, each ID once");
++            Require(parts(held, "zz", false) == "" && reads == 1, "a text in no name finds nothing");
++
++            names = names.Concat(new[] { new NativeLaunchName("Zzz", "5") }).ToArray();
++            now += 1;
++            Require(parts(held, "zz", false) == "" && reads == 1, "a caller with another way to look does not read again");
++            Require(parts(held, "zz", true) == "5" && reads == 2, "an application installed since the read is found");
++            Require(parts(table(), "qq", true) == "" && reads == 3, "a table read for this lookup is not read twice");
++
++            gone.Add("5");
++            names = names.Where(item => item.Id != "5").ToArray();
++            now += 1;
++            Require(parts(held, "zz", false) == "" && reads == 4, "an application removed since the read is not given");
++            now += NativeLaunchTable.KeepMs;
++            Require(parts(held, "paint", false) == "3" && reads == 5, "an old table is read again");
++
++            bool stopped = false;
++            now += NativeLaunchTable.KeepMs;
++            try { held.Match(item => true, () => { throw new OperationCanceledException(); }, false); }
++            catch (OperationCanceledException) { stopped = true; }
++            Require(stopped && parts(held, "paint", false) == "3", "a stopped read leaves no half table");
++
++            var calc = new NativeLaunchName("Calculator", "c", @"C:\Tools\calc.exe");
++            Require(calc.Named("calculator") && calc.Named("CALC") && calc.Named("calc.exe"), "a name or its program matches");
++            Require(!calc.Named("calcul") && !calc.Named("c") && !new NativeLaunchName("Guide", "g", @"C:\calc.txt").Named("calc"),
++                    "a part of a name, an ID or a document does not");
+         }
+ 
+         static void Require(bool condition, string message)

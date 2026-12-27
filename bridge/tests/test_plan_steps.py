@@ -7,6 +7,7 @@ import pytest
 from openskydive_bridge import plan_steps
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_runner import refusal_kind
+from openskydive_bridge.chords import normalize_chord, risky_chord, unreadable_chord
 from openskydive_bridge.plan_steps import (
     Expect,
     Step,
@@ -29,7 +30,6 @@ from openskydive_bridge.plan_steps import (
     names_elements,
     read_plan,
     read_step,
-    risky_chord,
     step_code,
     none_on_screen,
     on_screen_code,
@@ -279,6 +279,31 @@ def test_chords_that_are_hard_to_undo_are_risky_on_every_desktop():
 def test_a_step_that_cannot_run_as_written_is_refused(fields, message):
     with pytest.raises(InvalidStep, match=message):
         read_plan(plan(step(**fields)), None)
+
+
+@pytest.mark.parametrize("kind", ["click", "double_click"])
+@pytest.mark.parametrize("expect", ["tree_text", {"kind": "tree_text"}])
+def test_a_clicks_check_text_beside_expect_is_its_check(kind, expect):
+    read = read_step({"kind": kind, "title": "Equals", "at": [1, 2], "expect": expect, "text": " 1,026 "}, None)
+    assert read.expect == Expect("tree_text", "1,026") and read.text is None
+
+
+@pytest.mark.parametrize("fields", [
+    {"kind": "type", "text": "12"},  # the text to type
+    {"kind": "key", "text": "Return"},  # the key to press
+    {"kind": "click", "at": [1, 2]},
+    {"kind": "click", "at": [1, 2], "text": "  "},
+    {"kind": "click", "at": [1, 2], "text": "4", "expect": {"kind": "tree_text", "text": ""}},
+])
+def test_text_that_is_not_plainly_a_clicks_check_is_not_taken_as_one(fields):
+    with pytest.raises(InvalidStep, match="tree_text needs text"):
+        read_step({"title": "Step", "expect": "tree_text", **fields}, None)
+
+
+def test_a_clicks_own_check_text_is_kept():
+    read = read_step({"kind": "click", "title": "Equals", "at": [1, 2], "text": "5",
+                      "expect": {"kind": "tree_text", "text": "4"}}, None)
+    assert read.expect == Expect("tree_text", "4")
 
 
 def test_a_sum_of_three_numbers_fits_in_one_plan():
@@ -853,3 +878,22 @@ def test_the_field_with_the_focus_is_found_without_reading_the_tree_for_each_ele
     tree = "Tree: full\n" + "".join(f"{n} text field (reports focus) N{n}\n" for n in range(300))
     assert plan_steps._focused_field(tree) is None and len(lines) <= 3 * 301
     assert plan_steps._focused_field("Tree: full\n4 text field (reports focus) Name\n5 button Go\n") == 4
+
+
+def test_shortcut_spelling_for_plus_and_unknown_modifiers() -> None:
+    assert normalize_chord("Ctrl++") == "ctrl++"
+    assert unreadable_chord("hyper+q")
+    with pytest.raises(ValueError, match="unknown modifier 'hyper'"):
+        normalize_chord("hyper+q")
+
+
+@pytest.mark.parametrize(("key", "harm", "opens"), [
+    ("a", False, False), ("shift+8", False, False), ("Delete", True, False),
+    ("Ctrl+C", True, False), ("Ctrl+N", True, True), ("Ctrl+W", True, True),
+    ("Return", False, True), ("", True, True),
+])
+def test_shortcut_checks_for_plan_steps(key: str, harm: bool, opens: bool) -> None:
+    step = Step("key", "Continue", Expect(), text=key)
+    assert may_do_harm(step, "") == harm
+    assert may_open_a_window(step) == opens
+    assert not may_do_harm(Step("focus", "Continue", Expect(), element=5), "5 text field Name")

@@ -25,6 +25,7 @@ from .foreground import BringsWindows, Foreground, Shower
 from .gate import Gate
 from .languages import language as picked_language
 from .messages import Message
+from .page_focus import PageFocus
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
@@ -179,6 +180,7 @@ class Session:
         bar: bool = False,
         instant: bool = False,
         instant_target: TargetReader | None = None,
+        instant_focus: PageFocus | None = None,
         run_log_folder: Path | None = None,
         on_instant_timing: Callable[[InstantTiming], None] | None = None,
         plan_access: PlanAccess | None = None,
@@ -267,6 +269,7 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant and driving is not None and instant_target is not None
         self._instant_target = instant_target
+        self._instant_focus = instant_focus
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
@@ -537,7 +540,7 @@ class Session:
             if (
                 isinstance(self._scope, OneApp)
                 or self._private
-                or self._confirm_all
+                or any((self._confirm_all, step.target.mac_rows))
                 or self._mode != "act"
             ):
                 self._instant_cache = None
@@ -583,6 +586,7 @@ class Session:
             mode=self._mode,
             scope_kind="one_app" if isinstance(self._scope, OneApp) else "every_app",
             recheck_target=recheck,
+            focus=self._instant_focus,
             started_at=started_at,
             target_lookup_ms=target_lookup_ms,
             build_step_ms=build_step_ms,
@@ -987,19 +991,18 @@ class Session:
         )
 
     async def _get_ready(self, command: Command) -> None:
-        ready = getattr(self._agent, "get_ready", None)
-        self._prepare_driver((lambda: ready(self._may_prepare)) if callable(ready) else None)
+        self._prepare_driver(getattr(self._agent, "get_ready", None))
 
     def _warm_driver(self) -> bool:
         return self._prepare_driver(getattr(self._agent, "warm_driver", None))
 
-    def _prepare_driver(self, prepare: Callable[[], bool] | None) -> bool:
+    def _prepare_driver(self, prepare: Callable[[Callable[[], bool]], bool] | None) -> bool:
         """The user opens the bar or starts to speak: get the driver ready, with no task going and every app shared. A
         failure is left to the task, which connects at its own first call; it never ends the voice."""
         if self._running() or not self._may_prepare() or not callable(prepare):
             return False
         try:
-            return prepare() is True
+            return prepare(self._may_prepare) is True  # asked again just before it is done
         except Exception as error:  # noqa: BLE001
             log.info("Getting the driver ready failed: %s", type(error).__name__)
             return False

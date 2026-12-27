@@ -65,6 +65,17 @@ def _no_default_browser(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_early_driver(monkeypatch):
+    """On Windows the driver's server starts beside the agent's build: no test starts the one installed here."""
+    from openskydive_bridge.real_agent import RealAgent
+
+    def none(self):
+        raise RuntimeError("no driver in a test")
+
+    monkeypatch.setattr(RealAgent, "_new_connection", none)
+
+
+@pytest.fixture(autouse=True)
 def _driver_patched(monkeypatch, request):
     """The tests stand in for the driver (or run an unpatched one): the check for its patches is
     test_driver_patches.py's to test."""
@@ -75,6 +86,8 @@ def _driver_patched(monkeypatch, request):
         monkeypatch.setattr("openskydive_bridge.driver_patches.offers_element_baseline", lambda: False)
         # Nor on patch 0011, which offers the ear two more fields on Linux and Windows (test_open_first.py).
         monkeypatch.setattr("openskydive_bridge.driver_patches.offers_closed_apps", lambda: False)
+        # Tests opt into driver-side shortcut checks explicitly.
+        monkeypatch.setattr("openskydive_bridge.driver_patches.offers_ask_first", lambda: False)
 
 
 @pytest.fixture(autouse=True)

@@ -63,5 +63,8 @@ it. To use it again, repair it, put it back as `settings.json` and open the bar.
   misses.
 - **What the shared app shows goes to the model**, including anything from another app that it displays, such
   as a pasted screenshot or a quoted message.
+- **On Windows a key can reach another app if you switch windows at that very moment.** Enter, Esc and shortcuts for a
+  Windows app such as Calculator are pressed on the real keyboard, right after a check that the app is in front.
+  Windows cannot tie such a key to one window, so a switch in the instant after the check can still move it.
 - **Guide mode can place a circle off its target**, because Guide circles use whole-screen coordinates and
   Private mode refuses whole-screen screenshots.
