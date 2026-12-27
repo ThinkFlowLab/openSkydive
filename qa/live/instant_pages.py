@@ -230,6 +230,7 @@ class Browser:
         probe = Path(__file__).with_name("edge_panel.ps1")
         result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(probe), str(self._process.pid), panel],
                                 capture_output=True, text=True, check=True, timeout=ANSWERS_WITHIN_S)
+        print("PANEL", title, panel, result.stdout, result.stderr, flush=True)
         owners = result.stdout.splitlines()
         return len(owners) == 1 and owners[0].startswith(title + " - ")
 
