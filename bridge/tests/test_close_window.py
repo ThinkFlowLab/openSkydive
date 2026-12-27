@@ -93,7 +93,8 @@ def test_the_window_is_asked_to_close_once(stays, came, monkeypatch):
 
 # --- a folder, by the title of its File Explorer window ----------------------------------------------------------------
 class Explorer:
-    """File Explorer (its name follows the display language, its process name does not) beside other apps."""
+    """File Explorer (its name follows the display language, its process name does not) beside other apps. The desktop and
+    the taskbar, which has no title, are its windows too."""
 
     def __init__(self, titles, others=(), name="文件资源管理器", stays=False):
         self.titles, self.others, self.name, self.stays, self.closed, self.listed = dict(titles), others, name, stays, [], []
@@ -104,7 +105,7 @@ class Explorer:
 
     def list_windows(self, app_name):
         self.listed.append(app_name)
-        titles = {1: "Program Manager", **self.titles} if app_name == self.name else {90: "下载"}
+        titles = {1: "Program Manager", 2: "", **self.titles} if app_name == self.name else {90: "下载"}
         return Row(windows=[Row(app_id=7, window_ref=ref, title=t) for ref, t in titles.items()], stop_reasons=[])
 
     def app(self, app_id):
@@ -140,8 +141,8 @@ def test_a_window_that_may_be_an_apps_is_not_taken_for_a_folder(said, title, app
 
 
 @pytest.mark.parametrize("said", ["close the program manager window", "关闭文件资源管理器"])
-def test_the_desktop_is_no_window_to_close(said):
-    """It belongs to File Explorer. Asked to close, Windows offers to shut down."""
+def test_the_desktop_and_the_taskbar_are_no_windows_to_close(said):
+    """They belong to File Explorer. Asked to close, Windows offers to shut down."""
     assert folder(said, Explorer({})).what != "one"
 
 

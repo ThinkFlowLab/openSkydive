@@ -138,8 +138,8 @@ explorer = shown(['explorer'])  # so named in every language
 def windows_of(app):
     for last in (False, True):
         cat = computer.list_windows(app_name=app)
-        # The desktop is File Explorer's too. Asked to close, Windows offers to shut down.
-        rows = [w for w in cat.windows if not (app in explorer and w.title == 'Program Manager')]
+        # The desktop and the taskbar (no title) are File Explorer's too. Asked to close, Windows offers to shut down.
+        rows = [w for w in cat.windows if not (app in explorer and (w.title or 'Program Manager') == 'Program Manager')]
         if last or (rows and not cat.stop_reasons):
             return rows, not cat.stop_reasons
         time.sleep(0.1)
