@@ -4,6 +4,7 @@ version = "0.3.3"
 description = "Adapts the openJiuwen computer-use agent to the openSkydive overlay protocol."
 requires-python = ">=3.11,<3.14"
 dependencies = [
+    "tzdata; sys_platform == 'win32'",  # Windows lacks a system IANA time zone database.
     "httpx[socks]>=0.28,<1",  # model_proxy.py: a SOCKS proxy, also for the clients openJiuwen makes
     "pyjwt[crypto]>=2.10,<3",  # chatgpt_account.py: checks who signed in to ChatGPT
     # openJiuwen encrypts with it. 4.7.0 and 4.8.0 crash when Python exits with cffi installed, and Windows Defender

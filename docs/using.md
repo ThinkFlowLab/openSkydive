@@ -301,6 +301,8 @@ These commands run on your computer without calling a model when the window in f
 openSkydive answers these questions on your computer in all modes, including when you share one app. The panel displays the result without sending it to cloud speech. A paused question waits for Resume. Time and date answers use the clock at resume.
 
 - Time and date examples include `what time is it?`, `what day is it?`, `现在几点了` and `今天星期几`.
+- Ask for a city’s local date and time with `what time is it in Tokyo?` or `伦敦现在几点`. The app uses a built-in list of 22 cities and the computer’s time zone database. Unknown cities go to the model.
+- Ask `how many days until 24 December?` or `到12月24日还有几天`. The app counts calendar days from today in your time zone. Without a year, it uses the next occurrence. Today counts as zero.
 - Arithmetic examples include `what is 12 times 7?`, `15% of 80` and `12乘以7等于多少`. Results below one in absolute value can show extra decimal places to preserve six significant digits.
 - Unit conversions include `5 miles in km`, `20 celsius in fahrenheit` and `5公里是多少英里`.
 

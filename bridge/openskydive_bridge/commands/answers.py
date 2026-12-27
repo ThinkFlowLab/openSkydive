@@ -3,8 +3,9 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Context, Decimal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..messages import Message
 from .shortcut import sentence
@@ -131,7 +132,67 @@ def _convert(heard: re.Match[str], now: datetime) -> Reply | None:
     return None if value is None else _result(f"{written(value)} {wanted}")
 
 
+_CITIES = {
+    alias: (english, chinese, zone)
+    for english, chinese, zone in (
+        ("Tokyo", "东京", "Asia/Tokyo"), ("Shanghai", "上海", "Asia/Shanghai"), ("Beijing", "北京", "Asia/Shanghai"),
+        ("Hong Kong", "香港", "Asia/Hong_Kong"), ("Taipei", "台北", "Asia/Taipei"), ("Seoul", "首尔", "Asia/Seoul"),
+        ("Singapore", "新加坡", "Asia/Singapore"), ("Mumbai", "孟买", "Asia/Kolkata"), ("Delhi", "德里", "Asia/Kolkata"),
+        ("London", "伦敦", "Europe/London"), ("Paris", "巴黎", "Europe/Paris"), ("Berlin", "柏林", "Europe/Berlin"),
+        ("Zurich", "苏黎世", "Europe/Zurich"), ("New York", "纽约", "America/New_York"), ("Chicago", "芝加哥", "America/Chicago"),
+        ("Toronto", "多伦多", "America/Toronto"), ("San Francisco", "旧金山", "America/Los_Angeles"),
+        ("Los Angeles", "洛杉矶", "America/Los_Angeles"), ("Sydney", "悉尼", "Australia/Sydney"),
+        ("Auckland", "奥克兰", "Pacific/Auckland"), ("Dubai", "迪拜", "Asia/Dubai"), ("Nairobi", "内罗毕", "Africa/Nairobi"),
+    ) for alias in (english.casefold(), chinese)
+}
+_CITY = "|".join(map(re.escape, _CITIES))
+_MONTHS = "january february march april may june july august september october november december".split()
+_MONTH = "|".join(_MONTHS)
+
+
+def _city_time(heard: re.Match[str], now: datetime) -> Reply | None:
+    city, chinese, zone = _CITIES[_parts(heard)["city"]]
+    try:
+        local = now.astimezone(ZoneInfo(zone))
+    except ZoneInfoNotFoundError:
+        return None
+    clock = f"{local:%Y-%m-%d %H:%M}"
+    return Reply(Message("done.cityTime", city=city, clock=clock), f"{chinese}，{clock}。")
+
+
+def _next_date(today: date, year: str, month: int, day: int) -> date | None:
+    # A missing leap day can span eight years across a non-leap century.
+    years = [int(year)] if year else range(today.year, min(today.year + 9, 10000))
+    for candidate in years:
+        try:
+            target = date(candidate, month, day)
+        except ValueError:
+            continue
+        if target >= today:
+            return target
+    return None
+
+
+def _days_until(heard: re.Match[str], now: datetime) -> Reply | None:
+    parts = _parts(heard)
+    text = parts["month"]
+    month = int(text) if text.isdecimal() else _MONTHS.index(text) + 1
+    target = _next_date(now.date(), parts.get("year", ""), month, int(parts["day"]))
+    if target is None:
+        return None
+    count = (target - now.date()).days
+    message = Message("done.dayUntil" if count == 1 else "done.daysUntil", count=count, date=target.isoformat())
+    return Reply(message, f"距离 {target} 还有 {count} 天。")
+
+
 QUESTIONS = (
+    Question("city_time", sentence(rf"what(?: time is it|'s the time| is the time) in (?P<city1>{_CITY})\??",
+                                   rf"(?:现在)?(?P<city2>{_CITY})(?:现在|时间)?几点(?:了|钟)?\??"), _city_time, may_mean_the_answer=False),
+    Question("days_until", sentence(
+        rf"how many days until (?P<day1>[0-9]{{1,2}}) (?P<month1>{_MONTH})(?: (?P<year1>[0-9]{{4}}))?\??",
+        rf"how many days until (?P<month2>{_MONTH}) (?P<day2>[0-9]{{1,2}})(?:,? (?P<year2>[0-9]{{4}}))?\??",
+        r"(?:到|距离|离)(?:(?P<year3>[0-9]{4})年)?(?P<month3>[0-9]{1,2})月(?P<day3>[0-9]{1,2})[日号]还有(?:几|多少)天\??"),
+        _days_until, may_mean_the_answer=False),
     Question("time", sentence(r"what time is it(?: now)?\??", r"what(?:'s| is) the time now\??", r"现在几点(?:了|钟)?\??"), _time, may_mean_the_answer=False),
     Question("its_time", sentence(r"what(?:'s| is) the time\??", r"几点(?:了|钟)?\??"), _time, may_mean_the_answer=True),
     Question("date", sentence(r"what(?:'s| is) (?:the date today|today's date)\??", r"what day is (?:it(?: today)?|today)\??",

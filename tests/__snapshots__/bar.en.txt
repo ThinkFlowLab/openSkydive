@@ -6801,9 +6801,24 @@ data-chip: Collapse · K1
 - The computer's sound is on. Your microphone did not change.
 + It is E1.
 
-## done.today1
+## done.cityTime
 (as before, but)
 - It is E1.
++ E1, E1.
+
+## done.dayUntil
+(as before, but)
+- E1, E1.
++ E1 day until E1.
+
+## done.daysUntil
+(as before, but)
+- E1 day until E1.
++ E1 days until E1.
+
+## done.today1
+(as before, but)
+- E1 days until E1.
 + Today is Monday, E1.
 
 ## done.today2

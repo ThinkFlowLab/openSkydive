@@ -222,3 +222,12 @@ def test_edge_uses_the_same_checks_for_the_other_commands() -> None:
     assert [step.words for step, original in zip(edge, chrome) if step != original] == [
         "show the downloads page", "open the history",
     ]
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+def test_calendar_answers_are_checked_without_model_calls(platform: str) -> None:
+    for words in ("what time is it in Tokyo?", "伦敦现在几点", "how many days until 24 December?", "到12月24日还有几天"):
+        step = next(s for s in steps_for(platform) if s.words == words)
+        assert not step.asks_model
+        assert faults(step, START, START, seen(START, model_calls=1, said=step.says))
+        assert not faults(step, START, START, seen(START, said=step.says))
