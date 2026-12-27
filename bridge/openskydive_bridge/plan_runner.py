@@ -267,6 +267,10 @@ TEXT_NOT_SHOWN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. Dispatch
 # (scripts/computer-use-patches/0033).
 TEXT_INTERPRETED = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. The original window's input queue accepted "
                               r"the characters\.", re.M)
+# What it says when the field a text went to looks the same afterwards, or cannot be read
+# (scripts/computer-use-patches/0090). A field may refuse characters or answer late, so this is told, not a failure.
+TEXT_UNCERTAIN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. [^\n]*?(No change was seen in the field|"
+                            r"Whether the field took the text cannot be told)\b", re.M)
 
 
 class _Stop(Exception):
@@ -670,6 +674,9 @@ class PlanRun:
             if shown is not None:
                 self._was_shown.setdefault(shown[0], set()).update(shown[1])
         record.update(check_ms=round((self._clock() - started) * 1000, 1), result="ok" if held else "check failed")
+        if step.kind == "type" and (not held or step.expect.kind == "none"):
+            if uncertain := TEXT_UNCERTAIN.search(reply.text):
+                detail += f"; {uncertain[1][0].lower()}{uncertain[1][1:]}"
         if not held:
             if (step.kind == "click" and step.element is not None and step.expect.kind == "tree_text"
                     and before and self._tree and await aside(_changed, before, self._tree)):

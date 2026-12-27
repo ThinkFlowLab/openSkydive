@@ -232,6 +232,9 @@ Each patch's note says what it does in full. In short:
 - `0089-type-each-character-with-a-key-press-on-windows.patch`: on Windows, each character sent straight to a window
   comes with a key press. Chromium dropped all characters that followed a key it had handled itself. Text that goes
   through a window's message queue is sent as before. Not for the Linux driver commit.
+- `0090-say-whether-the-field-took-the-text-on-windows.patch`: on Windows, the receipt for typed text says when the field
+  did not change, or that this cannot be told. Only the length and the selection are compared. Nothing is typed again.
+  Needs 0089. Not for the Linux driver commit.
 
 ## Adding a patch
 
