@@ -987,19 +987,18 @@ class Session:
         )
 
     async def _get_ready(self, command: Command) -> None:
-        ready = getattr(self._agent, "get_ready", None)
-        self._prepare_driver((lambda: ready(self._may_prepare)) if callable(ready) else None)
+        self._prepare_driver(getattr(self._agent, "get_ready", None))
 
     def _warm_driver(self) -> bool:
         return self._prepare_driver(getattr(self._agent, "warm_driver", None))
 
-    def _prepare_driver(self, prepare: Callable[[], bool] | None) -> bool:
+    def _prepare_driver(self, prepare: Callable[[Callable[[], bool]], bool] | None) -> bool:
         """The user opens the bar or starts to speak: get the driver ready, with no task going and every app shared. A
         failure is left to the task, which connects at its own first call; it never ends the voice."""
         if self._running() or not self._may_prepare() or not callable(prepare):
             return False
         try:
-            return prepare() is True
+            return prepare(self._may_prepare) is True  # asked again just before it is done
         except Exception as error:  # noqa: BLE001
             log.info("Getting the driver ready failed: %s", type(error).__name__)
             return False

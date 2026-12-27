@@ -14,6 +14,10 @@ and no words or sound are given to it. The task still lists the apps itself, whe
 listing took 0.73 s and each later one 0.1 s (medians of 6 and 3 on a Windows laptop, 2026-12-25). The driver's log keeps
 every answer, so this leaves out the window titles that ``computer.list_apps()`` asks for.
 
+Both may be asked for before there is a driver to connect: the bridge takes seconds to start, and the user may speak or
+open the bar within them. Such a request is kept (``Warmth.expect``) and done as soon as the driver's server is up. A task
+given that early asks for the first itself, while it waits for the agent.
+
 A driver that no task used within ``KEEP_S`` is let go again. Whatever fails here leaves the task as it was without it.
 """
 
@@ -43,13 +47,15 @@ _LOG = logging.getLogger(__name__)
 
 
 class Warmth:
-    """``call(code)`` sends one of the codes above to the driver; ``busy()`` says whether a run goes on or waits to start."""
+    """``call(code)`` sends one of the codes above to the driver; ``busy()`` says whether a run uses the driver, or may."""
 
     def __init__(self, worker: Worker, busy: Callable[[], bool], platform: str = sys.platform):
         self.platform = platform
         self._worker = worker
         self._busy = busy
-        self._call: Callable[[str], Awaitable[Any]] | None = None  # None until the agent is built, and once it closed
+        self._call: Callable[[str], Awaitable[Any]] | None = None  # None until the driver's server is up, and once it closed
+        self._expected = False  # a driver is on its way: what is asked for until then is kept
+        self._wanted: tuple[str, Callable[[], bool]] | None = None  # that request
         self._warming: asyncio.Future | None = None
         self._letting_go: asyncio.Future | None = None
         self._timer: asyncio.TimerHandle | None = None
@@ -61,13 +67,28 @@ class Warmth:
         """The driver to connect, once there is one; None when it closes."""
         self._call = call
         if call is None:
+            self._expected, self._wanted, self._connected, self._ok = False, None, None, None
             self._stop_timer()
+
+    def expect(self) -> None:
+        """A driver is being started: a request before ``use`` is kept for ``catch_up``."""
+        self._expected = True
+
+    def catch_up(self) -> None:
+        """Do what was asked for before the driver was there, if it is still allowed and no task uses the driver yet."""
+        wanted, self._wanted = self._wanted, None
+        if wanted is not None and wanted[1]():
+            self.warm(*wanted)
 
     def warm(self, code: str, allowed: Callable[[], bool] = lambda: True) -> bool:
         """Start connecting with ``code``, without waiting for it; False when there is nothing to do. ``allowed`` is asked
-        again after a reset under way: Private mode or a pause may begin during it."""
-        if self.platform != "win32" or self._call is None or self._busy() or _going(self._warming):
+        again after a reset under way, and when the driver was not there yet: Private mode or a pause may begin during it."""
+        if self.platform != "win32" or self._busy() or _going(self._warming):
             return False
+        if self._call is None:
+            if self._expected and (self._wanted is None or code == CONNECT_AND_LIST):
+                self._wanted = code, allowed
+            return self._expected
         clearing = self._worker.clearing or _going(self._letting_go)
         if not clearing:
             if self._holds():
