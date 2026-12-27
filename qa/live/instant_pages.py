@@ -215,8 +215,8 @@ class Browser:
         return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")
 
     def _page_shown(self) -> dict:
-        front = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
-        return next(target for target in self._devtools.targets() if target["id"] == front)
+        front_id = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+        return next(target for target in self._devtools.targets() if target["id"] == front_id)
 
     def give_the_keyboard(self, control: str) -> None:
         """Puts the page Two back as it was, away from its top, with this control in use."""
