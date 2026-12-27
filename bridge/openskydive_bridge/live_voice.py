@@ -574,6 +574,7 @@ class _Turn:
     reply_bytes: int = 0  # the reply's audio, played or not: logged as seconds
     picture_of_task: bool = False  # it was taken under the task's switch (else the no-task one): sent only under it
     framed: bool = False  # its picture went to the model (at most one a sentence)
+    approval_at_start: bool = False
     question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
     paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
     near_playback: bool = False  # it began while the app played audio, or within ECHO_TAIL_S: it may be its echo
@@ -829,6 +830,7 @@ class LiveVoice:
         self._harmless: deque[str] = deque(maxlen=HARMLESS_KEPT)
         self._harmful: deque[str] = deque(maxlen=HARMLESS_KEPT)
         self._unchecked: _Number | None = None
+        self.shows_reply = False
         self.shows_number = False  # the page has a button for a number read back (``voice_number``)
         self._number_ends: asyncio.Task | None = None
         self._pressed: asyncio.Task | None = None
@@ -1817,6 +1819,7 @@ class LiveVoice:
         if not self.on:
             return
         self._last_speech = self._speech_started = self._checked = self._clock()
+        self._display_reply("")
         self._turns += 1
         self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
@@ -1842,6 +1845,7 @@ class LiveVoice:
         turn.held = h.soft_hold()  # first, before anything is connected or sent
         asked = self._hands.question() if self.answers else None
         turn.question = asked[0] if asked else ""
+        turn.approval_at_start = self._awaiting_approval()
         spotter = self._ready_spotter()
         if spotter is not None:
             self._begins_over(turn)
@@ -2640,6 +2644,21 @@ class LiveVoice:
         if not keep:
             self._stop_sound()
 
+    def _display_reply(self, text: str) -> None:
+        if self.shows_reply and self.provider == "asr-chat":
+            self._emit(Event("voice_reply", {"text": text[:4095] + "…" if len(text) > 4096 else text}))
+
+    def _awaiting_approval(self) -> bool:
+        return self._unchecked is not None or self._hands.asking()
+
+    def _display_answer(self, turn: _Turn) -> None:
+        # A click can dismiss the prompt while the model is answering the spoken response.
+        if turn.approval_at_start or self._awaiting_approval():
+            return
+        intent = turn.intent or {}
+        if turn.handled and intent.get("kind") in ("question", "chat") and intent.get("complete") is not False:
+            self._display_reply(self._app_said.get(turn.n, ""))
+
     def _reply_said(self, text: str, any_order: bool) -> None:
         """Words of a reply. Sent in no order (Gemini), the ones for a sentence begun near the app's own voice may be late
         ones of the reply played then: they count as heard before that sentence."""
@@ -2735,6 +2754,7 @@ class LiveVoice:
                         self._waiting.cancel()
                     self._waiting = asyncio.create_task(self._let_go_without_reply(answered))
                 elif answered is self._turn:
+                    self._display_answer(answered)
                     self._show_unsaid_question(answered.unsaid)
                     await self._turn_done()
                 else:
@@ -3227,7 +3247,7 @@ class LiveVoice:
                 # Opening it is all of the request only if the call rests on the whole sentence: of a sentence the ear
                 # split in two calls the first is taken, and the task has the words of both.
                 only = event.args.get("only_open") is True and (ear is None or vd.whole(evidence, heard))
-                open_first.HINTS.remember(words, event.args.get("open_app"), only)
+                open_first.HINTS.remember(words, event.args.get("open_app"), only, event.args.get("open_place"))
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
             own = _own_words(question) if instruction is CHECK_NUMBERS and self._in_chinese(question) else ""

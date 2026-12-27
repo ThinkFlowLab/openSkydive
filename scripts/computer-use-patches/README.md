@@ -183,6 +183,15 @@ Each patch's note says what it does in full. In short:
   system first. Not for the Linux driver commit.
 - `0071-check-shortcuts-before-dispatch.patch`: the host lists unapproved shortcuts for each call. The driver
   checks each shortcut before dispatch, including keys that the model code computes at runtime.
+- `0072-open-a-folder-or-settings-page-by-a-fixed-name-on-windows.patch`: `computer.app("place:downloads")` opens a folder
+  or a Settings page from a fixed list and asks Windows to bring its window forward; a caller cannot give a path or an
+  address. Whatever is opened, its window is enough: the driver no longer waits for a call to Windows that can hang for
+  many seconds. The read that opens a window waits for its elements, as 0012 does on Linux, and a window closed earlier
+  no longer empties that read. It reads that window once, no longer twice, but looks again while
+  only the window's frame is there. A caller can say how long a read may take, and gets what was read by then. Not for
+  the Linux driver commit.
+- `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows.patch` gives a browser time to read a Windows
+  paste when the clipboard started empty. A newer copy ends the wait.
 
 ## Adding a patch
 

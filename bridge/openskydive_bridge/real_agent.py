@@ -69,6 +69,9 @@ BASELINE = "_baseline"
 AGREED_PASTE = "_agreed_paste"
 # The argument that lets the driver press keys on the person's keyboard for a Windows app in front (patch 0069).
 FRONT_KEYS = "_front_keys"
+# The argument that tells the driver how many milliseconds the first look's reads may go on collecting (patch 0072).
+READ_WITHIN = "_read_within"
+READ_RESERVE = 2.0  # seconds of the first look's time kept for checking, writing out and returning what was read
 # Patch 0071 refuses the shortcuts listed by the bridge at dispatch.
 ASK_FIRST = "_ask_first"
 # Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
@@ -86,6 +89,7 @@ class _Preparing:
 
     def __init__(self, left: float):
         self.left = left
+        self.until = time.monotonic() + left
         self.cut = False
 
 
@@ -148,6 +152,7 @@ class RealAgent:
         self._denied = False  # macOS denied the driver a permission in this task
         self._takes_agreed: bool | None = None  # whether the driver has patch 0047
         self._takes_front: bool | None = None  # whether the driver has patch 0069
+        self._takes_read_within: bool | None = None  # whether the driver has patch 0072's limit on collecting
         self._baseline: bool | None = None  # whether the driver keeps what the model saw of each element (patch 0009)
         self._toolkit = None
         # The driver connection made beside the agent's build (``_begin_early``), until the agent has it: what its maker
@@ -197,7 +202,8 @@ class RealAgent:
                         # Opens only in a run that acts on apps (Act mode), as the session says.
                         hint, named = None, "none" if hint is None else "not_used"
                     # Under the watch above: the listing waits in may_look while the run is paused.
-                    listing = await (self._refresher.opening(closed=hint.app) if hint else self._refresher.opening())
+                    listing = await (self._refresher.opening(closed=hint.app)
+                                     if hint and not open_first.is_place(hint.app) else self._refresher.opening())
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     old_numbers = sys.platform == "win32" and self.ledger.only_old_numbers()  # before the look adds new ones
                     if self._offers_look:
@@ -284,8 +290,11 @@ class RealAgent:
         request = self._asked_for()
         apps = running_apps(listing) if listing else []
         closed = getattr(self._refresher, "closed_apps", [])
-        opening, verdict = (open_first.open_or_why(hint.app, request, apps, closed)
-                            if hint is not None and request else (None, "not_asked"))
+        if hint is not None and open_first.is_place(hint.app):
+            opening, verdict = hint.app, "place"  # one of a fixed list, so there is no name to look for in the words
+        else:
+            opening, verdict = (open_first.open_or_why(hint.app, request, apps, closed)
+                                if hint is not None and request else (None, "not_asked"))
         named = named_apps(apps, request) if request else []
         app = opening or (named[0] if len(named) == 1 else None)
         if app is None and not named and hint is not None and request:
@@ -308,7 +317,7 @@ class RealAgent:
             self._mark("first_look", ok=None, why="no_time", request=True, **seen)
             return None
         self.ledger.new_task()
-        code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
+        code, title = look_code(app), f"{'Open' if opening else 'Read'} {open_first.called(app)}"
         started = time.monotonic()
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
                             self._offers_plan)
@@ -334,7 +343,7 @@ class RealAgent:
         if opening and content.strip():
             note = (open_first.OPENED_NOTE if opened else open_first.NO_WINDOW_NOTE if ok else
                     open_first.UNFINISHED_NOTE)
-            content += note.format(app=app)
+            content += open_first.noted(note, app)
         if opening and opened and hint.only:
             self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
@@ -565,11 +574,24 @@ class RealAgent:
             self._takes_front = driver_patches.offers_front_keys()
         return {**inputs, FRONT_KEYS: True} if self._takes_front else inputs
 
-    def _driver_inputs(self, inputs: object, code: object) -> object:
+    def _with_read_within(self, inputs: Any, preparing: "_Preparing") -> Any:
+        """The first look, saying how long it may collect (patch 0072): a window with much in it then comes back in time
+        with what was read and the driver's note that the rest is unread. Without the word the limit cuts the call, which
+        loses what was read, and the driver's worker with it."""
+        if self._takes_read_within is None:
+            self._takes_read_within = driver_patches.offers_read_within()
+        if not self._takes_read_within:
+            return inputs
+        return {**inputs, READ_WITHIN: max(0, int((preparing.until - READ_RESERVE - time.monotonic()) * 1000))}
+
+    def _driver_inputs(self, inputs: Any, code: object, preparing: "_Preparing | None") -> Any:
+        """The call as it is sent, with what the bridge tells the driver beside it."""
         inputs = self._with_front_keys(self._with_agreed_paste(inputs, code), code)
         not_asked = getattr(self._authorize, "not_asked", None)
         chords = not_asked(code) if not_asked is not None and isinstance(code, str) else None
-        return {**inputs, ASK_FIRST: chords} if chords is not None and isinstance(inputs, dict) else inputs
+        if chords is not None and isinstance(inputs, dict):
+            inputs = {**inputs, ASK_FIRST: chords}
+        return inputs if preparing is None else self._with_read_within(inputs, preparing)
 
     def _model_sees(self, code: str) -> bool:
         """Whether what this call of the model's returns goes to the model, as the driver returns it, when the call
@@ -755,9 +777,10 @@ class RealAgent:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
         if isinstance(inputs, dict):
-            # Only the bridge marks a call (patches 0009, 0047, 0069 and 0071): one of the model's own is dropped. A step of
-            # run_plan's is not marked: its result goes to the plan, not to the model.
-            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE, FRONT_KEYS, ASK_FIRST, FORGET)}
+            # Only the bridge marks a call (patches 0009, 0047, 0069, 0071 and 0072): one of the model's own is dropped. A step
+            # of run_plan's is not marked: its result goes to the plan, not to the model.
+            inputs = {key: value for key, value in inputs.items()
+                      if key not in (BASELINE, AGREED_PASTE, FRONT_KEYS, ASK_FIRST, READ_WITHIN, FORGET)}
             if (not plan_step and not _FOR_THE_BRIDGE.get() and self._marks() and isinstance(code, str)
                     and self._model_sees(code)):
                 inputs[BASELINE] = "model"
@@ -780,7 +803,7 @@ class RealAgent:
         outcome = None
         try:
             outcome = await self._recorded(inputs, code, lambda: limited(
-                lambda: call(name, self._driver_inputs(inputs, code)),
+                lambda: call(name, self._driver_inputs(inputs, code, preparing)),
                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                 offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
                 prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))

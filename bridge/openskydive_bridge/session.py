@@ -891,6 +891,7 @@ class Session:
         self._voice_answers = self.live.provider in ANSWERING_EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
         self.live.set_sound(command.fields.get("voice_sound") is not False)
+        self.live.shows_reply = "voice_reply" in command.fields.get("ui", ())
         self.live.shows_number = "voice_number" in command.fields.get("ui", ())
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
         self.live.language = picked_language(command.fields.get("language"))

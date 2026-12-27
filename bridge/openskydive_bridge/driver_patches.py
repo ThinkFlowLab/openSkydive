@@ -137,7 +137,8 @@ def _answered(python: str, answer: Future, keep: Mapping[str, list[str]] | None 
 def _ask(python: str) -> Mapping[str, list[str]]:
     wanted = [("computer_use_mcp", marker) for marker, _ in REQUIRED.values()]
     wanted += [("computer_use", ELEMENT_BASELINE[0]), ("computer_use", CLOSED_APPS[0]),
-               ("computer_use", AGREED_PASTE[0]), ("computer_use", ASK_FIRST[0]), ("computer_use", SOURCE)]
+               ("computer_use", AGREED_PASTE[0]), ("computer_use", ASK_FIRST[0]), ("computer_use", READ_WITHIN[0]),
+               ("computer_use", SOURCE)]
     try:
         found = json.loads(_run(python, _ASK_FILES, json.dumps(wanted)))
         names = [PREFIX, *(f"{package}/{marker}" for package, marker in wanted)]
@@ -196,6 +197,8 @@ ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
 # Patch 0011, the same way: ``computer.list_apps(closed=name)`` on Linux and Windows (open_first.py). It also
 # gives the installed apps with a longer name, which open_or_why needs to tell "Calculator (Beta)" from "Calculator".
 CLOSED_APPS = ("native/query/closed_apps.py", 3)
+# Patch 0072: on Windows ``computer.app("place:downloads")`` opens a folder or a Settings page (open_first.PLACES).
+PLACES = ("native/query/closed_apps.py", 6)
 
 # Patch 0047: a Linux driver pastes several lines into a terminal only when the bridge says that the person saw exactly
 # that text and agreed. Its file in the engine package, and the lowest revision the bridge's word fits.
@@ -209,6 +212,8 @@ FRONT_KEYS = ("session/real_keys.py", 2)
 
 # Patch 0071 checks the final shortcut before dispatch.
 ASK_FIRST = ("session/ask_first.py", 1)
+# Patch 0072: the bridge says how long the reads of its first look may go on collecting on Windows.
+READ_WITHIN = ("session/read_within.py", 1)
 
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
 # off, whatever the environment the bridge starts in says.
@@ -236,6 +241,11 @@ def offers_agreed_paste() -> bool:
     return sys.platform.startswith("linux") and _offers(*AGREED_PASTE)
 
 
+def offers_places() -> bool:
+    """Whether the installed driver opens folders and Settings pages by a fixed name (patch 0072)."""
+    return sys.platform == "win32" and _offers(*PLACES)
+
+
 def offers_real_keys() -> bool:
     """Whether the installed driver has patch 0063, which only a Windows driver acts on."""
     return sys.platform == "win32" and _offers(*REAL_KEYS)
@@ -244,6 +254,11 @@ def offers_real_keys() -> bool:
 def offers_front_keys() -> bool:
     """Whether the installed driver has patch 0069, which only a Windows driver acts on."""
     return sys.platform == "win32" and _offers(*FRONT_KEYS)
+
+
+def offers_read_within() -> bool:
+    """Whether the installed driver stops collecting in time (patch 0072), which only a Windows driver acts on."""
+    return sys.platform == "win32" and _offers(*READ_WITHIN)
 
 
 def offers_ask_first() -> bool:

@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -34,7 +35,7 @@ PREFERENCES = {"browser.aboutwelcome.enabled": False, "browser.shell.checkDefaul
 PAGE = """<!doctype html><meta charset="utf-8"><textarea autofocus aria-label="Field">start</textarea><script>
 const box = document.querySelector('textarea'), name = location.hash.slice(1);
 box.focus();
-setInterval(() => { document.title = `${name}: ${box.value.slice(-40)}|${box.selectionStart}-${box.selectionEnd}|`; }, 50);
+setInterval(() => { document.title = `${name}: ${box.value}|${box.selectionStart}-${box.selectionEnd}|`; }, 50);
 </script>"""
 OPENS_WITHIN_S = 40.0
 SETTLES_IN_S = 0.8
@@ -62,8 +63,9 @@ def places(browser: str) -> tuple[Place, ...]:
             Place("Notepad in front, B used last", ("B", "notepad"), False, browser != "firefox", FEW))
 
 
+PASTE = "zz"
 ACTS = {"ctrl+a": lambda app, window: app.press_key("ctrl+a", window=window), "a": lambda app, window: app.press_key("a", window=window),
-        "text": lambda app, window: app.type_text("xy", window=window), "paste": lambda app, window: app.paste("zz", window=window)}
+        "text": lambda app, window: app.type_text("xy", window=window), "paste": lambda app, window: app.paste(PASTE, window=window)}
 PLAIN = ("a", "text")  # a held key is no reason to refuse these
 
 
@@ -129,22 +131,31 @@ def nothing_sent(answer: str) -> bool:
 
 def lost(clipboard: Clipboard, wanted: dict[str, bytes]) -> list[str]:
     """Windows may give back more bytes than were put there."""
+    if not wanted:
+        return ["the clipboard is not empty"] if clipboard.take((TEXT, NOT_KEPT)) else []
     there = clipboard.take(tuple(wanted))
     return [] if all(there.get(name, b"").startswith(data) for name, data in wanted.items()) else [f"the clipboard has {there}"]
 
 
-def try_act(desk: Desk, place: Place, name: str) -> list[str]:
+def after_paste(field: str) -> str:
+    value, _, selection = field.rpartition("|")
+    start, end = map(int, selection.split("-"))
+    caret = start + len(PASTE)
+    return f"{value[:start]}{PASTE}{value[end:]}|{caret}-{caret}"
+
+
+def try_act(desk: Desk, place: Place, name: str, initial: dict[str, bytes]) -> list[str]:
     """What is wrong after one act for A: it arrives there, or it is refused and changes nothing."""
     arrives = place.arrives or place.held and name in PLAIN
-    desk.clipboard.put(THEIRS)
+    desk.clipboard.put(initial)
     with desk.at(place):
         before = desk.fields()
         answer = desk.ask(ACTS[name])
     desk.clock.sleep(SETTLES_IN_S)
-    now, found = desk.fields(), lost(desk.clipboard, THEIRS)
+    now, found = desk.fields(), lost(desk.clipboard, initial)
     if changed(before, now) != (["A"] if arrives else []):
         found.append(f"before {before}, after {now}")
-    if name == "paste" and arrives and not now["A"].partition("|")[0].endswith("zz"):
+    if name == "paste" and arrives and now["A"] != after_paste(before["A"]):
         found.append(f"the text is not there: {now['A']!r}")
     if nothing_sent(answer) == arrives:
         found.append(f"the driver says {answer[:300]!r}")
@@ -188,7 +199,7 @@ def try_copy_meanwhile(desk: Desk, place: Place) -> list[str]:
 def try_mark(desk: Desk, place: Place) -> list[str]:
     seen = {}
     during_a_paste(desk, place, lambda: seen.update(desk.clipboard.take((TEXT, NOT_KEPT))))
-    if not seen.get(TEXT, b"").startswith(text("zz")):
+    if not seen.get(TEXT, b"").startswith(text(PASTE)):
         return ["the driver's text was not seen on the clipboard"]
     return [] if NOT_KEPT in seen else ["the driver's text was on the clipboard without the mark"]
 
@@ -197,10 +208,12 @@ def trials(browser: str) -> Iterator[tuple[str, int, Callable[[Desk], list[str]]
     """(what it is, how often, the trial)"""
     for place in places(browser):
         for name in ACTS:
-            yield f"{name} for A, {place.name}", place.pastes if name == "paste" else 1, lambda desk, place=place, name=name: try_act(desk, place, name)
+            trial = partial(try_act, place=place, name=name, initial=THEIRS)
+            yield f"{name} for A, {place.name}", place.pastes if name == "paste" else 1, trial
         if not place.arrives:
             yield f"replacing A's text, {place.name}", 1, lambda desk, place=place: try_replace(desk, place)
     front = places(browser)[0]
+    yield "paste with an empty clipboard", FEW, partial(try_act, place=front, name="paste", initial={})
     yield "a copy of the person's during a paste", MANY, lambda desk: try_copy_meanwhile(desk, front)
     yield "the mark that keeps the driver's text out of the history", FEW, lambda desk: try_mark(desk, front)
 
