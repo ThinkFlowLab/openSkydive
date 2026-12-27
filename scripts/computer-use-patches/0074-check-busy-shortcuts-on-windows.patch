@@ -8,10 +8,10 @@ Remove when: the driver tests shortcut delivery to a busy window.
 Test: tests/manual/windows_keyboard_handoff.py
 
 diff --git a/tests/manual/fixtures/KeyboardFocusHandoff.cs b/tests/manual/fixtures/KeyboardFocusHandoff.cs
-index e872336..8a45d2a 100644
+index e872336..29600c1 100644
 --- a/tests/manual/fixtures/KeyboardFocusHandoff.cs
 +++ b/tests/manual/fixtures/KeyboardFocusHandoff.cs
-@@ -114,4 +114,61 @@ namespace ComputerUse.Windows
+@@ -114,7 +114,66 @@ namespace ComputerUse.Windows
          }
 
 +        static object Shortcuts(DirectedInputChannel pairs)
@@ -73,6 +73,18 @@ index e872336..8a45d2a 100644
 +
          [STAThread]
          static int Main(string[] args)
+         {
++            Console.InputEncoding = new System.Text.UTF8Encoding(false);
++            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+             // The paired owner authenticates the executable as well as the
+             // process. Run the same owner entry point from this test binary.
+@@ -123,6 +182,4 @@ namespace ComputerUse.Windows
+                 try
+                 {
+-                    Console.InputEncoding = new System.Text.UTF8Encoding(false);
+-                    Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+                     Native.Initialize(false, true);
+                     return new DirectedInputHost().Run(Int32.Parse(args[1]));
 @@ -134,7 +191,10 @@ namespace ComputerUse.Windows
                  }
              }
