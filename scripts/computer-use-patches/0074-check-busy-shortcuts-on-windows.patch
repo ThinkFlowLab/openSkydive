@@ -8,19 +8,23 @@ Remove when: the driver tests shortcut delivery to a busy window.
 Test: tests/manual/windows_keyboard_handoff.py
 
 diff --git a/tests/manual/fixtures/KeyboardFocusHandoff.cs b/tests/manual/fixtures/KeyboardFocusHandoff.cs
-index e872336..ebb0c32 100644
+index e872336..8a45d2a 100644
 --- a/tests/manual/fixtures/KeyboardFocusHandoff.cs
 +++ b/tests/manual/fixtures/KeyboardFocusHandoff.cs
-@@ -111,7 +111,57 @@ namespace ComputerUse.Windows
-                                  neighborAdded = after[1].Length - before[1].Length, before, after });
-             }
-+            Shortcut(pairs, w.Native, false);
-+            Shortcut(pairs, w.Native, true);
-             return actual;
+@@ -114,4 +114,61 @@ namespace ComputerUse.Windows
          }
 
++        static object Shortcuts(DirectedInputChannel pairs)
++        {
++            var target = new NativeReadStore().RetainWindow(handle, R(), false).Native;
++            Shortcut(pairs, target, false);
++            Shortcut(pairs, target, true);
++            return "checked";
++        }
++
 +        static void Shortcut(DirectedInputChannel pairs, Window target, bool busy)
 +        {
++            Console.WriteLine("Ctrl+F8 busy={0}", busy);
 +            Focus(original);
 +            int whole = 0, plain = 0;
 +            KeyEventHandler record = (sender, e) => {
@@ -69,25 +73,67 @@ index e872336..ebb0c32 100644
 +
          [STAThread]
          static int Main(string[] args)
-@@ -137,4 +187,5 @@ namespace ComputerUse.Windows
+@@ -134,7 +191,10 @@ namespace ComputerUse.Windows
+                 }
+             }
++            Console.WriteLine("Starting the keyboard test");
++            AppDomain.CurrentDomain.UnhandledException += (sender, e) => Console.Error.WriteLine(e.ExceptionObject);
+             Native.Initialize();
              string output = args[0];
              var app = new Application();
 +            app.DispatcherUnhandledException += (sender, e) => Console.Error.WriteLine(e.Exception);
              original = new TextBox {Text = "A"};
              neighbor = new TextBox {Text = "B"};
+@@ -147,4 +207,5 @@ namespace ComputerUse.Windows
+                 Width = 450, Height = 120, Content = panel };
+             window.ContentRendered += delegate {
++                Console.WriteLine("The test window opened");
+                 handle = new WindowInteropHelper(window).Handle;
+                 window.Activate();
+@@ -154,7 +215,9 @@ namespace ComputerUse.Windows
+                             Native.Foreground(new NativeReadStore().RetainWindow(handle, R(), false).Native, true, R(), true);
+                         object evidence;
+-                        using (var pairs = new DirectedInputChannel()) evidence = Run(pairs);
++                        using (var pairs = new DirectedInputChannel())
++                            evidence = args.Length == 2 && args[1] == "--shortcuts" ? Shortcuts(pairs) : Run(pairs);
+                         File.WriteAllText(output, Wire.Json(Wire.Obj("sharedHWND", handle.ToInt64(), "cases", evidence)));
+                     } catch (Exception error) {
++                        Console.Error.WriteLine(error);
+                         File.WriteAllText(output, Wire.Json(Wire.Obj("error", error.ToString())));
+                     } finally { window.Dispatcher.BeginInvoke(new Action(app.Shutdown)); }
 diff --git a/tests/manual/windows_keyboard_handoff.py b/tests/manual/windows_keyboard_handoff.py
-index 07ba88a..9d05baa 100644
+index 07ba88a..4a99f05 100644
 --- a/tests/manual/windows_keyboard_handoff.py
 +++ b/tests/manual/windows_keyboard_handoff.py
-@@ -51,6 +51,9 @@ def run(output):
+@@ -10,5 +10,5 @@ from pathlib import Path
+
+
+-def run(output):
++def run(output: Path, shortcuts: bool) -> None:
+     source_root = Path(__file__).resolve().parents[2]
+     native = source_root / "os_adapter/windows"
+@@ -51,6 +51,15 @@ def run(output):
      (output / interop.name).write_bytes(interop.read_bytes())
      report = output / "received.json"
 -    subprocess.run([executable, report], timeout=45, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 -    cases = json.loads(report.read_bytes())["cases"]
-+    subprocess.run([executable, report], timeout=45, check=True)
++    command = [str(executable), str(report)]
++    if shortcuts:
++        command.append("--shortcuts")
++    subprocess.run(command, timeout=45, check=True)
 +    result = json.loads(report.read_bytes())
 +    if "error" in result:
 +        raise RuntimeError(result["error"])
 +    cases = result["cases"]
++    if shortcuts:
++        assert cases == "checked", cases
++        return
      changed_key, stable_key, changed_sequence, stable_sequence = cases
      assert changed_key["switches"] == 1 and changed_key["dispatch"] == "notDispatched", cases
+@@ -67,3 +76,5 @@ if __name__ == "__main__":
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("output", type=Path)
+-    run(parser.parse_args().output.resolve())
++    parser.add_argument("--shortcuts", action="store_true")
++    args = parser.parse_args()
++    run(args.output.resolve(), args.shortcuts)
