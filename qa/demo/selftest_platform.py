@@ -81,6 +81,17 @@ def units() -> None:
             computer = Mock()
             computer.list_apps.return_value = ["'Calculator' (installed)", f"'{name}' (running)"]
             check(f"find {name}", dp._calc_ref(computer) == 1)
+        fake = Mock(CALC_WANT={"calc": "84", "calc-long": "3964"}, TASKS={"form": "Google Chrome"})
+        dp.install_calc(fake)
+        with patch.object(dp, "quit_calc") as close, patch.object(dp, "open_calc") as launch, \
+             patch.object(dp, "calc_tree") as read:
+            for task in fake.CALC_WANT:
+                for shown in ("0", "7"):
+                    read.return_value = f'6 text Result, Value: "{shown} "'
+                    result, _, _ = fake.prepare(task, HERE)
+                    check("read a fresh Windows display without sending keys", not read.call_args.kwargs["clear"])
+                    check("verify the Windows reset", result["reset_ok"] == (shown == "0"))
+            check("restart Windows Calculator on every run", close.call_count == launch.call_count == 4)
         with patch.object(dp.subprocess, "run") as stop, patch.object(dp.time, "sleep"):
             dp.quit_calc()
             command = stop.call_args.args[0][-1]

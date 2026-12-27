@@ -398,7 +398,8 @@ def install_calc(bt) -> None:
         if not os.getenv("DEMO_PRIVATE_XVFB"):
             quit_calc()
         open_calc()
-        before = calc_tree(clear=True)
+        # A fresh Windows Calculator can report zero before it accepts keyboard input.
+        before = calc_tree(clear=not WINDOWS)
         return {"before_tree": before, "reset_ok": calc_cleared(calc_display(before))}, None, None
 
     bt.prepare = prepare
