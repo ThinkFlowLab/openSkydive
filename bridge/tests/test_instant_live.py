@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from tests import live_path  # noqa: F401 - makes qa/live importable
-from instant_commands import STEPS, Step, Tab, Window, nothing, shows
+from instant_commands import STEPS, Step, Tab, Window, nothing, scrolls_a_page, shows
 from instant_live import Clock, Film, Session, ending_in, lines_for, reply_to, say_all, told, warm_up
 
 ONE, TWO = Window(("a", "b"), Tab("One", width=900)), Window(("a", "b"), Tab("Two", width=900))
@@ -274,3 +274,26 @@ def test_the_driver_is_warmed_up_until_a_command_works_or_three_times(capsys, an
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == tries and lines[-1].startswith(last)
     assert [line["type"] for line in bridge.sent].count("follow_up") == tries - 1
+
+@pytest.mark.parametrize(("final", "valid"), [(900, False), (510, True)])
+def test_scroll_distance_after_animation(final: int, valid: bool) -> None:
+    def at(offset: int) -> Window:
+        return Window(("a", "b"), Tab("Two", scroll=offset, view=600))
+
+    time = Time()
+    browser = FakeBrowser(at(0), at(0), *([at(400)] * 14), at(final))
+    said = session(time, FakeBridge(time, [DONE]), browser)
+    row = said.say(Step("scroll down", scrolls_a_page("down"), keyboard_in="slider"))
+    assert (not row["faults"]) == valid
+    assert row["front"]["scroll"] == final
+    assert time.at == 103.375
+
+def test_continuous_scrolling_has_a_deadline() -> None:
+    time = Time()
+    windows = [Window(("a", "b"), Tab("Two", scroll=i, view=600)) for i in range(400, 600)]
+    before = Window(("a", "b"), Tab("Two", view=600))
+    browser = FakeBrowser(before, before, *windows)
+    said = session(time, FakeBridge(time, [DONE]), browser)
+    with pytest.raises(RuntimeError, match="kept scrolling"):
+        said.say(Step("scroll down", scrolls_a_page("down"), keyboard_in="slider"))
+    assert time.at == 109.5
