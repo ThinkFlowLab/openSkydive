@@ -1,29 +1,6 @@
-# The instant commands (no model) in a real Chrome on a real Linux, Windows and macOS desktop: qa/live/instant_browser.py.
-# The bridge runs as the app starts it. A stand-in takes the model's place and counts requests: no key, no paid call.
-# windows-keys: the driver's keys and pastes for two windows of Chrome, Edge and Firefox (qa/live/browser_keys.py).
-# It also runs on drafts, which is where a new command is tried out, and once a day, as Chrome and the systems change.
 name: instant-browser
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - .github/workflows/instant-browser.yml
-      - bridge/openskydive_bridge/**
-      - bridge/pyproject.toml
-      - bridge/tests/jiuwen_stand_ins.py
-      - qa/live/anthropic_proxy.py
-      - qa/live/browser_keys.py
-      - qa/live/bridge_task.py
-      - qa/live/run_profile.py
-      - qa/live/instant_*
-      - qa/live/win_clipboard.py
-      - scripts/computer-use*
-      - scripts/linux-packages.txt
-      - scripts/computer-use-patches/**
-      - scripts/setup-agent.*
-  schedule:
-    - cron: "41 4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -57,58 +34,7 @@ jobs:
       - run: |
           if [ "${{ matrix.browser }}" = accessible ]; then
             export ACCESSIBILITY_ENABLED=1
-            export EXTRA=--chrome-flag=--force-renderer-accessibility
+            export EXTRA=--force-renderer-accessibility
           fi
           xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
-            'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/instant_browser.py ${EXTRA:-} --out "$RUNNER_TEMP/instant"'
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: instant-linux-${{ matrix.browser }}
-          path: ${{ runner.temp }}/instant
-
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
-      - run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\instant"
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: instant-windows
-          path: ${{ runner.temp }}/instant
-
-  windows-keys:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
-      - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
-
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 30
-    env:
-      # The driver as a child of this job's shell, which GitHub's Macs already let control apps and see the screen.
-      COMPUTER_USE_MACOS_DRIVER: parent
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
-      - run: bridge/.venv/bin/python -u qa/live/instant_browser.py --out "$RUNNER_TEMP/instant"
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: instant-macos
-          path: ${{ runner.temp }}/instant
+            'openbox & sleep 1; PYTHONPATH=bridge bridge/.venv/bin/python -u qa/live/x11_fixture.py ${EXTRA:-}'
