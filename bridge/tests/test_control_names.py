@@ -172,3 +172,13 @@ def test_numeric_boundaries_are_significant(price: str) -> None:
     shown = tree('1 button "Pay $100"')
     assert named(shown, "Pay $" + price, None) is None
     assert named(tree(f'1 button "Pay ${price}"'), "Pay $" + price, None).number == 1
+
+
+@pytest.mark.parametrize("extra", ["Help: copy", "ID: last", "Landmark: area", "Unknown: x"])
+def test_driver_fields_cannot_hide_a_duplicate(extra: str) -> None:
+    assert named(tree('1 button Save', '2 button Save, ' + extra), "Save", None) is None
+
+
+def test_unavailable_click_is_a_field_outside_the_label() -> None:
+    assert named(tree("1 button Save, Click: unavailable"), "Save", None) is None
+    assert named(tree('1 button "Save, Click: unavailable"'), "Save, Click: unavailable", None).number == 1
