@@ -274,6 +274,7 @@ def test_linux_observes_each_press_even_when_a_cached_window_is_supplied() -> No
     (f"0 window {HI}, Value: ￼, Secondary Actions: doDefault, showContextMenu", True),
     (f"0 window {HI}, Value: unrelated", False),
     (f"2 frame {HI}", True),
+    (f"0 window {HI}\nWindow 3 tree partial: Related objects remain unread within this node/depth/time budget.", True),
     (f"131 standard window {HI}, Document: http://localhost/, Actions: x", True),
     (f"0 window not {HI}", False),
     (f"0 button {HI}", False),
@@ -348,3 +349,18 @@ def test_linux_checks_the_repeated_heading_of_a_missing_tree(repeat: str, allowe
     app = Repeated([HI], [HI], 0)
     run("next tab", app)
     assert app.sent == ([("ctrl+tab", slot)] if allowed else [])
+
+
+@pytest.mark.parametrize("heading,current,sent", [
+    (f"Window 1: {json.dumps(HI)}, App: \"Google-chrome\"", json.dumps(HI), True),
+    (f"Window 1: {json.dumps(HI)}, App: \"Google-chrome\"", json.dumps(OTHER), False),
+    (f"Window 1: {json.dumps(OTHER)}, App: \"Google-chrome\"", json.dumps(HI), False),
+])
+def test_one_window_directory_and_observation_must_agree(heading: str, current: str, sent: bool) -> None:
+    class Only(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text=f"{heading}; computer.app('fixture').read(window=1).\nReported input window: unknown\n"
+                                   f"Window 1: {current} (current, not expanded); window=1\nTree: unavailable")
+    app = Only([HI], [HI], 0)
+    run("zoom in", app)
+    assert app.sent == ([("ctrl+=", 1)] if sent else [])
