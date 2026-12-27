@@ -1,5 +1,6 @@
 """Only what is still heard as the user begins to speak, or ended at most ``ECHO_TAIL_S`` before, can come back as the
-app's echo. An earlier reply that ended long ago is not compared, even while the next one plays."""
+app's echo of a request. An earlier reply that ended long ago is not compared, even while the next one plays.
+What allows a step or goes on is still compared with it: the end is an estimate, and an echo may be later."""
 import pytest
 
 from openskydive_bridge.live_voice import ECHO_TAIL_S
@@ -7,7 +8,7 @@ from openskydive_bridge.voice_overlap import Overlap
 
 from .test_live_voice import App, LiveEvent
 from .test_voice_echo_by_content import said
-from .test_voice_echo_only_played import DONE, LOUD, Clock, reply
+from .test_voice_echo_only_played import DONE, HELLO, LOUD, Clock, approves, card, reply
 from .test_voice_over_playback import ear
 
 OPENED, CLOSED, AGAIN = "已打开计算器", "计算器已关闭", "再打开计算器"
@@ -59,6 +60,40 @@ async def test_a_reply_counts_until_shortly_after_its_end(after, is_echo):
     await reply(app, said(CLOSED), LOUD)
     app.live._clock.now += after - 0.05
     assert await requested(app) is not is_echo
+
+
+async def next_reply_plays(app, first, after):
+    """``after`` seconds since ``first`` ended, while the reply after it is heard."""
+    await reply(app, said(first), LOUD)
+    app.live._clock.now += PLAYED
+    await reply(app, said(HELLO), LOUD, LOUD)
+    app.live._clock.now += after
+
+
+LATE = [0.3, ECHO_TAIL_S + 0.05, 1.0]
+
+
+@pytest.mark.parametrize("after", LATE)
+@pytest.mark.parametrize("first, allowed", [("现在可以发送吗？", False), ("邮件写好了。", True)])
+async def test_a_late_echo_of_the_reply_before_allows_no_step(first, allowed, after):
+    app = await card()
+    await next_reply_plays(app, first, after)
+    assert await approves(app) is allowed
+
+
+@pytest.mark.parametrize("after", LATE)
+@pytest.mark.parametrize("first, goes_on", [("要继续请说继续", False), ("任务已暂停", True)])
+async def test_a_late_echo_of_the_reply_before_does_not_go_on(first, goes_on, after):
+    app = await app_on()
+    await app.start()
+    assert app.live._hands.pause()
+    await next_reply_plays(app, first, after)
+    assert app.live._hands.paused()
+    await app.speak("继续")
+    assert app.live._turn.near_playback
+    await app.backend.says(ear("resume", "继续"), DONE)
+    assert app.live._hands.paused() is not goes_on
+    await app.session.close()
 
 
 async def test_the_reply_being_heard_is_still_an_echo():

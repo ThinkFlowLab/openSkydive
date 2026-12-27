@@ -3631,12 +3631,12 @@ class LiveVoice:
     def _same_as_asked(self, turn: _Turn, heard: str) -> bool:
         return vd.restates(heard, self._hands.question_words()) and vd.heard_the_same(turn.local_words, heard)
 
-    def _heard_from_app(self, turn: _Turn) -> list[str]:
+    def _heard_from_app(self, turn: _Turn, ended_too: bool = False) -> list[str]:
         """What the app said aloud before the sentence ended, and was still heard as it began or just before (``ECHO_TAIL_S``).
-        A reply whose end is not known counts."""
+        A reply whose end is not known counts. ``ended_too``: the kept replies that ended earlier as well."""
         by = turn.ended or self._clock()
         return [text for key, text in self._app_said.items() if self._sounded.get(key, -math.inf) <= by
-                and turn.began <= self._overlap.ends.get(key, math.inf) + ECHO_TAIL_S]
+                and (ended_too or turn.began <= self._overlap.ends.get(key, math.inf) + ECHO_TAIL_S)]
 
     def _only_read_out(self, turn: _Turn, heard: str) -> bool:
         """Whether words said at a question, begun while the app's voice was heard, are that voice and no part of the question that
@@ -3796,8 +3796,8 @@ class LiveVoice:
         heard = " ".join(turn.heard)
         return self._echoes(turn, heard) or self._only_read_out(turn, heard)
 
-    def _echoes(self, turn: _Turn, words: str) -> bool:
-        return turn.near_playback and vd.echoes(words, turn.local_words, self._heard_from_app(turn))
+    def _echoes(self, turn: _Turn, words: str, ended_too: bool = False) -> bool:
+        return turn.near_playback and vd.echoes(words, turn.local_words, self._heard_from_app(turn, ended_too))
 
     def _only_echo(self, turn: _Turn) -> bool:
         """Whether it is the app's echo and nothing of the user's is lost with it."""
@@ -3825,7 +3825,9 @@ class LiveVoice:
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
                         queued=self._can_take_back(turn), starting=self._starting(),
                         paused_at_start=turn.paused_at_start,
-                        echo=self._echo(turn), overtaken=turn is not self._turn,
+                        # When a reply ended is an estimate: no later echo of it allows a step, goes on or takes back.
+                        echo=self._echo(turn) or self._echoes(turn, " ".join(turn.heard), ended_too=True),
+                        overtaken=turn is not self._turn,
                         unfinished=getattr(self._backend, "transcript_in_pieces", False)
                         and not vd.heard_out(" ".join(turn.heard) or turn.local_words, turn.local_words, turn.speech_s,
                                              self._writes_kanji()),
