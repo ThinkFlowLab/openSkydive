@@ -83,3 +83,19 @@ async def test_preview_leaves_the_request_available_until_the_step_runs() -> Non
     assert not await run.step.asks("Tidy up", CLOSE)
     assert await run.asked(CLOSE) == 0
     assert await run.step.asks("Tidy up", CLOSE)
+
+
+async def test_yes_allows_one_close_and_stored_methods_do_not_block_other_steps() -> None:
+    run = Run()
+    assert await run.step("Check the value", CLOSE) is None
+    run.step.step_ended("tool_result", {"result": ""})
+    assert len(run.questions) == 1
+    assert await run.asked("finish = computer.app('Notes').close_window") == 1
+    assert await run.asked('computer.app("Notes").scroll(0, 3)') == 0
+
+
+async def test_new_instruction_can_request_a_close() -> None:
+    run = Run()
+    run.step._confirmations.withdraw()
+    run.step.app_request = "Close Calculator"
+    assert await run.asked(CLOSE) == 0
