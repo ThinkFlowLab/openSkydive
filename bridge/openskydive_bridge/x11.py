@@ -236,8 +236,8 @@ class Display:
         try:
             while time.monotonic() < end:
                 active = self.cardinals(self.root, "_NET_ACTIVE_WINDOW")
-                if active != [window]:
-                    return True
+                if active not in ([window], [0]):
+                    return bool(active)
                 with _lock:
                     if self._lib.XPending(self._display):
                         self._lib.XNextEvent(self._display, ctypes.byref(_Event()))

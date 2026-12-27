@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection;
 use x11rb::errors::{ReplyError, ReplyOrIdError};
@@ -14,6 +15,34 @@ type Owner = (Window, u32);
 // A click can give the bar focus before the shell requests the previous window.
 static LAST: Mutex<Option<Owner>> = Mutex::new(None);
 const ASKED_BY_THE_PERSON: u32 = 2;
+
+enum Focus {
+    Between,
+    Window(Option<Owner>),
+}
+
+#[derive(Default)]
+struct Gap(Option<(Owner, Instant)>);
+
+impl Gap {
+    fn observe(&mut self, last: Option<Owner>, focus: Focus, now: Instant) -> Option<Owner> {
+        match focus {
+            Focus::Between => {
+                if let Some(owner) = last {
+                    self.0 = Some((owner, now));
+                }
+                None
+            }
+            Focus::Window(active) => {
+                let pending = self
+                    .0
+                    .take()
+                    .filter(|(_, since)| now.duration_since(*since) < Duration::from_millis(200));
+                previous(last.or(pending.map(|entry| entry.0)), active)
+            }
+        }
+    }
+}
 
 fn previous(last: Option<Owner>, active: Option<Owner>) -> Option<Owner> {
     match active {
@@ -70,25 +99,26 @@ impl Screen {
             .filter(|pid| *pid != 0))
     }
 
-    fn active(&self) -> Result<Option<Owner>, ReplyError> {
-        let active = self.numbers(self.root, self.atoms._NET_ACTIVE_WINDOW)?;
-        let Some(&window) = active.first().filter(|&&id| id != 0) else {
-            return Ok(None);
-        };
-        Ok(self.pid(window)?.map(|pid| (window, pid)))
+    fn active(&self) -> Result<Focus, ReplyError> {
+        match self.numbers(self.root, self.atoms._NET_ACTIVE_WINDOW)?.as_slice() {
+            [0] => Ok(Focus::Between),
+            &[window] => Ok(Focus::Window(self.pid(window)?.map(|pid| (window, pid)))),
+            _ => Ok(Focus::Window(None)),
+        }
     }
 
     fn watch(&self) -> Result<(), ReplyOrIdError> {
         let changes = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
         self.connection.change_window_attributes(self.root, &changes)?.check()?;
+        let mut gap = Gap::default();
         loop {
             let active = self.active().unwrap_or_else(|error| {
                 eprintln!("openSkydive: cannot read the active window: {error}");
-                None
+                Focus::Window(None)
             });
             {
                 let mut last = LAST.lock().unwrap();
-                *last = previous(*last, active);
+                *last = gap.observe(*last, active, Instant::now());
             }
             loop {
                 if self.focus_changed(self.connection.wait_for_event()?) {
@@ -121,7 +151,9 @@ impl Screen {
         if !self.visible(saved)? {
             return Ok(false);
         }
-        let current = self.active()?;
+        let Focus::Window(current) = self.active()? else {
+            return Ok(false);
+        };
         if current == Some(saved) {
             return Ok(true);
         }
@@ -230,10 +262,16 @@ mod tests {
                     let before = serde_json::json!({"type":kind, "text":"paste", "x11_target":[1,2]});
                     let eligible = typed && matches!(kind, "start" | "follow_up");
                     let mut called = false;
-                    let line = for_request(before.to_string(), Some(typed), false, || focused, || {
-                        called = true;
-                        Some((7, 42))
-                    });
+                    let line = for_request(
+                        before.to_string(),
+                        Some(typed),
+                        false,
+                        || focused,
+                        || {
+                            called = true;
+                            Some((7, 42))
+                        },
+                    );
                     let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
                     assert_eq!(called, eligible && focused);
                     assert_eq!(sent.get("x11_target").is_some(), eligible);
@@ -258,6 +296,26 @@ mod tests {
         let other = Some((15, std::process::id().wrapping_add(1)));
         assert_eq!(previous(saved, other), other);
         assert_eq!(previous(saved, None), None);
+    }
+
+    #[test]
+    fn only_a_short_gap_before_the_bar_preserves_the_last_app() {
+        let start = std::time::Instant::now();
+        let own = Some((15, std::process::id()));
+        let saved = Some((42, 17));
+        for (elapsed, expected) in [(0, saved), (199, saved), (200, None), (320, None)] {
+            let mut gap = Gap::default();
+            let at = start + std::time::Duration::from_millis(elapsed);
+            assert_eq!(gap.observe(saved, Focus::Between, start), None);
+            assert_eq!(gap.observe(None, Focus::Between, at), None);
+            assert_eq!(gap.observe(None, Focus::Window(own), at), expected);
+        }
+        for other in [None, Some((31, std::process::id().wrapping_add(1)))] {
+            let mut gap = Gap::default();
+            gap.observe(saved, Focus::Between, start);
+            assert_eq!(gap.observe(None, Focus::Window(other), start), other);
+            assert_eq!(gap.observe(other, Focus::Window(own), start), other);
+        }
     }
 
     #[test]

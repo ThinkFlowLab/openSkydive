@@ -1437,8 +1437,7 @@ def _linux_program(pid: int) -> str | None:
         return None
 
 
-def _active_x11_window(display: x11.Display, local_host: str) -> Target | None:
-    active = display.cardinals(display.root, "_NET_ACTIVE_WINDOW")
+def _active_x11_window(display: x11.Display, local_host: str, active: list[int] | None) -> Target | None:
     if not active or not active[0]:
         return None
     win_id = int(active[0])
@@ -1487,11 +1486,13 @@ class X11Reader:
 
     def _read(self, wait: bool) -> Target | None:
         try:
-            target = _active_x11_window(self.display, self.local_host)
-            if wait and target and target.app.casefold() == OWN_PROGRAM:
-                if not self.display.wait_for_switch(int(target.window), 0.2):
+            active = self.display.cardinals(self.display.root, "_NET_ACTIVE_WINDOW")
+            target = _active_x11_window(self.display, self.local_host, active)
+            if wait and active and (active == [0] or target and target.app.casefold() == OWN_PROGRAM):
+                if not self.display.wait_for_switch(active[0], 0.2):
                     return None
-                target = _active_x11_window(self.display, self.local_host)
+                active = self.display.cardinals(self.display.root, "_NET_ACTIVE_WINDOW")
+                target = _active_x11_window(self.display, self.local_host, active)
             return target if target and target.app.casefold() != OWN_PROGRAM else None
         except (OSError, ValueError):
             return None

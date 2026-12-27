@@ -178,7 +178,7 @@ class Switch(FakeLib):
         return 1
 
 
-@pytest.mark.parametrize("changed", ["before", "after", "unrelated", "timeout", "lost"])
+@pytest.mark.parametrize("changed", ["before", "after", "unrelated", "gap", "timeout", "lost"])
 def test_active_window_notifications(monkeypatch, changed: str) -> None:
     lib = Switch()
     calls = []
@@ -190,6 +190,8 @@ def test_active_window_notifications(monkeypatch, changed: str) -> None:
             raise x11.X11Error("lost display")
         if changed == "timeout":
             return [], [], []
+        if changed == "gap":
+            lib.props[ROOT, 330] = (33, 32, [0])
         if changed == "after" or len(calls) == 2:
             lib.props[ROOT, 330] = (33, 32, [88])
         return read, [], []
@@ -203,7 +205,7 @@ def test_active_window_notifications(monkeypatch, changed: str) -> None:
             display.wait_for_switch(WINDOW, 0.2)
     else:
         assert display.wait_for_switch(WINDOW, 0.2) == (changed != "timeout")
-    assert len(calls) == {"before": 0, "unrelated": 2}.get(changed, 1)
+    assert len(calls) == {"before": 0, "unrelated": 2, "gap": 2}.get(changed, 1)
     assert lib.masks == [1 << 22, 0]
 
 

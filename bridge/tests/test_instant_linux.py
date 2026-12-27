@@ -185,12 +185,13 @@ def test_a_number_that_can_be_no_process_is_no_program(monkeypatch, pid, told):
 
 
 @pytest.mark.parametrize("pid", [42, 7, 0, None])
-def test_the_bar_returns_the_keyboard_once(monkeypatch, pid: int | None) -> None:
-    display = Display(_NET_WM_PID=[7], _NET_ACTIVE_WINDOW=[21])
+@pytest.mark.parametrize("first", [21, 0])
+def test_the_bar_returns_the_keyboard_once(monkeypatch, pid: int | None, first: int) -> None:
+    display = Display(_NET_WM_PID=[7], _NET_ACTIVE_WINDOW=[first])
     waits = []
 
     def switch(window: int, seconds: float) -> bool:
-        assert window == 21 and 0 < seconds < session_mod.TARGET_READ_TIMEOUT_S
+        assert window == first and 0 < seconds < session_mod.TARGET_READ_TIMEOUT_S
         waits.append(window)
         display._of.update(_NET_WM_PID=[pid], _NET_ACTIVE_WINDOW=[9])
         return pid is not None
@@ -199,7 +200,7 @@ def test_the_bar_returns_the_keyboard_once(monkeypatch, pid: int | None) -> None
     monkeypatch.setattr(x11, "open_display", lambda: display)
     monkeypatch.setattr(instant, "_linux_program", {7: "openskydive", 42: "chrome"}.get)
     assert instant.desktop_target_reader("linux", None).for_request([9, 42]) == (CHROME if pid == 42 else None)
-    assert waits == [21]
+    assert waits == [first]
 
 
 @pytest.mark.parametrize("program, changed", (

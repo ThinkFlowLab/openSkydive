@@ -103,10 +103,13 @@ fn the_window_manager_receives_only_a_valid_request_from_the_bar() {
     ] {
         let (screen, remote) = pair();
         let server = thread::spawn(move || serve(remote, window, pid));
-        assert_eq!(
-            screen.active().unwrap(),
-            ((window != 0) && (pid != 0)).then_some((window, pid))
-        );
+        match screen.active().unwrap() {
+            Focus::Between => assert_eq!(window, 0),
+            Focus::Window(owner) => {
+                assert_ne!(window, 0);
+                assert_eq!(owner, (pid != 0).then_some((window, pid)));
+            }
+        }
         assert_eq!(screen.activate(saved).unwrap(), success);
         assert!(!screen.activate((42, 18)).unwrap());
         drop(screen);
