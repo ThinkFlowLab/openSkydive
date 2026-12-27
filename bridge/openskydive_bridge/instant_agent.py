@@ -28,6 +28,7 @@ from .instant import (
 )
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
+from .page_focus import PageFocus
 from .run_log import RunLog
 
 
@@ -179,6 +180,7 @@ class InstantAgent:
         mode: str = "act",
         scope_kind: str = "every_app",
         recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
+        focus: PageFocus | None = None,
         started_at: float | None = None,
         target_lookup_ms: float = 0.0,
         build_step_ms: float = 0.0,
@@ -196,6 +198,7 @@ class InstantAgent:
         self._mode = mode
         self._scope_kind = scope_kind
         self._recheck_target = recheck_target
+        self._focus = focus
         self._worker = worker if worker is not None else Worker()
         self._started_at = started_at
         self._target_lookup_ms = round(target_lookup_ms, 1)
@@ -284,10 +287,18 @@ class InstantAgent:
 
         async def look() -> str | None:
             await authorize.real_keys_next()
-            found = self._recheck_target() if self._recheck_target is not None else None
-            return await found if inspect.isawaitable(found) else found
+            refused = await self._target_refused()
+            if refused is not None or self._step.real_keys not in ("home", "end"):
+                return refused
+            if self._focus is None or not await self._focus.keys_scroll():
+                return LeftToTheAgent("done.unsure")
+            return await self._target_refused()  # what has the keyboard can take a while to be known
 
         return look
+
+    async def _target_refused(self) -> str | None:
+        found = self._recheck_target() if self._recheck_target is not None else None
+        return await found if inspect.isawaitable(found) else found
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         try:

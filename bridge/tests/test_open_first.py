@@ -40,7 +40,7 @@ def test_the_switch_is_on_unless_set_to_0():
 
 @pytest.fixture
 def places(monkeypatch):
-    """A driver that opens the folders and Settings pages (patch 0071), or not."""
+    """A driver that opens the folders and Settings pages (patch 0072), or not."""
     from openskydive_bridge import driver_patches
 
     def given(offered=True):
@@ -1159,7 +1159,7 @@ async def test_element_numbers_from_before_the_limit_are_refused_after_it(monkey
     assert out.error == STALE_IDS and len(toolkit.calls) == sent_before + 1  # refused here, not sent
 
 
-# Folders and Settings pages (patch 0071).
+# Folders and Settings pages (patch 0072).
 
 
 def test_the_driver_opens_every_place_the_ear_is_offered():
@@ -1168,7 +1168,7 @@ def test_the_driver_opens_every_place_the_ear_is_offered():
 
     from openskydive_bridge.open_first import PLACES
 
-    (patch,) = (Path(__file__).parents[2] / "scripts" / "computer-use-patches").glob("0071-*.patch")
+    (patch,) = (Path(__file__).parents[2] / "scripts" / "computer-use-patches").glob("0072-*.patch")
     known = re.findall(r'^\+.*new NativePlace\("place:([a-z-]+)"', patch.read_text(encoding="utf-8"), re.MULTILINE)
     assert sorted(known) == sorted(PLACES) and len(set(known)) == len(known)
 

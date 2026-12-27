@@ -2857,3 +2857,16 @@ def test_only_a_number_from_an_earlier_command_is_named(cached, named):
     instant_agent._name_app(SimpleNamespace(app_is=lambda number, name: told.append((number, name))), step)
     instant_agent._name_app(lambda title, code: None, step)  # a stand-in that judges no apps
     assert told == named
+
+
+@pytest.mark.parametrize("words", ["scroll to the top", "scroll to the bottom"])
+async def test_no_windows_scroll_key_without_focus_evidence(monkeypatch: pytest.MonkeyPatch, words: str) -> None:
+    monkeypatch.setattr(session_mod, "PLATFORM", "win32")
+    monkeypatch.setattr(instant.driver_patches, "offers_real_keys", lambda: True)
+    events: list[Event] = []
+    desktop, planner = FakeDesktop(), RecordingPlanner()
+    session = _chrome_session(planner, desktop, events)
+    await session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
+    await _wait_for(events, "done")
+    assert desktop.real_keys == [] and len(planner.queries) == 1
+    await session.close()

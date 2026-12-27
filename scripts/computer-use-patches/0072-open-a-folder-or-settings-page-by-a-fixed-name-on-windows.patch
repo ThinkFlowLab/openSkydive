@@ -49,7 +49,7 @@ What: on Windows a folder or a Settings page opens by a fixed name.
 Default behaviour changed: yes, for opening an app too: its window is enough, the driver no longer waits for the call,
   and the read that opens it waits for its elements.
 Systems: Windows. The macOS and Linux drivers behave as before.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0070)
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0071)
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
 Upstream: TODO
 Remove when: the pinned commit opens these places by a name.
@@ -60,10 +60,10 @@ Test: tests/regression/test_windows_application_directory.py; the native rules i
   tests/unit_tests/test_read_within.py and CollectionTime in IntentTests.cs for the time a read may take
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index 2c5ce2bfb16c7165bd67dc388153bc05cf881ae8..f60ca73e8adcd61c5a59d436d22c67fef9d60077 100644
+index 3fdef4648e002d0bcdf40086c5b29fec370e4aba..d6969398e71f7930a71471b5f77b49549c99efaa 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -229,6 +229,12 @@ class McpConnection:
+@@ -234,6 +234,12 @@ class McpConnection:
              front = arguments.pop("_front_keys")
              if name == "computer_use" and front is True:
                  meta["computer-use-front-keys"] = True
@@ -77,7 +77,7 @@ index 2c5ce2bfb16c7165bd67dc388153bc05cf881ae8..f60ca73e8adcd61c5a59d436d22c67fe
          if isinstance(arguments, dict) and "_forget" in arguments:
              arguments = dict(arguments)
 diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
-index f510c7682bdcea37b707a547a26021abd315f723..1161787110816264daa14acc821ffd068aa59242 100644
+index 4220fb2927d90f48f3e1689ad92740da4c392ee0..f56ead827870ba2dcef6a980e48957621b433617 100644
 --- a/computer_use_agent/toolkit.py
 +++ b/computer_use_agent/toolkit.py
 @@ -254,8 +254,9 @@ class ComputerUseToolkit:
@@ -90,10 +90,10 @@ index f510c7682bdcea37b707a547a26021abd315f723..1161787110816264daa14acc821ffd06
 +        # read_within).
 +        hidden = ("_baseline", "_agreed_paste", "_front_keys", "_read_within")
          shown = {key: value for key, value in inputs.items() if key not in hidden} if isinstance(inputs, dict) else inputs
-         self.emit("tool_call", {"name": name, "arguments": shown})
-         pause = self._pause if name == "computer_use" else None
+         if isinstance(shown, dict):
+             shown.pop("_ask_first", None)
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 9d0bf0735697a7723925abdc7467d857af1d7015..c1152170b843a776f5cc47c42d0be888bda5ce99 100644
+index 15629ae73b9559c83ae7f2796b8ee744d6aaaab8..b3f18c58ac60183a0fb37fc907f9b5498bd33e5c 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
 @@ -37,6 +37,7 @@ from computer_use.interaction.agent.requests import (
@@ -101,10 +101,10 @@ index 9d0bf0735697a7723925abdc7467d857af1d7015..c1152170b843a776f5cc47c42d0be888
  from computer_use.interaction.write.request.observation import POSTWRITE_VIEW
  from computer_use.native.contracts import Intent
 +from computer_use.native.scopes import is_place
+ from computer_use.session import ask_first
  from computer_use.protocol.captures import discard_visual_text
  from computer_use.protocol.primitives import nonempty
- from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
-@@ -258,7 +259,8 @@ class Computer:
+@@ -260,7 +261,8 @@ class Computer:
          if app is not None and isinstance(selector, str):
              running = self._controller.state(app).running
              if running is not None:
@@ -890,10 +890,10 @@ index 8676d165e941045a5003a25d9ff6b01519d5a34b..cd4da90fdd8fb11e9505932427d8339a
          previous = self._application_selectors.get(key)
          if previous is None or self.application_ended(state.session, previous):
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index ff638d20e9dc5876d84479ecbdc403dfced9a138..808e0a9a9940ca5ebd1077a2816ac87ae36754a4 100644
+index e381eb6a18d778f01f0e88cb278e0b27ffad93d1..127deffef541a239eb983bb40fafc0f4c3bb8d63 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -1041,10 +1041,11 @@ class Runtime:
+@@ -1042,10 +1042,11 @@ class Runtime:
                  acknowledged.add(id(delivery))
          for state in run["deliveredObservations"]:
              observation_delivered(state)
@@ -906,7 +906,7 @@ index ff638d20e9dc5876d84479ecbdc403dfced9a138..808e0a9a9940ca5ebd1077a2816ac87a
          # Host-only failure metadata retains exact pending pixels for delivery feedback.
          # pylint: disable-next=protected-access
          pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
-@@ -1336,11 +1337,12 @@ class Runtime:
+@@ -1338,11 +1339,12 @@ class Runtime:
          run["cancellation"].track_executor(self.executor)
          scope = application_activity_scope.set(message.get("activityScope"))
          token = _runs.set(run)
@@ -921,10 +921,10 @@ index ff638d20e9dc5876d84479ecbdc403dfced9a138..808e0a9a9940ca5ebd1077a2816ac87a
              try:
                  if run["cancellation"].cancelled.is_set():
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
-index ba44879ed8a00515f1cba79196a1c5ea43856c93..e4976bb2bd16255d807b6f35269102441c6c941b 100644
+index ef829d64727fb36980bb76910d2cc123640e2a7c..2af24554fcc3cb02a5f39abdf1ce351540c3f083 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
-@@ -16,7 +16,7 @@ from computer_use.diagnostics import SDK_VERSION
+@@ -17,7 +17,7 @@ from computer_use.diagnostics import SDK_VERSION
  from computer_use.native.preview import latest_preview_sink
  from computer_use.protocol.primitives import trim
  from computer_use.protocol.schema import obj, string
@@ -933,7 +933,7 @@ index ba44879ed8a00515f1cba79196a1c5ea43856c93..e4976bb2bd16255d807b6f3526910244
  
  from mcp import types
  from mcp.server.lowlevel import Server
-@@ -157,6 +157,7 @@ class ComputerUseServer:
+@@ -159,6 +159,7 @@ class ComputerUseServer:
              agreed_paste.CALL_TEXT.set(agreed_paste.text_of(metadata))
              real_keys.CALL_CHORD.set(real_keys.chord_of(metadata))
              real_keys.CALL_FRONT.set(real_keys.front_of(metadata))
@@ -942,10 +942,10 @@ index ba44879ed8a00515f1cba79196a1c5ea43856c93..e4976bb2bd16255d807b6f3526910244
              progress = 0
  
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index 4d07046f183e332434680dbdd8e8c6f998b8c426..4d14fd4228673eec46e7072f085cb5b3bcc8198f 100644
+index 56e11722e1c7ee316e703d3092902051aa9300c8..e0d15bc6c80a7b6678f2080c2864bd0a8c8f592e 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
-@@ -14,7 +14,7 @@ from collections import deque
+@@ -15,7 +15,7 @@ from computer_use.session import ask_first
  from computer_use.native import driver_exec
  from computer_use.native.helper_broker import BROKER_ENV, HelperBroker
  from computer_use.native.preview import is_preview_event
@@ -954,7 +954,7 @@ index 4d07046f183e332434680dbdd8e8c6f998b8c426..4d14fd4228673eec46e7072f085cb5b3
  from computer_use.session.operations import env_milliseconds
  
  from . import between_calls
-@@ -496,6 +496,7 @@ class ExecutionSession:
+@@ -498,6 +498,7 @@ class ExecutionSession:
                          **element_baseline.message_fields(),
                          **agreed_paste.message_fields(),
                          **real_keys.message_fields(),

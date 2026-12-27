@@ -196,7 +196,7 @@ ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
 # Patch 0011, the same way: ``computer.list_apps(closed=name)`` on Linux and Windows (open_first.py). It also
 # gives the installed apps with a longer name, which open_or_why needs to tell "Calculator (Beta)" from "Calculator".
 CLOSED_APPS = ("native/query/closed_apps.py", 3)
-# Patch 0071: on Windows ``computer.app("place:downloads")`` opens a folder or a Settings page (open_first.PLACES).
+# Patch 0072: on Windows ``computer.app("place:downloads")`` opens a folder or a Settings page (open_first.PLACES).
 PLACES = ("native/query/closed_apps.py", 6)
 
 # Patch 0047: a Linux driver pastes several lines into a terminal only when the bridge says that the person saw exactly
@@ -208,7 +208,7 @@ REAL_KEYS = ("session/real_keys.py", 1)
 # Patch 0069, the next revision of that file: the bridge says in which calls the driver may press, on the person's
 # keyboard, the keys that a Windows app in front takes no other way.
 FRONT_KEYS = ("session/real_keys.py", 2)
-# Patch 0071: the bridge says how long the reads of its first look may go on collecting on Windows.
+# Patch 0072: the bridge says how long the reads of its first look may go on collecting on Windows.
 READ_WITHIN = ("session/read_within.py", 1)
 
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
@@ -238,7 +238,7 @@ def offers_agreed_paste() -> bool:
 
 
 def offers_places() -> bool:
-    """Whether the installed driver opens folders and Settings pages by a fixed name (patch 0071)."""
+    """Whether the installed driver opens folders and Settings pages by a fixed name (patch 0072)."""
     return sys.platform == "win32" and _offers(*PLACES)
 
 
@@ -253,7 +253,7 @@ def offers_front_keys() -> bool:
 
 
 def offers_read_within() -> bool:
-    """Whether the installed driver stops collecting in time (patch 0071), which only a Windows driver acts on."""
+    """Whether the installed driver stops collecting in time (patch 0072), which only a Windows driver acts on."""
     return sys.platform == "win32" and _offers(*READ_WITHIN)
 
 

@@ -210,7 +210,7 @@ Every change to cloud voice is checked against this rule.
   On Windows the ear can also pick one of 36 places from a fixed list: This PC, the Recycle Bin, your own folders (Downloads,
   Documents and others) and pages of Windows Settings (Wi-Fi, Bluetooth, display and others). "打开下载文件夹" or "open the
   Wi-Fi settings" alone then ends with no model call. A folder that a window already shows is not opened a second time.
-  It needs the driver patch 0071.
+  It needs the driver patch 0072.
   When looking up the closed app fails, the running apps are listed once more without it, and nothing is opened or
   read before the agent is asked. Each
   listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.

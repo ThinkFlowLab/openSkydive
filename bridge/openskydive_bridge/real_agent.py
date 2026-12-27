@@ -69,7 +69,7 @@ BASELINE = "_baseline"
 AGREED_PASTE = "_agreed_paste"
 # The argument that lets the driver press keys on the person's keyboard for a Windows app in front (patch 0069).
 FRONT_KEYS = "_front_keys"
-# The argument that tells the driver how many milliseconds the first look's reads may go on collecting (patch 0071).
+# The argument that tells the driver how many milliseconds the first look's reads may go on collecting (patch 0072).
 READ_WITHIN = "_read_within"
 READ_RESERVE = 2.0  # seconds of the first look's time kept for checking, writing out and returning what was read
 # Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
@@ -150,7 +150,7 @@ class RealAgent:
         self._denied = False  # macOS denied the driver a permission in this task
         self._takes_agreed: bool | None = None  # whether the driver has patch 0047
         self._takes_front: bool | None = None  # whether the driver has patch 0069
-        self._takes_read_within: bool | None = None  # whether the driver has patch 0071's limit on collecting
+        self._takes_read_within: bool | None = None  # whether the driver has patch 0072's limit on collecting
         self._baseline: bool | None = None  # whether the driver keeps what the model saw of each element (patch 0009)
         self._toolkit = None
         # The driver connection made beside the agent's build (``_begin_early``), until the agent has it: what its maker
@@ -573,7 +573,7 @@ class RealAgent:
         return {**inputs, FRONT_KEYS: True} if self._takes_front else inputs
 
     def _with_read_within(self, inputs: Any, preparing: "_Preparing") -> Any:
-        """The first look, saying how long it may collect (patch 0071): a window with much in it then comes back in time
+        """The first look, saying how long it may collect (patch 0072): a window with much in it then comes back in time
         with what was read and the driver's note that the rest is unread. Without the word the limit cuts the call, which
         loses what was read, and the driver's worker with it."""
         if self._takes_read_within is None:
@@ -766,7 +766,7 @@ class RealAgent:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
         if isinstance(inputs, dict):
-            # Only the bridge marks a call (patches 0009, 0047, 0069 and 0071): one of the model's own is dropped. A step
+            # Only the bridge marks a call (patches 0009, 0047, 0069 and 0072): one of the model's own is dropped. A step
             # of run_plan's is not marked: its result goes to the plan, not to the model.
             inputs = {key: value for key, value in inputs.items()
                       if key not in (BASELINE, AGREED_PASTE, FRONT_KEYS, READ_WITHIN, FORGET)}
