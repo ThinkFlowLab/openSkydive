@@ -781,6 +781,9 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         # Current identifies the expanded accessibility tree. Only a separate report identifies input focus.
         *([] if _is_risky(chord) else ["    active.discard(expanded)"]),
         "    active.update(int(ref) for ref in reports if ref.isdecimal())",
+        "    print('fixture_windows', len(named), sum(matched.values()), len(active),",
+        "          sum('current' in flag for flag in flags.values()), sum('reports input' in flag for flag in flags.values()),",
+        "          len(reports), int('Tree: unavailable' in lines))",
         "    return matched, active",
         "t0 = time.perf_counter()",
         "before, active = windows()",

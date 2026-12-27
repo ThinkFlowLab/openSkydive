@@ -584,3 +584,9 @@ async def test_typed_close_after_approval(monkeypatch, prompt, window, pid, titl
         assert len(desktop.calls) == sends and not planner.queries
     finally:
         await session.close()
+
+
+def test_fixture_window_flags_omit_the_titles() -> None:
+    lines = run("zoom in", LinuxApp([HI, OTHER], [HI, OTHER], 0))
+    assert "fixture_windows 2 1 0 0 0 0 0" in lines
+    assert all(HI not in line and OTHER not in line for line in lines)
