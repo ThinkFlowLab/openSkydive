@@ -3,7 +3,7 @@ import pytest
 from openskydive_bridge.authorizer import Authorizer
 
 from .test_harmless_asks import Run
-from .test_session import Overlay, Scripted
+from .test_session import TAKE_OVER, FakeForeground, Overlay, Scripted, noting_fronts
 
 CLOSE = 'computer.app("Calculator").close_window(window=0)'
 
@@ -99,3 +99,16 @@ async def test_new_instruction_can_request_a_close() -> None:
     run.step._confirmations.withdraw()
     run.step.app_request = "Close Calculator"
     assert await run.asked(CLOSE) == 0
+
+async def test_combined_click_and_close_warns_without_naming_a_key_target() -> None:
+    foreground = FakeForeground()
+    combined = ("Tidy up", TAKE_OVER[1] + "\n" + CLOSE)
+    overlay = Overlay(Scripted(noting_fronts(foreground, TAKE_OVER, combined, fronts=[])), foreground=foreground)
+    await overlay.start()
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("confirm", count=2)
+    question = overlay.of("confirm")[1].fields["question"]
+    assert "close a window" in question and "keys go to" not in question
+    await overlay.send("answer", task="t1", id="c2", allow=False)
+    await overlay.until("done")
