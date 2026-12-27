@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import sys
 from dataclasses import replace
 
 from .agent_port import OnEvent
@@ -89,8 +90,14 @@ class AimedAgent(InstantAgent):
         done = self._worded(f"done.{command.done}", command.done_zh, step.cjk)
         sent = done if command.satisfied is None else self._worded("done.notSeen", "已按下“{name}”，但 openSkydive 没能看到它发生变化。", step.cjk)
         dry, skipped = not_done(title, step.cjk)
-        quick = "" if control.jumps else unseen_click()
-        press = 'perform_action("jump")' if control.jumps else f"click({quick})"
+        quick = ""
+        if control.jumps:
+            press = 'perform_action("jump")'
+        elif sys.platform == "darwin" and control.kind == "checkbox":
+            press = 'perform_action("AXPress")'
+        else:
+            quick = unseen_click()
+            press = f"click({quick})"
         app = json.dumps(self._app)
         return replace(
             step, title=title, guide_summary=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,

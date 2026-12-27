@@ -1,5 +1,7 @@
 """Ticking a box and going to a browser tab by name: only when it is not so already, and called done only once the app shows it."""
 
+import sys
+
 import pytest
 from tests.test_press_by_name import TREES, Shop, _on_a_mac, said, tree  # noqa: F401 - the fixture runs for each test here
 
@@ -385,3 +387,31 @@ async def test_a_label_limit_cannot_hide_a_contradictory_value(name: str, off: t
 def test_unrelated_descriptions_cannot_conceal_a_second_box(detail: tuple[str, ...]) -> None:
     shown = tree("4 [ ] checkbox Rush", "7 [x] checkbox Rush", "7 icon Delete", *detail)
     assert checkbox(shown, "Rush", None) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
+@pytest.mark.parametrize("words,name,before,after,expected", [
+    ("勾选礼品包装", "礼品包装", "[ ]", "[x]", "已勾选"),
+    ("取消勾选“Rush order”", "Rush order", "[x]", "[ ]", "已取消勾选"),
+    ("tick Rush", "Rush", "[ ]", "[x]", "is ticked"),
+])
+async def test_named_box_changes_on_the_native_driver(monkeypatch, platform: str, words: str, name: str,
+                                                       before: str, after: str, expected: str) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    desktop = Shop(f"4 {before} checkbox {name}", then={4: (f"4 {after} checkbox {name}",)})
+    summary, asked, model = await said(words, desktop)
+    assert desktop.pressed == [4] and not asked and not model
+    assert expected in summary
+    assert ('.perform_action("AXPress")' in desktop.codes[2]) == (platform == "darwin")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_mac_checkbox_action_requires_approval_for_expedited_shipping(monkeypatch, allowed: bool) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    desktop = Shop("4 [ ] checkbox 加急", then={4: ("4 [x] checkbox 加急",)})
+    summary, asked, model = await said("勾选加急", desktop, allow=allowed)
+    assert len(asked) == 1 and not model
+    assert desktop.pressed == ([4] if allowed else [])
+    assert ("已勾选" in summary) == allowed
