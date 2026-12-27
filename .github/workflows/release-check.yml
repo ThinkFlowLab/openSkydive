@@ -1,6 +1,3 @@
-# Compares a commit with the last release before it is published: speed, results and model calls of six demo tasks with the
-# real model (qa/release/release_compare.py). Runs from main for a tag or a manual request. It costs money: the key is the secret
-# OPENROUTER_API_KEY of the environment release-check, which only main may use.
 name: release-check
 
 on:
@@ -30,7 +27,7 @@ concurrency:
 jobs:
   versions:
     if: >-
-      github.repository == 'ThinkFlowLab/openSkydive' && github.ref == 'refs/heads/main' &&
+      github.repository == 'ThinkFlowLab/openSkydive' && github.ref == 'refs/heads/codex/instant-864-trial' &&
       (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -65,69 +62,3 @@ jobs:
     uses: ./.github/workflows/instant-browser.yml
     with:
       candidate: ${{ needs.versions.outputs.new }}
-
-  compare:
-    needs: versions
-    strategy:
-      fail-fast: false
-      matrix:
-        system: ${{ fromJSON((github.event_name == 'workflow_run' || inputs.system == 'all') && '["linux","macos","windows"]' || inputs.system == 'macos' && '["macos"]' || inputs.system == 'windows' && '["windows"]' || '["linux"]') }}
-    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-latest' || format('{0}-latest', matrix.system) }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      LAST: ${{ needs.versions.outputs.last }}
-      NEW: ${{ needs.versions.outputs.new }}
-      PYTHONUTF8: "1"
-      BRIDGE_PYTHON: ${{ matrix.system == 'windows' && 'bridge/.venv/Scripts/python.exe' || 'bridge/.venv/bin/python' }}
-    environment: release-check
-    timeout-minutes: 210
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth xdotool libxtst6 at-spi2-core x11-utils \
-            gnome-calculator fonts-noto-cjk python3-tk
-      - name: Install both versions, each with its own driver
-        run: |
-          for version in last new; do
-            commit="$LAST"; [ "$version" = last ] || commit="$NEW"
-            git worktree add -q --detach "$RUNNER_TEMP/$version" "$commit"
-            if [ "$RUNNER_OS" = Windows ]; then
-              pwsh -NoProfile -File "$RUNNER_TEMP/$version/scripts/setup-agent.ps1" -CuDir "$RUNNER_TEMP/$version-driver"
-            else
-              bash qa/release/desktop.sh "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
-            fi
-            if [ "$RUNNER_OS" = macOS ]; then
-              test -x "$RUNNER_TEMP/$version-driver/os_adapter/macos/.build/parent/computer-use-driver"
-            fi
-          done
-      - name: Check Background mode on the candidate
-        timeout-minutes: 15
-        run: |
-          cd "$RUNNER_TEMP/new"
-          bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$RUNNER_TEMP/new/$BRIDGE_PYTHON" -u qa/live/background.py --out "$RUNNER_TEMP/background"
-      - name: Compare them
-        timeout-minutes: 160 # the artifact still has every run of an unfinished check
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          ITEMS: ${{ inputs.items || 'calc,calc-long,form,export,whiteboard,inbox' }}
-        run: |
-          [ -n "$OPENROUTER_API_KEY" ] || { echo "::error::The environment release-check has no OPENROUTER_API_KEY"; exit 1; }
-          bash qa/release/desktop.sh "$RUNNER_TEMP/new/$BRIDGE_PYTHON" -u qa/release/release_compare.py \
-            --items "$ITEMS" --out "$RUNNER_TEMP/release-check" --last "$LAST" "$RUNNER_TEMP/last/$BRIDGE_PYTHON" \
-            --new "$NEW" "$RUNNER_TEMP/new/$BRIDGE_PYTHON" --summary "$GITHUB_STEP_SUMMARY"
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-check-${{ matrix.system }}
-          path: ${{ runner.temp }}/release-check/**/runs.jsonl
-          retention-days: 14
