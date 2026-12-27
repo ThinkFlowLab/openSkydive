@@ -9,20 +9,22 @@ import logging
 import sys
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable
 from uuid import uuid4
 
 from .agent_port import AgentPort, OnEvent
 from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
+from . import close_app
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
+from .driver_warm import CONNECT_S
 from .foreground import BringsWindows, Foreground, Shower
-from .gate import Gate
+from .gate import Decision, Gate
 from .languages import language as picked_language
 from .messages import Message
 from .page_focus import PageFocus
@@ -151,6 +153,20 @@ class _Ahead:
 
 def _nothing(_: Command) -> None:
     pass
+
+
+STEP_OVER_S = 1.5  # how long closing a window waits for the step under way, before it cuts it as Pause does
+
+
+@dataclass
+class _Closing:
+    """One window being closed on the user's words. What stops a task stops this too, until it is sent."""
+
+    stopped: bool = False
+    sent: bool = False
+    over: bool = False  # the wait for it ended: a call still queued then is not sent
+    task: asyncio.Task | None = None
+    let_go: bool = False  # the sentence ended meanwhile: the speaking hold goes once the window is gone
 
 
 class Session:
@@ -282,6 +298,11 @@ class Session:
         self._came_with = ("", "")  # the last follow-up's task and the recap that came with it
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
+        self._closing: _Closing | None = None  # the window being closed on the user's spoken words
+        self._called_off = 0
+        self._own_calls = asyncio.Lock()  # one call at a time to the driver this session shares with driven tasks
+        self._own_call: asyncio.Future | None = None
+        self._own_ready: asyncio.Task[bool] | None = None  # that driver, started before the first call to it
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
     def arrived(self, command: Command) -> None:
@@ -294,6 +315,7 @@ class Session:
         halts = command.type in ("stop", "pause") or (command.type == "private_mode" and command.on)
         if not halts:
             return
+        self._stop_closing()
         before = self._arbiter.epoch
         self._ahead.append(ahead := _Ahead(command))
         try:
@@ -348,6 +370,7 @@ class Session:
         return self._app_is_gone or self._input_has_ended
 
     def _app_gone(self) -> None:
+        self._stop_closing()
         if self._run is not None and not self._run.ended:
             self._arbiter.signal(stop())
         if self._worker is not None:
@@ -875,15 +898,14 @@ class Session:
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
         self.live.language = picked_language(command.fields.get("language"))
         self.live.turn_on(unheard=command.fields.get("voice_unheard") is True)
+        self._prepare_own_driver()
 
     def _voice_hands(self) -> VoiceHands:
         """What cloud voice may do: the pause button's pause and resume, a stop, a follow-up to the running task."""
 
         def pause() -> bool:
-            changed = self._arbiter.signal(voice_pause(), running=self._running())  # takes over the speaking hold
-            if changed and self._authorize is not None:
-                self._authorize.paused(by_your_input=False)
-            return changed
+            self._stop_closing()
+            return self._pause_by_voice()
 
         def resume() -> bool:
             if self._arbiter.holder == "user_input":
@@ -918,21 +940,20 @@ class Session:
                 self._voice_steers.remove(waiting)
 
         def release_soft_hold() -> bool:
-            if self._arbiter.holder != VOICE_SOFT:
+            if self._closing is not None:
+                self._closing.let_go = True  # the task goes on once the window is gone (``_close_window``)
                 return False
-            # Hands on the desk in Act mode: they hold it now. Not while a question is open (your hands answer it), and
-            # not in Guide or Dry run, where your hands do the work.
-            hands_on = self._hands_pause() and self._task_hands_off.user_active()
-            if hands_on and self._pause_for_hands("hold_release"):
-                return False
-            return self._arbiter.let_go_of_speaking()
+            return self._release_soft_hold()
 
         def soft_hold() -> bool:
+            self._stop_closing()  # the user speaks again: a window not closed yet is not closed
             # While voice may answer the question on screen, the run already waits at it and does nothing. Speaking then
             # takes no hold: a hold while a question is open voids its answer (Authorizer), so a spoken yes would never
             # run. A spoken pause, stop or change still does what it does; with the switch off, nothing changes.
             if self._open_question() is not None:
                 return False
+            if self._closing is not None:
+                self._closing.let_go = False  # the hold is the new sentence's
             # A sentence that starts while the last one still holds keeps that hold: it is this sentence's to let go.
             return self._arbiter.signal(voice_soft_hold(), running=self._running()) or self._arbiter.holder == VOICE_SOFT
 
@@ -982,6 +1003,8 @@ class Session:
             paused_by_hands=lambda: self._running() and self._arbiter.paused and self._arbiter.holder == "user_input",
             # With no task: only with its own switch, and never in Private mode or while one app is shared.
             may_show_idle=self._may_show_idle,
+            find_window=self._find_window,
+            close_window=self._close_window,
             screen_enabled=self._screen_enabled,
             picture=self._voice_picture,
             progress=progress,
@@ -993,10 +1016,152 @@ class Session:
             warm=self._warm_driver,
         )
 
+    def _release_soft_hold(self) -> bool:
+        if self._arbiter.holder != VOICE_SOFT:
+            return False
+        # Hands on the desk in Act mode: they hold it now. Not while a question is open (your hands answer it), and
+        # not in Guide or Dry run, where your hands do the work.
+        hands_on = self._hands_pause() and self._task_hands_off.user_active()
+        if hands_on and self._pause_for_hands("hold_release"):
+            return False
+        return self._arbiter.let_go_of_speaking()
+
+    def _pause_by_voice(self) -> bool:
+        changed = self._arbiter.signal(voice_pause(), running=self._running())  # takes over the speaking hold
+        if changed and self._authorize is not None:
+            self._authorize.paused(by_your_input=False)
+        return changed
+
+    def _stop_closing(self) -> None:
+        """A window that is about to be closed is not. One already asked to close cannot be called back."""
+        self._called_off += 1  # one still looked for, too (``_find_window``)
+        if self._closing is not None:
+            self._closing.stopped = True
+
+    def _closes_here(self) -> bool:
+        """Whether this session may ask the driver itself: every app is shared, and no task without a model uses that
+        same driver (an instant command, an undo, a driven task)."""
+        busy = self._running() and (self._driver is not None or self._instant_agent is not None)
+        return (sys.platform in ("win32", "darwin") and self._every_app_shown() and not busy
+                and not self._nobody_sees_it and getattr(self._driving, "desktop", None) is not None)
+
+    def _gate_lets_close(self, found: close_app.Found) -> bool:
+        """The gate as the settings are now, for exactly the call that would go out. Where it would ask, or this mode acts
+        on nothing, the task's model is given the words instead, and its question comes as ever."""
+        gate = Gate(self._mode, self._scope, self._confirm, self._confirm_all)
+        code = close_app.close_code(found)
+        return self._mode == "act" and gate.check(close_app.CLOSE_TITLE, code) is Decision.ALLOW
+
+    async def _find_window(self, words: str, meant: str) -> close_app.Found:
+        """The one window that the user's sentence orders closed. ``SEVERAL`` also when the gate would
+        ask; ``UNKNOWN`` when it cannot be looked for from here or no answer came."""
+        names = close_app.asked(words)
+        if not names or not self._closes_here():
+            return close_app.Found(close_app.UNKNOWN)
+        before = self._called_off
+        result = await self._ask_driver(close_app.FIND_TITLE, close_app.find_code(names, meant),
+                                        close_app.FIND_TIMEOUT_S, self._closes_here)
+        if before != self._called_off:
+            return close_app.Found(close_app.CALLED_OFF)
+        if result is None:
+            return close_app.Found(close_app.UNKNOWN)
+        found = close_app.found_in(result)
+        if found.what == close_app.ONE and (not self._gate_lets_close(found)
+                                            or sys.platform == "darwin" and close_app.quits(words)):
+            return replace(found, what=close_app.SEVERAL)
+        return found
+
+    def _close_window(self, found: close_app.Found, still: Callable[[], bool]) -> Awaitable[str]:
+        """Holds the task from this call on, not from when the loop comes to it: the sentence may end in between, and that
+        lets a held task go. One that nothing holds is held here: speaking takes no hold while a question is on screen,
+        and that may be answered by now. Seen through once begun, also when voice is switched off."""
+        closing = self._closing = _Closing()
+        # Not while a question is open: a hold voids its answer, and nothing is closed then (``may`` below).
+        if self._running() and not self._arbiter.paused and not self._confirmations.waiting:
+            closing.let_go = self._arbiter.signal(voice_soft_hold(), running=True)  # no sentence is there to end it
+        closing.task = asyncio.ensure_future(self._close_now(closing, found, still))
+        return asyncio.shield(closing.task)
+
+    async def _close_now(self, closing: _Closing, found: close_app.Found, still: Callable[[], bool]) -> str:
+        """Closes it beside the task, which is held meanwhile and is not ended: what came of it (close_app).
+
+        The step under way is let end first, for a moment, then cut as a pause cuts it: two hands never act at once. What
+        the task had planned is void, and its model is told to look again. A task this paused goes on only once the
+        window is gone and nobody stopped, paused or spoke since."""
+        run = self._run if self._running() else None
+
+        def may() -> bool:
+            return (not (closing.stopped or closing.over) and still() and self._closes_here()
+                    and self._gate_lets_close(found) and (self._run if self._running() else None) is run
+                    and not self._confirmations.waiting and (run is None or self._arbiter.paused))
+
+        def sent() -> bool:
+            if not may():
+                return False
+            closing.sent = True
+            if run is not None:
+                self._confirmations.withdraw()
+                steer = getattr(self._agent, "steer", None)
+                if steer is not None:
+                    steer(close_app.TOLD_AGENT)
+            return True
+
+        cut = False
+        try:
+            if run is not None:
+                until = time.monotonic() + STEP_OVER_S
+                while self._authorize.under_way and may() and time.monotonic() < until:
+                    await asyncio.sleep(0.02)
+                if self._authorize.under_way and may():
+                    cut = self._pause_by_voice()
+                    await asyncio.sleep(0)  # the cut call lets go before the window is asked to close
+            result = await self._ask_driver(close_app.CLOSE_TITLE, close_app.close_code(found),
+                                            close_app.CLOSE_TIMEOUT_S, sent)
+            came = close_app.NOT_SENT if not closing.sent else (
+                close_app.UNSURE if result is None else close_app.came_of(result))
+        finally:
+            closing.over = True
+            if self._closing is closing:
+                self._closing = None
+        if run is None or self._run is not run or not self._running():
+            return came
+        if came != close_app.CLOSED:
+            # It may ask whether to save, or nobody knows: the task must not answer for the user, so it stays paused. Not
+            # closed because the user spoke again: that sentence has the hold.
+            if closing.sent or closing.let_go or not closing.stopped:
+                self._pause_by_voice()
+        elif closing.let_go and self._arbiter.holder == VOICE_SOFT:
+            self._release_soft_hold()
+        elif cut and not closing.stopped and still() and self._arbiter.holder == VOICE:
+            if not (self._hands_pause() and self._task_hands_off.user_active()):  # else it stays paused: your hands act
+                if self._arbiter.signal(voice_resume(), running=True):
+                    self._authorize.resumed()
+        return came
+
+    async def _ask_driver(self, title: str, code: str, timeout: float, may: Callable[[], bool]) -> dict | None:
+        """One call to the driver on the session's own account, or None: it may not go now, it failed or it is not back
+        in time. Asked at the last moment, after the call before it. Never cancelled: see ``_voice_picture``."""
+
+        async def call() -> dict | None:
+            async with self._own_calls:
+                return await self._driving.desktop.call(title, code) if may() else None
+
+        calling = self._own_call = asyncio.ensure_future(call())
+        done, _ = await asyncio.wait({calling}, timeout=timeout)
+        if not done:
+            calling.add_done_callback(lambda task: task.cancelled() or task.exception())
+            log.info("%s: the driver was not back in time", title)
+            return None
+        if calling.exception() is not None:
+            log.info("%s failed: %s", title, type(calling.exception()).__name__)
+            return None
+        return calling.result()
+
     async def _get_ready(self, command: Command) -> None:
         self._prepare_driver(getattr(self._agent, "get_ready", None))
 
     def _warm_driver(self) -> bool:
+        self._prepare_own_driver()  # where it could not be when voice was turned on
         return self._prepare_driver(getattr(self._agent, "warm_driver", None))
 
     def _prepare_driver(self, prepare: Callable[[Callable[[], bool]], bool] | None) -> bool:
@@ -1009,6 +1174,33 @@ class Session:
         except Exception as error:  # noqa: BLE001
             log.info("Getting the driver ready failed: %s", type(error).__name__)
             return False
+
+    def _prepare_own_driver(self) -> None:
+        """While voice is on, get this session's own driver ready too (Windows), once: the first window closed aloud waited
+        2.9 s for it, just under ``close_app.FIND_TIMEOUT_S`` (2026-12-27). It stays, as after a first use, and takes
+        about 165 MB: so never without voice. A failure, or one given up after ``CONNECT_S``, is left to that
+        first call, and the next sentence tries again: the driver resets its worker before the call after one given up."""
+        prepare = getattr(getattr(self._driving, "desktop", None), "prepare", None)
+        tried = self._own_ready
+        if not callable(prepare) or tried is not None and (not tried.done() or tried.result()):
+            return
+
+        def may() -> bool:
+            return (sys.platform == "win32" and self.live is not None and self.live.on and not self._running()
+                    and self._may_prepare() and self._closes_here())
+
+        async def ready() -> bool:
+            async with self._own_calls:
+                if not may():
+                    return False
+                try:
+                    return (await asyncio.wait_for(prepare(), CONNECT_S)).get("isError") is not True
+                except Exception as error:  # noqa: BLE001
+                    log.info("Getting the session's own driver ready failed: %s", type(error).__name__)
+                    return False
+
+        if may():
+            self._own_ready = asyncio.create_task(ready())
 
     def _may_prepare(self) -> bool:
         return not self._arbiter.paused and self._every_app_shown()
@@ -1056,7 +1248,11 @@ class Session:
             return None
         # A read not back in time is left to finish, never cancelled: a call cancelled here would leave the driver's
         # worker running it (real_desktop.reset), in the way of a task that starts next.
-        reading = asyncio.ensure_future(desktop.call(voice_screen.IDLE_TITLE, voice_screen.IDLE_CODE))
+        async def read() -> dict:
+            async with self._own_calls:
+                return await desktop.call(voice_screen.IDLE_TITLE, voice_screen.IDLE_CODE)
+
+        reading = asyncio.ensure_future(read())
         done, _ = await asyncio.wait({reading}, timeout=voice_screen.IDLE_TIMEOUT_S)
         if not done:
             reading.add_done_callback(lambda task: task.cancelled() or task.exception())
@@ -1272,6 +1468,8 @@ class Session:
         if self._worker is not None and self._worker.done():
             self._worker = None
         await self._halt()
+        if self._own_call is not None and not self._own_call.done():  # it may use the same driver
+            await asyncio.wait({self._own_call}, timeout=close_app.FIND_TIMEOUT_S)
 
     async def _halt(self) -> None:
         """End the current run, if any, and wait until its agent has let go.
@@ -1286,6 +1484,7 @@ class Session:
         self.live.task_ended(False)
 
     async def _end_run(self, say_ended: Callable[[Run], None]) -> None:
+        self._stop_closing()
         worker, self._worker = self._worker, None
         try:
             if self._run is not None:

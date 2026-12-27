@@ -581,27 +581,75 @@ def _build_cached_every_app_code(
     ])
 
 
-def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int) -> str:
-    """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
+_SUPPLEMENTS = ("Menu source ", "Popup source ", "Application content source ", "Interface source ",
+                "Menu for window=", "Popup for window=", "Content for window=")
 
-    Calls ``app.read(view="tree")`` first so a fresh worker has a delivered input context,
-    refuses ambiguous multi-window states, and dispatches ``app.press_key(chord)`` only.
-    """
-    app_lit = json.dumps(app_name, ensure_ascii=False)
-    title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
-    lines = [
-        f"app = computer.app({app_lit})",
+
+def _root_title(quoted: str) -> str:
+    """The accessibility renderer escapes control characters and Unicode line separators."""
+    return re.sub(r"[\x7f-\x9f\u2028\u2029]", lambda m: f"\\u{ord(m[0]):04x}", quoted)
+
+
+def _private_directory(app_name: str, title: str | None, single: bool) -> list[str]:
+    """The driver can put a window name on its accessibility root or in its heading."""
+    names = (title, title.removesuffix(" - " + app_name)) if title else ()
+    quoted = tuple(json.dumps(name, ensure_ascii=False) for name in names)
+    return [
+        f"app = computer.app({json.dumps(app_name)})",
         'obs = app.read(view="tree")',
-        f"expected = {title_lit}",
-        "headers = [line for line in obs.text.splitlines() if line.startswith('Window ') or 'window=' in line]",
-        "multi = len(headers) > 1",
-        "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
+        "lines = obs.text.split(chr(10))",
+        f"expected = {quoted!r}",
+        "rows = [line[7:].partition(' ') for line in lines if line.startswith('Window ') and line[7:8].isdecimal()]",
+        "rows = [(key, text) for key, sep, text in rows if not text.startswith('tree partial: ')]",
+        "headers = {int(key[:-1]): text for key, text in rows if key.endswith(':') and key[:-1].isdecimal() and text.startswith('\"')}",
+        "if len(rows) == 1 and 'Tree: full' in lines:",
+        "    key, label = rows[0]",
+        "    slot = key[:-1]",
+        "    root = [line for line in lines[lines.index('Tree: full')+1:] if line.strip()]",
+        "    direct = key.endswith(',') and label.startswith('App: ') and lines[0].startswith('Window ')",
+        "    member = key.endswith(':') and label.startswith('(') and root and root[0] == 'Window ' + key + ' ' + label",
+        "    if member:",
+        "        root = root[1:]",
+        "    if root and root[0].startswith('AX: '):",
+        "        root = root[1:]",
+        "    if root and root[0].startswith('Reported AX focus in window ' + slot + ' at capture: element '):",
+        "        root = root[1:]",
+        "    if root and root[0] in ('Index is 0-based.', 'Index is 0-based. Row/Column are 1-based.'):",
+        "        root = root[1:]",
+        "    if root and slot.isdecimal() and (direct or member):",
+        "        number, sep, role = root[0].partition(' ')",
+        "        name = role.removeprefix('standard ').removeprefix('browser ')",
+        "        if number.isdecimal() and name.startswith('window '):",
+        "            actual = name[7:]",
+        "            if actual.startswith(chr(34)):",
+        f"                titles = {tuple(map(_root_title, quoted))!r}",
+        "                match = any(actual == t or actual.startswith(t + ', ') for t in titles)",
+        "            else:",
+        f"                match = actual.partition(',')[0] in {names!r}",
+        "            if match or (not expected and actual):",
+        "                headers[int(key[:-1])] = expected[0] if expected else actual",
+        f"supplements = [line.rsplit(chr(34), 1)[-1] for line in lines if line.startswith({_SUPPLEMENTS!r})]",
+        "occupied = any('current' in flags or 'reports input' in flags for flags in supplements)",
+        "flags = {i: text.rsplit('\"', 1)[-1] for i, text in headers.items()}",
+        "active = {i for i, detail in flags.items() if 'current' in detail or 'reports input' in detail}",
+        "reports = [line.partition(': ')[2] for line in lines if line.startswith('Reported input window:')]",
+        "focus = 'Reported AX focus in window '",
+        "reports.extend(line[len(focus):].partition(' ')[0] for line in lines if line.startswith(focus))",
+        f"mine = [i for i, text in headers.items() if text.startswith(expected) or ({single} and not expected and len(rows) == 1)]",
+        "if (occupied or len(mine) != 1 or len(headers) != len(rows) or active.difference(mine) or any(line.startswith('Directory partial:') for line in lines)",
+        "        or any(ref not in ('unknown', str(mine[0])) for ref in reports)):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        *[f"    app.press_key({json.dumps(chord)})"] * times,
-        f"    print({json.dumps(MARKER_SENT)})",
+        "    window = mine[0]",
     ]
-    return "\n".join(lines)
+
+
+def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int, single: bool) -> str:
+    return "\n".join([
+        *_private_directory(app_name, title, single),
+        *[f"    app.press_key({json.dumps(chord)}, window=window)"] * times,
+        f"    print({json.dumps(MARKER_SENT)})",
+    ])
 
 
 def abort_message(code: str, *, cjk: bool = False) -> Message:
@@ -637,6 +685,43 @@ def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Sco
     return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
 
 
+def _window_code(command: Shortcut, target: Target, title: str | None, platform: str, shared_app: str | None, cached: tuple[int, int] | None, *,
+                 surely: bool, skip_observe: bool) -> str:
+    chord, retry = command.keys[platform], platform != "win32"
+    if shared_app is not None:
+        return _build_one_app_code(shared_app, chord, title, command.times, target.visible_count == 1)
+    if cached is not None:
+        return _build_cached_every_app_code(
+            target.listed_as,
+            chord,
+            app_id=cached[0],
+            window_ref=cached[1],
+            verify_tab_change=command.retitles, times=command.times,
+            retry=retry,
+            before_title=title,
+            skip_postwrite_observe=skip_observe,
+        )
+    return _build_every_app_code(
+        target.listed_as,
+        chord,
+        title,
+        mac_rows=target.mac_rows,
+        visible_count=target.visible_count if platform == "darwin" else None,
+        verify_tab_change=command.retitles, times=command.times,
+        retry=retry,
+        surely=surely,
+        skip_postwrite_observe=skip_observe,
+    )
+
+
+def _only_to_the_app(code: str, scope: Scope) -> bool:
+    return not (takes_over_input(code) or keys_to_front(code) or scope.refusal(code) is not None or code_check.check(code) is not None)
+
+
+def _leaves_out_the_read(asked: bool | None) -> bool:
+    return supports_press_key_observe_none() if asked is None else bool(asked)
+
+
 def build_step(
     intent: Intent,
     *,
@@ -665,53 +750,14 @@ def build_step(
         return None
 
     chord = intent.command.keys[plat]
+    risky = normalize_chord(chord) in RISKY_CHORDS
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
-    bound_app: int | None = None
-    skip_observe = False
-    if isinstance(scope, OneApp):
-        code = _build_one_app_code(app_name, chord, clean_title, intent.command.times)
-    else:
-        verify_tab = intent.command.retitles
-        skip_observe = (
-            supports_press_key_observe_none()
-            if skip_postwrite_observe is None
-            else bool(skip_postwrite_observe)
-        )
-        cached_binding = _reuse(target, plat, chord, cached_binding)
-        if cached_binding is not None:
-            bound_app = cached_binding[0]
-            code = _build_cached_every_app_code(
-                target.listed_as,
-                chord,
-                app_id=cached_binding[0],
-                window_ref=cached_binding[1],
-                verify_tab_change=verify_tab,
-                times=intent.command.times,
-                retry=plat != "win32",
-                before_title=clean_title,
-                skip_postwrite_observe=skip_observe,
-            )
-        else:
-            code = _build_every_app_code(
-                target.listed_as,
-                chord,
-                clean_title,
-                mac_rows=target.mac_rows,
-                visible_count=target.visible_count if plat == "darwin" else None,
-                verify_tab_change=verify_tab,
-                times=intent.command.times,
-                retry=plat != "win32",
-                surely=normalize_chord(chord) in RISKY_CHORDS,
-                skip_postwrite_observe=skip_observe,
-            )
+    shared_app = app_name if isinstance(scope, OneApp) else None
+    cached = _reuse(target, plat, chord, cached_binding) if shared_app is None else None
+    skip_observe = shared_app is None and _leaves_out_the_read(skip_postwrite_observe)
+    code = _window_code(intent.command, target, clean_title, plat, shared_app, cached, surely=risky, skip_observe=skip_observe)
 
-    # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
-    if (
-        takes_over_input(code)
-        or keys_to_front(code)
-        or scope.refusal(code) is not None
-        or code_check.check(code) is not None
-    ):
+    if not _only_to_the_app(code, scope):
         return None
 
     zh = _use_zh(intent, language)
@@ -727,7 +773,6 @@ def build_step(
         dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
         skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
         failed_summary = failed_summary.worded(f"openSkydive 未能完成此命令：{title}。")
-    risky = normalize_chord(chord) in RISKY_CHORDS
 
     bound = Target(
         app=app_name,
@@ -752,7 +797,7 @@ def build_step(
         cjk=zh,
         risky=risky,
         skip_postwrite_observe=skip_observe,
-        bound_app=bound_app,
+        bound_app=None if cached is None else cached[0],
         real_keys=_on_the_keyboard(chord, plat),
     )
 
