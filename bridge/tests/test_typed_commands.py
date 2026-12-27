@@ -1,6 +1,7 @@
 import json
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -16,7 +17,6 @@ import typed_commands  # noqa: E402
 APP, BROWSER, OTHER, TERMINAL, BAR = 77, "11", "12", "13", "14"
 TITLES = {BROWSER: "One - Google Chrome", OTHER: "Other - Google Chrome", TERMINAL: "a terminal", BAR: "openSkydive"}
 
-
 class Desktop:
     def __init__(self, app: Callable[["Desktop"], str | None], *, shy: bool, height: int, loses: bool) -> None:
         self._app, self._shy, self._height, self._loses, self.clicks = app, shy, height, loses, 0
@@ -25,12 +25,15 @@ class Desktop:
         self.now, self.question = 0.0, False
         self.guard_checks = 0
 
+    def shown_id(self) -> str:
+        return self.pages[self.front]
+
     signal = property(lambda self: "confirm" if self.question else "done")
     requests = property(lambda self: [words for words, at in self.model if at <= self.now])  # the driver starts first
 
     def window(self) -> SimpleNamespace:
         assert self.minimized is None and self.workspace == "0"
-        return SimpleNamespace(front=SimpleNamespace(name=self.pages[self.front]), tabs=tuple(self.pages))
+        return SimpleNamespace(front=SimpleNamespace(name=self.pages[self.front], width=1000), tabs=tuple(self.pages))
 
     def others(self) -> list[tuple]:
         return [("Other", self.other)]
@@ -108,11 +111,9 @@ class Desktop:
         if target is not None:
             self.activate(target)
 
-
 def right(desktop: Desktop) -> str | None:
     gone = desktop.last == TERMINAL or desktop.last == desktop.minimized or desktop.workspace != "0"
     return None if gone else desktop.last
-
 
 def tried(monkeypatch, tmp_path, desktop: Desktop) -> list[bool]:
     monkeypatch.setattr(typed_commands, "time", desktop)
@@ -131,7 +132,6 @@ def tried(monkeypatch, tmp_path, desktop: Desktop) -> list[bool]:
     desk = typed_commands.Desk(APP, desktop, desktop, typed_commands.window_of("^a terminal$"), tmp_path / "mcp.json")
     return [typed_commands.judge(case, desk, tmp_path / "x.png")[0] for case in typed_commands.CASES]
 
-
 @pytest.mark.parametrize("shy, height, loses, y, clicks", (
     (False, 98, False, 325, 8), (False, 98, True, 325, 9), (True, 129, False, 325, 9), (True, 130, False, 368, 9)))
 def test_an_app_that_does_it_right_passes_every_case(monkeypatch, tmp_path, shy, height, loses, y, clicks):
@@ -139,7 +139,6 @@ def test_an_app_that_does_it_right_passes_every_case(monkeypatch, tmp_path, shy,
     assert tried(monkeypatch, tmp_path, desktop) == [True] * len(typed_commands.CASES)
     assert desktop.guard_checks == 3
     assert (desktop.at, desktop.clicks) == ((550, y), clicks)
-
 
 @pytest.mark.parametrize("app, passed", (
     (lambda desktop: None, [False, False, False, True, False, True, True, False]),
@@ -149,12 +148,10 @@ def test_an_app_that_does_it_right_passes_every_case(monkeypatch, tmp_path, shy,
 def test_an_app_that_does_it_wrong_fails(monkeypatch, tmp_path, app, passed):
     assert tried(monkeypatch, tmp_path, Desktop(app, shy=False, height=98, loses=False)) == passed
 
-
 def test_fallback_requires_a_request_and_an_unchanged_browser():
-    before = typed_commands.Seen("One", 3, (), 1)
+    before = typed_commands.Seen("One", ("One", "Two"), "One", 1000, (), 1)
     assert not typed_commands.went_to_the_model(before, before)
-    assert not typed_commands.went_to_the_model(before, typed_commands.Seen("Two", 3, (), 2))
-
+    assert not typed_commands.went_to_the_model(before, typed_commands.Seen("Two", before.tabs, "Two", 1000, (), 2))
 
 @pytest.mark.parametrize("given", (["--app", "a"], ["--out", "b"]))
 def test_both_paths_must_be_given(monkeypatch, given):
@@ -163,7 +160,6 @@ def test_both_paths_must_be_given(monkeypatch, given):
     with pytest.raises(SystemExit, match="2"):
         typed_commands.main()
 
-
 def test_a_window_that_does_not_come_is_named(monkeypatch):
     desktop = Desktop(right, shy=False, height=98, loses=False)
     monkeypatch.setattr(typed_commands, "time", desktop)
@@ -171,7 +167,6 @@ def test_a_window_that_does_not_come_is_named(monkeypatch):
     with pytest.raises(SystemExit, match="no window 'Paint'"):
         typed_commands.window_of("Paint")
     assert 20 <= desktop.now < 21
-
 
 def test_the_app_gets_the_stand_in_and_no_key_of_the_person(monkeypatch, tmp_path):
     started = []
@@ -183,7 +178,6 @@ def test_the_app_gets_the_stand_in_and_no_key_of_the_person(monkeypatch, tmp_pat
     assert settings["mcpEnabled"] and env["OPENSKYDIVE_MCP_FILE"] == str(tmp_path / "mcp.json")
     assert command == ["app"] and "OPENAI_API_KEY" not in env and env["OPENSKYDIVE_HOME"] == str(tmp_path)
     assert settings["customAddress"] == "http://127.0.0.1:1/v1" and settings["setupSeen"] and not settings["micOn"] and not settings["checkUpdates"]
-
 
 @pytest.mark.parametrize("wrong, ended, code, told", (((), None, 0, 8), ((0, 5), None, 1, 6), ((), 1, 1, 7)))
 def test_the_script_says_how_many_went_right_and_ends_what_it_started(monkeypatch, tmp_path, capsys, wrong, ended, code, told):
@@ -210,14 +204,12 @@ def test_the_script_says_how_many_went_right_and_ends_what_it_started(monkeypatc
     assert f"\n{told} of 8 went where they should\n" in out and out.count("FAIL  ") == 2 * (8 - told)
     assert pictures == [f"{number}.png" for number in range(1, 9)] * 2 and closed == ["app", "browser", "terminal", "model"] * 2
 
-
 @pytest.mark.parametrize("start, finish", [(1.0, 1.0), (0.5, 1.0), (0.5, 2.0)])
 def test_a_late_observation_cannot_verify_a_command(monkeypatch, start, finish):
     moments = iter([0.0, start, finish])
     monkeypatch.setattr(typed_commands.time, "monotonic", lambda: next(moments))
     observe = Mock(return_value=True)
     assert not typed_commands.until(observe, 1) and observe.called == (start < 1)
-
 
 @pytest.mark.parametrize("event, closes", [("confirm", True), ("timeout", True), ("done", True), (None, True), ("done", False)])
 def test_closing_without_asking_cannot_pass(monkeypatch, tmp_path, event, closes):
@@ -235,12 +227,20 @@ def test_closing_without_asking_cannot_pass(monkeypatch, tmp_path, event, closes
     assert tried(monkeypatch, tmp_path, desktop)[-1] is False
     assert len(desktop.pages) == (2 if closes else 3)
 
-
 def test_a_late_tab_change_fails(monkeypatch, tmp_path):
     desk = Mock()
-    desk.seen.side_effect = [typed_commands.Seen(page, 3, (), 0) for page in ("One", "Two")]
-    case = typed_commands.Case("late", lambda _: None, typed_commands.shows("Two", 3))
+    desk.seen.side_effect = [typed_commands.Seen(page, ("One", "Two", "Three"), page, 1000, (), 0) for page in ("One", "Two")]
+    case = typed_commands.Case("late", lambda _: None, typed_commands.CASES[0].right)
     monkeypatch.setattr(typed_commands, "until", lambda check, seconds: False)
     monkeypatch.setattr(typed_commands, "ImageGrab", Mock())
     assert not typed_commands.judge(case, desk, tmp_path / "late.png")[0]
     desk.back.assert_called_once()
+
+def test_only_the_requested_change_can_pass():
+    before = typed_commands.Seen("Two", ("A", "B", "C"), "B", 900, (("Other", 700),), 0)
+    closed = replace(before, tabs=("A", "C"), front="Three", active="C")
+    zoomed = replace(before, others=(("Other", 600),))
+    assert not typed_commands.closed_front(before, replace(closed, tabs=("B", "C")))
+    assert not typed_commands.closed_front(before, replace(closed, others=zoomed.others))
+    assert not typed_commands.only_the_other_zoomed(before, replace(zoomed, tabs=("A", "B")))
+    assert not typed_commands.only_the_other_zoomed(before, replace(zoomed, width=800))

@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,16 +24,13 @@ BAR = "openSkydive"  # the title of its window
 ACTS_WITHIN_S = 20.0  # the first command also starts the driver
 STAYS_FOR_S = 3.0  # a page that must not change is watched this long
 
-
 def xdotool(*args: str) -> str:
     return subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=10).stdout.strip()
-
 
 def window_of(title: str) -> str:
     if not until(lambda: xdotool("search", "--name", title), 20):
         raise SystemExit(f"no window {title!r}; there are {xdotool('search', '--onlyvisible', '--name', '.+', 'getwindowname', '%@').splitlines()}")
     return xdotool("search", "--name", title).splitlines()[-1]
-
 
 def until(what: Callable[[], object], seconds: float) -> bool:
     end = time.monotonic() + seconds
@@ -47,7 +44,9 @@ def until(what: Callable[[], object], seconds: float) -> bool:
 @dataclass(frozen=True)
 class Seen:
     front: str  # the page in front in the window under test
-    tabs: int
+    tabs: tuple[str, ...]
+    active: str
+    width: int
     others: tuple  # what the other window shows
     asked: int  # requests that reached the model
 
@@ -61,7 +60,7 @@ class Desk:
 
     def seen(self) -> Seen:
         window = self._browser.window()
-        return Seen(window.front.name, len(window.tabs), tuple(self._browser.others()), len(self.model.requests))
+        return Seen(window.front.name, window.tabs, self._browser.shown_id(), window.front.width, tuple(self._browser.others()), len(self.model.requests))
 
     def bar_has_the_keyboard(self) -> bool:
         return xdotool("getactivewindow", "getwindowpid") == str(self._app)
@@ -124,7 +123,6 @@ class Case:
     right: Callable[[Seen, Seen], bool]
     changes: bool = True
 
-
 def typed(words: str, window: str, *changes: Callable[[Desk], object]) -> Callable[[Desk], None]:
     def does(desk: Desk) -> None:
         desk.go_to(getattr(desk, window))
@@ -152,22 +150,25 @@ async def approved_close(desk: Desk) -> bool:
         await link.close()
     return False
 
-
 def under_the_terminal(desk: Desk) -> None:
     subprocess.run(["wmctrl", "-i", "-r", hex(int(desk.terminal)), "-b", "add,above"], check=True, timeout=5)
     typed("previous tab", "browser")(desk)
 
-
 def went_to_the_model(before: Seen, now: Seen) -> bool:
-    return now.asked > before.asked and (now.front, now.tabs, now.others) == (before.front, before.tabs, before.others)
-
+    return now.asked > before.asked and replace(now, asked=before.asked) == before
 
 def shows(page: str, tabs: int) -> Callable[[Seen, Seen], bool]:
-    return lambda before, now: (now.front, now.tabs, now.asked, now.others) == (page, tabs, before.asked, before.others)
-
+    return lambda before, now: len(now.tabs) == tabs and now == replace(before, front=page, active=now.active)
 
 def only_the_other_zoomed(before: Seen, now: Seen) -> bool:
-    return now.others[0][1] < before.others[0][1] and (now.front, now.asked) == (before.front, before.asked)
+    if len(now.others) != 1 or len(before.others) != 1:
+        return False
+    (name, width, *rest), = before.others
+    return now.others[0][1] < width and now == replace(before, others=((name, now.others[0][1], *rest),))
+
+def closed_front(before: Seen, now: Seen) -> bool:
+    remaining = tuple(tab for tab in before.tabs if tab != before.active)
+    return before.active in before.tabs and now.active in remaining and now == replace(before, tabs=remaining, active=now.active, front=now.front)
 
 
 CASES = (
@@ -180,10 +181,8 @@ CASES = (
          went_to_the_model, changes=False),
     Case("another workspace was opened meanwhile", typed("next tab", "browser", Desk.to_another_workspace),
          went_to_the_model, changes=False),
-    Case("a command that asks first", lambda desk: asyncio.run(approved_close(desk)),
-         lambda before, now: now.tabs == before.tabs - 1 and now.asked == before.asked),
+    Case("a command that asks first", lambda desk: asyncio.run(approved_close(desk)), closed_front),
 )
-
 
 def judge(case: Case, desk: Desk, picture: Path) -> tuple[bool, Seen, Seen]:
     desk.back()
@@ -200,7 +199,6 @@ def judge(case: Case, desk: Desk, picture: Path) -> tuple[bool, Seen, Seen]:
     now = desk.seen()
     return timely and case.right(before, now), before, now
 
-
 def start_app(app: str, model: ScriptedModel, out: Path, home: Path) -> subprocess.Popen[bytes]:
     address = model.env["OPENSKYDIVE_API_BASE"]
     (home / "settings.json").write_text(json.dumps({
@@ -211,7 +209,6 @@ def start_app(app: str, model: ScriptedModel, out: Path, home: Path) -> subproce
                         "OPENSKYDIVE_BRIDGE_DIR": str(ROOT / "bridge"), "OPENSKYDIVE_RUN_LOGS": str(out / "runs"),
                         "OPENSKYDIVE_API_KEY": "a-stand-in"}
     return subprocess.Popen([app], stdout=(out / "app.log").open("wb"), stderr=subprocess.STDOUT, env=env)
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Types browser commands into the bar on Linux.")

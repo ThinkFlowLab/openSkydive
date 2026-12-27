@@ -234,8 +234,11 @@ class Browser:
         owners = result.stdout.splitlines()
         return len(owners) == 1 and re.match(re.escape(title) + r"(?: and [0-9]+ more pages?)? - ", owners[0]) is not None
 
+    def shown_id(self) -> str:
+        return next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+
     def _page_shown(self) -> dict:
-        front_id = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+        front_id = self.shown_id()
         return next(target for target in self._devtools.targets() if target["id"] == front_id)
 
     def give_the_keyboard(self, control: str) -> None:
