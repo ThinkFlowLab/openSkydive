@@ -299,13 +299,15 @@ def test_continuous_scrolling_has_a_deadline() -> None:
     assert time.at == 109.5
 
 
-@pytest.mark.parametrize("changed", ["value", "other", "none"])
+@pytest.mark.parametrize("changed", ["value", "text", "other", "none"])
 def test_scroll_records_the_graded_frame_and_any_observed_side_effect(changed: str) -> None:
     def at(offset: int, value: str) -> Window:
         return Window(("a", "b"), Tab("Two", scroll=offset, view=600, values=value))
 
     before, after = at(0, "50"), at(450, "50")
     middle = at(450, "40") if changed == "value" else after
+    if changed == "text":
+        middle = Window(("a", "b"), Tab("Two", scroll=450, view=600, values="50", text="changed"))
     others = ((), (), (("Other", 100),), ()) if changed == "other" else ((),)
     browser = FakeBrowser(before, before, after, middle, *([after] * 15), at(900, "50"), others=others)
     time = Time()
