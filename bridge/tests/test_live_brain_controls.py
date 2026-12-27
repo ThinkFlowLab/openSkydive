@@ -165,7 +165,7 @@ MAILBOX = ('App: "Mail".\nTree: full\n0 window Mail\n\t39 [ ] Tick box Select al
 def pressed(tree, *names):
     """The code of each call that a press of these names becomes, on an app whose list was read."""
     b = gemini([[act(1, "press", app=1, names=list(names))], [act(2, "finish", answer="Done")]])
-    b._keep_tree(1, tree)
+    asyncio.run(b._keep_tree(1, tree))
     b._labels.saw(tree)
     history, codes = [SYSTEM, {"role": "user", "content": preamble_act() + "Do it"}], []
     while (reply := ask(b, history)).calls:
@@ -233,7 +233,7 @@ def test_a_box_drawn_anew_is_found_by_its_name_and_ticked_once_with_no_model_cal
     rows = "Tree: full\n{} [ ] Tick box Select Garden Notes, Minimum: 0\n{} [ ] Tick box Select City News, Minimum: 0"
     b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": "Tick"} for n in (5, 6)])],
                 [act(2, "finish", answer="Ticked")]])
-    b._keep_tree(1, rows.format(5, 6))
+    asyncio.run(b._keep_tree(1, rows.format(5, 6)))
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
     first = ask(b, history).calls[0]
     history += result(first["id"], "Action [dispatched]: #1 Window 0 / Element 5 / click.\n"
@@ -267,22 +267,22 @@ def test_one_session_is_given_watch_and_click_and_hands_it_on_with_the_name_and_
 
 def test_press_finds_a_name_that_only_the_latest_change_lists():
     b = gemini([[act(1, "press", app=1, names=["Select Winter routes", "Archive"])], [act(2, "finish", answer="Done")]])
-    b._keep_tree(1, INBOX)
-    b._keep_tree(1, 'Tree: diff\n~\t177 [ ] Tick box Select Winter routes, Minimum: 0\n~\t186 [ ] Tick box Select City News')
+    asyncio.run(b._keep_tree(1, INBOX))
+    asyncio.run(b._keep_tree(1, 'Tree: diff\n~\t177 [ ] Tick box Select Winter routes, Minimum: 0\n~\t186 [ ] Tick box Select City News'))
     code = ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]).calls[0]["args"]["code"]
     assert "element(177)" in code and "element(40)" in code
 
 
 def test_press_says_which_name_it_did_not_find():
     b = gemini([[act(1, "press", app=1, names=["Star"])], [act(2, "finish", answer="No")]])
-    b._keep_tree(1, INBOX)
+    asyncio.run(b._keep_tree(1, INBOX))
     ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Star it"}])
     assert any('2 controls in the list have exactly the name "Star"' in str(v) for v in sent())
 
 
 def test_press_finds_a_name_that_the_list_quotes():
     b = gemini([[act(1, "press", app=1, names=["Select Newsletter: winter routes"])], [act(2, "finish", answer="Done")]])
-    b._keep_tree(1, 'Tree: full\n\t190 [ ] Tick box "Select Newsletter: winter routes", Minimum: 0\n\t191 button "Archive Newsletter: winter routes", Value: ""')
+    asyncio.run(b._keep_tree(1, 'Tree: full\n\t190 [ ] Tick box "Select Newsletter: winter routes", Minimum: 0\n\t191 button "Archive Newsletter: winter routes", Value: ""'))
     assert "element(190)" in ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Tick it"}]).calls[0]["args"]["code"]
 
 
@@ -307,7 +307,7 @@ def test_a_name_is_found_without_the_marks_that_the_list_has():
 def ticks(*calls):
     """The code that a reply of these clicks becomes, on the mail list."""
     b = gemini([list(calls)])
-    b._keep_tree(1, INBOX)
+    asyncio.run(b._keep_tree(1, INBOX))
     b._labels.saw(INBOX)
     return b, ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive all"}]).calls[0]["args"]["code"]
 
@@ -323,7 +323,7 @@ def test_a_box_that_one_reply_ticks_twice_is_ticked_once(again):
 
 def test_a_key_that_one_reply_presses_twice_is_pressed_twice():
     b = gemini([[act(n, "click", app=1, title="Press 1", element=18) for n in (1, 2)], [act(3, "finish", answer="11")]])
-    b._keep_tree(1, CALCULATOR)
+    asyncio.run(b._keep_tree(1, CALCULATOR))
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Press 1 twice"}]
     pressed = 0
     while (reply := ask(b, history)).calls:
@@ -374,7 +374,7 @@ def test_a_listen_call_that_the_model_makes_up_is_refused_and_the_task_goes_on()
 def test_a_second_tick_beside_watch_and_click_is_answered():
     tick = {"app": 1, "title": "Select all", "element": 39}
     b = gemini([[act(1, "watch_and_click", app=1, target="the lit cell"), act(2, "click", **tick), act(3, "click", **tick)]])
-    b._keep_tree(1, INBOX)
+    asyncio.run(b._keep_tree(1, INBOX))
     b._running = {1: ("Mail", [])}
     tools = [{"type": "function", "function": {"name": "computer_use", "parameters": {}}}, {"type": "function", "function": WATCH_TOOL}]
     asked = b.ask([SYSTEM, {"role": "user", "content": preamble_act() + "Play"}], tools)
@@ -872,7 +872,7 @@ def test_the_steps_after_a_control_drawn_anew_are_not_taken_for_done(numbers, do
     rows = "Tree: full\n{} [ ] Tick box Select Garden Notes, Minimum: 0\n{} [ ] Tick box Select City News, Minimum: 0"
     b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": "Tick"} for n in numbers])],
                 *[[act(n, "finish", answer="Ticked")] for n in range(2, 7)]])
-    b._keep_tree(1, rows.format(5, 6))
+    asyncio.run(b._keep_tree(1, rows.format(5, 6)))
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
     history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / Element 5 / click.\n" * done
                       + "ComputerUseError: click: the original reference was retired")

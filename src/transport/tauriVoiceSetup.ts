@@ -13,7 +13,7 @@ export async function wanted(saved: Promise<void>): Promise<void> {
 
 export const tauriVoiceSetup: VoiceSetupApi = {
   chosen: () => readable(invoke<VoiceSource>("voice_in_use")),
-  key: (source) => readable(invoke<VoiceKey>("voice_key", { source })),
+  key: (source, again) => readable(invoke<VoiceKey>("voice_key", { source, again })),
   choose: (source) => wanted(invoke<void>("choose_voice", { source })),
   keepDictation: () => readable(invoke<void>("choose_voice", { source: "dictation" })),
   storeKey: (variable, key) => readable(invoke<void>("store_key", { variable, key })),

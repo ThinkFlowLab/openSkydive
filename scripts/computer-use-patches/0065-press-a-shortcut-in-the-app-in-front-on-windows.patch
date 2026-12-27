@@ -1,0 +1,116 @@
+What: a shortcut such as Ctrl+S reaches a Windows app that is in front. The driver marks the modifier as held in the
+  app's own input queue and then posts the key, but it refused to do that for the window in front. There it sent the
+  modifier as a message only, which an app that asks Windows whether Ctrl is held (Notepad on Windows 11) does not
+  see, so Ctrl+S did nothing. openSkydive brings the app it works in to the front, so this was the usual case. The
+  driver now uses the queue of the shortcut's own window in front too. The key is still posted to that window, never
+  to the desktop, so another app cannot receive it. It is not used while a key is physically held, or while the app
+  has a menu open, is being moved or has captured the mouse: then the shortcut is sent as before.
+  The queue is compared by its active window, because Notepad's editor runs on another thread than its frame.
+Default behaviour changed: yes, for a key with a modifier sent to the window in front, in any app, such as ctrl+tab in a
+  browser. The driver's own Ctrl+A before a replacement and its Ctrl+V go the same way. Plain keys, typed characters and
+  the mouse are as before.
+  The host does not have to allow it, as it does for the real keyboard (0063): no input goes through SendInput.
+Limits: a key the user presses in that window during the shortcut joins it, as Ctrl+key. The modifier is marked for about
+  50 to 110 ms, and for at most the 4 s of the reservation if the driver stalls. If the input process ends during a shortcut
+  and another window has come to the front, its recovery does nothing, and the modifier may stay marked.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0063)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it has no queue state for directed input)
+Upstream: TODO
+Remove when: the driver gives a shortcut to the window in front its modifiers.
+Test: by hand on Windows 11 with Notepad in front: Ctrl+S saved 0 of 2 times before and 4 of 4 after, when the check
+  for a held key covered only the modifiers and the key of the shortcut. It needs a desktop.
+
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs b/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
+index 76d28afa..53a17e90 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
+@@ -7,7 +7,8 @@ using System.Threading;
+ namespace ComputerUse.Windows
+ {
+     // Expose a synchronous button/key to GetKeyState and GetKeyboardState in
+-    // the inactive queue. Do not join the sender to the recipient: same-queue
++    // the inactive queue, or for a shortcut in the queue of its own window in
++    // front. Do not join the sender to the recipient: same-queue
+     // SendMessageTimeout has no useful timeout. This thread owns no windows.
+     internal sealed class DirectedQueueState : IDisposable
+     {
+@@ -102,6 +103,37 @@ namespace ComputerUse.Windows
+                 (info.Capture == IntPtr.Zero || recovery || allowCapture);
+         }
+ 
++        // A shortcut whose own window is in front. An editor can run on another
++        // thread than its frame and share the frame's queue, so the active
++        // window of the queue is compared, not the thread.
++        bool InFront(out Native.GUI info)
++        {
++            uint pid;
++            info = new Native.GUI { Size = Marshal.SizeOf(typeof(Native.GUI)) };
++            var foreground = Native.GetForegroundWindow();
++            return !button && !standby && key != 0 && modifiers != 0 && foreground != IntPtr.Zero &&
++                Native.GetAncestor(target.Handle, 2) == foreground &&
++                Native.GetWindowThreadProcessId(target.Handle, out pid) == thread && pid == target.Pid &&
++                Native.GetGUIThreadInfo(thread, ref info) && info.Active == foreground;
++        }
++
++        // The message is addressed, so it cannot reach another application.
++        // Not while a key is held: the user's typing would join the chord.
++        bool OwnFront()
++        {
++            Native.GUI info;
++            return InFront(out info) && info.MenuOwner == IntPtr.Zero && info.MoveSize == IntPtr.Zero &&
++                info.Capture == IntPtr.Zero && (recovery || !AnyKeyDown());
++        }
++
++        // Codes below 8 are mouse buttons.
++        static bool AnyKeyDown()
++        {
++            for (int code = 8; code < 255; code++)
++                if (PhysicalKeyDown(code)) return true;
++            return false;
++        }
++
+         // A held physical button belongs to the foreground editor only
+         // when that separate queue actually owns capture. A key-down bit
+         // by itself cannot tell us which application the user is dragging.
+@@ -158,7 +190,7 @@ namespace ComputerUse.Windows
+ 
+         bool CanAssociate()
+         {
+-            return Inactive() && (button ? WaitForButtonOwner(thread, key) : !PhysicalConflict(key));
++            return (Inactive() || OwnFront()) && (button ? WaitForButtonOwner(thread, key) : !PhysicalConflict(key));
+         }
+ 
+         bool PhysicalConflict(int code)
+@@ -211,7 +243,7 @@ namespace ComputerUse.Windows
+         internal static void Recover(Window target, uint thread, int key, int modifiers)
+         {
+             var lease = new DirectedQueueState(target, thread, key, modifiers, 0, true);
+-            if (!lease.Inactive() || lease.PhysicalConflict(key)) return;
++            if (!lease.Inactive() && !lease.OwnFront() || lease.PhysicalConflict(key)) return;
+             lease.worker.Start();
+             try
+             {
+@@ -231,7 +263,7 @@ namespace ComputerUse.Windows
+                 PeekMessage(out ignored, IntPtr.Zero, 0, 0, 0);
+                 DirectedQueueTransition.BeforeChange();
+                 target.Validate();
+-                if (release.IsSet || !Inactive() || !AttachThreadInput(me, thread, true)) return;
++                if (release.IsSet || !Inactive() && !OwnFront() || !AttachThreadInput(me, thread, true)) return;
+                 attached = true;
+                 target.Validate();
+                 if (release.IsSet || !CanAssociate()) return;
+@@ -363,10 +395,11 @@ namespace ComputerUse.Windows
+             var state = new byte[256];
+             if (!GetKeyboardState(state)) return false;
+             uint pid;
+-            bool user = Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid) == thread;
++            Native.GUI front;
++            bool user = Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid) == thread || InFront(out front);
+             if (down)
+             {
+-                if (user || PhysicalConflict(key) || !button && !Inactive()) return false;
++                if (user && !OwnFront() || PhysicalConflict(key) || !user && !button && !Inactive()) return false;
+                 // A freshly attached inactive queue may inherit the same
+                 // physical key that this receiver is about to handle. Keep
+                 // its UP local. Never adopt an unexplained pre-existing bit.

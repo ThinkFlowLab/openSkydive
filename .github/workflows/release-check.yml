@@ -1,0 +1,74 @@
+# Compares a commit with the last release before it is published: speed, results and model calls of six demo tasks with the
+# real model (qa/release/release_compare.py). Started by hand from main. It costs money: the key is the secret
+# OPENROUTER_API_KEY of the environment release-check, which only main may use.
+name: release-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit to check. It must be on main. Empty is the newest one.
+        type: string
+      items:
+        description: Tasks, separated by commas. Empty is all six.
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-check
+
+jobs:
+  linux:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release-check
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the two versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          new="$(git rev-parse --verify "${COMMIT:-HEAD}^{commit}")"
+          # The commit's own code runs beside the key.
+          git merge-base --is-ancestor "$new" origin/main || { echo "::error::$new is not on main"; exit 1; }
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          last="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
+          echo "Last release $tag ($last), new version $new"
+          printf 'LAST=%s\nNEW=%s\n' "$last" "$new" >>"$GITHUB_ENV"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install both versions, each with its own driver
+        run: |
+          sudo apt-get update -qq
+          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth xdotool libxtst6 at-spi2-core x11-utils \
+            gnome-calculator fonts-noto-cjk
+          for version in last new; do
+            commit="$LAST"; [ "$version" = last ] || commit="$NEW"
+            git worktree add -q --detach "$RUNNER_TEMP/$version" "$commit"
+            "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
+          done
+      - name: Compare them
+        timeout-minutes: 160 # the artifact still has every run of an unfinished check
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          DEMO_BROWSER_NO_SANDBOX: "1"
+          ITEMS: ${{ inputs.items || 'calc,calc-long,form,export,whiteboard,inbox' }}
+        run: |
+          [ -n "$OPENROUTER_API_KEY" ] || { echo "::error::The environment release-check has no OPENROUTER_API_KEY"; exit 1; }
+          xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- sh -ec \
+            'openbox & sleep 1; python3 -u qa/release/release_compare.py --items "$ITEMS" --out "$RUNNER_TEMP/release-check" \
+              --last "$LAST" "$RUNNER_TEMP/last/bridge/.venv/bin/python" \
+              --new "$NEW" "$RUNNER_TEMP/new/bridge/.venv/bin/python" --summary "$GITHUB_STEP_SUMMARY"'
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-check-linux
+          path: ${{ runner.temp }}/release-check/**/runs.jsonl
+          retention-days: 14

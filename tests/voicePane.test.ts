@@ -66,6 +66,29 @@ beforeEach(async () => {
 });
 
 describe("the voice", () => {
+  it("reads the key of a picked voice no more often than it has to", async () => {
+    ready();
+    await open();
+    setup.asked = [];
+    await pick("gemini");
+    expect(setup.asked).toEqual(["gemini", "gemini"]); // for the list of what is missing, and for the pick
+  });
+
+  it.each(["ready", "found"] as const)("asks macOS again about a key that was refused once its voice is picked, and then shows it as %s", async (state) => {
+    ready();
+    setup.keys["gemini"] = { state, variables: ["GEMINI_API_KEY"], demo: false };
+    const { key } = setup;
+    let refused = true;
+    setup.key = async (source, again) => {
+      if (again) refused = false;
+      return refused ? { state: "missing", variables: ["GEMINI_API_KEY"], demo: false } : key(source, again);
+    };
+    await open();
+    await pick("gemini");
+    expect([setup.picks, setup.wanted]).toEqual([state === "ready" ? 1 : 0, ["gemini"]]);
+    expect([...document.querySelectorAll("[data-part=voice-key] input")].filter((each) => each.closest("[hidden]") === null)).toEqual([]);
+  });
+
   it("shows the one in use, and only what that one needs", async () => {
     await open();
     expect([...select().options].map(({ label }) => label)).toEqual(

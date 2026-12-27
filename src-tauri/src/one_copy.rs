@@ -117,7 +117,7 @@ pub fn say_it_runs(folder: &Path) -> i32 {
 }
 
 /// A file that only this user can read, where the system has such modes.
-fn open(path: &Path) -> io::Result<File> {
+pub(crate) fn open(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]

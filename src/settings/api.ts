@@ -1,3 +1,4 @@
+import type { ChatGPTApi } from "./chatgptSignIn";
 import { textIn, type UiLocale, type UiText } from "../i18n";
 import type { OverlayState } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
@@ -134,7 +135,8 @@ function nextStep({ name, text, fix }: LocalModelStatus, hints: Hints): string {
   const told = [text, ...(fix === null ? [] : [fix])];
   const coded = told.flatMap(codesOf).map((code) => STEPS.get(code)).find((step) => step !== undefined);
   const said = coded ?? stepIn(told.map(englishOf).join(" "));
-  const step = name === "model_key" && said !== "quota" ? "key" : said;
+  const signIn = told.flatMap(codesOf).some((code) => code.startsWith("core.setup.plan.")); // its own words say what to do
+  const step = signIn ? undefined : name === "model_key" && said !== "quota" ? "key" : said;
   return step === undefined ? "" : hints[step];
 }
 
@@ -234,6 +236,7 @@ export interface SettingsApi extends NotesApi {
   openReleaseNotes(): Promise<void>;
   /** Opens a listed provider's API key page in the browser. */
   openKeyPage?(provider: string): Promise<void>;
+  chatgpt: ChatGPTApi;
   openRepository(): Promise<void>;
   /** The apps that are running now. Rejects with a message a person can read. */
   runningApps(): Promise<string[]>;

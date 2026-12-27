@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import hashlib
 import itertools
 import json
@@ -45,11 +46,12 @@ import re
 import struct
 import sys
 import time
+from bisect import bisect
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import PurePath
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
 from . import code_loop, first_look, live_gemini, live_qwen, preamble
 from .agent_choice import BRAIN_VARIABLE
@@ -63,8 +65,9 @@ from .mapping import OWN_TITLES_ZH
 from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
+from .read_ahead import ahead, aside, on_a_thread, read_ahead
 from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
-from .tree_lines import elements_on, shared_roles
+from .tree_lines import MAX_DIGITS, Span, elements_on, shared_role
 from .typed_text import LINES, NOT_CONFIRMED, NOT_SELECTED, can_paste_over, entering, may_paste, pastes_slowly, quote as _quote
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
@@ -443,7 +446,7 @@ _RUNNING_LINE = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)[^\n]*?· [1-9]\d*
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
 _BOILER = re.compile(r",? ?Secondary Actions: (?:doDefault, )?showContextMenu|Value: ￼+,? ?|￼")
 _EMPTY_VALUE = re.compile("Value: ￼+,? ?|￼")
-_NUMBERED = re.compile(r"^([+~ ]?)(\t*)((?:[A-Za-z ]+: )?\d+ .*)$")
+_NUMBERED = re.compile(rf"^([+~ ]?)(\t*)((?:[A-Za-z ]+: )?\d{{1,{MAX_DIGITS}}} .*)$")
 _HIDDEN = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:(?:\([* ]\)|\[[x -]\]) )?(?:alert|application|browser|button|cell|check ?box|close button|code|color well|column|"
                      r"column header|combo box|container|date field|dialog|disclosure triangle|document|filler|grid|handle|header item|heading|image|"
                      r"incrementor|link|list|list item|menu|menu bar|menu bar item|menu button|menu item|outline|panel|pop-?up button|popover|"
@@ -459,7 +462,7 @@ _RANGE = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$))|,? ?Minimum: 0\.0, Maximum: 
 _DIFFERENCE = re.compile(r"(?m)^(?:Tree: diff\b|[+~]\t)")
 _CHOICES = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:\(\*\) )?combo box\b")
 _BARE = re.compile(r"^\d+ (?:container|filler|panel|section|unknown|separator(?: \((?:selectable|disabled)\))?)$")
-_ELEMENTS = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|( \| ++)(?=(?:[A-Za-z ]+: )?\d+ )")
+_ELEMENTS = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|( \| ++)(?=(?:[A-Za-z ]+: )?\d{1,20} )")
 _INSIDE = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|((?<! )  +| > | ?; | \[)(?=\d+(?:[ \]]|$))")
 _SHARED = re.compile(r"(?m)^\t*(?P<label>[A-Za-z][A-Za-z ]*) \[elements? (?P<numbers>\d[^\]\n]*)\]: (?P<fact>.+)$")
 _IDLE = re.compile(r"(?:(?:<unavailable>|showContextMenu|clickAncestor|[^,\[\"]* \[name: \"(?:showContextMenu|click ancestor|SetFocus|AXShowMenu|AXScroll\w*)\"\])"
@@ -594,16 +597,32 @@ def _parted(line: str, joins: re.Pattern[str]) -> list[str]:
     return [line[start:end] for start, end in zip([0, *(end for _, end in cuts)], [*(start for start, _ in cuts), len(line)])]
 
 
-def _sharing(text: str) -> set[int]:
-    numbers: set[int] = set()
+def _sharing(text: str) -> list[Span]:
+    spans: list[Span] = []
     for shared in _SHARED.finditer(text):
         if shared["label"] in ("Children", "Selected children") or (shared["label"] == "Secondary Actions" and _IDLE.fullmatch(shared["fact"])):
             continue
         for part in re.split("[,;]", shared["numbers"]):
-            ends = [int(number) for number in re.findall(r"\d+", part)]
+            ends = [int(number) for number in re.findall(rf"(?<!\d)\d{{1,{MAX_DIGITS}}}(?!\d)", part)]
             if ends and ends[-1] - ends[0] < 10_000:
-                numbers.update(range(ends[0], ends[-1] + 1))
-    return numbers
+                spans.append((ends[0], ends[-1]))
+    return spans
+
+
+def _joined(spans: Iterable[Span]) -> list[Span]:
+    joined: list[Span] = []
+    for first, last in sorted(span for span in spans if span[0] <= span[1]):
+        if joined and first <= joined[-1][1]:
+            joined[-1] = joined[-1][0], max(joined[-1][1], last)
+        else:
+            joined.append((first, last))
+    return joined
+
+
+def _within(element: str, joined: list[Span]) -> bool:
+    number = _number(element)
+    at = bisect(joined, number, key=lambda span: span[0])
+    return at > 0 and number <= joined[at - 1][1]
 
 
 def _worded(shown: str, *others: re.Pattern[str]) -> str:
@@ -619,8 +638,8 @@ def _whole(lines: list[str]) -> list[str]:
     bare: list[int] = []
     alike: int | None = None
     choice_at: int | None = None
-    cells = {number for line in lines for number in shared_roles(line)}
-    shared = _sharing("\n".join(lines)) | cells
+    roles = [span for role in map(shared_role, lines) if role for span in role.spans]
+    cells, shared = _joined(roles), _joined(_sharing("\n".join(lines)) + roles)
     for line, below in zip(lines, [*lines[1:], ""]):
         numbered = _NUMBERED.match(line)
         depth = len(line) - len(line.lstrip("\t"))
@@ -639,7 +658,7 @@ def _whole(lines: list[str]) -> list[str]:
             out.append(_BOILER.sub("", line[len(bare):] if line.startswith("\t") else line).rstrip(", "))
             continue
         parts = _parted(numbered[3], _ELEMENTS)
-        seen = [e for e in parts if _number(e) in cells or not _hides(e)]
+        seen = [e for e in parts if _within(e, cells) or not _hides(e)]
         if not seen:
             hidden_at = None if choice_at is not None else depth
             continue
@@ -647,7 +666,7 @@ def _whole(lines: list[str]) -> list[str]:
             choice_at = depth
         detailed = len(below) - len(below.lstrip("\t")) > depth and not (_NUMBERED.match(below) or _ALIKE.match(below))
         kept = [_worded(e, _NONE_SELECTED, *([_RANGE] if _NO_RANGE.match(e) else [])) for e in seen]
-        if any(alike is not None or detailed or _acts(e) or _number(e) in shared or not _BARE.match(w) for e, w in zip(seen, kept)):
+        if any(alike is not None or detailed or _acts(e) or _within(e, shared) or not _BARE.match(w) for e, w in zip(seen, kept)):
             out.append("\t" * (depth - len(bare)) + " | ".join(kept))
         else:
             bare.append(depth)
@@ -658,27 +677,24 @@ def slim(text: str, part: object = None) -> str:
     """A result as the model reads it (``_slimmed``): a tree of more than RESULT_KEEP characters is given in parts of
     whole lines, and says which part this is and how to read the next (``part`` of a look). What the driver wrote after
     the tree, such as an action's error, comes first, whole, with every part, unless it is itself longer than that."""
-    return _part_of(_slimmed(text), part)
+    return _part_of(_pieces(text), part)
 
 
-def _part_of(slimmed: str, part: object) -> str:
-    if len(slimmed) <= RESULT_KEEP:
-        return slimmed
-    tree, after = _tree_and_after(slimmed)
-    if len(after) <= RESULT_KEEP:
-        slimmed, after = tree, after + "\n" if after else ""
-        if len(slimmed) <= RESULT_KEEP:
-            return after + slimmed
-    else:
-        after = ""
-    parts = _in_parts(slimmed)
-    if not _TREE_WHOLE.search(slimmed):  # what changed, or no tree: a look reads the window, not the rest of this
-        left = len(slimmed) - len(parts[0])
-        return after + parts[0] + "\n" + (CUT_CHANGES if "Tree:" in slimmed else CUT_REST).format(left=left)
+def _part_of(pieces: _Pieces, part: object) -> str:
+    _, after, size, parts, tree = pieces
+    if len(parts) == 1:
+        return after + parts[0]
+    if tree is not True:  # what changed, or no tree: a look reads the window, not the rest of this
+        left = size - len(parts[0])
+        return after + parts[0] + "\n" + (CUT_REST if tree is None else CUT_CHANGES).format(left=left)
     asked = int(float(str(part))) if re.fullmatch(r"\d{1,6}(\.0)?", str(part)) else 1  # 2, "2" or 2.0
     n = min(max(asked, 1), len(parts))
     note = LAST_PART if n == len(parts) else MORE_PARTS
     return after + parts[n - 1] + "\n" + note.format(part=n, parts=len(parts), next=n + 1)
+
+
+def _slim_tree(text: str, part: object) -> str:
+    return _part_of(_in_pieces(_tree_and_after(text)[0]), part)
 
 
 def _tree_and_after(slimmed: str) -> tuple[str, str]:
@@ -701,8 +717,36 @@ def _in_parts(text: str) -> list[str]:
     return [*parts, "\n".join(held)]
 
 
-@lru_cache(maxsize=256)
+class _Pieces(NamedTuple):
+    slimmed: str
+    after: str  # what comes first with every part
+    size: int  # of what is in the parts
+    parts: list[str]
+    tree: bool | None  # whether a whole tree is in it; None without any
+
+
+@ahead
+def _pieces(text: str) -> _Pieces:
+    return _in_pieces(_leave_out(text))
+
+
+def _in_pieces(slimmed: str) -> _Pieces:
+    shown = slimmed
+    after = ""
+    if len(slimmed) > RESULT_KEEP:
+        tree, rest = _tree_and_after(slimmed)
+        if len(rest) <= RESULT_KEEP:
+            shown, after = tree, rest + "\n" if rest else ""
+    parts = [shown] if len(shown) <= RESULT_KEEP else _in_parts(shown)
+    return _Pieces(slimmed, after, len(shown), parts, _TREE_WHOLE.search(shown) is not None if "Tree:" in shown else None)
+
+
 def _slimmed(text: str) -> str:
+    return _pieces(text).slimmed
+
+
+@lru_cache(maxsize=256)
+def _leave_out(text: str) -> str:
     """The whole result without what the model has no use for: the usual actions, the notes on the read, the browser's
     boilerplate and the driver's advice to code-writing models left out, and in a whole tree also hidden elements and
     unnamed ones that nothing can be done with. Element numbers are not changed; the agent and its rails get the result
@@ -752,8 +796,8 @@ def _without_notes(lines: list[str]) -> list[str]:
 def _still_in(older: str, tree: str) -> str:
     before, now = ({n: [_TICKED.sub("", w) for w in words] for n, words in tree_labels(t).items()} for t in (older, tree))
     lines = []
-    for line in older.split("\n"):
-        listed = list(elements_on(line))
+    for line in older.split("\n") if before and now else []:
+        listed = elements_on(line)
         same = [e for e in listed if same_element(before.get(e.number, []), now.get(e.number, []))]
         lines += [line] if same and len(same) == len(listed) else [f"\t{e.number} {e.words}" for e in same]
     return "\n".join(lines)
@@ -834,23 +878,37 @@ _FRONT_UNLISTED = re.compile(r"Window \d+[^\n]*\((?:[^()\n]*, )?current[,)][^\n]
 _PART = re.compile(r"Window (\d+)(?=[:,]|$)(?![^\n]*\((?:[^()\n]*, )?(?:not expanded|outside read scope)\b)")
 
 
-def _lines_of_window(tree: str, seen: int) -> list[str]:
-    part, lines, body = seen, [], False
+def _by_window(tree: str) -> tuple[list[str], dict[int, list[str]]]:
+    body, parts = False, {}
+    first = lines = []
     for line in tree.splitlines():
         body = line.startswith("Tree:") or body and not _HEADER_START.match(line)
         headed = None if not body and "(App-level supplement)" in line else _PART.match(line)
-        part = int(headed[1]) if headed else part
-        lines += [line] if part == seen else []
-    return lines
+        lines = parts.setdefault(int(headed[1]), []) if headed else lines
+        lines.append(line)
+    return first, parts
 
 
+def _lines_of_window(tree: str, seen: int) -> list[str]:
+    first, parts = _by_window(tree)
+    return first + parts.get(seen, [])
+
+
+def _lines_of_windows(tree: str, view: list[int]) -> str:
+    first, parts = _by_window(tree)
+    return "\n".join(line for n in view for line in (*first, *parts.get(n, [])))
+
+
+@ahead
 def _windows_in_view(text: str) -> list[int]:
     tree = max(text.rfind("\nTree:"), 0)
     images = list(_IMAGE_OF.finditer(text, max(text.rfind("\nTree:", 0, tree), 0)))
     body = text[images[-1].end() if images else tree:]
-    shown = map(int, images[-1][1].split(", ")) if images else (int(part[1]) for part in map(_PART.match, body.splitlines()) if part)
-    free = [n for n in shown if not any(map(_BLOCKED.match, _lines_of_window(body, n)))]
-    return [n for n in free if _FRONT_UNLISTED.search("\n".join(_lines_of_window(body, n)))] or free
+    first, parts = _by_window(body)
+    named = images[-1][1].split(", ") if images else (part[1] for part in map(_PART.match, body.splitlines()) if part)
+    shown = dict.fromkeys(map(int, named))
+    free = [n for n in shown if not any(map(_BLOCKED.match, parts.get(n, [])))] if not any(map(_BLOCKED.match, first)) else []
+    return [n for n in free if _FRONT_UNLISTED.search("\n".join(parts.get(n, [])))] or free
 
 
 def _shown_window(text: str) -> int | None:
@@ -1131,6 +1189,11 @@ def _whole_list(text: str) -> bool:
             and all(head in ("full", "full (current UI only)", "diff", "unchanged") for head in heads))
 
 
+def _given_whole(text: str) -> bool:
+    """Whether the model is given all of this result, and the driver left nothing out of it."""
+    return len(_slimmed(text)) <= RESULT_KEEP and _whole_list(text)
+
+
 def window_closed(text: str) -> bool:
     return _HAS_CLOSED.search(text) is not None
 
@@ -1343,6 +1406,14 @@ def _one_lost(number: str, other: str) -> bool:
 def _long_numbers(text: str) -> list[str]:
     """The numbers of three digits or more, without what stands between their thousands."""
     return re.findall(r"\d{3,}", _GROUPS.sub("", _DIRECTION.sub("", text)))
+
+
+def _numbers_shown(result: str) -> list[str]:
+    return _long_numbers(_APP_KEY.sub("", result))
+
+
+def _numbers_in_labels(result: str) -> list[str]:
+    return _long_numbers(_ELEMENT_NUMBER.sub("", _APP_KEY.sub("", result)))
 
 
 _TITLE_NAME = re.compile(r"(?:\S+ |[\u4e00-\u9fff]+(?=[^\u4e00-\u9fff\s]))(?:button )?(.+)$", re.I)  # "Type 1", "键入1"
@@ -1832,6 +1903,8 @@ class LiveBrain:
             self.handed += 1
             self._note({"new_session": renewed["id"] not in self._opened, "handed": self.handed})
             return Reply(calls=[renewed])
+        if (shown := next((m for m in reversed(rest) if m.get("role") == "tool"), None)) is not None:
+            await read_ahead(text_of(parts_of(shown.get("content"))))
         handed = self._hand_out(rest, prints, signature)
         if handed is not None:
             await self._wait_for(handed)
@@ -1997,7 +2070,7 @@ class LiveBrain:
         return (call_id in self._opened and call_id not in self._untitled and _RUNNING_NAME.search(text) is not None
                 and "ComputerUseError" not in text and not text.lstrip().startswith(("Not run", "Stopped", "Error")))
 
-    def _opened_now(self, call_id: str, text: str) -> str:
+    async def _opened_now(self, call_id: str, text: str) -> str:
         asked, name, said, pictures = self._opened[call_id]
         listed = _QUOTED.sub(lambda quoted: quoted[0] if quoted[0][0] == "'" else '""', text)
         same = [int(app) for app, known in _RUNNING_NAME.findall(listed) if known == name]
@@ -2015,7 +2088,7 @@ class LiveBrain:
             for kept in (self._sizes, self._looks, self._chosen, *(() if known or unlisted else lists)):
                 kept.pop(same[0], None)
             self._note_window("open", same[0], said)
-            self._keep_tree(same[0], said)
+            await self._keep_tree(same[0], said)
             size = picture_size(pictures[-1]) if pictures and (known or window is not None and unlisted) else None
             if size is not None:
                 self._sizes[same[0]] = size
@@ -2213,9 +2286,9 @@ class LiveBrain:
             reply = await self._reply()
         last_kind, same = None, 0
         for _ in range(ROUNDS_MOST):
-            acting, finish = self._sorted(reply.calls)
-            acting, twice = self._ticked_once(acting)
-            if finish and not acting and (why := self._objection(str(finish[0]["args"].get("answer") or ""))):
+            acting, finish = await self._sorted(reply.calls)
+            acting, twice = await self._ticked_once(acting)
+            if finish and not acting and (why := await self._objection(str(finish[0]["args"].get("answer") or ""))):
                 reply = await self._sent_back(reply, finish[0], why)
                 continue
             if finish and not acting:
@@ -2235,7 +2308,7 @@ class LiveBrain:
             group: list[dict] = []
             held: dict | None = None
             for c in acting:
-                asks = self._asks(c) or c["name"] == WATCH or self._asks_as_aimed(c)
+                asks = self._asks(c) or c["name"] == WATCH or await self._asks_as_aimed(c)
                 if group and asks:
                     held = c
                     break
@@ -2292,7 +2365,7 @@ class LiveBrain:
                     continue
                 try:
                     calls.append({"id": c["id"], "name": COMPUTER_USE,
-                                  "args": self._translated(c, app, read=i == len(group) - 1, before=group[:i])})
+                                  "args": await self._translated(c, app, read=i == len(group) - 1, before=group[:i])})
                 except Refused as why:
                     refusals.append((c, str(why)))
                 self._note_point(c, app, calls[-1]["args"]["code"] if calls and calls[-1]["id"] == c["id"] else None)
@@ -2410,10 +2483,10 @@ class LiveBrain:
                 return n
         return len(call_ids)
 
-    def _besides_no_such_app(self, answer: str) -> str | None:
+    async def _besides_no_such_app(self, answer: str) -> str | None:
         call_id, text = next(iter(self._actions_done()), ("", ""))
         asked = str(self._args.get(call_id, {}).get("app_name") or "")
-        return says_not_there(answer, asked) if no_such_app(text, asked) else None
+        return says_not_there(answer, asked) if await aside(no_such_app, text, asked) else None
 
     def _in_open_menu(self, call: dict) -> bool:
         number = call["args"].get("element")
@@ -2423,11 +2496,11 @@ class LiveBrain:
         last = self._args.get(self._groups.get(call_id, [call_id])[-1]) or {}
         return is_right(last) and went_through(text) and self._app_of({"args": last}) == self._app_of(call)
 
-    def _objection(self, answer: str) -> str | None:
+    async def _objection(self, answer: str) -> str | None:
         """Why this finish is sent back, each reason at most once in a task."""
         if self.calls == 0:
             return None
-        besides = self._besides_no_such_app(answer)
+        besides = await self._besides_no_such_app(answer)
         said = answer if besides is None else besides
         reasons = ((REFUSED_LAST, self._last_did_nothing() and besides is None),
                    (STOPPED_EARLY, self._last_stopped_early()),
@@ -2439,14 +2512,14 @@ class LiveBrain:
             if applies and why not in self._objected:
                 self._objected += [why, OFF] if why in (REFUSED_LAST, STOPPED_EARLY) and ADMITS.search(said) else [why]
                 return why
-        unseen = self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
+        unseen = await self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
         if unseen is None and NOT_IN_LIST in self._objected:
             self._objected.remove(NOT_IN_LIST)
         return unseen
 
-    def _not_shown(self, answer: str) -> str | None:
+    async def _not_shown(self, answer: str) -> str | None:
         """What to say to an answer with a number of three digits or more that neither the app nor the person gave."""
-        said, shown = _long_numbers(in_digits(_AS_RECOGNIZED.sub(" ", answer.upper()))), _long_numbers(_APP_KEY.sub("", self._last_result))
+        said, shown = _long_numbers(in_digits(_AS_RECOGNIZED.sub(" ", answer.upper()))), await aside(_numbers_shown, self._last_result)
         asked = _long_numbers(self._request)  # after "=" a calculator shows the result alone
         missing = [n for n in said if n not in shown and n not in asked]
         if not missing:
@@ -2454,8 +2527,8 @@ class LiveBrain:
         typed = self._typed()
         full = _TREE_WHOLE.search(self._last_result) is not None
         tree = self._last_result if full else f"{self._last_result}\n{'' if self._shown_app in self._outdated else self._trees.get(self._shown_app, '')}"
-        whole = len(_slimmed(tree)) <= RESULT_KEEP and _whole_list(tree) and (full or self._shown_app not in self._not_whole)
-        near = _long_numbers(_ELEMENT_NUMBER.sub("", _APP_KEY.sub("", self._last_result)))
+        whole = await aside(_given_whole, tree) and (full or self._shown_app not in self._not_whole)
+        near = await aside(_numbers_in_labels, self._last_result)
         lost = {n for n in missing if any(_one_lost(n, m) for m in near)} if whole or not full else set()
         wrong = [n for n in missing if n in lost or whole and n not in typed]
         if not wrong:
@@ -2478,9 +2551,9 @@ class LiveBrain:
             await self._wire.output(c["id"], why if c is finish else "Not run.")
         return await self._reply()
 
-    def _sorted(self, calls: list[dict]) -> tuple[list[dict], list[dict]]:
+    async def _sorted(self, calls: list[dict]) -> tuple[list[dict], list[dict]]:
         """A reply's actions and its finish calls."""
-        acting = self._numbered(self._expand([c for c in calls if c["name"] != FINISH]))
+        acting = self._numbered(await self._expand([c for c in calls if c["name"] != FINISH]))
         return acting, [c for c in calls if c["name"] == FINISH]
 
     def _watch(self, call: dict, others: list[dict]) -> dict:
@@ -2511,28 +2584,28 @@ class LiveBrain:
         for call in calls:
             self._hold(call, why)
 
-    def _ticked_once(self, calls: list[dict]) -> tuple[list[dict], list[dict]]:
+    async def _ticked_once(self, calls: list[dict]) -> tuple[list[dict], list[dict]]:
         """The calls without a click that ticks the box of the click just before it again, and those clicks."""
         kept: list[dict] = []
         twice: list[dict] = []
         last: tuple[int | None, int] | None = None
         for call in calls:
-            box = self._box_of(call)
+            box = await self._box_of(call)
             (twice if box is not None and box == last else kept).append(call)
             last = box
         return kept, twice
 
-    def _box_of(self, call: dict) -> tuple[int | None, int] | None:
+    async def _box_of(self, call: dict) -> tuple[int | None, int] | None:
         """The app and number of the tick box or switch that a click is for, if it is for one."""
         if call["name"] != "click" or is_right(call["args"]):
             return None
         app = self._app_of(call)
         try:
-            element = self._click_args(app, call["args"]).get("element")
+            element = (await self._click_args(app, call["args"])).get("element")
         except Refused:
             return None  # refused again, with the reason, as it is translated
         box = re.compile(rf"(?:^|\|)[+~\t ]*{element} (?:\[[^\]]*\] )?(?:tick box|check ?box|switch|toggle)\b", re.I | re.M)
-        listed = any(box.search(kept.get(app, "")) for kept in (self._newest, self._trees))
+        listed = await aside(box.search, self._newest.get(app, "")) or await aside(box.search, self._trees.get(app, ""))
         return (app, element) if isinstance(element, int) and listed else None
 
     def _numbered(self, calls: list[dict]) -> list[dict]:
@@ -2548,13 +2621,13 @@ class LiveBrain:
     def _shared_name(self, app: int | None) -> str | None:
         return dict(enumerate(self._shared, 1)).get(app)
 
-    def _translated(self, call: dict, app: int | None, read: bool, before: Iterable[dict] = ()) -> dict:
+    async def _translated(self, call: dict, app: int | None, read: bool, before: Iterable[dict] = ()) -> dict:
         if self._unlisted and self._shared_name(app) is None:
             raise Refused(NO_LIST)
         args, was = call["args"], call["args"]
         if call["name"] == "click":
-            args = self._click_args(app, args)
-            was = args if args.get("element") is not None or is_right(args) else self._as_listed(app, was)
+            args = await self._click_args(app, args)
+            was = args if args.get("element") is not None or is_right(args) else await self._as_listed(app, was)
             if app in self._missed_points and args.get("at") is not None and args.get("element") is None:
                 # Allow one retry after the automatic look, but never a fourth identical miss.
                 if self._missed_points[app].get((self._windows.get(app, 0), _action_key(call)), 0) >= 3:
@@ -2581,7 +2654,7 @@ class LiveBrain:
             written["code"] = translate("look", call["args"], None)["code"]
         return in_language(written, self._chinese)
 
-    def _click_args(self, app: int | None, args: dict) -> dict:
+    async def _click_args(self, app: int | None, args: dict) -> dict:
         """A click's arguments, by the control its title names in the app's latest read, else in its latest whole one.
         A target the model gave is changed only to a control that it was shown."""
         if not is_right(args) and str(args.get("right") or "").strip().lower() not in ("", "false", "0", "none", "null"):
@@ -2589,7 +2662,7 @@ class LiveBrain:
         title = str(args.get("title") or "")
         if is_right(args):
             plain = {**args, "title": " ".join(_RIGHT_SAID.sub("Click ", title).split()), "right": None}
-            given = self._click_args(app, plain)
+            given = await self._click_args(app, plain)
             return {**given, "title": title if given["title"] == plain["title"] else STILL_ASKED.format(title=title[:90]), "right": True}
         missing = str(args.get("title"))
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
@@ -2598,23 +2671,35 @@ class LiveBrain:
         lists, seen = self._lists(app)[:2 if aimed else None], self._windows.get(app, 0)
         view = self._in_view.get(app, [seen])
         by_point = args.get("at") is not None and args.get("element") is None
-        of_seen = lists if not by_point or seen is None else ["\n".join(line for n in view for line in _lines_of_window(tree, n)) for tree in lists]
-        titled = [(given, tree) for tree in of_seen if (given := _as_titled(args, tree)) != args]
-        found = next((given for given, tree in titled if not by_point or self._still_titled(args, given["element"], tree)), args)
+        of_seen = lists if not by_point or seen is None else [await aside(_lines_of_windows, tree, view) for tree in lists]
+        found, titled = args, []
+        for tree in of_seen:
+            given = await aside(_as_titled, args, tree)
+            if given != args:
+                titled.append(given)
+                if not by_point or await aside(self._still_titled, args, given["element"], tree):
+                    found = given
+                    break
         number = found.get("element")
         named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
         if _RIGHT_SAID.match(title) and not named:
             raise Refused(SET_RIGHT)
-        elsewhere = [] if of_seen == lists else [given for tree in lists if (given := _as_titled(args, tree)) not in (args, found)]
-        elsewhere += [given for given, _ in titled] if found == args else []
+        elsewhere = titled if found == args else []
+        for tree in [] if of_seen == lists else lists:
+            given = await aside(_as_titled, args, tree)
+            elsewhere += [given] if given not in (args, found) else []
         if (found != args or app not in self._outdated and app not in self._earlier) and not elsewhere:
             return found
-        now, *older = (self._asks({"name": "click", "args": given}) for given in (found, *elsewhere, self._as_listed(app, args)))
+        listed = await self._as_listed(app, args)
+        now, *older = (self._asks({"name": "click", "args": given}) for given in (found, *elsewhere, listed))
         return {**found, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else found
 
-    def _as_listed(self, app: int | None, args: dict) -> dict:
-        kept = self._newest_given, self._trees_given, self._earlier
-        return next((given for trees in kept if (given := _as_titled(args, trees.get(app, ""))) != args), args)
+    async def _as_listed(self, app: int | None, args: dict) -> dict:
+        for trees in (self._newest_given, self._trees_given, self._earlier):
+            given = await aside(_as_titled, args, trees.get(app, ""))
+            if given != args:
+                return given
+        return args
 
     def _still_titled(self, args: dict, number: int, tree: str) -> bool:
         now = self._labels.now(number)
@@ -2661,14 +2746,14 @@ class LiveBrain:
         except Refused:
             return False
         words = args["title"].split()
-        return needs_confirmation(args["title"], args["code"], label=self._labels.of(args["code"])) or (
+        return needs_confirmation(args["title"], args["code"], label=self._labels.of(args["code"])) or self._labels.not_read(args["code"]) or (
             bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS)
 
-    def _asks_as_aimed(self, call: dict) -> bool:
+    async def _asks_as_aimed(self, call: dict) -> bool:
         if call["name"] != "click":
             return False
         try:
-            return self._asks({**call, "args": self._click_args(self._app_of(call), call["args"])})
+            return self._asks({**call, "args": await self._click_args(self._app_of(call), call["args"])})
         except Refused:
             return False
 
@@ -2733,18 +2818,18 @@ class LiveBrain:
         self._quiet.update(c["id"] for c in out[:-1])  # only the last call's picture is sent
         return out
 
-    def _items(self, call: dict) -> list:
-        items = call["args"].get("actions") if call["name"] == STEPS else self._presses(call["args"])
+    async def _items(self, call: dict) -> list:
+        items = call["args"].get("actions") if call["name"] == STEPS else await self._presses(call["args"])
         return items if isinstance(items, list) and items else [{}]
 
-    def _expand(self, calls: list[dict]) -> list[dict]:
+    async def _expand(self, calls: list[dict]) -> list[dict]:
         """A steps call as its actions, in order, each with the call's app; other calls as they are."""
         out: list[dict] = []
         for c in calls:
             if c["name"] not in (STEPS, PRESS):
                 out.append(c)
                 continue
-            for i, item in enumerate(self._items(c)[:STEPS_MOST], 1):
+            for i, item in enumerate((await self._items(c))[:STEPS_MOST], 1):
                 item = item if isinstance(item, dict) else {}
                 sub = {"id": f"{c['id']}~{i}", "name": str(item.get("do") or ""),
                        "args": {**{k: v for k, v in item.items() if k != "do"}, "app": c["args"].get("app")}}
@@ -2752,7 +2837,7 @@ class LiveBrain:
                 out.append(sub)
         return out
 
-    def _presses(self, args: dict) -> list[dict]:
+    async def _presses(self, args: dict) -> list[dict]:
         """A press call's clicks, each titled with its control's name, which the gate judges as it does any title. A name
         that is not in the list exactly once gives a click with no target, which is refused with the reason."""
         try:
@@ -2763,8 +2848,8 @@ class LiveBrain:
         clicks = []
         for name in names if isinstance(names, list) else []:
             title = str(name)[:80]
-            number = self._found(app, lambda tree: _operator(title, tree))
-            found = [number] if number is not None else self._found(app, lambda tree: _pressable(tree, title))
+            number = await self._found(app, functools.partial(_operator, title))
+            found = [number] if number is not None else await self._found(app, functools.partial(_pressable, name=title))
             if len(found) != 1:
                 self._no_such[title] = len(found)
             clicks.append({"do": "click", "title": title, **({"element": int(found[0])} if len(found) == 1 else {})})
@@ -2796,20 +2881,21 @@ class LiveBrain:
             while i > 0 and new[i - 1].get("role") == "user" and not _picture_message(new[i - 1]):
                 i -= 1
             history, users = self._as_given(new[:i]), new[i:]
-            history, opened = self._without_opened_list(history)
+            history, opened = await self._without_opened_list(history)
             history = self._with_the_look(history)
             if history:
                 covered = len(self._noted) if [fingerprint(m) for m in new[:len(self._noted)]] == self._noted else 0
                 noted = len(self._as_given(new[:min(covered, i)]))
-                record, picture = recap(history, self._names, self._args, self._memo, noted, self._groups)
+                record, picture = await on_a_thread(recap, history, self._names, self._args, self._memo, noted, self._groups)
                 await self._wire.text(record + self._no_list())
                 last_id = next((m.get("tool_call_id") for m in reversed(history) if m.get("role") == "tool"), None)
                 last_app = self._acting.get(last_id)
                 last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
                             "")
                 # The record's last result is in it in full, but may show no whole tree.
+                await read_ahead(last)
                 self._labels.saw(last)
-                stored = self._stored_tree(last_app, last, self._args.get(last_id, {}).get("part"))
+                stored = await self._stored_tree(last_app, last, self._args.get(last_id, {}).get("part"))
                 if stored is not None:
                     await self._wire.text(stored)
                 for b64 in picture:
@@ -2849,7 +2935,7 @@ class LiveBrain:
                 app = await self._result(m["tool_call_id"], text_of(parts), pictures_of(parts))
                 continue
             if role == "tool":
-                later.append(("text", recap(self._as_given([m]), self._names, self._args)[0]))
+                later.append(("text", (await on_a_thread(recap, self._as_given([m]), self._names, self._args))[0]))
                 continue
             # The agent hands a read's picture back as a user message of its own, right after the result.
             text = text_of(parts)
@@ -2884,7 +2970,7 @@ class LiveBrain:
             else:
                 await self._picture(*value)
 
-    def _without_opened_list(self, history: list[dict]) -> tuple[list[dict], str]:
+    async def _without_opened_list(self, history: list[dict]) -> tuple[list[dict], str]:
         at = next((i for i in reversed(range(len(history))) if history[i].get("role") == "tool"), None)
         call_id = None if at is None else history[at].get("tool_call_id")
         text = "" if at is None else text_of(parts_of(history[at].get("content")))
@@ -2892,7 +2978,7 @@ class LiveBrain:
             return history, ""
         self._list(text)
         asked = next((i for i in range(at) if any(c.get("id") == call_id for c in history[i].get("tool_calls") or [])), at)
-        return [m for i, m in enumerate(history) if i not in (asked, at)], self._opened_now(call_id, text)
+        return [m for i, m in enumerate(history) if i not in (asked, at)], await self._opened_now(call_id, text)
 
     async def _result(self, call_id: str, text: str, pictures: list[str], group: list[str] | None = None) -> int | None:
         """One action's result for the model: its call's output (or a line of its steps call's, or the start's words),
@@ -2909,8 +2995,9 @@ class LiveBrain:
             more = failed_open or call_id == self._checking and not _TREE_WHOLE.search(text)
             self._last_result = f"{self._last_result}\n{text}" if more else text
             self._shown_app = self._shown_app if failed_open else app
+        await read_ahead(text)
         self._labels.saw(text)
-        for failed in [] if self._is_kept(call_id) else self._failed_calls(group or [call_id], text):
+        for failed in [] if self._is_kept(call_id) else await aside(self._failed_calls, group or [call_id], text):
             self._failed[_action_key({"name": self._names.get(failed), "args": self._args[failed]})] = \
                 text[_ERROR_LINE.search(text).start():].splitlines()[0][:160]
         name = self._names.get(call_id)
@@ -2922,6 +3009,7 @@ class LiveBrain:
             self._chosen.pop(app, None)
         if closed_after(text) and "ComputerUseError" in text:
             text = _UNCONFIRMED.sub("Sent.", text)
+            await read_ahead(text)
         if name == "apps":
             self._list(text)
         self._note_window(name, app, text)
@@ -2930,11 +3018,11 @@ class LiveBrain:
         if parent is not None:  # one action of a steps call: the call is answered once, at its last action
             if quiet:  # a later action of the group answers the call
                 said = "done." if went_through(text) and not _TREE_WHOLE.search(text) else (slim(text) or "(no output)")
-                self._lines.setdefault(parent, []).append(self._of_paste([call_id] if group is None else group, text)
+                self._lines.setdefault(parent, []).append(await aside(self._of_paste, [call_id] if group is None else group, text)
                                                           + self._line(call_id, said))
                 return app
             lines = self._lines.pop(parent, []) + [self._line(call_id, slim(text) or "(no output)")]
-            await self._wire.output(parent, self._of_paste([call_id] if group is None else group, text) + "\n".join(lines + self._unrun_lines(parent)))
+            await self._wire.output(parent, await aside(self._of_paste, [call_id] if group is None else group, text) + "\n".join(lines + self._unrun_lines(parent)))
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             pictures = await self._own_result(call_id, name, app, text, pictures)
@@ -2944,9 +3032,9 @@ class LiveBrain:
             await self._wire.output(call_id, GROUP_DONE)
         else:
             part = self._args.get(call_id, {}).get("part") if name == "look" else None
-            await self._wire.output(call_id, self._of_paste([call_id] if group is None else group, text) + self._app_number(name, app)
+            await self._wire.output(call_id, await aside(self._of_paste, [call_id] if group is None else group, text) + self._app_number(name, app)
                                     + (slim(text, part) or "(no output)") + _other_windows(text))
-        self._keep_tree(app, text, self._args.get(call_id, {}).get("part"))
+        await self._keep_tree(app, text, self._args.get(call_id, {}).get("part"))
         self._kept_trees.update({app} if call_id in self._kept_ids else ())
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
             for b64 in pictures:
@@ -3042,7 +3130,7 @@ class LiveBrain:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
         if self._names_opened(call_id, text):
-            await self._wire.text(self._opened_now(call_id, text))
+            await self._wire.text(await self._opened_now(call_id, text))
             return pictures
         text = self._listed(call_id, text) if name == "apps" else text
         if call_id == self._checking and _TREE_WHOLE.search(text):
@@ -3120,7 +3208,7 @@ class LiveBrain:
             return ""
         return "\n".join(["", NO_LIST, *(APP_NUMBER.format(app=i, name=n) for i, n in enumerate(self._shared, 1))])
 
-    def _keep_tree(self, app: int | None, text: str, part: object = None) -> None:
+    async def _keep_tree(self, app: int | None, text: str, part: object = None) -> None:
         """Keep a whole tree the model read, for a new connection (``_stored_tree``); a reset clears them
         (``_reset_seen``). It is kept uncut, for a control in a part the model has not read, and as it was given."""
         if app is None:
@@ -3132,7 +3220,7 @@ class LiveBrain:
         if _TREE_WHOLE.search(text):
             if part is not None and app in self._trees_given:  # one more part: a name in two of them is in the list twice
                 if app in self._outdated:
-                    self._newest_given[app] = _still_in(self._trees_given[app], self._newest[app]) + "\n" + self._newest_given[app]
+                    self._newest_given[app] = await aside(_still_in, self._trees_given[app], self._newest[app]) + "\n" + self._newest_given[app]
                 else:
                     self._newest_given[app] = self._trees_given[app] + "\n" + self._newest_given[app]
             self._trees[app], self._trees_given[app], self._parts[app] = _slimmed(text), self._newest_given[app], part
@@ -3144,9 +3232,12 @@ class LiveBrain:
             else:
                 self._outdated.discard(app)
 
-    def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
+    async def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
         """What ``find`` finds in the first of the app's lists that has it (``_lists``)."""
-        return next((found for found in map(find, self._lists(app)) if found), find(""))
+        for tree in self._lists(app):
+            if found := await aside(find, tree):
+                return found
+        return find("")
 
     def _lists(self, app: int | None) -> list[str]:
         """The app's latest read, then its latest whole one (a read after an action lists only what changed): first both
@@ -3154,15 +3245,15 @@ class LiveBrain:
         older = ({}, {}) if app in self._outdated else (self._trees_given, self._trees)
         return [kept.get(app, "") for kept in (self._newest_given, older[0], self._newest, older[1])]
 
-    def _stored_tree(self, app: int | None, last: str, part: object = None) -> str | None:
+    async def _stored_tree(self, app: int | None, last: str, part: object = None) -> str | None:
         """For a new connection whose record ends on a result without a whole tree: the app's kept one (the model takes
         its element numbers from it; they hold for the whole driver session)."""
         if app is None or _TREE_WHOLE.search(last) or _NO_TREE.search(last) or app not in self._trees:
-            self._keep_tree(app, last, part)
+            await self._keep_tree(app, last, part)
             return None
         if app in self._kept_trees or app in self._outdated:
             return None
-        return STORED_TREE.format(app=app) + "\n" + _part_of(_tree_and_after(self._trees[app])[0], self._parts[app])
+        return STORED_TREE.format(app=app) + "\n" + await aside(_slim_tree, self._trees[app], self._parts[app])
 
     @staticmethod
     def _prior_result(new: list[dict], picture: dict) -> str | None:

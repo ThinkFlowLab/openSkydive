@@ -373,7 +373,7 @@ data-chip: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
 data-chip: Settings
-Missing a task model or API key for real tasks.
+Missing a task model, an API key or a ChatGPT sign-in for real tasks.
 Set up model
 Try Demo first
 Listening
@@ -383,7 +383,7 @@ data-chip: Collapse · K1
 
 ## permission gap
 (as before, but)
-- Missing a task model or API key for real tasks.
+- Missing a task model, an API key or a ChatGPT sign-in for real tasks.
 - Set up model
 - Try Demo first
 + Missing macOS permission: Accessibility.
@@ -3505,16 +3505,21 @@ data-chip: Collapse · K1
 ## failed.instantUnsure, panel
 (as before, but)
 - The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
-+ Timed out after sending input; the action may or may not have run.
++ This command may or may not have run: E1.
 
 ## failed.instantFailed, panel
 (as before, but)
-- Timed out after sending input; the action may or may not have run.
-+ The instant desktop action failed.
+- This command may or may not have run: E1.
++ openSkydive could not finish this command: E1.
+
+## failed.undoFailed, panel
+(as before, but)
+- openSkydive could not finish this command: E1.
++ openSkydive could not finish putting back the old text. Please look at the field.
 
 ## failed.wechatEmpty, panel
 (as before, but)
-- The instant desktop action failed.
+- openSkydive could not finish putting back the old text. Please look at the field.
 + The WeChat message box is empty. Check the recipient and draft.
 
 ## failed.wechatNotSent, panel
@@ -3527,9 +3532,14 @@ data-chip: Collapse · K1
 - WeChat reported a failed send. Check the conversation.
 + This step was not done: E1. openSkydive could not tell what would happen to its input.
 
-## failed.stepNotSentPlain, panel
+## failed.appNotReadInTime, panel
 (as before, but)
 - This step was not done: E1. openSkydive could not tell what would happen to its input.
++ This step was not done: E1. openSkydive could not find out in time which app would get the input.
+
+## failed.stepNotSentPlain, panel
+(as before, but)
+- This step was not done: E1. openSkydive could not find out in time which app would get the input.
 + A step was not done. openSkydive could not tell what would happen to its input.
 
 ## failed.noSdk, panel
@@ -3902,20 +3912,27 @@ data-chip: Expand · K1
 (as before, but)
 - title: The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
 - The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
-+ title: Timed out after sending input; the action may or may not have run.
-+ Timed out after sending input; the action may or may not have run.
++ title: This command may or may not have run: E1.
++ This command may or may not have run: E1.
 
 ## failed.instantFailed, pill
 (as before, but)
-- title: Timed out after sending input; the action may or may not have run.
-- Timed out after sending input; the action may or may not have run.
-+ title: The instant desktop action failed.
-+ The instant desktop action failed.
+- title: This command may or may not have run: E1.
+- This command may or may not have run: E1.
++ title: openSkydive could not finish this command: E1.
++ openSkydive could not finish this command: E1.
+
+## failed.undoFailed, pill
+(as before, but)
+- title: openSkydive could not finish this command: E1.
+- openSkydive could not finish this command: E1.
++ title: openSkydive could not finish putting back the old text. Please look at the field.
++ openSkydive could not finish putting back the old text. Please look at the field.
 
 ## failed.wechatEmpty, pill
 (as before, but)
-- title: The instant desktop action failed.
-- The instant desktop action failed.
+- title: openSkydive could not finish putting back the old text. Please look at the field.
+- openSkydive could not finish putting back the old text. Please look at the field.
 + title: The WeChat message box is empty. Check the recipient and draft.
 + The WeChat message box is empty. Check the recipient and draft.
 
@@ -3933,10 +3950,17 @@ data-chip: Expand · K1
 + title: This step was not done: E1. openSkydive could not tell what would happen to its input.
 + This step was not done: E1. openSkydive could not tell what would happen to its input.
 
-## failed.stepNotSentPlain, pill
+## failed.appNotReadInTime, pill
 (as before, but)
 - title: This step was not done: E1. openSkydive could not tell what would happen to its input.
 - This step was not done: E1. openSkydive could not tell what would happen to its input.
++ title: This step was not done: E1. openSkydive could not find out in time which app would get the input.
++ This step was not done: E1. openSkydive could not find out in time which app would get the input.
+
+## failed.stepNotSentPlain, pill
+(as before, but)
+- title: This step was not done: E1. openSkydive could not find out in time which app would get the input.
+- This step was not done: E1. openSkydive could not find out in time which app would get the input.
 + title: A step was not done. openSkydive could not tell what would happen to its input.
 + A step was not done. openSkydive could not tell what would happen to its input.
 
@@ -5694,6 +5718,237 @@ data-chip: Expand · K1
 + title: Reset zoom
 + Reset zoom
 
+## step.goBack
+(as before, but)
+- title: Reset zoom
+- Reset zoom
++ title: Go back
++ Go back
+
+## step.goForward
+(as before, but)
+- title: Go back
+- Go back
++ title: Go forward
++ Go forward
+
+## step.reload
+(as before, but)
+- title: Go forward
+- Go forward
++ title: Reload the page
++ Reload the page
+
+## step.homePage
+(as before, but)
+- title: Reload the page
+- Reload the page
++ title: Go to the home page
++ Go to the home page
+
+## step.addressBar
+(as before, but)
+- title: Go to the home page
+- Go to the home page
++ title: Go to the address bar
++ Go to the address bar
+
+## step.findOnPage
+(as before, but)
+- title: Go to the address bar
+- Go to the address bar
++ title: Open the search on this page
++ Open the search on this page
+
+## step.bookmark
+(as before, but)
+- title: Open the search on this page
+- Open the search on this page
++ title: Bookmark this page
++ Bookmark this page
+
+## step.downloads
+(as before, but)
+- title: Bookmark this page
+- Bookmark this page
++ title: Show the browser's downloads
++ Show the browser's downloads
+
+## step.history
+(as before, but)
+- title: Show the browser's downloads
+- Show the browser's downloads
++ title: Show the browser history
++ Show the browser history
+
+## step.scrollDown
+(as before, but)
+- title: Show the browser history
+- Show the browser history
++ title: Scroll down
++ Scroll down
+
+## step.scrollUp
+(as before, but)
+- title: Scroll down
+- Scroll down
++ title: Scroll up
++ Scroll up
+
+## step.scrollDownLittle
+(as before, but)
+- title: Scroll up
+- Scroll up
++ title: Scroll down a little
++ Scroll down a little
+
+## step.scrollUpLittle
+(as before, but)
+- title: Scroll down a little
+- Scroll down a little
++ title: Scroll up a little
++ Scroll up a little
+
+## step.scrollTop
+(as before, but)
+- title: Scroll up a little
+- Scroll up a little
++ title: Scroll to the top
++ Scroll to the top
+
+## step.scrollBottom
+(as before, but)
+- title: Scroll to the top
+- Scroll to the top
++ title: Scroll to the bottom
++ Scroll to the bottom
+
+## step.copy
+(as before, but)
+- title: Scroll to the bottom
+- Scroll to the bottom
++ title: Copy the selection
++ Copy the selection
+
+## step.cut
+(as before, but)
+- title: Copy the selection
+- Copy the selection
++ title: Cut the selection
++ Cut the selection
+
+## step.paste
+(as before, but)
+- title: Cut the selection
+- Cut the selection
++ title: Paste
++ Paste
+
+## step.selectAll
+(as before, but)
+- title: Paste
+- Paste
++ title: Select everything
++ Select everything
+
+## step.undo
+(as before, but)
+- title: Select everything
+- Select everything
++ title: Undo
++ Undo
+
+## step.redo
+(as before, but)
+- title: Undo
+- Undo
++ title: Redo
++ Redo
+
+## step.newTab
+(as before, but)
+- title: Redo
+- Redo
++ title: Open a new tab
++ Open a new tab
+
+## step.closeTab
+(as before, but)
+- title: Open a new tab
+- Open a new tab
++ title: Close this tab
++ Close this tab
+
+## step.reopenTab
+(as before, but)
+- title: Close this tab
+- Close this tab
++ title: Reopen the closed tab
++ Reopen the closed tab
+
+## step.lastTab
+(as before, but)
+- title: Reopen the closed tab
+- Reopen the closed tab
++ title: Switch to the last tab
++ Switch to the last tab
+
+## step.tab1
+(as before, but)
+- title: Switch to the last tab
+- Switch to the last tab
++ title: Switch to tab 1
++ Switch to tab 1
+
+## step.tab2
+(as before, but)
+- title: Switch to tab 1
+- Switch to tab 1
++ title: Switch to tab 2
++ Switch to tab 2
+
+## step.tab3
+(as before, but)
+- title: Switch to tab 2
+- Switch to tab 2
++ title: Switch to tab 3
++ Switch to tab 3
+
+## step.tab4
+(as before, but)
+- title: Switch to tab 3
+- Switch to tab 3
++ title: Switch to tab 4
++ Switch to tab 4
+
+## step.tab5
+(as before, but)
+- title: Switch to tab 4
+- Switch to tab 4
++ title: Switch to tab 5
++ Switch to tab 5
+
+## step.tab6
+(as before, but)
+- title: Switch to tab 5
+- Switch to tab 5
++ title: Switch to tab 6
++ Switch to tab 6
+
+## step.tab7
+(as before, but)
+- title: Switch to tab 6
+- Switch to tab 6
++ title: Switch to tab 7
++ Switch to tab 7
+
+## step.tab8
+(as before, but)
+- title: Switch to tab 7
+- Switch to tab 7
++ title: Switch to tab 8
++ Switch to tab 8
+
 ## done.done
 Done
 title: export the report
@@ -5780,9 +6035,19 @@ data-chip: Collapse · K1
 - Shortcut sent.
 + Dry run: E1 (nothing clicked or pressed).
 
-## done.skipped
+## done.guide
 (as before, but)
 - Dry run: E1 (nothing clicked or pressed).
++ Press E1 to E1.
+
+## done.guideTimes
+(as before, but)
+- Press E1 to E1.
++ Press E1 E1 times to E1.
+
+## done.skipped
+(as before, but)
+- Press E1 E1 times to E1.
 + Skipped: E1.
 
 ## done.windowUnread
@@ -5859,14 +6124,189 @@ data-chip: Collapse · K1
 - openSkydive could not go on: its computer-use helper did not confirm that it restarted, so a step of this run might have clicked. Start the task again. If this message comes back, quit and restart openSkydive.
 + Not run: Private mode turned on before the shortcut was sent.
 
-## done.lateCheck
+## done.interrupted
 (as before, but)
 - Not run: Private mode turned on before the shortcut was sent.
++ Not run: the task was interrupted before the shortcut was sent.
+
+## done.notSent
+(as before, but)
+- Not run: the task was interrupted before the shortcut was sent.
++ Not run: E1. The shortcut was not sent.
+
+## done.lateCheck
+(as before, but)
+- Not run: E1. The shortcut was not sent.
 + Not run: timed out verifying the target window before sending the shortcut.
+
+## done.goBack
+(as before, but)
+- Not run: timed out verifying the target window before sending the shortcut.
++ Went back.
+
+## done.goForward
+(as before, but)
+- Went back.
++ Went forward.
+
+## done.reload
+(as before, but)
+- Went forward.
++ Reloaded the page.
+
+## done.homePage
+(as before, but)
+- Reloaded the page.
++ Opened the home page.
+
+## done.addressBar
+(as before, but)
+- Opened the home page.
++ Went to the address bar.
+
+## done.findOnPage
+(as before, but)
+- Went to the address bar.
++ Opened the search on this page.
+
+## done.bookmark
+(as before, but)
+- Opened the search on this page.
++ Bookmarked this page.
+
+## done.downloads
+(as before, but)
+- Bookmarked this page.
++ Showed the browser's downloads.
+
+## done.history
+(as before, but)
+- Showed the browser's downloads.
++ Showed the browser history.
+
+## done.scrollDown
+(as before, but)
+- Showed the browser history.
++ Scrolled down.
+
+## done.scrollUp
+(as before, but)
+- Scrolled down.
++ Scrolled up.
+
+## done.scrollDownLittle
+(as before, but)
+- Scrolled up.
++ Scrolled down a little.
+
+## done.scrollUpLittle
+(as before, but)
+- Scrolled down a little.
++ Scrolled up a little.
+
+## done.scrollTop
+(as before, but)
+- Scrolled up a little.
++ Scrolled to the top.
+
+## done.scrollBottom
+(as before, but)
+- Scrolled to the top.
++ Scrolled to the bottom.
+
+## done.copy
+(as before, but)
+- Scrolled to the bottom.
++ Copied the selection.
+
+## done.cut
+(as before, but)
+- Copied the selection.
++ Cut the selection.
+
+## done.paste
+(as before, but)
+- Cut the selection.
++ Pasted.
+
+## done.selectAll
+(as before, but)
+- Pasted.
++ Selected everything.
+
+## done.undo
+(as before, but)
+- Selected everything.
++ Undid the last change.
+
+## done.redo
+(as before, but)
+- Undid the last change.
++ Redid the last change.
+
+## done.newTab
+(as before, but)
+- Redid the last change.
++ Opened a new tab.
+
+## done.closeTab
+(as before, but)
+- Opened a new tab.
++ Closed the tab.
+
+## done.reopenTab
+(as before, but)
+- Closed the tab.
++ Reopened the closed tab.
+
+## done.lastTab
+(as before, but)
+- Reopened the closed tab.
++ Switched to the last tab.
+
+## done.tab1
+(as before, but)
+- Switched to the last tab.
++ Switched to tab 1.
+
+## done.tab2
+(as before, but)
+- Switched to tab 1.
++ Switched to tab 2.
+
+## done.tab3
+(as before, but)
+- Switched to tab 2.
++ Switched to tab 3.
+
+## done.tab4
+(as before, but)
+- Switched to tab 3.
++ Switched to tab 4.
+
+## done.tab5
+(as before, but)
+- Switched to tab 4.
++ Switched to tab 5.
+
+## done.tab6
+(as before, but)
+- Switched to tab 5.
++ Switched to tab 6.
+
+## done.tab7
+(as before, but)
+- Switched to tab 6.
++ Switched to tab 7.
+
+## done.tab8
+(as before, but)
+- Switched to tab 7.
++ Switched to tab 8.
 
 ## undo.putBack
 (as before, but)
-- Not run: timed out verifying the target window before sending the shortcut.
+- Switched to tab 8.
 + Put back the text in E1.
 
 ## undo.already

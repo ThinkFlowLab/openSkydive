@@ -118,7 +118,7 @@ Ask before using a paid API or controlling my desktop for a test. Label Demo res
 
 | Choose | Connect | On a Mac, turn on two permissions |
 | --- | --- | --- |
-| ![The first setup page asks what should run your tasks: a cloud model, your own model or the Demo](assets/appearance/setup-start.png) | ![The Connect page: six providers, the suggested model, a key field and Connect](assets/appearance/setup-model.png) | ![The permissions page lists Accessibility and Screen Recording, each with its state](assets/appearance/setup-permissions.png) |
+| ![The first setup page asks what should run your tasks: a cloud model, your own model or the Demo](assets/appearance/setup-start.png) | ![The Connect page: six providers, the ChatGPT plan, the suggested model, a key field and Connect](assets/appearance/setup-model.png) | ![The permissions page lists Accessibility and Screen Recording, each with its state](assets/appearance/setup-permissions.png) |
 
 If the shortcut fails or opens another app, choose **Open openSkydive** in the menu bar or system tray, then change
 **Settings → Shortcuts**. **Esc twice** stops a task.
@@ -147,7 +147,8 @@ Setup skips steps you've already completed. Reopen it from **Permissions and key
    | Ollama | `qwen3.5:9b` | None |
    | LM Studio or another server | None. Enter the exact ID your server uses. | Only if your server needs one |
 
-   [All providers and their suggested models](docs/models.md). For Ollama, open [Ollama](https://ollama.com/download) and run
+   [All providers and their suggested models](docs/models.md). A local model needs a server that you run yourself, such as
+   Ollama or LM Studio. For Ollama, open [Ollama](https://ollama.com/download) and run
    `ollama pull qwen3.5:9b` (about 7 GB). Set its context length to 64k if memory allows.
    Ollama and LM Studio can also run on another computer: change **Address**.
    [Local model requirements](docs/models.md#run-the-agent-on-a-local-model)
@@ -389,7 +390,7 @@ much the agent may do.
 | --- | --- | --- |
 | Systems | macOS 14 or later, Windows x64 and Linux x64 (X11) | The ChatGPT desktop app for Mac, on macOS 26 or later |
 | Access | Free under [Apache-2.0](LICENSE), with no account. You pay your model provider; a model on your own computer costs nothing. | ChatGPT Pro, except in the EEA, the United Kingdom and Switzerland, or a Business Premium seat. Not included in ChatGPT Plus. |
-| Models | Any: OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
+| Models | Any: OpenRouter, Anthropic, OpenAI, a ChatGPT plan, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
 | Source code | Open. You can read it, change it and fork it. | Closed |
 | What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](docs/private-mode.md). With Cloud voice on, the voice provider gets your speech. | Live video of your screen and audio from your microphone in voice mode |
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
@@ -419,7 +420,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **[Change course mid-task](docs/using.md#change-course-mid-task).** Type "not 30, make it 20" while it works.
 - **[Private mode](docs/private-mode.md).** The agent works in one app you pick. openSkydive checks each step's
   code before it runs. Code written to get past the check could still reach another app.
-- **[Any model](docs/models.md).** OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio, or any
+- **[Any model](docs/models.md).** OpenRouter, Anthropic, OpenAI, your [ChatGPT plan](docs/chatgpt-plan.md), Google, DeepSeek, Ollama, LM Studio, or any
   OpenAI-compatible server.
 - **[MCP server](docs/mcp.md).** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
 - **[Your layout](docs/using.md#appearance).** The bar opens at the top of the screen and goes where you drag it, and
@@ -570,17 +571,26 @@ OpenAI Skydive runs only in the ChatGPT desktop app for Mac.
 
 ### Do I need a ChatGPT subscription?
 
-No. openSkydive does not use ChatGPT. Use a key from OpenRouter, Anthropic, OpenAI, Google or DeepSeek, or a model on
-your own computer with no key. See [Models](docs/models.md).
+No. Use a key from OpenRouter, Anthropic, OpenAI, Google or DeepSeek, or a model on
+your own computer with no key. See [Models](docs/models.md). If you have a ChatGPT plan, you can
+[sign in and run tasks on it](docs/chatgpt-plan.md) without a key.
 
 ### Can it run with a local model?
 
-Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer, unless you
-enter another computer's address. See
+Yes, on a model server you run yourself. Install Ollama or LM Studio, download a model there and keep the
+server running, on this computer or another one of yours. Then pick it in Settings → Models. Model calls stay
+on your computer, unless you enter another computer's address. See
 [what we tested and the limits](docs/models.md#run-the-agent-on-a-local-model). The model setting
 does not cover your voice. With **Dictation** it stays on your Mac on macOS, and on Windows the speech recognition may
 send it to Microsoft. Cloud voice sends it to the voice provider, even with a local model; **Local ASR + Chat** sends only
 its text, to the chat server you set up. Type the task to keep it local. See [What leaves your computer](#what-leaves-your-computer).
+
+The **click helper** (fast local model) is a separate, optional model that needs no server. It finds things on
+the screen for the agent, such as "the blue button", and can click them repeatedly. openSkydive loads it on
+this computer. You download its files yourself; on Windows and Linux you also install PyTorch, and it expects
+an NVIDIA card. On Linux, repeated clicking also needs RapidOCR. Today the click helper mainly speeds up
+repeated clicking. Tasks still run on the model you chose in Settings → Models.
+[Set up the click helper](docs/local-model.md#with-the-installed-app)
 
 ### Can I try it without a key?
 

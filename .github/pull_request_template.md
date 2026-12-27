@@ -27,5 +27,4 @@
 <!-- "No", or what changes: a permission, a network destination, data stored on disk, a dependency,
      or when the agent asks first, pauses or stops. -->
 
-- [ ] `scripts/test.sh` passes on my machine.
 - AI tools used: <!-- none, or which and for what -->
