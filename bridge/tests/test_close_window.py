@@ -178,10 +178,13 @@ def test_the_desktop_and_the_taskbar_are_no_windows_to_close(said):
     assert folder(said, Explorer({})).what != "one"
 
 
-def test_file_explorer_itself_closes_its_only_window(monkeypatch):
+@pytest.mark.parametrize("name", ["文件资源管理器", "Windows 资源管理器", "Windows Explorer"])
+@pytest.mark.parametrize("said", ["关闭文件资源管理器", "把资源管理器窗口关掉", "close File Explorer"])
+def test_file_explorer_itself_closes_its_only_window(said, name, monkeypatch):
+    """Windows 10 lists it as "Windows 资源管理器", while its windows and its users say 文件资源管理器."""
     monkeypatch.setattr("time.sleep", lambda _: None)
-    found = folder("关闭文件资源管理器", computer := Explorer({3: "下载"}))
-    assert (found.what, found.window, found.name) == ("one", 3, "文件资源管理器")
+    found = folder(said, computer := Explorer({3: "下载"}, name=name))
+    assert (found.what, found.window, found.name) == ("one", 3, name)
     assert close_app.came_of(ran(close_app.close_code(found), computer)) == "closed"  # the desktop stays
 
 

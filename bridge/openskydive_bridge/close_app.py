@@ -19,6 +19,8 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from .runs_commands_fixed import WINDOWS_EXPLORER
+
 FIELDS = ("close_app", "only_close")
 CLOSE_APP = {"type": "string", "description":
              "Only when the user now orders one window closed, an app's (\"把计算器关掉\", \"close the calculator\", \"quit Notepad\") "
@@ -82,6 +84,11 @@ def with_close_fields(tools) -> tuple[dict, ...]:
 def plain(name: object) -> str:
     """A name to compare: width, case and spaces aside, nothing else."""
     return "".join(unicodedata.normalize("NFKC", str(name)).casefold().split())
+
+
+# File Explorer has more names than its process tells: Windows 10 lists it as "Windows 资源管理器" and calls its windows
+# 文件资源管理器. "explorer", its process name, is an alias of it in every language.
+_EXPLORER = frozenset(map(plain, (*WINDOWS_EXPLORER, "资源管理器")))
 
 
 def asked(text: str) -> tuple[str, ...]:
@@ -224,6 +231,8 @@ def find_code(names: tuple[str, ...], meant: str = "") -> str:
     ``meant``: what the ear gave as ``close_app``, "Calculator / 计算器". Reads names and
     titles, prints no title but the folder's own, and does nothing to any window."""
     folders = tuple(dict.fromkeys(m[1] for n in names if (m := _FOLDER.fullmatch(n))))
+    if not _EXPLORER.isdisjoint(names):
+        names += ("explorer",)
     ear = tuple(dict.fromkeys(p for n in unicodedata.normalize("NFKC", meant).split("/") if (p := plain(n))))
     return (f"names, folders, ear = {names!r}, {folders + names if folders else ()!r}, {ear!r}\n"
             f"other = {translated(names, ear)!r}\n{_FIND}"
