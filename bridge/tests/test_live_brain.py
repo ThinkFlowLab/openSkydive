@@ -5509,3 +5509,11 @@ def test_a_button_that_only_takes_the_focus_is_no_answer_also_right_after_its_ap
     history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / Element 4 / click.\n" + page.format(tree, sign, "(reports focus) "), pointed)
     assert ask(b, history).calls[0]["id"].startswith("osk_wait")
     assert unanswered(b, history, pointed).calls[0]["id"] == "c4"
+
+
+def test_a_click_refused_after_an_entry_of_two_steps_is_not_waited_for(on_linux):
+    does = [{"do": "type", "title": "Name", "text": "Анна", "element": 6, "replace": True}, *({"do": "click", "title": "Go on", "element": n} for n in (4, 5))]
+    b, history = silent_click([act(3, "apps")], click=steps(2, 1, *does))
+    history[-2]["content"] = "\n".join(f"Action [dispatched]: #{n} Window 0 / Element {at}. Sent." for n, at in enumerate(("6 / key", "6 / paste", "4 / click"), 1)) \
+        + "\nComputerUseError: click [Window 0 / Element 5]: element is disabled\nEffect: none"
+    assert ask(b, history).calls[0]["id"] == "c3"

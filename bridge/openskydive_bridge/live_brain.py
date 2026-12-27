@@ -2000,7 +2000,7 @@ class LiveBrain:
         if self._names.get(members[-1]) != "click":
             return False
         if error := _ERROR_LINE.search(text):
-            return len(_SENT.findall(text[:error.start()])) >= len(members)
+            return self._ran(text[:error.start()], members) == len(members)
         return _SENT.search(text) is not None
 
     def _shows_an_answer(self, app: int, picture: str) -> bool:
