@@ -13,7 +13,7 @@ from .agent_port import Authorize, OnEvent
 from .authorizer import INTERRUPTED, NOT_RUN
 from .code_loop import Worker, begin_run, reset_when_held
 from .confirmation import STEERED_NOTE
-from .driver import Desktop, log_words, plain_failure, run_step
+from .driver import Desktop, StepExecution, log_words, plain_failure, run_step
 from .error_kind import error_kind
 from .failure import causes
 from .instant import (
@@ -410,6 +410,44 @@ class InstantAgent:
             return "sent", turn_step(step.look, replace(seen, picture=picture, place=seen.place + 1), self._focus is None)
         return "sent", self._worker.told(step.sent_summary)
 
+    async def _proved(self) -> bool:
+        return False
+
+    async def _ready(self, step: InstantStep, authorize: Authorize) -> InstantStep | str:
+        return step
+
+    def _refused(self, step: InstantStep, why: str) -> str:
+        if self._mode != "act":
+            return step.shown_summary(self._mode)
+        if self._on_invalidate_binding is not None:
+            self._on_invalidate_binding()
+        return _not_sent(step, why)
+
+    async def _dispatch(self, step: InstantStep, on_event: OnEvent, authorize: Authorize,
+                        step_timings: dict[str, float]) -> tuple[StepExecution, str, str]:
+        ready = await self._ready(step, authorize)
+        if isinstance(ready, str):
+            return StepExecution("not_run", note=ready), "not_run", ""
+        self._step = step = ready
+        execution = await run_step(
+            self._desktop_for_the_step(),
+            self._worker,
+            step.title,
+            step.code,
+            on_event,
+            authorize,
+            known=None,
+            risky=step.risky,
+            recheck_target=self._recheck(authorize),
+            timings=step_timings,
+            bridge_owned=step.skip_postwrite_observe,
+            failed=step.failed_summary,
+        )
+        kind, code = _parse_outcome(execution.content)
+        if execution.outcome == "ran" and not execution.is_error and not execution.uncertain and kind == "sent" and await self._proved():
+            kind = "verified"
+        return execution, kind, code
+
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
@@ -436,20 +474,11 @@ class InstantAgent:
         try:
             try:
                 async with self._desktop.turn():
-                    execution = await run_step(
-                        self._desktop_for_the_step(),
-                        self._worker,
-                        step.title,
-                        step.code,
-                        on_event,
-                        authorize,
-                        known=None,
-                        risky=step.risky,
-                        recheck_target=self._recheck(authorize),
-                        timings=step_timings,
-                        bridge_owned=step.skip_postwrite_observe,
-                        failed=step.failed_summary,
-                    )
+                    execution, kind, code = await self._dispatch(step, on_event, authorize, step_timings)
+                    step = self._step
+            except WindowNotFound:
+                outcome = "abort"
+                raise
             except asyncio.CancelledError:
                 outcome = "stopped"
                 if self._on_invalidate_binding is not None:
@@ -469,11 +498,7 @@ class InstantAgent:
             # in EveryApp is read-only perf_counter timing), so clean completion keeps the desktop worker warm.
             if execution.outcome == "not_run":
                 outcome, failed_with = "not_run", _kind(execution.note)
-                if self._mode != "act":
-                    return step.shown_summary(self._mode)
-                if self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
-                return _not_sent(step, execution.note)
+                return self._refused(step, execution.note)
 
             if execution.uncertain:
                 outcome = "uncertain"
@@ -488,7 +513,6 @@ class InstantAgent:
                 return self._worker.told(_after_driver_error(step, execution.content))
 
             script_timings = _parse_script_timings(execution.content)
-            kind, code = _parse_outcome(execution.content)
             if kind == "abort":
                 outcome = "abort"
                 abort_code = code or "unknown"
