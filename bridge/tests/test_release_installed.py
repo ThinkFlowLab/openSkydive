@@ -6,6 +6,7 @@ import sys
 import time
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
+from urllib.request import urlopen
 
 import pytest
 
@@ -22,7 +23,7 @@ async def test_real_socket_confirms_the_sum_and_stop(tmp_path: Path) -> None:
     async with FakeApp() as app:
         link = tmp_path / "mcp.json"
         link.write_text(json.dumps({"port": app.port, "token": TOKEN}))
-        page = Mock(ops=[], last_input=1, heartbeat=2**52)
+        page = Mock(ops=[], last_input=1, heartbeat=0)
         chrome = Mock()
         with patch.object(installed, "open_form", return_value=(page, chrome)), \
              patch.object(installed, "display", return_value="84"), \
@@ -31,6 +32,9 @@ async def test_real_socket_confirms_the_sum_and_stop(tmp_path: Path) -> None:
             await until(lambda: app.busy)
             assert app.received[0]["text"] == installed.bridge_task.TASKS["calc"]
             await app.done("done", steps=1)
+            await asyncio.sleep(.1)
+            assert len(app.received) == 1
+            page.heartbeat = 2**52
             await until(lambda: len(app.received) == 2)
             assert app.received[1]["type"] == "run_task"
             press.assert_not_called()
@@ -91,7 +95,7 @@ async def test_lost_page_cannot_certify_a_stop() -> None:
 async def test_sender_shutdown_counts_against_the_stop_deadline() -> None:
     remote = AsyncMock()
     remote.task_status.side_effect = [{"phase": "working"}, {"phase": "stopped"}, {"phase": "stopped"}]
-    with patch.object(installed, "escape_pair", return_value=milliseconds()-1600), patch.object(installed, "QUIET", 0), \
+    with patch.object(installed, "escape_pair", return_value=milliseconds() - 1600), patch.object(installed, "QUIET", 0), \
          pytest.raises(TimeoutError):
         await installed.stop(remote, Mock(ops=[{}], last_input=1, heartbeat=2**52))
 
@@ -153,13 +157,48 @@ def test_hosted_check_refuses_an_empty_key_or_uncleared_display() -> None:
 
 def test_hosted_check_runs_the_given_binary_after_reset() -> None:
     with patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "github-hosted", "OPENROUTER_API_KEY": "test-only"}), \
+         patch.dict(os.environ, {"COMPUTER_USE_MACOS_DRIVER": "parent"}), \
          patch.object(sys, "argv", ["installed.py", "/installed/app"]), \
          patch.object(installed.demo_platform, "install_calc") as install, \
          patch.object(installed.bridge_task, "prepare", return_value=({"reset_ok": True}, None, None)), \
          patch.object(installed, "run") as launch:
         installed.main()
+        assert "COMPUTER_USE_MACOS_DRIVER" not in os.environ
         assert "OPENROUTER_API_KEY" not in os.environ
         assert install.called == (sys.platform != "darwin")
         command, folder, key = launch.call_args.args
         assert (command, key) == (["/installed/app"], "test-only")
         assert not folder.exists()
+
+
+def test_form_observations_and_edits_are_separate(tmp_path: Path) -> None:
+    with patch.object(subprocess, "Popen") as launch:
+        page, _ = installed.open_form(tmp_path)
+    try:
+        assert f"--user-data-dir={tmp_path / 'form'}" in launch.call_args.args[0]
+        with urlopen(page.url, timeout=2) as response:
+            assert response.read()
+        page.apply({"op": "observe", "at": 500, "lastInput": 300})
+        page.apply({"op": "observe", "at": 400, "lastInput": 200})
+        page.apply({"op": "name", "value": "Ada"})
+        assert (page.heartbeat, page.last_input) == (500, 300)
+        assert page.ops == [{"op": "name", "value": "Ada"}]
+    finally:
+        page.close()
+
+
+async def test_exact_deadlines_for_stop_and_observation() -> None:
+    remote = AsyncMock()
+    remote.task_status.side_effect = [{"phase": "working"}, {"phase": "stopped"}, {"phase": "stopped"}]
+    page = Mock(ops=[{}], last_input=1, heartbeat=13000)
+    with patch.object(installed.time, "time", return_value=10), patch.object(installed, "escape_pair") as press:
+        press.return_value = 8500
+        with pytest.raises(TimeoutError, match="sender"):
+            await installed.stop(remote, page)
+        remote.task_status.side_effect = [{"phase": "working"}, {"phase": "stopped"}, {"phase": "stopped"}]
+        press.return_value = 8501
+        await asyncio.wait_for(installed.stop(remote, page), .2)
+        page.heartbeat = 12999
+        remote.task_status.side_effect = [{"phase": "working"}, {"phase": "stopped"}, {"phase": "stopped"}]
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(installed.stop(remote, page), .1)

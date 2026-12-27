@@ -171,6 +171,7 @@ def run(command: list[str], home: Path, key: str) -> None:
 def main() -> None:
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("Run only on a GitHub-hosted desktop")
+    os.environ.pop("COMPUTER_USE_MACOS_DRIVER", None)
     key = os.environ.pop("OPENROUTER_API_KEY")
     if not key:
         raise SystemExit("Missing OpenRouter key")
