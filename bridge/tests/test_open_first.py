@@ -14,7 +14,7 @@ from openskydive_bridge import code_loop, live_port
 from openskydive_bridge.first_look import look_code
 from openskydive_bridge.open_first import (CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
                                            UNFINISHED_NOTE, Hints, choose_open, enabled, only_answer, open_or_why,
-                                           running_named, split_listing, with_open_fields)
+                                           running_named, split_listing, typed, with_open_fields)
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
@@ -233,10 +233,11 @@ async def test_open_only_that_failed_goes_to_the_brain_with_the_failure():
 async def test_nothing_is_opened_with_the_switch_off_with_no_hint_or_when_refused():
     for env, hinted, refuse in (((OFF), True, None), (ON, False, None), (ON, True, "Not run: Private mode")):
         toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+        words = "用计算器算 12*7"
         if hinted:
-            hints.remember("打开计算器", "计算器", True)
+            hints.remember(words, "计算器", True)
         agent = agent_with(toolkit, sent, env=env, hints=hints)
-        await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing(asked, refuse, words="打开计算器"))
+        await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, refuse, words=words))
         assert toolkit.calls == [] and sent and agent.given is None
         # The closed apps are listed only when a hint may open one.
         assert any(CLOSED_MARK in code for code in toolkit.listed) == (env is ON and hinted)
@@ -576,7 +577,7 @@ async def test_a_stop_or_a_pause_that_comes_while_the_apps_are_listed_opens_noth
 
 
 async def test_with_the_default_on_today_s_path_runs_when_the_ear_names_no_app_two_apps_or_a_running_one():
-    for ear, words in ((None, "打开计算器"), ("Chrome", "打开Chrome"), ("Notes", "In Notes, add a line")):
+    for ear, words in ((None, "打开计算器，算 12*7"), ("Chrome", "打开Chrome"), ("Notes", "In Notes, add a line")):
         toolkit, sent, asked, hints = Toolkit(read="Tree: full\n0 text area"), [], [], Hints()
         if ear is not None:
             hints.remember(words, ear, True)
@@ -1080,3 +1081,99 @@ async def test_element_numbers_from_before_the_limit_are_refused_after_it(monkey
     assert agent.session == session + 1 and len(toolkit.calls) == sent_before + 1
     out = await toolkit.call("computer_use", {"title": "AC", "code": click})
     assert out.error == STALE_IDS and len(toolkit.calls) == sent_before + 1  # refused here, not sent
+
+
+async def split_by_the_ear(monkeypatch, words, first, rest, app):
+    """The hints left by a sentence the ear cut in two: its first call quotes only the opening and says only_open; its
+    second is dropped (one call per sentence)."""
+    from openskydive_bridge import open_first
+    from openskydive_bridge.live_port import LiveEvent
+
+    from .test_live_voice import App, call
+
+    hints = Hints()
+    monkeypatch.setattr(open_first, "HINTS", hints)
+    monkeypatch.setattr(open_first, "offered", lambda env: True)
+    voice = App(backend=ToolsBackend)
+    await voice.voice_on()
+    await voice.speak(words)
+    await voice.backend.says(call("intent", kind="request", evidence=first, open_app=app, only_open=True),
+                             call("intent", kind="request", evidence=rest), LiveEvent("turn_done"))
+    await voice.session.close()
+    return hints
+
+
+@pytest.mark.parametrize("words, first, rest, app", [
+    ("打开计算器，算 12*7", "打开计算器", "算 12*7", "计算器"),
+    ("Open Calculator and work out 12*7", "Open Calculator", "work out 12*7", "Calculator"),
+])
+async def test_a_request_the_ear_splits_in_two_calls_is_not_over_once_it_is_open(monkeypatch, words, first, rest, app):
+    """The task has all the words, so opening is not all of it (live, 2026-12-27)."""
+    hints = await split_by_the_ear(monkeypatch, words, first, rest, app)
+    hint = hints.take(words)
+    assert hint is not None and hint.only is False
+
+
+@pytest.mark.parametrize("words, first, rest, app", [
+    ("打开计算器，把历史记录都删掉", "打开计算器", "把历史记录都删掉", "计算器"),
+    ("Open Calculator and delete the history", "Open Calculator", "delete the history", "Calculator"),
+])
+async def test_the_deletion_after_a_split_opening_is_the_agent_s_and_is_asked_about(monkeypatch, words, first, rest, app):
+    """The app opens first; the second half then goes to the agent with all the words, and its deletion is asked
+    about by the real gate as in any task."""
+    from openskydive_bridge.scope import EveryApp
+
+    hints = await split_by_the_ear(monkeypatch, words, first, rest, app)
+    toolkit, sent, asked, deletion = Toolkit(), [], [], []
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    authorize = gated(EveryApp(), asked)
+    authorize.asked_for = words
+    brain = agent._agent.invoke
+
+    async def then_deletes(inputs):
+        answer = await brain(inputs)
+        deletion.append(await authorize("Delete the history", 'app = computer.app("计算器")\napp.press_key("Delete")'))
+        return answer
+
+    agent._agent.invoke = then_deletes
+    await agent.run(act(words), "c", lambda kind, data: None, authorize)
+    assert len(toolkit.calls) == 1 and len(sent) == 1 and words in sent[0]  # opened once, then the agent has it all
+    assert len(asked) == 2 and deletion == ["Not run"]  # allowed the opening, not the deletion without a yes
+
+
+# A task that is typed, or handed over by another program (MCP): no model has judged its words.
+
+
+@pytest.mark.parametrize("words", ["打开计算器", "请帮我打开计算器。", "启动 计算器", "Open 计算器", "please launch 计算器"])
+async def test_a_typed_task_that_is_only_to_open_one_app_opens_it_without_the_brain(words):
+    toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    answer = await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert asked == [("Open 计算器", look_code("计算器"))] and sent == []
+    assert "计算器" in answer
+
+
+@pytest.mark.parametrize("words", [
+    "别打开计算器", "计算器怎么用", "打开计算器，算了", "打开计算器的时候报错", "打开计算器，算 12*7", "计算器", "打开计算器吗",
+    "Don't open 计算器", "open 计算器 and add 2 and 3", "How do I open 计算器", "打开微信", "打开计算器\n算 12*7"])
+async def test_any_other_typed_words_open_nothing_and_are_the_brain_s(words):
+    toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert len(sent) == 1 and asked == [] and toolkit.calls == []
+
+
+async def test_a_typed_open_that_failed_is_the_brain_s_and_a_dry_run_or_the_switch_off_opens_nothing():
+    for ok, acts, env, calls in ((False, True, {}, 1), (True, False, {}, 0), (True, True, OFF, 0)):
+        toolkit, sent, hints = Toolkit(ok=ok), [], Hints()
+        agent = agent_with(toolkit, sent, env=env, hints=hints)
+        await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器", acts=acts))
+        assert len(sent) == 1 and len(toolkit.calls) == calls
+
+
+def test_a_typed_name_that_two_apps_have_opens_neither():
+    hint = typed("open Notes")
+    assert (hint.app, hint.only) == ("Notes", True)
+    assert open_or_why(hint.app, "open Notes", [], [("Notes", 0, ()), ("Sticky", 0, ("Notes",))]) == (None, "unknown")
+    assert typed("start music") is None  # to play it, also where an app is called Music
+    assert typed(None) is None and typed("") is None and typed("open") is None

@@ -201,7 +201,8 @@ Every change to cloud voice is checked against this rule.
   `intent` for a request can also name an app to open and say whether opening it is the whole request. The bridge
   opens it only when your words have that app's whole name (in upper or lower case) and it is closed; then it opens and reads it through the same checks as the agent's own calls
   (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
-  ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
+  ends with "Opened Calculator." and no model call; a follow-up is told what was done. When the ear quotes only part of the
+  sentence, the agent goes on after the opening, for the rest of it not to be lost. With no app named, a name two
   apps share, or an app already running, the task goes to the agent as before.
   Listing the apps, opening and the first read may take 8 s together, without the time you take for a pause or a
   question. After that the bridge cuts the read, resets the driver's session and asks the agent, which is told that the
@@ -209,6 +210,9 @@ Every change to cloud voice is checked against this rule.
   When looking up the closed app fails, the running apps are listed once more without it, and nothing is opened or
   read before the agent is asked. Each
   listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.
+  A task that you type, that another program hands over with `run_task`, or for which the voice model names no app,
+  opens an app this way only when the whole of it is the command to open that app ("打开计算器", "open Calculator"). With
+  any more words the agent is asked first.
   The classic agent and the live brains never open. How an app is known to
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
   the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an

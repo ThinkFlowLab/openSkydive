@@ -27,9 +27,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   anywhere, and the driver's own log, described below, keeps it. Private mode, a pause and a running task turn it off. When a step is refused because its window was not read, or its element
   numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. With Cloud voice, a closed app that a
   spoken request in Act mode names may be opened and read before the model is asked (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
+  A typed or handed-over task that only says to open one app opens it the same way, with any voice setting.
   For this, on Windows openSkydive also looks the named app up in the Start menu's list when no open window is its own.
   The installed apps that have its name in theirs ("Calculator (Beta)" for "Calculator") are not sent to the model, but the driver's
   own log, described below, keeps their names.
+  On Windows the driver keeps the installed apps' names, ids and program paths in memory for 60 seconds. They are not sent.
   To tell which apps are closed, openSkydive reads the names and program paths of the processes that run on your
   computer: on Windows when a spoken request names an app that has no open window, on Linux each time it lists the apps, in every task and also with
   `OPENSKYDIVE_OPEN_FIRST=0`. On Linux it also reads their environment, and keeps only the variable that names the menu

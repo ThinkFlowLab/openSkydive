@@ -3092,7 +3092,10 @@ class LiveVoice:
         elif name == START_TASK and done:
             if submit and words == heard and open_first.offered(os.environ):
                 # The ear's app to open, for these words only: a request joined or carried from others gets none.
-                open_first.HINTS.remember(words, event.args.get("open_app"), event.args.get("only_open"))
+                # Opening it is all of the request only if the call rests on the whole sentence: of a sentence the ear
+                # split in two calls the first is taken, and the task has the words of both.
+                only = event.args.get("only_open") is True and (ear is None or vd.whole(evidence, heard))
+                open_first.HINTS.remember(words, event.args.get("open_app"), only)
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
             own = _own_words(question) if instruction is CHECK_NUMBERS and self._in_chinese(question) else ""
