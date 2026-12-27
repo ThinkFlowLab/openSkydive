@@ -28,6 +28,7 @@ from .instant import (
 )
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
+from .page_focus import PageFocus
 from .run_log import RunLog
 
 
@@ -100,8 +101,8 @@ class _WithRealKeys:
     def __init__(self, desktop: Desktop, chord: str) -> None:
         self._desktop, self._chord = desktop, chord
 
-    async def call(self, title: str, code: str) -> Mapping[str, Any]:
-        return await self._desktop.call(title, code, real_keys=self._chord)
+    async def call(self, title: str, code: str, **allowed: bool | list[str]) -> Mapping[str, Any]:
+        return await self._desktop.call(title, code, real_keys=self._chord, **allowed)
 
 
 @runtime_checkable
@@ -159,6 +160,10 @@ def _chain(error: Exception) -> str:
     return "\n".join(f"{type(cause).__name__}\n{cause}" for cause in causes(error))
 
 
+class LeftToTheAgent(Message):
+    """What the last look before the step found: nothing was sent, and the request goes to the agent."""
+
+
 class InstantAgent:
     """Runs one verified ``InstantStep`` sharing ``driver.run_step`` (turn, gate, recheck, reset, events).
 
@@ -175,6 +180,7 @@ class InstantAgent:
         mode: str = "act",
         scope_kind: str = "every_app",
         recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
+        focus: PageFocus | None = None,
         started_at: float | None = None,
         target_lookup_ms: float = 0.0,
         build_step_ms: float = 0.0,
@@ -192,6 +198,7 @@ class InstantAgent:
         self._mode = mode
         self._scope_kind = scope_kind
         self._recheck_target = recheck_target
+        self._focus = focus
         self._worker = worker if worker is not None else Worker()
         self._started_at = started_at
         self._target_lookup_ms = round(target_lookup_ms, 1)
@@ -280,18 +287,30 @@ class InstantAgent:
 
         async def look() -> str | None:
             await authorize.real_keys_next()
-            found = self._recheck_target() if self._recheck_target is not None else None
-            return await found if inspect.isawaitable(found) else found
+            refused = await self._target_refused()
+            if refused is not None or self._step.real_keys not in ("home", "end"):
+                return refused
+            if self._focus is None or not await self._focus.keys_scroll():
+                return LeftToTheAgent("done.unsure")
+            return await self._target_refused()  # what has the keyboard can take a while to be known
 
         return look
 
+    async def _target_refused(self) -> str | None:
+        found = self._recheck_target() if self._recheck_target is not None else None
+        return await found if inspect.isawaitable(found) else found
+
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         try:
-            return await self._run_step(on_event, authorize)
+            said = await self._run_step(on_event, authorize)
+            if not isinstance(said, LeftToTheAgent):
+                return said
+            reason = "not_foreground"
         except WindowNotFound as error:
-            if self._hand_over is None:
-                return self._worker.told(abort_message(str(error), cjk=self._step.cjk))
-            self._handed_over = True
+            reason = str(error)
+        if self._hand_over is None:
+            return self._worker.told(abort_message(reason, cjk=self._step.cjk))
+        self._handed_over = True
         return await self._hand_over(conversation_id, on_event, authorize)
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str:

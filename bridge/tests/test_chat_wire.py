@@ -364,9 +364,9 @@ async def test_a_connection_dropped_without_an_answer_may_be_tried_again(server)
 def stalled(started: threading.Event, left: threading.Event) -> Callable[[Handler], None]:
     """Half an answer, then only keepalives until the client is gone."""
     def answer(handler: Handler) -> None:
-        streamed(said("Hal"), called(0, '{"app": 2}', "a", "look"))(handler)
-        started.set()
         try:
+            streamed(said("Hal"), called(0, '{"app": 2}', "a", "look"))(handler)  # the client may be gone already
+            started.set()
             while not left.wait(0.01):
                 handler.wfile.write(b": keepalive\n\n")
         except OSError:
@@ -389,10 +389,11 @@ async def test_a_stop_ends_the_request_at_once_and_leaves_no_turn(server):
 
 
 async def test_a_reply_that_takes_too_long_is_a_timeout_and_the_request_ends(server):
-    left = threading.Event()
-    server.will(stalled(threading.Event(), left))
+    started, left = threading.Event(), threading.Event()
+    server.will(stalled(started, left))
     with pytest.raises(TimeoutError):
-        await (await opened(server)).reply(0.2)
+        await (await opened(server)).reply(2)  # making the client alone takes 0.2 s on some Windows computers
+    assert started.is_set()  # it was the answer that took too long
     assert await asyncio.to_thread(left.wait, 5)
 
 

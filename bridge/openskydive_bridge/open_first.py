@@ -18,8 +18,19 @@ reading Calculator, which opens it. With the switch on:
   the gate), pause and stop. The model gets it as its first call with a note saying openSkydive made it.
 * When the ear said that opening is the whole request and the open succeeded, the task ends there with no model call.
 
+A folder or a Settings page of Windows has no such name: "此电脑" and "下载" are no apps. Where the driver can open them
+(``driver_patches.offers_places``) the ear picks one of a fixed list (``PLACES``, the field ``open_place``), in any
+language, and the same read opens it, by ``computer.app("place:downloads")``. The driver knows where each one is; no
+path or address is ever given. An open one is asked for again: the driver then turns Settings to the page, or takes the
+folder window that is there.
+
 A running app is read as before (first_look.py), never opened again; the one the ear names is read when the words have
-its name in another case too (``running_named``). Typed tasks get no hint and open nothing.
+its name in another case too (``running_named``).
+
+No model hears a typed task, or one that another program hands over (MCP), and the ear may name no app for a spoken
+one. Such a task opens an app first only when all of it is the one command to open that app (``typed``: "打开计算器", "open
+Calculator"), with the same checks of the name. Any more words may take the command back or ask something else
+("打开计算器，算了"), and are the brain's.
 """
 
 from __future__ import annotations
@@ -30,6 +41,7 @@ import time
 from dataclasses import dataclass
 
 from .first_look import OWN_APP, _names, running_apps
+from .instant import whole_command
 
 SWITCH = "OPENSKYDIVE_OPEN_FIRST"
 
@@ -40,6 +52,68 @@ OPEN_APP = {"type": "string", "description": (
     "named only inside words to be typed or sent.")}
 ONLY_OPEN = {"type": "boolean",
              "description": "True only when opening that app is the whole request, with nothing to do in it."}
+
+# The folders and Settings pages the driver opens by a fixed name (its NativePlaces.cs has the same names), and what the
+# task's answer calls them: in English, and in Chinese as Windows does.
+PLACES = {
+    "this-pc": ("This PC", "此电脑"),
+    "recycle-bin": ("Recycle Bin", "回收站"),
+    "home-folder": ("your home folder", "个人文件夹"),
+    "desktop-folder": ("the Desktop folder", "桌面文件夹"),
+    "downloads": ("Downloads", "“下载”文件夹"),
+    "documents": ("Documents", "“文档”文件夹"),
+    "pictures": ("Pictures", "“图片”文件夹"),
+    "music": ("Music", "“音乐”文件夹"),
+    "videos": ("Videos", "“视频”文件夹"),
+    "settings": ("Windows Settings", "Windows 设置"),
+    "settings-wifi": ("Wi-Fi settings", "WLAN 设置"),
+    "settings-network": ("network settings", "网络设置"),
+    "settings-vpn": ("VPN settings", "VPN 设置"),
+    "settings-proxy": ("proxy settings", "代理设置"),
+    "settings-bluetooth": ("Bluetooth settings", "蓝牙设置"),
+    "settings-printers": ("printer settings", "打印机设置"),
+    "settings-mouse": ("mouse settings", "鼠标设置"),
+    "settings-display": ("display settings", "显示设置"),
+    "settings-sound": ("sound settings", "声音设置"),
+    "settings-notifications": ("notification settings", "通知设置"),
+    "settings-power": ("power settings", "电源设置"),
+    "settings-storage": ("storage settings", "存储设置"),
+    "settings-background": ("desktop background settings", "桌面背景设置"),
+    "settings-colors": ("color settings", "颜色设置"),
+    "settings-taskbar": ("taskbar settings", "任务栏设置"),
+    "settings-apps": ("installed apps settings", "应用设置"),
+    "settings-default-apps": ("default apps settings", "默认应用设置"),
+    "settings-startup-apps": ("startup apps settings", "启动应用设置"),
+    "settings-date-time": ("date and time settings", "日期和时间设置"),
+    "settings-language": ("language settings", "语言设置"),
+    "settings-accounts": ("account settings", "账户设置"),
+    "settings-sign-in": ("sign-in settings", "登录选项设置"),
+    "settings-microphone": ("microphone privacy settings", "麦克风隐私设置"),
+    "settings-camera": ("camera privacy settings", "相机隐私设置"),
+    "settings-update": ("Windows Update", "Windows 更新"),
+    "settings-about": ("the About page of Settings", "系统信息页面"),
+}
+_PLACE = "place:"  # what a name in PLACES starts with as the driver's app selector
+OPEN_PLACE = {"type": "string", "enum": list(PLACES), "description": (
+    "The Windows folder or Settings page the user clearly asks you to open or to use now for this task, in any "
+    "language, when it is one of these; leave it out otherwise, and for any place the user only mentions, asks about "
+    "or says not to open. this-pc is also File Explorer itself; settings is the Settings app with no page named. With "
+    "it, leave open_app empty.")}
+# The places' names are English, and beside them the ear wrote "Calculator" for a spoken Chinese name, which an app list
+# in Chinese does not have.
+OPEN_APP_BESIDE_PLACE = {**OPEN_APP, "description": OPEN_APP["description"] + (
+    " Keep the name in the language the user said it in; never translate it.")}
+ONLY_OPEN_PLACE = {**ONLY_OPEN, "description":
+                   "True only when opening that app or place is the whole request, with nothing to do in it."}
+
+
+def is_place(app: str) -> bool:
+    return app.startswith(_PLACE)
+
+
+def called(app: str, chinese: bool = False) -> str:
+    """What an app or a place is called in text for the model or the person."""
+    return PLACES[app[len(_PLACE):]][chinese] if is_place(app) else app
 
 # A line of its own, unquoted: every app line starts with a name in repr's quotes, so no app name or window title
 # can make this line (split_listing compares whole lines).
@@ -86,18 +160,23 @@ def with_closed(opening: str, app: str = "", platform: str | None = None) -> str
     return f"every = {every}\napps = [a for a in every if a.is_running]\n" + opening[len(_LISTED):] + closed
 
 
-OPENED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}, which was "
-               "not running, so openSkydive opened it and read its window. Nothing else was done.)")
+OPENED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}{closed}"
+               ", so openSkydive opened it and read its window. Nothing else was done.)")
 # On Windows, for an open whose read shows no window of the app: it was tried, and that is all there is to
 # say. macOS and Linux have apps that open without a window, so there a read that worked says "opened", as before.
-NO_WINDOW_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}, which was "
-                  "not running, so openSkydive tried to open it. No window of {app} is there yet, so do not say "
+NO_WINDOW_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}{closed}"
+                  ", so openSkydive tried to open it. No window of {app} is there yet, so do not say "
                   "that it is open: read it again first.)")
 # For an open that failed or was cut (at code_loop.PREPARE_LIMIT, by a pause): it may have been sent, and cannot be
 # taken back. The bridge does not open the app a second time.
-UNFINISHED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}, which "
-                   "was not running. The call did not finish, so {app} may still be opening or may be open already. "
+UNFINISHED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}{closed}"
+                   ". The call did not finish, so {app} may still be opening or may be open already. "
                    "See what is running with computer.list_apps() before you open it or act in it.)")
+
+
+def noted(note: str, app: str) -> str:
+    """One of the notes above, for this app or place."""
+    return note.format(app=called(app), closed="" if is_place(app) else ", which was not running")
 
 
 def enabled(env) -> bool:
@@ -130,7 +209,7 @@ def carried(app: str) -> tuple[dict, dict]:
     window it read."""
     from .first_look import exchange, look_code
 
-    return exchange(look_code(app), f"Open {app}", CARRIED_NOTE.format(app=app))
+    return exchange(look_code(app), f"Open {called(app)}", CARRIED_NOTE.format(app=called(app)))
 
 
 _CJK = re.compile(r"[\u4e00-\u9fff]")  # as live_brain.py tells a Chinese request for its step titles
@@ -138,43 +217,48 @@ _CJK = re.compile(r"[\u4e00-\u9fff]")  # as live_brain.py tells a Chinese reques
 
 def only_answer(app: str, request: str | None = None) -> str:
     """The task's answer when opening the app was all of it, in the request's language as the brain's would be."""
-    return f"已打开{app}。" if _CJK.search(request or "") else f"Opened {app}."
+    chinese = _CJK.search(request or "") is not None
+    return f"已打开{called(app, True)}。" if chinese else f"Opened {called(app)}."
 
 
-FIELDS = ("open_app", "only_open")
+FIELDS = ("open_app", "only_open", "open_place")
 # The ear's one tool (live_port.INTENT_TOOL, #284) takes them with any kind; only a request's are kept (live_voice).
 _FOR_A_REQUEST = "Only for kind request; leave it out for any other kind. "
 
 
 def with_open_fields(tools) -> tuple[dict, ...]:
-    """The ear's tools with the two extra fields: on ``intent`` for a request (optional), on ``start_task`` (the tools
-    before it) required; the others as they are."""
+    """The ear's tools with the extra fields: on ``intent`` for a request (optional), on ``start_task`` (the tools
+    before it) required; the others as they are. ``open_place`` only where the driver opens places, and never required."""
+    from . import driver_patches
+
+    fields = {"open_app": OPEN_APP, "only_open": ONLY_OPEN}
+    if driver_patches.offers_places():
+        fields = {"open_app": OPEN_APP_BESIDE_PLACE, "open_place": OPEN_PLACE, "only_open": ONLY_OPEN_PLACE}
     out = []
     for tool in tools:
         if tool["name"] == "intent":
             params = tool["parameters"]
             tool = {**tool, "parameters": {**params, "properties": {
                 **params["properties"],
-                "open_app": {**OPEN_APP, "description": _FOR_A_REQUEST + OPEN_APP["description"]},
-                "only_open": {**ONLY_OPEN, "description": _FOR_A_REQUEST + ONLY_OPEN["description"]}}}}
+                **{name: {**field, "description": _FOR_A_REQUEST + field["description"]}
+                   for name, field in fields.items()}}}}
         elif tool["name"] == "start_task":
             params = tool["parameters"]
             tool = {**tool, "parameters": {**params, "required": [*params.get("required", []), "open_app", "only_open"],
-                                           "properties": {**params["properties"], "open_app": OPEN_APP,
-                                                          "only_open": ONLY_OPEN}}}
+                                           "properties": {**params["properties"], **fields}}}
         out.append(tool)
     return tuple(out)
 
 
 @dataclass(frozen=True)
 class Hint:
-    app: str
+    app: str  # an app's name as the ear wrote it, or a place as the driver takes it ("place:downloads")
     only: bool
     at: float
 
 
 class Hints:
-    """The ear's open_app and only_open for the words of the request it just sent, until that task takes them."""
+    """The ear's open_app or open_place and its only_open for the words of the request it just sent, until that task takes them."""
 
     TTL_S = 5.0  # the app starts a spoken request at once; a typed task with the same words later is not it
 
@@ -182,8 +266,15 @@ class Hints:
         self._clock = clock
         self._by_words: dict[str, Hint] = {}
 
-    def remember(self, words: str, app, only) -> None:
+    def remember(self, words: str, app, only, place=None) -> None:
         app = str(app or "").strip()
+        if is_place(app):
+            app = ""  # only open_place names a place
+        if isinstance(place, str) and place in PLACES:
+            from . import driver_patches
+
+            if driver_patches.offers_places():
+                app = _PLACE + place
         if not app:
             return
         self._by_words = {w: h for w, h in self._by_words.items() if self._clock() - h.at <= self.TTL_S}
@@ -195,6 +286,19 @@ class Hints:
         hint = self._by_words.get((words or "").strip())
         self._by_words = {}
         return hint if hint is not None and self._clock() - hint.at <= self.TTL_S else None
+
+
+# Not "start": "start music" asks to play, also where an app is called Music.
+_OPEN = re.compile(r"(?:open|launch)\s+(?:the\s+)?(.+)|(?:打开|启动)\s*(.+)", re.IGNORECASE)
+
+
+def typed(words: str | None) -> Hint | None:
+    """The hint of a request for which no ear named an app: the whole of it is a command to open what may be an app's
+    name. Whether it is one is told by the apps of this computer (``open_or_why``), so other words open nothing."""
+    said = _OPEN.fullmatch(whole_command(words) or "")
+    name = said and (said[1] or said[2])
+    # Only the ear picks a place, from the fixed list: "open place:downloads" is no app's name.
+    return Hint(name, True, time.monotonic()) if name and not is_place(name) else None
 
 
 HINTS = Hints()  # one bridge process: LiveVoice remembers, the agent takes (an in-memory app list may replace it)

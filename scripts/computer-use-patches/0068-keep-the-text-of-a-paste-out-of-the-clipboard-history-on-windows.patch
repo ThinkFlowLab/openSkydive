@@ -1,0 +1,50 @@
+What: on Windows the text that the driver puts on the clipboard for a paste is marked, so that Windows keeps it out of the
+  clipboard history and does not send it to the person's other devices. The driver puts the person's own content back after the
+  paste, but the history (Windows key and V) and the cloud clipboard keep every unmarked text that was on the clipboard once.
+  The mark is the format that Windows documents for this, ExcludeClipboardContentFromMonitorProcessing. It is on the driver's
+  temporary text only, and goes with it. If it cannot be set, the paste goes on.
+Default behaviour changed: no, except what the clipboard history shows.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0067)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (its clipboard code for Windows has no temporary text)
+Upstream: TODO
+Remove when: the driver itself marks its temporary clipboard text.
+Test: on a Windows desktop, openSkydive's qa/live/browser_keys.py.
+
+diff --git a/os_adapter/windows/Sources/Control/NativeClipboardWin32.cs b/os_adapter/windows/Sources/Control/NativeClipboardWin32.cs
+index 16f7132..ba69da5 100644
+--- a/os_adapter/windows/Sources/Control/NativeClipboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeClipboardWin32.cs
+@@ -94,6 +94,7 @@ namespace ComputerUse.Windows
+                 if (SetClipboardData(UnicodeText, memory) == IntPtr.Zero)
+                     throw Error("clipboard was cleared but text could not be published");
+                 memory = IntPtr.Zero; // Win32 owns the eager data past owner exit.
++                if (temporary) KeepOutOfHistory();
+                 published = true;
+                 return true;
+             }
+@@ -110,6 +111,15 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // Windows then leaves this text out of the clipboard history and of the person's other devices.
++        void KeepOutOfHistory()
++        {
++            uint excluded = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
++            IntPtr mark = excluded == 0 ? IntPtr.Zero : GlobalAlloc(Moveable, new UIntPtr(4));
++            if (mark != IntPtr.Zero && SetClipboardData(excluded, mark) == IntPtr.Zero && GlobalFree(mark) != IntPtr.Zero)
++                releaseFailed = true;
++        }
++
+         public void Validate(Request r)
+         {
+             r.Check();
+@@ -142,6 +152,8 @@ namespace ComputerUse.Windows
+                                detail + ": " + new Win32Exception(Marshal.GetLastWin32Error()).Message);
+         }
+ 
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern uint RegisterClipboardFormat(string name);
+         [DllImport("user32.dll", SetLastError = true)]
+         static extern bool OpenClipboard(IntPtr owner);
+         [DllImport("user32.dll", SetLastError = true)]

@@ -37,6 +37,7 @@ from .openjiuwen_shapes import AgentFailed
 from .plan_access import PlanAccess
 from .plan_runner import HELD, Held, PlanState, Reply
 from .plan_steps import PROMPT_SECTION, is_element_read
+from .read_ahead import read_ahead
 from .real_agent import BASELINE, NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
@@ -335,7 +336,8 @@ class JiuwenAgent(RealAgent):
                       *local],
             "system_prompt": toolkit.system_prompt + tree_guidance + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit, settings is not None and settings.client_provider != ANTHROPIC_CLIENT),
-            "max_iterations": config.max_iterations,
+            # A live brain's own reads count as steps too: after a click that shows no answer, up to two (late_answer.py).
+            "max_iterations": config.max_iterations + 20 if live_brain.chosen(self._env) else config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),
             # openJiuwen adds its own prompt sections in Chinese unless told otherwise.
             "language": "en",
@@ -545,6 +547,7 @@ class ToolkitDesktop:
         arguments = {"title": title, "code": code, **({BASELINE: "judged"} if judged else {})}
         result = await asyncio.wait_for(self._toolkit.connection.call("computer_use", arguments), DRIVER_TIMEOUT)
         text = "\n".join(block.text for block in result.content if getattr(block, "type", "") == "text")
+        await read_ahead(text)
         if not result.isError:
             (self._saw_element if is_element_read(code) else self._saw)(text)
         return Reply(not result.isError, text)

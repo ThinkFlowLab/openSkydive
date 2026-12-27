@@ -19,6 +19,7 @@ from websockets.sync.server import serve  # noqa: E402
 from tests import live_path  # noqa: E402, F401 - makes qa/live importable
 import instant_browser  # noqa: E402
 import instant_pages  # noqa: E402
+from openskydive_bridge import instant  # noqa: E402
 from instant_commands import Tab, Window  # noqa: E402
 from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
@@ -156,6 +157,7 @@ class FakeChrome:
 
 def opened(monkeypatch, chrome: FakeChrome) -> tuple[instant_pages.Browser, list[float]]:
     at = [0.0]
+    monkeypatch.setattr(instant_pages, "platform", "win32")
     monkeypatch.setattr(instant_pages, "_find_chrome", lambda: "chrome")
     monkeypatch.setattr(instant_pages.subprocess, "Popen", chrome.start)
     monkeypatch.setattr(instant_pages, "DevTools", chrome)
@@ -166,6 +168,30 @@ def opened(monkeypatch, chrome: FakeChrome) -> tuple[instant_pages.Browser, list
     except SystemExit:
         assert at[0] == 25.0 and chrome.killed == 11
         raise
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_popup_cleanup_waits_for_the_two_mac_windows(monkeypatch, stuck):
+    browser, at = opened(monkeypatch, FakeChrome())
+    monkeypatch.setattr(instant_pages, "platform", "darwin")
+    windows = iter([None, (3, ()), (2, (True, False, True)), (2, ())])
+
+    def observe(pid):
+        counts = next(windows, None) if not stuck else None
+        return ("Chrome", 2, "One", *counts) if counts else None
+
+    monkeypatch.setattr(instant, "_mac_front_window", observe)
+    start = at[0]
+    try:
+        if stuck:
+            with pytest.raises(SystemExit, match="Chrome.*popup"):
+                browser.back_to_the_page()
+            assert at[0] - start == instant_pages.OPENS_WITHIN_S
+        else:
+            browser.back_to_the_page()
+            assert list(windows) == []
+    finally:
+        browser.close()
 
 
 def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
@@ -232,8 +258,8 @@ class Parts:
         class Part:
             env, requests = parts.env, parts.requests
 
-            def __init__(self, *given: object) -> None:
-                parts.done.append(f"{name} {given[0]!r}" if name == "browser" else name)
+            def __init__(self, *given: object, **named: object) -> None:
+                parts.done.append(f"{name} {given[0]!r}" if name == "browser" else f"{name} {named['closes_small_windows']}" if name == "session" else name)
 
             def start(self) -> None:
                 parts.done.append("film starts")
@@ -262,8 +288,10 @@ NO_BOOKMARK = "FAIL 'bookmark this page': Chrome quit with 0 bookmark(s) in its 
     ([], 1, 0, "", 0), (["next tab"], 1, 1, "", 1), (["next tab", "next tab", "paste"], 1, 3, "", 1),
     ([], 0, 1, NO_BOOKMARK, 1), (["paste"], 0, 2, NO_BOOKMARK, 1), (["bookmark this page"], 0, 1, NO_BOOKMARK, 1),
 ))
-def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, kept, count, said, code):
+@pytest.mark.parametrize("platform, closes", (("win32", False), ("darwin", True)))
+def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, kept, count, said, code, platform, closes):
     parts = Parts(kept)
+    monkeypatch.setattr(instant_browser.sys, "platform", platform)
     for name, part in (("Browser", "browser"), ("Bridge", "bridge"), ("ScriptedModel", "model"), ("Film", "film"), ("Session", "session")):
         monkeypatch.setattr(instant_browser, name, parts.part(part))
     monkeypatch.setattr(instant_browser.os, "environ", {})
@@ -271,7 +299,7 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     out = tmp_path / "a" / "b"
     monkeypatch.setattr(instant_browser.sys, "argv", ["x", "--out", str(out), "--chrome-flag=--no-sandbox"])
     assert instant_browser.main() == code
-    assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", "session", "said reset zoom",
+    assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", f"session {closes}", "said reset zoom",
                           "browser quits", "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
     assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
     assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{49 - count} of 49 commands did what they say\n"

@@ -65,7 +65,7 @@ def test_the_marker_is_the_file_the_patch_adds():
     from pathlib import Path
 
     patch = Path(__file__).parents[2] / "scripts" / "computer-use-patches" / "0003-end-what-a-call-leaves-running.patch"
-    text = patch.read_text()
+    text = patch.read_text(encoding="utf-8")
     assert "+++ b/interface_adapter/mcp/leftover.py" in text
     assert driver_patches.REQUIRED == {patch.name: ("leftover.py", 7)}
     assert "+REVISION = 7\n" in text  # the patch in the repository is the revision the bridge asks for
@@ -133,7 +133,7 @@ def test_a_driver_in_another_python_is_the_one_that_is_checked(monkeypatch, tmp_
     monkeypatch.setattr(driver_patches, "_find", lambda name: Spec if here and name == "computer_use" else None)
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, {**PATCHED, **change}))
     assert driver_patches.missing() == gone and driver_patches.offers_element_baseline() is baseline
-    assert (tmp_path / "asked").read_text().count("ran") == (2 if gone else 1)
+    assert (tmp_path / "asked").read_text(encoding="utf-8").count("ran") == (2 if gone else 1)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
@@ -148,7 +148,7 @@ def test_a_driver_put_right_in_the_other_python_is_used_without_a_restart(monkey
     (tmp_path / "elsewhere" / marker).write_text("REVISION = 7\n")
     driver_patches.require()
     driver_patches.require()
-    assert (tmp_path / "asked").read_text().count("ran") == 3
+    assert (tmp_path / "asked").read_text(encoding="utf-8").count("ran") == 3
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
@@ -169,7 +169,7 @@ def test_the_other_python_is_asked_once_by_all_who_wait(monkeypatch, tmp_path, e
         others = [waiting.acquire(timeout=15) for _ in range(3)]
         _let_go(tmp_path)
     assert all(others) and {type(one.exception()) for one in asked} == {failure}
-    assert (tmp_path / "asked").read_text().count("ran") == 1
+    assert (tmp_path / "asked").read_text(encoding="utf-8").count("ran") == 1
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
@@ -218,7 +218,7 @@ def test_the_other_python_is_asked_in_the_drivers_own_environment(monkeypatch, t
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "bridges"))
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, PATCHED, says=f"env > '{tmp_path}/env'"))
     driver_patches.require()
-    given = {line.split("=")[0] for line in (tmp_path / "env").read_text().splitlines()}
+    given = {line.split("=")[0] for line in (tmp_path / "env").read_text(encoding="utf-8").splitlines()}
     assert given - {"PWD", "SHLVL", "_", "OLDPWD"} == set(get_default_environment())
 
 
@@ -331,7 +331,7 @@ async def test_a_stop_while_the_other_python_is_asked_starts_no_driver_and_needs
     _let_go(tmp_path)
     assert calling.cancelled() and not worker.unconfirmed and started == []
     await asyncio.to_thread(driver_patches.require)
-    assert (tmp_path / "asked").read_text().count("ran") == 1 and started == []
+    assert (tmp_path / "asked").read_text(encoding="utf-8").count("ran") == 1 and started == []
 
 
 async def test_a_missing_library_is_said_before_another_python_is_asked(monkeypatch):

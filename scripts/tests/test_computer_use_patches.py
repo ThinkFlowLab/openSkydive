@@ -144,7 +144,7 @@ class Mechanism(unittest.TestCase):
 
     def add_patch(self, name: str, edit) -> None:
         """A patch made by editing a.py from HEAD, with a note above it as the real ones have."""
-        before = (self.repo / "a.py").read_text()
+        before = (self.repo / "a.py").read_text(encoding="utf-8")
         edit(self.repo)
         diff = git("diff", cwd=self.repo) + "\n"
         added = git("ls-files", "--others", "--exclude-standard", cwd=self.repo).splitlines()
@@ -168,15 +168,15 @@ class Mechanism(unittest.TestCase):
     def replace_in(self, old: str, new: str):
         def edit(repo: Path) -> None:
             p = repo / "a.py"
-            write(p, p.read_text().replace(old, new))
+            write(p, p.read_text(encoding="utf-8").replace(old, new))
         return edit
 
     def test_patches_apply_in_name_order_and_again_as_already_applied(self):
         self.add_patch("0002-b.patch", self.replace_in("line 8\n", "line eight\n"))
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
         self.assertEqual(self.run_apply(), ["0001-a.patch: applied", "0002-b.patch: applied"])
-        self.assertIn("line one\n", (self.repo / "a.py").read_text())
-        self.assertIn("line eight\n", (self.repo / "a.py").read_text())
+        self.assertIn("line one\n", (self.repo / "a.py").read_text(encoding="utf-8"))
+        self.assertIn("line eight\n", (self.repo / "a.py").read_text(encoding="utf-8"))
         self.assertEqual(self.run_apply(), ["0001-a.patch: already applied", "0002-b.patch: already applied"])
         self.assertFalse(self.own_changes())
 
@@ -184,10 +184,10 @@ class Mechanism(unittest.TestCase):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
         self.add_patch("0002-b.patch", self.replace_in("line 8\n", "line eight\n"))
         patch = self.patches / "0002-b.patch"
-        note = patch.read_text()
+        note = patch.read_text(encoding="utf-8")
         write(patch, f"Not for: {git('rev-parse', 'HEAD', cwd=self.repo)} (it has no line eight).\n" + note)
         self.assertEqual(self.run_apply(), ["0001-a.patch: applied", "0002-b.patch: not for this commit"])
-        self.assertIn("line 8\n", (self.repo / "a.py").read_text())
+        self.assertIn("line 8\n", (self.repo / "a.py").read_text(encoding="utf-8"))
         self.assertEqual(self.run_apply(), ["0001-a.patch: already applied", "0002-b.patch: not for this commit"])
         self.assertFalse(self.own_changes())
         write(patch, f"Not for: {'0' * 40} (another commit).\n" + note)
@@ -200,7 +200,7 @@ class Mechanism(unittest.TestCase):
 
     def test_a_patch_that_does_not_apply_is_named_with_gits_reason(self):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
-        write(self.repo / "a.py", (self.repo / "a.py").read_text().replace("line 1\n", "line uno\n"))
+        write(self.repo / "a.py", (self.repo / "a.py").read_text(encoding="utf-8").replace("line 1\n", "line uno\n"))
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream changed it", cwd=self.repo)
         with self.assertRaisesRegex(cup.PatchError, r"0001-a\.patch does not apply to computer-use [0-9a-f]+: .*a\.py"):
             self.run_apply()
@@ -208,7 +208,7 @@ class Mechanism(unittest.TestCase):
 
     def test_a_patch_upstream_already_has_says_to_delete_it(self):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
-        write(self.repo / "a.py", (self.repo / "a.py").read_text().replace("line 1\n", "line one\n"))
+        write(self.repo / "a.py", (self.repo / "a.py").read_text(encoding="utf-8").replace("line 1\n", "line one\n"))
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream took it", cwd=self.repo)
         with self.assertRaisesRegex(cup.PatchError, r"0001-a\.patch is already in computer-use [0-9a-f]{7}: upstream "
                                                     r"has this change\. Delete the patch"):
@@ -218,8 +218,8 @@ class Mechanism(unittest.TestCase):
         first = git("rev-parse", "HEAD", cwd=self.repo)
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
         patch = self.patches / "0001-a.patch"
-        write(patch, f"Driver commit: {first}\n" + patch.read_text())
-        write(self.repo / "a.py", (self.repo / "a.py").read_text().replace("line 1\n", "line(1)\n"))
+        write(patch, f"Driver commit: {first}\n" + patch.read_text(encoding="utf-8"))
+        write(self.repo / "a.py", (self.repo / "a.py").read_text(encoding="utf-8").replace("line 1\n", "line(1)\n"))
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream changed it", cwd=self.repo)
         with self.assertRaisesRegex(cup.PatchError, rf"(?s)0001-a\.patch was made for computer-use {first[:7]}, not "
                                                     r"computer-use [0-9a-f]{7}.*delete the patch; otherwise make it"):
@@ -238,11 +238,11 @@ class Mechanism(unittest.TestCase):
         self.run_apply()
         self.assertFalse(self.own_changes())
         p = self.repo / "a.py"
-        write(p, p.read_text() + "mine\n")
+        write(p, p.read_text(encoding="utf-8") + "mine\n")
         self.assertTrue(self.own_changes())
         with cup.Checkout(self.repo) as c, self.assertRaises(cup.PatchError):
             c.restore()
-        self.assertIn("mine\n", p.read_text())
+        self.assertIn("mine\n", p.read_text(encoding="utf-8"))
 
     def test_a_staged_change_is_the_users_own(self):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
@@ -253,30 +253,30 @@ class Mechanism(unittest.TestCase):
     def test_a_checkout_with_edits_of_its_own_gets_the_patches_beside_them(self):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
         p = self.repo / "a.py"
-        write(p, p.read_text() + "mine\n")
+        write(p, p.read_text(encoding="utf-8") + "mine\n")
         self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
         self.assertEqual(self.run_apply(), ["0001-a.patch: already applied"])
-        self.assertTrue(p.read_text().endswith("mine\n"))
-        self.assertIn("line one\n", p.read_text())
+        self.assertTrue(p.read_text(encoding="utf-8").endswith("mine\n"))
+        self.assertIn("line one\n", p.read_text(encoding="utf-8"))
 
     def test_patches_that_changed_since_the_last_setup_are_undone_and_applied_anew(self):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
         self.run_apply()
-        patched = (self.repo / "a.py").read_text()
+        patched = (self.repo / "a.py").read_text(encoding="utf-8")
         git("checkout", "-q", "--", ".", cwd=self.repo)
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line ONE\n"))  # the next openSkydive's patch
         write(self.repo / "a.py", patched)
         self.assertFalse(self.own_changes())
         self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
-        self.assertIn("line ONE\n", (self.repo / "a.py").read_text())
-        self.assertNotIn("line one\n", (self.repo / "a.py").read_text())
+        self.assertIn("line ONE\n", (self.repo / "a.py").read_text(encoding="utf-8"))
+        self.assertNotIn("line one\n", (self.repo / "a.py").read_text(encoding="utf-8"))
 
     def test_a_file_a_patch_adds_is_removed_by_restore(self):
         def add(repo: Path) -> None:
             write(repo / "new.py", "new\n")
         self.add_patch("0001-new.patch", add)
         self.assertEqual(self.run_apply(), ["0001-new.patch: applied"])
-        self.assertEqual((self.repo / "new.py").read_text(), "new\n")
+        self.assertEqual((self.repo / "new.py").read_text(encoding="utf-8"), "new\n")
         self.assertEqual(self.run_apply(), ["0001-new.patch: already applied"])
         with cup.Checkout(self.repo) as c:
             c.restore()
@@ -303,7 +303,7 @@ class Mechanism(unittest.TestCase):
         write(self.repo / "new.py", "mine\n")
         with cup.Checkout(self.repo) as c, self.assertRaisesRegex(cup.PatchError, "user's own"):
             c.restore()
-        self.assertEqual((self.repo / "new.py").read_text(), "mine\n")
+        self.assertEqual((self.repo / "new.py").read_text(encoding="utf-8"), "mine\n")
 
     def test_a_patch_file_as_another_known_tree_has_it_is_still_the_patches(self):
         # Review of #162: the recorded tree may be older than the checkout. The file is the patch's if any known tree
@@ -347,7 +347,7 @@ class Mechanism(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-        self.assertIn("line one\n", (self.repo / "a.py").read_text())
+        self.assertIn("line one\n", (self.repo / "a.py").read_text(encoding="utf-8"))
 
     def test_a_crlf_checkout_is_patched_like_any_other(self):
         # Git for Windows checks out with core.autocrlf=true by default.

@@ -11,6 +11,7 @@ from openskydive_bridge.plan_runner import HELD, RENUMBERED, Outcome, PlanRun, P
 
 from .driver_delivery import Delivery, element_read, element_reply
 from .driver_fixtures import CALC_KEYS, CALCULATOR_TYPING, CHROME_FORM, LRM, calculator, new_session, shown, split
+from .test_element_labels import TOO_MUCH
 
 # Calculator as the driver at 8f79c0b wrote it on a real desktop (tests/fixtures/driver-8f79c0b), with its
 # display set; its window listed, and a TextEdit window minimized (its listing, below), from the same desktop.
@@ -532,6 +533,39 @@ async def test_after_a_pause_with_nothing_changed_the_plan_goes_on():
     outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert outcome.complete and desktop.display == "78"
     assert outcome.records[1].get("held") and not outcome.records[0].get("held")
+
+
+@pytest.mark.parametrize("looks_through", ["_not_set_yet", "_goes_to"])
+async def test_a_pause_while_a_long_tree_is_looked_through_before_a_step_has_the_app_read_again(looks_through, monkeypatch):
+    desktop, watch = Calculator(), Watch()
+    through = getattr(PlanRun, looks_through)
+
+    async def paused_meanwhile(self, *given):
+        await through(self, *given)
+        if not watch.pauses:
+            watch.pauses = 1
+            desktop.display = "5"
+
+    monkeypatch.setattr(PlanRun, looks_through, paused_meanwhile)
+    step = press(9, "7", "7") if looks_through == "_not_set_yet" else {
+        "kind": "key", "title": "Press 7", "text": "7", "window": 0, "expect": {"kind": "none"}}
+    outcome = await runner(desktop, watch=watch)(plan(step))
+    assert acts(desktop) == 0 and "the run was paused, and since then the app is not as it was" in outcome.text
+
+
+async def test_an_element_in_a_tree_too_much_to_read_is_not_said_to_be_gone():
+    desktop = Calculator()
+    read = desktop.read
+
+    async def only_too_much(code):
+        reply = await read(code)
+        if "element(" in code:
+            return Reply(False, "defunct")
+        return Reply(True, TOO_MUCH) if len(desktop.log) > 1 else reply
+
+    desktop.read = only_too_much
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
+    assert acts(desktop) == 0 and "more than can be read" in outcome.text and "no longer in the app" not in outcome.text
 
 
 async def test_after_a_pause_that_reset_the_driver_no_step_with_an_element_number_runs():

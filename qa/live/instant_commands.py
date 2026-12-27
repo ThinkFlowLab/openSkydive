@@ -116,12 +116,12 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
-    opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
+    opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
-WARM_UP = Step("reset zoom", nothing)  # not judged: it starts the driver (instant_live.warm_up)
+WARM_UP = Step("reset zoom", nothing, opens_a_bubble=True)  # not judged: it starts the driver (instant_live.warm_up)
 STEPS = (
     Step("next tab", shows("Two")),
     Step("next tab", shows("Three")),
@@ -133,12 +133,12 @@ STEPS = (
     Step("切换到第一个标签页", shows("One")),
     Step("go to the last tab", shows("Three")),
     Step("the first tab", shows("One")),
-    Step("zoom in", zooms("in")),
-    Step("放大", zooms("in")),
-    Step("zoom out", zooms("out")),
-    Step("reset zoom", zooms("base")),
-    Step("缩小", zooms("out")),
-    Step("恢复默认大小", zooms("base")),
+    Step("zoom in", zooms("in"), opens_a_bubble=True),
+    Step("放大", zooms("in"), opens_a_bubble=True),
+    Step("zoom out", zooms("out"), opens_a_bubble=True),
+    Step("reset zoom", zooms("base"), opens_a_bubble=True),
+    Step("缩小", zooms("out"), opens_a_bubble=True),
+    Step("恢复默认大小", zooms("base"), opens_a_bubble=True),
     Step("scroll down", scrolls("down")),
     Step("scroll down a little", scrolls("down")),
     Step("往上一点", scrolls("up")),

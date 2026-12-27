@@ -4,12 +4,19 @@ import ast
 
 import pytest
 
+from openskydive_bridge import plan_steps
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_runner import refusal_kind
+from openskydive_bridge.chords import normalize_chord, risky_chord, unreadable_chord
 from openskydive_bridge.plan_steps import (
     Expect,
     Step,
     check_is_input,
+    input_arrived,
+    may_do_harm,
+    result_of_entry,
+    went_to_field,
+    why_not_into,
     may_open_a_window,
     count_shown,
     MAX_STEPS,
@@ -23,19 +30,19 @@ from openskydive_bridge.plan_steps import (
     names_elements,
     read_plan,
     read_step,
-    risky_chord,
     step_code,
     none_on_screen,
     on_screen_code,
     reported_focus,
     surprise,
-    tree_elements,
     unusable,
     window_state,
 )
 from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.tree_lines import elements_on
 
 from .driver_fixtures import CHROME_FORM, calculator
+from .test_element_labels import TOO_MUCH
 
 CALC = """Window 1: "计算器", App: "计算器"; computer.app('instance:58:93').read(window=1).
 Tree: full
@@ -71,8 +78,8 @@ def plan(*steps, **extra):
 
 
 def test_the_tree_numbers_are_read_off_every_line_shape():
-    assert {88, 89, 90, 93, 96, 105, 108} <= tree_elements(CALC)
-    assert {7, 8, 10, 14, 21} <= tree_elements(FORM)
+    assert all(element_line(CALC, number) for number in (88, 89, 90, 93, 96, 105, 108))
+    assert all(element_line(FORM, number) for number in (7, 8, 10, 14, 21))
 
 
 def test_an_element_needs_its_label_and_they_must_name_the_same_control():
@@ -272,6 +279,31 @@ def test_chords_that_are_hard_to_undo_are_risky_on_every_desktop():
 def test_a_step_that_cannot_run_as_written_is_refused(fields, message):
     with pytest.raises(InvalidStep, match=message):
         read_plan(plan(step(**fields)), None)
+
+
+@pytest.mark.parametrize("kind", ["click", "double_click"])
+@pytest.mark.parametrize("expect", ["tree_text", {"kind": "tree_text"}])
+def test_a_clicks_check_text_beside_expect_is_its_check(kind, expect):
+    read = read_step({"kind": kind, "title": "Equals", "at": [1, 2], "expect": expect, "text": " 1,026 "}, None)
+    assert read.expect == Expect("tree_text", "1,026") and read.text is None
+
+
+@pytest.mark.parametrize("fields", [
+    {"kind": "type", "text": "12"},  # the text to type
+    {"kind": "key", "text": "Return"},  # the key to press
+    {"kind": "click", "at": [1, 2]},
+    {"kind": "click", "at": [1, 2], "text": "  "},
+    {"kind": "click", "at": [1, 2], "text": "4", "expect": {"kind": "tree_text", "text": ""}},
+])
+def test_text_that_is_not_plainly_a_clicks_check_is_not_taken_as_one(fields):
+    with pytest.raises(InvalidStep, match="tree_text needs text"):
+        read_step({"title": "Step", "expect": "tree_text", **fields}, None)
+
+
+def test_a_clicks_own_check_text_is_kept():
+    read = read_step({"kind": "click", "title": "Equals", "at": [1, 2], "text": "5",
+                      "expect": {"kind": "tree_text", "text": "4"}}, None)
+    assert read.expect == Expect("tree_text", "4")
 
 
 def test_a_sum_of_three_numbers_fits_in_one_plan():
@@ -607,13 +639,13 @@ def test_an_element_number_inside_text_is_not_that_element():
     assert is_secret_field(tree, 5)
     assert element_label(tree, 5) == "secure text field Password"
     tree = "Tree: full\n\t12 text Total: 5 items\n"
-    assert element_line(tree, 5) == "" and 5 not in tree_elements(tree)
+    assert element_line(tree, 5) == ""
 
 
 def test_element_lines_with_a_heading_or_after_a_bar_are_found():
     tree = "Tree: full\n\tRegion: 1 分离组\n\t\t9 button 7 | 10 button 8\n\tElements [标尺标记]: 38 Value: 0 | 39 Value: 2\n"
     assert element_label(tree, 1) == "分离组" and element_label(tree, 10) == "button 8"
-    assert {1, 9, 10, 38, 39} <= tree_elements(tree)
+    assert all(element_line(tree, number) for number in (1, 9, 10, 38, 39))
 
 
 @pytest.mark.parametrize("chord", ["super+shift+w", "ctrl+shift+w", "ctrl+F4", "alt+shift+F4", "super+alt+q",
@@ -817,3 +849,51 @@ FOCUSED = "Tree: full\n\t5 check box (on, replace-only, reports focus) Banana | 
 ])
 def test_a_check_leaves_out_the_focus_mark_the_driver_writes_after_a_role(text, tree, times):
     assert count_shown(text, tree) == times
+
+
+# Short lines that each name every element of a large window.
+TOO_MANY = "Tree: full\n5 text field (focusable, text-input, reports focus) Name\n" + "Elements [button]: 6–5000\n" * 5
+
+
+def test_a_step_on_a_tree_too_much_to_read_may_do_harm():
+    step = Step(kind="click", title="Press it", element=3, label="button Export", expect=Expect("none"))
+    assert not may_do_harm(step, "Tree: full\n3 button Export\n") and may_do_harm(step, TOO_MUCH)
+
+
+def test_nothing_is_proven_by_a_tree_that_names_too_many_elements():
+    typed = Step(kind="type", title="Type Name", element=5, label="text field Name", text="Ada", expect=Expect("tree_text", "Ada"))
+    before, after = TOO_MANY, TOO_MANY.replace("Name\n", 'Name, Value: "Ada"\n')
+    was, now = (tree.split("Elements")[0] for tree in (before, after))
+    assert input_arrived(typed, [typed], was, was, now, True, False) is not None
+    assert input_arrived(typed, [typed], before, before, after, True, False) is None
+    assert why_not_into(5, None, was) is None and why_not_into(5, None, before)
+    there = Step(kind="type", title="Type Name", text="Ada", expect=Expect("tree_text", "Ada"))
+    assert went_to_field(there, was) is not None and went_to_field(there, before) is None
+    assert result_of_entry("5", [typed, typed], before, after) is False
+
+
+def test_the_field_with_the_focus_is_found_without_reading_the_tree_for_each_element(monkeypatch):
+    lines = []
+    monkeypatch.setattr(plan_steps, "elements_on", lambda line: lines.append(line) or elements_on(line))
+    tree = "Tree: full\n" + "".join(f"{n} text field (reports focus) N{n}\n" for n in range(300))
+    assert plan_steps._focused_field(tree) is None and len(lines) <= 3 * 301
+    assert plan_steps._focused_field("Tree: full\n4 text field (reports focus) Name\n5 button Go\n") == 4
+
+
+def test_shortcut_spelling_for_plus_and_unknown_modifiers() -> None:
+    assert normalize_chord("Ctrl++") == "ctrl++"
+    assert unreadable_chord("hyper+q")
+    with pytest.raises(ValueError, match="unknown modifier 'hyper'"):
+        normalize_chord("hyper+q")
+
+
+@pytest.mark.parametrize(("key", "harm", "opens"), [
+    ("a", False, False), ("shift+8", False, False), ("Delete", True, False),
+    ("Ctrl+C", True, False), ("Ctrl+N", True, True), ("Ctrl+W", True, True),
+    ("Return", False, True), ("", True, True),
+])
+def test_shortcut_checks_for_plan_steps(key: str, harm: bool, opens: bool) -> None:
+    step = Step("key", "Continue", Expect(), text=key)
+    assert may_do_harm(step, "") == harm
+    assert may_open_a_window(step) == opens
+    assert not may_do_harm(Step("focus", "Continue", Expect(), element=5), "5 text field Name")

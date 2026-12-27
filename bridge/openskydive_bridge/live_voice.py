@@ -1480,7 +1480,7 @@ class LiveVoice:
         """Cuts what is being heard without the user having spoken: its last sound can still come back as its echo."""
         now = self._clock()
         if now < self._overlap.until:
-            self._overlap.reset()
+            self._overlap.cut(now)
             self._overlap.until = now
             self._emit(Event("voice_cut"))
 
@@ -1598,7 +1598,7 @@ class LiveVoice:
     def forget(self) -> None:
         """A task ended: the user's earlier words go, so a later connection is not told them, and a reply to anything
         said until now acts on no later task."""
-        self._overlap.reset()
+        self._overlap.cut(self._clock())
         self._preview_words = ""
         if self.on:
             self._emit(Event("voice_cut"))
@@ -1764,7 +1764,7 @@ class LiveVoice:
                 self._start_next()
 
     def _cut_reply(self) -> None:
-        self._overlap.reset()
+        self._overlap.cut(self._clock())
         self._emit(Event("voice_cut"))
         interrupt = getattr(self._backend, "interrupt_playback", None)
         if interrupt is not None:
@@ -2464,7 +2464,7 @@ class LiveVoice:
             log.info("Cloud voice close failed: %s", type(error).__name__)
 
     async def _close(self) -> None:
-        self._overlap.reset()
+        self._overlap.cut(self._clock())
         self._show_unsaid_question(True)
         backend, self._backend = self._backend, None
         if backend is not None:
@@ -2566,7 +2566,9 @@ class LiveVoice:
             return
         self._heard_of = turn
         was_full = self._overlap.full
-        data = self._overlap.playback(data[:len(data) // 2 * 2], self._clock())
+        data = self._overlap.playback(data[:len(data) // 2 * 2], self._clock(), None if turn is None else turn.n)
+        while len(self._overlap.ends) > APP_SAID_KEPT:
+            del self._overlap.ends[next(iter(self._overlap.ends))]
         if self._overlap.full and not was_full:
             self._mark("live_reply_too_long", kept_s=PLAYER_MAX_S)
         for start in range(0, len(data) - 1, 9600):
@@ -3090,7 +3092,10 @@ class LiveVoice:
         elif name == START_TASK and done:
             if submit and words == heard and open_first.offered(os.environ):
                 # The ear's app to open, for these words only: a request joined or carried from others gets none.
-                open_first.HINTS.remember(words, event.args.get("open_app"), event.args.get("only_open"))
+                # Opening it is all of the request only if the call rests on the whole sentence: of a sentence the ear
+                # split in two calls the first is taken, and the task has the words of both.
+                only = event.args.get("only_open") is True and (ear is None or vd.whole(evidence, heard))
+                open_first.HINTS.remember(words, event.args.get("open_app"), only, event.args.get("open_place"))
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
             own = _own_words(question) if instruction is CHECK_NUMBERS and self._in_chinese(question) else ""
@@ -3629,10 +3634,12 @@ class LiveVoice:
     def _same_as_asked(self, turn: _Turn, heard: str) -> bool:
         return vd.restates(heard, self._hands.question_words()) and vd.heard_the_same(turn.local_words, heard)
 
-    def _heard_from_app(self, turn: _Turn) -> list[str]:
-        """What the app said aloud before the sentence ended."""
+    def _heard_from_app(self, turn: _Turn, ended_too: bool = False) -> list[str]:
+        """What the app said aloud before the sentence ended, and was still heard as it began or just before (``ECHO_TAIL_S``).
+        A reply whose end is not known counts. ``ended_too``: the kept replies that ended earlier as well."""
         by = turn.ended or self._clock()
-        return [text for key, text in self._app_said.items() if self._sounded.get(key, -math.inf) <= by]
+        return [text for key, text in self._app_said.items() if self._sounded.get(key, -math.inf) <= by
+                and (ended_too or turn.began <= self._overlap.ends.get(key, math.inf) + ECHO_TAIL_S)]
 
     def _only_read_out(self, turn: _Turn, heard: str) -> bool:
         """Whether words said at a question, begun while the app's voice was heard, are that voice and no part of the question that
@@ -3792,8 +3799,8 @@ class LiveVoice:
         heard = " ".join(turn.heard)
         return self._echoes(turn, heard) or self._only_read_out(turn, heard)
 
-    def _echoes(self, turn: _Turn, words: str) -> bool:
-        return turn.near_playback and vd.echoes(words, turn.local_words, self._heard_from_app(turn))
+    def _echoes(self, turn: _Turn, words: str, ended_too: bool = False) -> bool:
+        return turn.near_playback and vd.echoes(words, turn.local_words, self._heard_from_app(turn, ended_too))
 
     def _only_echo(self, turn: _Turn) -> bool:
         """Whether it is the app's echo and nothing of the user's is lost with it."""
@@ -3821,7 +3828,9 @@ class LiveVoice:
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
                         queued=self._can_take_back(turn), starting=self._starting(),
                         paused_at_start=turn.paused_at_start,
-                        echo=self._echo(turn), overtaken=turn is not self._turn,
+                        # When a reply ended is an estimate: no later echo of it allows a step, goes on or takes back.
+                        echo=self._echo(turn) or self._echoes(turn, " ".join(turn.heard), ended_too=True),
+                        overtaken=turn is not self._turn,
                         unfinished=getattr(self._backend, "transcript_in_pieces", False)
                         and not vd.heard_out(" ".join(turn.heard) or turn.local_words, turn.local_words, turn.speech_s,
                                              self._writes_kanji()),

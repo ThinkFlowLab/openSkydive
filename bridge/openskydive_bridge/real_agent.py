@@ -5,6 +5,7 @@ wiring: every decision lives in a module that is tested without it.
 """
 
 import asyncio
+import concurrent.futures
 import contextvars
 import json
 import logging
@@ -18,6 +19,7 @@ from .code_check import KNOWN, check
 from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Aim, Bindings, resolve
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
+from .driver_connection import FORGET, RESET_TOOL, kept
 from .driver_options import background_input
 from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ,
                         WINDOW_FOR_KEYS, IdLedger, names_a_window, one_app, plan_app, shows_window)
@@ -40,6 +42,7 @@ from .plan_access import PlanAccess
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
 from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
+from .read_ahead import read_ahead, read_answers_ahead
 from .restart import Refresher, with_apps
 from .point_labels import GivenPictures, PointLabels, Seen, to_ask_about
 from .screen_text import recognizer
@@ -51,8 +54,6 @@ from .undo_recording import Recording
 GATED_TOOL = "computer_use"
 MAX_NUMBERS = 100_000  # element numbers of one driver session, about 20 MB (400,000 took 80 MB): the next task gets a new one
 DENIED = "permission denied"  # the macOS helper's error ends so: "screen recording permission denied"
-FORGET = "_forget"  # the argument of a computer_use call with no code that tells the driver what to forget (its patch 0057)
-RESET_TOOL = "computer_use_reset"  # the driver's own tool: kills the worker running code
 KEYLESS = "not-needed"
 NOT_INSTALLED = Message("failed.notInstalled")
 # With no outputs of its own, openJiuwen's records reach only the root logger and the scrubbed stderr.
@@ -66,6 +67,13 @@ CHECK_FAILED = "Not run: openSkydive could not check this step. Write it another
 BASELINE = "_baseline"
 # The argument that gives the driver the lines the person agreed to have pasted into a terminal (patch 0047).
 AGREED_PASTE = "_agreed_paste"
+# The argument that lets the driver press keys on the person's keyboard for a Windows app in front (patch 0069).
+FRONT_KEYS = "_front_keys"
+# The argument that tells the driver how many milliseconds the first look's reads may go on collecting (patch 0072).
+READ_WITHIN = "_read_within"
+READ_RESERVE = 2.0  # seconds of the first look's time kept for checking, writing out and returning what was read
+# Patch 0071 refuses the shortcuts listed by the bridge at dispatch.
+ASK_FIRST = "_ask_first"
 # Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
 # readback, an open that is the whole request): the call is not marked (patch 0009).
 _FOR_THE_BRIDGE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_the_bridge", default=False)
@@ -81,6 +89,7 @@ class _Preparing:
 
     def __init__(self, left: float):
         self.left = left
+        self.until = time.monotonic() + left
         self.cut = False
 
 
@@ -128,7 +137,8 @@ class RealAgent:
         self._carried: tuple[str, float, tuple[dict, dict]] | None = None
         self._clock = time.monotonic
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
-        self._warmth = Warmth(self._worker, lambda: self._runs > 0)  # connected before a task (driver_warm.py)
+        # Connected before a task (driver_warm.py), one that still waits for the agent's build included.
+        self._warmth = Warmth(self._worker, lambda: self._runs > 0 and self._agent is not None)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
         # The driver session is the ledger's: counted up at each reset of the worker (a pause, a stop and a call cut at
         # its limit all reset it through ``Worker.reset``), after which the driver numbers the elements anew. A driver
@@ -141,8 +151,15 @@ class RealAgent:
         self._bindings = Bindings()  # the app handles earlier calls left in the worker (app_bindings.py)
         self._denied = False  # macOS denied the driver a permission in this task
         self._takes_agreed: bool | None = None  # whether the driver has patch 0047
+        self._takes_front: bool | None = None  # whether the driver has patch 0069
+        self._takes_read_within: bool | None = None  # whether the driver has patch 0072's limit on collecting
         self._baseline: bool | None = None  # whether the driver keeps what the model saw of each element (patch 0009)
         self._toolkit = None
+        # The driver connection made beside the agent's build (``_begin_early``), until the agent has it: what its maker
+        # leaves, and the connection once it started.
+        self._early: concurrent.futures.Future | None = None
+        self._early_connection: Any = None
+        self._dropping: asyncio.Future | None = None  # the close of one that no agent took
         self._driver: int | None = None  # the identity of the driver connection's session, as last seen
         self._self_reset = False  # whether the connection was last seen about to reset its worker by itself
 
@@ -176,13 +193,17 @@ class RealAgent:
             try:
                 await self._warmth.ready(lambda event, **fields: self._mark(event, **fields))
                 if self._refresher is not None and self._gives_apps():
-                    hint = self._hints.take(self._asked_for()) if open_first.enabled(self._env) else None
+                    words = self._asked_for()
+                    hint = self._hints.take(words) if open_first.enabled(self._env) else None
                     named = "none" if hint is None else "given"
+                    if hint is None and open_first.enabled(self._env) and (hint := open_first.typed(words)):
+                        named = "typed"
                     if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
                         # Opens only in a run that acts on apps (Act mode), as the session says.
                         hint, named = None, "none" if hint is None else "not_used"
                     # Under the watch above: the listing waits in may_look while the run is paused.
-                    listing = await (self._refresher.opening(closed=hint.app) if hint else self._refresher.opening())
+                    listing = await (self._refresher.opening(closed=hint.app)
+                                     if hint and not open_first.is_place(hint.app) else self._refresher.opening())
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     old_numbers = sys.platform == "win32" and self.ledger.only_old_numbers()  # before the look adds new ones
                     if self._offers_look:
@@ -259,7 +280,8 @@ class RealAgent:
         given: the run ends with no model call (``_opened_only``).
 
         The run log's ``first_look`` line says what was chosen from, in counts and fixed words only, never a name or
-        the user's words: ``hint`` (``hinted``: the ear named an app to open or not, or this run does not use it),
+        the user's words: ``hint`` (``hinted``: the ear named an app to open or not, the words alone did, or this run
+        does not use it),
         ``windowed`` and ``named`` (the running apps with a window, and those the request
         names as they are written), ``closed`` and
         ``open`` (with a hint: the closed apps listed, those of a longer name included, and what
@@ -268,8 +290,11 @@ class RealAgent:
         request = self._asked_for()
         apps = running_apps(listing) if listing else []
         closed = getattr(self._refresher, "closed_apps", [])
-        opening, verdict = (open_first.open_or_why(hint.app, request, apps, closed)
-                            if hint is not None and request else (None, "not_asked"))
+        if hint is not None and open_first.is_place(hint.app):
+            opening, verdict = hint.app, "place"  # one of a fixed list, so there is no name to look for in the words
+        else:
+            opening, verdict = (open_first.open_or_why(hint.app, request, apps, closed)
+                                if hint is not None and request else (None, "not_asked"))
         named = named_apps(apps, request) if request else []
         app = opening or (named[0] if len(named) == 1 else None)
         if app is None and not named and hint is not None and request:
@@ -292,7 +317,7 @@ class RealAgent:
             self._mark("first_look", ok=None, why="no_time", request=True, **seen)
             return None
         self.ledger.new_task()
-        code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
+        code, title = look_code(app), f"{'Open' if opening else 'Read'} {open_first.called(app)}"
         started = time.monotonic()
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
                             self._offers_plan)
@@ -318,7 +343,7 @@ class RealAgent:
         if opening and content.strip():
             note = (open_first.OPENED_NOTE if opened else open_first.NO_WINDOW_NOTE if ok else
                     open_first.UNFINISHED_NOTE)
-            content += note.format(app=app)
+            content += open_first.noted(note, app)
         if opening and opened and hint.only:
             self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
@@ -389,19 +414,91 @@ class RealAgent:
         if self._agent is not None:
             return self._agent
         self.warm()
+        self._warmth.warm(CONNECT_ONLY)  # for this run, meanwhile
         return await asyncio.shield(self._building)
 
     def warm(self) -> None:
         """Start the build now unless an agent is built or being built. It looks at nothing on screen and acts on
-        nothing. A build that fails is tried again by the next run."""
+        nothing. A build that fails is tried again by the next run. On Windows the driver connection starts beside it."""
         if self._agent is None and self._building is None:
+            self._warmth.expect()
+            self._begin_early()
             self._building = asyncio.ensure_future(asyncio.to_thread(self._build))
             self._building.add_done_callback(self._build_ended)
 
-    def warm_driver(self) -> bool:
+    def _begin_early(self) -> None:
+        """Start the driver connection beside the build (Windows). Most of the build is loading openJiuwen, which the
+        connection does not need: 5.7 s, and only after it came the driver's 2.7 s, so a task given in the first seconds
+        waited 3 s to list the apps (Windows 10, 2026-12-27). It starts the driver's local server, as
+        ``_connect_driver`` does later elsewhere, and the agent takes this same connection (``_take_connection``)."""
+        if self._warmth.platform != "win32" or self._early is not None:
+            return
+        early = self._early = concurrent.futures.Future()
+        asyncio.get_running_loop().run_in_executor(None, _make, early, self._new_connection)
+        asyncio.ensure_future(self._start_early(early)).add_done_callback(_connect_failed)
+
+    def _new_connection(self) -> Any:
+        """A driver connection with the agent's configuration, not started yet; made in a worker thread."""
+        try:
+            from computer_use_agent.connection import McpConnection
+        except ModuleNotFoundError as error:
+            raise AgentFailed(NOT_INSTALLED) from error
+        driver_patches.require()
+        return kept(McpConnection(self._config().mcp_config()))
+
+    async def _start_early(self, early: concurrent.futures.Future) -> None:
+        try:
+            connection = await asyncio.wrap_future(early)
+            if self._early is not early:
+                return  # the build ended first, and starts it (``_build_ended``); or it was dropped
+            await connection.start()
+        except Exception:
+            if self._early is early:
+                self._early = None  # a build that has not taken it makes its own
+            raise
+        if self._early is early:
+            self._early_connection = connection
+            self._use_driver()
+            self._warmth.catch_up()
+
+    def _take_connection(self, toolkit: Any) -> None:
+        """Give the agent's toolkit the connection made beside its build, if there is one: never two drivers."""
+        early = self._early
+        if early is None:
+            return
+        try:
+            toolkit.connection = early.result()  # in the build's thread
+        except Exception:  # noqa: BLE001 - the toolkit keeps its own, whose start meets the failure again
+            return
+
+    def _drop_early(self) -> None:
+        """The build failed: the connection made beside it is closed, and the next build makes another."""
+        early, self._early, self._early_connection = self._early, None, None
+        self._warmth.use(None)
+        if early is None:
+            return
+        self._worker.set_reset(None)
+        self._worker.set_forget(None)
+        self._dropping = asyncio.ensure_future(self._close_early(early))
+        self._dropping.add_done_callback(_close_failed)
+
+    async def _close_early(self, early: concurrent.futures.Future) -> None:
+        try:
+            connection = await asyncio.wrap_future(early)
+        except Exception:  # noqa: BLE001 - none was made: ``_start_early`` said so
+            return
+        await connection.close()
+
+    def _connection(self) -> Any:
+        """The driver connection: the agent's, or the one started before it."""
+        early = self._early_connection
+        return early if early is not None else getattr(self._toolkit, "connection", None)
+
+    def warm_driver(self, allowed: Callable[[], bool] = lambda: True) -> bool:
         """The user starts to speak with no task going: on Windows, start the driver's worker and connect it, for the task
-        they may say (driver_warm.py). It reads nothing on screen and acts on nothing. Whether it started to."""
-        return self._warmth.warm(CONNECT_ONLY)
+        they may say (driver_warm.py). It reads nothing on screen and acts on nothing. ``allowed`` as in ``get_ready``.
+        Whether it started to, or will once the driver is there."""
+        return self._warmth.warm(CONNECT_ONLY, allowed)
 
     def get_ready(self, allowed: Callable[[], bool] = lambda: True) -> bool:
         """The user opens the bar with no task going: as ``warm_driver``, and the apps are listed once, for the driver's
@@ -413,13 +510,17 @@ class RealAgent:
         # The error is taken here too: a run stopped during the build no longer waits for it.
         if not building.cancelled() and building.exception() is None:
             self._agent = building.result()
+            self._early = self._early_connection = None  # the agent's own now
             self._connect_driver()
+            self._warmth.catch_up()
+        else:
+            self._drop_early()
 
     def _connect_driver(self) -> None:
-        """Start the driver connection now that the agent is built (``warm``, when the bridge starts), instead of at the
-        first task's first call: on the Mac that task listed the apps in 0.70 s against 0.46 s for later ones, the
-        difference being the driver's server starting (run logs, 2026-12-22). Starting it reads nothing and acts on
-        nothing: it starts the driver's local server and asks it for its tools. A failure is left to the first call,
+        """Start the driver connection now that the agent is built (``warm``, when the bridge starts), unless it started
+        beside the build (``_begin_early``), instead of at the first task's first call: on the Mac that task listed the
+        apps in 0.70 s against 0.46 s for later ones, the difference being the driver's server starting (run logs,
+        2026-12-22). Starting it reads nothing and acts on nothing: it starts the driver's local server and asks it for its tools. A failure is left to the first call,
         which meets it again and tells the model as before."""
         start = getattr(getattr(self._toolkit, "connection", None), "start", None)
         if callable(start):
@@ -463,6 +564,35 @@ class RealAgent:
             self._takes_agreed = driver_patches.offers_agreed_paste()
         return {**inputs, AGREED_PASTE: text} if self._takes_agreed else inputs
 
+    def _with_front_keys(self, inputs: Any, code: object) -> Any:
+        """The call, saying that the driver may press an app's keys on the person's keyboard, where the task's mode
+        allows that (patch 0069). Without the word it sends them to the app's window."""
+        allowed = getattr(self._authorize, "front_keys", None)
+        if allowed is None or not isinstance(code, str) or not allowed(code):
+            return inputs
+        if self._takes_front is None:
+            self._takes_front = driver_patches.offers_front_keys()
+        return {**inputs, FRONT_KEYS: True} if self._takes_front else inputs
+
+    def _with_read_within(self, inputs: Any, preparing: "_Preparing") -> Any:
+        """The first look, saying how long it may collect (patch 0072): a window with much in it then comes back in time
+        with what was read and the driver's note that the rest is unread. Without the word the limit cuts the call, which
+        loses what was read, and the driver's worker with it."""
+        if self._takes_read_within is None:
+            self._takes_read_within = driver_patches.offers_read_within()
+        if not self._takes_read_within:
+            return inputs
+        return {**inputs, READ_WITHIN: max(0, int((preparing.until - READ_RESERVE - time.monotonic()) * 1000))}
+
+    def _driver_inputs(self, inputs: Any, code: object, preparing: "_Preparing | None") -> Any:
+        """The call as it is sent, with what the bridge tells the driver beside it."""
+        inputs = self._with_front_keys(self._with_agreed_paste(inputs, code), code)
+        not_asked = getattr(self._authorize, "not_asked", None)
+        chords = not_asked(code) if not_asked is not None and isinstance(code, str) else None
+        if chords is not None and isinstance(inputs, dict):
+            inputs = {**inputs, ASK_FIRST: chords}
+        return inputs if preparing is None else self._with_read_within(inputs, preparing)
+
     def _model_sees(self, code: str) -> bool:
         """Whether what this call of the model's returns goes to the model, as the driver returns it, when the call
         ends: only such a call is marked "model" (patch 0009)."""
@@ -476,6 +606,8 @@ class RealAgent:
             except asyncio.CancelledError:  # the close itself was cancelled: close the agent when it is built
                 building.add_done_callback(self._close_when_built)
                 raise
+        if self._dropping is not None:
+            await asyncio.gather(asyncio.shield(self._dropping), return_exceptions=True)
         self._warmth.use(None)
         agent, self._agent = self._agent, None
         if agent is not None:
@@ -517,6 +649,8 @@ class RealAgent:
         a call meets an app that restarted (restart.py): the toolkit's computer_use goes through its ``call``."""
         if toolkit is None or not hasattr(toolkit, "call") or not hasattr(toolkit, "connection"):
             return
+        self._take_connection(toolkit)
+        toolkit.connection = kept(toolkit.connection)
         authorize = lambda: self._authorize  # noqa: E731 - read at each listing: the run's own
         # The connection is looked up at each call: it is the toolkit's, which may replace it.
         self._refresher = Refresher(toolkit.call, lambda name, inputs: toolkit.connection.call(name, inputs),
@@ -524,15 +658,19 @@ class RealAgent:
         refreshed = self._refresher.call
         # The driver kills the worker running a call that was cut or stopped (code_loop.py): read at each reset.
         self._toolkit = toolkit
-        self._worker.set_reset(self._new_session(lambda: toolkit.connection.call(RESET_TOOL, {})))
-        self._worker.set_forget(lambda kinds: toolkit.connection.call(GATED_TOOL, {FORGET: list(kinds)}))
         toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
+        self._use_driver()
+
+    def _use_driver(self) -> None:
+        """What the bridge itself asks of the driver goes to ``_connection`` from here on."""
+        self._worker.set_reset(self._new_session(lambda: self._connection().call(RESET_TOOL, {})))
+        self._worker.set_forget(lambda kinds: self._connection().call(GATED_TOOL, {FORGET: list(kinds)}))
         self._warmth.use(self._connect_worker)
 
     async def _connect_worker(self, code: str) -> Any:
         """The driver's worker started and connected by one of driver_warm.py's codes: not a step, and no run's."""
         self._driver_renewed()
-        return await self._toolkit.connection.call(GATED_TOOL, {"title": CONNECT_TITLE, "code": code})
+        return await self._connection().call(GATED_TOOL, {"title": CONNECT_TITLE, "code": code})
 
     def _element_check(self) -> ElementCheck | None:
         """The check of what a call's elements show now (element_check), for the run going on: None between runs,
@@ -582,6 +720,7 @@ class RealAgent:
             return result
         text = "\n".join(getattr(block, "text", "") for block in getattr(result, "content", None) or []
                          if getattr(block, "type", "") == "text")
+        await read_ahead(text)
         self._note_denied(text)
         return Reply(not getattr(result, "isError", True), text)
 
@@ -614,12 +753,14 @@ class RealAgent:
 
     def _driver_renewed(self) -> None:
         """Count a new driver session for what does not go through ``Worker.reset``: the toolkit's connection replaced,
-        or its MCP session restarted, or the connection about to reset the worker by itself before this call (it does
-        after a cancelled call: computer_use_agent/connection.py ``_needs_reset``). Each counted once."""
-        connection = getattr(self._toolkit, "connection", None)
-        session = getattr(connection, "session", None)
-        if session is not None:
-            driver = hash((id(connection), id(session)))
+        or its server ended (``DriverConnection.seen``), or the connection about to reset the worker by itself before
+        this call (it does after a cancelled call: computer_use_agent/connection.py ``_needs_reset``). Each counted
+        once."""
+        connection = self._connection()
+        read_answers_ahead(connection)
+        seen, session = getattr(connection, "seen", None), getattr(connection, "session", None)
+        if seen is not None or session is not None:
+            driver = seen() if seen is not None else hash((id(connection), id(session)))
             if self._driver is not None and driver != self._driver:
                 self.session += 1
             self._driver = driver
@@ -636,9 +777,10 @@ class RealAgent:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
         if isinstance(inputs, dict):
-            # Only the bridge marks a call (patches 0009 and 0047): one of the model's own is dropped. A step of
-            # run_plan's is not marked: its result goes to the plan, not to the model.
-            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE, FORGET)}
+            # Only the bridge marks a call (patches 0009, 0047, 0069, 0071 and 0072): one of the model's own is dropped. A step
+            # of run_plan's is not marked: its result goes to the plan, not to the model.
+            inputs = {key: value for key, value in inputs.items()
+                      if key not in (BASELINE, AGREED_PASTE, FRONT_KEYS, ASK_FIRST, READ_WITHIN, FORGET)}
             if (not plan_step and not _FOR_THE_BRIDGE.get() and self._marks() and isinstance(code, str)
                     and self._model_sees(code)):
                 inputs[BASELINE] = "model"
@@ -661,7 +803,7 @@ class RealAgent:
         outcome = None
         try:
             outcome = await self._recorded(inputs, code, lambda: limited(
-                lambda: call(name, self._with_agreed_paste(inputs, code)),
+                lambda: call(name, self._driver_inputs(inputs, code, preparing)),
                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                 offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
                 prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))
@@ -938,6 +1080,14 @@ def with_prestart(config, env, platform: str = sys.platform):
     mcp = config.mcp_config()
     value = "worker" if platform == "win32" else "1"
     return dataclasses.replace(config, mcp=dataclasses.replace(mcp, env={**mcp.env, PRESTART: value}))
+
+
+def _make(made: concurrent.futures.Future, make: Callable[[], Any]) -> None:
+    """``make``'s result or its error, for the event loop and for the build's thread."""
+    try:
+        made.set_result(make())
+    except BaseException as error:  # noqa: BLE001 - whoever waits for it meets it
+        made.set_exception(error)
 
 
 def _connect_failed(starting: asyncio.Future) -> None:

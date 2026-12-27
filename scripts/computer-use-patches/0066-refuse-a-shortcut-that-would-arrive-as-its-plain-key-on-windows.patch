@@ -1,0 +1,429 @@
+What: on Windows a shortcut that cannot arrive whole is refused before anything is sent, with "Effect: none" and a text that
+  names another way. A window reads Ctrl, Alt and Shift from the key state of its thread's input queue, where the driver sets
+  them while it posts the key, also for the window in front (0065). It cannot do so while a key is held, a menu is open, the
+  mouse is captured or another window of the same program is in front. It then sent messages for Ctrl itself and answered
+  "dispatched", and the window took the plain key. With a key held, Chrome, Edge and Firefox in front did so 27 of 27 times:
+  ctrl+tab moved the focus to another control, ctrl+left moved the caret by one letter.
+  The messages for the modifiers themselves, and the class that kept them, are removed: nothing reaches them any more.
+Replacing text: where a field does not let the driver select its text, such as a password field, the driver presses Ctrl+A
+  itself. In the same case that arrived as a plain a, and the new text was added to the old one ("old" became "oldnew"). It is
+  refused now, and the driver goes on to set the value of the field, which replaces it. Without that route nothing is typed.
+Pasting: the driver's own Ctrl+V arrived as a plain v in that case. It is refused too. WM_PASTE is then sent to real edit
+  fields only, and to a console's own paste command. Chrome and Edge ignore WM_PASTE. Firefox answers it at once and reads the
+  clipboard later, when the person's own text is back on it, so that text was pasted. Elsewhere the call says that nothing was
+  pasted.
+Limits: Alt+Up no longer closes an open combo box of Windows, which read Alt from the message while it had captured the mouse.
+Default behaviour changed: yes, as above. What did not work fails instead of saying that it was sent.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0065)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it has no window-directed keyboard on Windows)
+Upstream: TODO
+Remove when: the driver itself refuses a shortcut whose modifiers it cannot set.
+Test: tests/native/windows (WindowKeyboardTests, WindowPasteTests). DirectedPair, which asks for the decision, is not in that
+  project: openSkydive's qa/live/browser_keys.py fails on a Windows desktop without that call.
+
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 32cac9a..1cd31b4 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -28,7 +28,6 @@ namespace ComputerUse.Windows
+         readonly bool key, queued, held, wheel;
+         bool localEntry, skipBorrow;
+         readonly bool accelerator;
+-        DirectedModifiers keyEdges;
+         internal bool AcceleratorPosted { get; private set; }
+         internal string ModifierDelivery { get; private set; }
+         Native.POINT start;
+@@ -554,71 +553,33 @@ namespace ComputerUse.Windows
+             if (NativeDesktopEvents.PendingMove == transfer) NativeDesktopEvents.PendingMove = null;
+             transfer = null;
+         }
+-        [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint key, uint mode);
+-
+-        void Modifier(int code, bool release, int timeout)
+-        {
+-            Check(original);
+-            int scan = (int)(MapVirtualKeyW((uint)code, 4) & 255);
+-            bool system = code == 18 && QueueModifiers.SystemKey(modifiers);
+-            int data = 1 | scan << 16 | (code == 91 ? 1 << 24 : 0);
+-            if (release) data |= unchecked((int)0xc0000000);
+-            Emit(original, (system ? 0x104u : 0x100u) + (release ? 1u : 0u), code, new IntPtr(data), timeout);
+-        }
+-
+-        void EndModifiers()
+-        {
+-            if (keyEdges != null)
+-                keyEdges.Release(code => Modifier(code, true, 100));
+-        }
+ 
+         void Key(bool release, int timeout)
+         {
+             uint message = release ? up : down;
+             int bits = release ? data | unchecked((int)0xc0000000) : data;
+-            try
++            if (!release && modifiers != 0)
+             {
+-                if (!release && modifiers != 0)
+-                {
+-                    if (Borrowed)
+-                    {
+-                        ModifierDelivery = "SetKeyboardState";
+-                        AcceleratorPosted = accelerator && !Pasting;
+-                    }
+-                    else
+-                    {
+-                        // No queue association. Send modifier edges to the
+-                        // original procedure, never an unmodified CHAR. The
+-                        // receiver's key-state queries are not guaranteed.
+-                        ModifierDelivery = "Directed modifier messages (queue state unavailable)";
+-                        keyEdges = new DirectedModifiers(modifiers);
+-                        pressed = false;
+-                        keyEdges.Press(code => Native.GetForegroundWindow() == root.Handle &&
+-                            DirectedQueueState.PhysicalKeyDown(code), code => Modifier(code, false, Math.Min(80, timeout)));
+-                        CheckOwnership();
+-                        Check(original);
+-                        pressed = true;
+-                    }
+-                }
+-                if (!queued && !AcceleratorPosted)
+-                    Emit(original, message, value, new IntPtr(bits), timeout);
+-                else if (!PostMessage(original.Handle, message, new IntPtr(value), new IntPtr(bits)))
+-                {
+-                    int error = Marshal.GetLastWin32Error();
+-                    if (!release) pressed = false;
+-                    throw new DirectedNotSent("input_unavailable", "the original key queue rejected the message (Win32 " + error + ")");
+-                }
+-                else if (AcceleratorPosted)
+-                {
+-                    // TranslateAccelerator runs in the application's message
+-                    // loop. Keep the projected modifiers across a pump turn.
+-                    // A returned WM_NULL does not prove command consumption.
+-                    int wait = Math.Min(timeout, release ? 12 : 38);
+-                    if (wait > 0) Thread.Sleep(wait);
+-                    Responsive(original, Math.Min(30, timeout - wait));
+-                }
++                ModifierDelivery = "SetKeyboardState";
++                AcceleratorPosted = accelerator && !Pasting;
++            }
++            if (!queued && !AcceleratorPosted)
++                Emit(original, message, value, new IntPtr(bits), timeout);
++            else if (!PostMessage(original.Handle, message, new IntPtr(value), new IntPtr(bits)))
++            {
++                int error = Marshal.GetLastWin32Error();
++                if (!release) pressed = false;
++                throw new DirectedNotSent("input_unavailable", "the original key queue rejected the message (Win32 " + error + ")");
++            }
++            else if (AcceleratorPosted)
++            {
++                // TranslateAccelerator runs in the application's message
++                // loop. Keep the projected modifiers across a pump turn.
++                // A returned WM_NULL does not prove command consumption.
++                int wait = Math.Min(timeout, release ? 12 : 38);
++                if (wait > 0) Thread.Sleep(wait);
++                Responsive(original, Math.Min(30, timeout - wait));
+             }
+-            finally { if (release) EndModifiers(); }
+         }
+ 
+         int StateKey { get { return wheel ? 0 : key ? value : value == 16 ? 4 : value; } }
+@@ -928,7 +889,11 @@ namespace ComputerUse.Windows
+                 }
+                 PrepareState(first, end, limit);
+                 Validate();
+-                if (first) entering(this);
++                if (first)
++                {
++                    QueueModifiers.RequireDelivery(modifiers, Borrowed);
++                    entering(this);
++                }
+                 if (TakenOver) throw new InputTakenOver();
+                 timeout = limit.Remaining(NativeDragSession.Uptime, timeout);
+                 if (end) closed = true; // never retry an uncertain KEYUP
+@@ -1113,7 +1078,6 @@ namespace ComputerUse.Windows
+                 {
+                     try
+                     {
+-                        EndModifiers();
+                         if (state != null)
+                         {
+                             if (CaptureUnknown) state.PreserveCapture();
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index ddd0cb0..9722a0d 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -363,11 +363,7 @@ namespace ComputerUse.Windows
+             bool down = false;
+             try
+             {
+-                receiver.Send(select.DownMessage, select.Code, select.Data, () => receiver.CheckRecipient(r), () => {
+-                    r.Check();
+-                    op.CheckOwnership();
+-                    return (int)Math.Max(1, Math.Min(MessageBudgetMs, r.Deadline - Wire.Now));
+-                }, false, () => { down = true; entered(); });
++                SendSelectDown(receiver, op, r, select, () => { down = true; entered(); });
+             }
+             finally
+             {
+@@ -383,6 +379,25 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // A refusal here is about the old text. Any other route to replace it stays open.
++        static void SendSelectDown(INativeWindowKeyboardReceiver receiver, NativeWriteOperation op, Request r,
++                                   NativeWindowKey select, Action entered)
++        {
++            try
++            {
++                receiver.Send(select.DownMessage, select.Code, select.Data, () => receiver.CheckRecipient(r), () => {
++                    r.Check();
++                    op.CheckOwnership();
++                    return (int)Math.Max(1, Math.Min(MessageBudgetMs, r.Deadline - Wire.Now));
++                }, false, entered);
++            }
++            catch (DirectedNotSent error)
++            {
++                throw new DirectedNotSent(error.Code, "the old text could not be selected, so nothing was typed; try again, or empty " +
++                    "the field first, for example with BackSpace, and use type_text without replace");
++            }
++        }
++
+         internal static void Execute(NativeWriteOperation op, NativeInputContract contract, Request r,
+                                      Dictionary<string, object> result, List<string> preparation,
+                                      NativePaste.Directed paste = null)
+diff --git a/os_adapter/windows/Sources/Control/NativePaste.cs b/os_adapter/windows/Sources/Control/NativePaste.cs
+index 819b6b7..3e21739 100644
+--- a/os_adapter/windows/Sources/Control/NativePaste.cs
++++ b/os_adapter/windows/Sources/Control/NativePaste.cs
+@@ -113,6 +113,12 @@ namespace ComputerUse.Windows
+             return false;
+         }
+ 
++        static Failure NoPaste()
++        {
++            return new Failure("input_unavailable", "this window takes no paste now, for example because a key is held down or the " +
++                               "clipboard has just changed, so nothing was pasted; try again, or use type_text for this text");
++        }
++
+         internal static void SendDirected(INativeClipboardProvider clipboard, NativeWriteOperation operation,
+                                           NativeInputContract contract, Request r, Dictionary<string, object> result,
+                                           List<string> preparation)
+@@ -130,6 +136,9 @@ namespace ComputerUse.Windows
+             if (editor == null)
+                 throw new Failure("input_unavailable", "this receiver has no addressed paste operation");
+             var transfer = new Directed(clipboard, operation, receiver, editor, text, r);
++            // Other windows answer WM_PASTE at once, and ignore it or read the clipboard when the person's text is back on it.
++            bool takesMessage = editor.EditPaste || !operation.DirectedInput;
++            if (transfer.Key == null && !takesMessage && contract.PasteCommand == null) throw NoPaste();
+             if (transfer.Key != null)
+             {
+                 var activation = receiver as INativeWindowActivation;
+@@ -152,7 +161,11 @@ namespace ComputerUse.Windows
+                     // optimization leaves the ordinary message available.
+                     transfer.Prepare();
+                     check = transfer.Check;
+-                    if (!menu.Current()) menu = null;
++                    if (!menu.Current())
++                    {
++                        if (!takesMessage) throw NoPaste();
++                        menu = null;
++                    }
+                     else mechanism = "WM_SYSCOMMAND(Paste)";
+                 }
+                 receiver.Send(menu == null ? 0x0302u : 0x0112u, menu == null ? 0 : menu.Id, 0, check,
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/DirectedModifiers.cs b/os_adapter/windows/Sources/Control/VirtualInput/DirectedModifiers.cs
+deleted file mode 100644
+index 26b822c..0000000
+--- a/os_adapter/windows/Sources/Control/VirtualInput/DirectedModifiers.cs
++++ /dev/null
+@@ -1,45 +0,0 @@
+-// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+-
+-using System;
+-using System.Collections.Generic;
+-
+-namespace ComputerUse.Windows
+-{
+-    // Some queues cannot expose a private keyboard table. A synchronous
+-    // receiver can still process the full message sequence. This separate
+-    // journal owns only the edges it submitted, including an uncertain DOWN.
+-    internal sealed class DirectedModifiers
+-    {
+-        readonly Stack<int> held = new Stack<int>();
+-        readonly int mask;
+-
+-        internal DirectedModifiers(int mask) { this.mask = mask; }
+-
+-        internal void Press(Func<int, bool> borrowed, Action<int> send)
+-        {
+-            PressIf(QueueModifiers.Control, 17, borrowed, send);
+-            PressIf(QueueModifiers.Shift, 16, borrowed, send);
+-            PressIf(QueueModifiers.Alt, 18, borrowed, send);
+-            PressIf(QueueModifiers.Super, 91, borrowed, send);
+-        }
+-
+-        void PressIf(int flag, int code, Func<int, bool> borrowed, Action<int> send)
+-        {
+-            if ((mask & flag) == 0 || borrowed(code)) return;
+-            held.Push(code);
+-            send(code);
+-        }
+-
+-        internal void Release(Action<int> send)
+-        {
+-            Exception failure = null;
+-            while (held.Count != 0)
+-            {
+-                int key = held.Pop();
+-                try { send(key); }
+-                catch (Exception error) { if (failure == null) failure = error; }
+-            }
+-            if (failure != null) throw failure;
+-        }
+-    }
+-}
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/QueueModifiers.cs b/os_adapter/windows/Sources/Control/VirtualInput/QueueModifiers.cs
+index d9a0ea6..aef6195 100644
+--- a/os_adapter/windows/Sources/Control/VirtualInput/QueueModifiers.cs
++++ b/os_adapter/windows/Sources/Control/VirtualInput/QueueModifiers.cs
+@@ -40,6 +40,16 @@ namespace ComputerUse.Windows
+             return changed;
+         }
+ 
++        internal const string Undelivered = "this window cannot receive Ctrl, Alt, Shift or Win now, for example because a key is held " +
++            "down, a menu is open or another window of its program is in front, so the shortcut was not sent; try again, click the " +
++            "control that does the same, or use type_text for capital letters";
++
++        // A window reads these keys from its queue. Without them the chord would arrive as its plain key.
++        internal static void RequireDelivery(int mask, bool projected)
++        {
++            if (mask != 0 && !projected) throw new DirectedNotSent("input_unavailable", Undelivered);
++        }
++
+         // Only release the high bits this chord set. A user who took over
+         // during DOWN may now physically own one of the same keys.
+         internal static void Release(byte[] state, int mask, Func<int, bool> held)
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index 20d8f7d..f9adca1 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -151,6 +151,8 @@ namespace ComputerUse.Windows
+             }
+             reserved = key;
+         }
++        bool undelivered;
++        string refusal;
+         int tabPreparations, focusReturns;
+         bool navigationField, synchronousNavigation;
+         public Action PrepareTabNavigation(NativeWindowKey key, Request r, KeyboardPreparation trace)
+@@ -358,18 +360,16 @@ namespace ComputerUse.Windows
+                 catch (Failure e) { blocked = e.Code == "input_unavailable"; }
+                 Check(blocked);
+             }
+-            var fallback = new DirectedModifiers(QueueModifiers.Control | QueueModifiers.Shift | QueueModifiers.Alt);
+-            var edges = new List<int>();
+-            fallback.Press(k => false, k => edges.Add(k));
+-            try { fallback.Release(k => { edges.Add(-k); if (k == 18) throw new TimeoutException(); }); }
+-            catch (TimeoutException) { }
+-            fallback.Release(k => edges.Add(-k));
+-            Check(edges.SequenceEqual(new[] { 17, 16, 18, -18, -16, -17 }));
+-            var projected = new DirectedModifiers(QueueModifiers.Control | QueueModifiers.Super);
+-            edges.Clear();
+-            projected.Press(k => k == 17, k => edges.Add(k));
+-            projected.Release(k => edges.Add(-k));
+-            Check(edges.SequenceEqual(new[] { 91, -91 }));
++            for (int mask = 0; mask <= 15; mask++)
++                foreach (bool projected in new[] { true, false })
++                {
++                    DirectedNotSent refused = null;
++                    try { QueueModifiers.RequireDelivery(mask, projected); }
++                    catch (DirectedNotSent e) { refused = e; }
++                    Check((refused != null) == (mask != 0 && !projected));
++                    Check(refused == null || refused.Code == "input_unavailable" && refused.Message.Contains("was not sent") &&
++                          refused.Message.Contains("click the control") && refused.Message.Contains("type_text"));
++                }
+             // Association can copy generic and left/right modifier bits
+             // from the covering thread. Preserve every toggle, CapsLock,
+             // the mouse, unrelated keys and the primary key.
+@@ -805,6 +805,12 @@ namespace ComputerUse.Windows
+                 kept.Expect(0x100, 0x101);
+                 Check(kept.opened == kept.closed);
+ 
++                var refused = new WindowKeyboardTests { activation = "range", fullSelection = false, undelivered = true };
++                refused.Dispatch("replace", text);
++                refused.Expect();
++                Check(refused.opened == refused.closed && refused.refusal.Contains("nothing was typed") &&
++                      refused.refusal != QueueModifiers.Undelivered);
++
+                 var selected = new WindowKeyboardTests { activation = "range", fullSelection = false, allSelected = true };
+                 selected.Dispatch("replace", text);
+                 Check(selected.messages.Count == 4);
+@@ -1038,7 +1044,9 @@ namespace ComputerUse.Windows
+             try { NativeWindowKeyboard.Execute(op, contract, request, result, new List<string>()); }
+             catch (Failure error)
+             {
+-                Check(rejectReservation && error.Code == "input_unavailable" && error.Message == "reservation failed" ||
++                refusal = error is DirectedNotSent ? error.Message : null;
++                Check(undelivered && refusal != null ||
++                      rejectReservation && error.Code == "input_unavailable" && error.Message == "reservation failed" ||
+                       cancel != null && error.Code == "cancelled" ||
+                       (changeDocumentAfter >= 0 || switched) && error.Code == "stale_target" ||
+                       probeAfter >= 0 && error is InputProbeUnavailable ||
+@@ -1117,6 +1125,7 @@ namespace ComputerUse.Windows
+             validate();
+             if (values.Count == handoffDuringChecks) changedOwner = true;
+             Check(ready() > 0);
++            if (undelivered && message == 0x100) QueueModifiers.RequireDelivery(reserved.Modifiers, false);
+             if (rejectQueue && queuedMessage) throw new DirectedNotSent("input_unavailable", "queue rejected DOWN");
+             entering();
+             messages.Add(message);
+diff --git a/tests/native/windows/WindowPasteTests.cs b/tests/native/windows/WindowPasteTests.cs
+index 2fa5392..3fecd21 100644
+--- a/tests/native/windows/WindowPasteTests.cs
++++ b/tests/native/windows/WindowPasteTests.cs
+@@ -47,7 +47,7 @@ namespace ComputerUse.Windows
+                 NativePasteCommand.Matches("Paste") ||
+                 NativePasteCommand.Matches("Delete\tCtrl+V"))
+                 throw new Exception("a paste command needs a matching verb and key binding");
+-            foreach (var mode in new[] { "success", "unconfirmed", "removed", "reader", "occupied", "replaced", "changedAfterReader", "busy", "changed", "loss", "timeout", "cancelled", "cleanup", "empty", "closed", "publish", "startup", "dispose", "menu", "withdrawn" })
++            foreach (var mode in new[] { "none", "noneWithdrawn", "success", "unconfirmed", "removed", "reader", "occupied", "replaced", "changedAfterReader", "busy", "changed", "loss", "timeout", "cancelled", "cleanup", "empty", "closed", "publish", "startup", "dispose", "menu", "withdrawn" })
+                 new WindowPasteTests { mode = mode }.Exercise();
+             foreach (var scenario in new[] { "paste", "reuse", "unreadable", "noProbe", "redirect", "lost", "interrupted",
+                                              "up", "unbound", "readerDenied", "preTimeout", "postTimeout" })
+@@ -56,7 +56,7 @@ namespace ComputerUse.Windows
+ 
+         void Check(bool ok) { if (!ok) throw new Exception("directed paste progress: " + mode + " " + String.Join(",", events)); }
+         bool document;
+-        public bool EditPaste { get { return !document; } }
++        public bool EditPaste { get { return !document && !mode.StartsWith("none"); } }
+         public bool RequiresActivation { get { return document; } }
+         public NativeWindowKey PasteKey(Request request)
+         {
+@@ -114,7 +114,7 @@ namespace ComputerUse.Windows
+                 { DispatchEvidence = mode == "occupied" || mode == "changedAfterReader" };
+             var request = new Request(CancellationToken.None, 2000, true);
+             var contract = new NativeInputContract { WindowKeyboard = this, Unit = "clipboard_paste" };
+-            if (mode == "menu" || mode == "withdrawn")
++            if (mode == "menu" || mode == "withdrawn" || mode == "noneWithdrawn")
+                 contract.PasteCommand = new NativePasteCommand(513, () => changed && mode == "menu");
+             var result = Wire.Obj("dispatch", "notDispatched");
+             try
+@@ -126,7 +126,9 @@ namespace ComputerUse.Windows
+             }
+             catch (Failure error)
+             {
+-                Check((mode == "busy" || mode == "replaced") && error.Code == "input_unavailable" ||
++                Check(mode.StartsWith("none") && error.Code == "input_unavailable" && error.Message.Contains("nothing was pasted") && error.Message.Contains("clipboard has just changed") &&
++                      error.Message.Contains("type_text") ||
++                      (mode == "busy" || mode == "replaced") && error.Code == "input_unavailable" ||
+                       (mode == "changed" || mode == "changedAfterReader") && error.Code == "input_unavailable" ||
+                       mode == "cancelled" && error.Code == "cancelled" ||
+                       (mode == "timeout" || mode == "removed") && error.Code == "execution_unknown" ||
+@@ -139,7 +141,7 @@ namespace ComputerUse.Windows
+                 mode == "menu" || mode == "withdrawn";
+             Check(events.Count(s => s == "paste") == (sent ? 1 : 0) && op.Dispatched == sent);
+             Check(Equals(result["dispatch"], !sent ? "notDispatched" : mode == "timeout" ? "unknown" : "dispatched"));
+-            if (mode == "empty") { Check(events.Count == 0); return; }
++            if (mode == "empty" || mode == "none") { Check(events.Count == 0); return; }
+             if (mode == "startup")
+             {
+                 Check(events.Count == 0 && op.Cleanup == "failed" && op.WorkerRetirementReason != null);

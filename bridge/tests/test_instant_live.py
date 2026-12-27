@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from tests import live_path  # noqa: F401 - makes qa/live importable
-from instant_commands import Step, Tab, Window, nothing, shows
+from instant_commands import STEPS, Step, Tab, Window, nothing, shows
 from instant_live import Clock, Film, Session, ending_in, lines_for, reply_to, say_all, told, warm_up
 
 ONE, TWO = Window(("a", "b"), Tab("One", width=900)), Window(("a", "b"), Tab("Two", width=900))
@@ -60,8 +60,8 @@ class FakeBrowser:
         return list(self._others.pop(0) if len(self._others) > 1 else self._others[0])
 
 
-def session(time: Time, bridge: FakeBridge, browser: FakeBrowser, log=lambda line: None, model=None) -> Session:
-    return Session(bridge, browser, model or SimpleNamespace(requests=[]), time.clock, log)
+def session(time: Time, bridge: FakeBridge, browser: FakeBrowser, log=lambda line: None, model=None, closes=True) -> Session:
+    return Session(bridge, browser, model or SimpleNamespace(requests=[]), time.clock, log, closes)
 
 
 @pytest.mark.parametrize("event, asks, reply", (
@@ -126,6 +126,26 @@ def test_a_small_window_of_chromes_is_closed_after_its_command():
     assert not hasattr(browser, "returned")
     said.say(Step("b", nothing, opens_a_bubble=True))
     assert browser.returned == 1
+
+
+def test_warm_up_returns_to_the_page_after_resetting_zoom() -> None:
+    time, browser = Time(), FakeBrowser(ONE)
+    warm_up(session(time, FakeBridge(time, [DONE]), browser))
+    assert browser.returned == 1
+
+
+@pytest.mark.parametrize("words", ["zoom in", "放大", "zoom out", "reset zoom", "缩小", "恢复默认大小"])
+def test_each_zoom_returns_to_the_page_before_the_next_command(words: str) -> None:
+    time, browser = Time(), FakeBrowser(ONE)
+    step = next(item for item in STEPS if item.words == words)
+    session(time, FakeBridge(time, [DONE]), browser).say(step)
+    assert browser.returned == 1
+
+
+def test_a_small_window_stays_where_openskydive_goes_past_it():
+    time, browser = Time(), FakeBrowser(ONE)
+    session(time, FakeBridge(time, [DONE]), browser, closes=False).say(Step("b", nothing, opens_a_bubble=True))
+    assert not hasattr(browser, "returned")
 
 
 def test_a_bridge_that_says_nothing_ends_after_forty_seconds():

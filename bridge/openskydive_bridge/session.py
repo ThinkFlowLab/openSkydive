@@ -21,10 +21,11 @@ from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
-from .foreground import Foreground, Shower
+from .foreground import BringsWindows, Foreground, Shower
 from .gate import Gate
 from .languages import language as picked_language
 from .messages import Message
+from .page_focus import PageFocus
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
@@ -32,8 +33,8 @@ from .openjiuwen_shapes import AgentFailed
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
-from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetReader
-from .instant_agent import InstantAgent
+from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
+from .instant_agent import InstantAgent, LeftToTheAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -179,6 +180,7 @@ class Session:
         bar: bool = False,
         instant: bool = False,
         instant_target: TargetReader | None = None,
+        instant_focus: PageFocus | None = None,
         run_log_folder: Path | None = None,
         on_instant_timing: Callable[[InstantTiming], None] | None = None,
         plan_access: PlanAccess | None = None,
@@ -267,6 +269,7 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant and driving is not None and instant_target is not None
         self._instant_target = instant_target
+        self._instant_focus = instant_focus
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
@@ -461,6 +464,7 @@ class Session:
             target = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
         except (TimeoutError, Exception):
             target = None
+        target = instant_mod.target_of(intent.command, target)
         lookup_ms = (time.perf_counter() - t_lookup) * 1000.0
         t_build = time.perf_counter()
         cached_binding: tuple[int, int] | None = None
@@ -495,6 +499,15 @@ class Session:
             return None
         return (step, lookup_ms, build_ms)
 
+    async def _ready_for(self, step: InstantStep, current: Target | None) -> str | None:
+        """Why the step may not go to the window found just before it, or None once that window is in front of its small one."""
+        changed = instant_mod.target_matches(step.target, current, self._scope)
+        if changed is not None or current.small_window is None:
+            return changed
+        meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(self._show, BringsWindows)
+        in_front = meant and await asyncio.to_thread(self._show.bring, current.window)
+        return None if in_front else LeftToTheAgent("done.notInFront")
+
     async def _run_instant(
         self,
         command: Command,
@@ -521,13 +534,13 @@ class Session:
                 return Message("done.windowUnread")
             if self._private:
                 return Message("done.privateNow")
-            return instant_mod.target_matches(step.target, current, self._scope)
+            return await self._ready_for(step, current)
 
         def save_binding(app_id: int, window_ref: int) -> None:
             if (
                 isinstance(self._scope, OneApp)
                 or self._private
-                or self._confirm_all
+                or any((self._confirm_all, step.target.mac_rows))
                 or self._mode != "act"
             ):
                 self._instant_cache = None
@@ -573,6 +586,7 @@ class Session:
             mode=self._mode,
             scope_kind="one_app" if isinstance(self._scope, OneApp) else "every_app",
             recheck_target=recheck,
+            focus=self._instant_focus,
             started_at=started_at,
             target_lookup_ms=target_lookup_ms,
             build_step_ms=build_step_ms,
@@ -977,19 +991,18 @@ class Session:
         )
 
     async def _get_ready(self, command: Command) -> None:
-        ready = getattr(self._agent, "get_ready", None)
-        self._prepare_driver((lambda: ready(self._may_prepare)) if callable(ready) else None)
+        self._prepare_driver(getattr(self._agent, "get_ready", None))
 
     def _warm_driver(self) -> bool:
         return self._prepare_driver(getattr(self._agent, "warm_driver", None))
 
-    def _prepare_driver(self, prepare: Callable[[], bool] | None) -> bool:
+    def _prepare_driver(self, prepare: Callable[[Callable[[], bool]], bool] | None) -> bool:
         """The user opens the bar or starts to speak: get the driver ready, with no task going and every app shared. A
         failure is left to the task, which connects at its own first call; it never ends the voice."""
         if self._running() or not self._may_prepare() or not callable(prepare):
             return False
         try:
-            return prepare() is True
+            return prepare(self._may_prepare) is True  # asked again just before it is done
         except Exception as error:  # noqa: BLE001
             log.info("Getting the driver ready failed: %s", type(error).__name__)
             return False

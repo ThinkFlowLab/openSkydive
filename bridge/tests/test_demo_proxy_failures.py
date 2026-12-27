@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -67,8 +68,8 @@ def wait_for(what: Callable[[], bool]) -> None:
 
 
 def logged(log: Path) -> dict:
-    wait_for(lambda: log.exists() and log.read_text().endswith("\n"))  # the file is there before its line
-    [line] = log.read_text().splitlines()
+    wait_for(lambda: log.exists() and log.read_text(encoding="utf-8").endswith("\n"))  # the file is there before its line
+    [line] = log.read_text(encoding="utf-8").splitlines()
     return json.loads(line)
 
 
@@ -143,13 +144,15 @@ def test_a_call_still_open_when_the_proxy_is_ended_is_logged(tmp_path):
     with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]
     with provider(HEAD, stays_open=True) as (address, came):
-        proxy = subprocess.Popen([sys.executable, model_proxy.__file__, str(port), str(log), "m"], stdout=subprocess.DEVNULL,
-                                 env={"DEMO_PROXY_TEST_UPSTREAM": address})
+        env = {"DEMO_PROXY_TEST_UPSTREAM": address}
+        if sys.platform == "win32":
+            env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]  # no sockets there without it
+        proxy = model_proxy.start(str(port), str(log), "m", stdout=subprocess.DEVNULL, env=env)
         try:
             wait_for(lambda: listens(port))
             threading.Thread(target=ask, args=(port,), daemon=True).start()
             assert came.wait(10)
-            proxy.terminate()
+            model_proxy.end(proxy)
             assert proxy.wait(10) == 0
         finally:
             proxy.kill()

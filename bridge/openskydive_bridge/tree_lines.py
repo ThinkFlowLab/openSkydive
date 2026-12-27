@@ -19,20 +19,20 @@ import re
 from bisect import bisect
 from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import chain, islice
 from typing import NamedTuple
 
 HEADING = r"[A-Za-z][A-Za-z ]*(?: \[(?P<role>[^\]\n]*)\])?: "  # "Region: ", "Toolbar: ", "Elements [button]: "
 MAX_SHARED = 5_000  # the most numbers read from one line's set ("5–7, 9")
+MAX_DIGITS = 20  # a longer row of digits is no element's number, and int() refuses one of thousands
 # A line's mark, its tabs, and the spaces that align its first cell: not the one before the bar of an empty first cell.
 LEAD = r"[+~]?(?: (?=\t))?(?P<tabs>\t*)(?:[ \t]*(?!\|))?"
 _START = re.compile(rf"{LEAD}(?:{HEADING} {{0,4}}(?:Entry: )?(?=\d+ ))?")
 _ROW = re.compile(r"[+~]?[ \t]*Row \d+(?:: |, .+? = (?=\d+ ))")
 _PAD = " {0,4}"  # the most the driver aligns a column by (render/geometric.rs compact_grid)
-_PART = re.compile(rf"{_PAD}(\d+) (?=\S)")
-_CELL = re.compile(rf"{_PAD}(?:(?!\d+ )(?:C\d+ |\(column unknown\) |\S.*? = ))?(\d+) (?=\S)")
-_RANGE = re.compile(r"(\d+)(?:–(\d+))?")
-_ITEM = re.compile(r"[+~]?[ \t]*Item \[element (\d+)\]: (?=\S)")
+_PART = re.compile(rf"{_PAD}(\d{{1,{MAX_DIGITS}}}) (?=\S)")
+_CELL = re.compile(rf"{_PAD}(?:(?!\d+ )(?:C\d+ |\(column unknown\) |\S.*? = ))?(\d{{1,{MAX_DIGITS}}}) (?=\S)")
+_RANGE = re.compile(rf"(?<!\d)(\d{{1,{MAX_DIGITS}}})(?!\d)(?:–(\d{{1,{MAX_DIGITS}}})(?!\d))?")
+_ITEM = re.compile(r"[+~]?[ \t]*Item \[element (\d{1,20})\]: (?=\S)")
 _ALIKE = re.compile(r"[+~]?[ \t]*Elements \[(.+)\]: ([\d–, ]*\d)")
 _SHARED_ROLE = re.compile(r"[+~]?[ \t]*Elements ([\d–, ]*\d) \[(.+)\]")
 _RECORDS = re.compile(r"(Visual records|Visible records|Records): (\S.*[^:\s])")
@@ -41,6 +41,22 @@ _NO_ROLE = re.compile(r"Actions|Content \d+")  # how the driver heads a column w
 _STATES = re.compile(r" \([^()]*\)$")
 _QUOTED = re.compile(r'(?<!\S)"(?:[^"\\]|\\.)*"')
 _BAR = re.compile(r" \| ")
+
+
+Span = tuple[int, int]  # the first and the last number of a run
+
+
+class Alike(NamedTuple):
+    """Elements that a line names together: "Elements [button Delete]: 5–7", "Elements 5–7 [container]"."""
+
+    words: str
+    spans: list[Span]  # in the line's order, MAX_SHARED numbers at most
+
+    def numbers(self) -> Iterator[int]:
+        return (number for first, last in self.spans for number in range(first, last + 1))
+
+    def __contains__(self, number: object) -> bool:
+        return any(first <= number <= last for first, last in self.spans)
 
 
 class Element(NamedTuple):
@@ -53,14 +69,20 @@ def starts_with_number(line: str) -> bool:
     return "0" <= line[:1] <= "9"
 
 
+def alike_on(line: str) -> Alike | None:
+    """The elements of a line that names several together and says of all of them the same. Such a line shows no other."""
+    alike = _ALIKE.fullmatch(line.rstrip())
+    return Alike(alike[1], _spans(alike[2])) if alike else None
+
+
 def elements_on(line: str) -> list[Element]:
-    """Every element a line of the tree shows, in order."""
+    """Every element a line of the tree shows, in order. Those that a line names together may be thousands, on each of many
+    lines: what goes through a whole tree looks at ``alike_on`` first."""
     line = line.rstrip()
     if starts_with_number(line):  # most lines, without their mark and tabs: no heading or row starts so
         return _in_parts(line + " ", 0, _PART)
-    alike = _ALIKE.fullmatch(line)
-    if alike:
-        return [Element(number, alike[1], None) for number in _numbers(alike[2])]
+    if alike := alike_on(line):
+        return [Element(number, alike.words, None) for number in alike.numbers()]
     # A row's last cells can be empty ("30 button Subtract   | "): the bar's space again, so that it still parts them.
     parted = line + " "
     item = _ITEM.match(line)
@@ -98,15 +120,36 @@ def columns_of(line: str) -> Columns | None:
     return Columns([_STATES.sub("", role[1]) if role else "" for role in roles], 2)
 
 
-def shared_roles(line: str) -> dict[int, str]:
+def by_themselves_on(line: str) -> list[Element]:
+    """The elements that a line does not only name together with others."""
+    return [] if alike_on(line) else elements_on(line)
+
+
+def words_on(line: str) -> list[str]:
+    """The words of each element on a line, once for those it names together."""
+    alike = alike_on(line)
+    if alike is None:
+        return [element.words for element in elements_on(line)]
+    return [alike.words] if alike.spans else []
+
+
+def shared_role(line: str) -> Alike | None:
     """The role a line gives to elements written without one further on: ``Elements 5–7 [container (clickable)]``."""
     shared = _SHARED_ROLE.fullmatch(line.rstrip())
-    return dict.fromkeys(_numbers(shared[1]), shared[2]) if shared else {}
+    return Alike(shared[2], _spans(shared[1])) if shared else None
 
 
-def _numbers(refs: str) -> list[int]:
-    ranges = (range(int(first), int(last or first) + 1) for first, last in _RANGE.findall(refs))
-    return list(islice(chain.from_iterable(ranges), MAX_SHARED))
+def _spans(refs: str) -> list[Span]:
+    spans, left = [], MAX_SHARED
+    for found in _RANGE.finditer(refs):
+        first = int(found[1])
+        last = min(int(found[2] or first), first + left - 1)
+        if last >= first:
+            spans.append((first, last))
+            left -= last - first + 1
+            if not left:
+                break
+    return spans
 
 
 def _in_parts(line: str, start: int, first: re.Pattern[str]) -> list[Element]:

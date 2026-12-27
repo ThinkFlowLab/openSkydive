@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from openskydive_bridge import element_labels
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
@@ -194,6 +195,15 @@ async def test_of_two_fields_with_the_same_name_the_one_with_the_text_is_meant()
 
 @pytest.mark.parametrize("desktop", [shop(Box("Name", "Ada", broken=True)), UndoDesktop({"Shop": []})], ids=["the field", "the window"])
 async def test_what_cannot_be_read_is_said_so(desktop):
+    async with bar(desktop, [kept()]) as said:
+        ended = await said.says()
+    assert (ended.type, words(ended), desktop.typed) == ("failed", 'Could not be read: "Name". Its window may be closed.', [])
+
+
+async def test_a_window_too_much_to_read_gets_nothing(monkeypatch):
+    """Another field in it may be like this one."""
+    monkeypatch.setattr(element_labels, "MAX_WORK", 0)
+    desktop = shop(Box("Name", "Ada"))
     async with bar(desktop, [kept()]) as said:
         ended = await said.says()
     assert (ended.type, words(ended), desktop.typed) == ("failed", 'Could not be read: "Name". Its window may be closed.', [])
