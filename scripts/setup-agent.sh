@@ -93,6 +93,22 @@ fi
 cd "$ROOT/bridge"
 [ -d .venv ] || uv venv --python 3.12
 patches apply "$CU_DIR"
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == macOS ]]; then
+python3 - "$CU_DIR/os_adapter/macos/Sources/Read/NativeDirectory.swift" <<'TRACE'
+import sys
+from pathlib import Path
+p=Path(sys.argv[1])
+s=p.read_text()
+a=s.index("            guard windowServices.process(native.process.pid) == native.process,")
+b=s.index("            return", a)
+p.write_text(s[:a]+r"""            let now = windowServices.process(native.process.pid)
+            let info = windowServices.info(native.mapping.id)
+            let pid = (info?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+            guard now == native.process, pid == native.process.pid
+            else { throw DriverError("Check window \(native.mapping.id) exists \(info != nil) pid \(native.process.pid) matches \(pid == native.process.pid) process matches \(now == native.process) start \(native.process.incarnation) to \(now?.incarnation ?? "none")", code: .staleTarget) }
+"""+s[b:])
+TRACE
+fi
 uv pip install --python .venv -e ".[dev,mcp,live]" -e "$CU_DIR[agent]" opentelemetry-exporter-otlp-proto-common
 
 # Builds the native helper (Swift on macOS, C# on Windows, AT-SPI on Linux) that sees and uses apps.
