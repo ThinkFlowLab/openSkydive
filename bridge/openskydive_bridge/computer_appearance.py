@@ -34,10 +34,13 @@ def notify_windows() -> None:
 def _windows(dark: bool, allowed: Callable[[], bool]) -> bool:
     if not allowed():
         return False
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _THEME, access=winreg.KEY_READ | winreg.KEY_WRITE) as key:
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _THEME, access=winreg.KEY_READ | winreg.KEY_WRITE) as key:
         desired = int(not dark)
         first, second = _VALUES
-        previous, kind = winreg.QueryValueEx(key, first)
+        try:
+            previous = winreg.QueryValueEx(key, first)
+        except FileNotFoundError:
+            previous = None
         if not allowed():
             return False
         winreg.SetValueEx(key, first, 0, winreg.REG_DWORD, desired)
@@ -45,7 +48,11 @@ def _windows(dark: bool, allowed: Callable[[], bool]) -> bool:
             winreg.SetValueEx(key, second, 0, winreg.REG_DWORD, desired)
         except OSError:
             if winreg.QueryValueEx(key, first) == (desired, winreg.REG_DWORD):
-                winreg.SetValueEx(key, first, 0, kind, previous)
+                if previous is None:
+                    winreg.DeleteValue(key, first)
+                else:
+                    value, kind = previous
+                    winreg.SetValueEx(key, first, 0, kind, value)
             raise
         updated = all(winreg.QueryValueEx(key, part) == (desired, winreg.REG_DWORD) for part in _VALUES)
     notify_windows()

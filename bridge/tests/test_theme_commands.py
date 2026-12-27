@@ -66,6 +66,7 @@ def test_gnome_reads_the_setting_back(monkeypatch, dark: bool, expected: str) ->
 
     def settings(args: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         assert options["check"] is True and options["timeout"] == 2
+        assert options["capture_output"] and options["text"]
         assert args[0] == "gsettings" and args[2:4] == ["org.gnome.desktop.interface", "color-scheme"]
         if args[1] == "set":
             writes.append(args[4])
@@ -93,6 +94,8 @@ def test_windows_rechecks_both_theme_values_and_notifies_apps(monkeypatch) -> No
     control = appearance_control("win32", {})
     assert control is not None
     assert not control(True, lambda: False)
+    allowed = iter([True, False])
+    assert not control(True, lambda: next(allowed))
     assert registry.SetValueEx.call_count == 0
     assert control(True, lambda: True)
     assert set(values.values()) == {0}
@@ -106,6 +109,7 @@ def test_windows_restores_the_first_setting_if_the_second_write_fails(monkeypatc
     values = {"AppsUseLightTheme": 1, "SystemUsesLightTheme": 1}
 
     def write(key: object, part: str, reserved: int, kind: int, value: int) -> None:
+        assert reserved == 0
         if part == "SystemUsesLightTheme":
             raise PermissionError("locked")
         values[part] = value
@@ -119,3 +123,42 @@ def test_windows_restores_the_first_setting_if_the_second_write_fails(monkeypatc
     with pytest.raises(PermissionError, match="locked"):
         control(True, lambda: True)
     assert values == {"AppsUseLightTheme": 1, "SystemUsesLightTheme": 1}
+
+
+@pytest.mark.asyncio
+async def test_an_app_specific_theme_command_goes_to_the_planner() -> None:
+    told = Told()
+    told.session.use_appearance(lambda dark, allowed: pytest.fail("changed the desktop"))
+    await told.says("turn on dark mode in the browser")
+    assert told.planner.queries
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_windows_can_start_from_the_default_theme(monkeypatch, fail: bool) -> None:
+    values: dict[str, int] = {}
+    registry = MagicMock()
+
+    def read(key: object, part: str) -> tuple[int, int]:
+        if part not in values:
+            raise FileNotFoundError(part)
+        return values[part], registry.REG_DWORD
+
+    def write(key: object, part: str, reserved: int, kind: int, value: int) -> None:
+        if fail and part == "SystemUsesLightTheme":
+            raise PermissionError("locked")
+        values[part] = value
+
+    registry.QueryValueEx.side_effect = read
+    registry.SetValueEx.side_effect = write
+    registry.DeleteValue.side_effect = lambda key, name: values.pop(name)
+    monkeypatch.setattr(computer_appearance, "winreg", registry, raising=False)
+    monkeypatch.setattr(computer_appearance, "notify_windows", Mock())
+    control = appearance_control("win32", {})
+    assert control is not None
+    if fail:
+        with pytest.raises(PermissionError):
+            control(True, lambda: True)
+        assert not values
+    else:
+        assert control(True, lambda: True)
+        assert values == {"AppsUseLightTheme": 0, "SystemUsesLightTheme": 0}
