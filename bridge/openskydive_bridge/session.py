@@ -477,11 +477,11 @@ class Session:
         if request is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, MediaAgent(request, self._player, self._media_allowed, self._mode))
+        await self._run_local(command, MediaAgent(request, self._player, self._media_epoch, self._mode))
         return True
 
-    def _media_allowed(self) -> bool:
-        return self._local_change_allowed() and self._arbiter.free
+    def _media_epoch(self) -> int | None:
+        return self._arbiter.epoch if self._local_change_allowed() and self._arbiter.free else None
 
     def use_browser(self, opener: Callable[[str], bool]) -> None:
         if self._answers:

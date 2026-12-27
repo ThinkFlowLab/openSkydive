@@ -154,24 +154,30 @@ class BrowserAgent(LocalAgent):
 
 
 class MediaAgent(LocalAgent):
-    def __init__(self, request: Request, player: Media, allowed: Callable[[], bool], mode: str) -> None:
-        self._request, self._player, self._allowed, self._mode = request, player, allowed, mode
+    def __init__(self, request: Request, player: Media, epoch: Callable[[], int | None], mode: str) -> None:
+        self._request, self._player, self._epoch, self._mode = request, player, epoch, mode
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         request = self._request
-        if self._mode == "guide":
-            return request.title
-        if self._mode == "dry":
-            dry = Message("done.dryRun", title=request.title)
-            return dry.worded(f"预览完成：{request.title}（未执行）。") if request.chinese else dry
+        match self._mode:
+            case "guide":
+                return request.title
+            case "dry":
+                dry = Message("done.dryRun", title=request.title)
+                return dry.worded(f"预览完成：{request.title}（未执行）。") if request.chinese else dry
         if (note := await authorize(str(request.title), "")) is not None:
             return note
-        if not self._allowed():
+        epoch = self._epoch()
+        if epoch is None:
             return Message("done.interrupted")
         on_event("acted", {})
+        return await self._send(epoch)
+
+    async def _send(self, epoch: int) -> str:
         try:
-            if await asyncio.to_thread(self._player.ask, request.wish, self._allowed):
-                return request.result
+            confirmed = await asyncio.to_thread(self._player.ask, self._request.wish, lambda: self._epoch() == epoch)
         except MediaError as error:
-            raise AgentFailed(Message("failed.instantUnsure", title=request.title)) from error
-        raise AgentFailed(Message("failed.instantFailed", title=request.title))
+            raise AgentFailed(Message("failed.instantUnsure", title=self._request.title)) from error
+        if not confirmed:
+            raise AgentFailed(Message("failed.instantFailed", title=self._request.title))
+        return self._request.result

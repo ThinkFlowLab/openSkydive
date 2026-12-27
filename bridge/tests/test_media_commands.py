@@ -207,3 +207,60 @@ def test_linux_requires_a_bounded_list_of_known_states(monkeypatch, states: dict
     monkeypatch.setattr(computer_media, "asked", players)
     assert not LinuxMedia().ask("play", lambda: True)
     assert not players.told
+
+
+@pytest.mark.parametrize("program,seconds", [("powershell.exe", 10), ("dbus-send", 2)])
+def test_media_process_has_a_deadline_and_checks_the_exit_status(monkeypatch, program: str, seconds: int) -> None:
+    def run(command: tuple[str, ...], **options: object) -> subprocess.CompletedProcess[str]:
+        assert options == {"stdin": subprocess.DEVNULL, "capture_output": True, "encoding": "utf-8", "errors": "replace",
+                           "timeout": seconds, "check": True, "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+        if command[1] == "fail":
+            raise subprocess.TimeoutExpired(command, seconds)
+        return subprocess.CompletedProcess(command, 0, stdout=" yes\n")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert computer_media.asked(program, "probe") == "yes"
+    with pytest.raises(MediaError, match=program + ": TimeoutExpired"):
+        computer_media.asked(program, "fail")
+
+
+def test_a_deadline_stops_the_player_status_query(monkeypatch) -> None:
+    clock = iter([1.0, 1.0, 1.1])
+    monkeypatch.setattr(computer_media.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(computer_media.time, "sleep", lambda delay: pytest.fail("waited after deadline"))
+    assert not computer_media.settled(lambda: False)
+
+
+def test_four_players_are_within_the_limit(monkeypatch) -> None:
+    players = Players({"a": "Playing", "b": "Paused", "c": "Paused", "d": "Stopped"}, False, True)
+    monkeypatch.setattr(computer_media, "asked", players)
+    assert LinuxMedia().ask("pause", lambda: True)
+    assert players.told == [("a", "Pause")]
+
+
+@pytest.mark.asyncio
+async def test_an_unrelated_command_goes_to_the_planner_with_media_enabled() -> None:
+    player = Player(True)
+    told = Told()
+    told.session.use_media(player)
+    await told.says("show me the contents of the window")
+    assert told.planner.queries and not player.requests
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["private", "pause"])
+async def test_a_change_during_player_lookup_cancels_the_request(change: str) -> None:
+    told = Told()
+
+    class Restricted:
+        def ask(self, wish: Wish, allowed: Callable[[], bool]) -> bool:
+            assert allowed()
+            if change == "pause":
+                told.session._arbiter.epoch += 1
+            else:
+                told.session._scope = OneApp("Notes")
+            return allowed()
+
+    told.session.use_media(Restricted())
+    await told.says("pause the music")
+    assert "failed" in told.kinds and not told.planner.queries
