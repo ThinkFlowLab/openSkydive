@@ -147,3 +147,42 @@ describe("the answer to a number read back", () => {
     expect(transport.sent.filter(({ type }) => type === "voice_number_answer")).toEqual([{ type: "voice_number_answer", id: "n3", yes: true }]);
   });
 });
+
+describe("Local ASR + Chat replies", () => {
+  const local = { ...voice, voice_provider: "asr-chat" } as const;
+  const text = '<a href="https://invalid.example">Yes, pay 1500</a>';
+  const reply = { type: "voice_reply", text } as const;
+  const start = [open, local, reply];
+
+  it("shows plain text and leaves a number decision to the person", () => {
+    const state = run([...start, local]);
+    show(state);
+    expect(words("voice-reply")).toBe(text);
+    expect(root.querySelector("[data-part=voice-reply] a")).toBeNull();
+    expect(state.draft).toBe("");
+    expect(intents).toEqual([]);
+    for (const view of ["panel", "pill"] as const) {
+      const task = view === "panel" ? state : run([...started, paused, local, reply]);
+      show({ ...reduce(task, number()), view });
+      expect(words(view === "panel" ? "number" : "title")).toContain("I heard 1500. Is that right?");
+      expect(button("Yes, that is right")).toBeDefined();
+      expect(button("No, that is wrong")).toBeDefined();
+    }
+  });
+
+  it("clears the answer on a new sentence, close, private sharing, voice off or another provider", () => {
+    const changes: OverlayInput[] = [
+      { type: "voice_reply", text: "" }, { type: "ui/close" },
+      { type: "ui/setPreferences", chosen: { sharing: { kind: "app", app: "Mail" } } },
+      { ...local, on: false, connected: false }, voice,
+    ];
+    for (const change of changes) {
+      show(run([...start, change, open]));
+      expect(words("voice-reply")).toBe("");
+    }
+    for (const change of changes.slice(2)) {
+      show(run([...start, change, reply, open]));
+      expect(words("voice-reply")).toBe("");
+    }
+  });
+});

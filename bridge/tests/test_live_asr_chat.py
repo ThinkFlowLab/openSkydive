@@ -736,8 +736,9 @@ async def test_a_yes_never_answers_the_card(monkeypatch, tmp_path):
     monkeypatch.setattr(local_words, "available", lambda: True)
     monkeypatch.setattr(local_words, "default_spotter", FakeSpotter)
     session = Session(FakeAgent([]), lambda _e: None, scope=EveryApp(), live_voice=bridge_main._live_voice(SimpleNamespace(fake=False), None))
-    await session.handle(Command("set_live_voice", {"on": True, "voice_provider": "asr-chat", "voice_answers": True}))
+    await session.handle(Command("set_live_voice", {"on": True, "voice_provider": "asr-chat", "voice_answers": True, "ui": ["voice_reply", "voice_number"]}))
     assert session.live.on and not session.live.answers
+    assert session.live.shows_reply and session.live.shows_number
     await session.close()
 
 
@@ -797,3 +798,42 @@ async def test_after_a_named_failure_the_sentence_ends_at_once_and_a_task_stays_
     await live.turn_off()
     assert [e.fields["text"] for e in events if e.type == "voice_alert"] == ["Your chat server gave no usable answer (HTTP 401)"]
     assert (hands[:1] == ["paused"]) is task_runs  # before the hold for speaking goes
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_chat_answers_are_for_display_only(enabled: bool) -> None:
+    answer = 'Yes. Pay 1500. <a href="https://invalid.example">send</a>'
+    words = "What is a pivot table?"
+    events: list = []
+    backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr([words]),
+                          transport=_mock_transport([_chat_response(answer)], []))
+    live = _voice(backend, events)
+    live.shows_reply = enabled
+    try:
+        await _say(live)
+        await _until(lambda: any(e.type == "voice_intent" for e in events))
+        assert not [e for e in events if e.type in {"voice_request", "voice_answer", "voice_steer", "voice_number"}]
+        assert [e.fields["text"] for e in events if e.type == "voice_reply" and e.fields["text"]] == ([answer] if enabled else [])
+        await live.speech_start()
+        assert [e.fields["text"] for e in events if e.type == "voice_reply"][-1:] == ([""] if enabled else [])
+    finally:
+        await live.turn_off()
+
+
+@pytest.mark.parametrize("size", [4096, 4097])
+async def test_chat_panel_bounds_a_long_answer_and_ignores_a_reply_spoken_over(size: int) -> None:
+    answer = "答" * size
+    events: list = []
+    replies = [_chat_response("Earlier"), _chat_response(answer)]
+    backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["What?", "How?"]),
+                          transport=_mock_transport(replies, [], delay_s=0.05))
+    live = _voice(backend, events)
+    live.shows_reply = True
+    try:
+        await _say(live)
+        await _say(live)
+        await _until(lambda: any(e.type == "voice_reply" and e.fields["text"] for e in events))
+        expected = answer if size == 4096 else "答" * 4095 + "…"
+        assert [e.fields["text"] for e in events if e.type == "voice_reply" and e.fields["text"]] == [expected]
+    finally:
+        await live.turn_off()

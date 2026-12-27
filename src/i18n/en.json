@@ -542,7 +542,7 @@
       },
       "asr-chat": {
         "maker": "your chat server",
-        "billing": "Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking."
+        "billing": "This computer transcribes your speech. You can start, change and stop tasks by voice. Replies appear in the panel. Click to approve steps."
       }
     },
     "sentence": "{words}.",

@@ -800,6 +800,7 @@ class LiveVoice:
         self._harmless: deque[str] = deque(maxlen=HARMLESS_KEPT)
         self._harmful: deque[str] = deque(maxlen=HARMLESS_KEPT)
         self._unchecked: _Number | None = None
+        self.shows_reply = False
         self.shows_number = False  # the page has a button for a number read back (``voice_number``)
         self._number_ends: asyncio.Task | None = None
         self._pressed: asyncio.Task | None = None
@@ -1774,6 +1775,7 @@ class LiveVoice:
         if not self.on:
             return
         self._last_speech = self._speech_started = self._checked = self._clock()
+        self._display_reply("")
         self._turns += 1
         self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
@@ -2596,6 +2598,10 @@ class LiveVoice:
         if not keep:
             self._stop_sound()
 
+    def _display_reply(self, text: str) -> None:
+        if self.shows_reply and self.provider == "asr-chat":
+            self._emit(Event("voice_reply", {"text": text[:4095] + "…" if len(text) > 4096 else text}))
+
     def _reply_said(self, text: str, any_order: bool) -> None:
         """Words of a reply. Sent in no order (Gemini), the ones for a sentence begun near the app's own voice may be late
         ones of the reply played then: they count as heard before that sentence."""
@@ -2691,6 +2697,7 @@ class LiveVoice:
                         self._waiting.cancel()
                     self._waiting = asyncio.create_task(self._let_go_without_reply(answered))
                 elif answered is self._turn:
+                    self._display_reply(self._app_said.get(answered.n, ""))
                     self._show_unsaid_question(answered.unsaid)
                     await self._turn_done()
                 else:

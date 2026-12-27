@@ -361,6 +361,7 @@ export interface VoiceActivity {
 }
 
 export interface LiveVoice {
+  reply?: string;
   provider?: VoiceProvider;
   /** The switch was clicked. The bridge has yet to confirm or refuse the request. */
   opening?: VoiceProvider;
@@ -953,7 +954,7 @@ const setMic = (state: OverlayState, micOn: boolean): OverlayState =>
 function setPreferences(state: OverlayState, { micOn = state.micAtOpen, ...chosen }: Chosen): OverlayState {
   // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
   // go off when the bridge says it is off, never before.
-  const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "" };
+  const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "", reply: "" };
   const next = { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
   // In a new prompt the person asked for it; under a result Keep listening may have.
   return state.keepListening && !next.keepListening && state.phase !== "prompt" ? { ...next, invited: false } : next;
@@ -1045,7 +1046,7 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
     case "ui/open":
       return open(state, action.followUp === true);
     case "ui/close":
-      return close(state);
+      return close(state.liveVoice.reply ? { ...state, liveVoice: { ...state.liveVoice, reply: "" } } : state);
     case "ui/setPreferences":
       return staysQuiet(state, setPreferences(state, action.chosen));
     case "ui/setupGaps":
@@ -1217,7 +1218,7 @@ const saysOf = (state: OverlayState, name: SaidText, field: string): Pick<Turn, 
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_number" | "voice_alert" | "helper_ended" | "model_access_wanted" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_number" | "voice_alert" | "voice_reply" | "helper_ended" | "model_access_wanted" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -1365,6 +1366,7 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return settle(reduceAction(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_queue") return reduceQueue(state, input);
+  if (input.type === "voice_reply") return showReply(state, input.text);
   if (input.type === "voice_number") return reduceNumber(state, input);
   if (input.type === "helper_ended" || input.type === "voice_alert") return reduceAlert(state, input);
   if (input.type === "voice_intent") {
@@ -1428,6 +1430,12 @@ function unconnected({ on, connected, reason, say }: Extract<AgentEvent, { type:
 
 const withMicTaken = (state: OverlayState): OverlayState => ({ ...state, micOn: false, micTaken: state.micTaken || state.micOn });
 
+function showReply(state: OverlayState, reply: string): OverlayState {
+  const { liveVoice, sharing } = state;
+  if (!liveVoice.on || liveVoice.provider !== "asr-chat" || sharing.kind !== "all") return state;
+  return { ...state, liveVoice: { ...liveVoice, reply } };
+}
+
 function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
   // What the bridge says, even in Private mode: a line that says on while Private is chosen must show it is on.
   const { on } = event;
@@ -1436,6 +1444,7 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
   if (opening && !on && !event.reason) return state;
   const provider = event.voice_provider ?? opening ?? (on && state.liveVoice.on ? state.liveVoice.provider : undefined);
   const liveVoice = {
+    ...(on && provider === "asr-chat" && state.liveVoice.reply ? { reply: state.liveVoice.reply } : {}),
     ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), ...unconnected(event, state.liveVoice), on, listening: on && state.liveVoice.listening,
     connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state, event),
   };

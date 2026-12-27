@@ -77,7 +77,7 @@ it("a chat server is kept on and off like the other voices", () => {
   const bar = barWith(null);
   bar.handle({ type: "open" });
   bar.handle({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
-  expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "asr-chat", voice_screen: true, voice_answers: true });
+  expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number", "voice_reply"], voice_provider: "asr-chat", voice_screen: true, voice_answers: true });
   bar.handle({ type: "toggleLiveVoice" });
   expect(kept).toEqual([{ on: "asr-chat" }, { on: null }]);
 });
