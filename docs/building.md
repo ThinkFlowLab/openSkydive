@@ -111,6 +111,9 @@ the commit has fewer right runs, takes more than 30 % longer, or needs more than
 you tag a release: `gh workflow run release-check.yml`, with `-f commit=<commit>` for an older commit and `-f items=calc` for
 one task. The run's summary shows every time and the cost.
 
+On macOS the hosted shell starts each checkout's driver with its desktop permissions. Both drivers use the debug
+build for this mode. The comparison measures these two source builds. Installed apps use the packaged release driver.
+
 It uses the real model and costs money. Set it up once: in **Settings → Environments**, make `release-check`, limit it to
 the branch `main`, and add an OpenRouter key with a spending limit as the secret `OPENROUTER_API_KEY`. A run sends the
 demo pages' made-up contents to OpenRouter.

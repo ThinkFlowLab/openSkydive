@@ -68,7 +68,10 @@ jobs:
           for version in last new; do
             commit="$LAST"; [ "$version" = last ] || commit="$NEW"
             git worktree add -q --detach "$RUNNER_TEMP/$version" "$commit"
-            "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
+            bash qa/release/desktop.sh "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
+            if [ "$RUNNER_OS" = macOS ]; then
+              test -x "$RUNNER_TEMP/$version-driver/os_adapter/macos/.build/parent/computer-use-driver"
+            fi
           done
       - name: Check Background mode on the candidate
         timeout-minutes: 15
