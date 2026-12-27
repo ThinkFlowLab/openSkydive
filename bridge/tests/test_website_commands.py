@@ -59,6 +59,7 @@ def test_files_apps_and_longer_wishes_are_for_the_agent(words):
     ("search Amazon for usb-c cable 100% cotton", "www.amazon.com", "usb-c cable 100% cotton"), ("search on Google Maps for cafés", "www.google.com", "cafés"),
     ("search reddit for a=b&c=d#e?f", "www.reddit.com", "a=b&c=d#e?f"),
     ("在 B 站搜索 周杰伦", "search.bilibili.com", "周杰伦"), ("在b站上搜一下周杰伦", "search.bilibili.com", "周杰伦"), ("打开B站搜索猫", "search.bilibili.com", "猫"), ("去淘宝搜手机壳", "s.taobao.com", "手机壳"),
+    ("百度搜索天氣預報", "www.baidu.com", "天氣預報"), ("百度搜索臺灣大學", "www.baidu.com", "臺灣大學"),
     ("百度一下 天气", "www.baidu.com", "天气"), ("百度搜索天气预报", "www.baidu.com", "天气预报"), ("用谷歌搜索 python 教程", "www.google.com", "python 教程"),
     ("在知乎上查找人工智能", "www.zhihu.com", "人工智能"), ("在维基百科搜索北京", "zh.wikipedia.org", "北京"),
 ))
@@ -232,6 +233,10 @@ async def test_a_background_task_cannot_raise_the_default_browser() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("words", [
+    "百度搜索天氣發給張三", "在谷歌搜索天氣隱藏張三", "百度搜索天氣用無痕視窗", "百度搜索天氣替換成王五",
+    "在百度搜索天氣轉發給小王", "百度搜索天氣告訴小王", "百度搜索天氣請略過陳大明", "百度搜索天氣無痕",
+    "在谷歌搜索天氣忽略張三", "在谷歌搜索天氣別傳給朋友", "百度搜索天氣並通知李四", "百度搜索天氣傳送至台北",
+    "百度搜索天氣隱 藏李四", "百度搜索天氣請勿留下歷史紀錄", "百度搜索天氣開啟私密瀏覽", "百度搜索天氣排除張三",
     "search Google for cats omitting Jane Doe", "search Google for Jane Doe leaving out Jane Smith",
     "search Google for cats instead of Jane", "search Bing for dogs rather than John", "search Google for dogs leaving Jane out",
     "look up pears skipping John on Reddit", "search Google for trains ignoring Jane", "search YouTube for cats removing Jane",

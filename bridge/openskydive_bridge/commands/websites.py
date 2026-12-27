@@ -63,20 +63,20 @@ _VERB = ("open|play|click|press|tap|send|call|text|forward|notify|copy|paste|dow
          "summari[sz]e|list|compare|pick|select|choose|check|look|search|google|go|watch|message|reply|draft|translate|delete|start|turn|take|scroll|close|put|use")
 _MORE = "|".join((
     r"\b(?:but|do not|don't|never|not|without|except|instead|rather|apart from|other than)\b",
-    "不要|别|不含|不能|除外|除了|排除|去掉|禁止|省略|略去|忽略|跳过|省去|而非|舍去|撇开|免去|取代|替换|改成|换成",
+    "不要|别|不含|不能|除外|除了|排除|去掉|禁止|省略|略去|略过|移除|忽略|跳过|省去|而非|舍去|撇开|免去|取代|替换|改成|改为|换成",
     r"\bthen\b",
     r"\b(?:first|top) (?:one|result|video|link|hit|item)\b", r"\b(?:this|these|selected|selection|clipboard|copied|on (?:the|my) screen)\b",
     "然后|接着|随后|并|再|第[一二三1-3][个条]|这|那[个首些]|选中|剪贴板|屏幕",
 ))
 _DIRECTION = re.compile(
     rf"\b(?:{_VERB}|please|also|ping|mail|dm|contact|fax|invite|alert|deliver|submit|pay|transfer|dispatch)\b|"
-    r"请|给|告诉|通知|联系|分享|转发|发送|发信|打电话|提醒|回复|打开|播放|点击|复制|下载|保存|总结|翻译|购买|下单|付款|转账|搜索|查找|"
+    r"请|给|告诉|告知|通知|联系|联络|分享|转发|转达|发送|传送|发信|打电话|提醒|回复|打开|播放|点击|复制|下载|保存|总结|翻译|购买|下单|付款|转账|搜索|查找|"
     r"[,;。、]|[.!?]\s|\b(?:my|our|me|no|tracking|history|privacy|"
     r"(?:exclud|omit|leav|avoid|skip|ignor|hid|keep|remov|redact|mask|protect|strip|filter|replac|substitut|disregard|conceal|eras|censor)\w*|"
     r"incognito|inprivate|private(?:ly)?|guest|anonym\w*|confidential\w*|discreet\w*|secret\w*|stealth\w*|"
     r"off[ -]the[ -]record|under the radar|tab|window|engine|mode|profile|session|using|via|browser|"
     r"chrome|chromium|safari|firefox|edge|brave|opera|vivaldi|arc|tor|duck ?duck ?go|startpage|ecosia|yandex|perplexity)\b|"
-    r"不|勿|匿名|隐藏|删|去除|屏蔽|过滤|脱敏|保密|我的|跟踪|追踪|窗口|改用|换用|模式|会话|游客|悄悄|秘密|"
+    r"不|勿|匿名|隐藏|隐去|视窗|删|去除|屏蔽|过滤|脱敏|保密|我的|跟踪|追踪|窗口|改用|换用|模式|会话|游客|悄悄|秘密|"
     r"隐身|无痕|记录|日志|缓存|私密|隐私|浏览器|新标签|历史|访客",
     re.IGNORECASE | re.ASCII,
 )
@@ -131,9 +131,20 @@ class Page:
     chinese: bool
 
 
+# Compare instruction characters in either script, even in installations without the voice extras.
+_INSTRUCTIONS = str.maketrans(
+    "個爲買會傳關擊刪別單歷發後復並開錄總換無條標瀏遊濾點電祕籤結給絡緩聯脫視覽記訪訴譯話請賬購貼蹤轉載達過這選隨隱為紀帳併複繫",
+    "个为买会传关击删别单历发后复并开录总换无条标浏游滤点电秘签结给络缓联脱视览记访诉译话请账购贴踪转载达过这选随隐为记账并复系",
+)
+_EXTRA_REQUEST = re.compile(_MORE, re.IGNORECASE)
+
+
 def _search_words(heard: re.Match[str]) -> str | None:
     query = re.sub(r" for me$", "", _group(heard, "query").rstrip("?!"), flags=re.IGNORECASE)
-    if not query.strip() or _DIRECTION.search(query) or query.casefold() in {"it", "that", "those", "them", "him", "her"}:
+    compared = re.sub(r"(?<=[一-鿿])\s+(?=[一-鿿])", "", query.translate(_INSTRUCTIONS))
+    if _DIRECTION.search(compared) or _EXTRA_REQUEST.search(compared):
+        return None
+    if not query.strip() or query.casefold() in {"it", "that", "those", "them", "him", "her"}:
         return None
     if _ANOTHER_SITE.search(query) or (_JOIN.search(query) and not _PAIR.fullmatch(query)):
         return None
