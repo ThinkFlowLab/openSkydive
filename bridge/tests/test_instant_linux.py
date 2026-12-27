@@ -421,6 +421,7 @@ def test_linux_checks_input_in_additional_headings(heading: str) -> None:
     ('Say "okay"', '"Say \\"okay\\""', True),
     ("New\u2028Page", '"New\\u2028Page"', True),
     ("First, Other", '"First, Other"', True),
+    ("网页, 一", '"网页, 一"', True),
 ])
 def test_linux_root_name_is_separate_from_driver_fields(title: str, caption: str, send: bool) -> None:
     class Browser(LinuxApp):
