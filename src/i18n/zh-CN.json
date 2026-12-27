@@ -1239,6 +1239,15 @@
       "transfer": "转移",
       "confirm": "确认"
     },
+    "folder": {
+      "home-folder": "个人文件夹",
+      "desktop-folder": "桌面文件夹",
+      "downloads": "“下载”文件夹",
+      "documents": "“文档”文件夹",
+      "pictures": "“图片”文件夹",
+      "music": "“音乐”文件夹",
+      "videos": "“视频”文件夹"
+    },
     "step": {
       "working": "正在操作",
       "onOtherScreen": "{title}（在另一块屏幕上）",

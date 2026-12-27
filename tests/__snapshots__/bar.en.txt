@@ -6449,10 +6449,17 @@ data-chip: Expand · K1
 + title: Previous song
 + Previous song
 
-## step.openSite
+## step.openFolder
 (as before, but)
 - title: Previous song
 - Previous song
++ title: Open “E1”
++ Open “E1”
+
+## step.openSite
+(as before, but)
+- title: Open “E1”
+- Open “E1”
 + title: Open a website
 + Open a website
 
@@ -6984,9 +6991,14 @@ data-chip: Collapse · K1
 - Requested the next song.
 + Requested the previous song.
 
-## done.siteOpened
+## done.folderOpened
 (as before, but)
 - Requested the previous song.
++ Opening “E1”.
+
+## done.siteOpened
+(as before, but)
+- Opening “E1”.
 + Opening E1 in your browser.
 
 ## done.siteSearched
@@ -6994,9 +7006,44 @@ data-chip: Collapse · K1
 - Opening E1 in your browser.
 + Searching E1 in your browser.
 
-## undo.putBack
+## folder.home-folder
 (as before, but)
 - Searching E1 in your browser.
++ Opening “Home”.
+
+## folder.desktop-folder
+(as before, but)
+- Opening “Home”.
++ Opening “Desktop”.
+
+## folder.downloads
+(as before, but)
+- Opening “Desktop”.
++ Opening “Downloads”.
+
+## folder.documents
+(as before, but)
+- Opening “Downloads”.
++ Opening “Documents”.
+
+## folder.pictures
+(as before, but)
+- Opening “Documents”.
++ Opening “Pictures”.
+
+## folder.music
+(as before, but)
+- Opening “Pictures”.
++ Opening “Music”.
+
+## folder.videos
+(as before, but)
+- Opening “Music”.
++ Opening “Videos”.
+
+## undo.putBack
+(as before, but)
+- Opening “Videos”.
 + Put back the text in E1.
 
 ## undo.already

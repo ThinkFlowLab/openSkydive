@@ -333,6 +333,15 @@
     "transfer": "Transfer",
     "confirm": "Confirm"
   },
+  "folder": {
+    "home-folder": "Home",
+    "desktop-folder": "Desktop",
+    "downloads": "Downloads",
+    "documents": "Documents",
+    "pictures": "Pictures",
+    "music": "Music",
+    "videos": "Videos"
+  },
   "step": {
     "working": "Working",
     "onOtherScreen": "{title} (on your other screen)",
@@ -390,7 +399,7 @@
     "musicPause": "Pause the music",
     "musicNext": "Next song",
     "musicPrevious": "Previous song",
-    "openFolder": "Open {folder}",
+    "openFolder": "Open “{folder}”",
     "openSite": "Open a website",
     "searchSite": "Search a website",
     "volumeKeys": "the volume keys",
@@ -490,7 +499,7 @@
     "musicPause": "The music is paused.",
     "musicNext": "Requested the next song.",
     "musicPrevious": "Requested the previous song.",
-    "folderOpened": "Opening {folder}.",
+    "folderOpened": "Opening “{folder}”.",
     "siteOpened": "Opening {page} in your browser.",
     "siteSearched": "Searching {site} in your browser."
   },

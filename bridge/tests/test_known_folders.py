@@ -193,3 +193,15 @@ async def test_permission_ends_before_the_next_request() -> None:
 def test_linux_needs_both_folder_tools(installed: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(computer_folders.shutil, "which", lambda name: name if name == installed else None)
     assert computer_folders.folder_opener("linux") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["act", "dry", "guide"])
+async def test_ui_can_translate_a_folder_independently_of_the_spoken_language(mode: str) -> None:
+    app = Told(mode=mode)
+    app.session.use_folders(lambda name, allowed: True)
+    await app.says("打开个人文件夹")
+    reply = app.said[0]
+    assert "个人文件夹" in reply
+    shown = reply.say["values"]["title"] if mode == "dry" else reply.say
+    assert shown["values"]["folder"] == {"code": "folder.home-folder", "values": {}}

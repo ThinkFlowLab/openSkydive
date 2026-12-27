@@ -544,8 +544,9 @@ class Session:
             return False
         place = open_first.PLACES[key]
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        title = Message("step.openFolder", folder=place.english)
-        result = Message("done.folderOpened", folder=place.english)
+        label = Message(f"folder.{key}")
+        title = Message("step.openFolder", folder=label)
+        result = Message("done.folderOpened", folder=label)
         if chinese:
             title, result = title.worded(f"打开{place.chinese}"), result.worded(f"正在打开{place.chinese}。")
         destination = Page(key, title, result, chinese)
