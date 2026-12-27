@@ -196,7 +196,8 @@ Each patch's note says what it does in full. In short:
   share (a missing pattern, an empty relation, the list of fields) once, with its JSON, and uses it at every place. The
   reply and the point where a long read stops stay the same. Not for the Linux driver commit.
 - `0077-identify-an-unread-window-parent-on-linux.patch` reports when the parent of the requested node
-  is the only unread object. Partial reads of controls retain the general warning.
+  is the only unread object. The desktop helper requests this detail with `COMPUTER_USE_UNREAD_PARENT=1`.
+  Model requests and reads with missing descendants retain the general warning.
 
 ## Adding a patch
 

@@ -215,6 +215,8 @@ ASK_FIRST = ("session/ask_first.py", 1)
 # Patch 0072: the bridge says how long the reads of its first look may go on collecting on Windows.
 READ_WITHIN = ("session/read_within.py", 1)
 
+UNREAD_PARENT = "COMPUTER_USE_UNREAD_PARENT"
+
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
 # off, whatever the environment the bridge starts in says.
 NO_SAVED_METHODS_ENV = {"COMPUTER_USE_EXPERIENCE_DISABLED": "1"}

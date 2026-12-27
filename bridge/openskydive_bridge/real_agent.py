@@ -540,6 +540,7 @@ class RealAgent:
         config = driver_patches.with_driver_python(config, self._env)
         return with_driver_env(with_prestart(config, self._env),
                                {**driver_patches.NO_SAVED_METHODS_ENV,
+                                driver_patches.UNREAD_PARENT: "0",
                                 **driver_patches.opened_apps_env(self._other_apps),
                                 **(driver_patches.ELEMENT_BASELINE_ENV if self._marks() else {})})
 
