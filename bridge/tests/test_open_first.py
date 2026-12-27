@@ -1203,15 +1203,9 @@ async def test_private_mode_opens_no_place(places):
     assert toolkit.calls == [] and len(sent) == 1
 
 
-@pytest.mark.parametrize("words, first, rest, app, place", [
-    ("打开计算器，算 12*7", "打开计算器", "算 12*7", "计算器", ""),
-    ("打开下载文件夹，把最新的那个文件删掉", "打开下载文件夹", "把最新的那个文件删掉", "", "downloads"),
-    ("Open the settings and turn on dark mode", "Open the settings", "turn on dark mode", "", "settings"),
-])
-async def test_a_request_the_ear_splits_in_two_calls_is_not_over_once_it_is_open(
-        monkeypatch, places, words, first, rest, app, place):
-    """The ear's first call quotes only the opening and says only_open; its second is dropped (one call per sentence).
-    The task has all the words, so opening is not all of it (live, 2026-12-27)."""
+async def split_by_the_ear(monkeypatch, words, first, rest, app, place):
+    """The hints left by a sentence the ear cut in two: its first call quotes only the opening and says only_open; its
+    second is dropped (one call per sentence)."""
     from openskydive_bridge import open_first
     from openskydive_bridge.live_port import LiveEvent
 
@@ -1226,6 +1220,45 @@ async def test_a_request_the_ear_splits_in_two_calls_is_not_over_once_it_is_open
     await voice.backend.says(call("intent", kind="request", evidence=first, open_app=app, open_place=place,
                                   only_open=True),
                              call("intent", kind="request", evidence=rest), LiveEvent("turn_done"))
+    await voice.session.close()
+    return hints
+
+
+@pytest.mark.parametrize("words, first, rest, app, place", [
+    ("打开计算器，算 12*7", "打开计算器", "算 12*7", "计算器", ""),
+    ("打开下载文件夹，把最新的那个文件删掉", "打开下载文件夹", "把最新的那个文件删掉", "", "downloads"),
+    ("Open the settings and turn on dark mode", "Open the settings", "turn on dark mode", "", "settings"),
+])
+async def test_a_request_the_ear_splits_in_two_calls_is_not_over_once_it_is_open(
+        monkeypatch, places, words, first, rest, app, place):
+    """The task has all the words, so opening is not all of it (live, 2026-12-27)."""
+    hints = await split_by_the_ear(monkeypatch, words, first, rest, app, place)
     hint = hints.take(words)
     assert hint is not None and hint.only is False
-    await voice.session.close()
+
+
+@pytest.mark.parametrize("words, first, rest", [
+    ("打开下载文件夹，把最新的那个文件删掉", "打开下载文件夹", "把最新的那个文件删掉"),
+    ("Open my downloads folder and delete the newest file", "Open my downloads folder", "delete the newest file"),
+])
+async def test_the_deletion_after_a_split_opening_is_the_agent_s_and_is_asked_about(monkeypatch, places, words, first, rest):
+    """The folder opens first; the second half then goes to the agent with all the words, and its deletion is asked
+    about by the real gate as in any task."""
+    from openskydive_bridge.scope import EveryApp
+
+    hints = await split_by_the_ear(monkeypatch, words, first, rest, "", "downloads")
+    toolkit, sent, asked, deletion = Toolkit(read=FOLDER), [], [], []
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    authorize = gated(EveryApp(), asked)
+    authorize.asked_for = words
+    brain = agent._agent.invoke
+
+    async def then_deletes(inputs):
+        answer = await brain(inputs)
+        deletion.append(await authorize("Delete the newest file", 'app = computer.app("explorer")\napp.press_key("Delete")'))
+        return answer
+
+    agent._agent.invoke = then_deletes
+    await agent.run(act(words), "c", lambda kind, data: None, authorize)
+    assert len(toolkit.calls) == 1 and len(sent) == 1 and words in sent[0]  # opened once, then the agent has it all
+    assert len(asked) == 2 and deletion == ["Not run"]  # allowed the opening, not the deletion without a yes
