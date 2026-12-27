@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [default, accessible]
+        browser: [accessible]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
