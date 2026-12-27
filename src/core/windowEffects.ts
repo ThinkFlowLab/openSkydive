@@ -48,7 +48,7 @@ const YOUR_MOVE: readonly Phase[] = ["prompt", "paused", "confirm"];
 const holdsKeyboard = (state: OverlayState): boolean => state.phase !== "idle" && state.focused;
 
 export const submittedFromBar = (prev: OverlayState, next: OverlayState): boolean =>
-  holdsKeyboard(prev) && takesRequest(prev.phase) && next.phase === "thinking" && !next.fromAgent;
+  holdsKeyboard(prev) && takesRequest(prev.phase) && next.phase === "thinking" && next.localSubmission;
 
 /** The agent goes on after the person's move, unless they are in the middle of words in the bar. */
 const handsBack = (prev: OverlayState, next: OverlayState): boolean =>

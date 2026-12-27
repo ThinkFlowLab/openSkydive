@@ -23,7 +23,7 @@ fn previous(last: Option<Owner>, active: Option<Owner>) -> Option<Owner> {
 }
 
 fn can_return(saved: Owner, pid: Option<u32>, hidden: bool, on: Option<u32>, shown: Option<u32>) -> bool {
-    pid == Some(saved.1) && !hidden && (on.is_none() || on == Some(u32::MAX) || on == shown)
+    pid == Some(saved.1) && !hidden && (on == Some(u32::MAX) || (on.is_some() && on == shown))
 }
 
 fn from_bar(last: Option<Owner>, saved: Owner, active: Option<u32>) -> bool {
@@ -267,7 +267,8 @@ mod tests {
             (Some(0), Some(0), true),
             (Some(1), Some(0), false),
             (Some(u32::MAX), Some(3), true),
-            (None, Some(3), true),
+            (None, Some(3), false),
+            (None, None, false),
             (Some(1), None, false),
         ] {
             for pid in [Some(17), Some(29), None] {

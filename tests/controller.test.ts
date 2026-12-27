@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentMode, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceProvider } from "../src/core/protocol";
 import { MODE_BUSY, MODE_LOOSER, takesDictation, taskMode, type OverlayState, type Preferences, type Sharing } from "../src/core/overlayState";
 import type { Intent } from "../src/core/intent";
+import { createShellSync } from "../src/ui/shellSync";
 import { routeRemote } from "../src/core/remoteRouter";
 import { routeShortcut } from "../src/core/shortcutRouter";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
@@ -341,6 +342,21 @@ describe("Controller", () => {
       transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
       transport.deliver({ type: "voice_request", text: "Open Mail", heard: "Open Mail", submit: true });
       expect(last()).toMatchObject({ phase: "thinking", request: "Open Mail", fromAgent: false });
+    });
+
+    it.each(["run_task", "drive"] as const)("binds the person's typed request after %s on Linux", (kind) => {
+      const task = agentRuns("act", "dry", kind);
+      transport.deliver({ type: "done", task, summary: "ok", steps: 1 });
+      remote.handle({ type: "open" });
+      const invoke = vi.fn(async () => null);
+      const sync = createShellSync({ invoke }, "linux");
+      sync(last());
+      const send = vi.spyOn(transport, "send");
+      remote.handle({ type: "submit", text: "next tab" });
+      sync(last());
+      expect(last().fromAgent).toBe(true);
+      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "follow_up", task }), true);
+      expect(invoke).not.toHaveBeenCalledWith("return_focus");
     });
 
     it("followed up by the person, runs in their own mode also when that is tried again", () => {

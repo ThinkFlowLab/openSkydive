@@ -169,5 +169,5 @@ it("only binds the previous app on a local submission from the focused bar", () 
   expect(submittedFromBar({ ...prompt, focused: false }, thinking)).toBe(false);
   expect(submittedFromBar({ ...working, focused: true }, thinking)).toBe(false);
   expect(submittedFromBar(prompt, done)).toBe(false);
-  expect(submittedFromBar(prompt, { ...thinking, fromAgent: true })).toBe(false);
+  expect(submittedFromBar(prompt, reduce(prompt, { type: "ui/submit", task: "t2", text: "Open", at: 1, fromAgent: true }))).toBe(false);
 });
