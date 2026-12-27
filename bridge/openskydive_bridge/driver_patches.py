@@ -205,6 +205,9 @@ AGREED_PASTE = ("session/agreed_paste.py", 1)
 
 # Patch 0063: on Windows the bridge names the one chord that a call may press on the person's keyboard.
 REAL_KEYS = ("session/real_keys.py", 1)
+# Patch 0069, the next revision of that file: the bridge says in which calls the driver may press, on the person's
+# keyboard, the keys that a Windows app in front takes no other way.
+FRONT_KEYS = ("session/real_keys.py", 2)
 
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
 # off, whatever the environment the bridge starts in says.
@@ -240,6 +243,11 @@ def offers_places() -> bool:
 def offers_real_keys() -> bool:
     """Whether the installed driver has patch 0063, which only a Windows driver acts on."""
     return sys.platform == "win32" and _offers(*REAL_KEYS)
+
+
+def offers_front_keys() -> bool:
+    """Whether the installed driver has patch 0069, which only a Windows driver acts on."""
+    return sys.platform == "win32" and _offers(*FRONT_KEYS)
 
 
 def _offers(marker: str, revision: int) -> bool:

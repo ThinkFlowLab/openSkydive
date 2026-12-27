@@ -70,7 +70,8 @@ class FakeDesktop:
             self.connects += 1
         yield
 
-    async def call(self, title: str, code: str, *, real_keys: str | None = None) -> Mapping[str, Any]:
+    async def call(self, title: str, code: str, *, real_keys: str | None = None,
+                   front_keys: bool = False) -> Mapping[str, Any]:
         self.calls.append((title, code))
         self.real_keys.append(real_keys)
         if self._call_delay:
@@ -339,7 +340,7 @@ def test_private_mode_uses_no_real_keys_and_leaves_it_to_the_agent_on_windows():
     assert step is not None and 'computer.app("Google Chrome")' in step.code and not step.real_keys
 
 
-REFUSED = "real keys go only to a browser window that is in front; the key was not sent\nEffect: none"
+REFUSED = "real keys go only to a browser or a Windows app that is in front; the key was not sent\nEffect: none"
 
 
 @pytest.mark.asyncio
@@ -1865,7 +1866,8 @@ async def test_instant_stage_timing_separates_all_stages_and_writes_privacy_safe
     from openskydive_bridge.instant import InstantTiming, TIMING_PREFIX
 
     class TimedDesktop(FakeDesktop):
-        async def call(self, title: str, code: str, *, real_keys: str | None = None) -> Mapping[str, Any]:
+        async def call(self, title: str, code: str, *, real_keys: str | None = None,
+                   front_keys: bool = False) -> Mapping[str, Any]:
             self.calls.append((title, code))
             if "after = computer.list_windows" in code:
                 text = f"{TIMING_PREFIX}lookup=11.2 input=184.6 verify=9.4\n{MARKER_VERIFIED}"
@@ -2242,7 +2244,8 @@ async def test_instant_window_binding_cache_hits_on_warm_worker_and_invalidates_
             self.press_calls: list[tuple[int, str, int, str]] = []
             self.force_abort = False
 
-        async def call(self, title: str, code: str, *, real_keys: str | None = None) -> Mapping[str, Any]:
+        async def call(self, title: str, code: str, *, real_keys: str | None = None,
+                   front_keys: bool = False) -> Mapping[str, Any]:
             self.calls.append((title, code))
             if self.force_abort:
                 return {"content": [{"type": "text", "text": f"{TIMING_PREFIX}lookup=4.0\n{ABORT_PREFIX}ambiguous"}], "isError": False}
@@ -2493,7 +2496,8 @@ async def test_warm_cached_tab_switch_verification_uses_current_rechecked_title_
             self.next_title_after_press: str | None = None
             self.list_calls = 0
 
-        async def call(self, title: str, code: str, *, real_keys: str | None = None) -> Mapping[str, Any]:
+        async def call(self, title: str, code: str, *, real_keys: str | None = None,
+                   front_keys: bool = False) -> Mapping[str, Any]:
             self.calls.append((title, code))
             desktop_ref = self
 
