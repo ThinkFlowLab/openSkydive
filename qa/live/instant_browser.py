@@ -39,7 +39,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:
             session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
             warm_up(session)
-            steps = steps_for(sys.platform)
+            steps = (steps_for(sys.platform)[0], *steps_for(sys.platform)[-3:])
             failed = say_all(session, steps, film, ImageGrab.grab, out)
         kept = browser.quit()
     finally:

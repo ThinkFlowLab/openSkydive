@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
+import os
+import sys
 import time
 from dataclasses import replace
 from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
@@ -48,6 +50,8 @@ def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
 def _parse_outcome(content: tuple[Mapping[str, Any], ...]) -> tuple[str, str]:
     """Parse structured markers emitted by the instant script: ``('abort', code)``, ``('verified', '')``, or ``('sent', '')``."""
     text = _joined_text(content)
+    if os.getenv("RUNNER_ENVIRONMENT") == "github-hosted":
+        print([line[:650] for line in text.splitlines() if line.startswith("FIXTURE")], file=sys.stderr)
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith(ABORT_PREFIX):

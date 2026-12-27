@@ -624,6 +624,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "        if (error.code, error.target, error.effect) != ('element_not_found', 'application', 'none'):",
         "            raise",
         "        return {}, set()",
+        "    print('FIXTURE', wanted, lines[:8])",
         "    if 'Tree: unavailable' in lines:",
         "        index = lines.index('Tree: unavailable') + 1",
         "        if index < len(lines) and '(current, not expanded); window=' in lines[index] and lines[index] in lines[:index-1]:",

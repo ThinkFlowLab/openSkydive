@@ -348,3 +348,8 @@ def test_linux_checks_the_repeated_heading_of_a_missing_tree(repeat: str, allowe
     app = Repeated([HI], [HI], 0)
     run("next tab", app)
     assert app.sent == ([("ctrl+tab", slot)] if allowed else [])
+
+
+def test_fixture_reports_the_chrome_window_heading() -> None:
+    result = run("next tab", LinuxApp([HI, OTHER], [OTHER, HI], 0))
+    assert any(line.startswith("FIXTURE") and "Window 0" in line for line in result)
