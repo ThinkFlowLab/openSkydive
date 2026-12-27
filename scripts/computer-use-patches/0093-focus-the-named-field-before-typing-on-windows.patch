@@ -18,7 +18,7 @@ What stays: a route that needs no focus change is still used first. When a field
 Default behaviour changed: yes, typing into a named field that has no focus now works instead of being refused.
  A password field, or a field that does not say whether it is one, gets no focus and is refused as before. Its whole
  text can still be replaced when it takes a value.
-Systems: Windows only (C#). Needs 0090.
+Systems: Windows only (C#). Needs 0092.
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; nothing here runs on Linux).
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
 Upstream: TODO

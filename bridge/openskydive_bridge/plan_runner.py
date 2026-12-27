@@ -268,7 +268,7 @@ TEXT_NOT_SHOWN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. Dispatch
 TEXT_INTERPRETED = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. The original window's input queue accepted "
                               r"the characters\.", re.M)
 # What it says when the field a text went to looks the same afterwards, or cannot be read
-# (scripts/computer-use-patches/0090). A field may refuse characters or answer late, so this is told, not a failure.
+# (scripts/computer-use-patches/0092). A field may refuse characters or answer late, so this is told, not a failure.
 TEXT_UNCERTAIN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. [^\n]*?(No change was seen in the field|"
                             r"Whether the field took the text cannot be told)\b", re.M)
 

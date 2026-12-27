@@ -229,16 +229,16 @@ Each patch's note says what it does in full. In short:
   window. A different process ID or window handle stops the press.
 - `0088-refuse-unsafe-windows-shortcuts.patch`: Windows refuses shortcuts that would post a key with temporary
   modifiers. Ctrl and Alt shortcuts require a separate permission to use the keyboard. Needs 0087.
-- `0089-type-each-character-with-a-key-press-on-windows.patch`: on Windows, each character sent straight to a window
+- `0091-type-each-character-with-a-key-press-on-windows.patch`: on Windows, each character sent straight to a window
   comes with a key press. Chromium dropped all characters that followed a key it had handled itself. Text that goes
   through a window's message queue is sent as before. Not for the Linux driver commit.
-- `0090-say-whether-the-field-took-the-text-on-windows.patch`: on Windows, the receipt for typed text says when the field
+- `0092-say-whether-the-field-took-the-text-on-windows.patch`: on Windows, the receipt for typed text says when the field
   did not change, or that this cannot be told. Only the length and the selection are compared. Nothing is typed again.
-  Needs 0089. Not for the Linux driver commit.
-- `0091-focus-the-named-field-before-typing-on-windows.patch`: on Windows, text and keys for a named text field reach
+  Needs 0091. Not for the Linux driver commit.
+- `0093-focus-the-named-field-before-typing-on-windows.patch`: on Windows, text and keys for a named text field reach
   it without a click first. When the field has no focus and its window is in front, the driver gives it the focus,
   checks that the focus is there, and checks again before every character. Otherwise nothing is typed. A password field
-  gets no focus. A field that takes its whole text at once is replaced without it. Needs 0090. Not for the Linux driver
+  gets no focus. A field that takes its whole text at once is replaced without it. Needs 0092. Not for the Linux driver
   commit.
 
 ## Adding a patch
