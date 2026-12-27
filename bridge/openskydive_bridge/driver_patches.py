@@ -196,6 +196,8 @@ ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
 # Patch 0011, the same way: ``computer.list_apps(closed=name)`` on Linux and Windows (open_first.py). It also
 # gives the installed apps with a longer name, which open_or_why needs to tell "Calculator (Beta)" from "Calculator".
 CLOSED_APPS = ("native/query/closed_apps.py", 3)
+# Patch 0071: on Windows ``computer.app("place:downloads")`` opens a folder or a Settings page (open_first.PLACES).
+PLACES = ("native/query/closed_apps.py", 6)
 
 # Patch 0047: a Linux driver pastes several lines into a terminal only when the bridge says that the person saw exactly
 # that text and agreed. Its file in the engine package, and the lowest revision the bridge's word fits.
@@ -231,6 +233,11 @@ def offers_closed_apps() -> bool:
 def offers_agreed_paste() -> bool:
     """Whether the installed driver has patch 0047, which only a Linux driver acts on."""
     return sys.platform.startswith("linux") and _offers(*AGREED_PASTE)
+
+
+def offers_places() -> bool:
+    """Whether the installed driver opens folders and Settings pages by a fixed name (patch 0071)."""
+    return sys.platform == "win32" and _offers(*PLACES)
 
 
 def offers_real_keys() -> bool:

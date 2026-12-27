@@ -3093,7 +3093,7 @@ class LiveVoice:
                 # Opening it is all of the request only if the call rests on the whole sentence: of a sentence the ear
                 # split in two calls the first is taken, and the task has the words of both.
                 only = event.args.get("only_open") is True and (ear is None or vd.whole(evidence, heard))
-                open_first.HINTS.remember(words, event.args.get("open_app"), only)
+                open_first.HINTS.remember(words, event.args.get("open_app"), only, event.args.get("open_place"))
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
             own = _own_words(question) if instruction is CHECK_NUMBERS and self._in_chinese(question) else ""

@@ -181,6 +181,9 @@ Each patch's note says what it does in full. In short:
 - `0070-find-an-app-at-once-on-windows.patch`: on Windows the names of the installed apps are read once when the driver starts
   and kept for 60 seconds, so opening an app by its name no longer reads them up to three times. A match is checked with the
   system first. Not for the Linux driver commit.
+- `0071-open-a-folder-or-settings-page-by-a-fixed-name-on-windows.patch`: `computer.app("place:downloads")` opens a folder
+  or a Settings page from a fixed list and asks Windows to bring its window forward; a caller cannot give a path or an
+  address. Not for the Linux driver commit.
 
 ## Adding a patch
 

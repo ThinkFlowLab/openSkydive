@@ -1,0 +1,696 @@
+What: on Windows a folder or a Settings page opens by a fixed name.
+  computer.app("place:downloads") opens one of 36 places: This PC, the Recycle Bin, the folders of the person and the
+  pages of the Settings app. The driver knows the address of each (NativePlaces.cs); a caller cannot give a path or an
+  address, and any other name after "place:" is an unknown app. The identifier of a place in the answer to the lookup is
+  its fixed name; it has no path.
+  A Settings page is always asked for, because the app has one window that may show another page. A folder that a window
+  already shows is not opened a second time. The driver then asks Windows to bring the window forward; a window that
+  stays behind is no failed launch. The read is of the one window that shows the place, not of the other folder windows.
+Default behaviour changed: no; the names are new.
+Systems: Windows. The macOS and Linux drivers are unchanged.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0070)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
+Upstream: TODO
+Remove when: the pinned commit opens these places by a name.
+Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs
+
+diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
+index 9d0bf0735697a7723925abdc7467d857af1d7015..c1152170b843a776f5cc47c42d0be888bda5ce99 100644
+--- a/computer_use_engine/client/computer.py
++++ b/computer_use_engine/client/computer.py
+@@ -37,6 +37,7 @@ from computer_use.interaction.agent.requests import (
+ from computer_use.interaction.requests import ComputerInput
+ from computer_use.interaction.write.request.observation import POSTWRITE_VIEW
+ from computer_use.native.contracts import Intent
++from computer_use.native.scopes import is_place
+ from computer_use.protocol.captures import discard_visual_text
+ from computer_use.protocol.primitives import nonempty
+ from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
+@@ -258,7 +259,8 @@ class Computer:
+         if app is not None and isinstance(selector, str):
+             running = self._controller.state(app).running
+             if running is not None:
+-                if running.session != self._controller.transport.session or (
++                # A place is asked for to open it: the process behind it outlives its window.
++                if is_place(selector) or running.session != self._controller.transport.session or (
+                     selector != running.application
+                     and self._controller.interfaces.windows.application_ended(running.session, running.application)
+                 ):
+diff --git a/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py b/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
+index 76eb9215e5c2e0f7f011e49b3dd6872627714039..b6edc7a993cef816e184cbb0aa6aa40452d674bb 100644
+--- a/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
++++ b/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
+@@ -7,7 +7,7 @@ from __future__ import annotations
+ 
+ from typing import TYPE_CHECKING
+ 
+-from computer_use.interaction.read.app import RunningApplication, StartingApplication
++from computer_use.interaction.read.app import RunningApplication, SelectedApplicationWindow, StartingApplication
+ from computer_use.interaction.read.app_read.model import RESOURCE, ApplicationSelection
+ from computer_use.pipeline import Contract, Pass
+ 
+@@ -25,6 +25,8 @@ def remember(value: ApplicationSelection, control: Control) -> ApplicationSelect
+         )
+         if value.installation is not None:
+             scope = StartingApplication(scope.application, scope.name, scope.session, value.installation, value.launch)
++        elif value.request.window is not None:
++            scope = SelectedApplicationWindow(scope.application, scope.name, scope.session, value.request.window)
+         value.request.on_scope(scope)
+     return value
+ 
+diff --git a/computer_use_engine/interaction/read/app_read/pipeline.py b/computer_use_engine/interaction/read/app_read/pipeline.py
+index 83ae9485349ed64f52dfc45904608956a42e6f64..e41b9617b24e819dbe7c09b2d6b7b0d287ce1d76 100644
+--- a/computer_use_engine/interaction/read/app_read/pipeline.py
++++ b/computer_use_engine/interaction/read/app_read/pipeline.py
+@@ -57,7 +57,7 @@ from computer_use.native.query.directory import (
+     select_or_query_application,
+     surfaces_query,
+ )
+-from computer_use.native.scopes import PendingApplicationLaunch
++from computer_use.native.scopes import PendingApplicationLaunch, is_place
+ from computer_use.pipeline import Contract, Effect, Pipeline, Scope, Select, Sequence
+ from computer_use.pipeline.core import Node
+ 
+@@ -309,8 +309,10 @@ class _LaunchDispatch(Node["ApplicationSelection", "ApplicationSelection"]):
+             except BaseException as error:
+                 # NativeUnitPipeline marks interrupted in-flight dispatches
+                 # unknown. Earlier cancellation needs no pending launch.
+-                if pipeline.state.dispatched != Dispatch.NOT_DISPATCHED or (
+-                    isinstance(error, ComputerUseError) and error.effect in ("possible", "partial")
++                # A place has none either: a second open only shows its window.
++                if not is_place(value.application.get("identifier")) and (
++                    pipeline.state.dispatched != Dispatch.NOT_DISPATCHED
++                    or (isinstance(error, ComputerUseError) and error.effect in ("possible", "partial"))
+                 ):
+                     candidates = (value.request.selector, value.application.get("path"))
+                     if value.applications.get("platform") == "windows":
+@@ -329,7 +331,13 @@ class _LaunchDispatch(Node["ApplicationSelection", "ApplicationSelection"]):
+             )
+             if value.installation is None or receipt["dispatch"] != Dispatch.DISPATCHED.value:
+                 installation = None
+-            return replace(value, application=value.launch["application"], installation=installation)
++            application, call = value.launch["application"], value.call
++            windows = application.get("windows", ())
++            # The identifier of a place is its fixed name (NativePlaces.cs): Windows reports the one window that shows it.
++            place = is_place(value.application.get("identifier"))
++            if place and self.services.port.platform == "windows" and len(windows) == 1:
++                call = replace(call, request=replace(call.request, window=windows[0]["window"]))
++            return replace(value, call=call, application=application, installation=installation)
+         finally:
+             self.children = ()
+ 
+diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
+index 9aca5b6c06a0041a47dd110bc77f348b26349850..84d75335887cebbb9eb1479d23ffe2fff89830ba 100644
+--- a/computer_use_engine/native/query/closed_apps.py
++++ b/computer_use_engine/native/query/closed_apps.py
+@@ -29,8 +29,9 @@ if TYPE_CHECKING:
+     from computer_use.protocol.records import NativeDirectory as DirectoryFacts
+     from computer_use.protocol.records import Record
+ 
+-# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes.
+-REVISION = 5
++# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes,
++# or what computer.app() opens by a fixed name: 6 has the folders and Settings pages of Windows (NativePlaces.cs).
++REVISION = 6
+ 
+ # The driver's lookups: by an exact name, ID or program, and by a part of the Start menu name.
+ EXACT, PART = "nativeWindowsApplicationLookup", "nativeWindowsApplicationNamePart"
+diff --git a/computer_use_engine/native/scopes.py b/computer_use_engine/native/scopes.py
+index 844aa50cee3ad9bb50bd2ee45df18898268e9b3c..8c87ac4821499dc372351eeedc2e120f5af72441 100644
+--- a/computer_use_engine/native/scopes.py
++++ b/computer_use_engine/native/scopes.py
+@@ -62,6 +62,15 @@ class QueryRootUnavailable(ComputerUseError):
+         })
+ 
+ 
++def is_place(selector) -> bool:
++    """Whether a selector is the fixed name of a Windows folder or Settings page (NativePlaces.cs).
++
++    A place is not an application: File Explorer or Settings goes on running after its window closed or
++    turned to another place. So opening one is always asked of Windows again, never answered from an
++    application that was found for it before."""
++    return isinstance(selector, str) and selector.casefold().startswith("place:")
++
++
+ def window_binding(binding):
+     return replace(binding, node=None, capture=None)
+ 
+diff --git a/computer_use_engine/session/windows.py b/computer_use_engine/session/windows.py
+index 8676d165e941045a5003a25d9ff6b01519d5a34b..cd4da90fdd8fb11e9505932427d8339a8a5c4e1f 100644
+--- a/computer_use_engine/session/windows.py
++++ b/computer_use_engine/session/windows.py
+@@ -10,6 +10,7 @@ from computer_use.diagnostics import local_failure
+ from computer_use.identity import FrozenRecord
+ from computer_use.native.contracts import Knowledge
+ from computer_use.native.query.directory import complete_surface_directory
++from computer_use.native.scopes import is_place
+ from computer_use.session.interfaces import (
+     DirectoryMembership,
+     InstanceState,
+@@ -66,6 +67,8 @@ class WindowReferences:
+ 
+     def remember_application_selector(self, selector, state):
+         """Reuse the first exact native instance until its lifetime ends."""
++        if is_place(selector):
++            return
+         key = (state.session, selector)
+         previous = self._application_selectors.get(key)
+         if previous is None or self.application_ended(state.session, previous):
+diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
+index 3c2802db4f81554fd90645bb3c9e4b38df2d5647..1f28def0a6454aa6eb852948d2841322d6e55c2b 100644
+--- a/os_adapter/windows/Sources/Objects/NativeStore.cs
++++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
+@@ -448,7 +448,7 @@ namespace ComputerUse.Windows
+             applicationNames.Dispose();
+         }
+ 
+-        static IEnumerable<IntPtr> FolderWindows()
++        internal static IEnumerable<IntPtr> FolderWindows()
+         {
+             var found = new List<IntPtr>();
+             // Window classes are readable for every process, so an elevated
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+index 2c3494cba695334842c20923d0c49295417ca5f3..9e763467c4d303cfc3046db836661646d6a1f9d2 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+@@ -95,7 +95,7 @@ namespace ComputerUse.Windows
+             bool appeared = false;
+             try
+             {
+-                NativeApplicationShell.OpenThisPc(() => {
++                NativeApplicationShell.Open(new NativeApplicationEntry(NativePlace.ThisPc), () => {
+                     r.Check();
+                     string reason;
+                     if (!Native.Interactive(out reason, requireForeground: false))
+@@ -127,7 +127,8 @@ namespace ComputerUse.Windows
+                            ? (key == "launchSelector" ? NativeApplicationShell.Find(selector.Trim(), request)
+                                                       : NativeApplicationShell.FindNamePart(selector.Trim(), request)).Select(entry =>
+                                  Wire.Obj("id", Retain(entry), "displayName", NativeReadStore.Text(entry.Name),
+-                                          "isRunning", false, "path", entry.Executable, "identifier", entry.ShellId))
++                                          "isRunning", false, "path", entry.Executable,
++                                          "identifier", entry.Place == null ? entry.ShellId : entry.Place.Name))
+                                      .ToArray()
+                            : Running(Require(selector), request, notes);
+             return Wire.Obj("kind", "applications", "session", session, "platform", "windows", "observed",
+@@ -174,7 +175,12 @@ namespace ComputerUse.Windows
+             {
+                 double until = Math.Min(request.Deadline - PublicationMs, Wire.Now + ConfirmationMs);
+                 request.ObservationDeadline = until;
+-                var running = FindWindow(entry, request, verifyAbsence: true);
++                // Settings has one window, which only a request turns to the page. Asked again for a folder that
++                // is open, Windows opens a second window.
++                NativeWindowRecord window = null;
++                var running = entry.Place != null && entry.Place.Settings
++                                  ? null
++                                  : FindWindow(entry, request, out window, verifyAbsence: entry.Place == null);
+                 if (running != null)
+                 {
+                     receipt["detail"] = "A matching Windows application window was already open.";
+@@ -195,7 +201,7 @@ namespace ComputerUse.Windows
+                     receipt["detail"] = "The Windows desktop Shell opened a matching application window.";
+                     for (int wait = 40; Wire.Now < until; wait = Math.Min(wait * 2, 250))
+                     {
+-                        running = FindWindow(entry, request);
++                        running = FindWindow(entry, request, out window);
+                         if (running != null)
+                             break;
+                         request.Wait((int)Math.Max(0, Math.Min(wait, until - Wire.Now)));
+@@ -206,6 +212,9 @@ namespace ComputerUse.Windows
+                 }
+                 receipt["application"] = running;
+                 receipt["confirmation"] = "confirmed";
++                // Explorer and Settings show a place without activating it.
++                if (entry.Place != null)
++                    BringForward(window, request);
+             }
+             catch (Failure error)
+             {
+@@ -227,19 +236,45 @@ namespace ComputerUse.Windows
+             return receipt;
+         }
+ 
+-        object FindWindow(NativeApplicationEntry entry, Request request, bool verifyAbsence = false)
++        // The place is open either way: a window that stays behind is no failed launch.
++        static void BringForward(NativeWindowRecord window, Request request)
+         {
+-            var rows = Running(entry, request, new List<string>(), verifyAbsence);
++            try
++            {
++                Native.Foreground(window.Native, true, request);
++            }
++            catch (Failure)
++            {
++                request.Check();
++            }
++        }
++
++        object FindWindow(NativeApplicationEntry entry, Request request, out NativeWindowRecord window,
++                          bool verifyAbsence = false)
++        {
++            NativeWindowRecord[] matches;
++            var rows = Running(entry, request, new List<string>(), out matches, verifyAbsence);
++            window = matches.FirstOrDefault();
+             if (rows.Length > 1)
+                 throw new Failure("ambiguous_target",
+                                   "Several Windows application instances match the launch entry. Select a running window.");
+             return rows.SingleOrDefault();
+         }
+ 
+-        object[] Running(NativeApplicationEntry entry, Request request, List<string> notes, bool verifyAbsence = false)
++        object[] Running(NativeApplicationEntry entry, Request request, List<string> notes)
++        {
++            NativeWindowRecord[] matches;
++            return Running(entry, request, notes, out matches);
++        }
++
++        object[] Running(NativeApplicationEntry entry, Request request, List<string> notes,
++                         out NativeWindowRecord[] matches, bool verifyAbsence = false)
+         {
+             var catalogue = store.Catalog(request, notes, accessibility: false);
+-            var matches = catalogue.Windows.Where(window => Matches(entry, window, request)).ToArray();
++            bool folder = entry.Place != null && !entry.Place.Settings;
++            IntPtr shown = folder ? NativeApplicationShell.PlaceWindow(entry.Place, request) : IntPtr.Zero;
++            matches = catalogue.Windows.Where(window => folder ? window.Native.Handle == shown && Current(window)
++                                                                   : Matches(entry, window, request)).ToArray();
+             // A verified matching identity stands on its own when unrelated
+             // windows omit metadata. The normal app read selects its windows.
+             if (matches.Length != 0)
+@@ -261,8 +296,11 @@ namespace ComputerUse.Windows
+             bool matches = entry.ShellId != null && window.ApplicationIdentifier != null
+                                ? NativeApplicationShell.Same(entry.ShellId, window.ApplicationIdentifier)
+                                : ProcessMatches(entry, window.Native.Pid);
+-            if (!matches)
+-                return false;
++            return matches && Current(window);
++        }
++
++        static bool Current(NativeWindowRecord window)
++        {
+             try
+             {
+                 window.Native.Validate();
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+index f21941cab50b08a56c47edadf55df73d8ebf8af4..fbb89f6dd6297aed117e26ea394af38baa46711e 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+@@ -13,6 +13,7 @@ namespace ComputerUse.Windows
+     internal sealed class NativeApplicationEntry
+     {
+         internal readonly string Name, ShellId, Executable;
++        internal readonly NativePlace Place;
+ 
+         internal NativeApplicationEntry(string name, string shellId, string executable)
+         {
+@@ -21,9 +22,14 @@ namespace ComputerUse.Windows
+             Executable = executable;
+         }
+ 
++        internal NativeApplicationEntry(NativePlace place) : this(place.Name, place.Settings ? NativePlace.SettingsId : null, null)
++        {
++            Place = place;
++        }
++
+         internal bool Same(NativeApplicationEntry entry)
+         {
+-            return NativeApplicationShell.Same(ShellId, entry.ShellId) &&
++            return Place == entry.Place && NativeApplicationShell.Same(ShellId, entry.ShellId) &&
+                    NativeApplicationShell.Same(Executable, entry.Executable);
+         }
+     }
+@@ -185,6 +191,9 @@ namespace ComputerUse.Windows
+         internal static NativeApplicationEntry[] Find(string selector, Request request)
+         {
+             CheckLookup(request);
++            var place = NativePlace.Named(selector);
++            if (place != null)
++                return new[] { new NativeApplicationEntry(place) };
+             string path = ExecutablePath(selector);
+             if (path != null)
+                 return File.Exists(path) ? new[] { new NativeApplicationEntry(Path.GetFileNameWithoutExtension(path), null, path) }
+@@ -289,21 +298,70 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
+-        // A fixed Shell location, never a path supplied by a caller.
+-        internal static void OpenThisPc(Action sending)
++        // The folder window that shows this place now, or zero.
++        internal static IntPtr PlaceWindow(NativePlace place, Request request)
+         {
+-            InvokeOpen(markSending => {
+-                object shell = null;
+-                try
+-                {
+-                    shell = Shell();
+-                    OpenFromDesktop(shell, "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", markSending);
+-                }
+-                finally
++            object shell = null, windows = null;
++            try
++            {
++                shell = Shell();
++                string path = FolderPath(((dynamic)shell).NameSpace(place.Target));
++                if (path == null)
++                    throw new Failure("observation_unavailable", "Windows does not have this folder");
++                windows = ((dynamic)shell).Windows();
++                var shown = new List<NativeShownFolder>();
++                int count = ((dynamic)windows).Count;
++                for (int index = 0; index < count; index++)
+                 {
+-                    Release(shell);
++                    request.Check();
++                    object item = null;
++                    try
++                    {
++                        item = ((dynamic)windows).Item(index);
++                        if (item == null)
++                            continue;
++                        var handle = new IntPtr(Convert.ToInt64(((dynamic)item).HWND));
++                        if (NativeShellWindows.Folder(Native.Class(handle)) && NativeWindowDiscovery.Visible(handle))
++                            shown.Add(new NativeShownFolder { Handle = handle, Name = ((dynamic)item).LocationName ?? "",
++                                                              Title = Native.Title(handle), Path = ShownPath(item) });
++                    }
++                    catch (COMException) { } // This window closed, or has not opened its folder yet.
++                    catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
++                    finally { Release(item); }
+                 }
+-            }, sending);
++                return NativePlace.Window(shown, path, NativeReadStore.FolderWindows());
++            }
++            catch (COMException error)
++            {
++                throw new Failure("observation_unavailable", "Windows folder window lookup failed: " + error.Message);
++            }
++            finally
++            {
++                Release(windows);
++                Release(shell);
++            }
++        }
++
++        static string ShownPath(dynamic window)
++        {
++            object view = window.Document;
++            try { return view == null ? null : FolderPath(((dynamic)view).Folder); }
++            finally { Release(view); }
++        }
++
++        static string FolderPath(object folder)
++        {
++            object self = null;
++            try
++            {
++                self = folder == null ? null : ((dynamic)folder).Self;
++                return self == null ? null : (string)((dynamic)self).Path;
++            }
++            finally
++            {
++                Release(self);
++                Release(folder);
++            }
+         }
+ 
+         static void OpenEntry(NativeApplicationEntry entry, Action sending)
+@@ -313,7 +371,9 @@ namespace ComputerUse.Windows
+             {
+                 shell = Shell();
+                 string target;
+-                if (entry.ShellId == null)
++                if (entry.Place != null)
++                    target = entry.Place.Target;
++                else if (entry.ShellId == null)
+                 {
+                     if (!File.Exists(entry.Executable))
+                         throw new Failure("stale_target", "the selected Windows executable is no longer available");
+diff --git a/os_adapter/windows/Sources/Windowing/NativePlaces.cs b/os_adapter/windows/Sources/Windowing/NativePlaces.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..539f3806f075b60a448566c171cb27f3e44ba2dd
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativePlaces.cs
+@@ -0,0 +1,91 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    // A Windows folder or Settings page that a caller may open by a fixed
++    // name. The caller never supplies a path or an address.
++    internal sealed class NativePlace
++    {
++        // The app that shows every Settings page.
++        internal const string SettingsId = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
++        internal readonly string Name, Target;
++
++        internal NativePlace(string name, string target)
++        {
++            Name = name;
++            Target = target;
++        }
++
++        internal bool Settings { get { return Target.StartsWith("ms-settings:", StringComparison.Ordinal); } }
++
++        internal static readonly NativePlace ThisPc =
++            new NativePlace("place:this-pc", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
++
++        internal static readonly NativePlace[] All = new[] {
++            ThisPc,
++            new NativePlace("place:recycle-bin", "::{645FF040-5081-101B-9F08-00AA002F954E}"),
++            new NativePlace("place:home-folder", "shell:Profile"),
++            new NativePlace("place:desktop-folder", "shell:Desktop"),
++            new NativePlace("place:downloads", "shell:Downloads"),
++            new NativePlace("place:documents", "shell:Personal"),
++            new NativePlace("place:pictures", "shell:My Pictures"),
++            new NativePlace("place:music", "shell:My Music"),
++            new NativePlace("place:videos", "shell:My Video"),
++            new NativePlace("place:settings", "ms-settings:"),
++            new NativePlace("place:settings-wifi", "ms-settings:network-wifi"),
++            new NativePlace("place:settings-network", "ms-settings:network-status"),
++            new NativePlace("place:settings-vpn", "ms-settings:network-vpn"),
++            new NativePlace("place:settings-proxy", "ms-settings:network-proxy"),
++            new NativePlace("place:settings-bluetooth", "ms-settings:bluetooth"),
++            new NativePlace("place:settings-printers", "ms-settings:printers"),
++            new NativePlace("place:settings-mouse", "ms-settings:mousetouchpad"),
++            new NativePlace("place:settings-display", "ms-settings:display"),
++            new NativePlace("place:settings-sound", "ms-settings:sound"),
++            new NativePlace("place:settings-notifications", "ms-settings:notifications"),
++            new NativePlace("place:settings-power", "ms-settings:powersleep"),
++            new NativePlace("place:settings-storage", "ms-settings:storagesense"),
++            new NativePlace("place:settings-background", "ms-settings:personalization-background"),
++            new NativePlace("place:settings-colors", "ms-settings:colors"),
++            new NativePlace("place:settings-taskbar", "ms-settings:taskbar"),
++            new NativePlace("place:settings-apps", "ms-settings:appsfeatures"),
++            new NativePlace("place:settings-default-apps", "ms-settings:defaultapps"),
++            new NativePlace("place:settings-startup-apps", "ms-settings:startupapps"),
++            new NativePlace("place:settings-date-time", "ms-settings:dateandtime"),
++            new NativePlace("place:settings-language", "ms-settings:regionlanguage"),
++            new NativePlace("place:settings-accounts", "ms-settings:yourinfo"),
++            new NativePlace("place:settings-sign-in", "ms-settings:signinoptions"),
++            new NativePlace("place:settings-microphone", "ms-settings:privacy-microphone"),
++            new NativePlace("place:settings-camera", "ms-settings:privacy-webcam"),
++            new NativePlace("place:settings-update", "ms-settings:windowsupdate"),
++            new NativePlace("place:settings-about", "ms-settings:about"),
++        };
++
++        internal static NativePlace Named(string selector)
++        {
++            return All.FirstOrDefault(place => String.Equals(place.Name, selector, StringComparison.OrdinalIgnoreCase));
++        }
++
++        // The window that shows this folder and is nearest to the user. One
++        // window can hold several folders in tabs: then only the folder that
++        // its title names is in view.
++        internal static IntPtr Window(IEnumerable<NativeShownFolder> shown, string path, IEnumerable<IntPtr> topFirst)
++        {
++            var all = shown.ToArray();
++            var found = all.Where(item => String.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase) &&
++                                          (all.Count(other => other.Handle == item.Handle) == 1 ||
++                                           item.Title.StartsWith(item.Name, StringComparison.Ordinal)))
++                           .Select(item => item.Handle).ToArray();
++            return topFirst.FirstOrDefault(found.Contains);
++        }
++    }
++
++    internal struct NativeShownFolder
++    {
++        internal IntPtr Handle;
++        internal string Path, Name, Title;
++    }
++}
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index b5e280716c69bc5b53778447793cbc326c3ffb64..1f2bf456d5a87ac3fb5ebeee86af7b86c979c961 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -14,6 +14,7 @@
+     <Compile Include="$(NativeSources)/Windowing/NativeEndedWindows.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativePlaces.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+diff --git a/tests/native/windows/ShellWindowTests.cs b/tests/native/windows/ShellWindowTests.cs
+index 9741c9fe644e7d85e9d26dc99fe2610177a90718..dac00668cfbb3b542c6d79a3cca9720df46035b4 100644
+--- a/tests/native/windows/ShellWindowTests.cs
++++ b/tests/native/windows/ShellWindowTests.cs
+@@ -1,6 +1,7 @@
+ // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+ using System;
++using System.Linq;
+ 
+ namespace ComputerUse.Windows
+ {
+@@ -45,6 +46,30 @@ namespace ComputerUse.Windows
+             Require(NativeShellWindows.Reopen(new[] { Folder(2, true, true, true), Folder(3, true, false, true) },
+                                               out minimized) == NativeFolderReopen.AlreadyOpen,
+                     "an open folder window is enough even when another one is minimized");
++            Places();
++        }
++
++        static void Places()
++        {
++            Require(NativePlace.Named("PLACE:Downloads").Target == "shell:Downloads" &&
++                    NativePlace.Named("downloads") == null && NativePlace.Named("place:C:\\") == null &&
++                    NativePlace.Named(null) == null, "only the fixed names are places");
++            Require(NativePlace.All.Select(place => place.Name).Distinct().Count() == NativePlace.All.Length &&
++                    NativePlace.All.All(place => place.Settings || place.Target.StartsWith("shell:") ||
++                                                 place.Target.StartsWith("::{")),
++                    "each place has one name and is a Settings page or a folder that Windows knows");
++            var shown = new[] { Shown(1, "C:\\a", "a", "a"), Shown(2, "c:\\A", "a", "a"),
++                                Shown(3, "C:\\a", "a", "b and 1 more tab"), Shown(3, "C:\\b", "b", "b and 1 more tab") };
++            var order = new[] { new IntPtr(3), new IntPtr(2), new IntPtr(1) };
++            Require(NativePlace.Window(shown, "C:\\a", order) == new IntPtr(2),
++                    "the nearest window that shows the folder is taken, not one with the folder in a hidden tab");
++            Require(NativePlace.Window(shown, "C:\\b", order) == new IntPtr(3), "the tab in view counts");
++            Require(NativePlace.Window(shown, "C:\\c", order) == IntPtr.Zero, "no window shows the folder");
++        }
++
++        static NativeShownFolder Shown(int handle, string path, string name, string title)
++        {
++            return new NativeShownFolder { Handle = new IntPtr(handle), Path = path, Name = name, Title = title };
+         }
+ 
+         static void Role(string expected, string name, uint pid, bool icons, bool empty)
+diff --git a/tests/regression/test_windows_application_directory.py b/tests/regression/test_windows_application_directory.py
+index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..ce52f9b33f81d1696723f1bc33233b9165f96244 100644
+--- a/tests/regression/test_windows_application_directory.py
++++ b/tests/regression/test_windows_application_directory.py
+@@ -2,6 +2,7 @@
+ 
+ import asyncio
+ from contextlib import asynccontextmanager
++from dataclasses import dataclass
+ from types import SimpleNamespace
+ from unittest.mock import AsyncMock
+ 
+@@ -92,6 +93,108 @@ def test_lost_installation_ticket_only_renews_an_exact_unsent_windows_launch(mon
+         assert bool(services.pending_launches) == (variant == "uncertain")
+ 
+ 
++# What NativeApplicationLaunch.Lookup gives for a folder or a Settings page.
++PLACE = {"id": "installation:place", "displayName": "place:downloads", "isRunning": False, "path": None,
++         "identifier": "place:downloads"}
++
++
++@pytest.mark.parametrize("identifier", ["place:downloads", None])
++def test_the_lookup_of_a_place_keeps_to_the_protocol(identifier):
++    found = directory(launchSelector="place:downloads", stopReasons=[], applications=[{**PLACE, "identifier": identifier}])
++    del found["scope"], found["nativeProcessNames"]
++    if identifier is None:
++        with pytest.raises(ValueError, match="launch candidate scope"):
++            decode_directory(found)
++    else:
++        assert select_application(decode_directory(found), "place:downloads", allow_catalogue_lookup=True) == PLACE
++
++
++@pytest.mark.parametrize("platform, entry, windows, bound", [
++    ("windows", {}, ["window:downloads"], "window:downloads"),
++    ("windows", {}, [], None),  # its window is not there yet
++    ("windows", {}, ["window:one", "window:two"], None),
++    # An app is read with all its windows.
++    ("windows", {"identifier": None, "path": r"C:\Test\edit.exe"}, ["window:editor"], None),
++    ("windows", {"identifier": "org.editor"}, ["window:editor"], None),
++    ("linux", {}, ["window:editor"], None),
++])
++def test_only_a_place_is_read_by_the_window_that_shows_it(monkeypatch, platform, entry, windows, bound):
++    from computer_use.interaction.read.app_read.model import ApplicationSelection
++    from computer_use.interaction.read.app_read.pipeline import _LaunchDispatch
++    from computer_use.interaction.write.pipeline import WritePipeline
++
++    @dataclass(frozen=True)
++    class Request:
++        selector: str = "place:downloads"
++        window: object = None
++
++    @dataclass(frozen=True)
++    class Call:
++        request: Request
++        receipt: object
++
++        def remaining(self):
++            return 2000
++
++    async def dispatch(self, intent, target, remaining, **kwargs):
++        return {"dispatch": "dispatched", "application": {
++            "id": "application:explorer", "isRunning": True,
++            "windows": [{"selector": "instance:" + window, "window": window} for window in windows]}}
++
++    monkeypatch.setattr(WritePipeline, "run_in_call", dispatch)
++    services = SimpleNamespace(port=SimpleNamespace(platform=platform), pending_launches={})
++    place = {**PLACE, **entry}
++    call = Call(Request(), SimpleNamespace(launch=None))
++    opened = asyncio.run(_LaunchDispatch(services)._arun(ApplicationSelection(call, place, None, directory()), None))
++    assert opened.application["id"] == "application:explorer"
++    assert opened.call.request.window == bound
++
++
++@pytest.mark.parametrize("selector, reused", [("place:downloads", False), ("Place:Downloads", False), ("Editor", True)])
++@pytest.mark.parametrize("kept", [True, False])
++def test_a_place_asked_for_again_is_opened_again(monkeypatch, selector, reused, kept):
++    # Explorer and Settings go on running without the window: their process says nothing about the place.
++    from computer_use import Computer
++    from computer_use.session.state import RunningApplication
++
++    with Computer() as computer:
++        controller = computer._controller
++        monkeypatch.setattr(type(controller.transport), "session", "session")
++        windows = controller.interfaces.windows
++        first = computer.app(selector)
++        assert controller.state(first).running is None
++        windows.remember_application_selector(selector, windows.application("session", "application:host", "Host"))
++        controller.state(first).running = RunningApplication("application:host", "Host", "session")
++        if not kept:
++            del first
++        again = computer.app(selector)
++        assert (controller.state(again).running is not None) == reused
++
++
++@pytest.mark.parametrize("entry, pending", [
++    (PLACE, False),
++    ({**PLACE, "identifier": "org.editor", "path": r"C:\Test\edit.exe"}, True),
++])
++def test_a_place_that_did_not_show_may_be_opened_again(monkeypatch, entry, pending):
++    from computer_use.interaction.read.app_read.model import ApplicationSelection
++    from computer_use.interaction.read.app_read.pipeline import _LaunchDispatch
++    from computer_use.interaction.write.pipeline import WritePipeline
++    from computer_use.native.contracts import Dispatch
++
++    async def dispatch(self, intent, target, remaining, **kwargs):
++        self.state.dispatched = Dispatch.UNKNOWN
++        raise ComputerUseError({"code": "execution_unknown", "detail": "no window yet", "target": "startup",
++                                "effect": "possible"})
++
++    monkeypatch.setattr(WritePipeline, "run_in_call", dispatch)
++    services = SimpleNamespace(port=SimpleNamespace(platform="windows"), pending_launches={})
++    call = SimpleNamespace(request=SimpleNamespace(selector="any"), remaining=lambda: 2000,
++                           receipt=SimpleNamespace(launch=None))
++    with pytest.raises(ComputerUseError):
++        asyncio.run(_LaunchDispatch(services)._arun(ApplicationSelection(call, entry, None, directory()), None))
++    assert bool(services.pending_launches) == pending
++
++
+ def test_directory_protocol_does_not_coerce_python_tuples_or_numeric_subclasses():
+     class IntegerSubclass(int):
+         pass
