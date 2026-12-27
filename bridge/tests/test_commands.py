@@ -492,3 +492,22 @@ def test_private_shortcut_rejects_an_active_supplement(heading, flag):
     assert private_keys(tree, CHROME, "close this tab") == []
     passive = tree.replace(f'"Other" ({flag},', f'"{flag}" (parent=2,')
     assert private_keys(passive, CHROME, "zoom in") == [("cmd+=", 2)]
+
+
+@pytest.mark.parametrize("title", ["News | Wiki", "First, Last", "Work: Open", "Topic, Document: notes", 'He said "yes"', "A, Actions: B"])
+def test_private_window_root_compares_the_rendered_title(title):
+    encoded = json.dumps(title, ensure_ascii=False)
+    tree = f'Window 3, App: "Google Chrome"\nTree: full\n0 standard window {encoded}, Document: https://example.com/'
+    expected = Target("Google Chrome", 7, title=title, visible_count=1)
+    other = Target("Google Chrome", 7, title=encoded, visible_count=1)
+    assert private_keys(tree, other, "close this tab") == []
+    assert private_keys(tree, expected, "zoom in") == [("cmd+=", 3)]
+    assert private_keys(tree.replace(encoded, encoded + " and more"), expected, "zoom in") == []
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"])
+def test_private_window_heading_uses_newlines_only(separator):
+    title = "Release" + separator + "Notes"
+    tree = f'Window 3: "{title}"; window=3'
+    target = Target("Google Chrome", 7, title=title, visible_count=1)
+    assert private_keys(tree, target, "zoom in") == [("cmd+=", 3)]
