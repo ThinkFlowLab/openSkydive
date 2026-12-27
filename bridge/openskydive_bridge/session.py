@@ -23,7 +23,7 @@ from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
 from .driver_warm import CONNECT_S
-from .foreground import BringsWindows, Foreground, Shower
+from .foreground import BringsWindows, Foreground, Shower, while_wanted
 from .gate import Decision, Gate
 from .languages import language as picked_language
 from .messages import Message
@@ -529,8 +529,10 @@ class Session:
         changed = instant_mod.target_matches(step.target, current, self._scope)
         if changed is not None or current.small_window is None:
             return changed
-        meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(self._show, BringsWindows)
-        in_front = meant and await asyncio.to_thread(self._show.bring, current.window)
+        show, held = self._show, self._arbiter.epoch
+        meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(show, BringsWindows)
+        in_front = meant and await while_wanted(lambda wanted: show.bring(current.window, wanted),
+                                                lambda: self._arbiter.free and self._arbiter.epoch == held)
         return None if in_front else LeftToTheAgent("done.notInFront")
 
     async def _run_instant(

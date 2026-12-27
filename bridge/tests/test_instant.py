@@ -1327,7 +1327,7 @@ async def test_acceptance_app_switch_during_confirmation_never_raises_old_browse
     active = [chrome]
     show_calls: list[tuple[str, tuple[str, ...]]] = []
 
-    def fake_show(name: str, titles: tuple[str, ...] = ()) -> bool:
+    def fake_show(name: str, titles: tuple[str, ...], wanted) -> bool:
         show_calls.append((name, titles))
         active[0] = chrome
         return True
