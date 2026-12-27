@@ -392,7 +392,7 @@ def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: s
         window = rest.split(", observe=")[0]
         return [indent + line for line in [
             f'{app}.read(view="tree", menu_path=["History"]{window})',
-            f'{app}.element([{{"role":"menuItem", "name":"{item}"}}]{window}).click()',
+            f'{app}.element("{item}"{window}).click()',
             f"print({json.dumps(MARKER_PRESSED)})",
         ]]
     press = f"{app}.press_key({json.dumps(chord)}{rest})"

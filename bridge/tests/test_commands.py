@@ -409,4 +409,4 @@ def test_mac_history_uses_the_history_menu_of_the_bound_window(cached, words, la
     computer = SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: listed(CHROME.title))
     exec(step.code, {"computer": computer})
     assert events == [{"view": "tree", "menu_path": ["History"], "window": 1},
-                      ([{"role": "menuItem", "name": label}], {"window": 1})]
+                      (label, {"window": 1})]
