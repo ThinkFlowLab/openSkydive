@@ -154,17 +154,13 @@ class BrowserAgent(LocalAgent):
 
 
 class MediaAgent(LocalAgent):
-    def __init__(self, request: Request, player: Media, epoch: Callable[[], int | None], mode: str) -> None:
-        self._request, self._player, self._epoch, self._mode = request, player, epoch, mode
+    def __init__(self, request: Request, player: Media, epoch: Callable[[], int | None], preview: CommandPreview) -> None:
+        self._request, self._player, self._epoch, self._preview = request, player, epoch, preview
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         request = self._request
-        match self._mode:
-            case "guide":
-                return request.title
-            case "dry":
-                dry = Message("done.dryRun", title=request.title)
-                return dry.worded(f"预览完成：{request.title}（未执行）。") if request.chinese else dry
+        if (preview := await self._preview.before(request.title, request.chinese)) is not None:
+            return preview
         if (note := await authorize(str(request.title), "")) is not None:
             return note
         epoch = self._epoch()

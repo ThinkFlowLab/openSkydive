@@ -477,7 +477,7 @@ class Session:
         if request is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, MediaAgent(request, self._player, self._media_epoch, self._mode))
+        await self._run_local(command, MediaAgent(request, self._player, self._media_epoch, self._preview()))
         return True
 
     def _media_epoch(self) -> int | None:
