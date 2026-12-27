@@ -464,7 +464,7 @@ def _history(app: str, window: str, title: str | None, item: str) -> list[str]:
     return [
         f"browser = {app}",
         f"ref = {window}",
-        'menu = browser.read(view="tree", menu_path=["History"], window=ref)',
+        'menu = browser.read(view="tree", menu_path=["History"], window=ref, full=True)',
         "rows = [line.strip() for line in menu.text.split(chr(10))]",
         f"names = {quoted!r}",
         "suffix = ' (main, current, reports input, not expanded); window=' + str(ref)",
@@ -485,7 +485,7 @@ def _history(app: str, window: str, title: str | None, item: str) -> list[str]:
         "        break",
         "    group.append(key)",
         "same = len(focused) == 1 and focused[0] in sources and all(r in ('unknown', str(ref)) for r in reports)",
-        "gaps = ('Directory partial:', 'Menu discovery partial:', 'Tree: partial', 'Tree: unavailable',",
+        "gaps = ('Directory partial:', 'Menu discovery partial:', 'Tree: diff', 'Tree: partial', 'Tree: unavailable',",
         "        'Menu tree partial:', 'Application menu tree partial:', 'Window menu tree partial:')",
         "complete = len(group) < len(entries) and not any(row.startswith(gaps) for row in rows)",
         "if same and complete and len(items) == 1 and str(items[0]) in group:",
