@@ -24,6 +24,7 @@ import re
 import socket
 import subprocess
 import sys
+import time
 from typing import Callable, Iterable, Protocol, runtime_checkable
 
 log = logging.getLogger(__name__)
@@ -371,19 +372,53 @@ def is_cloaked(window: int) -> bool:
     return bool(value.value)
 
 
+def _helper_command(target: int, front: int) -> list[str] | None:
+    """The driver's own short program for a refused window (patch 0075); None where the driver does not have it."""
+    from . import driver_patches
+
+    if not driver_patches.offers_bring_forward():
+        return None
+    from computer_use.native import bring_forward
+
+    return bring_forward.command(target, front)
+
+
+def ask_a_new_process(target: int, front: int) -> None:
+    """Let a process that has just started ask Windows, as the driver does. It is ended after ``_HELPER_SECONDS``, so
+    that it cannot bring the window forward later."""
+    try:
+        command = _helper_command(target, front)
+        if command is None:
+            log.info("The driver cannot bring a window forward for the bridge (patch 0075 is not there)")
+            return
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=_HELPER_SECONDS, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        log.info("A new process asked for the window: %s", done.stdout.decode("ascii", "replace").strip()[:40])
+    except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as error:
+        log.info("A new process could not ask for the window: %s", type(error).__name__)
+
+
+_HELPER_SECONDS = 1.0
+_SETTLE_SECONDS = 0.3  # Windows may show a granted window in front a moment after the call
+
+
 class WindowsShow:
     """Restores the app's window if it is minimized and makes it the foreground window (user32, through ctypes).
 
-    Windows lets a process that has not had the last input take the foreground only in some cases; when
-    ``SetForegroundWindow`` is refused, this thread's input is joined to the foreground window's for that one call
-    (``AttachThreadInput``), and parted again. No key or click is sent. ``windows`` lists the top-level windows,
-    front-most first (given for tests, with ``user32`` and ``kernel32``).
+    Windows lets a process that has not had the last input take the foreground only in some cases. When
+    ``SetForegroundWindow`` is refused, ``ask`` has a process that has just started make the call, the same way and
+    with the same program as the driver. Joining the input of the window in front (``AttachThreadInput``) does not
+    do: Windows denies it for a Store app such as Settings or Calculator. No key or click is sent, and nothing is
+    asked when another window came forward since, as the person may have gone there. ``windows`` lists the top-level
+    windows, front-most first (given for tests, with ``user32``, ``kernel32`` and ``ask``).
     """
 
-    def __init__(self, user32=None, kernel32=None, windows: Callable[[], list[Window]] | None = None):
+    def __init__(self, user32=None, kernel32=None, windows: Callable[[], list[Window]] | None = None,
+                 ask: Callable[[int, int], None] = ask_a_new_process):
         self._user32 = user32 if user32 is not None else _user32()
         self._kernel32 = kernel32 if kernel32 is not None else _kernel32()
         self._windows = windows if windows is not None else self._listed
+        self._ask = ask
 
     def __call__(self, name: str, titles: tuple[str, ...] = ()) -> bool:
         try:
@@ -395,23 +430,29 @@ class WindowsShow:
     def bring(self, window: int) -> bool:
         try:
             u = self._user32
+            before = u.GetForegroundWindow() or 0
             if u.IsIconic(window):
                 u.ShowWindow(window, SW_RESTORE)
-            if u.SetForegroundWindow(window) and u.GetForegroundWindow() == window:
+            granted = u.SetForegroundWindow(window)
+            front = self._settled(window, before) if granted else u.GetForegroundWindow() or 0
+            if front == window:
                 return True
-            front = u.GetForegroundWindow()
-            theirs = u.GetWindowThreadProcessId(front, None) if front else 0
-            mine = self._kernel32.GetCurrentThreadId()
-            joined = bool(theirs) and theirs != mine and bool(u.AttachThreadInput(mine, theirs, True))
-            try:
-                u.BringWindowToTop(window)
-                u.SetForegroundWindow(window)
-            finally:
-                if joined:
-                    u.AttachThreadInput(mine, theirs, False)
-            return u.GetForegroundWindow() == window
+            if before and front and front != before:
+                log.info("Another window came forward, so the task's window stays behind")
+                return False
+            self._ask(window, front)
+            return self._settled(window, front) == window
         except (OSError, AttributeError, ValueError, TypeError):
             return False
+
+    def _settled(self, window: int, front: int) -> int:
+        """The window in front, once it is ``window`` or one that is not ``front``, or after a short wait."""
+        until = time.monotonic() + _SETTLE_SECONDS
+        while (now := self._user32.GetForegroundWindow() or 0) in (0, front) and now != window:
+            if time.monotonic() >= until:
+                break
+            time.sleep(0.01)
+        return now
 
     def _listed(self) -> list[Window]:
         import ctypes
@@ -533,8 +574,6 @@ def _declare_show(user32, kernel32) -> None:
         ("IsIconic", wintypes.BOOL, [wintypes.HWND]),
         ("ShowWindow", wintypes.BOOL, [wintypes.HWND, ctypes.c_int]),
         ("SetForegroundWindow", wintypes.BOOL, [wintypes.HWND]),
-        ("BringWindowToTop", wintypes.BOOL, [wintypes.HWND]),
-        ("AttachThreadInput", wintypes.BOOL, [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]),
         ("IsWindowVisible", wintypes.BOOL, [wintypes.HWND]),
         ("GetWindow", wintypes.HWND, [wintypes.HWND, ctypes.c_uint]),
         ("GetWindowTextLengthW", ctypes.c_int, [wintypes.HWND]),
@@ -542,7 +581,6 @@ def _declare_show(user32, kernel32) -> None:
     ):
         getattr(user32, call).restype = restype
         getattr(user32, call).argtypes = argtypes
-    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL

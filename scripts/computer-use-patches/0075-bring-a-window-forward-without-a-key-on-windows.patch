@@ -10,6 +10,8 @@ What: on Windows the driver brings a window to the front without sending a key.
   The process is ended after 1 s or when the task is stopped, so a call that does not return holds nothing.
   Joining the input queue of the window in front (AttachThreadInput) was tried first. Windows denies that when the
   window in front belongs to a Store app such as Calculator (error 5), and there is then no thread left to join.
+  The host has the same trouble when it shows the app of a task, so native/bring_forward.py tells it how to start that
+  process. Its REVISION tells the host that this driver has it.
   Every place that brings a window forward goes through this one function (Native.Foreground): the read of a window,
   the opening of a place, and the preparation of a pointer action.
 Limits: that a new process may do this is what Windows 10 (19045) does; Microsoft's list of the cases does not name it
@@ -27,6 +29,33 @@ Upstream: TODO (not yet sent to openJiuwen/computer-use).
 Remove when: the pinned driver commit brings windows forward without key events.
 Test: tests/native/windows/ForegroundActivationTests.cs (run by IntentTests).
 
+diff --git a/computer_use_engine/native/bring_forward.py b/computer_use_engine/native/bring_forward.py
+new file mode 100644
+index 0000000..74313e1
+--- /dev/null
++++ b/computer_use_engine/native/bring_forward.py
+@@ -0,0 +1,21 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""How a host asks this driver's program for the one call that brings a window to the front on Windows.
++
++Windows refuses that call to a program that has been running for a while without the last input, and grants it to one
++that has just started (NativeForegroundActivation.cs). The program makes the call only while the window in front is
++still the one named here, writes what happened on one line and ends. It sends no key.
++"""
++
++from __future__ import annotations
++
++from ..paths import native_driver
++
++REVISION = 1
++ARGUMENT = "--bring-window-forward"
++ACCEPTED = "accepted"  # the line it writes when Windows granted the call
++
++
++def command(target: int, front: int) -> list[str]:
++    """What to run to bring ``target`` forward while ``front`` (0: none) is still the window in front."""
++    return [native_driver("win32")["command"], ARGUMENT, str(int(target)), str(int(front))]
 diff --git a/os_adapter/windows/Sources/Contracts/Wire.cs b/os_adapter/windows/Sources/Contracts/Wire.cs
 index 04f2f01..aba426a 100644
 --- a/os_adapter/windows/Sources/Contracts/Wire.cs

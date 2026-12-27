@@ -138,6 +138,7 @@ def _ask(python: str) -> Mapping[str, list[str]]:
     wanted = [("computer_use_mcp", marker) for marker, _ in REQUIRED.values()]
     wanted += [("computer_use", ELEMENT_BASELINE[0]), ("computer_use", CLOSED_APPS[0]),
                ("computer_use", AGREED_PASTE[0]), ("computer_use", ASK_FIRST[0]), ("computer_use", READ_WITHIN[0]),
+               ("computer_use", BRING_FORWARD[0]),
                ("computer_use", SOURCE)]
     try:
         found = json.loads(_run(python, _ASK_FILES, json.dumps(wanted)))
@@ -214,6 +215,8 @@ FRONT_KEYS = ("session/real_keys.py", 2)
 ASK_FIRST = ("session/ask_first.py", 1)
 # Patch 0072: the bridge says how long the reads of its first look may go on collecting on Windows.
 READ_WITHIN = ("session/read_within.py", 1)
+# Patch 0075: on Windows the driver's own program brings a window forward for the bridge too, without a key.
+BRING_FORWARD = ("native/bring_forward.py", 1)
 
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
 # off, whatever the environment the bridge starts in says.
@@ -259,6 +262,11 @@ def offers_front_keys() -> bool:
 def offers_read_within() -> bool:
     """Whether the installed driver stops collecting in time (patch 0072), which only a Windows driver acts on."""
     return sys.platform == "win32" and _offers(*READ_WITHIN)
+
+
+def offers_bring_forward() -> bool:
+    """Whether the installed driver brings a window forward for the bridge (patch 0075), on Windows only."""
+    return sys.platform == "win32" and _offers(*BRING_FORWARD)
 
 
 def offers_ask_first() -> bool:

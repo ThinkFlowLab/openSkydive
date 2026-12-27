@@ -2,10 +2,11 @@
 mode leaves it where it is."""
 
 import asyncio
+import subprocess
 
 import pytest
 
-from openskydive_bridge import foreground
+from openskydive_bridge import driver_patches, foreground
 from openskydive_bridge.arbiter import Arbiter
 from openskydive_bridge.authorizer import Authorizer
 from openskydive_bridge.confirmation import Confirmations
@@ -356,50 +357,115 @@ class User32:
     def GetWindowThreadProcessId(self, window, pid):  # noqa: N802
         return 555
 
-    def AttachThreadInput(self, mine, theirs, join):  # noqa: N802
-        self.calls.append(("AttachThreadInput", mine, theirs, join))
-        return True
 
-    def BringWindowToTop(self, window):  # noqa: N802
-        self.calls.append(("BringWindowToTop", window))
+class NewProcess:
+    """Stands in for the driver's short program: Windows grants it the call, unless ``refused``."""
+
+    def __init__(self, user32, refused=False):
+        self.user32, self.refused, self.asked = user32, refused, []
+
+    def __call__(self, target, front):
+        self.asked.append((target, front))
+        if not self.refused and self.user32.front == front:
+            self.user32.front = target
 
 
-class Kernel32:
-    def GetCurrentThreadId(self):  # noqa: N802
-        return 111
+def shows(user32, windows=(), refused=False):
+    ask = NewProcess(user32, refused)
+    return WindowsShow(user32, object(), windows=lambda: list(windows), ask=ask), ask
+
+
+@pytest.fixture(autouse=True)
+def short_wait(monkeypatch):
+    monkeypatch.setattr(foreground, "_SETTLE_SECONDS", 0.02)
 
 
 def test_on_windows_a_minimized_window_is_restored_and_made_the_foreground_window():
     user32 = User32(minimized=True)
-    assert WindowsShow(user32, Kernel32(), windows=lambda: WINDOWS)("Notepad")
+    show, ask = shows(user32, WINDOWS)
+    assert show("Notepad") and ask.asked == []
     assert user32.calls == [("ShowWindow", 0x20, foreground.SW_RESTORE), ("SetForegroundWindow", 0x20)]
 
 
-def test_on_windows_a_refused_foreground_is_asked_again_with_the_input_joined_and_parted():
+def test_on_windows_a_refused_window_is_asked_for_by_a_new_process_whatever_is_in_front():
+    # The fake has no AttachThreadInput: Windows denies it when a Store app is in front, so it must not be needed.
+    for name, window in (("Calculator", 0x30), ("Notepad", 0x20)):
+        user32 = User32(refuses=1)
+        show, ask = shows(user32, WINDOWS)
+        assert show(name) and user32.front == window
+        assert ask.asked == [(window, 0x99)] and user32.calls == [("SetForegroundWindow", window)]
+
+
+def test_on_windows_a_window_the_person_went_to_meanwhile_stays_in_front():
     user32 = User32(refuses=1)
-    assert WindowsShow(user32, Kernel32(), windows=lambda: WINDOWS)("Calculator")
-    assert user32.calls == [("SetForegroundWindow", 0x30), ("AttachThreadInput", 111, 555, True),
-                            ("BringWindowToTop", 0x30), ("SetForegroundWindow", 0x30),
-                            ("AttachThreadInput", 111, 555, False)]
+
+    def refuse(window):
+        user32.front = 0x77  # the person clicks another window while Windows refuses
+        return False
+
+    user32.SetForegroundWindow = refuse
+    show, ask = shows(user32)
+    assert not show.bring(0x42) and ask.asked == [] and user32.front == 0x77
+
+
+def test_on_windows_a_granted_window_may_come_a_moment_later(monkeypatch):
+    monkeypatch.setattr(foreground, "_SETTLE_SECONDS", 5)
+    user32, looks = User32(), []
+
+    def front():
+        looks.append(1)
+        return 0x42 if len(looks) > 4 else 0x99
+
+    user32.GetForegroundWindow = front
+    show, ask = shows(user32)
+    assert show.bring(0x42) and ask.asked == []
+
+
+def test_on_windows_a_granted_window_that_does_not_come_is_asked_for_once_more():
+    user32 = User32()
+    user32.SetForegroundWindow = lambda window: True
+    show, ask = shows(user32)
+    assert show.bring(0x42) and ask.asked == [(0x42, 0x99)]
 
 
 def test_on_windows_windows_that_cannot_be_listed_show_nothing():
     def lost():
         raise OSError("no list")
 
-    assert not WindowsShow(User32(), Kernel32(), windows=lost)("Notepad")
+    assert not WindowsShow(User32(), object(), windows=lost)("Notepad")
 
 
 def test_on_windows_one_window_is_brought_forward_by_its_handle():
     user32 = User32()
-    assert WindowsShow(user32, Kernel32(), windows=lambda: []).bring(0x42) and user32.front == 0x42
-    assert not WindowsShow(User32(refuses=2), Kernel32(), windows=lambda: []).bring(0x42)
-    assert not WindowsShow(object(), Kernel32(), windows=lambda: []).bring(0x42)
+    assert shows(user32)[0].bring(0x42) and user32.front == 0x42
+    assert not shows(User32(refuses=1), refused=True)[0].bring(0x42)
+    assert not shows(object())[0].bring(0x42)
 
 
 def test_on_windows_an_app_with_no_window_or_one_windows_keeps_back_is_not_shown():
-    assert not WindowsShow(User32(), Kernel32(), windows=lambda: WINDOWS)("Paint")
-    assert not WindowsShow(User32(refuses=2), Kernel32(), windows=lambda: WINDOWS)("Notepad")
+    assert not shows(User32(), WINDOWS)[0]("Paint")
+    assert not shows(User32(refuses=1), WINDOWS, refused=True)[0]("Notepad")
+
+
+def test_the_new_process_is_ended_in_time_and_a_driver_without_it_is_not_started(monkeypatch):
+    ran = []
+
+    def run(command, **how):
+        ran.append((command, how["timeout"]))
+        raise subprocess.TimeoutExpired(command, how["timeout"])
+
+    monkeypatch.setattr(foreground.subprocess, "run", run)
+    monkeypatch.setattr(foreground, "_helper_command", lambda target, front: ["driver", str(target), str(front)])
+    foreground.ask_a_new_process(0x42, 0x99)
+    assert ran == [(["driver", "66", "153"], 1.0)]
+    monkeypatch.setattr(foreground, "_helper_command", lambda target, front: None)
+    foreground.ask_a_new_process(0x42, 0x99)
+    assert len(ran) == 1
+
+
+def test_a_driver_without_patch_0075_gives_no_program(monkeypatch):
+    monkeypatch.setattr(driver_patches, "offers_bring_forward", lambda: False)
+    assert foreground._helper_command(1, 2) is None
 
 
 # --- the overlay's mode, sent with each task, and the modes that act on no app -----------------------------------
