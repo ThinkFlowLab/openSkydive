@@ -3,9 +3,10 @@
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from functools import cached_property
 
-from .commands.sound import Level, NoSound
+from .commands.sound import Level, NoSound, Sound
 
 ANSWERS_WITHIN_S = 2.0
 
@@ -17,13 +18,6 @@ def _asked(*command: str) -> str:
                               env={**os.environ, "LC_ALL": "C"}).stdout
     except (OSError, subprocess.SubprocessError) as error:
         raise NoSound(f"{command[0]}: {type(error).__name__}") from error
-
-
-def _level(said: str, percent: str, muted: str) -> Level:
-    """From what a tool says: ``percent`` finds the number of each side, and ``muted`` a yes or a no."""
-    if not (sides := re.findall(percent, said)) or (quiet := re.search(muted, said)) is None:
-        raise NoSound("the output has no volume of its own")
-    return Level(max(map(int, sides)), quiet[1] in ("true", "yes"))
 
 
 class LinuxSound:
@@ -38,10 +32,18 @@ class LinuxSound:
 
     def level(self) -> Level:
         said = [_asked("pactl", question, self._sink) for question in ("get-sink-volume", "get-sink-mute")]
-        return _level("\n".join(said), r"(\d+)%", r"Mute: (yes|no)")
+        sides = re.findall(r"(\d+)%", said[0])
+        quiet = re.search(r"Mute: (yes|no)", said[1])
+        if not sides or quiet is None:
+            raise NoSound("the output has no volume of its own")
+        return Level(max(map(int, sides)), quiet[1] == "yes")
 
     def set_percent(self, wanted: int, now: int) -> None:
         _asked("pactl", "set-sink-volume", self._sink, f"{wanted - now:+d}%")  # each side by as much: the balance stays
 
     def set_muted(self, muted: bool) -> None:
         _asked("pactl", "set-sink-mute", self._sink, str(int(muted)))
+
+
+def output_for(platform: str) -> Callable[[], Sound] | None:
+    return {"linux": LinuxSound}.get(platform)

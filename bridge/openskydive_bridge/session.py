@@ -459,7 +459,7 @@ class Session:
         await self._run_local(command, LocalAgent(deliver))
         return True
 
-    def use_output(self, output: Callable[[], Sound]) -> None:
+    def use_output(self, output: Callable[[], Sound] | None) -> None:
         if self._answers:
             self._output = output
 

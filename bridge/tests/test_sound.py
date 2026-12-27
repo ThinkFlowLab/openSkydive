@@ -377,3 +377,9 @@ async def test_each_command_reads_the_current_output() -> None:
     told.session.use_output(iter(devices).__next__)
     await told.says("volume to 12", "volume to 20")
     assert [device.now.percent for device in devices] == [12, 20]
+
+
+def test_linux_opens_a_new_output_for_each_command() -> None:
+    select = computer_sound.output_for("linux")
+    assert select is LinuxSound and select() is not select()
+    assert computer_sound.output_for("unsupported") is None
