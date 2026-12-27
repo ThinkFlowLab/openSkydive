@@ -28,7 +28,8 @@ before the last one, what the app shows where the input went decides (``plan_ste
 at once when it is all there, unless a step left in it may do harm; it stops when the field holds something else. A
 window without a text field may show input so that nobody can tell whether it took all of it: then only more characters
 may follow, never Return or a button, and the task does not end with the plan. A check that says more than the input
-stays a check, and so does every check of a button, Return, Escape and the last step.
+stays a check, and so does every check of Return, Escape and the last step. Of a button, only a wrong guess of how
+the app shows the input on the way is passed over (``plan_steps.guessed_wrong``), when the last step checks the result.
 
 A step's element is read alone just before it acts on it, and it does not run if that is no longer
 the element last read. A press can still land a moment later, on the element changed meanwhile
@@ -99,6 +100,8 @@ from .plan_steps import (
     none_on_screen,
     Arrival,
     begins_entry,
+    focus_shows,
+    guessed_wrong,
     input_arrived,
     is_entry,
     may_do_harm,
@@ -313,6 +316,7 @@ class PlanRun:
         self._other_words = False  # a step went on though its check's own text did not show (_arrived)
         self._unproven = False  # what a step did is not known: the model decides at the end, not the last check
         self._other_signs = False  # an app showed another sign than the typed one: only the result can prove it right
+        self._was_shown: dict[int, set[str]] = {}  # what each element with the focus showed after this plan's steps
         self._entry_first = ""  # the tree from before the entry the last step belongs to
         self._done = False  # the plan asks to end the task: only then is the last check compared with its input
         self._ran: list[Step] = []  # the steps of this plan run so far
@@ -651,6 +655,10 @@ class PlanRun:
         except _Stop as stop:
             record["result"] = "ran, check unread"
             raise _Stop(f"ran, but its check could not read the app: {stop}") from None
+        if held and self._fresh and self._tree:
+            shown = await aside(focus_shows, self._tree)
+            if shown is not None:
+                self._was_shown.setdefault(shown[0], set()).update(shown[1])
         record.update(check_ms=round((self._clock() - started) * 1000, 1), result="ok" if held else "check failed")
         if not held:
             if (step.kind == "click" and step.element is not None and step.expect.kind == "tree_text"
@@ -1104,6 +1112,7 @@ class PlanRun:
         deadline = self._clock() + self._timeouts[expect.kind]
         other, since = None, 0.0  # what the step's field holds instead of the input, and since when
         harmless: bool | None = None  # what is left of the plan, asked about once and only when it matters
+        all_harmless: bool | None = None  # the same with this step
         while True:
             tree = await self._read(app)
             odd = await aside(_surprised, before, tree)
@@ -1137,13 +1146,20 @@ class PlanRun:
                 if arrived is not None and (not arrived.filling or self._clock() >= deadline):
                     if harmless is None:
                         harmless = ((arrived.held or all(map(is_entry, self._rest[1:])))
-                                    and await self._rest_harmless(app, tree))
+                                    and await self._harmless(app, tree, self._rest[1:]))
                     if harmless:
                         self._other_words = True
                         self._unproven |= not arrived.held
                         self._other_signs |= arrived.signs
                         return True, "the input arrived, in other words than the check's" if arrived.held else (
                             "the app took the input; whether all of it, it does not show")
+                elif arrived is None and odd is None and before is not None and (
+                        await self._guessed_wrong(step, reply, before, tree)):
+                    if all_harmless is None:
+                        all_harmless = await self._harmless(app, tree, (step, *self._rest[1:]))
+                    if all_harmless:
+                        self._other_words = True
+                        return True, "the input arrived, in other words than the check's"
             if self._clock() >= deadline:
                 break
             await self._sleep(POLL)
@@ -1166,22 +1182,33 @@ class PlanRun:
         if len(self._rest) < 2 or step.expect.kind not in ("tree_text", "screen_change") or (
                 TEXT_NOT_SHOWN.search(reply.text)):
             return None
-        fresh = not any(earlier.kind != "wait" for earlier in self._unread)
-        return await aside(input_arrived, step, self._ran, self._entry_first or before, before, tree, fresh,
-                           TEXT_INTERPRETED.search(reply.text) is not None)
+        return await aside(input_arrived, step, self._ran, self._entry_first or before, before, tree,
+                           self._only_this_step(), TEXT_INTERPRETED.search(reply.text) is not None)
 
-    async def _rest_harmless(self, app: Selector, tree: str) -> bool:
-        """Whether nothing left in the plan may do harm, so that wrong input could only give a wrong result, which the
+    def _only_this_step(self) -> bool:
+        """Whether no other step ran since the tree before this one was read."""
+        return not any(earlier.kind != "wait" for earlier in self._unread)
+
+    async def _guessed_wrong(self, step: Step, reply: Reply, before: str, tree: str) -> bool:
+        """Whether a click before the last step entered its input and only its check guessed wrong what the app shows
+        then (``guessed_wrong``). Only where the plan's last step checks the result."""
+        if (len(self._rest) < 2 or step.kind != "click" or step.expect.kind != "tree_text"
+                or self._rest[-1].expect.kind != "tree_text" or TEXT_NOT_SHOWN.search(reply.text)):
+            return False
+        return (await aside(guessed_wrong, step.expect.text, step, self._was_shown, before, tree, self._only_this_step())
+                and self._watch.holds() == self._holds)
+
+    async def _harmless(self, app: Selector, tree: str, steps: tuple[Step, ...]) -> bool:
+        """Whether none of these steps may do harm, so that wrong input could only give a wrong result, which the
         last check or the model finds. A step the bridge would ask about may, and so may one it cannot tell about."""
         asks = getattr(self._desktop, "asks", None)
-        rest = self._rest[1:]
         if asks is None:
             return False
-        for step in rest:
+        for step in steps:
             if await aside(may_do_harm, step, tree):
                 return False
         try:
-            for step in rest:
+            for step in steps:
                 if step.kind != "wait" and await self._within_budget(asks(step.title, step_code(app, step))):
                     return False
         except Exception:  # noqa: BLE001 - not known

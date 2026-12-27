@@ -808,6 +808,48 @@ def _across(wanted: list[str], tree: str, shows: int | None = None, name: int = 
     return False
 
 
+@_when_too_much(False)
+def guessed_wrong(text: str, step: Step, was_shown: dict[int, set[str]], before: str, after: str, fresh: bool) -> bool:
+    """Whether a click entered its input and its check only guessed wrong how the app would show it: "1+2+1" where a
+    calculator has made 3 of 1+2. The element with the focus, the same as before, shows what came in:
+
+    - A check that ends in a word or a number names what the click enters, so that is what the element must end in.
+      One that ends in a sign ("1+2+") does not say what shows then: the element must have changed, and by this click
+      (``fresh``: no other step ran since the tree before).
+    - Every other word and number of the check stood in that element after an earlier step (``was_shown``). One that has
+      not ("Saved") asks for something else than the input, and stays a check.
+    - No new word shows anywhere, as an error would; numbers and signs may change."""
+    shows = _innermost_focus(after)
+    if shows is None or shows == step.element or shows != _innermost_focus(before):
+        return False
+    wanted, (now, starts) = _tokens(text), _own_words(element_label(after, shows))
+    if not now or now == _own_words(element_label(before, shows))[0]:
+        return False
+    if wanted and wanted[-1][0].isalnum():
+        last = now[max(starts):]
+        if wanted[-len(last):] != last:
+            return False
+        wanted = wanted[:-len(last)]
+    elif not fresh:
+        return False
+    said = {word for word in wanted if word[0].isalnum()}
+    return bool(said) and said <= was_shown.get(shows, set()) and _said(after) <= _said(before)
+
+
+@_when_too_much(None)
+def focus_shows(tree: str) -> tuple[int, set[str]] | None:
+    """The element with the focus, and the words, numbers and signs it shows."""
+    shows = _innermost_focus(tree)
+    return None if shows is None else (shows, set(_own_words(element_label(tree, shows))[0]))
+
+
+def _said(tree: str) -> set[str]:
+    """Every word a tree shows, numbers aside, but for what its buttons are called."""
+    return {word for words in while_wanted(tree_words(tree).values())
+            if not _plain(words).startswith(tuple(f"{role} " for role in _ROLES[1]))
+            for word in _own_words(words)[0] if word[0].isalpha()}
+
+
 def _own_words(words: str) -> tuple[list[str], set[int]]:
     """The tokens of an element's text, without its role, and where a word begins among them: 0.2 and -2 are one each,
     so neither ends in 2."""
