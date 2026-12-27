@@ -349,6 +349,13 @@ def test_after_the_driver_began_anew_a_number_has_no_newest_name_until_it_is_rea
     assert labels.newest("app.element(4).click()") == "button Save"
 
 
+def test_the_newest_names_of_only_so_many_numbers_are_kept(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.element_labels.MAX_ELEMENTS", 2)
+    labels = ElementLabels()
+    labels.saw("Tree: full\n4 button Send\n5 button Save\n6 button Copy")
+    assert [labels.newest(f"app.element({n}).click()") for n in (4, 5, 6)] == ["", "button Save", "button Copy"]
+
+
 @pytest.mark.parametrize("first, then", [("取消", "完成"), ("完成", "取消")])
 def test_the_newest_name_is_that_of_the_last_read_of_a_result_with_several(first, then):
     labels = ElementLabels()

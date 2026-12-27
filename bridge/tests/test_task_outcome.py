@@ -969,20 +969,7 @@ async def test_a_button_that_was_named_cancel_before_does_not_cancel_the_form(mo
     assert (await streamed(monkeypatch, TICKED, Renaming(), LOOK, TICK, CONFIRM))[0] == "done"
 
 
-def test_a_button_counts_by_the_name_it_has_now():
-    for names, met in ((("取消", "完成"), True), (("取消", "Submit"), True), (("完成", "取消"), False)):
-        check, labels = TaskOutcome("勾选加急"), ElementLabels()
-        for name in names:
-            tree = f'Window 0, App: "Form".\nTree: full\n9 [x] checkbox 加急 | 4 button {name}'
-            check.saw(tree)
-            labels.saw(tree)
-        code = "app.element(4).click()"
-        check.refusal(code, labels.of(code), "关闭", labels.newest(code))
-        check.saw(f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "Form".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu')
-        assert (check.failure() is None) is met
-
-
-@pytest.mark.parametrize("names, met", [(["取消"], False), (["取消", "完成"], True)])
+@pytest.mark.parametrize("names, met", [(["取消"], False), (["取消", "完成"], True), (["取消", "Submit"], True), (["完成", "取消"], False)])
 async def test_a_click_by_point_on_a_listed_button_counts_by_the_name_that_button_has_now(names, met):
     point = "app.click(at=app.point((500, 500), window=2))"
     check, labels = TaskOutcome("勾选加急"), ElementLabels()

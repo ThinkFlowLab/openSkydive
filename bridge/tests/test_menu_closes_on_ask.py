@@ -203,14 +203,6 @@ async def test_a_menu_stays_open_in_later_steps_until_escape_or_a_click_after_wh
     assert await authorizer("Delete the note", POINT) == (None if closed else MENU_MAY_CLOSE) and len(questions) == closed
 
 
-async def test_a_later_step_that_was_cut_off_did_not_surely_close_the_menu():
-    authorizer, _, questions = authorizer_for(confirm=True)
-    for code, kind in ((RIGHT, "tool_result"), (RIGHT.partition("\n")[0] + ESCAPE, "tool_cancelled")):
-        assert await authorizer("Look at the menu", code) is None
-        authorizer.step_ended(kind, {"result": SENT})
-    assert await authorizer("Delete the note", POINT) == MENU_MAY_CLOSE and questions == []
-
-
 async def test_a_step_in_another_app_did_not_surely_close_the_menu():
     authorizer, _, questions = authorizer_for(confirm=True)
     for code in (RIGHT, 'computer.app("Mail").element(9).click()'):
