@@ -1,10 +1,8 @@
 """How qa/live/instant_live.py says commands to the bridge and judges them, with a made-up bridge, browser and clock."""
 
 import json
-import os
 import queue
 from datetime import datetime, timezone
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +10,6 @@ from PIL import Image
 
 from tests import live_path  # noqa: F401 - makes qa/live importable
 from instant_commands import STEPS, Step, Tab, Window, nothing, scrolls_a_page, shows
-import instant_browser
 import instant_live
 from instant_live import Clock, Film, Session, ending_in, lines_for, reply_to, say_all, told, warm_up
 
@@ -349,22 +346,3 @@ def test_calendar_reply_uses_the_minute_of_the_command(monkeypatch: pytest.Monke
     trial.model.requests.append("previous request")
     step = next(s for s in STEPS if s.words == "what time is it in Tokyo?")
     assert (not trial.say(step)["faults"]) == valid
-
-
-def test_trial_enables_forecasts_only_for_the_test_bridge(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("OPENSKYDIVE_WEATHER", "off")
-    monkeypatch.setenv(instant_browser.VARIABLE, "original")
-    monkeypatch.setattr(instant_browser, "ScriptedModel", lambda replies: SimpleNamespace(env={}, close=lambda: None))
-    monkeypatch.setattr(instant_browser, "Film", lambda *args: SimpleNamespace(start=lambda: None, save=lambda path: None))
-    monkeypatch.setattr(instant_browser, "Browser", lambda *args: SimpleNamespace(close=lambda: None))
-
-    def observe_launch(out: Path, label: str) -> None:
-        assert os.environ["OPENSKYDIVE_WEATHER"] == "met.no"
-        assert os.environ[instant_browser.VARIABLE] == str(tmp_path / "logs")
-        raise RuntimeError("no bridge for this test")
-
-    monkeypatch.setattr(instant_browser, "Bridge", observe_launch)
-    with pytest.raises(RuntimeError, match="no bridge for this test"):
-        instant_browser.run(tmp_path, ())
-    assert os.environ["OPENSKYDIVE_WEATHER"] == "off"
-    assert os.environ[instant_browser.VARIABLE] == "original"

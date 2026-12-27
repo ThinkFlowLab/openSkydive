@@ -287,6 +287,7 @@ class Parts:
 
     def __init__(self, kept: int = 1) -> None:
         self.done: list[str] = []
+        self.bridge_env: dict[str, str] = {}
         self.kept = kept  # bookmarks in Chrome's file once it quit
         self.env, self.requests = {"OPENSKYDIVE_TEST_MODEL": "stand-in", "OPENSKYDIVE_RUN_LOGS": "off"}, []
 
@@ -297,6 +298,8 @@ class Parts:
             env, requests = parts.env, parts.requests
 
             def __init__(self, *given: object, **named: object) -> None:
+                if name == "bridge":
+                    parts.bridge_env = dict(instant_browser.os.environ)
                 parts.done.append(f"{name} {given[0]!r}" if name == "browser" else f"{name} {named['closes_small_windows']}" if name == "session" else name)
 
             def start(self) -> None:
@@ -339,7 +342,8 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     assert instant_browser.main() == code
     assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", f"session {closes}", "said reset zoom",
                           "browser quits", "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
-    assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
+    assert parts.bridge_env == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs"), "OPENSKYDIVE_WEATHER": "met.no"}
+    assert instant_browser.os.environ == {} and (out / "events.jsonl").exists()
     total = len(STEPS) + 2 if platform == "linux" else COUNT
     assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{total - count} of {total} commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
@@ -354,9 +358,10 @@ def test_a_bridge_that_does_not_start_leaves_nothing_open(monkeypatch, tmp_path)
         raise OSError("no such program")
 
     monkeypatch.setattr(instant_browser, "Bridge", no_bridge)
-    monkeypatch.setattr(instant_browser.os, "environ", {})
+    monkeypatch.setattr(instant_browser.os, "environ", {"OPENSKYDIVE_WEATHER": "off"})
     with pytest.raises(OSError):
         instant_browser.run(tmp_path, ())
+    assert instant_browser.os.environ == {"OPENSKYDIVE_WEATHER": "off"}
     assert parts.done[-3:] == ["browser closed", "model closed", "film saved as film.gif"]
 
 
