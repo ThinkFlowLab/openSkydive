@@ -581,27 +581,48 @@ def _build_cached_every_app_code(
     ])
 
 
-def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int) -> str:
-    """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
-
-    Calls ``app.read(view="tree")`` first so a fresh worker has a delivered input context,
-    refuses ambiguous multi-window states, and dispatches ``app.press_key(chord)`` only.
-    """
-    app_lit = json.dumps(app_name, ensure_ascii=False)
-    title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
-    lines = [
-        f"app = computer.app({app_lit})",
+def _private_directory(app_name: str, title: str | None, single: bool) -> list[str]:
+    """The driver can put a window name on its accessibility root or in its heading."""
+    names = (title, title.removesuffix(" - " + app_name)) if title else ()
+    quoted = tuple(json.dumps(name, ensure_ascii=False) for name in names)
+    return [
+        f"app = computer.app({json.dumps(app_name, ensure_ascii=False)})",
         'obs = app.read(view="tree")',
-        f"expected = {title_lit}",
-        "headers = [line for line in obs.text.splitlines() if line.startswith('Window ') or 'window=' in line]",
-        "multi = len(headers) > 1",
-        "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
+        "lines = obs.text.splitlines()",
+        f"expected = {quoted!r}",
+        "rows = [line[7:].partition(' ') for line in lines if line.startswith('Window ') and line[7:8].isdecimal()]",
+        "rows = [(key, text) for key, sep, text in rows if not text.startswith('tree partial: ')]",
+        "headers = {int(key[:-1]): text for key, text in rows if key.endswith(':') and key[:-1].isdecimal() and text.startswith('\"')}",
+        "if len(rows) == 1 and len(lines) and lines[0].startswith('Window ') and 'Tree: full' in lines:",
+        "    key, label = rows[0]",
+        "    root = [line for line in lines[lines.index('Tree: full')+1:] if line.strip()]",
+        "    if root and root[0].startswith('AX: '):",
+        "        root = root[1:]",
+        "    if root and key.endswith(',') and key[:-1].isdecimal() and label.startswith('App: '):",
+        "        number, sep, role = root[0].partition(' ')",
+        "        name = role.removeprefix('standard ').removeprefix('browser ')",
+        "        if number.isdecimal() and name.startswith('window '):",
+        "            actual = name[7:].partition(', Document: ')[0].partition(', Actions: ')[0]",
+        f"            if actual in {names!r} or (not expected and actual):",
+        "                headers[int(key[:-1])] = expected[0] if expected else actual",
+        "flags = {i: text.rsplit('\"', 1)[-1] for i, text in headers.items()}",
+        "active = {i for i, detail in flags.items() if 'current' in detail or 'reports input' in detail}",
+        "reports = [line.partition(': ')[2] for line in lines if line.startswith('Reported input window:')]",
+        f"mine = [i for i, text in headers.items() if text.startswith(expected) or ({single} and not expected and len(rows) == 1)]",
+        "if (len(mine) != 1 or len(headers) != len(rows) or active.difference(mine) or 'Directory partial:' in obs.text",
+        "        or any(ref not in ('unknown', str(mine[0])) for ref in reports)):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        *[f"    app.press_key({json.dumps(chord)})"] * times,
-        f"    print({json.dumps(MARKER_SENT)})",
+        "    window = mine[0]",
     ]
-    return "\n".join(lines)
+
+
+def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int, single: bool) -> str:
+    return "\n".join([
+        *_private_directory(app_name, title, single),
+        *[f"    app.press_key({json.dumps(chord)}, window=window)"] * times,
+        f"    print({json.dumps(MARKER_SENT)})",
+    ])
 
 
 def abort_message(code: str, *, cjk: bool = False) -> Message:
@@ -641,7 +662,7 @@ def _window_code(command: Shortcut, target: Target, title: str | None, platform:
                  surely: bool, skip_observe: bool) -> str:
     chord, retry = command.keys[platform], platform != "win32"
     if shared_app is not None:
-        return _build_one_app_code(shared_app, chord, title, command.times)
+        return _build_one_app_code(shared_app, chord, title, command.times, target.visible_count == 1)
     if cached is not None:
         return _build_cached_every_app_code(
             target.listed_as,
