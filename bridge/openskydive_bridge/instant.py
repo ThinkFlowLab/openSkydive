@@ -586,7 +586,7 @@ def _private_directory(app_name: str, title: str | None, single: bool) -> list[s
     names = (title, title.removesuffix(" - " + app_name)) if title else ()
     quoted = tuple(json.dumps(name, ensure_ascii=False) for name in names)
     return [
-        f"app = computer.app({json.dumps(app_name, ensure_ascii=False)})",
+        f"app = computer.app({json.dumps(app_name)})",
         'obs = app.read(view="tree")',
         "lines = obs.text.splitlines()",
         f"expected = {quoted!r}",
