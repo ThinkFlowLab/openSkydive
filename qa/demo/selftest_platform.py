@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import http.client, http.server, importlib.util, json, os, socket, socketserver, subprocess, sys, tempfile, threading, time
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -65,7 +66,20 @@ def units() -> None:
         check("calc display: cleared entry", dp.calc_display(linux_tree.replace('"84"', '""')) == "")
         check("calc display: a number unquoted", dp.calc_display(linux_tree.replace('"84"', '84')) == "84")
         check("calc cleared accepts empty and 0", dp.calc_cleared("") and dp.calc_cleared("0") and not dp.calc_cleared("7"))
-    check("windows display regex", dp.WIN_DISPLAY.findall(win_tree) == ["84"])
+    with patch.object(dp, "WINDOWS", True):
+        for value in ("0", "84", "3964"):
+            tree = f'6 text (read-only, reports focus) Result, Value: "{value} "\n7 text 84'
+            check(f"classic result {value}", dp.calc_display(tree) == value)
+            check(f"modern result {value}", dp.calc_display(f"3 text Display is {value}") == value)
+        check("ignore history", dp.calc_display("4 text Running History\n7 text 84") is None)
+        for name in ("Calculator", "win32calc"):
+            computer = Mock()
+            computer.list_apps.return_value = ["'Calculator' (installed)", f"'{name}' (running)"]
+            check(f"find {name}", dp._calc_ref(computer) == 1)
+        with patch.object(dp.subprocess, "run") as stop, patch.object(dp.time, "sleep"):
+            dp.quit_calc()
+            command = stop.call_args.args[0][-1]
+            check("close both calculators", "win32calc" in command and "CalculatorApp" in command)
 
 
 def form_launch(bridge_task) -> dict:

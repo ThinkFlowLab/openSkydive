@@ -105,8 +105,8 @@ hand.
 
 The workflow `release-check` runs six demo tasks (calculator, long calculation, form, export, whiteboard, inbox) with the
 last release and with a commit on `main`, in turn on the same hosted machine. Each machine first checks Background mode
-with scripted steps. A failure stops that job before the first paid call. Select `-f system=macos` for macOS or
-`-f system=all` for both systems. The default is Linux. Each system compares its own results. The check fails when
+with scripted steps. A failure stops that job before the first paid call. Select `-f system=macos` for macOS,
+`-f system=windows` for Windows or `-f system=all` for all three systems. The default is Linux. Each system compares its own results. The check fails when
 the commit has fewer right runs, takes more than 30 % longer, or needs more than two additional model calls in a task, twice in a row. Start it before
 you tag a release: `gh workflow run release-check.yml`, with `-f commit=<commit>` for an older commit and `-f items=calc` for
 one task. The run's summary shows every time and the cost.

@@ -36,3 +36,9 @@ def test_linux_opens_a_private_display_and_returns_the_command_failure(tmp_path:
     result = launch("Linux", tmp_path)
     assert result.returncode == 23
     assert result.stdout.splitlines() == ["-a -s -screen 0 1920x1080x24 +extension Composite", "two words   1"]
+
+
+def test_windows_uses_the_signed_in_desktop(tmp_path: Path) -> None:
+    result = launch("Windows", tmp_path)
+    assert result.returncode == 23
+    assert result.stdout.strip() == "two words"

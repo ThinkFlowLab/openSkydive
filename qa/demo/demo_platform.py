@@ -15,7 +15,7 @@ What it replaces, and with what:
   system load      os.getloadavg (Linux) or the CPU counters (Windows), plus whether a CI job (runner.worker) runs.
   driver tree      the page's window found by its title among all apps (the app is not called "Google Chrome").
   calc control     Linux: gnome-calculator, moved to the screen origin (the driver reads a GTK4 window's tree only
-                   there), its display is the entry's Value; Windows: Calculator, its display is "Display is N".
+                   there), its display is the entry's Value; Windows: modern or classic Calculator.
                    The task text is qa/live's, unchanged.
   local model      OPENSKYDIVE_LOCATE_BACKEND=torch instead of mlx (jiuwen+local only).
 
@@ -291,11 +291,10 @@ def driver_tree(title: str) -> dict:
 LINUX_CALC = "gnome-calculator"
 # The editable entry's value; the driver quotes text ("" when cleared) but not a number (Value: 84).
 ENTRY = re.compile(r'^\s*\d+ text field \((?![^)]*read-only)[^)]*\).*?Value: (?:"([^"]*)"|([^,\n]*))', re.M)
-WIN_DISPLAY = re.compile(r"Display is ([^\n,]*)")
+WIN_DISPLAY = re.compile(r'(?:Display is |Result, Value: ")([^\n,"]*)')
 
 
-def calc_display(tree: str):
-    """The calculator's main display: Linux, the editable entry's Value ("" once cleared); Windows, "Display is N"."""
+def calc_display(tree: str) -> str | None:
     if WINDOWS:
         found = WIN_DISPLAY.findall(tree)
         return found[-1].strip().replace("\u202d", "").replace("\u202c", "") if found else None
@@ -309,8 +308,8 @@ def calc_cleared(shown) -> bool:
 
 def _calc_ref(c):
     """The driver's reference of the running calculator (the name "Calculator" would launch a second process)."""
-    want = "'Calculator' (running)" if WINDOWS else f"'{LINUX_CALC}' (running)"
-    refs = [i for i, a in enumerate(c.list_apps()) if want in repr(a)]
+    want = ("Calculator", "win32calc") if WINDOWS else (LINUX_CALC,)
+    refs = [i for i, app in enumerate(c.list_apps()) if any(f"'{name}' (running)" in repr(app) for name in want)]
     if not refs:
         raise RuntimeError(f"no running calculator ({want}) in the driver's app list")
     return refs[0]
@@ -358,7 +357,7 @@ def _move_calc_to_origin(every: bool = False) -> None:
 def quit_calc() -> None:
     if WINDOWS:
         subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                        "Get-Process CalculatorApp -EA SilentlyContinue | Stop-Process"], capture_output=True)
+                        "Get-Process CalculatorApp,win32calc -EA SilentlyContinue | Stop-Process"], capture_output=True)
     else:
         subprocess.run(["pkill", "-u", str(os.getuid()), "-x", LINUX_CALC[:15]], capture_output=True)
     time.sleep(1.0)
