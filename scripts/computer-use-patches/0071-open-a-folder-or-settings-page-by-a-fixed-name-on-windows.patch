@@ -14,13 +14,25 @@ What: on Windows a folder or a Settings page opens by a fixed name.
   asked, and the request leaves only after they passed; one that was given up is never sent. If Settings was open before,
   its window proves nothing, so there the call must return too. Without a window and without an answer the outcome is
   unknown. At most four calls may hang; a further opening is refused before it is sent.
-Default behaviour changed: yes, for opening an app too: its window is enough, the driver no longer waits for the call.
+  Opening and reading in one call now waits on Windows too until the elements of the opened window can be read, as
+  patch 0012 does on Linux: at most four more looks, 1.5 s of pauses in all, and never the last 2 s of the call. A look
+  at a window that does not answer ends after 1 s, so such a window can cost about 5 s more. Before, 5 of 14 first reads
+  of Downloads and 4 of 5 of the Wi-Fi page had no elements at all. The desktop and the other windows of File Explorer
+  do not count as the window that opened.
+  The process that reads windows is no longer replaced because a window was closed. Windows refuses (E_INVALIDARG) to
+  remove the listener of a closed window, and any refusal replaced that process in the middle of the next first read.
+  The new process knew no elements, so a tree that had been read was thrown away: 5 of 6 first reads of the Wi-Fi page
+  and 6 of 6 of Calculator had no elements. This happened before this patch too. The process is still replaced when the
+  window is there, or when that cannot be told.
+Default behaviour changed: yes, for opening an app too: its window is enough, the driver no longer waits for the call,
+  and the read that opens it waits for its elements.
 Systems: Windows. The macOS and Linux drivers are unchanged.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0070)
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
 Upstream: TODO
 Remove when: the pinned commit opens these places by a name.
-Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs and ShellOpeningTests.cs
+Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs and ShellOpeningTests.cs;
+  tests/unit_tests/test_linux_startup_elements.py for the wait; ReadSubscriptions in IntentTests.cs for the listener
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
 index 9d0bf0735697a7723925abdc7467d857af1d7015..c1152170b843a776f5cc47c42d0be888bda5ce99 100644
@@ -44,6 +56,37 @@ index 9d0bf0735697a7723925abdc7467d857af1d7015..c1152170b843a776f5cc47c42d0be888
                      selector != running.application
                      and self._controller.interfaces.windows.application_ended(running.session, running.application)
                  ):
+diff --git a/computer_use_engine/interaction/read/app.py b/computer_use_engine/interaction/read/app.py
+index b38d81d06551904ff7bb11786869a3776134572a..2d74900100a59d7867a3a9925eed9995ff22d365 100644
+--- a/computer_use_engine/interaction/read/app.py
++++ b/computer_use_engine/interaction/read/app.py
+@@ -366,6 +366,7 @@ class NativeAppReader:
+         installation: str | None = None,
+         on_scope: Callable[[RunningApplication | WorkingWindow], None] | None = None,
+         profile: SurfaceReadProfile = SurfaceReadProfile.ACCESSIBILITY,
++        window: str | None = None,
+         _control: Control | None = None,
+     ) -> tuple[ApplicationInfo, DirectoryFacts]:
+         """Observe the running scope associated with an application startup.
+@@ -375,6 +376,7 @@ class NativeAppReader:
+                 expiration.
+             on_scope: Callback that retains the established running/working scope in its
+                 existing owner.
++            window: The window that the launch opened, when the driver named it.
+             _control: Optional inherited control metadata; a subpipeline does not start a new
+                 call.
+         """
+@@ -383,7 +385,9 @@ class NativeAppReader:
+ 
+         control = _control or self.port.calls.control(remaining)
+         return await StartupDirectoryPipeline(self).arun(
+-            StartupDirectoryState(application, session, launched, installation, on_scope, profile=profile),
++            StartupDirectoryState(
++                application, session, launched, installation, on_scope, profile=profile, window=window
++            ),
+             control.with_remaining(remaining),
+         )
+ 
 diff --git a/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py b/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
 index 76eb9215e5c2e0f7f011e49b3dd6872627714039..b6edc7a993cef816e184cbb0aa6aa40452d674bb 100644
 --- a/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
@@ -67,7 +110,7 @@ index 76eb9215e5c2e0f7f011e49b3dd6872627714039..b6edc7a993cef816e184cbb0aa6aa404
      return value
  
 diff --git a/computer_use_engine/interaction/read/app_read/pipeline.py b/computer_use_engine/interaction/read/app_read/pipeline.py
-index 83ae9485349ed64f52dfc45904608956a42e6f64..e41b9617b24e819dbe7c09b2d6b7b0d287ce1d76 100644
+index 83ae9485349ed64f52dfc45904608956a42e6f64..1b65941385c6f624fc07120eae9f8fa87a1950a2 100644
 --- a/computer_use_engine/interaction/read/app_read/pipeline.py
 +++ b/computer_use_engine/interaction/read/app_read/pipeline.py
 @@ -57,7 +57,7 @@ from computer_use.native.query.directory import (
@@ -106,6 +149,90 @@ index 83ae9485349ed64f52dfc45904608956a42e6f64..e41b9617b24e819dbe7c09b2d6b7b0d2
 +            return replace(value, call=call, application=application, installation=installation)
          finally:
              self.children = ()
+ 
+@@ -367,6 +375,7 @@ class LaunchCoordinator(Pipeline["ApplicationSelection", "ApplicationSelection"]
+                 installation=value.installation,
+                 on_scope=value.request.on_scope,
+                 profile=value.request.directory_profile,
++                window=value.request.window,
+                 _control=control,
+             )
+             return replace(value, application=application, directory=directory)
+@@ -440,6 +449,7 @@ class AppReadPreparationPipeline(Pipeline["ReadCall", "ApplicationSelection"]):
+                 installation=selector.installation,
+                 on_scope=call.request.on_scope,
+                 profile=call.request.directory_profile,
++                window=call.request.window,
+                 _control=control,
+             )
+             return ApplicationSelection(call, application, directory)
+diff --git a/computer_use_engine/interaction/read/app_read/startup/model.py b/computer_use_engine/interaction/read/app_read/startup/model.py
+index 0721e0296a6b1d038329bb898b586b5d322f0c53..9a620526c3bc9bd9ed70f1419628221c73a5cdea 100644
+--- a/computer_use_engine/interaction/read/app_read/startup/model.py
++++ b/computer_use_engine/interaction/read/app_read/startup/model.py
+@@ -36,6 +36,7 @@ class StartupDirectoryState:
+             owner.
+         attempt: Zero-based startup-discovery attempt consumed by the startup gate.
+         profile: Original directory intent retained through all startup attempts.
++        window: The window that the launch opened, when the driver named it.
+     """
+ 
+     application: ApplicationInfo
+@@ -45,6 +46,7 @@ class StartupDirectoryState:
+     on_scope: Callable[[RunningApplication | WorkingWindow], None] | None = None
+     attempt: int = 0
+     profile: SurfaceReadProfile = SurfaceReadProfile.ACCESSIBILITY
++    window: str | None = None
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py b/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
+index 79bfdd68842d015733559a5ab1658a5271e290ca..5832fa2ea590dc48f1871dca4d54e243671770dc 100644
+--- a/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
++++ b/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
+@@ -22,6 +22,9 @@ if TYPE_CHECKING:
+ 
+ # What the call keeps for reading the window: waiting for its elements never uses this up.
+ READ_AFTER_WAIT_MS = 2000
++# What the provider says there while elements can still come. On Windows it covers a query that ran out of time
++# because the new window was still busy filling itself.
++MAY_GET_ELEMENTS = {"linux": ("atspi",), "windows": ("unavailable", "available")}
+ 
+ 
+ def startup_directory_gate(
+@@ -31,7 +34,7 @@ def startup_directory_gate(
+ 
+     A running surface, partial catalogue, non-launched scope, or final attempt completes the
+     read. Retry an eligible empty or stale startup result until the gate's attempt limit.
+-    On Linux, also retry while no window of the launched application has an accessibility
++    On Linux and Windows, also retry while the window that opened has no accessibility
+     root: the window is there first, and a read then finds no element in it.
+     """
+     state, directory = value.state, cast("DirectoryFacts", value.directory)
+@@ -50,15 +53,19 @@ def startup_directory_gate(
+ 
+ 
+ def _awaits_accessibility(state: StartupDirectoryState, directory: DirectoryFacts, control: Control) -> bool:
+-    """Whether a launched Linux application shows windows, but has not published their elements yet."""
++    """Whether the window that a launch opened is there, but has not published its elements yet."""
++    # The desktop and taskbar of Explorer were there before: they say nothing about the window that opened.
++    opened = [
++        surface for surface in directory["surfaces"]
++        if (surface["window"] == state.window if state.window is not None else surface.get("shellRole") is None)
++    ]
+     return (
+         state.launched
+         and state.attempt < 4
+         and state.profile is SurfaceReadProfile.ACCESSIBILITY
+-        and directory["platform"] == "linux"
+-        and (directory.get("provider") or {}).get("status") == "atspi"
+-        and bool(directory["surfaces"])
+-        and not any(surface["accessibility"] for surface in directory["surfaces"])
++        and (directory.get("provider") or {}).get("status") in MAY_GET_ELEMENTS.get(directory["platform"], ())
++        and bool(opened)
++        and not any(surface["accessibility"] for surface in opened)
+         and cast("Callable[[], int]", control.remaining)() > READ_AFTER_WAIT_MS
+     )
  
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
 index 9aca5b6c06a0041a47dd110bc77f348b26349850..84d75335887cebbb9eb1479d23ffe2fff89830ba 100644
@@ -177,6 +304,118 @@ index 3c2802db4f81554fd90645bb3c9e4b38df2d5647..1f28def0a6454aa6eb852948d2841322
          {
              var found = new List<IntPtr>();
              // Window classes are readable for every process, so an elevated
+diff --git a/os_adapter/windows/Sources/Read/NativeReadEvents.cs b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
+index b97174c0d09e64f65e124ec7af3d9556449f113d..40a95cb67096472cc09f34cea10c05c95bf4bc39 100644
+--- a/os_adapter/windows/Sources/Read/NativeReadEvents.cs
++++ b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
+@@ -119,6 +119,7 @@ namespace ComputerUse.Windows
+         readonly NativeReadSubscription<Listener> subscriptions;
+         // Only the subscription thread uses the following COM references.
+         Listener listener;
++        NativeWindowRecord watched;
+         UIA.IUIAutomationElement root;
+         UIA.IUIAutomation client;
+         bool structure, properties, text, selection;
+@@ -152,6 +153,7 @@ namespace ComputerUse.Windows
+             {
+                 selected.Native.Validate();
+                 listener = new Listener();
++                watched = selected;
+                 client = UiaClient.Current;
+                 using (UiaClient.TransactionBudget(300))
+                 {
+@@ -222,6 +224,7 @@ namespace ComputerUse.Windows
+             // Its CCW retains the managed object for as long as COM needs it.
+             var old = listener;
+             old.Stop();
++            bool failed = false;
+             try
+             {
+                 using (UiaClient.TransactionBudget(300))
+@@ -233,7 +236,7 @@ namespace ComputerUse.Windows
+                         }
+                         catch
+                         {
+-                            removalFailed = true;
++                            failed = true;
+                         }
+ 
+                     if (selection)
+@@ -243,7 +246,7 @@ namespace ComputerUse.Windows
+                         }
+                         catch
+                         {
+-                            removalFailed = true;
++                            failed = true;
+                         }
+ 
+                     if (properties)
+@@ -253,7 +256,7 @@ namespace ComputerUse.Windows
+                         }
+                         catch
+                         {
+-                            removalFailed = true;
++                            failed = true;
+                         }
+ 
+                     if (structure)
+@@ -263,17 +266,20 @@ namespace ComputerUse.Windows
+                         }
+                         catch
+                         {
+-                            removalFailed = true;
++                            failed = true;
+                         }
+                 }
+             }
+             catch
+             {
+-                removalFailed = true;
++                failed = true;
+             }
+             finally
+             {
++                if (failed && NativeListenerRemoval.NeedsNewWorker(watched.Native.Validate))
++                    removalFailed = true;
+                 listener = null;
++                watched = null;
+                 root = null;
+                 client = null;
+                 structure = properties = text = selection = false;
+diff --git a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
+index 268a06ec40a0755a76b8e45a285dd4bb70ea0b3c..b8075785688a2951e14744717648880249ee34e2 100644
+--- a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
++++ b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
+@@ -5,6 +5,29 @@ using System.Threading;
+ 
+ namespace ComputerUse.Windows
+ {
++    // Windows refuses to remove the listener of a window that has closed. Such a
++    // window reports nothing more and its listener is stopped, so the worker
++    // stays: a new one would drop every element reference read so far.
++    internal static class NativeListenerRemoval
++    {
++        internal static bool NeedsNewWorker(Action requireWindow)
++        {
++            try
++            {
++                requireWindow();
++                return true;
++            }
++            catch (NativeWindowEnded)
++            {
++                return false;
++            }
++            catch
++            {
++                return true;
++            }
++        }
++    }
++
+     // UIA requires serial registration/removal on one MTA. Removing an event
+     // handler can outlive the entire tree read, even with a transaction timeout.
+     // Keep only the newest request. A cold or switching listener has no token,
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 index 2c3494cba695334842c20923d0c49295417ca5f3..e6411a9096db467a68423626c718571fd3477d52 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
@@ -766,10 +1005,22 @@ index 0000000000000000000000000000000000000000..1d5a26c3bf65ffcea37b6bba743e7527
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index cf8970178f0572ee72813c274e46a0ba34d7d7f8..cb9068b0a096adcabeaaf9ac88652c99c0997720 100644
+index cf8970178f0572ee72813c274e46a0ba34d7d7f8..297575c0da5bf10fb216d6aef639dbd8e2c35b14 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1604,6 +1604,7 @@ namespace ComputerUse.Windows
+@@ -138,6 +138,11 @@ namespace ComputerUse.Windows
+                 Require(threads.Count == 1 && !threads.Contains(Thread.CurrentThread.ManagedThreadId),
+                         "UIA subscription lifecycle escaped its single worker");
+             }
++            Require(!NativeListenerRemoval.NeedsNewWorker(() => { throw new NativeWindowEnded("closed"); }),
++                    "a closed window replaced the read worker");
++            Require(NativeListenerRemoval.NeedsNewWorker(() => { }) &&
++                    NativeListenerRemoval.NeedsNewWorker(() => { throw new Failure("observation_incomplete", "unknown"); }),
++                    "a listener left on a window that may still be there kept the read worker");
+         }
+ 
+         static void Require(bool condition, string message)
+@@ -1604,6 +1609,7 @@ namespace ComputerUse.Windows
              HeldDragTests.Run();
              AppHeldDragTests.Run();
              ShellWindowTests.Run();
@@ -1128,3 +1379,87 @@ index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..ce52f9b33f81d1696723f1bc33233b91
  def test_directory_protocol_does_not_coerce_python_tuples_or_numeric_subclasses():
      class IntegerSubclass(int):
          pass
+diff --git a/tests/unit_tests/test_linux_startup_elements.py b/tests/unit_tests/test_linux_startup_elements.py
+index f64b77349693bedf08c0f142bcc80b618c36fd9c..d40795db1ca7f86d135af5606eefe18076511f74 100644
+--- a/tests/unit_tests/test_linux_startup_elements.py
++++ b/tests/unit_tests/test_linux_startup_elements.py
+@@ -1,7 +1,7 @@
+ # coding: utf-8
+ # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+-"""A Linux application that just opened shows its window before the elements in it can be read."""
++"""An application that just opened on Linux or Windows shows its window before the elements in it can be read."""
+ 
+ import asyncio
+ from types import SimpleNamespace
+@@ -17,12 +17,13 @@ from regression.test_compat_observation_budget_delivery import Port
+ APPLICATION = {"id": "application", "displayName": "Calculator", "isRunning": True}
+ 
+ 
+-def listing(*windows, platform="linux", provider="atspi", notes=()):
+-    """The windows of the application; each value says whether its elements can be read."""
++def listing(*windows, platform="linux", provider="atspi", notes=(), shell=()):
++    """The windows of the application; each value says whether its elements can be read. `shell`: the desktop's own."""
+     return {
+         "session": "session", "application": "application", "platform": platform, "stopReasons": list(notes),
+         "provider": {"status": provider, "attribute": None, "writeStatus": None},
+-        "surfaces": [{"window": f"w{n}", "accessibility": ready} for n, ready in enumerate(windows)],
++        "surfaces": [{"window": f"w{n}", "accessibility": ready, **({"shellRole": "desktop"} if n in shell else {})}
++                     for n, ready in enumerate(windows)],
+     }
+ 
+ 
+@@ -35,7 +36,7 @@ def started(monkeypatch):
+ 
+     monkeypatch.setattr(wait_startup_catalogue, "asyncio", SimpleNamespace(sleep=no_wait))
+ 
+-    def run(*answers, launched=True, profile=SurfaceReadProfile.ACCESSIBILITY, budget=30000):
++    def run(*answers, launched=True, profile=SurfaceReadProfile.ACCESSIBILITY, budget=30000, window=None):
+         port = Port(SimpleNamespace(now=100.0), expired_at="none")
+         port.connect = AsyncMock(return_value=Binding("session", None, None, None))
+         reader = NativeAppReader(port)
+@@ -44,7 +45,7 @@ def started(monkeypatch):
+         async def startup():
+             with port.calls.claim(budget) as remaining:
+                 return await reader._startup_directory(
+-                    APPLICATION, "session", remaining, launched=launched, profile=profile)
++                    APPLICATION, "session", remaining, launched=launched, profile=profile, window=window)
+ 
+         _, found = asyncio.run(startup())
+         return found, reader.directory.collect.await_count
+@@ -67,11 +68,34 @@ def test_startup_gives_the_window_as_it_is_after_the_last_attempt(started):
+     assert started(*[blank] * 5) == (blank, 5)
+ 
+ 
++def test_startup_waits_for_the_elements_on_windows_too(started):
++    blank = listing(False, platform="windows", provider="unavailable")
++    ready = listing(True, platform="windows", provider="available")
++    assert started(blank, ready) == (ready, 2)
++    assert started(*[blank] * 5) == (blank, 5)
++
++
++def test_the_desktop_of_explorer_does_not_stand_for_the_folder_that_opens(started):
++    def explorer(folder):
++        return listing(True, folder, platform="windows", provider="available", shell=(0,))
++
++    assert started(explorer(False), explorer(True)) == (explorer(True), 2)
++
++
++def test_startup_waits_for_the_window_it_opened_not_for_another_one(started):
++    def explorer(folder):
++        return listing(True, folder, platform="windows", provider="available")
++
++    assert started(explorer(False), explorer(True), window="w1") == (explorer(True), 2)
++    assert started(explorer(False), window="w0") == (explorer(False), 1)
++
++
+ @pytest.mark.parametrize("answer, options", [
+     (listing(False), {"launched": False}),  # it ran before: its window is not new
+     (listing(False), {"profile": SurfaceReadProfile.VISUAL}),  # a picture needs no elements
+     (listing(False, provider="unavailable"), {}),  # nothing on this desktop has any
+-    (listing(False, platform="windows"), {}),
++    (listing(True, platform="windows", provider="available"), {}),
++    (listing(False, platform="windows", provider="notRequested"), {}),  # it was not looked for
+     (listing(False, platform="macos"), {}),
+     (listing(False), {"budget": 1500}),  # what is left of the call is for the read itself
+     (listing(True, False), {}),  # one of its windows can be read

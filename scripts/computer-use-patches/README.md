@@ -184,7 +184,8 @@ Each patch's note says what it does in full. In short:
 - `0071-open-a-folder-or-settings-page-by-a-fixed-name-on-windows.patch`: `computer.app("place:downloads")` opens a folder
   or a Settings page from a fixed list and asks Windows to bring its window forward; a caller cannot give a path or an
   address. Whatever is opened, its window is enough: the driver no longer waits for a call to Windows that can hang for
-  many seconds. Not for the Linux driver commit.
+  many seconds. The read that opens a window waits for its elements, as 0012 does on Linux, and a window closed earlier
+  no longer empties that read. Not for the Linux driver commit.
 
 ## Adding a patch
 
