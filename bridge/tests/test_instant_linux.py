@@ -58,7 +58,7 @@ def run(words: str, app: LinuxApp) -> list[str]:
     step = plan(words, target=CHROME, scope=EveryApp(), platform="linux")
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
-        exec(step.code, {"computer": SimpleNamespace(app={"Google-chrome": app}.__getitem__)})  # noqa: S102 - our own generated code
+        exec(step.code, {"computer": SimpleNamespace(app={"Google-chrome": app, "Google Chrome": app}.__getitem__)})  # noqa: S102 - our own generated code
     return said.getvalue().splitlines()
 
 
@@ -255,7 +255,54 @@ def test_linux_observes_each_press_even_when_a_cached_window_is_supplied() -> No
     step = instant.build_step(instant.match("next tab"), target=CHROME, scope=EveryApp(), platform="linux",
                               cached_binding=(33, 99), skip_postwrite_observe=True)
     app = LinuxApp([HI, OTHER], [OTHER], 0)
-    exec(step.code, {"computer": SimpleNamespace(app={"Google-chrome": app}.__getitem__)})
+    exec(step.code, {"computer": SimpleNamespace(app={"Google-chrome": app, "Google Chrome": app}.__getitem__)})
     assert app.sent == [("ctrl+tab", 0)]
     assert step.bound_app is None
     assert not step.skip_postwrite_observe
+
+
+@pytest.mark.parametrize("heading", [
+    'Window 3, App: "Google Chrome"; computer.app("application:6").read(window=3).',
+    "Window 3: (current, reports input); window=3",
+])
+@pytest.mark.parametrize("root, sent", [
+    (f"0 window (reports focus) {HI}, Actions: x", True),
+    (f"2 frame {HI}", True),
+    (f"0 window not {HI}", False),
+    (f"0 button {HI}", False),
+    (f"0 window {HI} and more", False),
+    (f"0 window {OTHER}\n1 window {HI}", False),
+])
+def test_linux_matches_only_the_accessible_window_root(heading: str, root: str, sent: bool) -> None:
+    class Accessible(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text=f'{heading}\nWindow 2: "Other" (not expanded); window=2\nTree: full\n{root}')
+    app = Accessible([HI], [HI], 0)
+    run("zoom in", app)
+    assert app.sent == ([("ctrl+=", 3)] if sent else [])
+
+
+def test_linux_uses_the_accessible_browser_name_only_when_the_class_is_missing() -> None:
+    app = LinuxApp([HI], [HI], 0)
+    apps = {"Google-chrome": LinuxApp(None, None, 0), "Google Chrome": app}
+    step = plan("zoom in", target=CHROME, scope=EveryApp(), platform="linux")
+    exec(step.code, {"computer": SimpleNamespace(app=apps.__getitem__)})
+    assert app.sent == [("ctrl+=", 0)]
+
+
+def test_a_window_relation_note_does_not_add_a_second_window() -> None:
+    class Related(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text=tree_of([HI]) + "\nWindow relation: parent unknown")
+    app = Related([HI], [HI], 0)
+    run("zoom in", app)
+    assert app.sent == [("ctrl+=", 0)]
+
+
+def test_a_hidden_title_cannot_redirect_a_close_to_the_only_visible_match() -> None:
+    class Inactive(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text=f'Window 3: (main); window=3\nWindow 2: {json.dumps(HI)}; window=2\nTree: full\n0 window {OTHER}')
+    app = Inactive([HI], [HI], 0)
+    run("close this tab", app)
+    assert app.sent == []

@@ -614,6 +614,8 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
     if not (target.program and target.program.strip()) or title is None:
         return None
     sent = json.dumps(MARKER_SENT)
+    accessible = target.program.replace("-", " ").title()
+    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\([^()]*\) )?"?{re.escape(title)}"?(?:, Actions: |$)'
     return "\n".join([
         "import re",
         "import time",
@@ -626,8 +628,14 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "        if 'Application selector has no unique match' not in str(error):",
         "            raise",
         "        return {}, set()",
-        "    named = [re.match('Window ([0-9]+): (.*)', line) for line in lines if line.startswith('Window ')]",
+        "    named = [re.match('Window ([0-9]+)[:,] (.*)', line) for line in lines if line.startswith('Window ') and line[7:8].isdecimal()]",
         "    matched = {int(name[1]): name[2].startswith(wanted) for name in named if name and name[2].startswith('\"')}",
+        "    hidden = [name for name in named if name and name[2].startswith(('App: ', '('))]",
+        "    if len(hidden) == 1 and 'Tree: full' in lines:",
+        "        body = lines[lines.index('Tree: full') + 1:]",
+        "        first = next((line for line in body if line.strip()), '')",
+        f"        if re.match({json.dumps(root)}, first):",
+        "            matched[int(hidden[0][1])] = True",
         "    reports = [line.partition(': ')[2] for line in lines if line.startswith('Reported input window:')]",
         "    if any(ref != 'unknown' and not (ref.isdecimal() and int(ref) in matched) for ref in reports):",
         "        return None, set()",
@@ -639,6 +647,8 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "    return matched, active",
         "t0 = time.perf_counter()",
         "before, active = windows()",
+        *(["if before == {}:", f"    app = computer.app({json.dumps(accessible)})", "    before, active = windows()"]
+          if accessible != target.program else []),
         "found = [ref for ref, same in (before or {}).items() if same]",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "if len(found) != 1 or active.difference(found):",
