@@ -468,7 +468,9 @@ def test_private_shortcut_reads_the_window_around_the_focused_field():
     target = Target("Google Chrome", 7, title="Planner test page", visible_count=1)
     direct = 'Window 0, App: "Google Chrome"\nTree: full\n' + tree[tree.index("AX: collected;"):]
     quoted = direct.replace('Window 0, App:', 'Window 0: "Planner test page", App:')
-    for observed in (tree, direct, quoted):
+    indexed = tree.replace("0 standard window", "Index is 0-based.\n0 standard window")
+    table = direct.replace("0 standard window", "Index is 0-based. Row/Column are 1-based.\n0 standard window")
+    for observed in (tree, direct, quoted, indexed, table):
         assert private_keys(observed, target, "zoom in") == [("cmd+=", 0)]
         wrong = observed.replace("focus in window 0", "focus in window 1")
         assert private_keys(wrong, target, "zoom in") == []
