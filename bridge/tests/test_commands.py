@@ -131,7 +131,8 @@ CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible
 
 @pytest.mark.parametrize("cached", (None, (3, 4)))
 @pytest.mark.parametrize("platform", sorted(VERIFIED_PLATFORMS))
-def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, platform, cached):
+def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, platform, cached, monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.instant._mac_layout", lambda: "com.apple.keylayout.US")
     step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
     assert step is not None
     sent = [line.strip() for line in step.code.splitlines() if ".press_key(" in line]
