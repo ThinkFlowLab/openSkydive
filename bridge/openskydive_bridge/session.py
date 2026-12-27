@@ -35,7 +35,7 @@ from .keys import READY_TIMEOUT
 from .openjiuwen_shapes import AgentFailed
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
-from . import commands, instant as instant_mod, live_openai, voice_screen
+from . import commands, instant as instant_mod, live_openai, voice_screen, weather
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands.sound import Level, NoSound, Sound
@@ -291,6 +291,7 @@ class Session:
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
         self._open_page: Callable[[str], bool] | None = None
+        self._weather: weather.Weather | None = None
         self._output: Callable[[], Sound] | None = None
         self._instant_target = instant_target
         self._instant_focus = instant_focus
@@ -452,7 +453,7 @@ class Session:
 
         first = answer()
         if first is None:
-            return False
+            return await self._forecast(command, language)
 
         async def deliver() -> Message:
             await self._arbiter.admit()
@@ -478,6 +479,31 @@ class Session:
 
     def _preview(self) -> CommandPreview:
         return CommandPreview(self._mode, self._arbiter.admit)
+
+    def use_weather(self, service: weather.Weather | None) -> None:
+        self._weather = service
+
+    async def _forecast(self, command: Command, language: str | None) -> bool:
+        service = self._weather
+        if service is None or self._background or not self._output_allowed() or self._follows_the_model(command):
+            return False
+        city = weather.asked(instant_mod.whole_command(command.text) or "")
+        if city is None:
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, language)
+
+        async def deliver() -> Message:
+            await self._arbiter.admit()
+            if not self._output_allowed() or service is not self._weather:
+                return Message("done.interrupted")
+            if self._mode != "act":
+                preview = Message("done.weatherPreview", city=city[0])
+                return preview.worded(f"预览：向挪威气象局查询{city[1]}的天气。") if chinese else preview
+            return await service.report(city, chinese)
+
+        self._last_without_model = self._last_answered = command.task
+        await self._run_local(command, LocalAgent(deliver))
+        return True
 
     def use_output(self, output: Callable[[], Sound] | None) -> None:
         if self._answers:

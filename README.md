@@ -543,6 +543,7 @@ fully on the Mac.
   becomes text on your computer and the text goes to the chat server you chose, not the sound. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
   Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
   checkout, sends the microphone's sound all the time it is connected.
+- [Weather forecasts](docs/privacy.md#optional-weather-forecasts) are off by default. If you opt in, MET Norway gets the approximate coordinates of the city you ask about.
 - **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what
   is on your screen. An agent that drives also gets the screenshots and text its steps return.
   Whatever they get also goes to their own model provider.

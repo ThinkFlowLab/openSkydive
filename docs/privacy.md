@@ -162,6 +162,21 @@ For a search, the browser sends your search words to the site you name, such as 
 the web goes to Google. The address and search words can appear in browser history and in your account on the site.
 See the [site names and addresses](../bridge/openskydive_bridge/commands/websites.py). You can also name a domain directly.
 
+## Optional weather forecasts
+
+Weather requests to MET Norway are off by default. Launch openSkydive with `OPENSKYDIVE_WEATHER=met.no` to opt in.
+Unset the variable and restart to turn them off. Unknown cities and requests outside the local command rules
+follow your normal model settings, including when the weather service is off.
+
+In Act mode, the bridge sends the selected city's approximate coordinates to
+[MET Norway](https://api.met.no/weatherapi/locationforecast/2.0/documentation) at `https://api.met.no/weatherapi/locationforecast/2.0/compact`.
+The bridge uses a built-in list of cities. It sends neither your device location nor the words you spoke to the weather service.
+[MET Norway logs the IP address and coordinates](https://api.met.no/doc/TermsOfService). The bridge caches forecasts in
+memory for the session and requests an update when you ask after expiry. Guide and Dry run preview the request locally.
+
+Forecasts come from the Norwegian Meteorological Institute (MET Norway) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The app extracts temperature and precipitation for the current UTC hour.
+
 ## Permissions
 
 - **Accessibility and Screen Recording on macOS** go to **Jiuwen CUA** (`com.openjiuwen.cua`), the computer-use helper

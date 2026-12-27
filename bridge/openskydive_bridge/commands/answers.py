@@ -150,6 +150,11 @@ _MONTHS = "january february march april may june july august september october n
 _MONTH = "|".join(_MONTHS)
 
 
+def city_names(alias: str) -> tuple[str, str] | None:
+    city = _CITIES.get(alias)
+    return (city[0], city[1]) if city else None
+
+
 def _city_time(heard: re.Match[str], now: datetime) -> Reply | None:
     city, chinese, zone = _CITIES[_parts(heard)["city"]]
     try:

@@ -407,6 +407,10 @@ def answer(text: str, language: str | None, now: Callable[[], datetime], *, afte
     return None if reply is None else reply.spoken(_speaks_chinese(language, bool(_CJK.search(text))))
 
 
+def answer_in_chinese(text: str, language: str | None) -> bool:
+    return _speaks_chinese(language, bool(_CJK.search(text)))
+
+
 def unavailable_answer(first: Message, text: str, language: str | None) -> Message:
     """The clock or zone changed after the question was accepted."""
     if first.code in {"done.dayUntil", "done.daysUntil"}:

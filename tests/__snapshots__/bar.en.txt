@@ -6827,9 +6827,24 @@ data-chip: Collapse · K1
 - The computer's sound is on. Your microphone did not change.
 + It is E1.
 
-## done.cityTime
+## done.forecast
 (as before, but)
 - It is E1.
++ E1 at E1 UTC, E1 °C. Hourly precipitation, E1 mm. MET Norway.
+
+## done.noForecast
+(as before, but)
+- E1 at E1 UTC, E1 °C. Hourly precipitation, E1 mm. MET Norway.
++ The MET Norway forecast is unavailable.
+
+## done.weatherPreview
+(as before, but)
+- The MET Norway forecast is unavailable.
++ Preview a weather request for E1 from MET Norway.
+
+## done.cityTime
+(as before, but)
+- Preview a weather request for E1 from MET Norway.
 + E1, E1.
 
 ## done.timeUnavailable

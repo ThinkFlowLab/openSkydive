@@ -5,9 +5,10 @@ import asyncio
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from typing import Mapping
 
-from . import instant
+from . import instant, weather
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
@@ -275,6 +276,7 @@ async def _run(args, redactor: Redactor) -> None:
     )
     session.use_output(output_for(sys.platform))
     session.use_browser(page_opener(sys.platform))
+    session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
