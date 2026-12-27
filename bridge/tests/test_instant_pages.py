@@ -415,7 +415,8 @@ def test_missing_edge_stops_the_run_before_opening_a_different_browser(monkeypat
     assert not chrome.starts
 
 
-@pytest.mark.parametrize("reply,visible", [("visible\r\n", True), ("", False), ("invisible", False)])
+@pytest.mark.parametrize("reply,visible", [("Three - Microsoft Edge\r\n", True), ("", False), ("Other - Microsoft Edge", False),
+                                              ("Three more - Microsoft Edge", False), ("Three\nOther", False)])
 def test_edge_panel_probe_uses_the_test_browser_process(monkeypatch, reply: str, visible: bool) -> None:
     chrome = FakeChrome()
     browser, _ = opened(monkeypatch, chrome)
@@ -427,6 +428,6 @@ def test_edge_panel_probe_uses_the_test_browser_process(monkeypatch, reply: str,
         return subprocess.CompletedProcess(args, 0, stdout=reply)
     try:
         monkeypatch.setattr(subprocess, "run", probe)
-        assert browser.panel_visible("Downloads") is visible
+        assert browser.panel_visible("Downloads", "Three") is visible
     finally:
         browser.close()
