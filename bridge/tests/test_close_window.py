@@ -1,9 +1,11 @@
 """Asked to close an app by voice, the bridge closes that window now: the task beside it is neither stopped nor queued behind."""
 import asyncio
 import contextlib
+import ctypes
 import io
 import sys
 from types import SimpleNamespace as Row
+from unittest import mock
 
 import pytest
 
@@ -140,7 +142,10 @@ class Explorer:
 
 
 def folder(said, computer, meant=""):
-    return close_app.found_in(ran(close_app.find_code(close_app.asked(said), meant), computer))
+    # Elsewhere no Windows is there to name a folder by its path: every drive is one that it is not asked about (4).
+    no_windows = mock.patch.object(ctypes, "WinDLL", lambda _: Row(GetDriveTypeW=lambda drive: 4), create=True)
+    with contextlib.nullcontext() if hasattr(ctypes, "WinDLL") else no_windows:
+        return close_app.found_in(ran(close_app.find_code(close_app.asked(said), meant), computer))
 
 
 @pytest.mark.parametrize("said, title", [
@@ -194,7 +199,6 @@ def test_a_window_titled_with_its_path_is_found_by_the_name_windows_shows(tmp_pa
     place = tmp_path / "Downloads"
     place.mkdir()
     (place / "desktop.ini").write_text("[.ShellClassInfo]\nLocalizedResourceName=下载\n", encoding="utf-16")
-    import ctypes
     ctypes.windll.kernel32.SetFileAttributesW(str(place), 1)  # read-only: Windows looks into desktop.ini
     assert folder("关闭下载文件夹", Explorer({3: str(place)})).window == 3
 
