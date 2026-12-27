@@ -283,3 +283,18 @@ def test_continuous_scrolling_has_a_deadline() -> None:
     with pytest.raises(RuntimeError, match="kept scrolling"):
         said.say(Step("scroll down", scrolls_a_page("down"), keyboard_in="slider"))
     assert time.at == 109.5
+
+
+@pytest.mark.parametrize("changed", ["value", "other", "none"])
+def test_scroll_records_the_graded_frame_and_any_observed_side_effect(changed: str) -> None:
+    def at(offset: int, value: str) -> Window:
+        return Window(("a", "b"), Tab("Two", scroll=offset, view=600, values=value))
+
+    before, after = at(0, "50"), at(450, "50")
+    middle = at(450, "40") if changed == "value" else after
+    others = ((), (), (("Other", 100),), ()) if changed == "other" else ((),)
+    browser = FakeBrowser(before, before, after, middle, *([after] * 15), at(900, "50"), others=others)
+    time = Time()
+    row = session(time, FakeBridge(time, [DONE]), browser).say(Step("scroll down", scrolls_a_page("down"), keyboard_in="number"))
+    assert bool(row["faults"]) == (changed != "none")
+    assert row["front"]["scroll"] == 450
