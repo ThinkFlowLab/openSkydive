@@ -406,7 +406,10 @@ class InstantAgent:
     async def _on_a_number(self, content: tuple[Mapping[str, Any], ...]) -> bool:
         return ON_A_NUMBER in _joined_text(content).splitlines() if self._focus is None else await self._focus.on_a_number()
 
-    async def _ready(self, step: InstantStep, authorize: Authorize) -> InstantStep:
+    async def _proved(self) -> bool:
+        return False
+
+    async def _ready(self, step: InstantStep, authorize: Authorize) -> InstantStep | str:
         return step
 
     def _refused(self, step: InstantStep, why: str) -> str:
@@ -442,7 +445,11 @@ class InstantAgent:
         try:
             try:
                 async with self._desktop.turn():
-                    self._step = step = await self._ready(step, authorize)
+                    ready = await self._ready(step, authorize)
+                    if isinstance(ready, str):
+                        outcome = "verified"
+                        return self._worker.told(ready)
+                    self._step = step = ready
                     execution = await run_step(
                         self._desktop_for_the_step(),
                         self._worker,
@@ -457,6 +464,7 @@ class InstantAgent:
                         bridge_owned=step.skip_postwrite_observe,
                         failed=step.failed_summary,
                     )
+                    proved = execution.outcome == "ran" and not execution.is_error and not execution.uncertain and await self._proved()
             except WindowNotFound:
                 outcome = "abort"
                 raise
@@ -509,7 +517,7 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 elif self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-            outcome, ended = await self._ended(kind, execution.content, binding)
+            outcome, ended = await self._ended('verified' if proved else kind, execution.content, binding)
             return ended
         finally:
             self._finish_timing(

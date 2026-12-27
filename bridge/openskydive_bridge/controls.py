@@ -44,6 +44,8 @@ _DROPPED = re.compile(r"""['"‘’“”«»「」『』.,:;!…·、。()\[\]{
 _HYPHEN = re.compile(r"(?<=\w)[-‐‑–—_](?=\w)")
 _WHOLE = re.compile(r"(?m)^Tree: full$")
 _PARTLY = re.compile(r"\b(?:partial|incomplete|unavailable)\b")
+_TOKEN = re.compile(r"[^\s()\[\]|/,:;·—–-]+")
+_NO_SPACES = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 _MEMORY = re.compile(r" - [^-]+ - [\d.,]+ [KMG]B$")  # what a browser adds to the title of a tab now and then
 _JUMPS = re.compile(r", Secondary Actions: (?:.*, )?jump\b")
 _NOWHERE = re.compile(r"(?m)^(?:Window|Viewport) bounds of element \d+ .*?\bunknown: ([\d–, ]+)")
@@ -166,3 +168,17 @@ def named(tree: str, name: str, kind: str | None) -> Control | None:
     """Return one enabled control from a complete window observation."""
     wanted = plain(name)
     return _the_one(tree, [c for c in controls(tree) if wanted and c.enabled and c.kind != "shown" and _has_name(c, wanted, kind)])
+
+
+def _apart(text: str) -> str:
+    """The words of a text, each as ``plain`` has it, with one space around each."""
+    return f" {' '.join(filter(None, map(plain, _TOKEN.findall(text))))} "
+
+
+def titled(tree: str, words: str, kind: str | None) -> Control | None:
+    """Match whole words, or a substring for Chinese and Japanese titles."""
+    said = _apart(words)
+    inside = bool(_NO_SPACES.search(said))
+    return _the_one(tree, [
+        control for control in controls(tree) if said.strip() and control.kind == "tab" and control.enabled
+        and (said in _apart(control.name) or inside and plain(words) in plain(control.name))])

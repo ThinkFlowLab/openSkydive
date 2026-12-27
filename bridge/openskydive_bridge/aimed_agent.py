@@ -1,5 +1,6 @@
 """Runs a command for a control: looks at the window, finds the control by the name that was said, and clicks it as any instant step."""
 
+import asyncio
 import json
 import re
 from dataclasses import replace
@@ -35,7 +36,7 @@ class AimedAgent(InstantAgent):
         authorize.outcome = None  # it checks what a model says it did; this looked at the control itself
         return said
 
-    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep:
+    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep | str:
         command, heard = step.aim
         self._authorize, self._control = authorize, None
         if await authorize.is_command_line(step.target.app, step.target.program or step.target.app):
@@ -50,6 +51,9 @@ class AimedAgent(InstantAgent):
         self._app = read_from[1] or read_from[2]
         self._control = found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
+        self._command = command
+        if command.satisfied is not None and command.satisfied(found):
+            return self._worded(f"done.{command.already}", command.already_zh, step.cjk)
         return self._click(step, command, found)
 
     def _refused(self, step: InstantStep, why: str) -> str:
@@ -65,12 +69,13 @@ class AimedAgent(InstantAgent):
     def _click(self, step: InstantStep, command: Aimed, control: Control) -> InstantStep:
         title = self._worded(f"step.{command.step}", command.step_zh, step.cjk)
         done = self._worded(f"done.{command.done}", command.done_zh, step.cjk)
+        sent = done if command.satisfied is None else self._worded("done.notSeen", "已按下“{name}”，但 openSkydive 没能看到它发生变化。", step.cjk)
         dry, skipped = not_done(title, step.cjk)
         quick = "" if control.jumps else unseen_click()
         press = 'perform_action("jump")' if control.jumps else f"click({quick})"
         app = json.dumps(self._app)
         return replace(
-            step, title=title, guide_summary=title, verified_summary=done, sent_summary=done, dry_summary=dry, skipped_summary=skipped,
+            step, title=title, guide_summary=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,
             code=f"computer.app({app}).element({control.number}).{press}\nprint({json.dumps(MARKER_PRESSED)})\nprint({json.dumps(MARKER_SENT)})",
             skip_postwrite_observe=bool(quick))
 
@@ -83,6 +88,19 @@ class AimedAgent(InstantAgent):
         if now != self._control or await self._authorize.is_command_line(target.app, target.program or target.app):
             return Message("done.controlChanged", name=self._control.name)
         return await self._still_in_front()
+
+    async def _proved(self) -> bool:
+        expected = self._command.satisfied
+        if expected is None:
+            return False
+        for pause in (0.0, 0.1, 0.2, 0.3, 0.4):
+            await asyncio.sleep(pause)
+            now = await self._now()
+            if now is None or (now.kind, now.name) != (self._control.kind, self._control.name):
+                return False
+            if expected(now):
+                return True
+        return False
 
     async def _now(self) -> Control | None:
         """The control as the app shows it now; None when it is gone or could not be read."""

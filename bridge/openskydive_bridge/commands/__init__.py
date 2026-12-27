@@ -5,12 +5,12 @@ itself. ``instant.py`` finds the window, and the one path through the Authorizer
 
 import re
 
-from . import pages, press, scroll, tabs, text, zoom
+from . import pages, press, scroll, tabs, text, tick, titles, zoom
 from .aimed import Aimed
 from .shortcut import Shortcut
 
 GROUPS = (tabs, pages, scroll, text, zoom)
-AIMED = {command.action: command for command in press.COMMANDS}
+AIMED = {command.action: command for group in (press, tick, titles) for command in group.COMMANDS}
 ALL: dict[str, Shortcut] = {command.action: command for group in GROUPS for command in group.COMMANDS}
 
 
