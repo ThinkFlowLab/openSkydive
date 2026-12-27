@@ -180,15 +180,13 @@ class RealAgent:
             try:
                 await self._warmth.ready(lambda event, **fields: self._mark(event, **fields))
                 if self._refresher is not None and self._gives_apps():
-                    words = self._asked_for()
-                    hint = self._hints.take(words) if open_first.enabled(self._env) else None
+                    hint = self._hints.take(self._asked_for()) if open_first.enabled(self._env) else None
                     named = "none" if hint is None else "given"
                     if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
                         # Opens only in a run that acts on apps (Act mode), as the session says.
                         hint, named = None, "none" if hint is None else "not_used"
                     # Under the watch above: the listing waits in may_look while the run is paused.
-                    listing = await (self._refresher.opening(closed=hint.app)
-                                     if hint and not open_first.is_place(hint.app) else self._refresher.opening())
+                    listing = await (self._refresher.opening(closed=hint.app) if hint else self._refresher.opening())
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     old_numbers = sys.platform == "win32" and self.ledger.only_old_numbers()  # before the look adds new ones
                     if self._offers_look:
@@ -274,11 +272,8 @@ class RealAgent:
         request = self._asked_for()
         apps = running_apps(listing) if listing else []
         closed = getattr(self._refresher, "closed_apps", [])
-        if hint is not None and open_first.is_place(hint.app):
-            opening, verdict = hint.app, "place"  # one of a fixed list, so there is no name to look for in the words
-        else:
-            opening, verdict = (open_first.open_or_why(hint.app, request, apps, closed)
-                                if hint is not None and request else (None, "not_asked"))
+        opening, verdict = (open_first.open_or_why(hint.app, request, apps, closed)
+                            if hint is not None and request else (None, "not_asked"))
         named = named_apps(apps, request) if request else []
         app = opening or (named[0] if len(named) == 1 else None)
         if app is None and not named and hint is not None and request:
@@ -301,7 +296,7 @@ class RealAgent:
             self._mark("first_look", ok=None, why="no_time", request=True, **seen)
             return None
         self.ledger.new_task()
-        code, title = look_code(app), f"{'Open' if opening else 'Read'} {open_first.called(app)}"
+        code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
         started = time.monotonic()
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
                             self._offers_plan)
@@ -327,7 +322,7 @@ class RealAgent:
         if opening and content.strip():
             note = (open_first.OPENED_NOTE if opened else open_first.NO_WINDOW_NOTE if ok else
                     open_first.UNFINISHED_NOTE)
-            content += open_first.noted(note, app)
+            content += note.format(app=app)
         if opening and opened and hint.only:
             self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.

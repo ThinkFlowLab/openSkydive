@@ -178,10 +178,9 @@ Each patch's note says what it does in full. In short:
   of Enter, Escape and other keys that write no character. While such an app is in front, the driver presses them on the real
   keyboard, and looks just before that the app is still in front; otherwise nothing is sent. It does so only in a call for which
   its host allows it, which Background mode never does.
-- `0070-find-an-app-at-once-and-open-a-folder-or-settings-page-on-windows.patch`: on Windows the names of the installed
-  apps are read once when the driver starts and kept for 60 seconds, so opening an app by its name no longer reads them
-  up to three times. A match is checked with the system first. `computer.app("place:downloads")` opens a folder or a
-  Settings page from a fixed list; a caller cannot give a path or an address. Not for the Linux driver commit.
+- `0070-find-an-app-at-once-on-windows.patch`: on Windows the names of the installed apps are read once when the driver starts
+  and kept for 60 seconds, so opening an app by its name no longer reads them up to three times. A match is checked with the
+  system first. Not for the Linux driver commit.
 
 ## Adding a patch
 
