@@ -6093,11 +6093,11 @@ data-chip: Collapse · K1
 ## done.notMoved
 (as before, but)
 - Shortcut sent.
-+ The page did not move.
++ Scroll sent. Movement unconfirmed.
 
 ## done.dryRun
 (as before, but)
-- The page did not move.
+- Scroll sent. Movement unconfirmed.
 + Dry run: E1 (nothing clicked or pressed).
 
 ## done.guide

@@ -823,7 +823,7 @@ def _guide_summary(title: Message, way: Way, zh: bool) -> Message:
 
 def _sent_summary(way: Way, zh: bool) -> Message:
     if isinstance(way, Wheel):
-        message, chinese = Message("done.notMoved"), "页面没有移动。"  # when it moved, that was seen, and the command's own sentence says so
+        message, chinese = Message("done.notMoved"), "已发送滚动操作，无法确认页面是否移动。"
     else:
         message, chinese = Message("done.shortcutSent"), "已发送快捷键。"
     return message.worded(chinese) if zh else message
