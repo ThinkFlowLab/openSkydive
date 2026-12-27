@@ -975,6 +975,7 @@ class Session:
             paused_by_hands=lambda: self._running() and self._arbiter.paused and self._arbiter.holder == "user_input",
             # With no task: only with its own switch, and never in Private mode or while one app is shared.
             may_show_idle=self._may_show_idle,
+            may_ask=self._every_app_shown,
             screen_enabled=self._screen_enabled,
             picture=self._voice_picture,
             progress=progress,

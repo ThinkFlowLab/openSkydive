@@ -410,7 +410,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   That model also gets one sentence outside a task: words the voice calls a stop, said while the task is paused or nothing
   runs, that are more than a plain "stop" or "cancel" ("把计算器关掉"). It is asked whether they are for the task or for
   something else. Only the text of that sentence is sent, to the model's own address with its key.
-  With a ChatGPT plan, nothing is sent.
+  With a ChatGPT plan or a live model as the task model, and in Private mode, nothing is sent.
   - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
     `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
     Where a proxy is set on the computer, Cloud voice connects through it. The proxy sees that address, not the speech.

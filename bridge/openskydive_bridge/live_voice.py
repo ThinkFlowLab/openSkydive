@@ -422,6 +422,8 @@ class VoiceHands:
     # Whether the screen may go to the model with a sentence spoken while no task runs: the user's own switch for it,
     # every app shared, not Private mode (``voice_screen``).
     may_show_idle: Callable[[], bool] = lambda: False
+    # Whether a sentence may go to the model that runs tasks (``_weigh_stop``): every app is shared, not Private mode.
+    may_ask: Callable[[], bool] = lambda: False
     # The picture for this sentence, small (``voice_screen``), or None: taken at speech onset, sent at most once,
     # only once the sentence is the model's. None here: no picture ever.
     picture: Callable[[], Awaitable[bytes | None]] | None = None
@@ -839,6 +841,7 @@ class LiveVoice:
         self._rest_task: asyncio.Task | None = None  # that steer, once the task began
         self._what_stops = what_stops
         self._weighing: asyncio.Task | None = None  # what the last sentence's stop is for (``_weigh_stop``)
+        self._resumed = 0  # times Resume was pressed
         self._steering = 0  # spoken changes on their way to the task, not yet taken
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
         # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP).
@@ -1641,6 +1644,7 @@ class LiveVoice:
     def resumed_by_button(self) -> None:
         """Resume was pressed: the user goes on with the plan as it is, whatever was lost before. A short sound still
         without its answer pauses the task again only if the model says that it was a pause or a stop."""
+        self._resumed += 1
         for turn in (*self._pending, self._turn):
             if turn is not None and turn.short_over_reply:
                 turn.held = False
@@ -2772,7 +2776,7 @@ class LiveVoice:
                     and vd.whole(evidence, heard)):
                 event = replace(event, args={**event.args, "kind": RESUME})
         if turn is not None and first and self._stops_nothing(turn, event):
-            event = replace(event, args={**event.args, "kind": "request", "evidence": " ".join(turn.heard).strip()})
+            event = replace(event, args={**event.args, "kind": "request"})
         if turn is not None and first and self._lets_go_on(event) and not turn.confirmed:
             turn.go_on, turn.called, turn.intent = event, True, dict(event.args)
             return
@@ -2792,6 +2796,12 @@ class LiveVoice:
         """Whether a stop is more than a holding word or a no, which are always for the task, in either hearing."""
         plain = any(vd.only_hold(words) or is_no(words) for words in (heard, turn.local_words))
         return bool(heard) and not (plain or self._echo(turn))
+
+    @staticmethod
+    def _may_start(turn: _Turn, heard: str) -> bool:
+        """Whether a stop's words could start a task had the ear called them a request: loud enough, quoted, not cut off."""
+        ear = turn.intent or {}
+        return not turn.faint and ear.get("complete") is not False and vd.grounded(str(ear.get("evidence") or ""), heard)
 
     async def _after_the_first(self, turn: _Turn, event: LiveEvent) -> None:
         """A second call. A change, a request, a pause or a stop in the user's words cancels a yes that waits, and so does
@@ -3915,7 +3925,7 @@ class LiveVoice:
         h = self._hands
         if (kind == STOP and ear is not None and self._what_stops is not None and turn is self._turn
                 and (turn.paused_at_start if h.running() else turn.nothing_to_hold and self._nothing_acts())
-                and self._may_be_for_another(turn, heard)):
+                and self._may_be_for_another(turn, heard) and (action == vd.EXIT or self._may_start(turn, heard))):
             turn.weighed = action
         if action == vd.NOTHING and kind in (PAUSE, STOP) and not h.running():
             self._stop_waiting(turn)  # said before a request's task began: it begins held, and what waits behind it goes
@@ -4137,18 +4147,20 @@ class LiveVoice:
         """A stop that is more than a holding word may be for something else: "把计算器关掉". Said while nothing runs or the
         task is paused, the model that runs tasks is asked. A paused task ends only if the stop is for it, and is never let
         go on here. (A task that runs is paused by it, as by any stop, and nothing is asked.)"""
-        meant, since = UNSURE, self._clock()
+        meant, since, resumed = UNSURE, self._clock(), self._resumed
         try:
-            meant = await self._what_stops(heard)
+            if self.on and self._hands.may_ask():
+                meant = await self._what_stops(heard)
         except Exception as error:
             log.warning("Could not tell what a stop is for: %s", type(error).__name__)
-        # A sentence begun since, or another task: this one decides nothing any more.
-        late = not self.on or turn.task_epoch != self._task_epoch or self._turns != turn.n
+        # A sentence begun since, Resume pressed, or another task: this one decides nothing any more.
+        late = (not self.on or turn.task_epoch != self._task_epoch or self._turns != turn.n
+                or resumed != self._resumed)
         self._mark("live_stop_weighed", turn=turn.n, meant=meant, late=late, ms=round(1000 * (self._clock() - since)))
         h = self._hands
         if late or h.running() and not (h.paused() or h.paused_by_other() or h.paused_by_hands()):  # it goes on again
             return
-        if meant == OTHER and self._numbers_differ(turn, heard, heard, True, heard, "") is None:
+        if meant == OTHER and self._may_start(turn, heard) and self._numbers_differ(turn, heard, heard, True, heard, "") is None:
             done, note, submit = await self._apply(START_TASK, "", heard)
             self._emit(Event("voice_intent", {"intent": START_TASK, "text": heard, "heard": heard, "done": done, "note": note}))
             if done and note == QUEUED:
