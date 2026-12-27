@@ -50,6 +50,8 @@ _SPAN = re.compile(r"(\d+)(?:–(\d+))?")
 
 def plain(name: str) -> str:
     """Preserve distinguishing symbols such as + and # when comparing names."""
+    if any(char.isnumeric() for char in name):
+        return name.strip().casefold()
     text = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
     return _DROPPED.sub("", _HYPHEN.sub("", text))
 

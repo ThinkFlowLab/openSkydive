@@ -165,3 +165,10 @@ def test_cut_label_cannot_confirm_a_shorter_name() -> None:
 
 def test_cut_button_cannot_hide_a_duplicate() -> None:
     assert named(tree('1 button Save', '2 button Save, Description: ' + 'x' * 200), 'Save', None) is None
+
+
+@pytest.mark.parametrize("price", ["1.00", "1,00", "1-00", "1:00", "1 00", "1/00", "1–00"])
+def test_numeric_boundaries_are_significant(price: str) -> None:
+    shown = tree('1 button "Pay $100"')
+    assert named(shown, "Pay $" + price, None) is None
+    assert named(tree(f'1 button "Pay ${price}"'), "Pay $" + price, None).number == 1
