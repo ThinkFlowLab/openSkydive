@@ -43,7 +43,7 @@ env:
 
 jobs:
   linux:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.layouts
     strategy:
       fail-fast: false
       matrix:
@@ -103,7 +103,7 @@ jobs:
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.layouts
     runs-on: macos-latest
     timeout-minutes: 30
     env:
