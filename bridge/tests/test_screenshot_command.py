@@ -97,6 +97,17 @@ def test_windows_resolves_the_users_screenshots_folder(tmp_path: Path, monkeypat
     assert capture is not None
     assert capture(lambda: True).parent == tmp_path
     free.assert_called_once()
+    def failed(ident, flags, token, result) -> int:
+        locate(ident, flags, token, result)
+        return 1
+
+    shell.SHGetKnownFolderPath = failed
+    with pytest.raises(OSError, match="Screenshots folder unavailable"):
+        capture(lambda: True)
+    assert free.call_count == 2
+    shell.SHGetKnownFolderPath = Mock(return_value=0)
+    with pytest.raises(OSError, match="Screenshots folder unavailable"):
+        capture(lambda: True)
     shell.SHGetKnownFolderPath = Mock(return_value=1)
     with pytest.raises(OSError):
         capture(lambda: True)
