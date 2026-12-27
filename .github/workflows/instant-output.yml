@@ -21,6 +21,42 @@ permissions:
   contents: read
 
 jobs:
+  folders:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        working-directory: bridge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet -e ".[dev,live]"
+      - run: mkdir -p "$HOME/Downloads" "$HOME/Documents"
+      - if: runner.os == 'macOS'
+        run: python -m pytest -q -s tests/live_folders.py
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 pcmanfm xdg-user-dirs xdg-utils xdotool
+          xvfb-run -a dbus-run-session -- bash -ec '
+            openbox &
+            export XDG_CONFIG_HOME="$(mktemp -d)"
+            xdg-user-dirs-update --set DOWNLOAD "$HOME/Downloads"
+            xdg-user-dirs-update --set DOCUMENTS "$HOME/Documents"
+            xdg-mime default pcmanfm.desktop inode/directory
+            python -m pytest -q -s tests/live_folders.py'
+
   volume:
     strategy:
       fail-fast: false
