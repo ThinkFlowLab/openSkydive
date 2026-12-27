@@ -143,8 +143,11 @@ async def test_bad_forecast_never_retries_or_redirects(monkeypatch: pytest.Monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("decision", ["resume", "stop", "withdraw"])
-async def test_paused_weather_waits_for_permission(requests: list[httpx.Request], decision: str) -> None:
+@pytest.mark.parametrize("mode, decision, next_mode", [
+    ("act", "stop", "act"), ("act", "withdraw", "act"), ("act", "resume", "act"),
+    ("guide", "resume", "act"), ("dry", "resume", "act"), ("act", "resume", "guide"),
+])
+async def test_paused_weather_waits_for_permission(requests: list[httpx.Request], mode: str, decision: str, next_mode: str) -> None:
     app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
     app.session.use_weather(weather.configured(ENABLED, lambda: NOW))
     try:
@@ -154,9 +157,11 @@ async def test_paused_weather_waits_for_permission(requests: list[httpx.Request]
         await app.backend.says(call("start_task", text=words), LiveEvent("turn_done"))
         await app.speak("停")
         await app.backend.says(call("pause"), LiveEvent("turn_done"))
-        await app.send("start", task="t1", text=words, mode="act")
+        await app.send("start", task="t1", text=words, mode=mode)
         await asyncio.sleep(0)
         assert app.of("paused") and not requests
+        if mode != next_mode:
+            await app.send("set_mode", mode=next_mode)
         if decision == "withdraw":
             app.session.use_weather(None)
             await app.send("resume", task="t1")
@@ -166,7 +171,8 @@ async def test_paused_weather_waits_for_permission(requests: list[httpx.Request]
         await app.send(decision, task="t1")
         if decision == "resume":
             await until(lambda: app.of("done"))
-            assert len(requests) == 1
+            assert len(requests) == (1 if mode == "act" else 0)
+            assert "Tokyo" in app.of("done")[-1].fields["summary"]
         else:
             assert app.of("stopped") and not requests
         assert not said(app)

@@ -494,12 +494,13 @@ class Session:
         if city is None:
             return False
         chinese = instant_mod.answer_in_chinese(command.text, language)
+        mode = self._mode
 
         async def deliver() -> Message:
             await self._arbiter.admit()
             if not self._local_change_allowed() or service is not self._weather:
                 return Message("done.interrupted")
-            if self._mode != "act":
+            if mode != "act":
                 return weather.preview(city, chinese)
             return await service.report(city, chinese)
 
