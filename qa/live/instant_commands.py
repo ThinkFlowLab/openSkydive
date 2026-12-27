@@ -133,6 +133,7 @@ class Step:
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
     keyboard_in: str = ""  # the control of the page Two that gets the keyboard first (instant_pages.CONTROLS)
+    alone: bool = False
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
@@ -216,6 +217,14 @@ def scrolling(platform: str) -> tuple[Step, ...]:
     steps.append(Step("scroll down", nothing, keyboard_in="number beside a strip"))
     return (*steps, Step("scroll up", scrolls_a_page("up"), keyboard_in="slider"), Step("scroll down a little", scrolls("down"), keyboard_in="slider"),
             Step("scroll down", scrolls_a_page("down"), keyboard_in="only an area scrolls"), Step("tab 1", shows("One")))
+
+
+def steps_for(platform: str) -> tuple[Step, ...]:
+    if platform != "linux":
+        return (*scrolling(platform), *STEPS)
+    wheel = {"scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top"}
+    steps = [replace(step, change=nothing, asks_model=True) if step.words in wheel else step for step in STEPS[:-1]]
+    return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
 
 
 def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:

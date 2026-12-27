@@ -53,6 +53,11 @@ class FakeBrowser:
     def window(self) -> Window:
         return self._windows.pop(0) if len(self._windows) > 1 else self._windows[0]
 
+    closed = 0
+
+    def close_others(self) -> None:
+        self.closed, self._others = self.closed + 1, [()]
+
     def extra_rows(self) -> tuple[bool, ...]:
         return (False, True, True)
 
@@ -318,3 +323,12 @@ def test_scroll_records_the_graded_frame_and_any_observed_side_effect(changed: s
     row = session(time, FakeBridge(time, [DONE]), browser).say(Step("scroll down", scrolls_a_page("down"), keyboard_in="number"))
     assert bool(row["faults"]) == (changed != "none")
     assert row["front"]["scroll"] == 450
+
+
+def test_a_command_that_is_alone_is_said_after_the_other_window_closed():
+    time = Time()
+    browser = FakeBrowser(ONE, others=(("Other",),))
+    said = session(time, FakeBridge(time, [DONE], [DONE]), browser)
+    said.say(Step("a", nothing))
+    assert browser.closed == 0
+    assert said.say(Step("b", nothing, alone=True))["faults"] == [] and browser.closed == 1
