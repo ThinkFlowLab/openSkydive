@@ -379,7 +379,7 @@
     "zoomOut": "Zoomed out.",
     "zoomReset": "Reset zoom.",
     "shortcutSent": "Shortcut sent.",
-    "notMoved": "The page did not move.",
+    "notMoved": "Scroll sent. Movement unconfirmed.",
     "dryRun": "Dry run: {title} (nothing clicked or pressed).",
     "guide": "Press {keys} to {title}.",
     "guideWheel": "Turn the mouse wheel or use the trackpad to {title}.",

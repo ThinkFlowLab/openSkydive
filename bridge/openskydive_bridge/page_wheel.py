@@ -1,11 +1,8 @@
-"""A turn of the mouse wheel over a web page: where it turns, and whether the page moved."""
-
 import base64
 import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
 
 from .commands.shortcut import Wheel
 from .pixels import compare, decode
@@ -26,7 +23,7 @@ class Seen:
     place: int
 
 
-def picture_in(content: Sequence[Mapping[str, Any]]) -> str | None:
+def picture_in(content: Sequence[Mapping[str, object]]) -> str | None:
     pictures = [str(block["data"]) for block in content if block.get("type") == "image"]
     return max((picture for picture in pictures if png_size(picture)), key=lambda picture: math.prod(png_size(picture) or ()), default=None)
 
@@ -49,7 +46,6 @@ def turn_lines(app: str, seen: Seen, wheel: Wheel, sent: str) -> list[str]:
 
 
 def page_moved(before: str, after: str) -> bool | None:
-    """A resize leaves the scroll distance unknown."""
     first, second = (decode(base64.b64decode(picture)) for picture in (before, after))
     width, height = (side - ruler for side, ruler in zip(first.size, RULERS))
     change = compare(first, second, (0, round(height * _BELOW_THE_BARS), width, height))

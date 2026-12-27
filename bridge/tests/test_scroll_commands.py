@@ -40,7 +40,7 @@ IN_THE_PAGE, IN_A_NUMBER = FOCUSED.format("HTML content", "x", '"AXShowMenu"'), 
 class Browser:
 
     def __init__(self, *errors: str, moves_at: tuple = (EDGE, MIDDLE), tree: str | None = IN_THE_PAGE) -> None:
-        self._errors = list(errors)
+        self._errors = iter(errors)
         self.windows = [SimpleNamespace(app_id=5, window_ref=9, title=CHROME.title, app_is_foreground=True)]
         self.scrolled: list[tuple] = []
         self.pressed: list[str] = []
@@ -48,7 +48,7 @@ class Browser:
         self.lists, self.pictures, self.at = 0, 0, 0.0
         self._moves_at, self._tree = moves_at, tree
         self._taken: set[int] = set()
-        self._given: set[int] = set()
+        self.delivered: set[int] = set()
 
     def list_windows(self, *, app_name: str) -> SimpleNamespace:
         self.lists += 1
@@ -65,10 +65,10 @@ class Browser:
         return SimpleNamespace(text="\n".join(f'Window {row.window_ref}: "{row.title}" (main); window={row.window_ref}' for row in self.windows))
 
     def scroll(self, direction: str, *, at: tuple[float, float], pages: float, window: int) -> SimpleNamespace:
-        if window not in self._given:
+        if window not in self.delivered:
             raise RuntimeError("this UI has no current image mapping\nEffect: none")
         self.scrolled.append((direction, at, pages, window))
-        if self._errors and (error := self._errors.pop(0)):
+        if error := next(self._errors, ""):
             raise RuntimeError(error)
         self.at += pages if at in self._moves_at else 0
         if self._tree is not None:
@@ -79,9 +79,6 @@ class Browser:
     def press_key(self, keys: str, **_: object) -> None:
         self.pressed.append(keys)
 
-    def forget(self) -> None:
-        self._given.clear()
-
     def picture(self) -> bytes:
         shown, out = Image.new("RGB", (1064, 638), "white"), io.BytesIO()
         top = 200 + round(min(self.at, 1) * 370)
@@ -91,7 +88,7 @@ class Browser:
 
     def give_out(self) -> list[dict]:
         given, self._taken = self._taken, set()
-        self._given |= given
+        self.delivered |= given
         return [{"type": "image", "mimeType": "image/png", "data": base64.b64encode(self.picture()).decode()}] * bool(given)
 
 
@@ -100,11 +97,9 @@ class Desktop(FakeDesktop):
     def __init__(self, browser: Browser) -> None:
         super().__init__()
         self.browser = browser
-        self.titles: list[str] = []
 
     async def call(self, title: str, code: str, *, real_keys: str | None = None) -> dict:
         await super().call(title, code, real_keys=real_keys)
-        self.titles.append(title)
         said, error = io.StringIO(), ""
         with contextlib.redirect_stdout(said):
             try:
@@ -146,7 +141,7 @@ async def test_the_wheel_turns_at_the_right_edge_of_that_window_and_no_key_is_pr
     assert browser.scrolled == [(direction, EDGE, pages, 9)] and set(browser.apps) == {5}
     assert (done.type, browser.pressed, browser.pictures, said.planner.queries) == ("done", [], 2 if platform == "darwin" else 1, [])
     assert said.desktop.real_keys == [None, None] and "confirm" not in [event.type for event in said.events]
-    assert [title.code for title in said.desktop.titles][0] == "step.look" and said.desktop.titles[1].code.startswith("step.scroll")
+    assert [title.code for title, _ in said.desktop.calls] == ["step.look", done.fields["summary"].code.replace("done.", "step.")]
     for _, code in said.desktop.calls:
         assert not takes_over_input(code) and not keys_to_front(code)
     await said.session.close()
@@ -156,7 +151,7 @@ async def test_each_turn_has_a_picture_of_its_own(monkeypatch):
     browser = Browser()
     said = Conversation(monkeypatch, "darwin", Desktop(browser))
     for number, words in enumerate(("scroll down", "tab 2", "scroll up a little"), 1):
-        browser.forget()
+        browser.delivered.clear()
         browser.windows[0].window_ref = number
         await said.say(words)
     assert [window for *_, window in browser.scrolled] == [1, 3] and (browser.pictures, browser.pressed) == (4, ["cmd+2"])
@@ -261,7 +256,7 @@ async def test_a_page_that_stands_still_says_so_and_no_number_field_gets_the_whe
     said = Conversation(monkeypatch, platform, Desktop(browser), instant_focus=focus)
     done = await said.say("scroll down")
     assert [at for _, at, *_ in browser.scrolled] == [EDGE, MIDDLE][:turns]
-    assert (done.fields["summary"], said.planner.queries) == ("The page did not move.", [])
+    assert (done.fields["summary"], said.planner.queries) == ("Scroll sent. Movement unconfirmed.", [])
     await said.session.close()
 
 
@@ -296,7 +291,8 @@ async def test_a_turn_without_a_picture_after_it_is_told_as_unsure(monkeypatch):
     await said.session.close()
 
 
-async def test_a_sibling_picture_cannot_prove_a_turn(monkeypatch):
+@pytest.mark.parametrize("words", ["scroll down", "scroll to the bottom"])
+async def test_a_sibling_picture_cannot_prove_a_turn(monkeypatch, words):
     class Losing(Browser):
         def read(self, *, view: str, window: int | None = None) -> SimpleNamespace:
             if self.scrolled and window is not None:
@@ -305,8 +301,8 @@ async def test_a_sibling_picture_cannot_prove_a_turn(monkeypatch):
 
     browser = Losing()
     said = Conversation(monkeypatch, "darwin", Desktop(browser))
-    end = await said.say("scroll down")
-    assert (end.type, len(browser.scrolled), said.planner.queries) == ("failed", 1, [])
+    end = await said.say(words)
+    assert (end.fields["summary"], len(browser.scrolled), said.planner.queries) == ("Scroll sent. Movement unconfirmed.", 1, [])
     await said.session.close()
 
 
@@ -314,7 +310,7 @@ async def test_a_pause_between_the_look_and_the_turn_waits_with_the_turn(monkeyp
     class Pausing(Desktop):
         async def call(self, title: str, code: str, *, real_keys: str | None = None) -> dict:
             result = await super().call(title, code, real_keys=real_keys)
-            if len(self.titles) == 1:
+            if len(self.calls) == 1:
                 await said.session.handle(Command("pause", {"task": "t"}))
             return result
 

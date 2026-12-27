@@ -125,6 +125,12 @@ class WindowNotFound(Exception):
     """The driver lists no such window or refused the key, or a control would take it: nothing was sent and the agent can have it."""
 
 
+def _after_driver_error(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> str:
+    if step.seen is not None and MARKER_PRESSED in _joined_text(content).splitlines():
+        return step.sent_summary
+    raise _failure(step, content)
+
+
 def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
     """``WindowNotFound`` only when the driver says that it sent nothing and the script never came past its key press."""
     lines = [line.strip() for line in _joined_text(content).splitlines()]
@@ -440,7 +446,7 @@ class InstantAgent:
                 outcome, failed_with = "error", _kind(_joined_text(execution.content))
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                raise _failure(step, execution.content)
+                return self._worker.told(_after_driver_error(step, execution.content))
 
             script_timings = _parse_script_timings(execution.content)
             kind, code = _parse_outcome(execution.content)
