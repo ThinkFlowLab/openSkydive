@@ -247,6 +247,13 @@ class Browser:
         _, _, _, count, extra_rows = window
         return count == len(self._others) + 1 and extra_rows in ((), before)
 
+    def close_others(self) -> None:
+        there = {look["id"] for look in self._devtools.looks() if look["window"] in self._others}
+        for target in [target for target in self._devtools.targets() if target["id"] in there]:
+            with contextlib.suppress(WebSocketException):  # the page is gone before it can answer
+                self._devtools.ask(target, "Page.close", {})
+        self._until(lambda: not self.others(), "the other window did not close")
+
     def others(self) -> list[tuple]:
         """What the other windows show, to see that no command reached them."""
         return [(look["title"], look["width"], look["scroll"], look["loaded"])

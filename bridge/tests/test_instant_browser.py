@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    STEPS, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
+    STEPS, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands  # noqa: E402
@@ -169,3 +169,18 @@ def test_scrolling_after_a_bookmark_can_return_focus_to_the_page() -> None:
     assert step.change(START, START, now(scroll=900, focused=False))
     assert step.change(START, before, START)
     assert scrolls("down")(START, before, now(scroll=900))
+
+@pytest.mark.parametrize("platform", ("darwin", "win32", "linux"))
+def test_the_linux_run_checks_the_model_fallback_and_a_single_window(platform: str) -> None:
+    steps = steps_for(platform)
+    if platform != "linux":
+        assert [s.words for s in steps] == [s.words for s in (*scrolling(platform), *STEPS)]
+        return
+    assert [step.words for step in steps if step.alone] == ["tab one", "tab 2", "find on this page"]
+    assert [step.words for step in steps if not step.alone] == [step.words for step in STEPS[:-1]]
+    for step in steps:
+        intent = match(step.words)
+        assert step.asks_model == (intent is None or intent.action.startswith("scroll_"))
+        if intent and step.asks_model:
+            assert not faults(step, START, START, seen(START, model_calls=1))
+            assert faults(step, START, START, seen(now(scroll=120), model_calls=1))
