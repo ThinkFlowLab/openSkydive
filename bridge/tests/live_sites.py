@@ -30,13 +30,12 @@ async def test_hosted_sites() -> None:
         raise RuntimeError("Requires a GitHub hosted runner")
     flags = ("--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1")
     with closing(Browser(flags, Clock(time.monotonic, time.sleep))) as browser:
+        before = browser.addresses()
         for words, expected in CASES:
-            before = browser.addresses()
-            print("Requested", expected, "with tabs", before)
             trial = Told()
             trial.session.use_browser(browser.open_address)
             await trial.says(words)
             assert not trial.planner.queries and not trial.desktop.calls and "done" in trial.kinds
-            browser.wait_for_site(lambda: confirms_site(before, browser.addresses(), expected))
+            before = browser.wait_for_site(lambda pages: confirms_site(before, pages, expected))
             print(words, expected)
         browser.quit()

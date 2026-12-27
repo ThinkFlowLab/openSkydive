@@ -231,9 +231,13 @@ class Browser:
         self._open(address)
         return True
 
-    def wait_for_site(self, correct: Callable[[], bool]) -> None:
+    def wait_for_site(self, correct: Callable[[dict[str, str]], bool]) -> dict[str, str]:
+        def snapshot() -> dict[str, str]:
+            pages = self.addresses()
+            return pages if correct(pages) else {}
+
         try:
-            self._until(correct, "Chrome did not show the requested address in a new tab")
+            return self._until(snapshot, "Chrome did not show the requested address in a new tab")
         except SystemExit as error:
             pages = self.addresses()
             raise SystemExit(f"{error}. Chrome has {len(pages)} pages: {pages}") from error

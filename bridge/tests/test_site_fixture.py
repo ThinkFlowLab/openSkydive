@@ -48,8 +48,32 @@ def test_addresses_come_from_the_disposable_profile(monkeypatch: pytest.MonkeyPa
         assert chrome.starts[-1][1] == chrome.starts[0][1]
         assert chrome.starts[-1][-1] == EXPECTED
         chrome.pages[:] = [{"id": "test", "url": EXPECTED}, {"id": "tab", "url": "about:blank"}]
-        browser.wait_for_site(lambda: browser.addresses() == {"test": EXPECTED, "tab": "about:blank"})
+        assert browser.wait_for_site(lambda pages: pages.get("test") == EXPECTED) == {"test": EXPECTED, "tab": "about:blank"}
         with pytest.raises(SystemExit, match="Chrome did not show.*2 pages"):
-            browser.wait_for_site(lambda: False)
+            browser.wait_for_site(lambda pages: False)
     finally:
         browser.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blank_after", [1, 2, 3])
+async def test_transient_blank_after_a_verified_tab(monkeypatch: pytest.MonkeyPatch, blank_after: int) -> None:
+    chrome = FakeChrome()
+    browser, _ = opened(monkeypatch, chrome)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    monkeypatch.setattr("tests.live_sites.Browser", lambda flags, clock: browser)
+    seen: set[int] = set()
+
+    def addresses() -> dict[str, str]:
+        prior = {"initial": "http://localhost/Other"}
+        sites = chrome.starts[2:]
+        if len(sites) == blank_after and blank_after in seen:
+            seen.remove(blank_after)
+            return {**prior, **{str(i): cmd[-1] for i, cmd in enumerate(sites, 1)}, str(blank_after): ""}
+        seen.add(len(sites))
+        return {**prior, **{str(i): cmd[-1] for i, cmd in enumerate(sites, 1)}}
+
+    monkeypatch.setattr(browser, "addresses", addresses)
+    await run_sites()
+    assert [cmd[-1] for cmd in chrome.starts[2:]] == [address for _, address in CASES]
