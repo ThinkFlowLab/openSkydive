@@ -37,7 +37,7 @@ class Helper:
         self.computer = Clicked()
         self._names = {"computer": self.computer}
 
-    async def call(self, title, code):
+    async def call(self, title, code, *, front_keys=False):
         self.ran.append(code)
         with contextlib.redirect_stdout(io.StringIO()):
             exec(code, self._names)

@@ -100,8 +100,8 @@ class _WithRealKeys:
     def __init__(self, desktop: Desktop, chord: str) -> None:
         self._desktop, self._chord = desktop, chord
 
-    async def call(self, title: str, code: str) -> Mapping[str, Any]:
-        return await self._desktop.call(title, code, real_keys=self._chord)
+    async def call(self, title: str, code: str, **allowed: bool) -> Mapping[str, Any]:
+        return await self._desktop.call(title, code, real_keys=self._chord, **allowed)
 
 
 @runtime_checkable
