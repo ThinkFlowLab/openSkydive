@@ -176,30 +176,23 @@ def checkbox(tree: str, name: str, suffix: str | None) -> Control | None:
     return found if found is not None and found.on is not None else None
 
 
-def _outside_page(tree: str) -> Iterator[tuple[int, str]]:
-    document = None
-    for line in tree.splitlines():
-        depth = len(line) - len(line.lstrip("\t"))
-        if document is not None and depth > document:
-            continue
-        document = None
-        if re.match(r"\t*(?:Region: )?\d+ (?:document|HTML content|web area)\b", line):
-            document = depth
-        else:
-            yield depth, line
+_STRIP = re.compile(r"Region: \d+ tab (?:group\b|Multiple selection:)", re.IGNORECASE)
+_FRAME = re.compile(r"\d+ (?:(?:standard )?window|region|container)\b", re.IGNORECASE)
 
 
 def _strip_items(tree: str) -> set[int]:
-    """Only direct children of the browser tab strip can switch pages."""
+    """Only direct children of a tab strip under known browser containers can switch pages."""
     items: set[int] = set()
-    strip = None
-    for depth, line in _outside_page(tree):
-        if strip is not None and depth <= strip:
-            strip = None
-        if re.match(r"\t*Region: \d+ tab (?:group\b|Multiple selection:)", line):
-            strip = depth
-        elif strip is not None and depth == strip + 1:
+    parents: list[str] = []
+    for line in tree.splitlines():
+        content = line.lstrip("\t")
+        depth = len(line) - len(content)
+        del parents[depth:]
+        if len(parents) != depth:
+            continue
+        if parents and _STRIP.match(parents[-1]) and all(map(_FRAME.match, parents[:-1])):
             items.update(item.number for item in elements_on(line))
+        parents.append(content)
     return items
 
 
