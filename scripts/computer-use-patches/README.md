@@ -192,6 +192,9 @@ Each patch's note says what it does in full. In short:
   the Linux driver commit.
 - `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows.patch` gives a browser time to read a Windows
   paste when the clipboard started empty. A newer copy ends the wait.
+- `0074-find-an-app-by-its-name-in-another-language-on-windows.patch`: a Chinese Windows shows Calculator under its Chinese
+  name only. An app is also found by the name that its own files give it in another language. The driver has no list of names.
+  Not for the Linux driver commit.
 
 ## Adding a patch
 
