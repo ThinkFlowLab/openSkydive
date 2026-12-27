@@ -161,7 +161,7 @@ def test_the_steps_come_in_a_row_and_in_both_languages():
 
 
 def test_scrolling_after_a_bookmark_can_return_focus_to_the_page() -> None:
-    step = next(after for before, after in zip(STEPS, STEPS[1:]) if before.opens_a_bubble)
+    step = next(after for before, after in zip(STEPS, STEPS[1:]) if before.bookmarks)
     before = now(focused=False)
     assert not step.change(START, before, now(scroll=900))
     assert step.change(START, before, now(scroll=900, values="4,50"))
