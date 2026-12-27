@@ -232,6 +232,11 @@ async def test_a_background_task_cannot_raise_the_default_browser() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("words", [
+    "search Google for cats omitting Jane Doe", "search Google for Jane Doe leaving out Jane Smith",
+    "search Google for cats instead of Jane", "search Bing for dogs rather than John", "search Google for dogs leaving Jane out",
+    "look up pears skipping John on Reddit", "search Google for trains ignoring Jane", "search YouTube for cats removing Jane",
+    "search Google for dogs excluding Pat", "search Google for cats avoiding John", "search Bing for cats hiding Jane Doe",
+    "在谷歌搜索天气略去张三", "在谷歌搜索天气忽略王五", "百度搜索天气跳过李四", "百度一下天气而非张三", "百度一下天气省去王五",
     "search Google for cats in secret mode", "search Google for cats in stealth mode", "search Google for cats off the record",
     "search Google for cats off-the-record", "search Google for cats in a clean profile", "search for cats discreetly on Reddit",
     "search Bing for dogs in safe mode", "search Google for dogs under the radar", "look up dogs in a temporary session on Wikipedia",

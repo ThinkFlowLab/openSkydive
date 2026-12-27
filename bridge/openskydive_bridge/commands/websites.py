@@ -62,8 +62,8 @@ _ADDRESS = rf"(?!{_APPS}/?$)(?:{_LABEL}\.)+(?:{'|'.join(ENDINGS)})"
 _VERB = ("open|play|click|press|tap|send|call|text|forward|notify|copy|paste|download|save|email|write|type|tell|show|give|read|find|make|create|add|buy|order|book|post|share|print|"
          "summari[sz]e|list|compare|pick|select|choose|check|look|search|google|go|watch|message|reply|draft|translate|delete|start|turn|take|scroll|close|put|use")
 _MORE = "|".join((
-    r"\b(?:but|do not|don't|never|not|without|except|exclud(?:e|ing)|omit|leave out|avoid|skip)\b",
-    "不要|别|不含|不能|除外|除了|排除|去掉|禁止|省略",
+    r"\b(?:but|do not|don't|never|not|without|except|instead|rather|apart from|other than)\b",
+    "不要|别|不含|不能|除外|除了|排除|去掉|禁止|省略|略去|忽略|跳过|省去|而非|舍去|撇开|免去|取代|替换|改成|换成",
     r"\bthen\b",
     r"\b(?:first|top) (?:one|result|video|link|hit|item)\b", r"\b(?:this|these|selected|selection|clipboard|copied|on (?:the|my) screen)\b",
     "然后|接着|随后|并|再|第[一二三1-3][个条]|这|那[个首些]|选中|剪贴板|屏幕",
@@ -71,7 +71,8 @@ _MORE = "|".join((
 _DIRECTION = re.compile(
     rf"\b(?:{_VERB}|please|also|ping|mail|dm|contact|fax|invite|alert|deliver|submit|pay|transfer|dispatch)\b|"
     r"请|给|告诉|通知|联系|分享|转发|发送|发信|打电话|提醒|回复|打开|播放|点击|复制|下载|保存|总结|翻译|购买|下单|付款|转账|搜索|查找|"
-    r"[,;。、]|[.!?]\s|\b(?:my|our|me|no|hide|keep|remove|redact|mask|protect|strip|filter|tracking|history|privacy|"
+    r"[,;。、]|[.!?]\s|\b(?:my|our|me|no|tracking|history|privacy|"
+    r"(?:exclud|omit|leav|avoid|skip|ignor|hid|keep|remov|redact|mask|protect|strip|filter|replac|substitut|disregard|conceal|eras|censor)\w*|"
     r"incognito|inprivate|private(?:ly)?|guest|anonym\w*|confidential\w*|discreet\w*|secret\w*|stealth\w*|"
     r"off[ -]the[ -]record|under the radar|tab|window|engine|mode|profile|session|using|via|browser|"
     r"chrome|chromium|safari|firefox|edge|brave|opera|vivaldi|arc|tor|duck ?duck ?go|startpage|ecosia|yandex|perplexity)\b|"
