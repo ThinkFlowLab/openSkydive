@@ -571,11 +571,11 @@ class RealAgent:
         """The call, saying that the driver may press an app's keys on the person's keyboard, where the task's mode
         allows that (patch 0069). Without the word it sends them to the app's window."""
         allowed = getattr(self._authorize, "front_keys", None)
-        if allowed is None or not isinstance(code, str) or not allowed(code):
+        if allowed is None or not isinstance(code, str) or not (permission := allowed(code)):
             return inputs
         if self._takes_front is None:
             self._takes_front = driver_patches.offers_front_keys()
-        return {**inputs, FRONT_KEYS: True} if self._takes_front else inputs
+        return {**inputs, FRONT_KEYS: permission} if self._takes_front else inputs
 
     def _with_read_within(self, inputs: Any, preparing: "_Preparing") -> Any:
         """The first look, saying how long it may collect (patch 0072): a window with much in it then comes back in time

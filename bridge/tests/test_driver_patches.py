@@ -25,13 +25,15 @@ MODULE = SimpleNamespace(configure_log_config=lambda config: None)
 def _package(monkeypatch, tmp_path, files):
     package = tmp_path / "computer_use_mcp"
     package.mkdir()
+    (package / "session").mkdir()
+    (package / "session/real_keys.py").write_text("REVISION = 4")
     for name in files:
         (package / name).write_text(files[name] if isinstance(files, dict) else "")
 
     class Spec:
         submodule_search_locations = [str(package)]
 
-    monkeypatch.setattr(driver_patches, "_find", lambda name: Spec() if name == "computer_use_mcp" else None)
+    monkeypatch.setattr(driver_patches, "_find", lambda name: Spec() if name in {"computer_use_mcp", "computer_use"} else None)
 
 
 def test_a_driver_with_the_patch_is_used(monkeypatch, tmp_path):
@@ -348,3 +350,31 @@ async def test_a_missing_library_is_said_before_another_python_is_asked(monkeypa
 
 def test_the_driver_frames_its_pictures_with_the_rulers_that_the_bridge_takes_off():
     assert pytest.importorskip("computer_use.visual.rulers").MARGINS == RULERS
+
+
+@pytest.mark.parametrize("real", [2, 3, 4])
+def test_windows_requires_both_window_permissions_and_safe_delivery(monkeypatch, tmp_path, real):
+    _package(monkeypatch, tmp_path, {"leftover.py": "REVISION = 7"})
+    (tmp_path / "session").mkdir()
+    (tmp_path / "session/real_keys.py").write_text(f"REVISION = {real}")
+    find = driver_patches._find
+    monkeypatch.setattr(driver_patches, "_find", lambda name: SimpleNamespace(submodule_search_locations=[tmp_path])
+                        if name == "computer_use" else find(name))
+    monkeypatch.setattr(sys, "platform", "win32")
+    if real == 4:
+        driver_patches.require()
+    else:
+        with pytest.raises(AgentFailed, match="0088"):
+            driver_patches.require()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+@pytest.mark.parametrize("revision", [3, 4])
+def test_windows_requires_safe_delivery_in_the_other_python(monkeypatch, tmp_path, revision):
+    _package(monkeypatch, tmp_path, {"leftover.py": "REVISION = 7"})
+    files = {**PATCHED, "computer_use/session/real_keys.py": f"REVISION = {revision}",
+             "computer_use/native/bring_forward.py": "REVISION = 1"}
+    python = _other_python(tmp_path, files)
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
+    assert driver_patches.shortcut_driver_ready() is (revision == 4)
+    assert driver_patches._asked(python)["computer_use/native/bring_forward.py"] == ["REVISION = 1"]

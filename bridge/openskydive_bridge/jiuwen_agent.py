@@ -398,6 +398,7 @@ class JiuwenAgent(RealAgent):
                               saw_element=self._saw_element, look=self._looked, undispatched=self._not_dispatched,
                               judges=self._marks(), renewed=self._driver_renewed,
                               quick_clicks=driver_options.plan_quick_clicks(self._env),
+                              fast_keys=driver_options.plan_fast_keys(self._env),
                               asks=self._part("asks", None))
 
     async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
@@ -408,7 +409,7 @@ class JiuwenAgent(RealAgent):
 
         ``risky`` (a run_plan step marked or found risky), ``always_ask`` and ``repeat``
         (watch_and_click's one question, asked even with confirmations off, and its later clicks),
-        ``probe`` (whether the code could run at all, asking nothing), ``quick`` (run_plan's own click with
+        ``probe`` (whether the code could run at all, asking nothing), ``quick`` (run_plan's own click or key with
         no picture after it), ``bridge_owned`` (static bridge-generated Instant steps allowed to pass
         ``observe="none"``), ``preview``, ``screen_text`` and ``target`` (what the area mode shows with its
         question), and ``names`` (what earlier calls left in names) are passed on only when set, to the
@@ -483,9 +484,11 @@ class ToolkitDesktop:
     """
 
     def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None,
-                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks="", asks=None):
+                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks="", asks=None,
+                 fast_keys=False):
         self._toolkit = toolkit
         self.asks = asks  # whether the bridge would ask about a step (Authorizer.asks), or None
+        self.fast_keys = fast_keys
         self.quick_clicks = quick_clicks  # what a plan's click may say (driver_options.plan_quick_clicks)
         # Counts a driver session that the connection is about to replace (RealAgent._driver_renewed): a read here may
         # be the call that sets the reset off.

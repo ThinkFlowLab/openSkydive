@@ -121,8 +121,10 @@ class WindowsFront:
         self._user32 = user32 if user32 is not None else _user32()
 
     def front(self) -> int | None:
-        import ctypes
+        active = self.identity()
+        return active[0] if active else None
 
+    def identity(self) -> tuple[int, int] | None:
         try:
             window = self._user32.GetForegroundWindow()
             if not window:
@@ -131,7 +133,7 @@ class WindowsFront:
             self._user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
         except (OSError, AttributeError, ValueError, TypeError):
             return None
-        return pid.value or None
+        return (pid.value, window) if pid.value else None
 
 
 def _user32():
@@ -574,6 +576,26 @@ def bar_in_front_reader(own_pid: Callable[[], int | None], platform: str | None 
     own = own_pid() if system.startswith("linux") else None
     front = front_reader(system) if own is not None else None
     return None if front is None else lambda: front() == own
+
+
+def shortcut_window() -> tuple[str, str] | None:
+    """The executable name for the question and the process and window for the driver."""
+    user32, kernel32 = _user32(), _kernel32()
+    if user32 is None or kernel32 is None:
+        return None
+    _declare_show(user32, kernel32)
+    front = WindowsFront(user32)
+    active = front.identity()
+    if not active:
+        return None
+    pid, window = active
+    try:
+        program = WindowsShow(user32, kernel32, lambda: [])._program(window)
+    except OSError:
+        return None
+    if not program or program.casefold() == OWN_PROGRAM or front.identity() != active:
+        return None
+    return program, f"{pid}:{window}"
 
 
 class WindowsBarInFront:

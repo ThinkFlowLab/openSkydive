@@ -304,6 +304,15 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   Replay uses a local server and does not call a model service.
 - **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the
   demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
+  GitHub Actions caches `.release-baseline/warm.json` with the commit, OS, model, task names, warm outcomes,
+  validity flags, elapsed seconds and model call counts. Anyone who can read the cache can read these measurements.
+- `release-installed` installs the tagged build on GitHub runners. It sends Calculator and a local test form to
+  OpenRouter through the installed app. It uses a temporary settings folder with the microphone and task history off.
+  The Mac runner grants the installed helper Accessibility and Screen Recording for the test. The app log and local
+  MCP connection details stay on the runner. For SkyBench, the runner downloads pinned versions of Nullius and
+  SkyBench from GitHub. The installed app sends observations of fictional job applications through a local Nullius
+  relay to OpenRouter. The relay uses the release key. GitHub displays the outcome, field counts, timing, call count
+  and cost for each form. The downloadable score files expire after 14 days. The relay logs stay on the runner.
 
 ## Reading the screen on your computer
 

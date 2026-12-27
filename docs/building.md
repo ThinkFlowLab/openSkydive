@@ -101,17 +101,70 @@ Each of these builds is also installed over the last release (`qa/update/`), on 
 They do not see the warnings of Gatekeeper, SmartScreen or Smart App Control, nor a permission dialog: check those by
 hand.
 
+## Before publishing a draft release
+
+1. A `v*` tag starts Build installers. Check [release-check](https://github.com/ThinkFlowLab/openSkydive/actions/workflows/release-check.yml)
+   for the tagged commit on all three systems. A successful build also starts
+   [release-installed](https://github.com/ThinkFlowLab/openSkydive/actions/workflows/release-installed.yml).
+   Both checks run from `main`. Keep the `release-check` environment limited to that branch.
+2. Review the results before publishing. A missing run needs a manual check. Rerunning the build does not request
+   a fresh comparison. A red result needs investigation or an explicit decision to accept it.
+3. On a Mac follow [the spoken task instructions](../qa/live/README.md#spoken-tasks) once with `--runs 1`.
+   On a Windows 11 PC ask the installed app to calculate 12 × 7 in modern Calculator. The hosted Windows runner
+   uses classic Calculator.
+
 ## Compare a version with the last release
 
-The workflow `release-check` runs six demo tasks (calculator, long calculation, form, export, whiteboard, inbox) with the
-last release and with a commit on `main`, in turn on one hosted Linux machine. It fails when the commit has fewer right
-runs, takes more than 30 % longer, or needs more than two additional model calls in a task, twice in a row. Start it before
-you tag a release: `gh workflow run release-check.yml`, with `-f commit=<commit>` for an older commit and `-f items=calc` for
-one task. The run's summary shows every time and the cost.
+The workflow `release-check` runs six demo tasks (calculator, long calculation, form, export, whiteboard, inbox) on the
+selected commit from `main`. Each machine first checks Background mode
+with scripted steps. A failure stops that job before the first paid call. Select `-f system=macos` for macOS,
+`-f system=windows` for Windows or `-f system=all` for all three systems. The default is Linux. Each system compares its own results.
+Each task gets one cold start and two warm attempts per system. A full run costs at most 18 attempts per system,
+54 across all three. The summary compares the two warm results with saved results for the previous release commit
+on the same OS and model. Reported cost includes the cold start. A lower success rate, a median time increase
+over 30% or a median increase of more than two model calls makes the comparison inconclusive. The job exits
+with an error for review. It never retries a task.
+
+GitHub caches the warm results of each complete, valid six-task run, including the first run with no baseline.
+A missing or incompatible baseline leaves the comparison inconclusive. To establish a baseline after cache
+eviction or on first use, run the manual check for the previous release commit with all six tasks on each
+required OS. This separate run costs money. A partial task selection cannot replace a baseline.
+
+Every release comparison also runs Instant commands in Chrome on Windows and macOS at the selected commit.
+These jobs use a stand-in model and save the instant-windows and instant-macos artifacts even on test failure.
+After each browser check, Instant Bench measures one cold command and 20 warm samples per action for five actions.
+The artifacts include the reports under `bench/`. Benchmark failures produce warnings.
+The system selector applies only to the six-task comparison. An Instant failure fails the release check.
+A candidate without `qa/live/instant_browser.py` (including v0.3.3) fails both Instant jobs. The paid comparison can still run.
+
+For a manual comparison run `gh workflow run release-check.yml --ref main`. Add `-f commit=<commit>` for an earlier
+commit or `-f items=calc` for one task.
+
+On macOS the hosted shell starts the candidate driver with its desktop permissions. This mode uses the debug
+build. Installed apps use the packaged release driver.
 
 It uses the real model and costs money. Set it up once: in **Settings → Environments**, make `release-check`, limit it to
 the branch `main`, and add an OpenRouter key with a spending limit as the secret `OPENROUTER_API_KEY`. A run sends the
 demo pages' made-up contents to OpenRouter.
+
+## Test an installed release
+
+Run `gh workflow run release-installed.yml --ref main -f build_run=RUN_ID` with the numeric ID of a successful
+[Build installers](https://github.com/ThinkFlowLab/openSkydive/actions/workflows/build.yml) tag run while its
+artifacts are available. The tag must still point to the built commit on `main`.
+
+Each GitHub runner installs its package and asks the app through MCP to calculate 12 × 7. The check reads 84 from
+Calculator. It then sends two Escape presses after the first input on a local form. The app must report a stop within
+1.5 seconds and the form must record no more edits or clicks for three seconds. These tasks use the release-check key.
+
+After those checks pass, each runner tests the pinned Nullius driver and SkyBench grader offline. If the tests pass,
+the installed app attempts Job Application seeds 2, 4 and 5 in order. The three systems run in parallel. macOS uses
+Safari, Linux uses Chrome or Chromium and Windows uses Edge. Each attempt starts with fresh app settings.
+These nine attempts make additional paid calls through the Nullius relay. The six-task comparison runs separately.
+
+Read each job summary or download its `skybench-*` artifact within 14 days. Each completed row gives the outcome,
+correct field count, time, model calls and reported cost. A pass requires all 15 fields. An ungraded row indicates
+an execution error. An absent row means the runner did not report that attempt. SkyBench results are advisory.
 
 ## Sign Mac releases as one app
 

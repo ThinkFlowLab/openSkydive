@@ -260,6 +260,7 @@
     "takeOver": "Take over your mouse and keyboard to {step}?",
     "takeOverPlain": "Take over your mouse and keyboard?",
     "keysGoTo": "{question} The keys go to {app}, the app in front now.",
+    "shortcut": "Allow one press of {keys} on your keyboard in {app} for “{step}”?",
     "presses": "{question} {keys} {does}.",
     "pressesAgain": "{question} {keys} {does}. It may be pressed more than once.",
     "pressesUnread": "{question} It may press keys that cannot be shown before it runs.",
