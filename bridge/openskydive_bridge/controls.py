@@ -82,8 +82,6 @@ def _control(number: int, words: str) -> Control | None:
     rest = line["name"] or ""
     kind, name = KINDS.get(line["role"].casefold(), "other"), _name(rest)
     fields = _fields(rest)
-    if start := _ATTRIBUTES.search(fields):
-        fields = own_words(fields[start.start():])
     blocked = _UNAVAILABLE.search(fields)
     return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not (states & _OFF or blocked), on, "selected" in states,
                    kind == "link" and _JUMPS.search(fields) is not None)
@@ -97,7 +95,10 @@ def _check_marks(states: set[str], mark: str | None) -> set[str]:
 
 
 def _fields(rest: str) -> str:
-    return _QUOTED.sub('""', rest)
+    fields = _QUOTED.sub('""', rest)
+    if start := _ATTRIBUTES.search(fields):
+        return fields[:start.start()] + own_words(fields[start.start():])
+    return fields
 
 
 def _name(rest: str) -> str:
