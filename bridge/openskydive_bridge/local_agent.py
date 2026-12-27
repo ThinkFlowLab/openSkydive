@@ -220,7 +220,7 @@ class ThemeAgent(PreviewAgent):
         raise AgentFailed(Message("failed.instantFailed", title=title))
 
 
-class CaptureAgent(LocalAgent):
+class CaptureAgent(PreviewAgent):
     def __init__(self, save: Capture, epoch: Callable[[], int | None], preview: CommandPreview, chinese: bool) -> None:
         self._save, self._epoch, self._preview, self._chinese = save, epoch, preview, chinese
 
