@@ -1,0 +1,80 @@
+"""Send a History command only to the selected browser window."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from openskydive_bridge import instant
+from openskydive_bridge.instant import Target, build_step, match
+from openskydive_bridge.scope import EveryApp, OneApp
+from tests.test_commands import listed
+
+TITLE = "Docs - Google Chrome"
+ROW = f'Window 1: {json.dumps(TITLE)} (main, current, reports input, not expanded); window=1'
+MENU = f"""{ROW}
+Window 2: "Other" (outside read scope); window=2
+Scope: application menu.
+0 menu
+  1 menu item Home, Shortcut: ⇧⌘H
+  2 menu item Back, Shortcut: ⌘Ö
+  3 menu item Forward, Shortcut: ⌘Ä
+  4 menu item (disabled)
+  8 menu item Back"""
+
+
+@pytest.fixture(autouse=True)
+def german(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(instant, "_mac_layout", lambda: "com.apple.keylayout.German")
+
+
+def performed(words: str, menu: str, private: bool, cached: bool) -> list[tuple[int | str, int]]:
+    target = Target("Google Chrome", 7, TITLE, visible_count=1)
+    scope = OneApp(target.app) if private else EveryApp()
+    step = build_step(match(words), target=target, scope=scope, platform="darwin", cached_binding=(5, 1) if cached else None)
+    sent = []
+
+    def read(**args: object) -> SimpleNamespace:
+        if args == {"view": "tree"}:
+            return SimpleNamespace(text=ROW)
+        assert args == {"view": "tree", "menu_path": ["History"], "window": 1}
+        return SimpleNamespace(text=menu)
+
+    def element(ref: int, *, window: int) -> SimpleNamespace:
+        return SimpleNamespace(click=lambda: sent.append((ref, window)))
+
+    app = SimpleNamespace(element=element, read=read, press_key=lambda key, **options: sent.append((key, options["window"])))
+    computer = SimpleNamespace(app={target.app: app, 5: app}.__getitem__, list_windows=lambda app_name: listed(TITLE))
+    assert step is not None
+    exec(step.code, {"computer": computer})
+    return sent
+
+
+@pytest.mark.parametrize("words,ref", [("go back", 2), ("前进", 3)])
+@pytest.mark.parametrize("private,cached", [(False, False), (False, True), (True, False)])
+def test_menu_uses_the_observed_shortcut(words: str, ref: int, private: bool, cached: bool) -> None:
+    assert performed(words, MENU, private, cached) == [(ref, 1)]
+
+
+@pytest.mark.parametrize("menu", [
+    MENU.replace("Back,", "(disabled) Back,"),
+    MENU.replace("Back,", "(disabled) Back,").replace("8 menu item Back", "8 menu item Back, Shortcut: ⌘K"),
+    MENU.replace("(outside read scope)", "(current, reports input)"),
+    MENU.replace("reports input, ", ""),
+    MENU.replace("Window 1:", "Window 4:"),
+    MENU.replace("Docs", "Other"),
+    MENU.replace("Scope: application menu.", "Tree: full"),
+    MENU.replace("2 menu item Back,", "2 menu item Go Back,"),
+    MENU.replace("8 menu item Back", "8 menu item Back, Shortcut: ⌘Ö"),
+])
+def test_untrusted_or_changed_menu_never_gets_input(menu: str) -> None:
+    assert not performed("go back", menu, False, False)
+
+@pytest.mark.parametrize("layout", ["US", "ABC", "British"])
+def test_other_layouts_keep_the_shortcut(monkeypatch: pytest.MonkeyPatch, layout: str) -> None:
+    monkeypatch.setattr(instant, "_mac_layout", lambda: "com.apple.keylayout." + layout)
+    assert performed("go back", "", False, False) == [("cmd+[", 1)]
+    assert performed("前进", "", True, False) == [("cmd+]", 1)]
+
+def test_the_menu_reference_can_change() -> None:
+    assert performed("go back", MENU.replace("2 menu item Back", "52 menu item Back"), False, False) == [(52, 1)]
