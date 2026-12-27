@@ -10,7 +10,8 @@ What: on Windows an empty frame of a Store app is no window of that app when the
   for up to 1 s, ends as soon as there is content, and takes the frame when there is none. It never fails because of it,
   and it sends no second request to open the app.
   Such a frame can stay when the app's window closes. Once left out, it stays out until it has content, so the app then
-  counts as closed. Seen with Calculator: the frame that was left counted as its window again, and reading it took 2.3 s.
+  counts as closed: it is reported as ended, a read says it was closed, and its name opens it again. The worker that
+  replaces this one keeps that too. With content the frame is a window of the application that runs then. Seen with Calculator: the frame that was left counted as its window again, and reading it took 2.3 s.
   A window that is minimized or on another virtual desktop has its content outside the frame too, so it is never taken
   for an empty one. When a window is brought back, an empty frame is the last choice, as an owned or a tool window is.
   Its content is in the frame again about 20 ms after the window is back. A read that restores a window waits for that
@@ -22,10 +23,10 @@ Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0086
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
 Upstream: TODO
 Remove when: the pinned commit leaves such frames out of an app's windows.
-Test: tests/native/windows/EmptyFrameTests.cs
+Test: tests/native/windows/EmptyFrameTests.cs, tests/regression/test_windows_closed_apps.py
 
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 1f28def0a6454aa6eb852948d2841322d6e55c2b..964714faa0a3d4c9583f41dba1079ec85ee40ec0 100644
+index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330aa0e7cb6e 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
 @@ -17,6 +17,8 @@ namespace ComputerUse.Windows
@@ -46,26 +47,108 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..964714faa0a3d4c9583f41dba1079ec8
          // Complete Win32 name coverage may include unretained processes.
          // A name alone cannot establish a window or rule out a launch match.
          internal Dictionary<string, object>[] NativeProcessNames;
-@@ -439,10 +441,18 @@ namespace ComputerUse.Windows
+@@ -137,7 +139,8 @@ namespace ComputerUse.Windows
+                                                     "instance", w.Selector, "name", w.Name, "application",
+                                                     item.Application, "modal", item.ObservedModal,
+                                                     "applicationIdentifier", item.ApplicationIdentifier,
+-                                                    "applicationName", item.ApplicationName);
++                                                    "applicationName", item.ApplicationName,
++                                                    "extraFrame", item.ExtraFrame);
+                         })
+                 .ToArray();
+         }
+@@ -167,6 +170,8 @@ namespace ComputerUse.Windows
+                     entry.ApplicationIdentifier = optional as string;
+                 if (item.TryGetValue("applicationName", out optional))
+                     entry.ApplicationName = optional as string;
++                if (item.TryGetValue("extraFrame", out optional))
++                    entry.ExtraFrame = Equals(optional, true);
+                 try
+                 {
+                     if (closed) throw new NativeWindowEnded("the window closed before this worker started");
+@@ -187,7 +192,9 @@ namespace ComputerUse.Windows
+ 
+                 windows[handle] = entry;
+                 surfaces[w.Scope] = entry;
+-                RememberApplication(ApplicationKey(w, entry.ApplicationIdentifier), entry.Application);
++                // The application of a frame that was left out can have ended.
++                if (!entry.ExtraFrame)
++                    RememberApplication(ApplicationKey(w, entry.ApplicationIdentifier), entry.Application);
+                 applicationNames.Restore(entry.ApplicationIdentifier, entry.ApplicationName);
+             }
+         }
+@@ -250,7 +257,7 @@ namespace ComputerUse.Windows
+                 // original windows is still live. A cache eviction must not
+                 // split a running application into two identities.
+                 var live = applications.Count < 4096 ? null : windows.Values.FirstOrDefault(entry =>
+-                    entry.Native.Pid == window.Pid && entry.Native.Started == window.Started &&
++                    !entry.ExtraFrame && entry.Native.Pid == window.Pid && entry.Native.Started == window.Started &&
+                     entry.ApplicationIdentifier == identifier);
+                 token = live == null ? Token("application") : live.Application;
+                 RememberApplication(key, token);
+@@ -394,7 +401,7 @@ namespace ComputerUse.Windows
+ 
+             var result = new NativeWindowCatalogue();
+             var processes = new Dictionary<uint, Window>();
+-            var primaryApplications = new Dictionary<string, string>();
++            var primaries = new HashSet<NativeWindowRecord>();
+             var unresolved = new HashSet<string>(StringComparer.Ordinal);
+             for (int i = 0; i < current.Count; i++)
+             {
+@@ -406,7 +413,7 @@ namespace ComputerUse.Windows
+                         !captureDeadline.HasValue || Wire.Now < captureDeadline.Value - 200, processes);
+                     result.Windows.Add(item);
+                     if (primary)
+-                        primaryApplications[item.Application] = item.Native.Name;
++                        primaries.Add(item);
+                 }
+                 catch (Failure error)
+                 {
+@@ -435,6 +442,11 @@ namespace ComputerUse.Windows
+                 }
+             }
+ 
++            // Name only what is listed: a frame that is left out is no window.
++            result.Windows = WithoutEmptyFrames(result.Windows);
++            var primaryApplications = new Dictionary<string, string>();
++            foreach (var item in result.Windows.Where(primaries.Contains))
++                primaryApplications[item.Application] = item.Native.Name;
+             if (primaryComplete && primaryApplications.Count + unresolved.Count <= 512)
                  result.NativeProcessNames = primaryApplications.Select(item =>
                      Wire.Obj("application", item.Key, "name", Text(item.Value)))
-                     .Concat(unresolved.Select(name => Wire.Obj("application", null, "name", name))).ToArray();
-+            result.Windows = WithoutEmptyFrames(result.Windows);
-             applicationNames.Enrich(result.Windows, r, captureDeadline);
+@@ -443,6 +455,22 @@ namespace ComputerUse.Windows
              return result;
          }
  
-+        internal static List<NativeWindowRecord> WithoutEmptyFrames(List<NativeWindowRecord> found)
++        internal List<NativeWindowRecord> WithoutEmptyFrames(List<NativeWindowRecord> found)
 +        {
 +            return NativeEmptyFrame.Listed(found, x => x.ApplicationIdentifier == null ? null : x.Application,
 +                                           x => NativeWindowDiscovery.EmptyFrame(x.Native.Handle),
-+                                           x => x.ExtraFrame, (x, extra) => x.ExtraFrame = extra);
++                                           x => x.ExtraFrame, SetExtraFrame);
++        }
++
++        void SetExtraFrame(NativeWindowRecord entry, bool extra)
++        {
++            // With content it is a window again, and of the application that
++            // runs now: the one it was seen with can have ended meanwhile.
++            if (entry.ExtraFrame && !extra)
++                entry.Application = ApplicationToken(entry.Native, entry.ApplicationIdentifier);
++            entry.ExtraFrame = extra;
 +        }
 +
          internal void CloseApplicationNames()
          {
              applicationNames.Dispose();
-@@ -531,7 +541,8 @@ namespace ComputerUse.Windows
+@@ -506,7 +534,7 @@ namespace ComputerUse.Windows
+             // Enumerate without touching unrelated UIA providers. Reuse only
+             // previously retained windows of this application lifetime.
+             var current = Catalog(r, new List<string>(), false);
+-            var roots = current.Windows.Concat(windows.Values).Where(x => x.Application == application)
++            var roots = current.Windows.Concat(windows.Values).Where(x => x.Application == application && !x.ExtraFrame)
+                 .Select(x => x.Native).Distinct().ToList();
+             if (current.Windows.Any(x => x.Application == application && DesktopWindow(x.Native.Handle)))
+             {
+@@ -531,7 +559,8 @@ namespace ComputerUse.Windows
                  // Taskbar style and ownership indicate a preference for the
                  // ordinary document. A tool may itself be the working window.
                  bool other = Native.GetWindow(window.Handle, 4) != IntPtr.Zero ||
@@ -75,8 +158,17 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..964714faa0a3d4c9583f41dba1079ec8
                  if (!Native.IsWindowVisible(window.Handle))
                  {
                      if (other) otherHidden = otherHidden ?? window;
+@@ -571,7 +600,7 @@ namespace ComputerUse.Windows
+         string Windowless(string application, Request r, Lazy<List<IntPtr>> elsewhere)
+         {
+             bool other = false;
+-            foreach (var entry in windows.Values.Where(x => x.Application == application).ToArray())
++            foreach (var entry in windows.Values.Where(x => x.Application == application && !x.ExtraFrame).ToArray())
+             {
+                 r.Check();
+                 var window = entry.Native;
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 331c98aa5b4664d3300834452e6affaf122a68d5..e2fc658b599761ea9cd73498df775f2aa58d7ed3 100644
+index 331c98aa5b4664d3300834452e6affaf122a68d5..d89ba91a82f8e051bbd8cdbc643f5502da7ec784 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
 @@ -121,6 +121,7 @@ namespace ComputerUse.Windows
@@ -101,7 +193,7 @@ index 331c98aa5b4664d3300834452e6affaf122a68d5..e2fc658b599761ea9cd73498df775f2a
                      }
                      window.Native.Validate();
                      matched.Add(window);
-+                    matched = NativeReadStore.WithoutEmptyFrames(matched);
++                    matched = store.WithoutEmptyFrames(matched);
                  }
                  catch (Failure error)
                  {
@@ -374,3 +466,273 @@ index e9a6afe9799f17dcc108a6009912d045aa6aaf73..186ab04fd37e4cd479cff6bb7cdbd1ed
      <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs;$(NativeSources)/Windowing/NativeRegisteredNames.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativePlaces.cs" />
+diff --git a/tests/regression/test_windows_closed_apps.py b/tests/regression/test_windows_closed_apps.py
+index be2d2e220d939dea26d38200b66d4c94406d5af5..d65efd54ef2aaa087ecbe76533b923b02a0b4770 100644
+--- a/tests/regression/test_windows_closed_apps.py
++++ b/tests/regression/test_windows_closed_apps.py
+@@ -2,6 +2,7 @@
+ 
+ """On Windows a name opens an app again once it was closed, and only then."""
+ 
++import subprocess
+ import sys
+ from pathlib import Path
+ from types import SimpleNamespace
+@@ -190,3 +191,43 @@ def test_only_windows_says_why_an_app_has_no_window_and_only_without_one():
+     for wrong in ({"platform": "macos"}, {"platform": "linux"}, {"surfaces": [shown]}):
+         with pytest.raises(ValueError, match="windowless"):
+             decode_directory({**surfaces, **wrong})
++
++
++@pytest.fixture(scope="module")
++def left_frame(tmp_path_factory):
++    """The driver's own sources with a program that opens real windows on a desktop nobody sees."""
++    if sys.platform != "win32":
++        pytest.skip("needs Windows")
++    root = Path(__file__).resolve().parents[2]
++    native = root / "os_adapter/windows"
++    framework = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319")
++    if not (framework / "csc.exe").is_file():
++        pytest.skip("needs the .NET Framework 4.8 compiler")
++    folder = tmp_path_factory.mktemp("left-frame")
++
++    def run(*command):
++        done = subprocess.run([str(part) for part in command], cwd=native, capture_output=True, timeout=120)
++        assert done.returncode == 0, (done.stdout + done.stderr).decode(errors="replace")
++
++    run(framework / "csc.exe", "/nologo", "/platform:x64", f"/out:{folder / 'import-uia.exe'}",
++        native / "Build/ImportUia.cs")
++    run(folder / "import-uia.exe", folder)
++    references = ["System", "System.Core", "System.Web.Extensions", "System.Drawing", "System.Windows.Forms"]
++    references += [f"WPF/{name}" for name in ("WindowsBase", "UIAutomationClient", "UIAutomationTypes",
++                                               "UIAutomationProvider", "UIAutomationClientsideProviders")]
++    program = folder / "ApplicationFrameHost.exe"  # the process that hosts the frames of Store apps
++    arguments = ["/nologo", "/platform:x64", "/main:ComputerUse.Windows.LeftFrameFixture", f"/out:{program}",
++                 *(f"/reference:{framework / name}.dll" for name in references),
++                 f"/reference:{folder / 'Interop.NativeUIA.dll'}",
++                 *sorted((native / "Sources").rglob("*.cs")), root / "tests/regression/windows_fixtures/left_frame.cs"]
++    (folder / "fixture.rsp").write_text("".join(f'"{argument}"\n' for argument in arguments), encoding="utf-8-sig")
++    run(framework / "csc.exe", f"@{folder / 'fixture.rsp'}")
++    return program
++
++
++@pytest.mark.parametrize("worker", ["same", "replaced"])
++def test_an_app_that_leaves_only_an_empty_frame_is_closed(left_frame, tmp_path, worker):
++    """The frame stays no window, also in the worker that replaces this one, until it gets content."""
++    result = tmp_path / "result.txt"
++    subprocess.run([str(left_frame), worker, str(result)], check=True, timeout=60)
++    assert result.read_text(encoding="utf-8") == ""
+diff --git a/tests/regression/windows_fixtures/left_frame.cs b/tests/regression/windows_fixtures/left_frame.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9c39b5513594d208ea0f1e517076edae20de6dc5
+--- /dev/null
++++ b/tests/regression/windows_fixtures/left_frame.cs
+@@ -0,0 +1,208 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.ComponentModel;
++using System.Diagnostics;
++using System.IO;
++using System.Linq;
++using System.Runtime.InteropServices;
++using System.Text;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    // Real windows and the driver's own window store, on a desktop nobody
++    // sees. The program has the name of the process that hosts Store apps.
++    static class LeftFrameFixture
++    {
++        [StructLayout(LayoutKind.Sequential)]
++        struct Key { public Guid Format; public uint Id; }
++
++        [StructLayout(LayoutKind.Explicit, Size = 24)]
++        struct Value { [FieldOffset(0)] public ushort Type; [FieldOffset(8)] public IntPtr String; }
++
++        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        interface IStore
++        {
++            void GetCount(out uint count);
++            void GetAt(uint index, out Key key);
++            void GetValue(ref Key key, out Value value);
++            void SetValue(ref Key key, ref Value value);
++            void Commit();
++        }
++
++        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++        struct StartInfo
++        {
++            public int Size; public string A, Desktop, Title; public int X, Y, W, H, CX, CY, Fill, Flags;
++            public short Show, B; public IntPtr C, In, Out, Error;
++        }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Started { public IntPtr Process, Thread; public int Pid, Tid; }
++
++        delegate IntPtr Procedure(IntPtr window, uint message, IntPtr first, IntPtr second);
++
++        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++        struct WindowClass
++        {
++            public uint Style; public Procedure Call; public int ClassExtra, WindowExtra;
++            public IntPtr Instance, Icon, Cursor, Background; public string Menu, Name;
++        }
++
++        [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr window, ref Guid iid, out IStore store);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern IntPtr CreateDesktopW(string name, IntPtr a, IntPtr b, int flags, uint access, IntPtr security);
++        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern bool CreateProcessW(string name, StringBuilder line, IntPtr a, IntPtr b, bool inherit, int flags,
++                                          IntPtr environment, string folder, ref StartInfo info, out Started started);
++        [DllImport("kernel32.dll")] static extern int WaitForSingleObject(IntPtr handle, int milliseconds);
++        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr handle, int code);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassW(ref WindowClass type);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern IntPtr DefWindowProcW(IntPtr window, uint message, IntPtr first, IntPtr second);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern IntPtr CreateWindowExW(int extended, string type, string title, uint style, int x, int y, int width,
++                                             int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr data);
++        [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr window);
++
++        const string Id = "OpenJiuwen.LeftFrame.Fixture";
++        static readonly Procedure Default = DefWindowProcW;
++        static readonly List<string> Failures = new List<string>();
++        static readonly string Program = typeof(LeftFrameFixture).Assembly.Location;
++
++        static IntPtr Open(string type, string title)
++        {
++            var kind = new WindowClass { Call = Default, Name = type };
++            RegisterClassW(ref kind);
++            // Visible (0x10000000), and it takes no activation (0x08000000).
++            var window = CreateWindowExW(0x08000000, type, title, 0x10CF0000, 10, 10, 200, 100,
++                                         IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
++            if (window == IntPtr.Zero) throw new Win32Exception();
++            var iid = typeof(IStore).GUID;
++            IStore store;
++            Marshal.ThrowExceptionForHR(SHGetPropertyStoreForWindow(window, ref iid, out store));
++            var key = new Key { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
++            var id = new Value { Type = 31, String = Marshal.StringToCoTaskMemUni(Id) };
++            store.SetValue(ref key, ref id);
++            store.Commit();
++            return window;
++        }
++
++        // The content of a Store app is a window of another process.
++        static Process Fill(IntPtr frame)
++        {
++            var app = Process.Start(new ProcessStartInfo(Program, "content " + frame.ToInt64())
++                { UseShellExecute = false, CreateNoWindow = true });
++            for (int i = 0; i < 200 && NativeWindowDiscovery.EmptyFrame(frame); i++) Thread.Sleep(20);
++            return app;
++        }
++
++        static Request Now() { return new Request(CancellationToken.None, 10000); }
++
++        static void Check(bool condition, string message) { if (!condition) Failures.Add(message); }
++
++        static List<NativeWindowRecord> Look(NativeReadStore store, string expected, string step)
++        {
++            var notes = new List<string>();
++            var found = store.Catalog(Now(), notes, false);
++            // Windows can put input indicators of its own on the desktop. They have no application id.
++            var ours = found.Windows.Where(x => x.ApplicationIdentifier == Id).ToList();
++            string titles = String.Join(",", ours.Select(x => Native.Title(x.Native.Handle)).OrderBy(x => x));
++            Check(titles == expected, step + ": lists '" + titles + "', not '" + expected + "' " + String.Join(" ", notes));
++            // The client refuses a directory that names an application without a window in it.
++            var listed = new HashSet<string>(found.Windows.Select(x => x.Application));
++            Check(found.NativeProcessNames != null && found.NativeProcessNames.All(x => listed.Contains((string)x["application"])),
++                  step + ": names an application that is not listed");
++            return ours;
++        }
++
++        // What a replaced worker starts with, over the same JSON.
++        static NativeReadStore Next(NativeReadStore store, params object[] ended)
++        {
++            var next = new NativeReadStore();
++            next.RestoreWindows(Wire.Array(Wire.Serializer().DeserializeObject(Wire.Json(store.WindowCheckpoint()))), ended);
++            return next;
++        }
++
++        static void Run(bool replaced)
++        {
++            var store = new NativeReadStore();
++            IntPtr frame = Open("ApplicationFrameWindow", "frame"), real = IntPtr.Zero;
++            Process app = null;
++            try
++            {
++                string first = Look(store, "frame", "starting")[0].Application;
++                Check(store.TakeEndedApplications(new NativeWindowRecord[0], Now()).Length == 0, "starting: reported as ended");
++                real = Open("LeftFrameApp", "app");
++                Look(store, "app", "open");
++                object closed = store.WindowCheckpoint().First(x => Equals(Wire.Object(x)["handle"], real.ToInt64()));
++                DestroyWindow(real);
++                if (replaced) store = Next(store, closed);
++                var left = Look(store, "", "closed");
++                Check(store.Windowless(first, Now()) == "ended", "closed: a read does not say that it was closed");
++                bool folder;
++                try
++                {
++                    store.ReopenTarget(first, Now(), out folder);
++                    Failures.Add("closed: reopening finds a window");
++                }
++                catch (Failure) { }
++                var ended = store.TakeEndedApplications(left, Now());
++                Check(ended.Length == 1 && ended[0] == first, "closed: not reported as ended");
++                if (replaced) store = Next(store);
++                app = Fill(frame);
++                var again = Look(store, "frame", "filled");
++                Check(again.Count == 1 && again[0].Application != first, "filled: the window has the ended application");
++                Check(again.Count == 1 && store.Windowless(again[0].Application, Now()) == null, "filled: still said to be closed");
++                real = Open("LeftFrameApp", "app");
++                var both = Look(store, "app,frame", "both");
++                Check(both.Select(x => x.Application).Distinct().Count() == 1, "both: one app is two applications");
++            }
++            finally
++            {
++                if (app != null) { app.Kill(); app.WaitForExit(); }
++                if (real != IntPtr.Zero) DestroyWindow(real);
++                DestroyWindow(frame);
++                store.CloseApplicationNames();
++            }
++        }
++
++        static void Content(IntPtr frame)
++        {
++            if (CreateWindowExW(0, "Static", "content", 0x50000000, 0, 0, 100, 50, frame,
++                                IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) == IntPtr.Zero) throw new Win32Exception();
++            Thread.Sleep(20000);
++        }
++
++        static int OnHiddenDesktop(string arguments)
++        {
++            string name = "computer-use-left-frame-" + Process.GetCurrentProcess().Id;
++            if (CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero)
++                throw new Win32Exception();
++            var info = new StartInfo { Desktop = "WinSta0\\" + name };
++            info.Size = Marshal.SizeOf(typeof(StartInfo));
++            Started child;
++            var line = new StringBuilder("\"" + Program + "\" " + arguments);
++            if (!CreateProcessW(null, line, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref info, out child))
++                throw new Win32Exception();
++            if (WaitForSingleObject(child.Process, 30000) == 0) return 0;
++            TerminateProcess(child.Process, 1);
++            return 1;
++        }
++
++        [MTAThread]
++        static int Main(string[] args)
++        {
++            if (args[0] == "--application-name-worker") return NativeApplicationNames.RunWorker();
++            if (args[0] == "content") { Content(new IntPtr(Int64.Parse(args[1]))); return 0; }
++            if (args.Length == 2) return OnHiddenDesktop(args[0] + " \"" + args[1] + "\" child");
++            Native.Initialize(false);
++            try { Run(args[0] == "replaced"); }
++            catch (Exception error) { Failures.Add(error.ToString()); }
++            File.WriteAllLines(args[1], Failures);
++            return 0;
++        }
++    }
++}
