@@ -2,7 +2,9 @@
 mode leaves it where it is."""
 
 import asyncio
+import ctypes
 import subprocess
+import sys
 
 import pytest
 
@@ -331,6 +333,89 @@ def test_the_window_is_picked_by_its_program_and_titles_never_by_a_title_that_on
     assert pick_window(others[:2], "Notes") is None
 
 
+REGISTERED = {0x10: ("openSkydive",), 0x20: ("Notepad", "Vendor.Notepad"), 0x30: ("Rechner", "Vendor.Calculator!App"),
+              0x50: ("Microsoft Edge", "MSEdge"), 0x51: ("Microsoft Edge", "MSEdge"), 0x60: ("Mail", "Vendor.Mail")}
+
+
+def test_an_app_is_found_by_the_name_computer_use_gives_it_whatever_its_program_and_its_titles_now():
+    windows = [(0x60, "Microsoft Edge", "chrome"), (0x50, "New page", "msedge"), (0x51, "Another page", "msedge"),
+               (0x30, "Rechner", "ApplicationFrameHost"), (0x20, "Untitled", "notepad")]
+
+    def pick(name, *titles):
+        return pick_window(windows, name, titles, lambda window: REGISTERED[window])
+
+    assert pick("Microsoft Edge", "A page that was there before") == 0x50  # not the page of that title in another app
+    assert pick("Microsoft Edge", "Microsoft Edge") == 0x50  # nor a window in front that is titled so
+    assert pick("Microsoft Edge", "Another page") == 0x51
+    assert pick("vendor.calculator!app") == 0x30 and pick("Notepad") == 0x20
+    assert pick("Edge") is None  # only a part of the name
+
+
+def test_a_title_is_compared_as_computer_use_shortens_it():
+    long = "A  long title " + "x" * 80
+    windows = [(0x20, "Other", "notepad"), (0x21, long, "notepad")]
+    assert pick_window(windows, "Notepad", ("A long title " + "x" * 50 + "…",)) == 0x21
+
+
+def test_the_windows_names_are_asked_for_only_when_no_program_has_the_name():
+    def never(window):
+        raise AssertionError("asked")
+
+    assert pick_window(WINDOWS, "Notepad", (), never) == 0x20
+
+
+def test_on_windows_a_browser_on_another_page_than_when_it_was_listed_is_brought_forward():
+    user32 = User32()
+    show = WindowsShow(user32, object(), windows=lambda: [(0x50, "New page", "msedge")],
+                       names_of=lambda window: REGISTERED[window])
+    assert show("Microsoft Edge", ("First page",)) and user32.front == 0x50
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows names its windows' apps")
+def test_on_windows_a_window_says_the_app_it_belongs_to():
+
+    from openskydive_bridge.window_app import names_of_window
+
+    user32 = ctypes.windll.user32
+    user32.CreateWindowExW.restype = user32.GetShellWindow.restype = ctypes.c_void_p
+    user32.CreateWindowExW.argtypes = [ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32,
+                                       *[ctypes.c_int] * 4, *[ctypes.c_void_p] * 4]
+    window = user32.CreateWindowExW(0, "STATIC", "never shown", 0, 0, 0, 0, 0, None, None, None, None)
+    assert window
+    try:
+        assert names_of_window(window) == ()  # none was given
+        _give_app_id(window, "Microsoft.Windows.Explorer")
+        names = names_of_window(window)
+        assert names[-1] == "Microsoft.Windows.Explorer" and all(names)
+        _give_app_id(window, "OpenSkydive.Test.NotRegistered")
+        assert names_of_window(window) == ("OpenSkydive.Test.NotRegistered",)
+    finally:
+        user32.DestroyWindow(ctypes.c_void_p(window))
+    assert names_of_window(0) == ()
+
+
+def test_an_apps_id_is_never_looked_up_as_a_path():
+    from openskydive_bridge.window_app import _registered_name
+
+    for path in ("C:\\app.exe", "folder/app", "shell:Startup"):
+        assert _registered_name(None, None, path) is None  # with no shell to ask, asking would fail
+
+
+def _give_app_id(window, app):
+    from ctypes import byref, c_void_p
+
+    from openskydive_bridge import window_app as w
+
+    ctypes.windll.ole32.CoInitializeEx(None, 0)
+    store, value = c_void_p(), w._Value(kind=w._TEXT)
+    text = ctypes.create_unicode_buffer(app)
+    value.text = ctypes.addressof(text)
+    assert ctypes.windll.shell32.SHGetPropertyStoreForWindow(c_void_p(window), byref(w._guid(w._PROPERTY_STORE)), byref(store)) == 0
+    with w._given_back(store):
+        assert w._call(store, 6, byref(w._Key(w._guid(w._APP_ID), w._APP_ID_PLACE)), byref(value)) == 0  # SetValue
+    ctypes.windll.ole32.CoUninitialize()
+
+
 class User32:
     """The user32 calls WindowsShow makes; any other (a key or click sent, say) is not here and fails the test."""
 
@@ -372,7 +457,7 @@ class NewProcess:
 
 def shows(user32, windows=(), refused=False):
     ask = NewProcess(user32, refused)
-    return WindowsShow(user32, object(), windows=lambda: list(windows), ask=ask), ask
+    return WindowsShow(user32, object(), windows=lambda: list(windows), ask=ask, names_of=lambda window: ()), ask
 
 
 @pytest.fixture(autouse=True)

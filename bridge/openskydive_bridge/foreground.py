@@ -27,6 +27,8 @@ import sys
 import time
 from typing import Callable, Iterable, Protocol, runtime_checkable
 
+from .window_app import names_of_window
+
 log = logging.getLogger(__name__)
 
 # Each pattern reads "key"="value" lines (macOS 26 and before) and the record macOS 27 prints for -only queries.
@@ -308,23 +310,28 @@ class MacShow:
 Window = tuple[int, str, str]  # the window, its title, its program's file name without .exe
 
 
-def pick_window(windows: Iterable[Window], name: str, titles: tuple[str, ...] = ()) -> int | None:
-    """The window of the app named ``name``, front-most first: of its program, one with a title computer-use showed
-    for it, then any; else one with such a title, else one titled just the name (a Store app's window belongs to
-    ApplicationFrameHost). Never one whose title only holds the name (Notes - Google Docs): None rather than a guess."""
+def pick_window(windows: Iterable[Window], name: str, titles: tuple[str, ...] = (),
+                names_of: Callable[[int], tuple[str, ...]] = lambda window: ()) -> int | None:
+    """The window of the app named ``name``, front-most first: of the app itself, one with a title computer-use showed
+    for it, then any; else one with such a title, else one titled just the name. The app itself is known by its program,
+    or else by ``names_of`` its window, the names computer-use calls it by. A title may have changed since it was shown.
+    Never one whose title only holds the name (Notes - Google Docs): None rather than a guess."""
     windows = list(windows)
     wanted = name.strip().casefold()
     if not wanted:
         return None
     shown = {title.casefold() for title in titles}
-    for matches in (lambda title, program: program.casefold() == wanted and title.casefold() in shown,
-                    lambda title, program: program.casefold() == wanted,
-                    lambda title, program: title.casefold() in shown,
-                    lambda title, program: title.casefold() == wanted):
-        for window, title, program in windows:
-            if matches(title, program):
-                return window
-    return None
+    own = [w for w in windows if w[2].casefold() == wanted] or [
+        w for w in windows if wanted in (known.casefold() for known in names_of(w[0]))]
+    titled = [w for w in own or windows if _as_shown(w[1]) in shown]
+    found = titled or own or [w for w in windows if w[1].casefold() == wanted]
+    return found[0][0] if found else None
+
+
+def _as_shown(title: str) -> str:
+    """A title as computer-use's app list writes it, to compare with one from there."""
+    title = " ".join(title.split())
+    return (title[:63] + "…" if len(title) > 64 else title).casefold()
 
 
 SW_RESTORE = 9
@@ -410,19 +417,21 @@ class WindowsShow:
     with the same program as the driver. Joining the input of the window in front (``AttachThreadInput``) does not
     do: Windows denies it for a Store app such as Settings or Calculator. No key or click is sent, and nothing is
     asked when another window came forward since, as the person may have gone there. ``windows`` lists the top-level
-    windows, front-most first (given for tests, with ``user32``, ``kernel32`` and ``ask``).
+    windows, front-most first (given for tests, as the others are).
     """
 
     def __init__(self, user32=None, kernel32=None, windows: Callable[[], list[Window]] | None = None,
-                 ask: Callable[[int, int], None] = ask_a_new_process):
+                 ask: Callable[[int, int], None] = ask_a_new_process,
+                 names_of: Callable[[int], tuple[str, ...]] = names_of_window):
         self._user32 = user32 if user32 is not None else _user32()
         self._kernel32 = kernel32 if kernel32 is not None else _kernel32()
         self._windows = windows if windows is not None else self._listed
         self._ask = ask
+        self._names_of = names_of
 
     def __call__(self, name: str, titles: tuple[str, ...] = ()) -> bool:
         try:
-            window = pick_window(self._windows(), name, titles)
+            window = pick_window(self._windows(), name, titles, self._names_of)
         except (OSError, AttributeError, ValueError, TypeError):
             return False
         return window is not None and self.bring(window)
