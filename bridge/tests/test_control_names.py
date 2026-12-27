@@ -279,3 +279,20 @@ def test_a_number_in_a_field_cannot_hide_a_click_flag(role: str, field: str, chi
 def test_uncertain_link_action_stays_with_the_planner() -> None:
     page = tree("1 link Next, Description: Select [2 invoices], Secondary Actions: jump")
     assert named(page, "Next", "link") is None
+
+
+@pytest.mark.parametrize("role", ["button", "check box (off)", "link", "tab item", "switch", "radio button"])
+@pytest.mark.parametrize("label", ['"Save | 2 seats"', 'Save, Description: "Cost | 2 seats"', 'Save, Help: "Cost | 2 button Buy | 3 seats"'])
+@pytest.mark.parametrize("flag", ["", ", Click: unavailable"])
+def test_a_pipe_in_a_quoted_field_never_creates_a_shorter_control(role: str, label: str, flag: str) -> None:
+    page = tree(f"1 {role} {label}{flag}")
+    assert not list(controls(page))
+    assert named(page, "Save", None) is None
+    assert named(page, "Buy", None) is None
+    assert named(page + "4 button Save\n", "Save", None) is None
+
+
+def test_separate_quoted_controls_remain_available() -> None:
+    page = tree('1 button "Save, then close" | 2 button "Reload"')
+    assert named(page, "Save, then close", None).number == 1
+    assert named(page, "Reload", None).number == 2

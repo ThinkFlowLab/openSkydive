@@ -121,6 +121,10 @@ def _name(rest: str) -> str:
 
 def controls(tree: str) -> Iterator[Control]:
     """Every element of the tree, by the first of its lines whose role is known."""
+    # The shared row reader splits pipe separators even inside quoted fields.
+    for line in tree.splitlines():
+        if " | " in line and any(" | " in token[0] for token in _QUOTED.finditer(line)):
+            return
     for number, lines in tree_labels(tree).items():
         read = [control for words in lines if (control := _control(number, words))]
         yield from sorted(read, key=lambda control: control.kind == "other")[:1]
