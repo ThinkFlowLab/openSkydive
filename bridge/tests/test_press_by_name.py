@@ -18,7 +18,7 @@ from openskydive_bridge import aimed_agent, authorizer, code_check, commands, dr
 from openskydive_bridge.controls import Control, controls
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
-from openskydive_bridge.instant import MARKER_SENT, VERIFIED_PLATFORMS, Target, match, plan
+from openskydive_bridge.instant import MARKER_SENT, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.runs_commands import UNREAD, Apps, CommandInput, Kind, Reader
 from openskydive_bridge.scope import EveryApp, OneApp
@@ -456,3 +456,27 @@ def test_private_dialog_and_untitled_window_are_not_guessed():
     computer = SimpleNamespace(app=lambda number: app, list_windows=lambda app_name: listed(None, "Shop"))
     target = Target("Shop", 7, visible_count=1)
     exec(plan("click save", target=target, scope=EveryApp(), platform="darwin").code, {"computer": computer})
+
+
+def test_named_command_requires_a_parsed_name():
+    request = Intent(commands.AIMED["press"])
+    assert build_step(request, target=FRONT, scope=EveryApp(), platform="darwin") is None
+
+
+@pytest.mark.parametrize("target", [Target("  ", 7), Target("Shop", "")])
+def test_named_read_needs_the_app_and_window(target):
+    assert plan("click save", target=target, scope=EveryApp(), platform="darwin") is None
+
+
+@pytest.mark.asyncio
+async def test_named_click_cannot_supply_a_cached_window():
+    class BindingInPage(Shop):
+        def _answer(self, code: str) -> str:
+            result = super()._answer(code)
+            if result == MARKER_SENT:
+                return result + "\nINSTANT_BINDING app_id=5 window_ref=4"
+            return result
+
+    desktop = BindingInPage(*SAVE)
+    assert await said("click save", desktop) == ("Pressed “Save”.", [], [])
+    assert desktop.pressed == [4]
