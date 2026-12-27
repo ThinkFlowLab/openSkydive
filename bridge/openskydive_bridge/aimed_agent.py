@@ -6,17 +6,17 @@ from .agent_port import OnEvent
 from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
 from .code_loop import Cut, limited
 from .commands.aimed import Aimed
-from .controls import Control
+from .controls import Control, scoped_tree
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text, tree_labels
-from .instant import MARKER_PRESSED, MARKER_SENT, InstantStep, not_done
+from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, not_done
 from .instant_agent import InstantAgent, WindowNotFound
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 
 # The driver assigns element numbers within one running app.
-_READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.$")
+_READ_FROM = re.compile(rf"(?m)^(?:{APP_PREFIX}(.+)|Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.)$")
 
 
 class AimedAgent(InstantAgent):
@@ -42,7 +42,8 @@ class AimedAgent(InstantAgent):
         if found is None or read_from is None or not words:
             raise WindowNotFound("unsure")
         authorize.saw(seen)
-        self._app, self._window, self._words = read_from[1], read_from[0], words
+        self._app = read_from[1] or read_from[2]
+        self._window, self._words = (read_from[0], seen.partition("\n")[0]), words
         self._control = found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
         return self._click(step, step.aim[0], found)
@@ -72,8 +73,8 @@ class AimedAgent(InstantAgent):
     async def _still_there(self) -> str | None:
         if (why := await self._still_in_front()) is not None:
             return why
-        _, now, read_from, words = await self._match()
-        if read_from is None or read_from[0] != self._window or words != self._words:
+        seen, now, read_from, words = await self._match()
+        if read_from is None or (read_from[0], seen.partition("\n")[0]) != self._window or words != self._words:
             return Message("done.controlChanged", name=self._control.name)
         target = self._step.target
         if now != self._control or await self._authorize.is_command_line(target.app, target.program or target.app):
@@ -84,6 +85,7 @@ class AimedAgent(InstantAgent):
         command, heard = self._lookup.aim
         seen = await self._look(self._lookup.code)
         read_from = _READ_FROM.search(seen)
+        seen = scoped_tree(seen)
         found = command.find(seen, heard["name"], command.kind(heard))
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words

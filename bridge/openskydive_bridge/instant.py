@@ -64,6 +64,7 @@ MARKER_VERIFIED = "INSTANT_VERIFIED"
 MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
+APP_PREFIX = "INSTANT_APP "  # the name by which the Linux driver found the app, and by which it knows the numbers of its elements
 WINDOW_CACHE_TTL_S = 15.0
 RETRY_AFTER_S = 0.3
 MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
@@ -765,10 +766,21 @@ def _linux_title(title: str) -> str:
     return rf"(?:{quoted}|{re.escape(title)})"
 
 
-def _build_linux_code(target: Target, title: str | None, chord: str, command: Shortcut) -> str | None:
+def _requires_linux_focus(chord: str | None) -> bool:
+    return chord is None or _is_risky(chord)
+
+
+def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
+    if chord is None:
+        return [f"print({json.dumps(APP_PREFIX)} + called)", "app.read(view='tree', window=found[0], full=True)", "found = []"]
+    return _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck)
+
+
+def _build_linux_code(target: Target, title: str | None, chord: str | None, command: Shortcut | Aimed) -> str | None:
     """For Linux, whose driver has no list of windows: a read of the app names them, and the keys go to the one with ``title``."""
     if not (target.program and target.program.strip()) or title is None:
         return None
+    strict = _requires_linux_focus(chord)
     sent = json.dumps(MARKER_SENT)
     accessible = target.program.replace("-", " ").title()
     name = _linux_title(title)
@@ -788,7 +800,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "import re",
         "import time",
         f"wanted = {json.dumps(json.dumps(title, ensure_ascii=False), ensure_ascii=False)}",
-        f"app = computer.app({json.dumps(target.program, ensure_ascii=False)})",
+        f"called = {json.dumps(target.program, ensure_ascii=False)}", "app = computer.app(called)",
         "def windows():",
         "    try:",
         "        lines = app.read(view='tree', full=True).text.split(chr(10))",
@@ -835,8 +847,8 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "    flags = {int(name[1]): name[2].rsplit('\"', 1)[-1] for name in named}",
         "    active = {ref for ref, text in flags.items() if 'current' in text or 'reports input' in text}",
         # Current identifies the expanded accessibility tree. Only a separate report identifies input focus.
-        *([] if _is_risky(chord) else ["    active.discard(expanded)"]),
-        *([] if _is_risky(chord) or command in commands.text.COMMANDS else [
+        *([] if strict else ["    active.discard(expanded)"]),
+        *([] if strict or command in commands.text.COMMANDS else [
             "    if reports == ['unknown'] and 'Tree: unavailable' in lines and len(active) == 1:",
             "        selected = next(iter(active))",
             "        if flags[selected] == ' (current, not expanded); window=' + str(selected):",
@@ -846,7 +858,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "    return matched, active",
         "t0 = time.perf_counter()",
         "before, active = windows()",
-        *(["if before == {}:", f"    app = computer.app({json.dumps(accessible, ensure_ascii=False)})", "    before, active = windows()"]
+        *(["if before == {}:", f"    called = {json.dumps(accessible, ensure_ascii=False)}", "    app = computer.app(called)", "    before, active = windows()"]
           if accessible != target.program else []),
         f"found = {matching('before')}",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
@@ -855,7 +867,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         f"    print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
         "else:",
         "    t1 = time.perf_counter()",
-        *_indented(_retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck), "    "),
+        *_indented(_linux_action(chord, recheck), "    "),
         "    if found:",
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
@@ -1057,11 +1069,12 @@ def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, pla
     if isinstance(scope, OneApp) or intent.heard is None or _excluded(target):
         return None
     if platform == "linux":
-        return None
-    code = _build_every_app_code(target.listed_as, None, target.clean_title, mac_rows=target.mac_rows,
-                                 visible_count=target.visible_count if platform == "darwin" else None,
-                                 command=command, menu=None, platform=platform, surely=True)
-    if not _only_to_the_app(code, scope):
+        code = _build_linux_code(target, target.clean_title, None, command)
+    else:
+        code = _build_every_app_code(target.listed_as, None, target.clean_title, mac_rows=target.mac_rows,
+                                     visible_count=target.visible_count if platform == "darwin" else None,
+                                     command=command, menu=None, platform=platform, surely=True)
+    if code is None or not _only_to_the_app(code, scope):
         return None
     zh = _speaks_chinese(language, intent.cjk)
     name = intent.heard["name"]
