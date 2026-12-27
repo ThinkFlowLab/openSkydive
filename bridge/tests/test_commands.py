@@ -176,7 +176,8 @@ def pressed(words: str, *errors: str) -> tuple[Refusing, str, str]:
     """(the window, what the script printed, its error)"""
     step = build_step(match(words), target=CHROME, scope=EveryApp(), platform="darwin", cached_binding=(3, 4))
     window, said, error = Refusing(*errors), io.StringIO(), ""
-    computer = SimpleNamespace(app=lambda ref: window, list_windows=lambda app_name: SimpleNamespace(windows=(), stop_reasons=()))
+    assert step.bound_app == 3
+    computer = SimpleNamespace(app={3: window}.__getitem__, list_windows=lambda app_name: SimpleNamespace(windows=(), stop_reasons=()))
     with contextlib.redirect_stdout(said):
         try:
             exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
