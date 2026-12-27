@@ -20,14 +20,14 @@ FIELDS = ("close_app", "only_close")
 CLOSE_APP = {"type": "string", "description":
              "Only when the user now orders one window closed, an app's (\"把计算器关掉\", \"close the calculator\", \"quit Notepad\") "
              "or a folder's (\"把图片文件夹关了\", \"关掉图片窗口\"), with any kind: that app's or folder's name as this computer "
-             "shows it, in its language. Closing a window alone is no "
-             "stop of the task: it is a change while a task runs, else a request. Leave this out when they say not to "
+             "shows it, in its language. Closing a window alone is no stop of the task: it is a "
+             "change while a task runs, else a request. Leave this out when they say not to "
              "close it, ask or talk about closing it, take it back, quote it, or mean what an app does (\"停止播放\"). "
              "Leave it out too when they mean the task itself, even one named after an app (\"结束Excel那个任务\"): that is "
              "kind stop, as it is without this field."}
 ONLY_CLOSE = {"type": "boolean", "description":
-              "Give it whenever close_app is given. True when closing that app or folder is all the user asked for. Not true when they also want anything else, "
-              "the task stopped included (\"把计算器关了，然后别做了\"), or when you are not sure."}
+              "Give it whenever close_app is given. True when closing that app or folder is all the user asked for. Not true "
+              "when they also want anything else, the task stopped included (\"把计算器关了，然后别做了\"), or when you are not sure."}
 
 # How long this computer is asked which windows there are, before the sentence goes the usual way.
 FIND_TIMEOUT_S = 3.0
