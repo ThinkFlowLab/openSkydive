@@ -8,6 +8,7 @@ import importlib
 import json
 import os
 import pkgutil
+import sys
 from dataclasses import asdict, dataclass
 from types import ModuleType
 from typing import Callable, Mapping
@@ -347,6 +348,8 @@ def _json(text: str) -> object:
 
 def report(result: Probe, redactor: Redactor) -> None:
     fields = {name: with_says(field, redactor.scrub) if isinstance(field, dict) else field for name, field in asdict(result).items()}
+    if getattr(sys.modules.get("aiohttp.connector"), "OPENSKYDIVE_BUNDLED_CERTIFICATES", False):
+        fields["bundled_certificates"] = True
     print(json.dumps(scrub_tree(with_says(fields, redactor.scrub), redactor.scrub)))
 
 

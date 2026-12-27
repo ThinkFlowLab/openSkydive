@@ -115,6 +115,8 @@ pub struct LocalModel {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Probe {
     pub runtime: Option<Said>,
+    #[serde(default)]
+    pub bundled_certificates: bool,
     pub model: Option<Said>,
     pub ping: Option<Ping>,
     /// None from a bridge that does not report it, or when its code did not load.
@@ -277,6 +279,14 @@ fn plan_line(plan: &Result<(), Said>) -> Line {
 fn runtime_line(probe: &Result<Probe, Said>, checkout: bool, desktop: &Desktop) -> Line {
     let problem = match probe {
         Err(error) => Some(error.clone()),
+        Ok(found) if found.runtime.is_none() && found.bundled_certificates => {
+            return line(
+                "agent_runtime",
+                Status::Warn,
+                said!("core.setup.runtime.bundledCertificates"),
+                None,
+            );
+        }
         Ok(found) => found.runtime.clone(),
     };
     let Some(problem) = problem else {

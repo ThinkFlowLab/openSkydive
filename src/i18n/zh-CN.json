@@ -1449,6 +1449,7 @@
       },
       "runtime": {
         "ready": "助手运行环境：已就绪",
+        "bundledCertificates": "助手已就绪。Windows 无法读取系统证书，助手对部分连接使用自带证书。部分内部服务器可能无法连接。",
         "problem": "助手运行环境：{problem}",
         "notWorking": "在 {path} 未找到或无法运行",
         "fixWindows": "请在 PowerShell 中运行 scripts/setup-agent.ps1 来配置助手。",

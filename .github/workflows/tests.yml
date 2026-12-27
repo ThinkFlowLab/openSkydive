@@ -467,6 +467,7 @@ jobs:
         shell: bash
         run: >-
           python -m pytest -q -rs
+          bridge/tests/test_windows_certificates.py
           bridge/tests/test_instant.py::test_real_driver_pipeline_accepts_all_10_fresh_worker_chords_on_targeted_window
           bridge/tests/test_id_ledger.py::test_every_driver_method_that_can_end_with_a_tree_is_known
           bridge/tests/test_warm_on_speech.py::test_getting_ready_in_the_driver_itself_asks_for_the_apps_without_window_titles

@@ -950,6 +950,7 @@
       },
       "runtime": {
         "ready": "Agent runtime: ready",
+        "bundledCertificates": "Agent ready. Windows could not read its certificates. The agent uses bundled certificates for some connections. Private servers may fail to connect.",
         "problem": "Agent runtime: {problem}",
         "notWorking": "not found or not working at {path}",
         "fixWindows": "Run scripts/setup-agent.ps1 in PowerShell to set up the agent.",

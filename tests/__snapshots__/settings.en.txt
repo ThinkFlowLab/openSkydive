@@ -1251,6 +1251,7 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Check · Paste a key in the menu bar's Permissions and key…, or set the OPENAI_API_KEY environment variable.
 + Check · Paste a key in the tray menu's Permissions and key…, or set the OPENAI_API_KEY environment variable.
 + Check · Agent runtime: ready
++ Check · Agent ready. Windows could not read its certificates. The agent uses bundled certificates for some connections. Private servers may fail to connect.
 + Check · Agent runtime: HTTP 401
 + Check · not found or not working at x/python3
 + Check · Run scripts/setup-agent.ps1 in PowerShell to set up the agent.
@@ -1317,6 +1318,7 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 - Check · Paste a key in the menu bar's Permissions and key…, or set the OPENAI_API_KEY environment variable.
 - Check · Paste a key in the tray menu's Permissions and key…, or set the OPENAI_API_KEY environment variable.
 - Check · Agent runtime: ready
+- Check · Agent ready. Windows could not read its certificates. The agent uses bundled certificates for some connections. Private servers may fail to connect.
 - Check · Agent runtime: HTTP 401
 - Check · not found or not working at x/python3
 - Check · Run scripts/setup-agent.ps1 in PowerShell to set up the agent.

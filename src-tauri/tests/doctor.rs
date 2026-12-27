@@ -32,6 +32,7 @@ fn on() -> LocalModel {
 fn clean() -> Probe {
     Probe {
         runtime: None,
+        bundled_certificates: false,
         model: None,
         ping: None,
         local_model: Some(on()),
@@ -327,6 +328,22 @@ fn a_model_problem_from_the_bridge_is_shown_with_where_to_pick_another() {
     };
     assert_eq!(statuses(&facts)[2].0, Status::Missing);
     assert!(fixes(&facts)[0].contains("Settings → Models"));
+}
+
+#[test]
+fn bundled_certificates_warn_without_a_reinstall_or_failed_check() {
+    let probe = parse_probe(r#"{"runtime":null,"bundled_certificates":true}"#).unwrap();
+    let checks = lines(&Facts {
+        desktop: Desktop::Windows,
+        probe: Ok(probe),
+        ..facts()
+    });
+    let runtime = checks.iter().find(|line| line.name == "agent_runtime").unwrap();
+    assert_eq!(runtime.status, Status::Warn);
+    assert!(runtime.text.english().contains("Windows"));
+    assert!(runtime.text.english().contains("certificates"));
+    assert!(runtime.fix.is_none());
+    assert!(report(&checks, false).1);
 }
 
 #[test]
