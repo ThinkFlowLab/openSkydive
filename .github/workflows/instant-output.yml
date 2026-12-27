@@ -58,7 +58,7 @@ jobs:
             xdg-mime query default inode/directory
             xdg-user-dir DOWNLOAD
             xdg-user-dir DOCUMENTS
-            printf "%s\n" "#!/bin/bash" "exec /usr/bin/xdg-open \"\\$@\" >> \"\\$XDG_CONFIG_HOME/launcher.log\" 2>&1" > "$XDG_CONFIG_HOME/xdg-open"
+            printf "%s\n" "#!/bin/bash" "exec /usr/bin/xdg-open \"\$@\" >> \"\$XDG_CONFIG_HOME/launcher.log\" 2>&1" > "$XDG_CONFIG_HOME/xdg-open"
             chmod +x "$XDG_CONFIG_HOME/xdg-open"
             export PATH="$XDG_CONFIG_HOME:$PATH"
             export XDG_UTILS_DEBUG_LEVEL=2
