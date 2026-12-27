@@ -570,3 +570,28 @@ def test_a_refused_control_lookup_stays_with_the_planner(platform: str) -> None:
             return "window access suspended"
 
     assert plan("click save", target=CHROME, scope=Blocked(), platform=platform) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("words, row", [
+    ("press Shift Tab", "4 tab Shift"), ("press Shift Tab", "4 button Shift Tab"),
+    ("tap ctrl tab", "4 tab item Ctrl"), ("press Ctrl Shift Tab", "4 tab Ctrl Shift"),
+    ("press Option Tab", "4 tab Option"), ("press Meta Tab", "4 tab Meta"),
+])
+async def test_tab_key_chords_never_click_a_control(monkeypatch, platform: str, words: str, row: str) -> None:
+    monkeypatch.setattr(session_mod, "PLATFORM", platform)
+    desktop = Shop(row)
+    summary, _, model = await said(words, desktop)
+    assert desktop.pressed == [] and summary == "Planner handled it." and len(model) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, row", [
+    ("click Shift Tab", "4 tab Shift"), ("press Shift Tab button", "4 button Shift Tab"),
+    ("press settings tab", "4 tab Settings"), ("单击Shift标签页", "4 tab Shift"),
+])
+async def test_explicit_control_names_still_click(words: str, row: str) -> None:
+    desktop = Shop(row)
+    await said(words, desktop)
+    assert desktop.pressed == [4]
