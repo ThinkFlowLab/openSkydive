@@ -33,6 +33,10 @@ def tree_of(titles: list[str]) -> str:
     return "\n".join(['App: "Google-chrome".', *lines])
 
 
+class MissingApp(Exception):
+    code, effect, target = "element_not_found", "none", "application"
+
+
 class LinuxApp:
     """An app as the Linux driver gives it: a read names its windows, and a key may change a title."""
 
@@ -42,7 +46,7 @@ class LinuxApp:
     def read(self, *, view: str, full: bool) -> SimpleNamespace:
         assert view == "tree" and full
         if self._titles is None:
-            raise RuntimeError("Application selector has no unique match")
+            raise MissingApp("Application selector has no unique match")
         return SimpleNamespace(text=tree_of(self._titles) + "\nTree: not expanded.")
 
     def press_key(self, keys: str, *, window: int) -> None:
@@ -58,7 +62,7 @@ def run(words: str, app: LinuxApp) -> list[str]:
     step = plan(words, target=CHROME, scope=EveryApp(), platform="linux")
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
-        exec(step.code, {"computer": SimpleNamespace(app={"Google-chrome": app, "Google Chrome": app}.__getitem__)})  # noqa: S102 - our own generated code
+        exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app={"Google-chrome": app, "Google Chrome": app}.__getitem__)})  # noqa: S102 - our own generated code
     return said.getvalue().splitlines()
 
 
@@ -98,7 +102,7 @@ def test_a_title_in_any_letters_is_found():
     app, said = LinuxApp([OTHER, title], [title], 0), io.StringIO()
     step = plan("zoom in", target=Target("chrome", 9, title, program="Google-chrome"), scope=EveryApp(), platform="linux")
     with contextlib.redirect_stdout(said):
-        exec(step.code, {"computer": SimpleNamespace(app=lambda name: app)})  # noqa: S102 - our own generated code
+        exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app=lambda name: app)})  # noqa: S102 - our own generated code
     assert app.sent == [("ctrl+=", 1)]
 
 
@@ -255,7 +259,7 @@ def test_linux_observes_each_press_even_when_a_cached_window_is_supplied() -> No
     step = instant.build_step(instant.match("next tab"), target=CHROME, scope=EveryApp(), platform="linux",
                               cached_binding=(33, 99), skip_postwrite_observe=True)
     app = LinuxApp([HI, OTHER], [OTHER], 0)
-    exec(step.code, {"computer": SimpleNamespace(app={"Google-chrome": app, "Google Chrome": app}.__getitem__)})
+    exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app={"Google-chrome": app, "Google Chrome": app}.__getitem__)})
     assert app.sent == [("ctrl+tab", 0)]
     assert step.bound_app is None
     assert not step.skip_postwrite_observe
@@ -268,6 +272,7 @@ def test_linux_observes_each_press_even_when_a_cached_window_is_supplied() -> No
 @pytest.mark.parametrize("root, sent", [
     (f"0 window (reports focus) {HI}, Actions: x", True),
     (f"2 frame {HI}", True),
+    (f"131 standard window {HI}, Document: http://localhost/, Actions: x", True),
     (f"0 window not {HI}", False),
     (f"0 button {HI}", False),
     (f"0 window {HI} and more", False),
@@ -276,7 +281,9 @@ def test_linux_observes_each_press_even_when_a_cached_window_is_supplied() -> No
 def test_linux_matches_only_the_accessible_window_root(heading: str, root: str, sent: bool) -> None:
     class Accessible(LinuxApp):
         def read(self, *, view: str, full: bool) -> SimpleNamespace:
-            return SimpleNamespace(text=f'{heading}\nWindow 2: "Other" (not expanded); window=2\nTree: full\n{root}')
+            other = 'Window 2: "Other" (not expanded); window=2'
+            header = f"{heading}\n{other}\nTree: full" if ", App:" in heading else f"{other}\nTree: full\n{heading}"
+            return SimpleNamespace(text=f"{header}\nAX: collected; Image: not requested.\n{root}")
     app = Accessible([HI], [HI], 0)
     run("zoom in", app)
     assert app.sent == ([("ctrl+=", 3)] if sent else [])
@@ -286,7 +293,7 @@ def test_linux_uses_the_accessible_browser_name_only_when_the_class_is_missing()
     app = LinuxApp([HI], [HI], 0)
     apps = {"Google-chrome": LinuxApp(None, None, 0), "Google Chrome": app}
     step = plan("zoom in", target=CHROME, scope=EveryApp(), platform="linux")
-    exec(step.code, {"computer": SimpleNamespace(app=apps.__getitem__)})
+    exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app=apps.__getitem__)})
     assert app.sent == [("ctrl+=", 0)]
 
 
@@ -304,5 +311,15 @@ def test_a_hidden_title_cannot_redirect_a_close_to_the_only_visible_match() -> N
         def read(self, *, view: str, full: bool) -> SimpleNamespace:
             return SimpleNamespace(text=f'Window 3: (main); window=3\nWindow 2: {json.dumps(HI)}; window=2\nTree: full\n0 window {OTHER}')
     app = Inactive([HI], [HI], 0)
+    run("close this tab", app)
+    assert app.sent == []
+
+
+@pytest.mark.parametrize("first", ["0 window Other", 'Window 5: "Other"; window=5', "Application content"])
+def test_linux_does_not_borrow_a_title_from_another_tree(first: str) -> None:
+    class Mismatch(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text=f'Tree: full\nWindow 3: (current); window=3\n{first}\n0 window {HI}')
+    app = Mismatch([HI], [HI], 0)
     run("close this tab", app)
     assert app.sent == []
