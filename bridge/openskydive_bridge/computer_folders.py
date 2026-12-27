@@ -53,23 +53,33 @@ def folder_opener(platform: str) -> FolderOpener | None:
     return partial(_open, platform) if _available(platform, "xdg-open") else None
 
 
+def _completed(entry: os.DirEntry[str]) -> int | None:
+    if entry.name.startswith(".") or entry.name.casefold().endswith((".part", ".crdownload", ".download", ".tmp")):
+        return None
+    info = entry.stat(follow_symlinks=False)
+    return info.st_mtime_ns if stat.S_ISREG(info.st_mode) else None
+
+
 def latest_download(folder: Path, allowed: Callable[[], bool]) -> Path | None:
     newest: Path | None = None
     modified: int | None = None
+    if not allowed():
+        return None
     with os.scandir(folder) as entries:
-        for entry in entries:
+        while allowed():
+            entry = next(entries, None)
+            if entry is None:
+                return newest
             if not allowed():
                 return None
-            if entry.name.startswith(".") or entry.name.casefold().endswith((".part", ".crdownload", ".download", ".tmp")):
+            stamp = _completed(entry)
+            if stamp is None:
                 continue
-            info = entry.stat(follow_symlinks=False)
-            if not stat.S_ISREG(info.st_mode):
-                continue
-            if modified is None or info.st_mtime_ns > modified:
-                newest, modified = Path(entry.path), info.st_mtime_ns
-            elif info.st_mtime_ns == modified:
+            if modified is None or stamp > modified:
+                newest, modified = Path(entry.path), stamp
+            elif stamp == modified:
                 newest = None
-    return newest
+    return None
 
 
 def _reveal(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
