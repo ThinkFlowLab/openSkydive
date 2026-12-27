@@ -82,6 +82,8 @@ jobs:
           xvfb-run -a dbus-run-session -- bash -ec 'openbox & python -m pytest -q -s tests/live_sites.py'
 
   playback:
+    env:
+      PYTHONUTF8: "1"
     if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
