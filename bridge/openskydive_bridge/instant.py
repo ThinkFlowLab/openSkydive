@@ -28,6 +28,7 @@ from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches, x11
 from .chords import RISKY_CHORDS, normalize_chord
+from .commands.aimed import Aimed
 from .commands.shortcut import Shortcut, Way, Wheel, chord_of, shown_keys
 from .commands.sound import Change
 from .driver_options import background_input
@@ -180,8 +181,9 @@ TargetReader = Callable[[], Target | None]
 class Intent:
     """The command somebody asked for, and whether in Chinese characters."""
 
-    command: Shortcut
+    command: Shortcut | Aimed
     cjk: bool = False
+    heard: re.Match[str] | None = None  # the words, for an ``Aimed`` command, which has a name in them
 
     @property
     def action(self) -> str:
@@ -314,6 +316,7 @@ class InstantStep:
     turn: Turn | None = None  # this step only looks at the window, and the wheel turns next
     look: InstantStep | None = None  # this step turns the wheel; the look to go back to when the driver no longer knows the window
     seen: Seen | None = None  # the window as it was before that turn
+    aim: tuple[Aimed, re.Match[str]] | None = None
     real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
 
     @property
@@ -378,8 +381,15 @@ def whole_command(text: str) -> str | None:
 def match(text: str) -> Intent | None:
     """The command that is the whole of ``text``, or ``None`` to fall back to the planner."""
     said = whole_command(text)
-    command = None if said is None else commands.asked(said.casefold())
-    return None if command is None else Intent(command, cjk=bool(_CJK.search(_normalize(text))))
+    if said is None:
+        return None
+    words = said.casefold()
+    cjk = bool(_CJK.search(_normalize(text)))
+    if (command := commands.asked(words)) is not None:
+        return Intent(command, cjk=cjk)
+    if (aimed := commands.asked_aimed(words)) is not None:
+        return Intent(aimed[0], cjk=cjk, heard=aimed[1])
+    return None
 
 
 def _speaks_chinese(language: str | None, cjk: bool) -> bool:
@@ -572,9 +582,9 @@ def _build_every_app_code(
     *,
     mac_rows: tuple[bool, ...],
     menu: str | None,
+    command: Shortcut | Aimed,
     visible_count: int | None = None,
-    verify_tab_change: bool,
-    retry: bool,
+    platform: str,
     surely: bool,
     skip_postwrite_observe: bool = False,
 ) -> str:
@@ -659,11 +669,12 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        *_indented(_does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, retry, menu, title), " " * 8),
+        *_indented(["computer.app(row.app_id).read(view='tree', window=row.window_ref, full=True)"] if isinstance(command, Aimed) else
+                   _does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, platform != "win32", menu, title), " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
-    if verify_tab_change:
+    if command.retitles:
         lines.extend([
             "        before = (row.title or '').strip()",
             "        if before:",
@@ -937,9 +948,9 @@ def _on_the_keyboard(chord: str | None, platform: str) -> str | None:
     return chord if platform == "win32" else None
 
 
-def target_of(command: Shortcut, target: Target | None) -> Target | None:
+def target_of(command: Shortcut | Aimed, target: Target | None) -> Target | None:
     """None where a small window with a text field of its own is in front, and copy, paste and the like may mean that one."""
-    if target is not None and target.small_window is not None and command in commands.text.COMMANDS:
+    if target is not None and target.small_window is not None and (isinstance(command, Aimed) or command in commands.text.COMMANDS):
         return None
     return target
 
@@ -978,9 +989,9 @@ def _window_code(command: Shortcut, target: Target, title: str | None, platform:
         title,
         mac_rows=target.mac_rows,
         menu=menu,
+        command=command,
         visible_count=target.visible_count if platform == "darwin" else None,
-        verify_tab_change=command.retitles,
-        retry=retry,
+        platform=platform,
         surely=surely,
         skip_postwrite_observe=skip_observe,
     )
@@ -1023,6 +1034,42 @@ def _leaves_out_the_read(asked: bool | None) -> bool:
     return supports_press_key_observe_none() if asked is None else asked
 
 
+def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
+    dry, skipped = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    if zh:
+        return dry.worded(f"预览完成：{title}（未执行）。"), skipped.worded(f"已跳过：{title}。")
+    return dry, skipped
+
+
+def _excluded(target: Target) -> bool:
+    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None
+
+
+def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
+    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target):
+        return None
+    if platform == "linux":
+        return None
+    code = _build_every_app_code(target.listed_as, None, target.clean_title, mac_rows=target.mac_rows,
+                                 visible_count=target.visible_count if platform == "darwin" else None,
+                                 command=command, menu=None, platform=platform, surely=True)
+    if code is None or not _only_to_the_app(code, scope):
+        return None
+    zh = _speaks_chinese(language, intent.cjk)
+    name = intent.heard["name"]
+    title = Message(f"step.{command.step}", name=name)
+    if zh:
+        title = title.worded(command.step_zh.format(name=name))
+    dry, skipped = not_done(title, zh)
+    return InstantStep(action=command.action, title=title, code=code, verified_summary="", sent_summary="", dry_summary=dry,
+                       guide_summary=title, failed_summary=Message("failed.instantFailed", title=title),
+                       skipped_summary=skipped, target=target, cjk=zh, aim=(command, intent.heard))
+
+
+def _identified(target: Target) -> bool:
+    return bool(target.app.strip()) and target.window not in (None, "")
+
+
 def build_step(
     intent: Intent,
     *,
@@ -1037,7 +1084,7 @@ def build_step(
     plat = _platform_key(platform)
     if plat not in VERIFIED_PLATFORMS:
         return None
-    if target is None or not target.app.strip() or target.window in (None, ""):
+    if target is None or not _identified(target):
         return None
 
     app_name = target.app.strip()
@@ -1047,6 +1094,8 @@ def build_step(
         # Use the exact shared app name expected by OneApp._binds_app.
         app_name = scope.name
 
+    if isinstance(intent.command, Aimed):
+        return _look_step(intent.command, intent, target, scope, plat, language)
     if not _takes_shortcuts(app_name, intent.command, plat, scope):
         return None
 
@@ -1069,11 +1118,9 @@ def build_step(
     title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
     if zh:
         title, verified_summary = title.worded(command.step_zh), verified_summary.worded(command.done_zh)
-    dry_summary, skipped_summary = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    dry_summary, skipped_summary = not_done(title, zh)
     failed_summary = Message("failed.instantFailed", title=title)
     if zh:
-        dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
-        skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
         failed_summary = failed_summary.worded(f"openSkydive 未能完成此命令：{title}。")
     bound = Target(
         app=app_name,
