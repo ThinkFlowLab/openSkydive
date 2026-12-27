@@ -1,4 +1,4 @@
-"""The sound of this computer's own output: through pactl on Linux."""
+"""Select an output adapter and read Linux sound settings through pactl."""
 
 import os
 import re
@@ -7,6 +7,7 @@ from collections.abc import Callable
 from functools import cached_property
 
 from .commands.sound import Level, NoSound, Sound
+from .native_output import MacSound, WindowsSound
 
 ANSWERS_WITHIN_S = 2.0
 
@@ -46,4 +47,4 @@ class LinuxSound:
 
 
 def output_for(platform: str) -> Callable[[], Sound] | None:
-    return {"linux": LinuxSound}.get(platform)
+    return {"linux": LinuxSound, "win32": WindowsSound, "darwin": MacSound}.get(platform)
