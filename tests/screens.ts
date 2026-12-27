@@ -372,7 +372,7 @@ const BAR: [string, Screen][] = [
   ...told("voiceLink").map(([code, reason]): [string, Screen] => [code, bar({ inputs: [open, ...cloud, { ...link("qwen", false, "R1"), say: { reason } } as OverlayInput] })]),
   ...told("voiceSaid").map(([code, say]): [string, Screen] => [code, bar({ inputs: [...working, ...cloud, alert(say)], more: { view: "pill" } })]),
   ["voice did not do it, in the bridge's words", bar({ inputs: [open, ...cloud, { type: "voice_intent", intent: "start_task", text: "", heard: "sort it", done: false, note: "N1", say: { note: { code: "voiceSaid.queued", values: {} } } }] })],
-  ...(["panel", "pill"] as const).flatMap((view) => [...told("ask"), ...told("where")].map(([code, question]): [string, Screen] =>
+  ...(["panel", "pill"] as const).flatMap((view) => [...told("ask"), ...told("shortcut"), ...told("where")].map(([code, question]): [string, Screen] =>
     [`${code}, ${view}`, bar({ inputs: [...working, ask({ say: { question } })], more: { view } })])),
   ...told("allow").map(([code, allow]): [string, Screen] => [code, bar({ inputs: [...working, ask({ say: { allow } })], more: { view: "pill" } })]),
   ["question about an area", bar({ inputs: [...working, ask({ preview: PNG, screen_text: ["row"], target: "the row", say: { question: AREA, allow: { code: "allow.takeOver", values: {} } } }), { type: "ui/pictureShown", id: "c1" }] })],
