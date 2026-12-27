@@ -208,6 +208,7 @@ def scrolling(platform: str) -> tuple[Step, ...]:
     for control in (*TAKES_HOME_AND_END, "radio"):
         steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in=control))
         steps.append(Step("往上一点", scrolls("up"), keyboard_in=control))
+    steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in="number at right"))
     to_write_in = platform == "win32"
     steps.append(Step("scroll to the top", nothing if to_write_in else scrolls("top"), asks_model=to_write_in, keyboard_in="a page to write in"))
     steps.append(Step("scroll to the bottom", scrolls("bottom"), keyboard_in="a very long page"))
