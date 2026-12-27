@@ -225,6 +225,8 @@ Each patch's note says what it does in full. In short:
   number.
 - `0086-aim-again-when-a-control-moves-before-the-click.patch`: on Linux a click by number reaches a control whose bounds
   the program corrects only when the pointer moves in its window, as LibreOffice Calc does after its start.
+- `0087-bind-a-windows-shortcut-to-its-approved-window.patch`: a host can authorize one shortcut for one foreground
+  window. A different process ID or window handle stops the press.
 
 ## Adding a patch
 

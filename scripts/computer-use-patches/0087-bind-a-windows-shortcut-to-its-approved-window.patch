@@ -1,0 +1,301 @@
+What: Windows can deliver a queued shortcut after its modifier has gone. A host that asks for approval
+  needs to restrict a keyboard press to the window the person approved. The driver accepts one explicit
+  chord with a process ID and a window handle. It refuses a different window, a global target or any held key.
+Default behaviour changed: no. The host must pass the new permission for one call.
+Systems: Windows. The Python client and server also run on macOS.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (no Windows directed keyboard)
+Upstream: TODO
+Remove when: the driver can restrict a one-time keyboard permission to a specific window.
+Test: test_real_keys.py and ForegroundChordTests check reuse, the wrong process and a different window.
+
+diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+index d696939..a201867 100644
+--- a/computer_use_agent/connection.py
++++ b/computer_use_agent/connection.py
+@@ -235,4 +235,6 @@ class McpConnection:
+             if name == "computer_use" and front is True:
+                 meta["computer-use-front-keys"] = True
++            elif name == "computer_use" and isinstance(front, dict) and real_keys is None:
++                meta["computer-use-real-keys"] = front
+         # So does the time its reads may go on collecting (computer_use.session.read_within).
+         if isinstance(arguments, dict) and "_read_within" in arguments:
+diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
+index b3f18c5..d60f254 100644
+--- a/computer_use_engine/client/computer.py
++++ b/computer_use_engine/client/computer.py
+@@ -1112,6 +1112,6 @@ class App:
+             raise local_failure('observe must be "default" or "none"')
+         parameters = {"key": _key(key, self._controller)}
+-        if _on_windows(self._controller) and real_keys.take(parameters["key"]):
+-            parameters["realKeys"] = True
++        if _on_windows(self._controller):
++            parameters.update(real_keys.take(parameters["key"]))
+         action = operation(lambda: self._controller.run(UIKeyboard(self, "press_key", parameters, window)))
+         return action if observe == "default" else _with_postwrite_view(observe, action)
+diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
+index ce4e520..c661df4 100644
+--- a/computer_use_engine/session/real_keys.py
++++ b/computer_use_engine/session/real_keys.py
+@@ -13,8 +13,12 @@ call in the same way, that such keys go to the keyboard while that app's window
+ from __future__ import annotations
+
++import re
+ from contextvars import ContextVar
+ from typing import Any, Mapping
+
+-REVISION = 2
++from computer_use.protocol.validation import normalize_key
++
++Permission = str | dict[str, str]
++REVISION = 3
+ META_KEY = "computer-use-real-keys"  # the request metadata a host names the chord with
+ FRONT_META_KEY = "computer-use-front-keys"  # and the one it allows front keys with: true
+@@ -22,15 +26,26 @@ FRONT_ARGUMENT = "_front_keys"  # how a host gives that to the client, which sen
+
+ # In the MCP server: the chord of the call being sent to the worker.
+-CALL_CHORD: ContextVar[str | None] = ContextVar("computer_use_real_keys", default=None)
++CALL_CHORD: ContextVar[Permission | None] = ContextVar("computer_use_real_keys", default=None)
+
+ CALL_FRONT: ContextVar[bool] = ContextVar("computer_use_front_keys", default=False)
+
+-_chord: str | None = None  # in the worker: of the call under way, until it is pressed
++_chord: Permission | None = None  # in the worker: of the call under way, until it is pressed
+ _front = False  # in the worker: whether the call under way allows front keys
+
+
+-def chord_of(metadata: Mapping[str, Any] | None) -> str | None:
+-    chord = (metadata or {}).get(META_KEY)
+-    return chord if isinstance(chord, str) else None
++def _permission(value: object) -> Permission | None:
++    if isinstance(value, str):
++        return value
++    match value:
++        case {"chord": str(chord), "window": str(window)} if re.fullmatch(r"[1-9][0-9]{0,9}:[1-9][0-9]{0,18}", window):
++            try:
++                return {"chord": normalize_key(chord, windows=True), "window": window}
++            except ValueError:
++                return None
++    return None
++
++
++def chord_of(metadata: Mapping[str, object] | None) -> Permission | None:
++    return _permission((metadata or {}).get(META_KEY))
+
+
+@@ -50,5 +65,5 @@ def message_fields() -> dict[str, Any]:
+ def run_started(chord: object, front: object = False) -> None:
+     global _chord, _front
+-    _chord, _front = chord if isinstance(chord, str) else None, front is True
++    _chord, _front = _permission(chord), front is True
+
+
+@@ -57,11 +72,15 @@ def run_ended() -> None:
+
+
+-def take(key: str) -> bool:
+-    """Whether this press may use the keyboard. A yes is given once."""
++def take(key: str) -> dict[str, bool | str]:
++    """Consume one matching press and forward its window restriction to the native driver."""
+     global _chord
+-    if _chord is None or key.casefold() != _chord.casefold():
+-        return False
++    allowed = _chord
++    chord = allowed["chord"] if isinstance(allowed, dict) else allowed
++    if chord is None or key.casefold() != chord.casefold():
++        return {}
+     _chord = None
+-    return True
++    if isinstance(allowed, dict):
++        return {"realKeys": True, "approvedWindow": allowed["window"]}
++    return {"realKeys": True}
+
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+index 165a37b..d8afa8a 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+@@ -2,4 +2,5 @@
+
+ using System;
++using System.Collections.Generic;
+ using System.Linq;
+
+@@ -10,4 +11,5 @@ namespace ComputerUse.Windows
+         // This window is in front and does nothing with the messages of a key. Windows apps such as Calculator are like that.
+         bool OnlyRealKeys { get; }
++        string WindowIdentity { get; }
+         // Fails when this window may not get real keys: it is not in front, or neither a browser nor a Windows app.
+         INativeGlobalKeyboardAuthority ForegroundInput(Request request);
+@@ -26,6 +28,11 @@ namespace ComputerUse.Windows
+         internal static bool Asked(NativeWriteOperation op)
+         {
+-            var parameters = Wire.Object(op.Intent["parameters"]);
+-            return (string)op.Intent["kind"] == "key" && parameters.ContainsKey("realKeys") && Wire.Bool(parameters, "realKeys") &&
++            return AskedIntent(op.Intent);
++        }
++
++        internal static bool AskedIntent(Dictionary<string, object> intent)
++        {
++            var parameters = Wire.Object(intent["parameters"]);
++            return (string)intent["kind"] == "key" && parameters.ContainsKey("realKeys") && Wire.Bool(parameters, "realKeys") &&
+                    StaysInWindow(NativeKeys.Chord(Wire.Str(parameters, "key")));
+         }
+@@ -36,4 +43,7 @@ namespace ComputerUse.Windows
+             var window = contract.WindowKeyboard as INativeWindowForegroundChord;
+             if (window == null || op.Original["node"] != null && Asked(op)) throw new Failure("input_unavailable", Refused);
++            var parameters = Wire.Object(op.Intent["parameters"]);
++            if (parameters.ContainsKey("approvedWindow") && Wire.Str(parameters, "approvedWindow") != window.WindowIdentity)
++                throw new Failure("input_unavailable", "the approved window changed. The shortcut was not sent.");
+             return window.ForegroundInput(r);
+         }
+diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+index bc41e68..f3ad523 100644
+--- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+@@ -148,5 +148,7 @@ namespace ComputerUse.Windows
+             else if (kind == "key")
+             {
+-                Wire.Keys(p, "key", "realKeys,frontKeys");
++                Wire.Keys(p, "key", "realKeys,frontKeys,approvedWindow");
++                if (p.ContainsKey("approvedWindow") && !ForegroundChord.AskedIntent(intent))
++                    throw new Failure("input_unavailable", ForegroundChord.Refused);
+                 foreach (string word in new[] { "realKeys", "frontKeys" })
+                     if (p.ContainsKey(word)) Wire.Bool(p, word);
+@@ -292,5 +294,12 @@ namespace ComputerUse.Windows
+         {
+             guard();
+-            events = DesktopKeyBatch.Owned(events, desktop.Held);
++            if (Wire.Object(operation.Intent["parameters"]).ContainsKey("approvedWindow"))
++            {
++                // A borrowed modifier can be released before SendInput reaches the window.
++                for (int code = 8; code < 255; code++)
++                    if (desktop.Held(code))
++                        throw new Failure("input_unavailable", "a key is held. The shortcut was not sent.");
++            }
++            else events = DesktopKeyBatch.Owned(events, desktop.Held);
+             bool priorInput = operation.Dispatched, priorEffect = r.Effect, priorRequestInput = r.Dispatched;
+             r.Sending();
+@@ -442,4 +451,6 @@ namespace ComputerUse.Windows
+                                       "keyboard dispatch cannot activate a window or change its unit");
+                 ValidateIntent(operation.Intent);
++                if (global && Wire.Object(operation.Intent["parameters"]).ContainsKey("approvedWindow"))
++                    throw new Failure("input_unavailable", ForegroundChord.Refused);
+                 if (!global && NativeWindowKeyboard.Handles((string)operation.Intent["kind"]))
+                 {
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index 9aeabe5..c912e32 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -741,4 +741,6 @@ namespace ComputerUse.Windows
+             bool WindowsApp { get { return Native.Class(recipient.Handle) == PointerDelivery.SystemInputClass; } }
+
++            public string WindowIdentity { get { return root.Pid + ":" + root.Handle.ToInt64(); } }
++
+             public bool OnlyRealKeys
+             {
+diff --git a/tests/native/windows/ForegroundChordTests.cs b/tests/native/windows/ForegroundChordTests.cs
+index 36a33de..d7b92cf 100644
+--- a/tests/native/windows/ForegroundChordTests.cs
++++ b/tests/native/windows/ForegroundChordTests.cs
+@@ -16,4 +16,7 @@ namespace ComputerUse.Windows
+         readonly HashSet<int> held = new HashSet<int>();
+         bool browserInFront = true, allowed = true, owned = true, element, asked = true, front = true, windowsApp, menuCommand;
++        string approvedWindow;
++        public string WindowIdentity { get { return "17:33"; } }
++
+         int accepts = Int32.MaxValue, looksInFront = Int32.MaxValue, looks;
+         NativeWriteOperation op;
+@@ -25,4 +28,5 @@ namespace ComputerUse.Windows
+             Check(new[] { "Chrome_WidgetWin_1", "Chrome_WidgetWin_0", "MozillaWindowClass" }.All(ForegroundChord.Browser) &&
+                   !new[] { "Notepad", "MozillaDialogClass", "", "XChrome_WidgetWin_1" }.Any(ForegroundChord.Browser), "window classes");
++            BoundShortcut();
+             SentToTheWindowInFront();
+             AddressedUnlessAsked();
+@@ -113,4 +117,33 @@ namespace ComputerUse.Windows
+         }
+
++        static void BoundShortcut()
++        {
++            foreach (string key in new[] { "ctrl+a", "ctrl+F8", "ctrl+F9" })
++            {
++                foreach (string other in new[] { "17:34", "18:33" })
++                {
++                    var wrong = new ForegroundChordTests { approvedWindow = other };
++                    wrong.Expect(wrong.Press(key), "notDispatched", "input_unavailable", 0, "unavailable");
++                    Check(wrong.sent.Count == 0 && wrong.messages.Count == 0, "no input in another window");
++                }
++                foreach (int down in new[] { 17, 16, 88, 135 })
++                {
++                    var busy = new ForegroundChordTests { approvedWindow = "17:33" };
++                    busy.held.Add(down);
++                    busy.Expect(busy.Press(key), "notDispatched", "input_unavailable", 0, "unavailable");
++                    Check(busy.sent.Count == 0 && busy.messages.Count == 0, "a held key must stop approved input");
++                }
++                var right = new ForegroundChordTests { approvedWindow = "17:33" };
++                right.Expect(right.Press(key), "dispatched", null, 4, null);
++                Check(right.sent.Count == 1 && right.messages.Count == 0, "one keyboard batch");
++                var target = Wire.Obj("global", true);
++                var command = Wire.Obj("kind", "key_sequence", "target", target, "foreground", true);
++                var result = Wire.Object(new NativeKeyboard(null).Execute(right.Operation(target, key), command,
++                                         new Request(CancellationToken.None, 5000, true)));
++                Check(Equals(result["dispatch"], "notDispatched") && Equals(result["errorCode"], "input_unavailable"),
++                      "a window grant cannot authorize global input");
++            }
++        }
++
+         static void NothingToAnotherWindow()
+         {
+@@ -226,4 +259,5 @@ namespace ComputerUse.Windows
+             var parameters = Wire.Obj("key", key);
+             if (asked) parameters["realKeys"] = true;
++            if (approvedWindow != null) parameters["approvedWindow"] = approvedWindow;
+             if (front) parameters["frontKeys"] = true;
+             var intent = Wire.Obj("kind", "key", "parameters", parameters);
+diff --git a/tests/unit_tests/test_real_keys.py b/tests/unit_tests/test_real_keys.py
+index 556b7b9..f89a71a 100644
+--- a/tests/unit_tests/test_real_keys.py
++++ b/tests/unit_tests/test_real_keys.py
+@@ -34,4 +34,7 @@ class Recording(Controller):
+     async def run(self, request):
+         if isinstance(request, UIKeyboard):
++            if "approvedWindow" in request.parameters:
++                self.pressed.append(dict(request.parameters))
++                return None
+             assert set(request.parameters) <= {"key", "realKeys"}
+             self.pressed.append((request.parameters["key"], request.parameters.get("realKeys", False)))
+@@ -269,2 +272,34 @@ def test_front_keys_go_with_one_call_through_the_server():
+
+     asyncio.run(run())
++
++
++def test_approval_names_the_exact_window_and_one_press() -> None:
++    grant = {"chord": "ctrl+tab", "window": "17:33"}
++    other = NEXT_TAB.replace("ctrl+Tab", "ctrl+w")
++    assert runs((f"{other}\n{NEXT_TAB}\n{NEXT_TAB}", grant), (NEXT_TAB, None))[0] == [
++        ("ctrl+w", False), {"key": "ctrl+Tab", "realKeys": True, "approvedWindow": "17:33"},
++        ("ctrl+Tab", False), ("ctrl+Tab", False),
++    ]
++
++
++@pytest.mark.parametrize("bad", ["", "17:", "a", 123, True, None, "0:1", "5:0"])
++def test_a_malformed_window_never_grants_keyboard_access(bad: object) -> None:
++    assert runs((NEXT_TAB, {"chord": "ctrl+tab", "window": bad}))[0] == [("ctrl+Tab", False)]
++
++
++def test_a_bound_shortcut_is_host_metadata() -> None:
++    grant = {"chord": "ctrl+a", "window": "17:33"}
++
++    async def run() -> None:
++        host = ComputerUseServer()
++        try:
++            async with create_connected_server_and_client_session(host.server) as client:
++                connection = _connection(client)
++                result = await connection._invoke("computer_use", {"code": CHORD, "_front_keys": grant})
++                assert "17:33" in "".join(part.text for part in result.content if part.type == "text")
++                result = await connection._invoke("computer_use", {"code": CHORD})
++                assert "chord None" in "".join(part.text for part in result.content if part.type == "text")
++        finally:
++            await host.close()
++
++    asyncio.run(run())
