@@ -46,6 +46,10 @@ def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def fixture_flags(text: str) -> list[str]:
+    return re.findall(r"(?m)^fixture_windows(?: [0-9]{1,5}){7}$", text)
+
+
 def _parse_outcome(content: tuple[Mapping[str, Any], ...]) -> tuple[str, str]:
     """Parse structured markers emitted by the instant script: ``('abort', code)``, ``('verified', '')``, or ``('sent', '')``."""
     text = _joined_text(content)
@@ -489,9 +493,7 @@ class InstantAgent:
                 return self._worker.told(_after_driver_error(step, execution.content))
 
             script_timings = _parse_script_timings(execution.content)
-            for line in _joined_text(execution.content).splitlines():
-                if re.fullmatch(r"fixture_windows(?: [0-9]{1,5}){7}", line):
-                    self._run_log.mark("fixture_flags", counts=line)
+            self._run_log.mark("fixture_flags", counts=fixture_flags(_joined_text(execution.content)))
             kind, code = _parse_outcome(execution.content)
             if kind == "abort":
                 outcome = "abort"

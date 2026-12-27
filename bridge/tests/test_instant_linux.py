@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import instant, session as session_mod, x11
+from openskydive_bridge import instant, instant_agent, session as session_mod, x11
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED, NOTHING_SENT, Target, plan
 from openskydive_bridge.kept_names import KeptNames
@@ -590,3 +590,9 @@ def test_fixture_window_flags_omit_the_titles() -> None:
     lines = run("zoom in", LinuxApp([HI, OTHER], [HI, OTHER], 0))
     assert "fixture_windows 2 1 0 0 0 0 0" in lines
     assert all(HI not in line and OTHER not in line for line in lines)
+
+
+def test_fixture_only_logs_seven_counts() -> None:
+    good = "fixture_windows 2 1 1 1 0 0 1"
+    assert instant_agent.fixture_flags(f"window {HI}\n{good}\n{good} {OTHER}") == [good]
+    assert instant_agent.fixture_flags("nothing") == []
