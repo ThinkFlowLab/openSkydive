@@ -6477,10 +6477,17 @@ data-chip: Expand · K1
 + title: Open “E1”
 + Open “E1”
 
-## step.openSite
+## step.showDownload
 (as before, but)
 - title: Open “E1”
 - Open “E1”
++ title: Show the latest download
++ Show the latest download
+
+## step.openSite
+(as before, but)
+- title: Show the latest download
+- Show the latest download
 + title: Open a website
 + Open a website
 
@@ -7032,9 +7039,14 @@ data-chip: Collapse · K1
 - Requested the previous song.
 + Opening “E1”.
 
-## done.siteOpened
+## done.showDownload
 (as before, but)
 - Opening “E1”.
++ Showing the latest download.
+
+## done.siteOpened
+(as before, but)
+- Showing the latest download.
 + Opening E1 in your browser.
 
 ## done.siteSearched

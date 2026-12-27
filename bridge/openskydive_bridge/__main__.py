@@ -15,7 +15,7 @@ from .area_stream import own_app_pid
 from .computer_appearance import appearance_control
 from .computer_browser import page_opener
 from .computer_capture import capture_for
-from .computer_folders import folder_opener
+from .computer_folders import download_revealer, folder_opener
 from .computer_media import computer_media
 from .computer_sound import output_for
 from .desk_input import desk_pointer, desk_presses, own_devices
@@ -283,6 +283,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
     session.use_folders(folder_opener(sys.platform))
+    session.use_downloads(download_revealer(sys.platform))
     session.use_capture(capture_for(sys.platform, os.environ))
     session.use_appearance(appearance_control(sys.platform, os.environ))
     if live_voice is not None:

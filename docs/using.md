@@ -291,6 +291,12 @@ Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. 
 Linux needs `xdg-user-dir` and `xdg-open`. The local command skips symbolic links and locations outside your home folder.
 Guide and Dry run preview the command without opening a folder.
 
+Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.
+The command uses the latest modification time in Downloads. A file can retain its original date after download.
+The command skips dotfiles, symbolic links, directories and common temporary download extensions.
+If two files share the latest time, the command selects neither. Linux needs `xdg-user-dir`, `gdbus` and a file manager
+that provides `org.freedesktop.FileManager1.ShowItems`.
+
 These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 
 - **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first), `reopen the closed tab`,
