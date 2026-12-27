@@ -31,9 +31,10 @@ No model hears a typed task, or one that another program hands over (MCP), and t
 one. Such a task opens an app first only when all of it is the one command to open that app (``typed``: "打开计算器", "open
 Calculator"), with the same checks of the name. Any more words may take the command back or ask something else
 ("打开计算器，算了"), and are the brain's. The same goes for a folder or a Settings page, by its name in ``PLACES`` with the
-word for what it is ("打开下载文件夹", "打开 Wi-Fi 设置"): "打开蓝牙" may ask to turn it on, and "打开音乐" to play some. A page that
-other apps have too (``Place.only_windows``) opens only for the first task of a conversation: after a task in a browser
-"打开账户设置" may mean the browser's.
+word for what it is ("打开下载文件夹", "打开 Wi-Fi 设置"): "打开蓝牙" may ask to turn it on, and "打开音乐" to play some. A
+name that something else may have too (not ``Place.only_windows``) opens only for the first task of a conversation: after a
+task in a browser "打开账户设置" may mean the browser's, "打开回收站" that of a cloud drive, and "打开图片文件夹" a folder in the
+one that is open.
 """
 
 from __future__ import annotations
@@ -70,14 +71,14 @@ class Place(NamedTuple):
 # task's answer calls them: in English, and in Chinese as Windows does. A typed command is compared with the same names.
 PLACES = {
     "this-pc": Place("This PC", "此电脑", only_windows=True),
-    "recycle-bin": Place("Recycle Bin", "回收站", only_windows=True),
-    "home-folder": Place("your home folder", "个人文件夹", only_windows=True),
+    "recycle-bin": Place("Recycle Bin", "回收站"),
+    "home-folder": Place("your home folder", "个人文件夹"),
     "desktop-folder": Place("the Desktop folder", "桌面文件夹", only_windows=True),
     "downloads": Place("Downloads", "“下载”文件夹", only_windows=True),
-    "documents": Place("Documents", "“文档”文件夹", only_windows=True),
-    "pictures": Place("Pictures", "“图片”文件夹", only_windows=True),
-    "music": Place("Music", "“音乐”文件夹", only_windows=True),
-    "videos": Place("Videos", "“视频”文件夹", only_windows=True),
+    "documents": Place("Documents", "“文档”文件夹"),
+    "pictures": Place("Pictures", "“图片”文件夹"),
+    "music": Place("Music", "“音乐”文件夹"),
+    "videos": Place("Videos", "“视频”文件夹"),
     "settings": Place("Windows Settings", "Windows 设置", only_windows=True),
     "settings-wifi": Place("Wi-Fi settings", "WLAN 设置", only_windows=True),
     "settings-network": Place("network settings", "网络设置"),
@@ -86,7 +87,7 @@ PLACES = {
     "settings-bluetooth": Place("Bluetooth settings", "蓝牙设置", only_windows=True),
     "settings-printers": Place("printer settings", "打印机设置"),
     "settings-mouse": Place("mouse settings", "鼠标设置"),
-    "settings-display": Place("display settings", "显示设置", only_windows=True),
+    "settings-display": Place("display settings", "显示设置"),
     "settings-sound": Place("sound settings", "声音设置"),
     "settings-notifications": Place("notification settings", "通知设置"),
     "settings-power": Place("power settings", "电源设置", only_windows=True),

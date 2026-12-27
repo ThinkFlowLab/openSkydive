@@ -1407,9 +1407,9 @@ async def test_typed_words_that_look_like_a_place_open_none_and_are_the_brain_s(
     ("open the Downloads folder", "downloads"), ("Please open downloads folder", "downloads"),
     ("打开 Wi-Fi 设置", "settings-wifi"), ("打开wifi设置", "settings-wifi"), ("打开 WLAN 设置", "settings-wifi"),
     ("open wi fi settings", "settings-wifi"), ("打开 Bluetooth 设置", "settings-bluetooth"),
-    ("打开此电脑", "this-pc"), ("open This PC", "this-pc"), ("打开回收站", "recycle-bin"),
+    ("打开此电脑", "this-pc"), ("open This PC", "this-pc"), ("打开桌面文件夹", "desktop-folder"),
     ("打开 Windows 设置", "settings"), ("打开 Windows 更新设置", "settings-update"),
-    ("打开启动应用设置", "settings-startup-apps"), ("启动显示设置", "settings-display"),
+    ("打开启动应用设置", "settings-startup-apps"), ("启动蓝牙设置", "settings-bluetooth"),
 ])
 def test_a_typed_command_names_a_place_in_any_task_of_a_conversation(places, words, place):
     for first in (True, False):
@@ -1421,8 +1421,11 @@ def test_a_typed_command_names_a_place_in_any_task_of_a_conversation(places, wor
     ("打开账户设置", "settings-accounts"), ("open account settings", "settings-accounts"),
     ("打开通知设置", "settings-notifications"), ("打开麦克风隐私设置", "settings-microphone"),
     ("打开语言设置", "settings-language"), ("打开应用设置", "settings-apps"), ("open the proxy settings", "settings-proxy"),
+    ("打开回收站", "recycle-bin"), ("open the Recycle Bin", "recycle-bin"), ("打开个人文件夹", "home-folder"),
+    ("打开文档文件夹", "documents"), ("打开图片文件夹", "pictures"), ("open the Music folder", "music"),
+    ("打开视频文件夹", "videos"), ("打开显示设置", "settings-display"),
 ])
-def test_a_page_that_other_apps_have_too_is_named_only_by_the_first_task(places, words, place):
+def test_a_name_that_something_else_may_have_too_is_a_place_only_in_the_first_task(places, words, place):
     assert typed(words, True).app == f"place:{place}"
     for later in (typed(words), typed(words, False)):  # when it is not known, it is taken as a later one
         assert not is_place(later.app)
@@ -1456,7 +1459,8 @@ def test_no_two_places_have_one_typed_name_and_each_opens_by_both_its_names(plac
             assert seen.setdefault(_name_and_kind(name), key) == key
     # A folder that is called by one bare word needs "folder" too.
     for key in ("downloads", "documents", "pictures", "music", "videos"):
-        assert typed(f"open {PLACES[key].english} folder").app == typed(f"打开{PLACES[key].chinese}").app == f"place:{key}"
+        for words in (f"open {PLACES[key].english} folder", f"打开{PLACES[key].chinese}"):
+            assert typed(words, True).app == f"place:{key}"
 
 
 async def test_a_typed_place_opens_without_the_brain_and_only_where_the_driver_can(monkeypatch, places):
@@ -1494,9 +1498,9 @@ async def test_private_mode_opens_no_typed_place(places):
 
 
 @pytest.mark.parametrize("first", [True, False])
-async def test_only_the_first_task_s_run_opens_a_page_that_other_apps_have_too(monkeypatch, places, first):
+async def test_only_the_first_task_s_run_opens_a_name_that_something_else_may_have_too(monkeypatch, places, first):
     monkeypatch.setattr(sys, "platform", "win32")
-    for words, opens in (("打开账户设置", first), ("打开 Wi-Fi 设置", True)):
+    for words, opens in (("打开账户设置", first), ("打开图片文件夹", first), ("打开 Wi-Fi 设置", True)):
         toolkit, sent = Toolkit(read=FOLDER), []
         agent = agent_with(toolkit, sent, env={}, hints=Hints())
         authorize = authorizing([], words=words)
