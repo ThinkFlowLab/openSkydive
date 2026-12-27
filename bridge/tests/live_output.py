@@ -1,5 +1,6 @@
 """Exercise the hosted runner's output device and restore the initial settings."""
 
+import asyncio
 import os
 import sys
 from datetime import datetime
@@ -32,13 +33,18 @@ def verify(actual: Level, expected: Level) -> None:
     assert abs(actual.percent - expected.percent) <= NEAR
 
 
-async def check_output(device: Sound) -> None:
+async def exercise_commands(device: Sound) -> None:
+    for words, percent, muted in COMMANDS:
+        result = await Told(sound=device).says(words)
+        assert result.kinds[-1] == "done" and not result.planner.queries
+        verify(device.level(), Level(percent, muted))
+
+
+def check_output(device: Sound) -> None:
     before = device.level()
     try:
-        for words, percent, muted in COMMANDS:
-            result = await Told(sound=device).says(words)
-            assert result.kinds[-1] == "done" and not result.planner.queries
-            verify(device.level(), Level(percent, muted))
+        # A timed-out volume write can finish in the executor while the loop shuts down.
+        asyncio.run(exercise_commands(device))
     finally:
         device.set_muted(True)
         device.set_percent(before.percent, device.level().percent)
@@ -48,12 +54,11 @@ async def check_output(device: Sound) -> None:
         verify(device.level(), before)
 
 
-@pytest.mark.asyncio
 @pytest.mark.skipif(
     os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("OSD_OUTPUT_TEST_RUNNER") != "github-hosted",
     reason="requires a disposable hosted runner",
 )
-async def test_hosted_output() -> None:
+def test_hosted_output() -> None:
     device = computer_sound(sys.platform)
     try:
         device.level()
@@ -61,8 +66,8 @@ async def test_hosted_output() -> None:
         if sys.platform != "win32" or str(error) != "Core Audio: 0x80070490":
             raise
         for words, _, _ in COMMANDS:
-            result = await Told(sound=device).says(words)
+            result = asyncio.run(Told(sound=device).says(words))
             assert len(result.planner.queries) == 1
         print("Windows reported no default output. All requests reached the model stand-in.")
         return
-    await check_output(device)
+    check_output(device)

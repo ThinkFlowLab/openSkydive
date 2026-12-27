@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/instant-output.yml
+      - bridge/openskydive_bridge/commands/answers.py
+      - bridge/openskydive_bridge/session.py
       - bridge/openskydive_bridge/commands/sound.py
       - bridge/openskydive_bridge/computer_sound.py
       - bridge/openskydive_bridge/local_agent.py
