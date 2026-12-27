@@ -5026,9 +5026,14 @@ data-chip: Collapse · K1
 - Take over your mouse and keyboard?
 + E1 The keys go to E1, the app in front now.
 
-## ask.presses, panel
+## ask.shortcut, panel
 (as before, but)
 - E1 The keys go to E1, the app in front now.
++ Allow one press of E1 on your keyboard in E1 for “E1”?
+
+## ask.presses, panel
+(as before, but)
+- Allow one press of E1 on your keyboard in E1 for “E1”?
 + E1 E1 E1.
 
 ## ask.pressesAgain, panel
@@ -5407,10 +5412,17 @@ data-chip: Expand · K1
 + title: E1 The keys go to E1, the app in front now.
 + E1 The keys go to E1, the app in front now.
 
-## ask.presses, pill
+## ask.shortcut, pill
 (as before, but)
 - title: E1 The keys go to E1, the app in front now.
 - E1 The keys go to E1, the app in front now.
++ title: Allow one press of E1 on your keyboard in E1 for “E1”?
++ Allow one press of E1 on your keyboard in E1 for “E1”?
+
+## ask.presses, pill
+(as before, but)
+- title: Allow one press of E1 on your keyboard in E1 for “E1”?
+- Allow one press of E1 on your keyboard in E1 for “E1”?
 + title: E1 E1 E1.
 + E1 E1 E1.
 

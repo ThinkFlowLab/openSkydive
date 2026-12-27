@@ -2,7 +2,7 @@
 import pytest
 
 from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE
-from openskydive_bridge import driver_options
+from openskydive_bridge import driver_options, foreground
 from openskydive_bridge.plan_runner import PlanRun
 
 from .test_always_ask import authorizer_for
@@ -44,7 +44,8 @@ def key(text="ctrl+s", **options):
 
 
 @pytest.mark.parametrize("text", ["ctrl+s", "Return", "enter"])
-async def test_checked_final_key_keeps_approval_and_reads_result(text):
+async def test_checked_final_key_keeps_approval_and_reads_result(text, monkeypatch):
+    monkeypatch.setattr(foreground, "shortcut_window", lambda: ("calculator", "1:2"))
     desktop = Screen()
     result = await PlanRun(desktop)(plan(key(text, risky=True)))
     assert result.complete and desktop.fast == [True]

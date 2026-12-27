@@ -160,6 +160,61 @@ def _key_of(call: ast.Call | None) -> ast.expr | None:
     return call.args[0] if call.args else next((given.value for given in call.keywords if given.arg == "key"), None)
 
 
+def _app_call(node: ast.expr) -> bool:
+    match node:
+        case ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"), args=[ast.Constant()], keywords=[]):
+            return True
+    return False
+
+
+def _single_call(code: str) -> ast.Call | None:
+    try:
+        body = ast.parse(code).body
+    except (SyntaxError, ValueError):
+        return None
+    match body:
+        case [ast.Assign(targets=[ast.Name(id=name)], value=value), ast.Expr(value=call)] if _app_call(value):
+            bound = name
+        case [ast.Expr(value=call)]:
+            bound = ""
+        case _:
+            return None
+    match call:
+        case ast.Call(func=ast.Attribute(attr="press_key", value=receiver)) if _shortcut_receiver(receiver, bound):
+            return call
+    return None
+
+
+def _shortcut_receiver(receiver: ast.expr, bound: str) -> bool:
+    if isinstance(receiver, ast.Name):
+        return receiver.id != "computer" and (not bound or bound == receiver.id)
+    return not bound and _app_call(receiver)
+
+
+def app_shortcut(code: str) -> str | None:
+    """A single literal app shortcut that Windows can send within a window."""
+    call = _single_call(code)
+    if not call or len(call.args) > 1:
+        return None
+    if any(k.arg not in {"window", "key", "observe"} or not isinstance(k.value, ast.Constant) for k in call.keywords):
+        return None
+    key = _key_of(call)
+    if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+        return None
+    return key.value if _within_window(key.value) else None
+
+
+def _within_window(text: str) -> bool:
+    try:
+        chord = normalize_chord(text)
+    except ValueError:
+        return False
+    *mods, last = chord.replace("++", "+plus").split("+")
+    if last == "escape" or last == "tab" and "alt" in mods:
+        return False
+    return set(mods) - {"shift"} in ({"ctrl"}, {"alt"})
+
+
 def _given(nodes: list[ast.AST]) -> dict[str, list[ast.expr]]:
     names: dict[str, list[ast.expr]] = {}
     for node in nodes:
