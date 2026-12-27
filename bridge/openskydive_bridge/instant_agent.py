@@ -424,10 +424,10 @@ class InstantAgent:
         return _not_sent(step, why)
 
     async def _dispatch(self, step: InstantStep, on_event: OnEvent, authorize: Authorize,
-                        step_timings: dict[str, float]) -> tuple[StepExecution, bool]:
+                        step_timings: dict[str, float]) -> tuple[StepExecution, str, str]:
         ready = await self._ready(step, authorize)
         if isinstance(ready, str):
-            return StepExecution("not_run", note=ready), False
+            return StepExecution("not_run", note=ready), "not_run", ""
         self._step = step = ready
         execution = await run_step(
             self._desktop_for_the_step(),
@@ -443,8 +443,10 @@ class InstantAgent:
             bridge_owned=step.skip_postwrite_observe,
             failed=step.failed_summary,
         )
-        proved = execution.outcome == "ran" and not execution.is_error and not execution.uncertain and await self._proved()
-        return execution, proved
+        kind, code = _parse_outcome(execution.content)
+        if execution.outcome == "ran" and not execution.is_error and not execution.uncertain and kind == "sent" and await self._proved():
+            kind = "verified"
+        return execution, kind, code
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
         step = self._step
@@ -472,7 +474,7 @@ class InstantAgent:
         try:
             try:
                 async with self._desktop.turn():
-                    execution, proved = await self._dispatch(step, on_event, authorize, step_timings)
+                    execution, kind, code = await self._dispatch(step, on_event, authorize, step_timings)
                     step = self._step
             except WindowNotFound:
                 outcome = "abort"
@@ -511,7 +513,6 @@ class InstantAgent:
                 return self._worker.told(_after_driver_error(step, execution.content))
 
             script_timings = _parse_script_timings(execution.content)
-            kind, code = _parse_outcome(execution.content)
             if kind == "abort":
                 outcome = "abort"
                 abort_code = code or "unknown"
@@ -526,7 +527,7 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 elif self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-            outcome, ended = await self._ended('verified' if proved else kind, execution.content, binding)
+            outcome, ended = await self._ended(kind, execution.content, binding)
             return ended
         finally:
             self._finish_timing(
