@@ -3,6 +3,7 @@ OPENSKYDIVE_OPEN_FIRST=0: the ear names the app, the bridge finds it among the c
 reads it through the model's own checks, and tells the model truthfully that it did."""
 
 import asyncio
+import contextlib
 import json
 import re
 import sys
@@ -1070,6 +1071,28 @@ async def test_only_the_first_look_and_only_a_driver_that_can_is_told_how_long_t
     agent, _ = _spoken(toolkit, [], words)
     await toolkit.call("computer_use", {"title": "Read", "code": look_code("计算器"), real_agent.READ_WITHIN: 1})
     assert real_agent.READ_WITHIN not in toolkit.calls[0]  # the model's own word is dropped
+
+
+async def test_the_first_look_carries_the_time_to_read_and_the_shortcuts_that_ask_and_the_model_can_give_neither(monkeypatch):
+    _driver_reads_within(monkeypatch)
+    words = "打开计算器，算 12*7"
+    toolkit = SlowToolkit()
+    agent, _ = _spoken(toolkit, [], words)
+    authorize = authorizing([], words=words)
+    authorize.not_asked = lambda code: ["ctrl+w"]
+    brain = agent._agent.invoke
+    given = {"title": "Read", "code": look_code("计算器"), real_agent.READ_WITHIN: 1, real_agent.ASK_FIRST: []}
+
+    async def asked(inputs):
+        with contextlib.suppress(asyncio.TimeoutError):  # this toolkit hangs in a call with no time to read
+            await asyncio.wait_for(toolkit.call("computer_use", dict(given)), 0.2)
+        return await brain(inputs)
+
+    agent._agent.invoke = asked
+    await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorize), 5)
+    look, own = toolkit.calls[:2]
+    assert 0 < look[real_agent.READ_WITHIN] <= 400 and look[real_agent.ASK_FIRST] == ["ctrl+w"]
+    assert real_agent.READ_WITHIN not in own and own[real_agent.ASK_FIRST] == ["ctrl+w"]
 
 
 async def test_the_listing_counts_toward_the_limit_and_a_pause_does_not(monkeypatch):

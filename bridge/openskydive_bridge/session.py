@@ -540,7 +540,7 @@ class Session:
             if (
                 isinstance(self._scope, OneApp)
                 or self._private
-                or self._confirm_all
+                or any((self._confirm_all, step.target.mac_rows))
                 or self._mode != "act"
             ):
                 self._instant_cache = None
