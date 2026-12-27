@@ -387,6 +387,14 @@ def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: s
 
     With ``retry`` the first press is tried once more when the driver says that it sent nothing: its first call can come before
     it is ready. Not on Windows, where the permission for the real keyboard ends with the first try."""
+    if chord in ("cmd+[", "cmd+]"):
+        item = "Back" if chord == "cmd+[" else "Forward"
+        window = rest.split(", observe=")[0]
+        return [indent + line for line in [
+            f'{app}.read(view="tree", menu_path=["History"]{window})',
+            f'{app}.element([{{"role":"menuItem", "name":"{item}"}}]{window}).click()',
+            f"print({json.dumps(MARKER_PRESSED)})",
+        ]]
     press = f"{app}.press_key({json.dumps(chord)}{rest})"
     first = [
         "for last in (False, True):",

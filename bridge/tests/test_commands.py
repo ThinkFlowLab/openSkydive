@@ -395,3 +395,18 @@ def test_window_order_controls_reuse(platform, words, order, reuse) -> None:
 def test_window_order_filters_named_accessories(words, titles, name, wanted):
     target = Target("Google Chrome", 7, title=name, visible_count=2, mac_rows=(False, True, True))
     assert sent_windows(words, target, titles) == wanted
+
+
+@pytest.mark.parametrize("cached", [None, (5, 1)])
+@pytest.mark.parametrize("words, label", [("go back", "Back"), ("前进", "Forward")])
+def test_mac_history_uses_the_history_menu_of_the_bound_window(cached, words, label):
+    step = build_step(match(words), target=CHROME, scope=EveryApp(), platform="darwin", cached_binding=cached)
+    events = []
+    app = SimpleNamespace(
+        read=lambda **args: events.append(args),
+        element=lambda path, **args: SimpleNamespace(click=lambda: events.append((path, args))),
+    )
+    computer = SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: listed(CHROME.title))
+    exec(step.code, {"computer": computer})
+    assert events == [{"view": "tree", "menu_path": ["History"], "window": 1},
+                      ([{"role": "menuItem", "name": label}], {"window": 1})]
