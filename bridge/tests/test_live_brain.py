@@ -3556,7 +3556,7 @@ def test_only_the_paste_that_may_have_failed_is_not_made_again(on_linux, first, 
     assert set(b._failed) == {live_brain._action_key({"name": "type", "args": typed[n - 1]}) for n in blocked}
 
 
-@pytest.mark.parametrize("platform, waits", [("darwin", True), ("win32", False)])
+@pytest.mark.parametrize("platform, waits", [("darwin", True), ("win32", True), ("linux", False)])
 @pytest.mark.parametrize("grouped", [False, True])
 def test_enter_after_pasted_lines_waits_for_the_picture_on_a_mac(monkeypatch, platform, waits, grouped):
     typed = {"app": 1, "title": "Write it", "text": "one\ntwo", "element": 4, "enter": True}
@@ -3583,7 +3583,7 @@ def test_enter_is_told_as_not_pressed_whenever_the_paste_was_made(monkeypatch, s
     assert (live_brain.ENTER_LATER in next(s[2] for s in sent() if s[0] == "output")) is told
 
 
-@pytest.mark.parametrize("platform, text, pressed", [("darwin", "one\ntwo", False), ("darwin", "one", True), ("win32", "one\ntwo", True)])
+@pytest.mark.parametrize("platform, text, pressed", [("darwin", "one\ntwo", False), ("darwin", "one", True), ("win32", "one\ntwo", False), ("win32", "one", True)])
 def test_the_record_of_a_paste_says_whether_enter_was_pressed(monkeypatch, platform, text, pressed):
     monkeypatch.setattr(live_brain.sys, "platform", platform)
     call = {"id": "c1", "type": "function", "function": {"name": "computer_use", "arguments": "{}"}}
@@ -5733,6 +5733,6 @@ def test_what_numbers_were_named_is_forgotten_when_the_app_is_opened_in_another_
     b = brain([])
     b._list(ONE)
     b._note_words(67, "Window 4\nTree: diff\n~\t9 tab Export")
-    b._opened["c1"] = "gnome-terminal-server", "Window 9: \"new\" (current); window=9", []
+    b._opened["c1"] = "Terminal", "gnome-terminal-server", "Window 9: \"new\" (current); window=9", []
     b._opened_now("c1", ONE)
     assert 67 not in b._words_now
