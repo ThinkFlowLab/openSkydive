@@ -130,6 +130,28 @@ def test_a_folder_is_found_by_the_title_of_its_window(said, title):
     assert found.name.casefold() in ("下载", "downloads", "报表")  # what the user is told was closed
 
 
+@pytest.mark.parametrize("said, title, app, meant, what", [
+    ("关闭微信窗口", "微信", "WeChat", "WeChat", "meant"), ("close the notes window", "Notes", "Notepad", "Notepad", "meant"),
+    ("关闭微信文件夹", "微信", "WeChat", "WeChat", "one"), ("close the notes folder", "Notes", "Notepad", "Notepad", "one"),
+    ("关闭下载窗口", "下载", "WeChat", "文件资源管理器", "one")])
+def test_a_window_that_may_be_an_apps_is_not_taken_for_a_folder(said, title, app, meant, what):
+    """An app that runs under another name than the user's goes before a folder that happens to have the user's name."""
+    assert folder(said, Explorer({3: title}, others=(app,)), meant).what == what
+
+
+@pytest.mark.parametrize("said", ["close the program manager window", "关闭文件资源管理器"])
+def test_the_desktop_is_no_window_to_close(said):
+    """It belongs to File Explorer. Asked to close, Windows offers to shut down."""
+    assert folder(said, Explorer({})).what != "one"
+
+
+def test_file_explorer_itself_closes_its_only_window(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    found = folder("关闭文件资源管理器", computer := Explorer({3: "下载"}))
+    assert (found.what, found.window, found.name) == ("one", 3, "文件资源管理器")
+    assert close_app.came_of(ran(close_app.close_code(found), computer)) == "closed"  # the desktop stays
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows names its folders")
 def test_a_window_titled_with_its_path_is_found_by_the_name_windows_shows(tmp_path):
     """File Explorer can be set to show the whole path: "D:\\Downloads" is the folder that Windows shows as 下载."""

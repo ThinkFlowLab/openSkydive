@@ -118,7 +118,7 @@ class Found:
     app: str = ""  # its name as this computer shows it
     app_id: int = 0
     window: int = 0
-    folder: str = ""  # the name of the folder it shows, when a folder was named
+    folder: str = ""  # for a window of File Explorer: the folder it shows, or File Explorer's own name when that was said
 
     @property
     def name(self) -> str:
@@ -134,11 +134,14 @@ apps = [a for a in computer.list_apps() if a.is_running]
 def shown(wanted):
     rows = [a for a in apps if any(plain(n) in wanted for n in (a.display_name, *(a.aliases or ())))]
     return sorted({str(a.display_name) for a in rows if not plain(a.display_name).startswith('openskydive')})
+explorer = shown(['explorer'])  # so named in every language
 def windows_of(app):
     for last in (False, True):
         cat = computer.list_windows(app_name=app)
-        if last or (cat.windows and not cat.stop_reasons):
-            return cat
+        # The desktop is File Explorer's too. Asked to close, Windows offers to shut down.
+        rows = [w for w in cat.windows if not (app in explorer and w.title == 'Program Manager')]
+        if last or (rows and not cat.stop_reasons):
+            return rows, not cat.stop_reasons
         time.sleep(0.1)
 def folder_names(title, app):
     # The title is the folder's name or, as a setting of File Explorer, its path. Newer versions put their own name behind it.
@@ -165,17 +168,20 @@ def find():
     if len(said) > 1:
         return ('several', '', 0, 0)
     if said:
-        cat = windows_of(said[0])
-        if len(cat.windows) == 1 and not cat.stop_reasons:
-            return ('one', said[0], cat.windows[0].app_id, cat.windows[0].window_ref)
-        return ('several', said[0], 0, 0)
-    # A folder's window is File Explorer's: "explorer" in every language. Other apps' titles are not looked at: a web page
-    # chooses its own.
+        rows, whole = windows_of(said[0])
+        if len(rows) != 1 or not whole:
+            return ('several', said[0], 0, 0)
+        # File Explorer never runs without the desktop: whether that one window is gone is what counts, as for a folder.
+        return ('one', said[0], rows[0].app_id, rows[0].window_ref, said[0] if said[0] in explorer else '')
+    also = [a for a in shown([meant]) if a not in explorer] if meant else []
+    if also and not any(re.search('文件夹|folder', n) for n in names):  # "微信窗口" is WeChat's, not that of a folder 微信
+        return ('several', '', 0, 0) if len(also) > 1 else ('meant', also[0], 0, 0)
+    # A folder's window is File Explorer's. Other apps' titles are not looked at: a web page chooses its own.
     exact, near, unsure = [], False, False
-    for app in shown(['explorer']) if folders else ():
-        cat = windows_of(app)
-        unsure = unsure or bool(cat.stop_reasons)
-        for row in cat.windows:
+    for app in explorer if folders else ():
+        rows, whole = windows_of(app)
+        unsure = unsure or not whole
+        for row in rows:
             shows = folder_names(str(row.title or ''), app)
             if any(plain(n) in folders for n in shows):
                 exact.append(('one', app, row.app_id, row.window_ref, shows[0]))
