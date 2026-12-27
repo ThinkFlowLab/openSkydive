@@ -6,6 +6,7 @@ import concurrent.futures
 import logging
 import os
 import re
+import sys
 import time
 from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping
@@ -54,6 +55,22 @@ TAKEOVER_TAIL_S = OWN_SLACK + 1.0
 
 # One thread for the reads of the front app a step left (``Authorizer.step_ended``): they stay in order.
 _READS = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="front-app")
+
+
+# What the Windows driver's receipt says of a key it pressed on the person's keyboard for the one window it was meant for,
+# after it checked that this window is in front (driver patch 0069).
+CHECKED_KEYS = "SendInput to the checked window in front"
+
+
+def _without_checked_keys(result: Any) -> Any:
+    """The result without the receipts of such keys: they went to the app the step named, as the gate had read it."""
+    if isinstance(result, dict):
+        if result.get("mechanism") == CHECKED_KEYS and result.get("device") == "keyboard":
+            return None
+        return {name: _without_checked_keys(value) for name, value in result.items()}
+    if isinstance(result, (list, tuple)):
+        return [_without_checked_keys(value) for value in result]
+    return result
 
 
 def _cancelling() -> bool:
@@ -684,6 +701,9 @@ class Authorizer:
                 return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat,
                                            preview=preview, screen_text=screen_text, target=target, quick=quick,
                                            names=names)
+        if sys.platform == "win32" and not bridge_owned and presses_keys(code):
+            # The driver presses a Windows app's keys on the real keyboard only while that app, not the bar, is in front.
+            await self._bar_let_go()
         await self._make_way(code, taking_over or continuing, repeat)
         if note := self.before_dispatch():
             return note
@@ -1178,7 +1198,7 @@ class Authorizer:
             self._may_still_send = True
             return
         used = kind == "tool_result" and used_global_input(data.get("result"))
-        if used and code is None:
+        if used and code is None and used_global_input(_without_checked_keys(data.get("result"))):
             self._used_unannounced()
         self._noted_now()  # an earlier read still going is applied first, in order
         if code is not None:  # a step the gate missed may have left the user's own choice in front: not noted

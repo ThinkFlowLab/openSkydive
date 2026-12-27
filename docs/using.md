@@ -300,4 +300,6 @@ On Windows, Chrome and Edge show a small window of their own after `bookmark thi
 
 On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window comes to the front just before it is sent, nothing is pressed and the request goes to the model. openSkydive allows exactly that shortcut for that one step, outside the step's code, so a step that a model writes cannot ask for it. In Private mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` these requests go to the model.
 
+A Windows app such as Calculator does not take Enter, Esc, the arrow keys or shortcuts that are sent to its window either. When a step of the agent presses one there while the app is in front, it goes through the real keyboard in the same way, in Private mode too: it is pressed once, after a last look that the app is still in front. Letters and digits are still sent to the window, and so is every key with `OPENSKYDIVE_BACKGROUND_INPUT=1`.
+
 Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. In Guide it presses nothing and tells you which keys to press. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

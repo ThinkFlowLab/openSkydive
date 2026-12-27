@@ -174,6 +174,9 @@ Each patch's note says what it does in full. In short:
 - `0068-keep-the-text-of-a-paste-out-of-the-clipboard-history-on-windows.patch`: on Windows the driver's own text is on the
   clipboard for the moment of a paste. It is marked, so that Windows keeps it out of the clipboard history and of the person's
   other devices.
+- `0069-press-keys-in-a-windows-app-in-front-on-windows.patch`: a Windows app such as Calculator does nothing with the messages
+  of Enter, Escape and other keys that write no character. While such an app is in front, the driver presses them on the real
+  keyboard, and looks just before that the app is still in front; otherwise nothing is sent.
 
 ## Adding a patch
 

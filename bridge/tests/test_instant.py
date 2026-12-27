@@ -339,7 +339,7 @@ def test_private_mode_uses_no_real_keys_and_leaves_it_to_the_agent_on_windows():
     assert step is not None and 'computer.app("Google Chrome")' in step.code and not step.real_keys
 
 
-REFUSED = "real keys go only to a browser window that is in front; the key was not sent\nEffect: none"
+REFUSED = "real keys go only to a browser or a Windows app that is in front; the key was not sent\nEffect: none"
 
 
 @pytest.mark.asyncio

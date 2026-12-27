@@ -79,3 +79,53 @@ async def test_keys_wait_for_the_bar_to_give_the_keyboard_back(spoken_yes):
 
 async def test_keys_run_where_nothing_can_tell_what_is_in_front():
     assert await asyncio.wait_for(typing_step(Desk(), spoken_yes=False, gives_back_after=None, readable=False), 5) is None
+
+
+# The driver presses a key on the person's keyboard for a Windows app in front, such as Calculator (driver patch 0069).
+PRESS = ("Press Enter", 'computer.app("Calculator").press_key("Return", window=1)')
+CHECKED = {"stage": "input", "device": "keyboard", "transport": "globalHID", "state": "invoked",
+           "mechanism": "SendInput to the checked window in front"}
+PLAIN = {**CHECKED, "mechanism": "SendInput"}
+
+
+def on_windows(desk, monkeypatch, platform="win32"):
+    monkeypatch.setattr(authorizer_module.sys, "platform", platform)
+    confirmations = Confirmations()
+    run = Run("t1", lambda event: None)
+    arbiter = Arbiter(lambda: confirmations.waiting)
+    arbiter.begin(run.say)
+    return Authorizer(run, Gate("act", EveryApp()), confirmations, arbiter, on_refused=lambda title, code: None,
+                      bar_in_front=desk.bar_in_front)
+
+
+@pytest.mark.parametrize("platform, front", [("win32", WORD), ("linux", BAR)])
+async def test_a_key_for_an_app_waits_on_windows_until_the_bar_gives_the_keyboard_back(monkeypatch, platform, front):
+    """The driver can press it for the window in front only, and that is the bar right after a command typed there."""
+    desk = Desk()
+    desk.front, desk.gives_back_after = BAR, 1
+    assert await asyncio.wait_for(on_windows(desk, monkeypatch, platform)(*PRESS), 5) is None
+    assert desk.front == front
+
+
+async def test_a_key_for_an_app_is_still_sent_while_the_person_types_in_the_bar(monkeypatch):
+    """It goes to the app's own window as messages then, never into the bar."""
+    desk = Desk()
+    desk.front = BAR
+    assert await asyncio.wait_for(on_windows(desk, monkeypatch)(*PRESS), 5) is None
+
+
+@pytest.mark.parametrize("result, missed", [
+    ({"impact": {"effects": [CHECKED]}}, False),
+    ([{"effects": [CHECKED, CHECKED]}, {"effects": [{**PLAIN, "transport": "windowMessage"}]}], False),
+    ({"effects": [{**CHECKED, "state": "possible"}]}, False),
+    ({"effects": [PLAIN]}, True),
+    ({"effects": [CHECKED, PLAIN]}, True),
+    ({"effects": [{**CHECKED, "device": "mouse"}]}, True),
+    ([{"effects": [CHECKED]}, "A desktop input event was sent."], True),
+    ("SendInput to the checked window in front. A desktop input event was sent.", True),
+])
+async def test_only_a_key_the_driver_checked_the_window_for_is_no_missed_takeover(monkeypatch, result, missed):
+    authorize = on_windows(Desk(), monkeypatch)
+    assert await authorize(*PRESS) is None
+    authorize.step_ended("tool_result", {"result": result})
+    assert authorize._missed is missed  # noqa: SLF001 - every later input step is asked about as taking over
