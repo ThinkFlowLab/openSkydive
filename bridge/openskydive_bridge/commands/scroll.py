@@ -2,9 +2,7 @@
 
 from .shortcut import Shortcut, Wheel, sentence
 
-# One page of the driver is the height of the window on macOS, its tabs and address bar included, and what is seen of the page on
-# Windows. Both amounts leave some of the old view in sight. On Windows the driver loses turns when it is to do many in a row.
-_PAGE = {"darwin": 0.65, "win32": 0.9}
+_PAGE = {"darwin": 0.65, "win32": 0.9}  # Mac page height includes the browser bars.
 _LITTLE = {"darwin": 0.25, "win32": 0.3}
 _FARTHER_THAN_ANY_PAGE = 10_000  # the driver counts in 32 bits: a window of 2000 px could turn a million
 
