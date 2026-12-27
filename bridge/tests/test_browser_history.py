@@ -149,3 +149,14 @@ def test_history_accepts_driver_quoted_and_plain_shortcuts(key: str, private: bo
 @pytest.mark.parametrize("key", ['"⌘;" trailing', '"⌘;', '⌘;"', '"⌘;A"', '"⌘;" and delete', '"⇧⌘;"'])
 def test_unrecognized_menu_shortcuts_refuse_input(key: str) -> None:
     assert not performed("前进", MENU.replace("⌘Ä", key), False, False)
+
+
+@pytest.mark.parametrize("heading", ["Menu source 3", "Popup source 3", "Application content source 3", "Interface source 3",
+                                     "Menu for window=1", "Popup for window=1", "Content for window=1", "Window 3"])
+@pytest.mark.parametrize("flag", ["current", "reports input"])
+@pytest.mark.parametrize("private", [False, True])
+def test_other_input_sources_cannot_receive_a_history_click(heading: str, flag: str, private: bool) -> None:
+    active = f'{heading}: "Other" ({flag}, not expanded)'
+    assert not performed("go back", active + "\n" + MENU, private, True)
+    passive = f'{heading}: "{flag}" (outside read scope)'
+    assert performed("go back", passive + "\n" + MENU, private, True) == [(2, 1)]
