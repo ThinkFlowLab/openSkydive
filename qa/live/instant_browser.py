@@ -20,7 +20,7 @@ from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
     model = ScriptedModel([])
-    os.environ.update(model.env | {VARIABLE: str(out / "logs")})  # the bridge's own account of each command
+    os.environ.update(model.env | {"OPENSKYDIVE_WEATHER": "met.no", VARIABLE: str(out / "logs")})
     clock = Clock(time.monotonic, time.sleep)
     film, opened = Film(ImageGrab.grab, FILM_EVERY_S), [model]
     film.start()
