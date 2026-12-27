@@ -1,0 +1,208 @@
+use std::sync::Mutex;
+
+use x11rb::connection::Connection;
+use x11rb::errors::{ReplyError, ReplyOrIdError};
+use x11rb::protocol::xproto::{
+    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt, EventMask, Window,
+};
+use x11rb::protocol::Event;
+use x11rb::rust_connection::RustConnection;
+
+use crate::doctor::{linux_session, LinuxSession};
+
+type Owner = (Window, u32);
+// A click can give the bar focus before the shell requests the previous window.
+static LAST: Mutex<Option<Owner>> = Mutex::new(None);
+const ASKED_BY_THE_PERSON: u32 = 2;
+
+fn can_return(saved: Owner, pid: Option<u32>, hidden: bool, on: Option<u32>, shown: Option<u32>) -> bool {
+    pid == Some(saved.1) && !hidden && (on.is_none() || on == Some(u32::MAX) || on == shown)
+}
+
+fn from_bar(last: Option<Owner>, saved: Owner, active: Option<u32>) -> bool {
+    last == Some(saved) && active == Some(std::process::id())
+}
+
+x11rb::atom_manager! {
+    Atoms: AtomsCookie {
+        _NET_ACTIVE_WINDOW, _NET_CURRENT_DESKTOP, _NET_WM_DESKTOP, _NET_WM_PID, _NET_WM_STATE, _NET_WM_STATE_HIDDEN,
+    }
+}
+
+struct Screen {
+    connection: RustConnection,
+    root: Window,
+    atoms: Atoms,
+}
+
+impl Screen {
+    fn open() -> Result<Self, Box<dyn std::error::Error>> {
+        let (connection, number) = x11rb::connect(None)?;
+        let root = connection.setup().roots[number].root;
+        let atoms = Atoms::new(&connection)?.reply()?;
+        Ok(Self {
+            connection,
+            root,
+            atoms,
+        })
+    }
+
+    fn numbers(&self, window: Window, property: u32) -> Result<Vec<u32>, ReplyError> {
+        let found = self
+            .connection
+            .get_property(false, window, property, AtomEnum::ANY, 0, 1024)?
+            .reply()?;
+        Ok(found.value32().map(Iterator::collect).unwrap_or_default())
+    }
+
+    fn pid(&self, window: Window) -> Result<Option<u32>, ReplyError> {
+        Ok(self
+            .numbers(window, self.atoms._NET_WM_PID)?
+            .first()
+            .copied()
+            .filter(|pid| *pid != 0))
+    }
+
+    fn active(&self) -> Result<Option<Owner>, ReplyError> {
+        let active = self.numbers(self.root, self.atoms._NET_ACTIVE_WINDOW)?;
+        let Some(&window) = active.first().filter(|&&id| id != 0) else {
+            return Ok(None);
+        };
+        Ok(self.pid(window)?.map(|pid| (window, pid)))
+    }
+
+    fn watch(&self) -> Result<(), ReplyOrIdError> {
+        let changes = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+        self.connection.change_window_attributes(self.root, &changes)?.check()?;
+        loop {
+            let active = self.active().unwrap_or_else(|error| {
+                eprintln!("openSkydive: cannot read the active window: {error}");
+                None
+            });
+            if !matches!(active, Some((_, pid)) if pid == std::process::id()) {
+                *LAST.lock().unwrap() = active;
+            }
+            while !matches!(self.connection.wait_for_event()?, Event::PropertyNotify(change) if change.atom == self.atoms._NET_ACTIVE_WINDOW)
+            {
+            }
+        }
+    }
+
+    fn activate(&self, saved: Owner) -> Result<bool, ReplyError> {
+        let window = saved.0;
+        let state = self.numbers(window, self.atoms._NET_WM_STATE)?;
+        let on = self.numbers(window, self.atoms._NET_WM_DESKTOP)?;
+        let shown = self.numbers(self.root, self.atoms._NET_CURRENT_DESKTOP)?;
+        let hidden = state.contains(&self.atoms._NET_WM_STATE_HIDDEN);
+        if !can_return(
+            saved,
+            self.pid(window)?,
+            hidden,
+            on.first().copied(),
+            shown.first().copied(),
+        ) {
+            return Ok(false);
+        }
+        let current = self.active()?;
+        if current == Some(saved) {
+            return Ok(true);
+        }
+        if !from_bar(*LAST.lock().unwrap(), saved, current.map(|(_, pid)| pid)) {
+            return Ok(false);
+        }
+        let request = ClientMessageEvent::new(
+            32,
+            window,
+            self.atoms._NET_ACTIVE_WINDOW,
+            [ASKED_BY_THE_PERSON, x11rb::CURRENT_TIME, 0, 0, 0],
+        );
+        let to_the_manager = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        self.connection
+            .send_event(false, self.root, to_the_manager, request)?
+            .check()?;
+        Ok(true)
+    }
+}
+
+fn on_x11() -> bool {
+    let var = |name: &str| std::env::var(name).ok();
+    let (session, wayland, display) = (var("XDG_SESSION_TYPE"), var("WAYLAND_DISPLAY"), var("DISPLAY"));
+    matches!(
+        linux_session(session.as_deref(), wayland.as_deref(), display.as_deref()),
+        LinuxSession::X11
+    )
+}
+
+fn keep_last() {
+    let watched = Screen::open().and_then(|screen| Ok(screen.watch()?));
+    *LAST.lock().unwrap() = None;
+    if let Err(error) = watched {
+        eprintln!("openSkydive: cannot tell which app has the keyboard: {error}");
+    }
+}
+
+pub fn watch() {
+    if on_x11() {
+        std::thread::spawn(keep_last);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct System;
+
+impl super::FrontApp for System {
+    type Handle = Owner;
+
+    fn frontmost(&self) -> Option<Owner> {
+        *LAST.lock().unwrap()
+    }
+
+    fn activate(&self, saved: Owner) -> bool {
+        Screen::open()
+            .and_then(|screen| Ok(screen.activate(saved)?))
+            .unwrap_or_else(|error| {
+                eprintln!("openSkydive: cannot return focus on X11: {error}");
+                false
+            })
+    }
+
+    fn name(&self, _: Owner) -> Option<String> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_visible_window_of_the_remembered_process_can_return() {
+        let saved = (42, 17);
+        for (on, shown, here) in [
+            (Some(0), Some(0), true),
+            (Some(1), Some(0), false),
+            (Some(u32::MAX), Some(3), true),
+            (None, Some(3), true),
+            (Some(1), None, false),
+        ] {
+            for pid in [Some(17), Some(29), None] {
+                for hidden in [true, false] {
+                    assert_eq!(
+                        can_return(saved, pid, hidden, on, shown),
+                        here && pid == Some(17) && !hidden
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_bar_cannot_restore_an_outdated_window_or_interrupt_another_app() {
+        let saved = (42, 17);
+        assert!(from_bar(Some(saved), saved, Some(std::process::id())));
+        assert!(!from_bar(None, saved, Some(std::process::id())));
+        assert!(!from_bar(Some((43, 17)), saved, Some(std::process::id())));
+        assert!(!from_bar(Some(saved), saved, Some(17)));
+        assert!(!from_bar(Some(saved), saved, None));
+    }
+}

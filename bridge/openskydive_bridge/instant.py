@@ -1430,6 +1430,24 @@ def _linux_program(pid: int) -> str | None:
         return None
 
 
+def _active_x11_window(display: x11.Display, local_host: str) -> Target | None:
+    active = display.cardinals(display.root, "_NET_ACTIVE_WINDOW")
+    if not active or not active[0]:
+        return None
+    win_id = int(active[0])
+    machine = display.text(win_id, "WM_CLIENT_MACHINE")
+    if machine is not None and _short_host(machine) != local_host:
+        return None
+    pids = display.cardinals(win_id, "_NET_WM_PID")
+    if not pids or not (0 < pids[0] < 2 ** 31):
+        return None
+    name = _linux_program(int(pids[0]))
+    if name is None:
+        return None
+    return Target(app=name, window=win_id, title="".join(display.texts(win_id, "_NET_WM_NAME")).strip() or None,
+                  program=next(reversed(display.texts(win_id, "WM_CLASS")), None))
+
+
 def _linux_target_reader() -> TargetReader | None:
     display = x11.open_display()
     if display is None:
@@ -1445,21 +1463,12 @@ def _linux_target_reader() -> TargetReader | None:
 
     def read() -> Target | None:
         try:
-            active = display.cardinals(display.root, "_NET_ACTIVE_WINDOW")
-            if not active or not active[0]:
-                return None
-            win_id = int(active[0])
-            machine = display.text(win_id, "WM_CLIENT_MACHINE")
-            if machine is not None and _short_host(machine) != local_host:
-                return None
-            pids = display.cardinals(win_id, "_NET_WM_PID")
-            if not pids or not (0 < pids[0] < 2 ** 31):
-                return None
-            name = _linux_program(int(pids[0]))
-            if name is None or name.casefold() == OWN_PROGRAM:
-                return None
-            return Target(app=name, window=win_id, title="".join(display.texts(win_id, "_NET_WM_NAME")).strip() or None,
-                          program=next(reversed(display.texts(win_id, "WM_CLASS")), None))
+            target = _active_x11_window(display, local_host)
+            if target and target.app.casefold() == OWN_PROGRAM:
+                if not display.wait_for_switch(int(target.window), 0.2):
+                    return None
+                target = _active_x11_window(display, local_host)
+            return target if target and target.app.casefold() != OWN_PROGRAM else None
         except (OSError, ValueError):
             return None
 

@@ -109,6 +109,8 @@ def load() -> ctypes.CDLL:
         ctypes.POINTER(ctypes.c_int)] * 4 + [ctypes.POINTER(ctypes.c_uint)]
     lib.XQueryExtension.restype = ctypes.c_int
     lib.XQueryExtension.argtypes = [ctypes.c_void_p, ctypes.c_char_p] + [ctypes.POINTER(ctypes.c_int)] * 3
+    lib.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+    lib.XSelectInput.restype = ctypes.c_int
     lib.XConnectionNumber.restype = ctypes.c_int
     lib.XConnectionNumber.argtypes = [ctypes.c_void_p]
     lib.XPending.restype = ctypes.c_int
@@ -224,6 +226,31 @@ class Display:
             return None
         _, count, raw = found
         return list((ctypes.c_ulong * count).from_buffer_copy(raw))
+
+    def wait_for_switch(self, window: int, seconds: float) -> bool:
+        """Observe changes on this property reader's private connection while the bar gives up focus."""
+        end = time.monotonic() + seconds
+        with _lock:
+            fd = self._lib.XConnectionNumber(self._display)
+            self._lib.XSelectInput(self._display, self.root, 1 << 22)  # PropertyChangeMask
+        try:
+            while time.monotonic() < end:
+                active = self.cardinals(self.root, "_NET_ACTIVE_WINDOW")
+                if active != [window]:
+                    return True
+                with _lock:
+                    if self._lib.XPending(self._display):
+                        self._lib.XNextEvent(self._display, ctypes.byref(_Event()))
+                        continue
+                remaining = end - time.monotonic()
+                if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                    return False
+            return False
+        finally:
+            with _lock:
+                if not lost(self._display):
+                    self._lib.XSelectInput(self._display, self.root, 0)
+                    self._lib.XSync(self._display, 1)
 
     def text(self, window: int, name: str) -> str | None:
         """An 8-bit property (STRING, UTF8_STRING) as text, or None when the window has none."""

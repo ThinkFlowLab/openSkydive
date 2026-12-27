@@ -142,6 +142,9 @@ class Display:
         self._of = {"_NET_SUPPORTED": [5], "_NET_ACTIVE_WINDOW": [9], "_NET_WM_PID": [42], "WM_CLASS": ["google-chrome", "Google-chrome"],
                     "_NET_WM_NAME": [HI], **changed}
 
+    def wait_for_switch(self, window: int, seconds: float) -> bool:
+        return False
+
     def atom(self, name: str) -> int:
         return 5
 
@@ -170,6 +173,31 @@ def test_the_window_in_front_comes_with_its_class_and_title(monkeypatch):
 def test_what_the_window_does_not_say_is_unknown(monkeypatch, changed, class_and_title):
     target = in_front(monkeypatch, "chrome", **changed)
     assert (target.program, target.title) == class_and_title
+
+
+@pytest.mark.parametrize("pid, told", ((0, False), (1, True), (2 ** 31 - 1, True), (2 ** 31, False)))
+def test_a_number_that_can_be_no_process_is_no_program(monkeypatch, pid, told):
+    monkeypatch.setattr(x11, "open_display", lambda: Display(_NET_WM_PID=[pid]))
+    monkeypatch.setattr(instant, "_linux_program", lambda pid: "chrome")
+    assert (instant.desktop_target_reader("linux", None)() is not None) is told
+
+
+@pytest.mark.parametrize("pid", [42, 7, 0, None])
+def test_the_bar_returns_the_keyboard_once(monkeypatch, pid: int | None) -> None:
+    display = Display(_NET_WM_PID=[7], _NET_ACTIVE_WINDOW=[21])
+    waits = []
+
+    def switch(window: int, seconds: float) -> bool:
+        assert window == 21 and 0 < seconds < session_mod.TARGET_READ_TIMEOUT_S
+        waits.append(window)
+        display._of.update(_NET_WM_PID=[pid], _NET_ACTIVE_WINDOW=[9])
+        return pid is not None
+
+    monkeypatch.setattr(display, "wait_for_switch", switch)
+    monkeypatch.setattr(x11, "open_display", lambda: display)
+    monkeypatch.setattr(instant, "_linux_program", {7: "openskydive", 42: "chrome"}.get)
+    assert instant.desktop_target_reader("linux", None)() == (CHROME if pid == 42 else None)
+    assert waits == [21]
 
 
 @pytest.mark.parametrize("program, changed", (

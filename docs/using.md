@@ -305,8 +305,8 @@ that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark th
 you typed in a form.
 
 On Linux, instant browser commands require X11 and a window title the driver can match. Scrolling goes to the model.
-The model also receives the request in Private mode, when the bar has keyboard focus or when the driver cannot
-identify the window. Background mode asks before sending the keys.
+After you type a command, the bar requests focus for the last active window on this workspace. The window must still be visible and belong to the same process.
+The model receives the request in Private mode or when openSkydive cannot identify the active window. Background mode asks before sending the keys.
 
 For scrolling on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. If the page stays still, openSkydive tries the middle once. It skips that turn when it detects a focused number field. A wheel turn could change its value.
 openSkydive compares pictures of the window on your computer to check for movement. A playing video can look like scrolling.
