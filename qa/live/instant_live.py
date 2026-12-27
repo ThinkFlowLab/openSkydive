@@ -138,7 +138,7 @@ class Session:
                 asks = asks and event["type"] != "confirm"
         return "nothing within the time", ""
 
-    def settled(self, step: Step, before: Window, look: Callable[[], Seen]) -> list[str]:
+    def settled(self, step: Step, before: Window, look: Callable[[], Seen]) -> tuple[Seen, list[str]]:
         changes = step.change is not nothing
         deadline = self.clock.now() + (CHANGES_WITHIN_S if changes else STAYS_FOR_S)
         seen = look()
@@ -149,8 +149,8 @@ class Session:
             found = faults(step, self._first, before, seen)
         if not found and seen.window.front.scroll != before.front.scroll:
             seen = self._after_scroll(seen, look)
-            return faults(step, self._first, before, seen)
-        return found
+            found = faults(step, self._first, before, seen)
+        return seen, found
 
     def _after_scroll(self, seen: Seen, look: Callable[[], Seen]) -> Seen:
         deadline = self.clock.now() + CHANGES_WITHIN_S
@@ -178,13 +178,21 @@ class Session:
         if step.opens_a_bubble and self.closes_small_windows:
             self.browser.back_to_the_page()
 
-        def look() -> Seen:
-            return Seen(self.browser.window(), ending, len(self.model.requests) - asked, self.browser.others() != others)
+        changed: set[str] = set()
 
-        found = self.settled(step, before, look)
+        def look() -> Seen:
+            window = self.browser.window()
+            if self.browser.others() != others:
+                changed.add("another window changed")
+            if step.keyboard_in and window.front.values != before.front.values:
+                changed.add("a control value changed")
+            return Seen(window, ending, len(self.model.requests) - asked, "another window changed" in changed)
+
+        seen, found = self.settled(step, before, look)
+        found.extend(sorted(changed.difference(found)))
         self._last = step.words, summary
         return {"words": step.words, "keyboard_in": step.keyboard_in, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
-                "model_calls": len(self.model.requests) - asked, "front": asdict(self.browser.window().front)}
+                "model_calls": seen.model_calls, "front": asdict(seen.window.front)}
 
 
 def told(number: int, row: dict) -> str:
