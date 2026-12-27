@@ -9,9 +9,10 @@ from tests.test_instant import _wait_for
 from tests.test_local_answers import Told
 
 from openskydive_bridge import computer_browser
+from openskydive_bridge.arbiter import Arbiter
 from openskydive_bridge.commands.websites import SITES
 from openskydive_bridge.instant import website
-from openskydive_bridge.local_agent import BrowserAgent
+from openskydive_bridge.local_agent import BrowserAgent, CommandPreview
 from openskydive_bridge.messages import Message
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import OneApp
@@ -186,7 +187,7 @@ async def test_permission_and_scope_are_checked_before_sending_a_search(decision
         allowed = False
         return None
 
-    agent = BrowserAgent(page, lambda url: pytest.fail("opened a page"), lambda: allowed, "act")
+    agent = BrowserAgent(page, lambda url: pytest.fail("opened a page"), lambda: allowed, CommandPreview("act", Arbiter().admit))
     result = await agent.run("", "", lambda kind, event: pytest.fail("acted"), authorize)
     assert result == ("declined" if decision == "deny" else Message("done.interrupted"))
 

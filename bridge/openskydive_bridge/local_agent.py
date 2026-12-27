@@ -3,6 +3,7 @@
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import ParamSpec, TypeVar
 
 from .agent_port import Authorize, OnEvent
@@ -106,17 +107,33 @@ class SoundAgent(LocalAgent):
         return None
 
 
+@dataclass(frozen=True)
+class CommandPreview:
+    mode: str
+    admit: Callable[[], Awaitable[None]]
+
+    async def before(self, title: Message, chinese: bool) -> Message | None:
+        await self.admit()
+        match self.mode:
+            case "guide":
+                return title
+            case "dry":
+                dry = Message("done.dryRun", title=title)
+                return dry.worded(f"预览完成：{title}（未执行）。") if chinese else dry
+            case "act":
+                return None
+            case _:
+                return Message("done.interrupted")
+
+
 class BrowserAgent(LocalAgent):
-    def __init__(self, page: Page, opener: Callable[[str], bool], allowed: Callable[[], bool], mode: str) -> None:
-        self._page, self._open, self._allowed, self._mode = page, opener, allowed, mode
+    def __init__(self, page: Page, opener: Callable[[str], bool], allowed: Callable[[], bool], preview: CommandPreview) -> None:
+        self._page, self._open, self._allowed, self._preview = page, opener, allowed, preview
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         page = self._page
-        if self._mode == "guide":
-            return page.title
-        if self._mode == "dry":
-            dry = Message("done.dryRun", title=page.title)
-            return dry.worded(f"预览完成：{page.title}（未执行）。") if page.chinese else dry
+        if (preview := await self._preview.before(page.title, page.chinese)) is not None:
+            return preview
         if (note := await authorize(str(page.title), "")) is not None:
             return note
         if not self._allowed():

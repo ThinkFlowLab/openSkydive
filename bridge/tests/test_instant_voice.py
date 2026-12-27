@@ -262,3 +262,30 @@ async def test_voice_pause_before_sound(words: str, decision: str, mode: str) ->
         assert not app.of("task_model")
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("decision", ["stop", "resume"])
+@pytest.mark.parametrize("mode", ["act", "guide", "dry"])
+@pytest.mark.parametrize("words", ["open example.com"])
+async def test_pause_other_local_commands(words: str, decision: str, mode: str) -> None:
+    app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
+    effect = Mock(return_value=True)
+    app.session.use_browser(effect)
+    try:
+        await app.voice_on()
+        await app.speak(words)
+        await app.backend.says(call("start_task", text=words), LiveEvent("turn_done"))
+        await app.speak("停")
+        await app.backend.says(call("pause"), LiveEvent("turn_done"))
+        await app.send("start", task="t1", text=words, mode=mode)
+        await asyncio.sleep(0)
+        assert app.of("paused") and not app.of("done") and not effect.called and not said(app)
+        await app.send(decision, task="t1")
+        if decision == "resume":
+            await until(lambda: app.of("done"))
+            assert effect.call_count == int(mode == "act")
+        else:
+            assert app.of("stopped") and not app.of("done") and not effect.called and not said(app)
+        assert not app.of("task_model")
+    finally:
+        await app.session.close()

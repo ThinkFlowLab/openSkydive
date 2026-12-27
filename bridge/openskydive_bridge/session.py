@@ -39,7 +39,7 @@ from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands.sound import Level, NoSound, Sound
-from .local_agent import BrowserAgent, LocalAgent, SoundAgent
+from .local_agent import BrowserAgent, CommandPreview, LocalAgent, SoundAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -473,8 +473,11 @@ class Session:
         if page is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, BrowserAgent(page, self._open_page, self._local_change_allowed, self._mode))
+        await self._run_local(command, BrowserAgent(page, self._open_page, self._local_change_allowed, self._preview()))
         return True
+
+    def _preview(self) -> CommandPreview:
+        return CommandPreview(self._mode, self._arbiter.admit)
 
     def use_output(self, output: Callable[[], Sound] | None) -> None:
         if self._answers:
