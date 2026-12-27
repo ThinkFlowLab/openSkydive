@@ -423,14 +423,14 @@ def test_a_thread_that_windows_had_started_already_is_not_ended(monkeypatch):
     assert WindowsSound().level() == Level(42, True) and audio.events == CLOSED[:3]
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("level", [100, 65])
-async def test_an_ignored_or_inaccurate_volume_write_never_unmutes(level: int) -> None:
+@pytest.mark.parametrize("level", [100, 65, 13, 12])
+async def test_an_output_must_be_within_two_points_before_unmuting(level: int) -> None:
     sound = FakeSound(100, True)
     def drift(wanted: int, now: int) -> None:
         sound.now = Level(level, True)
     sound.set_percent = drift
     told = await Told(sound=sound).says("volume to 10")
-    assert sound.now.muted and "failed" in told.kinds and not told.planner.queries
+    assert sound.now.muted == ("failed" in told.kinds) == (level > 12) and not told.planner.queries
 
 
 @pytest.mark.asyncio

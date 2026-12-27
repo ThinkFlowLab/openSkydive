@@ -77,9 +77,8 @@ class SoundAgent(LocalAgent):
         if (wanted := self._change.wants(self._heard, before)) is None:
             raise NoSound("no such level")
         on_event("acted", {})
-        if wanted.percent != before.percent:
-            if (note := await self._set_level(before, wanted, epoch, authorize)) is not None:
-                return note
+        if (note := await self._set_level(before, wanted, epoch, authorize)) is not None:
+            return note
         if wanted.muted != before.muted:
             await _in_time(self._sound.set_muted, wanted.muted)
         now = await _in_time(self._sound.level)
@@ -90,6 +89,8 @@ class SoundAgent(LocalAgent):
         return done
 
     async def _set_level(self, before: Level, wanted: Level, epoch: int, authorize: Authorize) -> str | None:
+        if wanted.percent == before.percent:
+            return None
         await _in_time(self._sound.set_percent, wanted.percent, before.percent)
         if wanted.muted == before.muted:
             return None
