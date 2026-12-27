@@ -36,6 +36,7 @@ class RunPlanTool(Tool):
         self._not_in_front = not_in_front  # what the model is told when the plan's app stayed behind (Authorizer)
 
     async def invoke(self, inputs, **kwargs):
+        self._not_in_front()  # of a step before this plan that never gave its result
         try:
             outcome = await PlanRun(self._desktop(), watch=self._watch(), frames=self._frames(),
                                     state=self._state)(inputs)

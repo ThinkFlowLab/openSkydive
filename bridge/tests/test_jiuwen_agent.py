@@ -1317,7 +1317,8 @@ async def test_a_plans_report_says_that_its_app_stayed_behind(needs_computer_use
     from openskydive_bridge.plan_runner import PlanState
     from .test_plan_runner import Calculator
 
-    tool = RunPlanTool(lambda: Calculator(), PlanState(), not_in_front=lambda: "It stayed behind.")
+    said = ["It stayed behind.", "Of a step cut off before."]
+    tool = RunPlanTool(lambda: Calculator(), PlanState(), not_in_front=said.pop)
     done = await tool.invoke({"app": "Calculator", "steps": [_press(9, "7")]})
     assert done.success and done.data["content"].startswith("It stayed behind.\n\n")
 

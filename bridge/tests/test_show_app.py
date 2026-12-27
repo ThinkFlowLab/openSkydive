@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge import foreground
-from openskydive_bridge.arbiter import Arbiter
+from openskydive_bridge.arbiter import Action, Arbiter, Signal
 from openskydive_bridge.authorizer import Authorizer
 from openskydive_bridge.confirmation import Confirmations
 from openskydive_bridge.foreground import MacShow, WindowsShow, pick_window, running_bundle
@@ -182,8 +182,6 @@ async def test_paused_by_your_hands_your_focus_is_left_alone():
 
 
 def pause_signal():
-    from openskydive_bridge.arbiter import Action, Signal
-
     return Signal("button", Action.PAUSE, 1, "Paused")
 
 
@@ -827,8 +825,10 @@ async def test_in_background_mode_a_number_is_not_looked_up():
     assert listing.codes == [] and authorize.not_in_front() is None
 
 
-async def test_paused_while_the_number_is_looked_up_nothing_is_brought_forward_and_the_step_does_not_run():
-    show, asked, answer = Shown(), asyncio.Event(), asyncio.Event()
+@pytest.mark.parametrize("bound", ["0", "'Notes'"])
+@pytest.mark.parametrize("held", ["pause", "pause and resume", "stop", "new instruction"])
+async def test_held_while_the_app_is_looked_up_nothing_more_is_brought_forward_and_the_step_does_not_run(bound, held):
+    show, asked, answer = Shown(False), asyncio.Event(), asyncio.Event()
 
     async def look(code):
         asked.set()
@@ -836,10 +836,90 @@ async def test_paused_while_the_number_is_looked_up_nothing_is_brought_forward_a
         return Reply(True, APPS)
 
     authorize = looking(show, look)
-    step = asyncio.create_task(authorize("Read", "computer.app(0).read()"))
+    step = asyncio.create_task(authorize("Read", f"computer.app({bound}).read()"))
     await asyncio.wait_for(asked.wait(), 2)
-    authorize.paused(by_your_input=False)
-    authorize._arbiter.signal(pause_signal())
+    before = list(show.calls)
+    if held == "new instruction":
+        authorize._confirmations.withdraw()
+    elif held == "stop":
+        authorize._arbiter.signal(Signal("button", Action.STOP, 1, "Stopped"))
+    else:
+        authorize.paused(by_your_input=False)
+        authorize._arbiter.signal(pause_signal())
+        if held == "pause and resume":
+            authorize._arbiter.signal(Signal("button", Action.RESUME, 1, "Resumed"))
     answer.set()
-    assert await asyncio.wait_for(step, 2) is not None
-    assert show.calls == [] and authorize.not_in_front() is None
+    try:
+        assert await asyncio.wait_for(step, 2) is not None
+    except asyncio.CancelledError:
+        assert held == "stop"
+    assert show.calls == before and authorize.not_in_front() is None
+
+
+class ShownByTitle(Shown):
+    """As on Windows for an app whose program has another name: found only by a window's title."""
+
+    def __call__(self, name, titles=()):
+        super().__call__(name, titles)
+        return self.answer and bool(titles)
+
+
+@pytest.mark.parametrize("bound", ["Notes", "notes"])
+async def test_an_app_bound_by_a_name_never_listed_is_looked_up_only_when_it_stayed_behind(bound):
+    show, listing = ShownByTitle(), Listing()
+    authorize = looking(show, listing)
+    for _ in range(2):
+        assert await authorize("Read", f"computer.app({bound!r}).read()") is None
+        assert authorize.not_in_front() is None
+    assert show.calls == [(bound, ()), ("Notes", ("Shopping",))] and len(listing.codes) == 1
+    show, listing = Shown(), Listing()
+    assert await looking(show, listing)("Read", f"computer.app({bound!r}).read()") is None
+    assert len(show.calls) == 1 and listing.codes == []
+
+
+async def test_an_app_bound_by_a_name_never_listed_that_stays_behind_is_said_not_to_be_in_front():
+    authorize = looking(Shown(False), Listing())
+    assert await authorize("Read", "computer.app('Notes').read()") is None
+    assert "computer.app('Notes') was not brought to the front" in authorize.not_in_front()
+
+
+@pytest.mark.parametrize("text", [None, "app=0 'Notes' (running) · 0 windows", "app=0 'Notes'", "app=7 'Other' (running) · 1 window 'x'"])
+async def test_an_app_bound_by_a_name_that_shows_no_window_is_not_said_to_be_behind(text):
+    authorize = looking(Shown(False), Listing(text))
+    assert await authorize("Open it", "computer.app('Notes').read()") is None
+    assert authorize.not_in_front() is None
+
+
+async def test_an_app_listed_without_a_window_is_not_said_to_be_behind_when_it_cannot_be_looked_up():
+    authorize = looking(Shown(), Listing(None))
+    await listed(authorize, "app=0 'Notes' (running) · 0 windows")
+    assert await authorize("Read", "computer.app(0).read()") is None
+    assert authorize.not_in_front() is None
+
+
+async def test_what_a_step_that_never_ran_left_is_not_said_with_the_next_steps_result():
+    authorize = looking(Shown(False), Listing())
+    code = "computer.app(0).read()"
+    assert await authorize("Read", code) is None
+    assert await authorize("List", "print(computer.list_apps())") is None
+    assert authorize.not_in_front("print(computer.list_apps())") is None and authorize.not_in_front() is None
+    assert await authorize("Read", code) is None
+    assert authorize.not_in_front(code) is not None
+
+
+async def test_a_plan_is_told_of_every_app_that_stayed_behind_in_its_steps():
+    show = Shown(False)
+    authorize = looking(show, Listing())
+    await listed(authorize)
+    for app in (0, 1):
+        assert await authorize("Read", f"computer.app({app}).read()") is None
+    said = authorize.not_in_front()
+    assert "computer.app(0) was not" in said and "computer.app(1) was not" in said
+    assert authorize.not_in_front() is None
+
+
+async def test_only_the_shared_app_is_brought_forward_or_looked_up_in_private_mode():
+    show, listing = Shown(False), Listing()
+    authorize = looking(show, listing, scope=OneApp("TextEdit"))
+    await authorize("Read", "computer.app('Notes').read()")
+    assert show.calls == [] and listing.codes == [] and authorize.not_in_front() is None

@@ -98,7 +98,7 @@ async def test_the_result_says_that_the_app_stayed_behind_and_only_the_models_ow
     async def authorize(title, code):
         return None
 
-    authorize.not_in_front = lambda: said_once.pop() if said_once else None
+    authorize.not_in_front = lambda code: said_once.pop() if said_once else None
     agent._authorize = authorize
     step = {"title": "1", "code": "computer.app(1).activate()"}
     await agent._limited_call(driver.call, "computer_use", step, plan_step=True)
