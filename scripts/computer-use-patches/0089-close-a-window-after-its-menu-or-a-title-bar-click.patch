@@ -1,5 +1,6 @@
 What: on Windows a window in the background can be closed after its menu was opened, and its title bar buttons work.
-  Two causes left a window that could not be closed, in Notepad and in a plain window with a menu alike:
+  Two causes left a window that could not be closed, in Notepad and in a plain window with a menu alike, and a third
+  pressed the wrong button:
   1. Escape closes a menu's popup and leaves the menu bar active. A window ignores system commands while its thread is in
      that loop, and WindowPattern.Close is one: it reported no error and the window stayed. The driver's own cleanup
      stopped too once the popup was gone. Closing a window and the cleanup now share one step, DirectedMenu.Leave: only
@@ -8,6 +9,10 @@ What: on Windows a window in the background can be closed after its menu was ope
   2. A posted press on close, minimize, maximize or help started a loop in the window that waits for the real mouse
      button. No posted message ended it, WM_CLOSE included. The driver now sends the button's own system command
      (WM_SYSCOMMAND) on release, and nothing on press. The mouse messages for a left click on these buttons are gone.
+  3. The window's answer to WM_NCHITTEST places these buttons where they were before desktop composition: 52 pixels wide
+     at 150 % scaling where 70 are drawn. The middle of the drawn Maximize was answered as Minimize, and the outer part of
+     Close as Maximize. The driver now asks the window for its drawn buttons (WM_GETTITLEBARINFOEX) and the drawn one
+     decides. A window that draws its own frame (no composition for it) keeps its own answer.
   No name or class of an application is looked at.
 Default behaviour changed: yes, as above, for windows in the background. A left click on a button that is missing or
   unavailable is refused, and so is a drag that starts on one of these buttons. Other clicks on a window's frame, such as
@@ -170,6 +175,58 @@ index 6eda7f2..7ef206c 100644
          static bool Query(IntPtr site, bool top, int index, out Bar result)
          {
              result = new Bar { Size = Marshal.SizeOf(typeof(Bar)) };
+diff --git a/os_adapter/windows/Sources/Control/NativeClientPoint.cs b/os_adapter/windows/Sources/Control/NativeClientPoint.cs
+index 8499168..71c250c 100644
+--- a/os_adapter/windows/Sources/Control/NativeClientPoint.cs
++++ b/os_adapter/windows/Sources/Control/NativeClientPoint.cs
+@@ -66,13 +66,47 @@ namespace ComputerUse.Windows
+                 throw new Failure("input_unavailable", "the point left the original window frame");
+             if (NativeMenuItem.At(handle, true, screen) != null) return 5; // HTMENU
+             UIntPtr result;
++            double limit = NativeDragSession.Uptime + Math.Max(1, Math.Min(100, timeout));
+             if (Native.SendMessageTimeoutRaw(handle, 0x84, IntPtr.Zero, Pack(screen.X, screen.Y),
+                                              1 | 2 | 32, (uint)Math.Max(1, Math.Min(100, timeout)), out result) == IntPtr.Zero)
+                 return PointerFrame.Pending;
+             int hit = unchecked((int)result.ToUInt64());
++            if (hit == 2 || hit == 8 || hit == 9 || hit == 20 || hit == 21)
++                return DrawnButton(handle, screen, hit, (int)(limit - NativeDragSession.Uptime));
+             return hit == 1 ? (int?)null : hit;
+         }
+ 
++        // Desktop composition draws the title bar buttons wider than the
++        // places DefWindowProc answers for: the middle of a drawn Maximize
++        // can be answered as Minimize. What is drawn there decides. A window
++        // that draws its own frame keeps its own answer.
++        static int DrawnButton(IntPtr window, Native.POINT screen, int hit, int timeout)
++        {
++            int composed;
++            if (Native.DwmGetWindowAttribute(window, 1, out composed, 4) != 0 || composed == 0) return hit;
++            const int size = 140; // TITLEBARINFOEX
++            var data = Marshal.AllocHGlobal(size);
++            try
++            {
++                for (int i = 0; i < size; i += 4) Marshal.WriteInt32(data, i, 0);
++                Marshal.WriteInt32(data, size);
++                UIntPtr ignored;
++                if (Native.SendMessageTimeoutRaw(window, 0x33f, IntPtr.Zero, data, 1 | 2 | 32,
++                                                 (uint)Math.Max(1, timeout), out ignored) == IntPtr.Zero)
++                    return PointerFrame.Pending;
++                for (int i = 2; i < 6; i++)
++                {
++                    if ((Marshal.ReadInt32(data, 20 + 4 * i) & 0x8000) != 0) continue; // STATE_SYSTEM_INVISIBLE
++                    int at = 44 + 16 * i;
++                    if (screen.X >= Marshal.ReadInt32(data, at) && screen.Y >= Marshal.ReadInt32(data, at + 4) &&
++                        screen.X < Marshal.ReadInt32(data, at + 8) && screen.Y < Marshal.ReadInt32(data, at + 12))
++                        return i == 2 ? 8 : i == 3 ? 9 : i == 4 ? 21 : 20;
++                }
++                return hit;
++            }
++            finally { Marshal.FreeHGlobal(data); }
++        }
++
+         internal static Window Receiver(Window root, Native.POINT screen, Request request)
+         {
+             var handle = root.Handle;
 diff --git a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
 index 5b0becb..9e015b0 100644
 --- a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
@@ -266,10 +323,10 @@ index 522363c..a6b488a 100644
                    PointerFrame.Refresh(0, PointerFrame.Pending) == 0,
 diff --git a/tests/regression/test_windows_close_window.py b/tests/regression/test_windows_close_window.py
 new file mode 100644
-index 0000000..1fa5cab
+index 0000000..d093d81
 --- /dev/null
 +++ b/tests/regression/test_windows_close_window.py
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,68 @@
 +# coding: utf-8
 +"""Windows close, minimize and maximize in the background, after a menu too, on a desktop nobody sees."""
 +
@@ -321,6 +378,9 @@ index 0000000..1fa5cab
 +    "button": "the close button closes the window",
 +    "minimize": "the minimize button does, and the window can be closed afterwards",
 +    "maximize": "the maximize button does, twice, and the window can be closed afterwards",
++    "drawn-minimize": "the minimize button does at the edge of what is drawn",
++    "drawn-maximize": "the same for the maximize button, which is not the minimize button there",
++    "drawn-close": "the same for the close button, which is not the maximize button there",
 +    "help": "the help button leaves a window that can be closed",
 +    "caption": "a click on the title itself is what it was",
 +    "drag": "a drag that starts on a button is refused before anything is sent",
@@ -337,10 +397,10 @@ index 0000000..1fa5cab
 +    assert result.read_text(encoding="utf-8") == "", CASES[case]
 diff --git a/tests/regression/windows_fixtures/close_window.cs b/tests/regression/windows_fixtures/close_window.cs
 new file mode 100644
-index 0000000..e1ecd8b
+index 0000000..2adbf11
 --- /dev/null
 +++ b/tests/regression/windows_fixtures/close_window.cs
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,315 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -511,14 +571,33 @@ index 0000000..e1ecd8b
 +            return false;
 +        }
 +
-+        static string Click(Window root, int hit, string kind = "click")
++        // Where the button is drawn, not where the window says it is.
++        static bool FindDrawn(IntPtr window, int index, out int x, out int y)
++        {
++            UIntPtr ignored;
++            var data = Marshal.AllocHGlobal(140);
++            try
++            {
++                Marshal.WriteInt32(data, 140);
++                Native.SendMessageTimeoutRaw(window, 0x33f, IntPtr.Zero, data, 35, 500, out ignored);
++                Func<int, int> side = i => Marshal.ReadInt32(data, 44 + 16 * index + 4 * i);
++                // The outer edge is where the drawn button and the answer differ most.
++                x = side(0) + 6;
++                y = (side(1) + side(3)) / 2;
++                return side(2) - side(0) > 12;
++            }
++            finally { Marshal.FreeHGlobal(data); }
++        }
++
++        static string Click(Window root, int hit, string kind = "click", int drawn = 0)
 +        {
 +            int x = -1, y = 0;
 +            // A window that was just maximized or restored may still be moving.
-+            if (!Until(() => FindButton(root.Handle, hit, out x, out y))) throw new Exception("no such button: " + hit);
++            if (!Until(() => drawn == 0 ? FindButton(root.Handle, hit, out x, out y)
++                                        : FindDrawn(root.Handle, drawn, out x, out y))) throw new Exception("no such button: " + hit);
 +            var identity = Wire.Obj("handle", root.Handle.ToInt64().ToString(), "pid", (int)root.Pid, "started", root.Started.ToString());
 +            var pair = new DirectedPair(Wire.Obj("op", "reserve", "id", "click", "kind", kind, "root", identity, "source", identity,
-+                "expires", NativeDragSession.Uptime + 5000, "press", 0x201, "x", x, "y", y, "frameHit", hit));
++                "expires", NativeDragSession.Uptime + 5000, "press", 0x201, "x", x, "y", y, "frameHit", NativeClientPoint.FrameHit(root.Handle, new Native.POINT { X = x, Y = y }, 500)));
 +            var limit = new DirectedDeadline(NativeDragSession.Uptime + 5000, () => true);
 +            try
 +            {
@@ -565,6 +644,17 @@ index 0000000..e1ecd8b
 +                Check(Until(() => !Style(window, 0x1000000)), "not restored");
 +                Close(root, true);
 +                break;
++            case "drawn-maximize":
++                Click(root, 9, "click", 3);
++                Check(Until(() => Style(window, 0x1000000)), "not maximized");
++                Close(root, true);
++                break;
++            case "drawn-minimize":
++                Click(root, 8, "click", 2);
++                Check(Until(() => Style(window, 0x20000000)), "not minimized");
++                Close(root, true);
++                break;
++            case "drawn-close": Click(root, 20, "click", 5); break;
 +            case "caption": Check(Click(root, 2) == "sent", "a click on the title was refused"); Close(root, true); break;
 +            case "help": Click(root, 21); Thread.Sleep(200); Close(root, false); break;
 +            case "drag": Check(Click(root, 20, "drag") == "refused", "a drag began on a button"); Close(root, true); break;
