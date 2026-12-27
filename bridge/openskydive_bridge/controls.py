@@ -229,7 +229,7 @@ def named(tree: str, name: str, kind: str | None) -> Control | None:
 
 def checkbox(tree: str, name: str, suffix: str | None) -> Control | None:
     names = {plain(name), plain(name + (suffix or ""))} - {""}
-    found = _the_one(tree, [c for c in controls(tree) if c.kind in LIKE["checkbox"] and c.enabled and plain(c.name) in names])
+    found = _the_one(tree, lambda c: c.kind in LIKE["checkbox"] and c.enabled and plain(c.name) in names)
     return found if found is not None and found.on is not None else None
 
 
@@ -263,6 +263,9 @@ def titled(tree: str, words: str, kind: str | None) -> Control | None:
     said = _apart(words)
     items = _strip_items(tree)
     inside = bool(_NO_SPACES.search(said))
-    return _the_one(tree, [
-        control for control in controls(tree) if control.number in items and said.strip() and control.kind == "tab" and control.enabled
-        and (said in _apart(control.name) or inside and plain(words) in plain(control.name))])
+
+    def matches(control: Control) -> bool:
+        return (control.number in items and bool(said.strip()) and control.kind == "tab" and control.enabled
+                and (said in _apart(control.name) or inside and plain(words) in plain(control.name)))
+
+    return _the_one(tree, matches)

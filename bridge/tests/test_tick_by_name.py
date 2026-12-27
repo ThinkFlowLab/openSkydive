@@ -4,7 +4,7 @@ import pytest
 from tests.test_press_by_name import TREES, Shop, _on_a_mac, said  # noqa: F401 - the fixture runs for each test here
 
 import openskydive_bridge.session as session_mod
-from openskydive_bridge.controls import titled
+from openskydive_bridge.controls import checkbox, titled
 from openskydive_bridge.instant import Target, match
 from openskydive_bridge.run_log import RunLog
 
@@ -214,3 +214,11 @@ def test_a_sibling_group_ends_the_browser_tab_strip() -> None:
 def test_a_strip_with_a_missing_parent_cannot_identify_a_browser_tab() -> None:
     tree = "Tree: full\n1 window\n\t\t2 container\n\t\tRegion: 3 tab group\n\t\t\t4 ( ) tab Inbox"
     assert titled(tree, "inbox", None) is None
+
+
+@pytest.mark.parametrize("child", ["3 region", "static text: 3", "3 text U+200B"])
+def test_a_child_label_cannot_hide_a_duplicate_box_or_tab(child: str) -> None:
+    boxes = f"Tree: full\n1 check box (off) Save [{child}]\n2 check box (off) Save"
+    tabs = f"Tree: full\nRegion: 4 tab group\n\t1 ( ) tab Save - Memory usage - 33.1 MB [{child}]\n\t2 ( ) tab Save"
+    assert checkbox(boxes, "Save", None) is None
+    assert titled(tabs, "Save", None) is None
