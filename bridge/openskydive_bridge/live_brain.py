@@ -1699,7 +1699,7 @@ class LiveBrain:
             return None
         call_id, app, text, picture = found
         if lists_news(_slimmed(text), self._known.get(app, {})):
-            if picture == self._pictured.get(app):
+            if picture is not None and not changed_part(self._pictured.get(app, ""), picture):
                 self._clicked.discard(app)  # A control can answer a point click without changing pixels.
             return None
         reads = sum(m.get("tool_call_id") in self._later for m in new)
@@ -1729,7 +1729,7 @@ class LiveBrain:
         pictured = _picture_message(image)
         if call_id != self._handed or not self._may_be_early(call_id, text, pictured):
             return None
-        app = self._acting[self._groups.get(call_id, [call_id])[-1]]
+        app = self._acting[self._groups.get(call_id, [call_id])[0]]
         return call_id, app, text, pictures_of(parts_of(image.get("content")))[-1] if pictured else None
 
     def _may_be_early(self, call_id: str, text: str, pictured: bool) -> bool:

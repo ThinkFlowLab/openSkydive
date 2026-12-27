@@ -22,6 +22,7 @@ from openskydive_bridge.scope import OneApp
 
 from .driver_fixtures import CALCULATOR
 from .test_element_labels import TOO_MUCH
+from .test_late_answer import window as shop_window
 
 SYSTEM = {"role": "system", "content": "You are the jiuwen agent (a long prompt the brain does not send)."}
 TOOLS = [{"type": "function", "function": {"name": n, "description": "", "parameters": {"type": "object"}}}
@@ -1347,10 +1348,11 @@ def test_a_click_is_read_again_twice_before_the_model_hears_that_it_did_nothing(
     assert told[1] == ("text", "The window at least 3 s after that click (read for you):\nTree: unchanged")
 
 
+@pytest.mark.parametrize("final", [shop_window(), shop_window((50, 50, 51, 70))])
 @pytest.mark.parametrize("steered", [True, False])
 @pytest.mark.parametrize("waits, ripple", [(0, False), (1, False), (2, False), (1, True), (2, True)])
-def test_a_point_click_can_change_only_the_controls(waits: int, ripple: bool, steered: bool) -> None:
-    plain = painted((250, 250, 250), 60)
+def test_a_point_click_can_change_only_the_controls(waits: int, ripple: bool, steered: bool, final: str) -> None:
+    plain = shop_window()
     click = act(2, "click", app=1, title="Add", at=[100, 100])
     b = brain([[act(1, "look", app=1)], [click], [act(3, "finish", answer="Added")], [act(4, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
@@ -1359,10 +1361,10 @@ def test_a_point_click_can_change_only_the_controls(waits: int, ripple: bool, st
     for index in range(waits):
         history += result(call["id"], (DONE if index == 0 else "") + "\nTree: unchanged", plain)
         if ripple and index == 0:
-            history[-1] = two_pictures(painted((0, 200, 0), 60), plain)
+            history[-1] = two_pictures(shop_window((50, 30, 90, 50)), plain)
         call = ask(b, history).calls[0]
         assert call["id"].startswith("osk_wait")
-    history += result(call["id"], (DONE if waits == 0 else "") + "\nTree: diff\n~\t4 unknown Value: Mugs: 1", plain)
+    history += result(call["id"], (DONE if waits == 0 else "") + "\nTree: diff\n~\t4 unknown Value: Mugs: 1", final)
     if steered:
         history.append({"role": "user", "content": "[STEERING] Thanks"})
     assert ask(b, history).text == "Added"
