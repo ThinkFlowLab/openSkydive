@@ -25,8 +25,8 @@ MESSAGES = json.loads(Path(commands.__file__).parents[1].joinpath("messages.json
 
 @pytest.fixture(autouse=True)
 def _a_system_that_runs_them(monkeypatch):
-    """Sessions here run the commands also where the tests run on Linux."""
-    if session_mod.PLATFORM not in VERIFIED_PLATFORMS:
+    """The targets here are windows of macOS and Windows; test_instant_linux.py has those of Linux."""
+    if session_mod.PLATFORM == "linux":
         monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
 
 
@@ -46,7 +46,8 @@ def test_no_two_commands_have_the_same_name():
 
 
 def test_it_has_keys_that_can_be_read_on_every_system(command):
-    assert set(command.keys) >= VERIFIED_PLATFORMS
+    expected = VERIFIED_PLATFORMS - {"linux"} if command in commands.scroll.COMMANDS else VERIFIED_PLATFORMS
+    assert set(command.keys) == expected
     assert not [chord for way in command.keys.values() if (chord := chord_of(way)) is not None and unreadable_chord(chord)]
 
 
@@ -74,8 +75,8 @@ def test_a_sentence_matches_as_a_whole_in_any_of_its_ways():
 
 
 def test_keys_by_system():
-    assert ctrl_or_cmd("r") == {"darwin": "cmd+r", "win32": "ctrl+r"}
-    assert everywhere("end") == {"darwin": "end", "win32": "end"}
+    assert ctrl_or_cmd("r") == {"darwin": "cmd+r", "win32": "ctrl+r", "linux": "ctrl+r"}
+    assert everywhere("end") == {"darwin": "end", "win32": "end", "linux": "end"}
 
 
 def test_a_command_for_some_browsers_is_none_in_the_others():
@@ -126,7 +127,7 @@ def test_a_negation_a_question_or_a_second_wish_is_for_the_model(words):
     assert match(words) is None
 
 
-CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible_count=1)
+CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible_count=1, program="chrome")
 
 
 @pytest.mark.parametrize("cached", (None, (3, 4)))
@@ -134,6 +135,9 @@ CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible
 def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, platform, cached, monkeypatch):
     monkeypatch.setattr("openskydive_bridge.instant._mac_layout", lambda: "com.apple.keylayout.US")
     step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
+    if platform == "linux" and command in commands.scroll.COMMANDS:
+        assert step is None
+        return
     assert step is not None
     sent = [line.strip() for line in step.code.splitlines() if ".press_key(" in line]
     chord = chord_of(command.keys[platform])
