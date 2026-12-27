@@ -501,6 +501,7 @@ jobs:
             tests/unit_tests/test_closed_apps_by_name.py \
             tests/regression/test_windows_native_build.py \
             tests/regression/test_windows_closed_apps.py \
+            tests/regression/test_windows_close_window.py \
             tests/regression/test_windows_input_guard.py \
             tests/regression/test_windows_virtual_input.py \
             tests/regression/test_windows_worker_input.py \

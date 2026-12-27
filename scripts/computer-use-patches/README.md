@@ -229,6 +229,8 @@ Each patch's note says what it does in full. In short:
   window. A different process ID or window handle stops the press.
 - `0088-refuse-unsafe-windows-shortcuts.patch`: Windows refuses shortcuts that would post a key with temporary
   modifiers. Ctrl and Alt shortcuts require a separate permission to use the keyboard. Needs 0087.
+- `0089-close-a-window-after-its-menu-or-a-title-bar-click.patch`: on Windows a window in the background closes also
+  after its menu was opened, and a click on its close, minimize, maximize or help button does what the button does.
 
 ## Adding a patch
 
