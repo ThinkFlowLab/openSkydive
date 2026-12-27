@@ -36,6 +36,7 @@ from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
+from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
@@ -529,6 +530,8 @@ class Session:
             return self._changed_window(step, current, changed)
         if changed is not None or current.small_window is None:
             return changed
+        if step.aim is not None:
+            return LeftToTheAgent("done.notInFront")
         meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(self._show, BringsWindows)
         in_front = meant and await asyncio.to_thread(self._show.bring, current.window)
         return None if in_front else LeftToTheAgent("done.notInFront")
@@ -575,7 +578,7 @@ class Session:
             if (
                 isinstance(self._scope, OneApp)
                 or self._private
-                or any((self._confirm_all, step.target.mac_rows))
+                or any((self._confirm_all, step.target.mac_rows, step.aim))
                 or self._mode != "act"
             ):
                 self._instant_cache = None
@@ -614,7 +617,7 @@ class Session:
             if self._run_log_folder is not None
             else RunLog.off()
         )
-        agent = InstantAgent(
+        agent = agent_for(step)(
             step,
             self._driving.desktop,
             worker=self._driving.worker,

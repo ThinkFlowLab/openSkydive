@@ -195,7 +195,7 @@ class Session:
                 changed.add("another window changed")
             if step.keyboard_in and (window.front.values, window.front.text) != (before.front.values, before.front.text):
                 changed.add("a control value changed")
-            return Seen(window, ending, len(self.model.requests) - asked, "another window changed" in changed)
+            return Seen(window, ending, len(self.model.requests) - asked, "another window changed" in changed, summary)
 
         seen, found = self.settled(step, before, look)
         found.extend(sorted(changed.difference(found)))

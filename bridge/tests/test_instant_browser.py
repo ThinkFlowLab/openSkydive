@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    STEPS, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
+    BY_NAME, STEPS, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands  # noqa: E402
@@ -184,3 +184,35 @@ def test_the_linux_run_checks_the_model_fallback_and_a_single_window(platform: s
         if intent and step.asks_model:
             assert not faults(step, START, START, seen(START, model_calls=1))
             assert faults(step, START, START, seen(now(scroll=120), model_calls=1))
+
+def named_case(words: str) -> Step:
+    return next(step for step in BY_NAME if step.words == words and step.mode == "act")
+
+
+@pytest.mark.parametrize("changes", [
+    {}, {"pressed": ("Twin",)}, {"pressed": ("Count up", "Count up")},
+    {"pressed": ("Count up",), "scroll": 600}, {"pressed": ("Count up",), "ticked": ("Rush order",)},
+])
+def test_named_press_requires_exactly_one_click(changes: dict[str, object]) -> None:
+    step = named_case("click count up")
+    assert faults(step, START, START, seen(now(**changes)))
+    assert not faults(step, START, START, seen(now(pressed=("Count up",))))
+
+
+def test_tick_requires_one_toggle_and_an_accurate_summary() -> None:
+    step = named_case("tick rush order")
+    before = now(ticked=("Gift wrap",))
+    expected = now(pressed=("Rush order",), ticked=("Rush order", "Gift wrap"))
+    assert not faults(step, START, before, seen(expected, said="Rush order is ticked."))
+    assert faults(step, START, before, seen(expected, said="Could not confirm."))
+    for after in (before, now(ticked=("Rush order",)), replace(expected, tabs=("a", "b")),
+                  now(pressed=("Rush order",)*3, ticked=("Rush order", "Gift wrap"))):
+        assert faults(step, START, before, seen(after, said="Rush order is ticked."))
+
+
+@pytest.mark.parametrize("words", ["click twin", "click locked", "click secret code", "click home", "tick count up"])
+def test_fallback_keeps_the_page_unchanged(words: str) -> None:
+    step = named_case(words)
+    assert not faults(step, START, START, seen(START, model_calls=1))
+    assert faults(step, START, START, seen(START))
+    assert faults(step, START, START, seen(now(pressed=("Twin",)), model_calls=1))
