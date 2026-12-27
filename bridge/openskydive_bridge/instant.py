@@ -730,6 +730,8 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "        body = lines[start:]",
         "        if body and body[0] == 'AX: collected; Image: not requested.':",
         "            body = body[1:]",
+        "        if body and body[0] in ('Index is 0-based.', 'Index is 0-based. Row/Column are 1-based.'):",
+        "            body = body[1:]",
         "        first = next((line for line in body if line.strip()), '')",
         f"        if re.match({json.dumps(root)}, first):",
         "            matched[int(hidden[0][1])] = True",
