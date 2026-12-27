@@ -80,7 +80,7 @@ TABS = ("4 (*) tab (selected) Inbox (3) - Mail", "5 ( ) tab Pull requests - Memo
 ))
 async def test_a_browser_tab_is_found_by_words_of_its_title(words, summary, pressed):
     after = tuple(line.replace("( ) tab", "(*) tab (selected)") for line in TABS)
-    desktop = Shop(*TABS, then={4: after})
+    desktop = Shop("Region: 3 tab group", *("\t" + line for line in TABS), then={2: TABS, 4: after})
     assert (await said(words, desktop, front=lambda: CHROME_FRONT))[0] == summary and desktop.pressed == pressed
 
 
@@ -149,7 +149,7 @@ async def test_missing_full_name_does_not_select_a_shorter_label(description: st
 
 @pytest.mark.parametrize("name,found", (("账单", "今日账单"), ("账户", None), ("!...", None)))
 def test_chinese_tab_substrings(name: str, found: str | None) -> None:
-    result = titled("Tree: full\n4 ( ) tab 今日账单\n5 ( ) tab 明细", name, None)
+    result = titled("Tree: full\nRegion: 3 tab group\n\t4 ( ) tab 今日账单\n\t5 ( ) tab 明细", name, None)
     assert (result and result.name) == found
 
 
@@ -169,3 +169,32 @@ async def test_only_a_confirmed_change_is_logged_as_verified(monkeypatch, reques
     monkeypatch.setattr(RunLog, "mark", record)
     await said(request_text, Shop(line, then={4: (after,)}))
     assert outcomes == [outcome]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", ["box", "checkbox", "check box", "option", "复选框", "选项"])
+async def test_literal_suffix_is_a_competing_checkbox_name(suffix: str) -> None:
+    words = "tick gift " + suffix if suffix.isascii() else "勾选gift" + suffix
+    box = f"5 [ ] checkbox Gift {suffix}"
+    both = Shop("4 [ ] checkbox Gift", box)
+    assert (await said(words, both))[2] and not both.pressed
+    only = Shop(box, then={4: (box.replace("[ ]", "[x]"),)})
+    await said(words, only)
+    assert only.pressed == [5]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ("radio button", "toggle button", "button"))
+async def test_tick_does_not_press_a_different_role(role: str) -> None:
+    desktop = Shop(f"4 {role} (off) Rush checkbox")
+    assert (await said("tick rush", desktop))[2] and not desktop.pressed
+
+
+@pytest.mark.parametrize("role", ["document", "HTML content", "web area"])
+def test_a_tab_inside_a_page_cannot_be_a_browser_tab(role: str) -> None:
+    tree = TREES["windows"].replace("Region: 142 document", f"Region: 142 {role}").splitlines()
+    pos = next(i for i, line in enumerate(tree) if "Region: 142 " in line)
+    indent = tree[pos].partition("Region:")[0] + "\t"
+    tree[pos+1:pos+1] = [indent + "400 tab", indent + "\t401 tab item (selectable) Dashboard"]
+    assert titled("\n".join(tree), "dashboard", None) is None
+    assert titled("\n".join(tree), "Two", None).number == 279

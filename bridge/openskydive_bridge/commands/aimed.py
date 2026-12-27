@@ -37,7 +37,7 @@ class Aimed:
     only_browsers: bool = False
 
     def kind(self, heard: re.Match[str]) -> str | None:
-        return KIND_OF.get(heard.groupdict().get("kind") or "")
+        return heard.groupdict().get("suffix") or KIND_OF.get(heard.groupdict().get("kind") or "")
 
     def heard(self, sentence: str) -> re.Match[str] | None:
         """The sentence, if it asks for this and names something."""
