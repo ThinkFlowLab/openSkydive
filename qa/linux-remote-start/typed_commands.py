@@ -49,7 +49,6 @@ class Seen:
     others: tuple  # what the other window shows
     asked: int  # requests that reached the model
 
-
 class Desk:
     def __init__(self, app: int, browser: Browser, model: ScriptedModel, terminal: str, endpoint: Path) -> None:
         self.endpoint = endpoint
@@ -130,7 +129,6 @@ def typed(words: str, window: str, *changes: Callable[[Desk], object]) -> Callab
         desk.type(words)
     return does
 
-
 async def approved_close(desk: Desk) -> bool:
     link = await AppLink.open(read_endpoint(desk.endpoint))
     try:
@@ -167,7 +165,6 @@ def only_the_other_zoomed(before: Seen, now: Seen) -> bool:
 def closed_front(before: Seen, now: Seen) -> bool:
     remaining = tuple(tab for tab in before.tabs if tab != before.active)
     return before.active in before.tabs and now.active in remaining and now == replace(before, tabs=remaining, active=now.active, front=now.front)
-
 
 CASES = (
     Case("the browser was in front", typed("next tab", "browser"), shows("Two", 3)),
@@ -241,7 +238,6 @@ def main() -> int:
         model.close()
     print(f"{len(CASES) - failed} of {len(CASES)} went where they should")
     return min(failed, 1)
-
 
 if __name__ == "__main__":
     sys.exit(main())
