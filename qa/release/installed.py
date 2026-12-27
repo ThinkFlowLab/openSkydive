@@ -98,6 +98,14 @@ def escape_pair() -> int:
     return int(subprocess.run(command[sys.platform], check=True, timeout=10, stdout=subprocess.PIPE).stdout)
 
 
+async def wait_for_form(page: StopPage, browser: subprocess.Popen[bytes]) -> None:
+    async with asyncio.timeout(START_LIMIT):
+        while not page.heartbeat:
+            if browser.poll() is not None:
+                raise RuntimeError(f"Browser exited before loading the form ({browser.returncode})")
+            await asyncio.sleep(.05)
+
+
 async def observed_until(page: StopPage, stamp: float) -> None:
     async with asyncio.timeout(5):
         while page.heartbeat < stamp:
@@ -131,7 +139,7 @@ async def exercise(link: Path, home: Path) -> None:
         await calculator(remote)
         page, chrome = open_form(home)
         try:
-            await observed_until(page, 1)
+            await wait_for_form(page, chrome)
             await remote.run_task(bridge_task.TASKS["form"], wait=False)
             await stop(remote, page)
         finally:

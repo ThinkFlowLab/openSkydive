@@ -25,6 +25,7 @@ async def test_real_socket_confirms_the_sum_and_stop(tmp_path: Path) -> None:
         link.write_text(json.dumps({"port": app.port, "token": TOKEN}))
         page = Mock(ops=[], last_input=1, heartbeat=0)
         chrome = Mock()
+        chrome.poll.return_value = None
         with patch.object(installed, "open_form", return_value=(page, chrome)), \
              patch.object(installed, "display", return_value="84"), \
              patch.object(installed, "escape_pair", side_effect=milliseconds) as press, patch.object(installed, "QUIET", 0):
@@ -202,3 +203,17 @@ async def test_exact_deadlines_for_stop_and_observation() -> None:
         remote.task_status.side_effect = [{"phase": "working"}, {"phase": "stopped"}, {"phase": "stopped"}]
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(installed.stop(remote, page), .1)
+
+
+async def test_form_startup_requires_a_live_browser() -> None:
+    browser = Mock(returncode=7)
+    browser.poll.return_value = 7
+    with pytest.raises(RuntimeError, match="Browser exited"):
+        await installed.wait_for_form(Mock(heartbeat=0), browser)
+
+
+async def test_form_startup_uses_the_process_start_limit() -> None:
+    browser = Mock()
+    browser.poll.return_value = None
+    with patch.object(installed, "START_LIMIT", 0), pytest.raises(TimeoutError):
+        await installed.wait_for_form(Mock(heartbeat=0), browser)
