@@ -6,13 +6,21 @@ What: on Windows a folder or a Settings page opens by a fixed name.
   A Settings page is always asked for, because the app has one window that may show another page. A folder that a window
   already shows is not opened a second time. The driver then asks Windows to bring the window forward; a window that
   stays behind is no failed launch. The read is of the one window that shows the place, not of the other folder windows.
-Default behaviour changed: no; the names are new.
+  Every opening through the desktop Shell (an app, a folder, a Settings page, the folder window of a reopened File
+  Explorer) now sends its request on a thread of its own (NativeShellOpening.cs), and the window confirms it. Before, the
+  driver looked for the window only after ShellExecute returned. Of 8 openings of Downloads on Windows 10, seven calls
+  returned after 0.14 to 0.17 s and one after 23.6 s, while the window was there after 0.27 to 0.36 s each time. The
+  driver answered such an opening with an error although the folder was open. The last checks stay on the thread that
+  asked, and the request leaves only after they passed; one that was given up is never sent. If Settings was open before,
+  its window proves nothing, so there the call must return too. Without a window and without an answer the outcome is
+  unknown. At most four calls may hang; a further opening is refused before it is sent.
+Default behaviour changed: yes, for opening an app too: its window is enough, the driver no longer waits for the call.
 Systems: Windows. The macOS and Linux drivers are unchanged.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0070)
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
 Upstream: TODO
 Remove when: the pinned commit opens these places by a name.
-Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs
+Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs and ShellOpeningTests.cs
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
 index 9d0bf0735697a7723925abdc7467d857af1d7015..c1152170b843a776f5cc47c42d0be888bda5ce99 100644
@@ -170,19 +178,41 @@ index 3c2802db4f81554fd90645bb3c9e4b38df2d5647..1f28def0a6454aa6eb852948d2841322
              var found = new List<IntPtr>();
              // Window classes are readable for every process, so an elevated
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
-index 2c3494cba695334842c20923d0c49295417ca5f3..9e763467c4d303cfc3046db836661646d6a1f9d2 100644
+index 2c3494cba695334842c20923d0c49295417ca5f3..e6411a9096db467a68423626c718571fd3477d52 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
-@@ -95,7 +95,7 @@ namespace ComputerUse.Windows
+@@ -13,6 +13,7 @@ namespace ComputerUse.Windows
+     internal sealed class NativeApplicationLaunch
+     {
+         const int ConfirmationMs = 7500, FolderMs = 2000, PublicationMs = 250, MaxEntries = 4096;
++        const string Unanswered = "The Windows desktop Shell has not answered the request, so whether it opens is not known.";
+         readonly string session;
+         readonly NativeReadStore store;
+         readonly Dictionary<string, NativeApplicationEntry> entries = new Dictionary<string, NativeApplicationEntry>();
+@@ -93,9 +94,10 @@ namespace ComputerUse.Windows
+         static bool OpenFolder(Request r)
+         {
              bool appeared = false;
++            NativeShellOpening opening;
              try
              {
 -                NativeApplicationShell.OpenThisPc(() => {
-+                NativeApplicationShell.Open(new NativeApplicationEntry(NativePlace.ThisPc), () => {
++                opening = NativeApplicationShell.Open(new NativeApplicationEntry(NativePlace.ThisPc), r, r.Deadline - PublicationMs, () => {
                      r.Check();
                      string reason;
                      if (!Native.Interactive(out reason, requireForeground: false))
-@@ -127,7 +127,8 @@ namespace ComputerUse.Windows
+@@ -112,8 +114,8 @@ namespace ComputerUse.Windows
+                 throw;
+             }
+             double until = Math.Min(r.Deadline - PublicationMs, Wire.Now + FolderMs);
+-            for (int wait = 40; Wire.Now < until && !NativeReadStore.FolderWindowOpen(); wait = Math.Min(wait * 2, 250))
+-                r.Wait((int)Math.Max(0, Math.Min(wait, until - Wire.Now)));
++            if (!opening.Confirm(r, until, false, NativeReadStore.FolderWindowOpen) && !opening.Accepted)
++                throw new Failure("execution_unknown", Unanswered);
+             return true;
+         }
+ 
+@@ -127,7 +129,8 @@ namespace ComputerUse.Windows
                             ? (key == "launchSelector" ? NativeApplicationShell.Find(selector.Trim(), request)
                                                        : NativeApplicationShell.FindNamePart(selector.Trim(), request)).Select(entry =>
                                   Wire.Obj("id", Retain(entry), "displayName", NativeReadStore.Text(entry.Name),
@@ -192,30 +222,61 @@ index 2c3494cba695334842c20923d0c49295417ca5f3..9e763467c4d303cfc3046db836661646
                                       .ToArray()
                             : Running(Require(selector), request, notes);
              return Wire.Obj("kind", "applications", "session", session, "platform", "windows", "observed",
-@@ -174,7 +175,12 @@ namespace ComputerUse.Windows
+@@ -174,14 +177,19 @@ namespace ComputerUse.Windows
              {
                  double until = Math.Min(request.Deadline - PublicationMs, Wire.Now + ConfirmationMs);
                  request.ObservationDeadline = until;
 -                var running = FindWindow(entry, request, verifyAbsence: true);
 +                // Settings has one window, which only a request turns to the page. Asked again for a folder that
 +                // is open, Windows opens a second window.
++                bool page = entry.Place != null && entry.Place.Settings;
++                bool wasOpen = page && MayBeOpen(entry, request);
 +                NativeWindowRecord window = null;
-+                var running = entry.Place != null && entry.Place.Settings
-+                                  ? null
-+                                  : FindWindow(entry, request, out window, verifyAbsence: entry.Place == null);
++                var running = page ? null : FindWindow(entry, request, out window, verifyAbsence: entry.Place == null);
                  if (running != null)
                  {
                      receipt["detail"] = "A matching Windows application window was already open.";
-@@ -195,7 +201,7 @@ namespace ComputerUse.Windows
-                     receipt["detail"] = "The Windows desktop Shell opened a matching application window.";
-                     for (int wait = 40; Wire.Now < until; wait = Math.Min(wait * 2, 250))
+                 }
+                 else
+                 {
+-                    NativeApplicationShell.Open(entry, () => {
++                    var opening = NativeApplicationShell.Open(entry, request, until, () => {
+                         if (Wire.Now >= until)
+                             throw new Failure("deadline_exceeded", "no budget remains to start the Windows application");
+                         string reason;
+@@ -191,21 +199,31 @@ namespace ComputerUse.Windows
+                         write.Dispatched = true;
+                         receipt["dispatch"] = "unknown";
+                     });
+-                    receipt["dispatch"] = "dispatched";
+-                    receipt["detail"] = "The Windows desktop Shell opened a matching application window.";
+-                    for (int wait = 40; Wire.Now < until; wait = Math.Min(wait * 2, 250))
++                    bool confirmed;
++                    try
++                    {
++                        confirmed = opening.Confirm(request, until, wasOpen, () => {
++                            running = FindWindow(entry, request, out window);
++                            return running != null;
++                        });
++                    }
++                    finally
                      {
 -                        running = FindWindow(entry, request);
-+                        running = FindWindow(entry, request, out window);
-                         if (running != null)
-                             break;
-                         request.Wait((int)Math.Max(0, Math.Min(wait, until - Wire.Now)));
-@@ -206,6 +212,9 @@ namespace ComputerUse.Windows
+-                        if (running != null)
+-                            break;
+-                        request.Wait((int)Math.Max(0, Math.Min(wait, until - Wire.Now)));
++                        if (opening.Accepted)
++                            receipt["dispatch"] = "dispatched";
+                     }
+-                    if (running == null)
+-                        throw new Failure("observation_incomplete",
+-                                          "The Windows desktop Shell accepted startup, but no matching window was observed.");
++                    if (!confirmed)
++                        throw opening.Accepted
++                            ? new Failure("observation_incomplete",
++                                          "The Windows desktop Shell accepted startup, but no matching window was observed.")
++                            : new Failure("execution_unknown", Unanswered);
++                    receipt["detail"] = "The Windows desktop Shell opened a matching application window.";
                  }
                  receipt["application"] = running;
                  receipt["confirmation"] = "confirmed";
@@ -225,15 +286,30 @@ index 2c3494cba695334842c20923d0c49295417ca5f3..9e763467c4d303cfc3046db836661646
              }
              catch (Failure error)
              {
-@@ -227,19 +236,45 @@ namespace ComputerUse.Windows
+@@ -227,19 +245,61 @@ namespace ComputerUse.Windows
              return receipt;
          }
  
 -        object FindWindow(NativeApplicationEntry entry, Request request, bool verifyAbsence = false)
++        // Whether the window of this entry can be there already. An incomplete list of windows does not rule it out.
++        bool MayBeOpen(NativeApplicationEntry entry, Request request)
++        {
++            NativeWindowRecord window;
++            try
++            {
++                return FindWindow(entry, request, out window, verifyAbsence: true) != null;
++            }
++            catch (Failure error)
++            {
++                if (error.Code != "observation_incomplete")
++                    throw;
++                return true;
++            }
++        }
++
 +        // The place is open either way: a window that stays behind is no failed launch.
 +        static void BringForward(NativeWindowRecord window, Request request)
-         {
--            var rows = Running(entry, request, new List<string>(), verifyAbsence);
++        {
 +            try
 +            {
 +                Native.Foreground(window.Native, true, request);
@@ -246,7 +322,8 @@ index 2c3494cba695334842c20923d0c49295417ca5f3..9e763467c4d303cfc3046db836661646
 +
 +        object FindWindow(NativeApplicationEntry entry, Request request, out NativeWindowRecord window,
 +                          bool verifyAbsence = false)
-+        {
+         {
+-            var rows = Running(entry, request, new List<string>(), verifyAbsence);
 +            NativeWindowRecord[] matches;
 +            var rows = Running(entry, request, new List<string>(), out matches, verifyAbsence);
 +            window = matches.FirstOrDefault();
@@ -275,7 +352,7 @@ index 2c3494cba695334842c20923d0c49295417ca5f3..9e763467c4d303cfc3046db836661646
              // A verified matching identity stands on its own when unrelated
              // windows omit metadata. The normal app read selects its windows.
              if (matches.Length != 0)
-@@ -261,8 +296,11 @@ namespace ComputerUse.Windows
+@@ -261,8 +321,11 @@ namespace ComputerUse.Windows
              bool matches = entry.ShellId != null && window.ApplicationIdentifier != null
                                 ? NativeApplicationShell.Same(entry.ShellId, window.ApplicationIdentifier)
                                 : ProcessMatches(entry, window.Native.Pid);
@@ -290,7 +367,7 @@ index 2c3494cba695334842c20923d0c49295417ca5f3..9e763467c4d303cfc3046db836661646
              {
                  window.Native.Validate();
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-index f21941cab50b08a56c47edadf55df73d8ebf8af4..fbb89f6dd6297aed117e26ea394af38baa46711e 100644
+index f21941cab50b08a56c47edadf55df73d8ebf8af4..cd0745c31b3d6e692ccf09a31618023894dc531e 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 @@ -13,6 +13,7 @@ namespace ComputerUse.Windows
@@ -327,26 +404,29 @@ index f21941cab50b08a56c47edadf55df73d8ebf8af4..fbb89f6dd6297aed117e26ea394af38b
              string path = ExecutablePath(selector);
              if (path != null)
                  return File.Exists(path) ? new[] { new NativeApplicationEntry(Path.GetFileNameWithoutExtension(path), null, path) }
-@@ -289,21 +298,70 @@ namespace ComputerUse.Windows
+@@ -265,45 +274,75 @@ namespace ComputerUse.Windows
              }
          }
  
--        // A fixed Shell location, never a path supplied by a caller.
--        internal static void OpenThisPc(Action sending)
+-        internal static void Open(NativeApplicationEntry entry, Action sending)
++        internal static NativeShellOpening Open(NativeApplicationEntry entry, Request request, double until, Action sending)
+         {
+-            InvokeOpen(markSending => OpenEntry(entry, markSending), sending);
++            return NativeShellOpening.Send(markSending => OpenEntry(entry, markSending), request, until, sending);
+         }
+ 
+-        internal static void InvokeOpen(Action<Action> invoke, Action sending)
 +        // The folder window that shows this place now, or zero.
 +        internal static IntPtr PlaceWindow(NativePlace place, Request request)
          {
--            InvokeOpen(markSending => {
--                object shell = null;
--                try
--                {
--                    shell = Shell();
--                    OpenFromDesktop(shell, "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", markSending);
--                }
--                finally
+-            bool attempted = false;
 +            object shell = null, windows = null;
-+            try
-+            {
+             try
+             {
+-                invoke(() => {
+-                    sending();
+-                    attempted = true;
+-                });
 +                shell = Shell();
 +                string path = FolderPath(((dynamic)shell).NameSpace(place.Target));
 +                if (path == null)
@@ -355,8 +435,7 @@ index f21941cab50b08a56c47edadf55df73d8ebf8af4..fbb89f6dd6297aed117e26ea394af38b
 +                var shown = new List<NativeShownFolder>();
 +                int count = ((dynamic)windows).Count;
 +                for (int index = 0; index < count; index++)
-                 {
--                    Release(shell);
++                {
 +                    request.Check();
 +                    object item = null;
 +                    try
@@ -372,23 +451,41 @@ index f21941cab50b08a56c47edadf55df73d8ebf8af4..fbb89f6dd6297aed117e26ea394af38b
 +                    catch (COMException) { } // This window closed, or has not opened its folder yet.
 +                    catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
 +                    finally { Release(item); }
-                 }
--            }, sending);
++                }
 +                return NativePlace.Window(shown, path, NativeReadStore.FolderWindows());
-+            }
+             }
+-            catch (Failure) { throw; }
+-            catch (NativeDesktopCleanupFailure) { throw; }
+-            catch (Exception error)
 +            catch (COMException error)
-+            {
+             {
+-                string code = attempted ? "execution_unknown" : "input_unavailable";
+-                throw new Failure(code, "Windows desktop Shell startup failed: " + error.Message);
 +                throw new Failure("observation_unavailable", "Windows folder window lookup failed: " + error.Message);
 +            }
 +            finally
 +            {
 +                Release(windows);
 +                Release(shell);
-+            }
-+        }
-+
+             }
+         }
+ 
+-        // A fixed Shell location, never a path supplied by a caller.
+-        internal static void OpenThisPc(Action sending)
 +        static string ShownPath(dynamic window)
-+        {
+         {
+-            InvokeOpen(markSending => {
+-                object shell = null;
+-                try
+-                {
+-                    shell = Shell();
+-                    OpenFromDesktop(shell, "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", markSending);
+-                }
+-                finally
+-                {
+-                    Release(shell);
+-                }
+-            }, sending);
 +            object view = window.Document;
 +            try { return view == null ? null : FolderPath(((dynamic)view).Folder); }
 +            finally { Release(view); }
@@ -410,7 +507,7 @@ index f21941cab50b08a56c47edadf55df73d8ebf8af4..fbb89f6dd6297aed117e26ea394af38b
          }
  
          static void OpenEntry(NativeApplicationEntry entry, Action sending)
-@@ -313,7 +371,9 @@ namespace ComputerUse.Windows
+@@ -313,7 +352,9 @@ namespace ComputerUse.Windows
              {
                  shell = Shell();
                  string target;
@@ -518,18 +615,355 @@ index 0000000000000000000000000000000000000000..539f3806f075b60a448566c171cb27f3
 +        internal string Path, Name, Title;
 +    }
 +}
+diff --git a/os_adapter/windows/Sources/Windowing/NativeShellOpening.cs b/os_adapter/windows/Sources/Windowing/NativeShellOpening.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d5a26c3bf65ffcea37b6bba743e7527eebc48dc
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeShellOpening.cs
+@@ -0,0 +1,144 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    // One request to the desktop Shell, on a thread of its own. ShellExecute
++    // can return many seconds after the window that it opened is there, so the
++    // window confirms the request, not the return of that call.
++    internal sealed class NativeShellOpening
++    {
++        // A call that never returns keeps its thread. Beyond this many, no
++        // further request is sent.
++        internal const int Limit = 4;
++        const int Preparing = 0, Ready = 1, Released = 2, Abandoned = 3;
++        static int active;
++
++        readonly ManualResetEvent prepared = new ManualResetEvent(false), decided = new ManualResetEvent(false);
++        int state = Preparing;
++        volatile bool returned;
++        Exception error;
++        bool confirmed;
++
++        internal static int Active { get { return Thread.VolatileRead(ref active); } }
++
++        // The call returned without an error, or its window was seen.
++        internal bool Accepted { get { return confirmed || (returned && error == null); } }
++
++        // invoke prepares the request, then calls its argument immediately
++        // before it sends. sending holds the last checks: it runs on this
++        // thread, and the request leaves only after it returned.
++        internal static NativeShellOpening Send(Action<Action> invoke, Request request, double until, Action sending)
++        {
++            var opening = new NativeShellOpening();
++            opening.Start(invoke);
++            int decision = Abandoned;
++            try
++            {
++                opening.Prepare(request, until);
++                sending();
++                decision = Released;
++            }
++            finally
++            {
++                // Only this thread decides, and only once.
++                Interlocked.Exchange(ref opening.state, decision);
++                opening.decided.Set();
++            }
++            return opening;
++        }
++
++        // Whether the window came in time. A window that was there before the
++        // request proves nothing: then the call must have returned as well.
++        internal bool Confirm(Request request, double until, bool mustReturn, Func<bool> shown)
++        {
++            for (int wait = 40;; wait = Math.Min(wait * 2, 250))
++            {
++                double left = until - Wire.Now;
++                if (left <= 0)
++                    return false;
++                request.Wait((int)Math.Ceiling(Math.Min(wait, left)));
++                bool ended = Finished();
++                if (shown() && (ended || !mustReturn))
++                    return confirmed = true;
++            }
++        }
++
++        bool Finished()
++        {
++            if (!returned)
++                return false;
++            if (error != null)
++                throw error;
++            return true;
++        }
++
++        void Start(Action<Action> invoke)
++        {
++            if (Interlocked.Increment(ref active) > Limit)
++            {
++                Interlocked.Decrement(ref active);
++                throw new Failure("input_unavailable", "earlier requests to the Windows desktop Shell have not returned");
++            }
++            try
++            {
++                var thread = new Thread(() => Run(invoke)) { IsBackground = true, Name = "Shell opening" };
++                thread.SetApartmentState(ApartmentState.STA);
++                thread.Start();
++            }
++            catch
++            {
++                Interlocked.Decrement(ref active);
++                throw;
++            }
++        }
++
++        void Prepare(Request request, double until)
++        {
++            WaitHandle.WaitAny(new WaitHandle[] { prepared, request.Token.WaitHandle },
++                               (int)Math.Ceiling(Math.Max(0, until - Wire.Now)));
++            request.Check();
++            if (!prepared.WaitOne(0))
++                throw new Failure("deadline_exceeded", "the Windows desktop Shell was not ready in time; nothing was sent");
++            if (Finished())
++                throw new Failure("input_unavailable", "Windows desktop Shell startup ended without a request");
++        }
++
++        // Nothing may leave this method: an unhandled exception on this thread
++        // would end the driver, also long after the request was answered.
++        void Run(Action<Action> invoke)
++        {
++            try
++            {
++                invoke(Submit);
++            }
++            catch (Failure failure) { error = failure; }
++            catch (NativeDesktopCleanupFailure failure) { error = failure; }
++            catch (Exception failure)
++            {
++                bool sent = Thread.VolatileRead(ref state) == Released;
++                error = new Failure(sent ? "execution_unknown" : "input_unavailable",
++                                    "Windows desktop Shell startup failed: " + failure.Message);
++            }
++            finally
++            {
++                returned = true;
++                prepared.Set();
++                Interlocked.Decrement(ref active);
++            }
++        }
++
++        void Submit()
++        {
++            if (Interlocked.CompareExchange(ref state, Ready, Preparing) == Preparing)
++            {
++                prepared.Set();
++                decided.WaitOne();
++            }
++            if (Thread.VolatileRead(ref state) != Released)
++                throw new Failure("cancelled", "the request was given up before it was sent");
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index cf8970178f0572ee72813c274e46a0ba34d7d7f8..cb9068b0a096adcabeaaf9ac88652c99c0997720 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1604,6 +1604,7 @@ namespace ComputerUse.Windows
+             HeldDragTests.Run();
+             AppHeldDragTests.Run();
+             ShellWindowTests.Run();
++            ShellOpeningTests.Run();
+             LaunchNameTests.Run();
+             WindowWalkTests.Run();
+             GeometryRecoveryTests.Run();
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index b5e280716c69bc5b53778447793cbc326c3ffb64..1f2bf456d5a87ac3fb5ebeee86af7b86c979c961 100644
+index b5e280716c69bc5b53778447793cbc326c3ffb64..cb3221ad71b8c485fe0de798361ddbd068421a10 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,8 @@
      <Compile Include="$(NativeSources)/Windowing/NativeEndedWindows.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs" />
 +    <Compile Include="$(NativeSources)/Windowing/NativePlaces.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativeShellOpening.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
      <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
      <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+diff --git a/tests/native/windows/ShellOpeningTests.cs b/tests/native/windows/ShellOpeningTests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d73f7200fc21ec5ce7a4e6f81d401855bb72c1b7
+--- /dev/null
++++ b/tests/native/windows/ShellOpeningTests.cs
+@@ -0,0 +1,168 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Runtime.InteropServices;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    internal static class ShellOpeningTests
++    {
++        internal static void Run()
++        {
++            WindowBeforeReturn();
++            WindowThatWasThere();
++            NoWindow();
++            Refused();
++            GivenUp();
++            Errors();
++            TooMany();
++        }
++
++        // The call hangs after its window came: the request is accepted, and a late error harms nobody.
++        static void WindowBeforeReturn()
++        {
++            foreach (bool fails in new[] { false, true })
++            {
++                var hang = new ManualResetEvent(false);
++                var request = new Request(CancellationToken.None, 5000);
++                bool sent = false, checkedFirst = false;
++                int main = Thread.CurrentThread.ManagedThreadId;
++                var opening = NativeShellOpening.Send(submit => {
++                    submit();
++                    checkedFirst = sent;
++                    hang.WaitOne();
++                    if (fails) throw new COMException("late");
++                }, request, Wire.Now + 4000, () => {
++                    Require(Thread.CurrentThread.ManagedThreadId == main, "the last checks run on the request's own thread");
++                    sent = true;
++                });
++                Require(!opening.Accepted, "a request that was only sent is not accepted yet");
++                Require(opening.Confirm(request, Wire.Now + 4000, false, () => true) && opening.Accepted && checkedFirst,
++                        "a window confirms the request while the call still hangs, and nothing leaves before the last checks");
++                Require(NativeShellOpening.Active == 1, "a hanging call keeps its thread");
++                hang.Set();
++                Idle();
++                Require(opening.Accepted, "a late end of the call does not take the window back");
++            }
++        }
++
++        // Settings may still show the page from before.
++        static void WindowThatWasThere()
++        {
++            var hang = new ManualResetEvent(false);
++            var request = new Request(CancellationToken.None, 5000);
++            var opening = NativeShellOpening.Send(submit => { submit(); hang.WaitOne(); }, request, Wire.Now + 4000, () => { });
++            Require(!opening.Confirm(request, Wire.Now + 200, true, () => true) && !opening.Accepted,
++                    "a window from before the request does not confirm it while the call hangs");
++            hang.Set();
++            Require(opening.Confirm(request, Wire.Now + 4000, true, () => true) && opening.Accepted,
++                    "it does once the call returned");
++            Idle();
++        }
++
++        static void NoWindow()
++        {
++            var hang = new ManualResetEvent(false);
++            var request = new Request(CancellationToken.None, 5000);
++            var opening = NativeShellOpening.Send(submit => { submit(); hang.WaitOne(); }, request, Wire.Now + 4000, () => { });
++            Require(!opening.Confirm(request, Wire.Now + 150, false, () => false) && !opening.Accepted,
++                    "without a window or an answer the outcome is unknown");
++            hang.Set();
++            Idle();
++            Require(!opening.Confirm(request, Wire.Now + 150, false, () => false) && opening.Accepted,
++                    "an answer without a window is an accepted request");
++        }
++
++        // The last checks refuse: nothing is sent.
++        static void Refused()
++        {
++            bool sent = false;
++            Fails("input_unavailable", () => NativeShellOpening.Send(submit => { submit(); sent = true; },
++                new Request(CancellationToken.None, 5000), Wire.Now + 4000,
++                () => { throw new Failure("input_unavailable", "locked"); }));
++            Idle();
++            Require(!sent, "a refused request is not sent");
++        }
++
++        // Preparation is ready only after the request was given up.
++        static void GivenUp()
++        {
++            foreach (bool cancel in new[] { false, true })
++            {
++                var slow = new ManualResetEvent(false);
++                var source = new CancellationTokenSource();
++                bool sent = false, asked = false;
++                if (cancel) source.CancelAfter(100);
++                Fails(cancel ? "cancelled" : "deadline_exceeded", () => NativeShellOpening.Send(submit => {
++                    slow.WaitOne();
++                    submit();
++                    sent = true;
++                }, new Request(source.Token, 5000), Wire.Now + (cancel ? 4000 : 100), () => { asked = true; }));
++                Require(NativeShellOpening.Active == 1, "a hanging preparation keeps its thread");
++                slow.Set();
++                Idle();
++                Require(!sent && !asked, "a request that was given up is never sent");
++            }
++        }
++
++        static void Errors()
++        {
++            var request = new Request(CancellationToken.None, 5000);
++            Fails("input_unavailable", () => NativeShellOpening.Send(submit => { throw new COMException("before"); },
++                request, Wire.Now + 4000, () => { }));
++            Fails("stale_target", () => NativeShellOpening.Send(submit => { throw new Failure("stale_target", "changed"); },
++                request, Wire.Now + 4000, () => { }));
++            var opening = NativeShellOpening.Send(submit => { submit(); throw new COMException("after"); },
++                                                  request, Wire.Now + 4000, () => { });
++            Fails("execution_unknown", () => opening.Confirm(request, Wire.Now + 4000, false, () => false));
++            Require(!opening.Accepted, "a call that failed is not accepted");
++            Idle();
++        }
++
++        static void TooMany()
++        {
++            var hang = new ManualResetEvent(false);
++            var request = new Request(CancellationToken.None, 9000);
++            // Hanging before and after the request both count.
++            for (int index = 0; index < NativeShellOpening.Limit; index++)
++            {
++                if (index % 2 == 0)
++                    NativeShellOpening.Send(submit => { submit(); hang.WaitOne(); }, request, Wire.Now + 4000, () => { });
++                else
++                    Fails("deadline_exceeded", () => NativeShellOpening.Send(submit => hang.WaitOne(), request,
++                                                                             Wire.Now + 50, () => { }));
++            }
++            bool asked = false;
++            Fails("input_unavailable", () => NativeShellOpening.Send(submit => submit(), request, Wire.Now + 4000,
++                                                                     () => { asked = true; }));
++            Require(!asked && NativeShellOpening.Active == NativeShellOpening.Limit, "no thread beyond the limit");
++            hang.Set();
++            Idle();
++            Require(NativeShellOpening.Send(submit => submit(), request, Wire.Now + 4000, () => { }) != null,
++                    "a thread that ended makes room");
++            Idle();
++        }
++
++        static void Idle()
++        {
++            Require(SpinWait.SpinUntil(() => NativeShellOpening.Active == 0, 4000), "the threads must end");
++        }
++
++        static void Fails(string code, Action action)
++        {
++            try { action(); }
++            catch (Failure error)
++            {
++                Require(error.Code == code, "expected " + code + ", not " + error.Code + ": " + error.Message);
++                return;
++            }
++            throw new InvalidOperationException("expected " + code);
++        }
++
++        static void Require(bool condition, string message)
++        {
++            if (!condition) throw new InvalidOperationException(message);
++        }
++    }
++}
 diff --git a/tests/native/windows/ShellWindowTests.cs b/tests/native/windows/ShellWindowTests.cs
 index 9741c9fe644e7d85e9d26dc99fe2610177a90718..dac00668cfbb3b542c6d79a3cca9720df46035b4 100644
 --- a/tests/native/windows/ShellWindowTests.cs
