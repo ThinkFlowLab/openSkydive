@@ -33,6 +33,13 @@ class Overlap:
     """Only duck a recent, audible reply. A final word decides whether to cut it."""
 
     def __init__(self):
+        # When the last audible part of each reply has been heard, by the sentence it answers. A cut keeps them.
+        self.ends: dict[int, float] = {}
+        self.reset()
+
+    def cut(self, now: float):
+        """The player is emptied: what was still to be heard ends now."""
+        self.ends = {reply: min(end, now) for reply, end in self.ends.items()}
         self.reset()
 
     def reset(self):
@@ -63,8 +70,9 @@ class Overlap:
         if self.queued_until > since:
             self.until += now - since
             self.queued_until += now - since
+            self.ends = {reply: end + now - since if end > since else end for reply, end in self.ends.items()}
 
-    def playback(self, data: bytes, now: float) -> bytes:
+    def playback(self, data: bytes, now: float, reply: int | None = None) -> bytes:
         """What of ``data`` goes to the player: nothing once ``PLAYER_MAX_S`` wait, until they are played, so a reply
         that long ends early and never skips words."""
         # Providers may send several chunks in a burst. Count what is queued with one jitter margin.
@@ -78,6 +86,8 @@ class Overlap:
         if any(abs(s) > 128 for s in samples):
             self.awaiting_until = 0.0
             self.until = ends
+            if reply is not None:
+                self.ends[reply] = ends
         if self.checking:
             low = max(0, ceil((now + DUCK_AHEAD_S - starts) * 24000 / FRAME)) * FRAME
             # Keep the live playout clock running instead of queueing a burst for an ack.

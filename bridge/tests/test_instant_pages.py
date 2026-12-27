@@ -19,6 +19,7 @@ from websockets.sync.server import serve  # noqa: E402
 from tests import live_path  # noqa: E402, F401 - makes qa/live importable
 import instant_browser  # noqa: E402
 import instant_pages  # noqa: E402
+from openskydive_bridge import instant  # noqa: E402
 from instant_commands import Tab, Window  # noqa: E402
 from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
@@ -156,6 +157,7 @@ class FakeChrome:
 
 def opened(monkeypatch, chrome: FakeChrome) -> tuple[instant_pages.Browser, list[float]]:
     at = [0.0]
+    monkeypatch.setattr(instant_pages, "platform", "win32")
     monkeypatch.setattr(instant_pages, "_find_chrome", lambda: "chrome")
     monkeypatch.setattr(instant_pages.subprocess, "Popen", chrome.start)
     monkeypatch.setattr(instant_pages, "DevTools", chrome)
@@ -166,6 +168,30 @@ def opened(monkeypatch, chrome: FakeChrome) -> tuple[instant_pages.Browser, list
     except SystemExit:
         assert at[0] == 25.0 and chrome.killed == 11
         raise
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_popup_cleanup_waits_for_the_two_mac_windows(monkeypatch, stuck):
+    browser, at = opened(monkeypatch, FakeChrome())
+    monkeypatch.setattr(instant_pages, "platform", "darwin")
+    windows = iter([None, (3, ()), (2, (True, False, True)), (2, ())])
+
+    def observe(pid):
+        counts = next(windows, None) if not stuck else None
+        return ("Chrome", 2, "One", *counts) if counts else None
+
+    monkeypatch.setattr(instant, "_mac_front_window", observe)
+    start = at[0]
+    try:
+        if stuck:
+            with pytest.raises(SystemExit, match="Chrome.*popup"):
+                browser.back_to_the_page()
+            assert at[0] - start == instant_pages.OPENS_WITHIN_S
+        else:
+            browser.back_to_the_page()
+            assert list(windows) == []
+    finally:
+        browser.close()
 
 
 def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):

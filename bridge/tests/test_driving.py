@@ -47,7 +47,7 @@ class Desk:
 
         return Turn()
 
-    async def call(self, title, code):
+    async def call(self, title, code, *, front_keys=False):
         self.calls.append((title, code))
         await asyncio.sleep(self._slow)
         if self._fail_with is not None:

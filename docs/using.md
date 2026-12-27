@@ -51,11 +51,27 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 
 ### How sure is "asks first"?
 
-For most apps, openSkydive judges whether a step is risky only from the words the agent uses to describe it. This
+For most apps, openSkydive judges whether a step is risky from the words the agent uses to describe it and from the keys it presses. This
 catches most risky steps and misses some. Overwriting a file and closing without saving count as risky; a button that says
 only Replace does not, as in find and replace. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
+
+With risk checks on, openSkydive asks before a direct window close. A request such as “Close Calculator” or
+“关闭计算器” permits one direct close of that app. If openSkydive cannot match the app to your request, it asks.
+The setting to ask before every step still applies.
+
+With *Ask before sending, deleting or paying* on, openSkydive asks before each step that uses a shortcut in
+[`RISKY_CHORDS`](../bridge/openskydive_bridge/chords.py). Examples include Ctrl+Enter to send, Cmd+W to close a tab,
+Alt+F4 to close a window and Shift+Delete to delete. The question names the shortcut and warns if it may run more than
+once. You may also see a question when Ctrl+Enter would insert a new line in your app.
+
+If the model computes a restricted shortcut during a step, driver patch 0071 blocks it unless you approved that shortcut
+for the step. The agent can request approval by spelling out the shortcut in a separate step. With an earlier driver,
+openSkydive asks before a step whose keys it cannot identify.
+
+Some shortcuts depend on the app or the menu. The shortcut check excludes Ctrl+D, Win+L, Cmd+Option+Backspace,
+Ctrl+Shift+H, Cmd+Shift+H and sequences such as Alt+F followed by C. Other checks can still ask about these steps.
 
 A click at a point, as on a page drawn as one picture, has no button name to go by. Before a step that clicks at a point,
 openSkydive reads the text there, or up to 24 pixels beside it, on your computer. It asks when that text names something
@@ -299,5 +315,7 @@ Before dispatching, openSkydive binds the exact target app and window to a live 
 On Windows, Chrome and Edge show a small window of their own after `bookmark this page`, and Edge also for `find on this page`. The next command brings the browser's window back to the front first; the bookmark stays. While such a window is in front, `select all`, `copy that`, `cut that`, `paste`, `undo` and `redo` go to the model, because they can mean its text field. While a dialog waits for an answer, such as `Leave site?`, every command goes to the model.
 
 On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window comes to the front just before it is sent, nothing is pressed and the request goes to the model. openSkydive allows exactly that shortcut for that one step, outside the step's code, so a step that a model writes cannot ask for it. In Private mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` these requests go to the model.
+
+A Windows app such as Calculator does not take Enter, Esc, the arrow keys or shortcuts that are sent to its window either. When a step of the agent presses one there while the app is in front, it goes through the real keyboard in the same way, in Private mode too: it is pressed once, after a last look that the app is still in front. Letters and digits are still sent to the window. In Background mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` every key is, so such an app still does nothing with Enter or Esc there.
 
 Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. In Guide it presses nothing and tells you which keys to press. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

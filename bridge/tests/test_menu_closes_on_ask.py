@@ -163,6 +163,7 @@ BY_LIVE = 'app = computer.app("Notes")' + _live("click", element=4, right=True)
 async def test_the_same_step_closed_the_menu_only_by_escape_or_by_a_click_after_which_no_menu_is_shown(code, said, closed):
     authorizer, _, questions = authorizer_for(confirm=True)
     assert await authorizer("Look at the menu", code) is None
+    questions.clear()
     authorizer.step_ended("tool_result", {"result": said})
     assert await authorizer("Delete the note", POINT) == (None if closed else MENU_MAY_CLOSE) and len(questions) == closed
 
