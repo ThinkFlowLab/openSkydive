@@ -388,13 +388,15 @@ class ElementLabels:
         self.highest = 0  # the highest number seen: how many the driver has given
         # Once a tree was too much to read, any number may be one of its buttons: those a whole read showed since are not.
         self._read_since: set[int] | None = None
+        self._unread_before = False  # that tree, and any other such one, was read before the driver last began anew
 
     def renumbered(self, working: bool = False) -> None:
         """The driver gives new numbers from here on. ``working``: a task goes on, which keeps what it read until it ends:
         one question too many is safe."""
         self._earlier, self.highest = _Seen(), 0
         self._current = set()
-        self._read_since = None if self._read_since is None else set()
+        self._unread_before = self._read_since is not None
+        self._read_since = set() if self._unread_before else None
         if not working:
             self.task_ended()
 
@@ -413,7 +415,9 @@ class ElementLabels:
             for number in [n for n in table if n not in self._current]:
                 del table[number]
         self._apps = set(self._app.values())
-        self._current = self._read_since = None
+        self._current = None
+        if self._unread_before:
+            self._read_since, self._unread_before = None, False
 
     def saw(self, result: Any, *, element: bool | None = None) -> None:
         """A call's or a read's result: the words of each element in the tree it holds, if any.
@@ -429,7 +433,7 @@ class ElementLabels:
                 table.pop(tree.element, None)
         self._apps |= tree.apps
         if not tree.whole:
-            self._read_since = set()
+            self._read_since, self._unread_before = set(), False
             return
         self.highest = max(self.highest, tree.found.highest)
         found = self._to_keep(tree) if tree.large else tree.found

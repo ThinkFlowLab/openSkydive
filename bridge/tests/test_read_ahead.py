@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import read_ahead as ahead_module
+from openskydive_bridge.code_loop import Worker
+from openskydive_bridge.driver import run_step
 from openskydive_bridge.element_labels import ElementLabels, tree_labels
 from openskydive_bridge.read_ahead import LONG, GivenUp, aside, read_ahead, read_answers_ahead, while_wanted
 from openskydive_bridge.task_outcome import app_blocker
@@ -130,6 +132,25 @@ async def test_a_click_after_a_page_too_much_to_read_is_asked_about():
 
 async def test_a_click_after_a_long_page_without_a_risky_button_is_not_asked_about():
     assert not await clicks_after(TREE.replace("Delete", "Export"))
+
+
+async def test_a_step_stopped_while_its_long_result_is_read_is_still_in_the_record(slow_reader):
+    events = []
+
+    class Desktop:
+        async def call(self, title, code):
+            return {"content": [{"type": "text", "text": TREE}], "isError": False}
+
+    async def allow(title, code, *, risky=False):
+        return None
+
+    step = asyncio.create_task(run_step(
+        Desktop(), Worker(), "Press it", CLICK[1], lambda kind, data: events.append(kind), allow))
+    await until(slow_reader.begun)
+    step.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await step
+    assert events == ["tool_call", "tool_cancelled"]
 
 
 async def test_what_was_read_ahead_is_what_a_plain_read_gives(monkeypatch):

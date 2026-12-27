@@ -220,6 +220,8 @@ async def run_step(
         # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
         result = await limited(send, code, held, worker=worker, before_dispatch=check_step)
         whole = not isinstance(result, Cut) and dict(result).get("isError") is False
+        if not isinstance(result, Cut):
+            await read_ahead(result_text(dict(result)))
     except asyncio.CancelledError:
         on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
         raise
@@ -245,7 +247,6 @@ async def run_step(
             uncertain=True,
         )
 
-    await read_ahead(result_text(dict(result)))
     ran = getattr(authorize, "code_ran", None)
     if ran is not None:
         ran(code, dict(result).get("isError") is False)

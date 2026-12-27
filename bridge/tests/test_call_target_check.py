@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from openskydive_bridge import element_labels
 from openskydive_bridge.authorizer import NOT_RUN
 from openskydive_bridge.element_labels import ElementLabels
 from openskydive_bridge.id_ledger import PLANNED_BEFORE, STALE_IDS
@@ -21,6 +22,7 @@ from openskydive_bridge.scope import EveryApp, OneApp
 
 from .driver_delivery import element_read, element_reply
 from .driver_fixtures import calculator
+from .test_element_labels import TOO_MUCH
 from .test_session import Overlay, Scripted
 
 pytest.importorskip("openjiuwen")
@@ -279,6 +281,15 @@ async def test_an_element_read_that_fails_falls_back_to_the_whole_tree(kind, mon
     notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)], change="never")
     assert notes == [None]
     assert desk.reads == [element_read_code(EIGHT), f'{APP}.read(view="tree", full=True)']
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_element_in_a_tree_too_much_to_read_is_not_said_to_be_gone(kind, monkeypatch):
+    monkeypatch.setattr(element_labels, "MAX_WORK", 100)  # so that it is too much at once, not after seconds
+    desk = Desk(element_fails=True)
+    desk.tree = lambda: TOO_MUCH if desk.changed else calculator()
+    notes, _, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)])
+    assert "more than can be read" in notes[0] and "no longer in the app" not in notes[0]
 
 
 # ---- what is left as it was --------------------------------------------------------------------------------------

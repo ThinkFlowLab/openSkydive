@@ -67,7 +67,7 @@ from typing import Awaitable, Callable, Protocol
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
 from . import driver_options
-from .element_labels import own_words, same_element as _same, tree_labels
+from .element_labels import NOT_READ, own_words, same_element as _same, tree_labels
 from .gate import risky_element, risky_words
 from .id_ledger import UNREAD, WINDOW_FOR_STEP
 from .pixel_check import KIND as REGION_CHANGE
@@ -546,10 +546,14 @@ class PlanRun:
                     if self._watch.holds() != self._holds:
                         continue  # paused while it was read: the boundary looks at the app again first
                     await self._not_set_yet(step, seen, record)
+                    if self._watch.holds() != self._holds:
+                        continue  # or while a long tree was looked through
                     confirmed_at = self._clock()
                     if why is None and risky_element("\n".join(seen)):
                         why = "its element's label names something hard to take back"
                         record["risky"] = why
+                elif self._watch.holds() != self._holds:
+                    continue
                 asked = why is not None
 
                 async def confirmed() -> None:
@@ -961,7 +965,10 @@ class PlanRun:
         if isinstance(whole, str) or not whole.ok:
             said = whole if isinstance(whole, str) else _short(whole.text, 200)
             raise _Stop(f"not run: what element {number} shows now could not be read ({said})")
-        return (await aside(tree_labels, whole.text)).get(number, [])
+        shown = await aside(tree_labels, whole.text)
+        if shown is NOT_READ:
+            raise _Stop(f"not run: what element {number} shows now could not be read: {app} shows more than can be read")
+        return shown.get(number, [])
 
     async def _look(self, code: str, what: str, *, quiet: bool = False, judged: bool = False) -> Reply | str | None:
         """One of run_plan's own looks, through ``Desktop.look`` where the desktop has it (else ``read``).

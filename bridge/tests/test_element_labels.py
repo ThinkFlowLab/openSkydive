@@ -418,6 +418,32 @@ def test_after_a_whole_read_only_the_elements_it_shows_are_known_again():
     assert labels.not_read(PRESS_3)
 
 
+@pytest.mark.parametrize("code", [PRESS_3, 'app.element("OK").click()', "app.element(pick()).click()"])
+def test_a_tree_too_much_to_read_after_a_reset_still_counts_in_the_next_task(code):
+    labels = ElementLabels()
+    labels.saw(TREE_OF_3)
+    labels.renumbered(working=True)
+    labels.saw(TOO_MUCH)
+    labels.task_ended()
+    labels.new_task()
+    known = "pick" not in code
+    assert labels.not_read(code, known=known)
+    labels.renumbered()
+    assert not labels.not_read(code, known=known)
+
+
+@pytest.mark.parametrize("resets", [1, 2])
+def test_a_tree_too_much_to_read_before_a_reset_counts_only_until_the_task_ends(resets):
+    labels = ElementLabels()
+    labels.saw(TOO_MUCH)
+    for _ in range(resets):
+        labels.renumbered(working=True)
+        labels.saw(TREE_OF_3)
+        assert labels.not_read("app.element(4).click()")
+    labels.task_ended()
+    assert not labels.not_read("app.element(4).click()")
+
+
 @pytest.mark.parametrize("path", sorted((Path(__file__).parent / "fixtures").glob("driver*/*.txt")), ids=lambda p: p.stem)
 def test_a_real_window_stays_far_below_the_limit_at_any_length_that_is_read(path):
     text, work = path.read_text(encoding="utf-8"), Work(MAX_WORK)
