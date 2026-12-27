@@ -1,0 +1,116 @@
+app=0 window=0 'Two' (foreground app)
+app=0 window=1 'Other' (foreground app)
+INSTANT_BINDING app_id=0 window_ref=0
+Window 0, App: "Google Chrome" (window scope); computer.app('instance:F54B0AEC-455B-4B64-888D-B9F3183934EB:0').read(window=0).
+Window 1: "Other - Google Chrome" (outside read scope); window=1
+Tree: full
+AX: collected; Image: not requested.
+Reported AX focus in window 0 at capture: element 18.
+0 standard window Two - Google Chrome, Document: http://127.0.0.1:49209/Two, Actions: "AXRaise"
+	3 container
+		Value [elements 5, 6, 9, 11, 22–27, 95, 97, 99, 101, 103, 105, 107]: ""
+		Toolbar: 4 toolbar (focusable)
+			5 button (disabled) Back
+			6 button (disabled) Forward
+			7 button Reload, Has popup: true, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+			8 container Actions: "AXShowMenu"
+				9 pop up button View site information, Actions: "AXShowMenu" | 10 text field (text-input) Address and search bar, Placeholder: Ask Google or type a URL, Value: 127.0.0.1:49209/Two, Actions: "AXPress", "AXShowMenu" | 11 button Bookmark this tab
+			12 button You, Has popup: true, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+			13 pop up button Chrome, Has popup: true, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+		14 container
+			16 container
+			91 container
+			Region: 17 scroll area (focusable)
+				Region: 18 HTML content (collapsed, reports focus) Two, Value: "", URL: http://127.0.0.1:49209/Two, Actions: "AXShowMenu"
+					19 container (collapsed) Actions: "AXShowMenu"
+						20 text (collapsed) Two, Actions: "AXShowMenu"
+					21 container (collapsed) Actions: "AXShowMenu"
+						22 button (collapsed) Count up, Actions: "AXShowMenu" | 23 button (collapsed) Delete draft, Actions: "AXShowMenu" | 24 button (collapsed) Twin, Actions: "AXShowMenu" | 25 button (collapsed) Twin, Actions: "AXShowMenu" | 26 button (disabled, collapsed) Locked
+						27 link (collapsed) More news, Actions: "AXShowMenu"
+							28 text (collapsed) More news, Actions: "AXShowMenu"
+					29 container (collapsed) Actions: "AXShowMenu"
+						30 [ ] checkbox (collapsed) Rush order, Minimum: 0, Maximum: 0, Actions: "AXShowMenu" | 31 [x] checkbox (collapsed) Gift wrap, Minimum: 0, Maximum: 0, Actions: "AXShowMenu" | 32 secure text field (text-input, collapsed) Secret code, Protected: true, Value: "", Actions: "AXPress", "AXShowMenu"
+					33 container (collapsed) Actions: "AXShowMenu"
+						34 text (collapsed) 1, Actions: "AXShowMenu"
+					35 container (collapsed) Actions: "AXShowMenu"
+						36 text (collapsed) 2, Actions: "AXShowMenu"
+					37 container (collapsed) Actions: "AXShowMenu"
+						38 text (collapsed) 3, Actions: "AXShowMenu"
+					39 container (collapsed) Actions: "AXShowMenu"
+						40 text (collapsed) 4, Actions: "AXShowMenu"
+					41 container (collapsed) Actions: "AXShowMenu"
+						42 text (collapsed) 5, Actions: "AXShowMenu"
+					43 container (collapsed) Actions: "AXShowMenu"
+						44 text (collapsed) 6, Actions: "AXShowMenu"
+					45 container (collapsed) Actions: "AXShowMenu"
+						46 text (collapsed) 7, Actions: "AXShowMenu"
+					47 container (collapsed) Actions: "AXShowMenu"
+						48 text (collapsed) 8, Actions: "AXShowMenu"
+					49 container (collapsed) Actions: "AXShowMenu"
+						50 text (collapsed) 9, Actions: "AXShowMenu"
+					51 container (collapsed) Actions: "AXShowMenu"
+						52 text (collapsed) 10, Actions: "AXShowMenu"
+					53 container (collapsed) Actions: "AXShowMenu"
+						54 text (collapsed) 11, Actions: "AXShowMenu"
+					55 container (collapsed) Actions: "AXShowMenu"
+						56 text (collapsed) 12, Actions: "AXShowMenu"
+					57 container (collapsed) Actions: "AXShowMenu"
+						58 text (collapsed) 13, Actions: "AXShowMenu"
+					59 container (collapsed) Actions: "AXShowMenu"
+						60 text (collapsed) 14, Actions: "AXShowMenu"
+					61 container (collapsed) Actions: "AXShowMenu"
+						62 text (collapsed) 15, Actions: "AXShowMenu"
+					63 container (collapsed) Actions: "AXShowMenu"
+						64 text (collapsed) 16, Actions: "AXShowMenu"
+					65 container (collapsed) Actions: "AXShowMenu"
+						66 text (collapsed) 17, Actions: "AXShowMenu"
+					67 container (collapsed) Actions: "AXShowMenu"
+						68 text (collapsed) 18, Actions: "AXShowMenu"
+					69 container (collapsed) Actions: "AXShowMenu"
+						70 text (collapsed) 19, Actions: "AXShowMenu"
+					71 container (collapsed) Actions: "AXShowMenu"
+						72 text (collapsed) 20, Actions: "AXShowMenu"
+					73 container (collapsed) Actions: "AXShowMenu"
+						74 text (collapsed) 21, Actions: "AXShowMenu"
+					75 container (collapsed) Actions: "AXShowMenu"
+						76 text (collapsed) 22, Actions: "AXShowMenu"
+					77 container (collapsed) Actions: "AXShowMenu"
+						78 text (collapsed) 23, Actions: "AXShowMenu"
+					79 container (collapsed) Actions: "AXShowMenu"
+						80 text (collapsed) 24, Actions: "AXShowMenu"
+					81 container (collapsed) Actions: "AXShowMenu"
+						82 text (collapsed) 25, Actions: "AXShowMenu"
+					83 container (collapsed) Actions: "AXShowMenu"
+						84 text (collapsed) 26, Actions: "AXShowMenu"
+					85 container (collapsed) Actions: "AXShowMenu"
+						86 text (collapsed) 27, Actions: "AXShowMenu"
+					87 container (collapsed) Actions: "AXShowMenu"
+						88 text (collapsed) 28, Actions: "AXShowMenu"
+					89 container (collapsed) Actions: "AXShowMenu"
+						90 text (collapsed) 29, Actions: "AXShowMenu"
+			15 container
+		92 container
+			93 pop up button Tab search, Has popup: true, Value: "", Actions: "AXShowMenu"
+			94 container
+				Region: 95 tab group (focusable)
+					96 ( ) tab One - Memory usage - 23.6 MB, Actions: "AXShowMenu"
+						97 button Close
+					98 (*) tab (selected) Two, Actions: "AXShowMenu"
+						99 button Close
+					100 ( ) tab Three, Actions: "AXShowMenu"
+						101 button Close
+					102 ( ) tab Download History - Memory usage - 26.0 MB, Actions: "AXShowMenu"
+						103 button Close
+					104 ( ) tab History - Memory usage - 43.7 MB, Actions: "AXShowMenu"
+						105 button Close
+				106 container
+			107 button New Tab, Actions: "AXShowMenu" | 108 container
+		109 container
+	110 close button
+	111 full screen button Actions: "AXShowMenu", "AXZoomWindow" ("zoom the window")
+		Help: this button also has an action to zoom the window
+	112 minimize button
+	1 container Two - Google Chrome, URL: http://127.0.0.1:49209/Two
+	2 container Actions: "AXShowMenu"
+Selection [18]: [0,0) UTF-16
+Selection [32]: [0,0) UTF-16
