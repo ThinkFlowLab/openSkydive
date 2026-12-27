@@ -387,3 +387,23 @@ def test_retry_requires_the_same_unambiguous_window(changed: str) -> None:
     assert app.sent == []
     assert ABORT_PREFIX + "ambiguous" in result
     assert not {MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED}.intersection(result)
+
+
+@pytest.mark.parametrize("heading,focus,other,allowed", [
+    ("current", "unknown", OTHER, True), ("current", "unknown", HI, False),
+    ("current", "unknown", "", False), ("current, reports input", "unknown", OTHER, False),
+    ("current", "unknown", "(reports focus) " + OTHER, False), ("current", "unknown", "…", False),
+    ("current", "0", OTHER, False), ("current", "other", OTHER, False),
+])
+@pytest.mark.parametrize("words", ["open the history", "tab one", "地址栏", "close this tab"])
+def test_linux_tree_selection_is_distinct_from_keyboard_focus(heading: str, focus: str, other: str, allowed: bool, words: str) -> None:
+    class ExpandedSibling(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text=(
+                f"Reported input window: {focus}\nWindow 1: {json.dumps(HI)} (not expanded); window=1\n"
+                f"Tree: full\nWindow 0: ({heading}); window=0\nAX: collected; Image: not requested.\n"
+                f"944 window {other}, Value: ￼, Secondary Actions: doDefault, showContextMenu"
+            ))
+    app = ExpandedSibling([OTHER, HI], [OTHER], 0)
+    run(words, app)
+    assert [ref for _, ref in app.sent] == ([1] if allowed and words != "close this tab" else [])
