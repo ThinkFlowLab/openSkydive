@@ -808,6 +808,9 @@ def _across(wanted: list[str], tree: str, shows: int | None = None, name: int = 
     return False
 
 
+_WHOLE_NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+
+
 @_when_too_much(False)
 def guessed_wrong(text: str, step: Step, was_shown: dict[int, set[str]], before: str, after: str, fresh: bool) -> bool:
     """Whether a click entered its input and its check only guessed wrong how the app would show it: "1+2+1" where a
@@ -815,7 +818,9 @@ def guessed_wrong(text: str, step: Step, was_shown: dict[int, set[str]], before:
 
     - A check that ends in a word or a number names what the click enters, so that is what the element must end in.
       One that ends in a sign ("1+2+") does not say what shows then: the element must have changed, and by this click
-      (``fresh``: no other step ran since the tree before).
+      (``fresh``: no other step ran since the tree before). It must name several numbers, which the app may have made
+      one of, and a sign that this element has not shown: "100%" is a value, and another one is not what was asked.
+    - Only the element's last word changed. In "Page 4 of 5" that is not what the click changed.
     - Every other word and number of the check stood in that element after an earlier step (``was_shown``). One that has
       not ("Saved") asks for something else than the input, and stays a check.
     - No new word shows anywhere, as an error would; numbers and signs may change."""
@@ -823,14 +828,15 @@ def guessed_wrong(text: str, step: Step, was_shown: dict[int, set[str]], before:
     if shows is None or shows == step.element or shows != _innermost_focus(before):
         return False
     wanted, (now, starts) = _tokens(text), _own_words(element_label(after, shows))
-    if not now or now == _own_words(element_label(before, shows))[0]:
+    was, began = _own_words(element_label(before, shows))
+    if not now or now == was or now[:max(starts)] != was[:max(began, default=0)]:
         return False
     if wanted and wanted[-1][0].isalnum():
         last = now[max(starts):]
         if wanted[-len(last):] != last:
             return False
         wanted = wanted[:-len(last)]
-    elif not fresh:
+    elif not fresh or len(_WHOLE_NUMBER.findall(text)) < 2 or wanted and wanted[-1] in was_shown.get(shows, set()):
         return False
     said = {word for word in wanted if word[0].isalnum()}
     return bool(said) and said <= was_shown.get(shows, set()) and _said(after) <= _said(before)

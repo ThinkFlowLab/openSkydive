@@ -279,6 +279,31 @@ async def test_what_is_no_wrong_guess_still_stops_the_plan(shows, checks):
     assert ran == 5 and not outcome.complete and waited >= 2.5, outcome.text
 
 
+@pytest.mark.parametrize("before,shows,checks", [
+    ("Page 1 of 5", ["Page 2 of 5", "Page 3 of 5", "Page 4 of 5"], ["Page 2 of 5", "Page 3 of 5", "Page 2 of 5"]),
+    ("Zoom 90%", ["Zoom 100%", "Zoom 110%", "Zoom 120%"], ["Zoom 100%", "Zoom 110%", "Zoom 100%"]),
+    ("Volume 10", ["Volume 20", "Volume 30", "Volume 40"], ["Volume 20", "Volume 30", "20%"]),  # it shows no % at all
+    ("Volume 10", ["Volume 20.5", "Volume 30", "Volume 40"], ["Volume 20.5", "Volume 30", "Volume 20.5%"]),
+    ("Ln 1, Col 1", ["Ln 2, Col 1", "Ln 3, Col 1", "Ln 4, Col 1"], ["Ln 2, Col 1", "Ln 3, Col 1", "Ln 2, Col 1"]),
+    ("March 1 2027", ["March 2 2027", "March 3 2027", "March 4 2027"], ["March 2 2027", "March 3 2027", "March 2 2027"]),
+    ("Set 19 °C", ["Set 20 °C", "Set 21 °C", "Set 22 °C"], ["Set 20 °C", "Set 21 °C", "Set 20 °C"]),
+    ("Alarm 07:00", ["Alarm 08:00", "Alarm 09:00", "Alarm 10:00"], ["Alarm 08:00", "Alarm 09:00", "Alarm 08:00"]),
+])
+@pytest.mark.parametrize("right", [False, True])
+async def test_a_value_that_is_not_the_one_asked_for_is_no_wrong_guess(before, shows, checks, right):
+    # The last check says nothing about the value, so nothing after this step would find the mistake.
+    shows = [*shows[:2], shows[0] if right else shows[2]]
+    checks = [*checks[:2], shows[0] if right else checks[2]]
+    desktop = Keypad(*[("Reader", value) for value in shows], ("Bookmark added", shows[2]), extra=TWO)
+    desktop.lines = ("Reader", before)
+    outcome, waited = await run(desktop, *[press(n, check) for n, check in enumerate(checks, 1)],
+                                press("mark", "Bookmark added", 4, "button Equals"))
+    if right:
+        assert outcome.finished and len(desktop.ran) == 4 and waited == 0, outcome.text
+    else:
+        assert len(desktop.ran) == 3 and not outcome.complete and waited >= 2.5, outcome.text
+
+
 async def test_after_an_unread_press_a_sign_is_not_taken_as_pressed():
     outcome, ran, waited = await folded(checks=["1", "1+", None, "1+2+", "1+2+1"])
     assert ran == 4 and not outcome.complete and waited >= 2.5
