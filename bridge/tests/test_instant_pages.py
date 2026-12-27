@@ -199,7 +199,7 @@ def test_popup_cleanup_waits_for_the_two_mac_windows(monkeypatch, stuck):
     start = at[0]
     try:
         if stuck:
-            with pytest.raises(SystemExit, match="Chrome.*popup"):
+            with pytest.raises(SystemExit, match="The browser.*popup"):
                 browser.back_to_the_page(())
             assert at[0] - start == instant_pages.OPENS_WITHIN_S
         else:
@@ -273,7 +273,7 @@ def test_a_chrome_that_does_not_quit_is_an_error(monkeypatch):
 
 
 @pytest.mark.parametrize("never, said", (
-    ("port", "Chrome opened no debugging port"), ("window 1", "the first window did not open"),
+    ("port", "The browser opened no debugging port"), ("window 1", "the first window did not open"),
     ("window 2", "the pages ['Before', 'Three', 'Two'] did not open"), ("front", "did not come to the front"),
 ))
 def test_what_does_not_open_ends_the_run_and_chrome(monkeypatch, never, said):
@@ -319,7 +319,7 @@ class Parts:
         return Part
 
 
-NO_BOOKMARK = "FAIL 'bookmark this page': Chrome quit with 0 bookmark(s) in its file\n"
+NO_BOOKMARK = "FAIL 'bookmark this page': The browser quit with 0 bookmark(s) in its file\n"
 
 
 @pytest.mark.parametrize("failed, kept, count, said, code", (
@@ -387,5 +387,49 @@ def test_mac_popup_closes_while_the_capture_indicator_remains(monkeypatch: pytes
     try:
         browser.back_to_the_page(browser.extra_rows())
         assert list(rows) == []
+    finally:
+        browser.close()
+
+
+def test_windows_edge_run_uses_the_same_isolated_profile_in_both_windows(monkeypatch, tmp_path):
+    edge = tmp_path / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    edge.parent.mkdir(parents=True)
+    edge.touch()
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", "edge")
+    chrome = FakeChrome()
+    browser, _ = opened(monkeypatch, chrome)
+    try:
+        assert [command[0] for command in chrome.starts] == [str(edge)] * 2
+        assert all(f"--user-data-dir={chrome.profile}" in command for command in chrome.starts)
+    finally:
+        browser.close()
+
+
+def test_missing_edge_stops_the_run_before_opening_a_different_browser(monkeypatch, tmp_path):
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", "edge")
+    chrome = FakeChrome()
+    with pytest.raises(FileNotFoundError, match="msedge.exe"):
+        opened(monkeypatch, chrome)
+    assert not chrome.starts
+
+
+@pytest.mark.parametrize("reply,visible", [("Three - Microsoft Edge\r\n", True), ("", False), ("Other - Microsoft Edge", False),
+                                              ("Three and 2 more pages - Profile 1 - Microsoft Edge", True), ("Other and 2 more pages - Edge", False),
+                                              ("Three and 1 more page - Edge", True), ("Three and more pages - Edge", False),
+                                              ("Three more - Microsoft Edge", False), ("Three\nOther", False)])
+def test_edge_panel_probe_uses_the_test_browser_process(monkeypatch, reply: str, visible: bool) -> None:
+    chrome = FakeChrome()
+    browser, _ = opened(monkeypatch, chrome)
+
+    def probe(args: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        assert args[-2:] == [str(chrome.pid), "Downloads"]
+        assert Path(args[-3]).is_file()
+        assert options == {"capture_output": True, "text": True, "check": True, "timeout": 5.0}
+        return subprocess.CompletedProcess(args, 0, stdout=reply)
+    try:
+        monkeypatch.setattr(subprocess, "run", probe)
+        assert browser.panel_visible("Downloads", "Three") is visible
     finally:
         browser.close()

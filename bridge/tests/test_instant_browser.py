@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    STEPS, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
+    STEPS, edge_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands  # noqa: E402
@@ -23,7 +23,7 @@ def now(**changed) -> Window:
 
 
 def seen(window: Window, **changed) -> Seen:
-    return Seen(**{"window": window, "ending": "done", "model_calls": 0, "others_changed": False, **changed})
+    return Seen(**{"window": window, "ending": "done", "model_calls": 0, "others_changed": False, "said": "Done.", **changed})
 
 
 @pytest.mark.parametrize("change, window", [
@@ -100,6 +100,9 @@ def test_a_reset_goes_back_to_the_zoom_of_the_start():
     (Step("x", nothing), {"others_changed": True}, "another window changed"),
     (Step("x", nothing), {"model_calls": 1}, "the model was asked 1 time(s)"),
     (Step("x", nothing, asks_model=True), {}, "the model was not asked"),
+    (Step("x", nothing, says="84."), {"said": "184."}, "it said '184.', not '84.'"),
+    (Step("x", nothing, says="12。"), {"said": "12。3。"}, "it said '12。3。', not '12。'"),
+    (Step("x", nothing, says="84."), {"said": "85."}, "it said '85.', not '84.'"),
 ])
 def test_how_it_ended_counts_too(step, changed, said):
     assert faults(step, START, START, seen(START, **changed)) == [said]
@@ -132,8 +135,9 @@ UNTRIED = {"home_page", *(f"tab_{number}" for number in range(4, 9))}  # a windo
 
 
 def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
-    tried = {match(step.words).action for step in STEPS if not step.asks_model and step.mode == "act"}
-    assert tried == commands.ALL.keys() - UNTRIED
+    said = [step.words for step in STEPS if not step.asks_model and step.mode == "act"]
+    assert {found.action for words in said if (found := match(words))} == commands.ALL.keys() - UNTRIED
+    assert {found[0].action for words in said if (found := commands.question(words.casefold()))} == commands.QUESTIONS.keys()
     assert all(match(step.words) is None for step in STEPS if step.asks_model)
 
 
@@ -154,6 +158,10 @@ def test_only_windows_leaves_top_and_bottom_to_the_model_and_only_where_a_contro
     left = {(step.words, step.keyboard_in) for step in scrolling("win32") if step.asks_model}
     assert left == {(words, control) for words in ("scroll to the top", "滚动到底部") for control in HOLDERS - {"radio"}} | {("scroll to the top", "a page to write in")}
     assert not any(step.asks_model for step in scrolling("darwin"))
+
+
+def test_an_answer_with_the_right_words_in_it_has_no_fault():
+    assert faults(Step("x", nothing, says="It is "), START, START, seen(START, said="It is 16:04.")) == []
 
 
 def test_the_steps_come_in_a_row_and_in_both_languages():
@@ -180,7 +188,37 @@ def test_the_linux_run_checks_the_model_fallback_and_a_single_window(platform: s
     assert [step.words for step in steps if not step.alone] == [step.words for step in STEPS[:-1]]
     for step in steps:
         intent = match(step.words)
-        assert step.asks_model == (intent is None or intent.action.startswith("scroll_"))
+        local_question = commands.question(step.words.casefold()) is not None
+        assert step.asks_model == (not local_question if intent is None else intent.action.startswith("scroll_"))
         if intent and step.asks_model:
             assert not faults(step, START, START, seen(START, model_calls=1))
             assert faults(step, START, START, seen(now(scroll=120), model_calls=1))
+
+
+@pytest.mark.parametrize("words,pane,other", [
+    ("show the downloads page", "Downloads", "History"),
+    ("open the history", "History", "Downloads"),
+])
+def test_edge_opens_the_requested_panel_and_keeps_the_page(words: str, pane: str, other: str) -> None:
+    panels = {other}
+    step = next(s for s in edge_steps(steps_for("win32"), lambda name, title: title == PAGE.name and name in panels) if s.words == words)
+    unfocused = now(focused=False)
+    assert faults(step, START, START, seen(unfocused))
+    panels.clear()
+    assert faults(step, START, START, seen(unfocused))
+    panels.add(pane)
+    assert not faults(step, START, START, seen(unfocused))
+    assert faults(step, START, START, seen(now(text="edited", focused=False)))
+    assert faults(step, START, START, seen(replace(unfocused, tabs=("a", "c"))))
+    assert faults(step, START, START, seen(unfocused, model_calls=1))
+    chrome = next(s for s in steps_for("win32") if s.words == words)
+    assert faults(chrome, START, START, seen(unfocused))
+
+
+def test_edge_uses_the_same_checks_for_the_other_commands() -> None:
+    chrome = steps_for("win32")
+    edge = edge_steps(chrome, lambda name, title: False)
+    assert [step.words for step in chrome] == [step.words for step in edge]
+    assert [step.words for step, original in zip(edge, chrome) if step != original] == [
+        "show the downloads page", "open the history",
+    ]

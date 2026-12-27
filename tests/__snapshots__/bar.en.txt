@@ -6355,10 +6355,59 @@ data-chip: Expand · K1
 + title: Switch to tab 7
 + Switch to tab 7
 
-## step.tab8
+## step.louder
 (as before, but)
 - title: Switch to tab 7
 - Switch to tab 7
++ title: Turn the volume up
++ Turn the volume up
+
+## step.quieter
+(as before, but)
+- title: Turn the volume up
+- Turn the volume up
++ title: Turn the volume down
++ Turn the volume down
+
+## step.volume
+(as before, but)
+- title: Turn the volume down
+- Turn the volume down
++ title: Set the volume
++ Set the volume
+
+## step.mute
+(as before, but)
+- title: Set the volume
+- Set the volume
++ title: Mute the sound
++ Mute the sound
+
+## step.unmute
+(as before, but)
+- title: Mute the sound
+- Mute the sound
++ title: Turn the sound on
++ Turn the sound on
+
+## step.volumeKeys
+(as before, but)
+- title: Turn the sound on
+- Turn the sound on
++ title: the volume keys
++ the volume keys
+
+## step.muteKey
+(as before, but)
+- title: the volume keys
+- the volume keys
++ title: the mute key
++ the mute key
+
+## step.tab8
+(as before, but)
+- title: the mute key
+- the mute key
 + title: Switch to tab 8
 + Switch to tab 8
 
@@ -6732,9 +6781,69 @@ data-chip: Collapse · K1
 - Switched to tab 7.
 + Switched to tab 8.
 
-## undo.putBack
+## done.volume
 (as before, but)
 - Switched to tab 8.
++ The volume is at E1%.
+
+## done.muted
+(as before, but)
+- The volume is at E1%.
++ The computer's sound is muted. Your microphone setting is unchanged.
+
+## done.unmuted
+(as before, but)
+- The computer's sound is muted. Your microphone setting is unchanged.
++ The computer's sound is on. Your microphone did not change.
+
+## done.time
+(as before, but)
+- The computer's sound is on. Your microphone did not change.
++ It is E1.
+
+## done.today1
+(as before, but)
+- It is E1.
++ Today is Monday, E1.
+
+## done.today2
+(as before, but)
+- Today is Monday, E1.
++ Today is Tuesday, E1.
+
+## done.today3
+(as before, but)
+- Today is Tuesday, E1.
++ Today is Wednesday, E1.
+
+## done.today4
+(as before, but)
+- Today is Wednesday, E1.
++ Today is Thursday, E1.
+
+## done.today5
+(as before, but)
+- Today is Thursday, E1.
++ Today is Friday, E1.
+
+## done.today6
+(as before, but)
+- Today is Friday, E1.
++ Today is Saturday, E1.
+
+## done.today7
+(as before, but)
+- Today is Saturday, E1.
++ Today is Sunday, E1.
+
+## done.result
+(as before, but)
+- Today is Sunday, E1.
++ E1.
+
+## undo.putBack
+(as before, but)
+- E1.
 + Put back the text in E1.
 
 ## undo.already

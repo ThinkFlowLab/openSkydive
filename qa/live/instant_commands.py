@@ -36,6 +36,7 @@ class Seen:
     window: Window
     ending: str
     model_calls: int
+    said: str  # what the bar says at the end
     others_changed: bool  # another window of the browser shows something else than before
 
 
@@ -134,6 +135,7 @@ class Step:
     mode: Literal["act", "dry"] = "act"
     keyboard_in: str = ""  # the control of the page Two that gets the keyboard first (instant_pages.CONTROLS)
     alone: bool = False
+    says: str = ""  # A trailing space marks the prefix of a time or date.
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
@@ -163,6 +165,13 @@ STEPS = (
     Step("scroll up", scrolls("up")),
     Step("滚动到底部", scrolls("bottom")),
     Step("scroll to the top", scrolls("top")),
+    Step("What is 12 times 7?", nothing, says="84."),
+    Step("80的百分之15是多少", nothing, says="12。"),
+    Step("5 miles in km", nothing, says="8.04672 km."),
+    Step("what time is it?", nothing, says="It is "),
+    Step("what's the date?", nothing, says="Today is "),
+    Step("几点了", nothing, says="现在是 "),
+    Step("今天星期几", nothing, says="今天是 "),
     Step("next tab", nothing, mode="dry"),
     Step("next tab and reload", nothing, asks_model=True),
     Step("refresh the page", loads_again),
@@ -227,12 +236,26 @@ def steps_for(platform: str) -> tuple[Step, ...]:
     return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
 
 
+def edge_steps(steps: tuple[Step, ...], panel_visible: Callable[[str, str], bool]) -> tuple[Step, ...]:
+    panels = {"show the downloads page": "Downloads", "open the history": "History"}
+
+    def opens(panel: str) -> Change:
+        def change(first: Window, before: Window, now: Window) -> str:
+            return (nothing(first, before, replace(now, front=replace(now.front, focused=before.front.focused)))
+                    or _said(panel_visible(panel, before.front.name), f"Edge did not show {panel}"))
+        return change
+
+    return tuple(replace(step, change=opens(panels[step.words])) if step.words in panels else step for step in steps)
+
+
 def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     """What is wrong after ``step``; ``first``: the window as the run began."""
+    correct = now.said.startswith(step.says) if step.says.endswith(" ") else not step.says or step.says == now.said
     found = [
         _said(now.ending == "done", f"it ended with {now.ending}"),
         step.change(first, before, now.window),
         _said(not now.others_changed, "another window changed"),
+        _said(correct, f"it said {now.said!r}, not {step.says!r}"),
     ]
     if step.asks_model:
         found.append(_said(now.model_calls > 0, "the model was not asked"))

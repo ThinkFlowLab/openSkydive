@@ -192,9 +192,16 @@ Each patch's note says what it does in full. In short:
   the Linux driver commit.
 - `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows.patch` gives a browser time to read a Windows
   paste when the clipboard started empty. A newer copy ends the wait.
+- `0075-bring-a-window-forward-without-a-key-on-windows.patch`: brings a window to the front without a key event, which
+  a host took for the person's own and paused. When Windows refuses, a short process of the driver makes
+  the call. The fallback that pressed Escape on a hidden window in front is gone. Not for the
+  Linux driver commit.
 - `0076-make-each-repeated-record-of-a-read-once-on-windows.patch`: on Windows a read makes a record that many elements
   share (a missing pattern, an empty relation, the list of fields) once, with its JSON, and uses it at every place. The
   reply and the point where a long read stops stay the same. Not for the Linux driver commit.
+- `0077-identify-an-unread-window-parent-on-linux.patch` reports when the parent of the requested node
+  is the only unread object. The desktop helper requests this detail with `COMPUTER_USE_UNREAD_PARENT=1`.
+  Model requests and reads with missing descendants retain the general warning.
 
 ## Adding a patch
 

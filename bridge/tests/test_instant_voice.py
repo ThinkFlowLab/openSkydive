@@ -1,12 +1,15 @@
 """What cloud voice says at the end of an instant command: nothing when it worked, as the person sees that."""
 
 import asyncio
+from datetime import datetime
+from unittest.mock import Mock
 
 import pytest
 
 from openskydive_bridge import code_loop, driver_patches, session as session_mod
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_SENT, MARKER_VERIFIED, Target
+from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import LiveVoice
 from openskydive_bridge.messages import Message
 from openskydive_bridge.run import Run
@@ -14,9 +17,10 @@ from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 
 from .test_instant import FailIfCalledPlanner, FakeDesktop, RecordingPlanner
-from .test_live_voice import App
+from .test_live_voice import App, call
 from .test_live_voice_sound import Says, said, until
 from .test_scroll_commands import Browser, Desktop
+from .test_sound import FakeSound
 
 NOT_SENT = "the key was not sent\nEffect: none"
 CHROME = Target("Google Chrome", window=101, title="Docs")
@@ -184,3 +188,73 @@ def test_a_failure_after_the_end_of_a_run_is_not_told():
     run.stopped()
     run.incomplete(Message("failed.agentStopped"))
     assert run.failure == ""
+
+
+@pytest.mark.parametrize("words", ["12 times 7", "what time is it?", "今天几号", "5 miles in km", "80的15%"])
+async def test_a_local_answer_stays_out_of_cloud_speech(words: str) -> None:
+    app = await begun(FakeDesktop(), words=words)
+    assert await aloud(app, "done") == []
+    assert app.of("done")[0].fields["summary"]
+
+
+@pytest.mark.parametrize("worker_started", [False, True])
+@pytest.mark.parametrize("decision", ["resume", "stop"])
+@pytest.mark.parametrize("words,expected", [("what time is it?", "It is 00:01."), ("what day is it?", "Today is Sunday, 2026-12-27."),
+                                             ("现在几点了？", "现在是 00:01。"), ("今天星期几", "今天是 2026 年 12 月 27 日，星期日。"),
+                                             ("12 times 7", "84."), ("80的15%", "12。"), ("5 miles in km", "8.04672 km.")])
+async def test_voice_pause_before_a_local_answer(monkeypatch, words: str, expected: str, decision: str, worker_started: bool) -> None:
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 26, 23, 58)
+    monkeypatch.setattr(session_mod, "datetime", clock)
+    app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
+    try:
+        await app.voice_on()
+        await app.speak(words)
+        await app.backend.says(call("start_task", text=words), LiveEvent("turn_done"))
+        await app.speak("停")
+        await app.backend.says(call("pause"), LiveEvent("turn_done"))
+        await app.send("start", task="t1", text=words, mode="act")
+        if worker_started:
+            await asyncio.sleep(0)
+        assert app.of("paused") and not app.of("done") and not said(app)
+        clock.now.return_value = datetime(2026, 12, 27, 0, 1)
+        await app.send(decision, task="t1")
+        if decision == "resume":
+            await until(lambda: app.of("done"))
+            assert app.of("done")[0].fields["summary"] == expected
+        else:
+            assert app.of("stopped") and not app.of("done")
+        assert not app.of("task_model") and not said(app)
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("decision", ["resume", "stop"])
+@pytest.mark.parametrize("words", ["unmute", "取消静音"])
+@pytest.mark.parametrize("mode", ["act", "guide", "dry"])
+async def test_voice_pause_before_sound(words: str, decision: str, mode: str) -> None:
+    app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
+    output = FakeSound(50, True)
+    app.session.use_output(lambda: output)
+    try:
+        await app.voice_on()
+        await app.speak(words)
+        await app.backend.says(call("start_task", text=words), LiveEvent("turn_done"))
+        await app.speak("停")
+        await app.backend.says(call("pause"), LiveEvent("turn_done"))
+        await app.send("start", task="t1", text=words, mode=mode)
+        await asyncio.sleep(0)
+        assert app.of("paused") and not app.of("done") and not output.set and not said(app)
+        await app.send(decision, task="t1")
+        if decision == "resume":
+            await until(lambda: app.of("done"))
+            assert bool(output.set) == (mode == "act")
+            if mode != "act":
+                await until(lambda: said(app))
+            else:
+                assert not said(app)
+        else:
+            assert app.of("stopped") and not app.of("done") and not output.set and not said(app)
+        assert not app.of("task_model")
+    finally:
+        await app.session.close()

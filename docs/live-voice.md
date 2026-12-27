@@ -227,7 +227,12 @@ Every change to cloud voice is checked against this rule.
   listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.
   A task that you type, that another program hands over with `run_task`, or for which the voice model names no app,
   opens an app this way only when the whole of it is the command to open that app ("打开计算器", "open Calculator"). With
-  any more words the agent is asked first.
+  any more words the agent is asked first. On Windows such a command opens the same 36 places by their English or Chinese
+  name, with the word for what they are: "打开下载文件夹", "打开 Wi-Fi 设置". "打开蓝牙" goes to the agent, as it may ask to turn
+  it on. A name that something else may have too opens this way only as the first task of a conversation: the Recycle Bin,
+  your home, Documents, Pictures, Music and Videos folders, and the Settings pages that other apps have as well (accounts,
+  display, privacy, notifications and others). Later "打开账户设置" may mean the app you work in, and "打开图片文件夹" a folder in
+  the one that is open.
   The classic agent and the live brains never open. How an app is known to
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
   the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an
@@ -448,6 +453,7 @@ desktop agent still uses its own model and sharing settings.
   or "yes" to a number read back. A reply may take 20 s.
 - Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
   your OK, and when a task ends with a result. After an [instant command](using.md) whose shortcut was sent it says nothing, also when it could not check what the shortcut did: you see that. It says so when the command failed or did not run. GPT Realtime speaks only to answer a question and to ask which one you meant.
+  Local time, date, arithmetic and conversion results appear in the panel. The bridge sends no speech request for those results. Cloud voice still receives your spoken input when enabled.
   If the model ends its reply without saying "which one?", the bar shows the question. To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
   comes from what the model knows: it does not look at your screen, and it can start nothing. Whether you asked it or somebody else in
   the room is the model's judgement. A question said while a task runs pauses the task, as before, and is not answered.

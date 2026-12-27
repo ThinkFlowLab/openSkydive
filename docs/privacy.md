@@ -30,7 +30,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   On Windows that can also be a folder of yours or a Settings page: the names it shows, such as those of your files, go to the
   model as they do when the agent opens it. The voice model gets the fixed list of places, the same on every Windows computer, and
   nothing about yours.
-  A typed or handed-over task that only says to open one app opens it the same way, with any voice setting.
+  A typed or handed-over task that only says to open one app, folder of yours or Settings page opens it the same way, with
+  any voice setting.
   For this, on Windows openSkydive also looks the named app up in the Start menu's list when no open window is its own.
   The installed apps that have its name in theirs ("Calculator (Beta)" for "Calculator") are not sent to the model, but the driver's
   own log, described below, keeps their names.

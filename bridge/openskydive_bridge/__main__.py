@@ -11,6 +11,7 @@ from . import instant
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
+from .computer_sound import output_for
 from .desk_input import desk_pointer, desk_presses, own_devices
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
@@ -271,6 +272,7 @@ async def _run(args, redactor: Redactor) -> None:
         run_log_folder=None if args.fake else _run_log_folder(),
         plan_access=plan_access,
     )
+    session.use_output(output_for(sys.platform))
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
