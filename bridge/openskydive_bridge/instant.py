@@ -402,10 +402,10 @@ def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: s
     return [indent + line for line in lines]
 
 
-def _navigation_rows(target: Target, command: Shortcut) -> tuple[bool, ...]:
-    if command.action == "find_on_page" or command.action.startswith("tab_") or command.action in {"next_tab", "prev_tab", "last_tab"}:
-        return target.mac_rows
-    return ()
+def _reuse(target: Target, platform: str, chord: str, binding: tuple[int, int] | None) -> tuple[int, int] | None:
+    if platform == "darwin" and (target.mac_rows or normalize_chord(chord) in RISKY_CHORDS):
+        return None
+    return binding
 
 
 def _build_every_app_code(
@@ -467,6 +467,8 @@ def _build_every_app_code(
         "            abort = 'ambiguous'",
         "        else:",
         "            row = rows[0]",
+        f"    elif {surely!r} and (normal or expected_count is not None and expected_count != len(cat.windows)):",
+        "        abort = 'ambiguous'",
         "    elif normal:",
         "        if len(normal) != len(cat.windows):",
         "            abort = 'ambiguous'",
@@ -486,7 +488,7 @@ def _build_every_app_code(
         "            row = candidates[0]",
         # On screen, a browser's window without a title counts too: Chrome has one while its address bar is in use.
         # What asks first can lose something, and does not go to a window that is only the likely one.
-        f"        elif expected_count in (len(candidates){'' if surely else ', len(cat.windows)'},){' and len(candidates) == len(cat.windows)' if surely else ''}:",
+        f"        elif expected_count in (len(candidates){'' if surely else ', len(cat.windows)'},):",
         "            if candidates[0].app_is_foreground is True:",
         "                row = candidates[0]",
         "            else:",
@@ -675,6 +677,7 @@ def build_step(
             if skip_postwrite_observe is None
             else bool(skip_postwrite_observe)
         )
+        cached_binding = _reuse(target, plat, chord, cached_binding)
         if cached_binding is not None:
             bound_app = cached_binding[0]
             code = _build_cached_every_app_code(
@@ -693,7 +696,7 @@ def build_step(
                 target.listed_as,
                 chord,
                 clean_title,
-                mac_rows=_navigation_rows(target, intent.command),
+                mac_rows=target.mac_rows,
                 visible_count=target.visible_count if plat == "darwin" else None,
                 verify_tab_change=verify_tab,
                 times=intent.command.times,

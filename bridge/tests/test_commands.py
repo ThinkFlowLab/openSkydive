@@ -324,6 +324,7 @@ def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one(title
     ("find on this page", (None, "Panel", "Window", "Other"), (True, False, True, True), [3]),
     ("tab 1", ("Window", "Panel", "One"), (True, False, True), [1]),
     ("tab 2", (None, "Window", "Other"), (True, False, True, True), []),
+    ("close this tab", ("Window",), (True, False, True, True), []),
     ("close this tab", (None, "Window", "One", "Other"), (True, False, True, True), []),
 ])
 def test_mac_browser_navigation_observes_the_system_window_order(words, titles, order, wanted):
@@ -334,3 +335,41 @@ def test_mac_browser_navigation_observes_the_system_window_order(words, titles, 
     computer = SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: listed(*titles))
     exec(step.code, {"computer": computer})  # noqa: S102
     assert sent == wanted
+
+
+@pytest.mark.parametrize("first", ["zoom in", "tab 2"])
+async def test_window_order_stays_safe_between_commands(first: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+    sent, events = [], []
+    app = SimpleNamespace(press_key=lambda keys, *, window, **_: sent.append(window))
+    catalogue = listed(None, "Window", "One", "Other")
+    computer = SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: catalogue)
+
+    class Desktop(FakeDesktop):
+        async def call(self, title: str, code: str, **options: object) -> dict:
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                exec(code, {"computer": computer})  # noqa: S102
+            return {"content": [{"type": "text", "text": output.getvalue()}], "isError": False}
+
+    target = Target("Google Chrome", 7, visible_count=3, mac_rows=(True, False, True, True))
+    session = Session(RecordingPlanner(), events.append, confirm=False, driving=Driving(Desktop(), events.append),
+                      scope=EveryApp(), instant=True, instant_target=lambda: target)
+    try:
+        for index, words in enumerate((first, "tab 2", "close this tab")):
+            events.clear()
+            await session.handle(Command("start", {"task": str(index), "text": words, "mode": "act"}))
+            await _wait_for(events, "done")
+        assert sent == [3, 3]
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("platform, words, order, reuse", [
+    ("darwin", "close this tab", (), False), ("darwin", "zoom in", (False, True, True), False),
+    ("darwin", "zoom in", (), True), ("win32", "close this tab", (), True),
+])
+def test_window_order_controls_reuse(platform, words, order, reuse) -> None:
+    target = Target("Google Chrome", 7, visible_count=2, mac_rows=order)
+    step = build_step(match(words), target=target, scope=EveryApp(), platform=platform, cached_binding=(3, 7))
+    assert step.used_window_cache is reuse
