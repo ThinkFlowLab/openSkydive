@@ -1695,13 +1695,21 @@ class LiveBrain:
     def _look_later(self, new: list[dict]) -> dict | None:
         """Another read of the window, made without a model call, while it shows no answer to the model's click."""
         found = self._read_after_click(new)
-        return None if found is None else self._later_read(*found)
-
-    def _later_read(self, call_id: str, app: int, text: str, picture: str | None) -> dict | None:
-        since = self._later.get(call_id, SETTLE)
-        at = since if picture is None else next((at for at in READ_AGAIN_AT if at > since), None)
-        if at is None or picture is not None and self._shows_an_answer(app, text, picture):
+        if found is None:
             return None
+        call_id, app, text, picture = found
+        if lists_news(_slimmed(text), self._known.get(app, {})):
+            # An updated control rules out a pixel-only miss, even if the picture reverted.
+            self._clicked.discard(app)
+            self._missed_points.pop(app, None)
+            return None
+        reads = sum(m.get("tool_call_id") in self._later for m in new)
+        if reads >= len(READ_AGAIN_AT) or any(_person_said(m) is not None for m in new):
+            return None
+        if picture is not None and self._shows_an_answer(app, picture):
+            return None
+        since = self._later.get(call_id, SETTLE)
+        at = since if picture is None else READ_AGAIN_AT[reads]
         self._note_window("wait", app, text)
         look = self._own_call("look" if picture is None else "wait", {"app": app, "seconds": at - since})
         self._later[look["id"]] = at
@@ -1712,7 +1720,7 @@ class LiveBrain:
         """The read that ends ``new``, when it is one after the model's click that the model need not hear of yet: its call's
         id, its app, its text and its picture, or None for a later read that failed."""
         read = next((m for m in reversed(new) if m.get("role") == "tool"), None)
-        if self._queue or read is None or any(_person_said(m) is not None for m in new):
+        if self._queue or read is None:
             return None
         pictured = _picture_message(new[-1])
         call_id, text, app = str(read.get("tool_call_id")), text_of(parts_of(read.get("content"))), self._app_now
@@ -1728,16 +1736,24 @@ class LiveBrain:
             return False
         if not pictured:
             return "ComputerUseError" in text and call_id in self._later and self._names[call_id] == "wait"
-        return call_id in self._later or _SENT.search(text) is not None
+        return call_id in self._later or self._dispatched_click(call_id, text)
 
-    def _shows_an_answer(self, app: int, text: str, picture: str) -> bool:
+    def _dispatched_click(self, call_id: str, text: str) -> bool:
+        members = self._groups.get(call_id, [call_id])
+        if self._names.get(members[-1]) != "click":
+            return False
+        if error := _ERROR_LINE.search(text):
+            return len(_SENT.findall(text[:error.start()])) >= len(members)
+        return _SENT.search(text) is not None
+
+    def _shows_an_answer(self, app: int, picture: str) -> bool:
         """Whether a read shows what the app did after the click, not only the clicked control under the pointer. A text field
         answers with the focus, and what a point hits may show its answer right there."""
         part = changed_part(self._pictured.get(app, ""), picture)
         if part > OWN_LOOK:
             return True
         clicked = self._known.get(app, {}).get(self._clicked_number.get(app), "text-input")
-        return part > 0 and "text-input" in clicked or lists_news(_slimmed(text), self._known.get(app, {}))
+        return part > 0 and "text-input" in clicked
 
     def _looks_to_send(self, new: list[dict]) -> dict[int, list[tuple[str, bool]]]:
         """What to send of each picture message, by its place in ``new``. The pictures of the reads after a click come together,

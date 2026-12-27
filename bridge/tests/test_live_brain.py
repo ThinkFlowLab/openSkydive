@@ -1347,6 +1347,61 @@ def test_a_click_is_read_again_twice_before_the_model_hears_that_it_did_nothing(
     assert told[1] == ("text", "The window at least 3 s after that click (read for you):\nTree: unchanged")
 
 
+@pytest.mark.parametrize("waits, ripple", [(0, False), (1, False), (2, False), (1, True), (2, True)])
+def test_a_point_click_can_change_only_the_controls(waits: int, ripple: bool) -> None:
+    plain = painted((250, 250, 250), 60)
+    click = act(2, "click", app=1, title="Add", at=[100, 100])
+    b = brain([[act(1, "look", app=1)], [click], [act(3, "finish", answer="Added")], [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n\t4 unknown Value: Mugs: 0", plain)
+    call = ask(b, history).calls[0]
+    for index in range(waits):
+        history += result(call["id"], (DONE if index == 0 else "") + "\nTree: unchanged", plain)
+        if ripple and index == 0:
+            history[-1] = two_pictures(painted((0, 200, 0), 60), plain)
+        call = ask(b, history).calls[0]
+        assert call["id"].startswith("osk_wait")
+    history += result(call["id"], (DONE if waits == 0 else "") + "\nTree: diff\n~\t4 unknown Value: Mugs: 1", plain)
+    assert ask(b, history).text == "Added"
+    assert not any(live_brain.NO_EFFECT in str(item) or live_brain.MISSED in str(item) for item in sent())
+
+
+@pytest.mark.parametrize("rejected", ["ComputerUseError: click: disabled\nEffect: none", "Not run: interrupted"])
+def test_a_key_after_a_rejected_click_gets_no_click_wait(rejected: str) -> None:
+    b, history = silent_click([act(3, "key", app=1, title="Enter", key="Return")], [act(4, "apps")])
+    history.pop()
+    history[-1]["content"] = rejected
+    assert ask(b, history).calls[0]["id"] == "c3"
+    history += result("c3", "Action [dispatched]: #1 Window 0 / pressKey.\nTree: unchanged", png(10, 10))
+    assert ask(b, history).calls[0]["id"] == "c4"
+
+
+def test_a_failed_final_click_cannot_use_an_earlier_dispatch_in_the_group() -> None:
+    group = steps(2, 1, {"do": "click", "title": "Tick", "element": 4}, {"do": "click", "title": "Tock", "element": 5})
+    b, history = silent_click([act(3, "apps")], click=group)
+    history[-2]["content"] = DONE + "\nComputerUseError: click: disabled\nEffect: none"
+    assert ask(b, history).calls[0]["id"] == "c3"
+
+
+def test_a_read_error_after_the_click_does_not_cancel_its_wait() -> None:
+    b, history = silent_click([act(3, "apps")])
+    history[-2]["content"] = DONE + "\nComputerUseError: window read failed"
+    assert ask(b, history).calls[0]["id"].startswith("osk_wait")
+
+
+@pytest.mark.parametrize("failed", [0, 1])
+def test_recovery_uses_the_same_two_reads_as_the_wait(failed: int) -> None:
+    b, history = silent_click([act(3, "apps")])
+    for index in range(2):
+        call = ask(b, history).calls[0]
+        assert call["id"].startswith("osk_look" if index > failed else "osk_wait")
+        if index == failed:
+            history += result(call["id"], "ComputerUseError: window reference is unknown")
+        else:
+            history += result(call["id"], "Tree: unchanged", png(10, 10))
+    assert ask(b, history).calls[0]["id"] == "c3"
+
+
 def test_an_answer_in_the_list_alone_ends_the_wait():
     b, history = silent_click([act(3, "apps")])
     history += result(ask(b, history).calls[0]["id"], "Tree: diff\n~\t5 button Tocked", png(10, 10))
