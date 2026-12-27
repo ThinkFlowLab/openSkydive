@@ -70,6 +70,7 @@ _MORE = "|".join((
 ))
 _DIRECTION = re.compile(
     rf"\b(?:{_VERB}|please|also|ping|mail|dm|contact|fax|invite|alert|deliver|submit|pay|transfer|dispatch)\b|"
+    r"剪贴簿|螢幕|开啟|点选|儲存|搜尋|查詢|遮蔽|快取|屏幕|查询|启用|开启|储存|剪贴板|清除|清空|推送|"
     r"请|给|告诉|告知|通知|联系|联络|分享|转发|转达|发送|传送|发信|打电话|提醒|回复|打开|播放|点击|复制|下载|保存|总结|翻译|购买|下单|付款|转账|搜索|查找|"
     r"[,;。、]|[.!?]\s|\b(?:my|our|me|no|tracking|history|privacy|"
     r"(?:exclud|omit|leav|avoid|skip|ignor|hid|keep|remov|redact|mask|protect|strip|filter|replac|substitut|disregard|conceal|eras|censor)\w*|"
@@ -133,8 +134,8 @@ class Page:
 
 # Compare instruction characters in either script, even in installations without the voice extras.
 _INSTRUCTIONS = str.maketrans(
-    "個爲買會傳關擊刪別單歷發後復並開錄總換無條標瀏遊濾點電祕籤結給絡緩聯脫視覽記訪訴譯話請賬購貼蹤轉載達過這選隨隱為紀帳併複繫",
-    "个为买会传关击删别单历发后复并开录总换无条标浏游滤点电秘签结给络缓联脱视览记访诉译话请账购贴踪转载达过这选随隐为记账并复系",
+    "個爲買會傳關擊刪別單歷發後復並開錄總換無條標瀏遊濾點電祕籤結給絡緩聯脫視覽記訪訴譯話請賬購貼蹤轉載達過這選隨隱為紀帳併複繫捨覆製誌著",
+    "个为买会传关击删别单历发后复并开录总换无条标浏游滤点电秘签结给络缓联脱视览记访诉译话请账购贴踪转载达过这选随隐为记账并复系舍复制志着",
 )
 _EXTRA_REQUEST = re.compile(_MORE, re.IGNORECASE)
 
