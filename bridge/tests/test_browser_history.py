@@ -108,3 +108,11 @@ def test_safari_keeps_its_own_shortcut() -> None:
     target = Target("Safari", 7, "Docs", visible_count=1)
     step = build_step(match("go back"), target=target, scope=EveryApp(), platform="darwin")
     assert step is not None and "Cmd+[" in str(step.guide_summary)
+
+
+@pytest.mark.parametrize("words,rows", [("go back", (True,)), ("close tab", ())])
+def test_window_order_and_risky_commands_require_fresh_selection(monkeypatch: pytest.MonkeyPatch, words: str, rows: tuple[bool, ...]) -> None:
+    monkeypatch.setattr(instant, "_mac_layout", lambda: "com.apple.keylayout.US")
+    target = Target("Google Chrome", 7, TITLE, visible_count=1, mac_rows=rows)
+    step = build_step(match(words), target=target, scope=EveryApp(), platform="darwin", cached_binding=(3, 5))
+    assert step is not None and step.bound_app is None
