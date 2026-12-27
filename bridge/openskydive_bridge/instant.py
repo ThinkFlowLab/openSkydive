@@ -1076,6 +1076,8 @@ def _excluded(target: Target) -> bool:
 
 
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
+    if command.only_browsers and not is_browser(target.app):
+        return None
     if isinstance(scope, OneApp) or intent.heard is None or _excluded(target):
         return None
     if platform == "linux":

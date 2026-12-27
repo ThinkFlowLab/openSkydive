@@ -27,7 +27,11 @@ class Aimed:
     step_zh: str
     done: str
     done_zh: str
+    satisfied: Callable[[Control], bool] | None = None
+    already: str = ""
+    already_zh: str = ""
     unless: Callable[[re.Match[str]], bool] = lambda heard: False  # words that fit and mean something else
+    only_browsers: bool = False
 
     def kind(self, heard: re.Match[str]) -> str | None:
         return KIND_OF.get(heard.groupdict().get("kind") or "")
