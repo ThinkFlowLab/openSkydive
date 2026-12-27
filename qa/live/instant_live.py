@@ -139,14 +139,31 @@ class Session:
         return "nothing within the time", ""
 
     def settled(self, step: Step, before: Window, look: Callable[[], Seen]) -> list[str]:
-        """The faults once the page had its time: at once when it is right and was to change, else after the wait."""
         changes = step.change is not nothing
         deadline = self.clock.now() + (CHANGES_WITHIN_S if changes else STAYS_FOR_S)
-        found = faults(step, self._first, before, look())
+        seen = look()
+        found = faults(step, self._first, before, seen)
         while (found or not changes) and self.clock.now() < deadline:
             self.clock.sleep(LOOKS_EVERY_S)
-            found = faults(step, self._first, before, look())
+            seen = look()
+            found = faults(step, self._first, before, seen)
+        if not found and seen.window.front.scroll != before.front.scroll:
+            seen = self._after_scroll(seen, look)
+            return faults(step, self._first, before, seen)
         return found
+
+    def _after_scroll(self, seen: Seen, look: Callable[[], Seen]) -> Seen:
+        deadline = self.clock.now() + CHANGES_WITHIN_S
+        steady = self.clock.now()
+        while self.clock.now() - steady < STAYS_FOR_S:
+            if self.clock.now() >= deadline:
+                raise RuntimeError("The page kept scrolling")
+            self.clock.sleep(LOOKS_EVERY_S)
+            current = look()
+            if current.window.front.scroll != seen.window.front.scroll:
+                steady = self.clock.now()
+            seen = current
+        return seen
 
     def say(self, step: Step) -> dict:
         """Sends one command and says what came of it."""

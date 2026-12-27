@@ -137,6 +137,8 @@ class FakeChrome:
 
     def ask(self, target: dict, method: str, params: dict) -> dict:
         self.asked.append((target["id"], method, params))
+        if method == "Runtime.evaluate":
+            return {"result": {"value": True}}
         if method == "Page.navigate":
             target["title"] = params["url"].rsplit("/", 1)[1]
         if method == "Browser.close" and self._never != "quit":
@@ -334,3 +336,14 @@ def test_the_script_needs_a_folder(monkeypatch, capsys):
     with pytest.raises(SystemExit) as ended:
         instant_browser.main()
     assert ended.value.code == 2 and "--out" in capsys.readouterr().err
+
+@pytest.mark.parametrize("reply", [{"exceptionDetails": {"text": "Uncaught"}}, {"result": {"value": False}}, {}])
+def test_scroll_setup_requires_focus(monkeypatch: pytest.MonkeyPatch, reply: dict[str, object]) -> None:
+    chrome = FakeChrome()
+    browser, _ = opened(monkeypatch, chrome)
+    try:
+        monkeypatch.setattr(chrome, "ask", lambda *args: reply)
+        with pytest.raises(RuntimeError, match="slider"):
+            browser.give_the_keyboard("slider")
+    finally:
+        browser.close()
