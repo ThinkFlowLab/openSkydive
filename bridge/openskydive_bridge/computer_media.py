@@ -3,6 +3,7 @@
 import re
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from os import environ
@@ -17,7 +18,7 @@ MAX_PLAYERS = 4
 def asked(*command: str) -> str:
     try:
         done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
-                              timeout=10 if command[0].endswith("powershell.exe") else 2, check=True,
+                              timeout=2, check=True,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError) as error:
         raise MediaError(f"{command[0]}: {type(error).__name__}") from error
@@ -45,25 +46,33 @@ def _those(states: dict[str, str], wanted: str) -> list[str]:
 class LinuxMedia:
     """dbus-send, which is part of D-Bus itself."""
 
-    def ask(self, wish: Wish, allowed: Callable[[], bool]) -> bool:
+    def _selected(self) -> tuple[str, str] | None:
         players = self._players()
         if len(players) > MAX_PLAYERS:
-            return False
+            return None
         states = {name: self._read(name, "PlaybackStatus") for name in players}
         if set(states.values()) - {"Playing", "Paused", "Stopped"}:
-            return False
+            return None
         playing = _those(states, "Playing")
         likely = playing or _those(states, "Paused") or list(states)
         if len(likely) != 1:
+            return None
+        return likely[0], states[likely[0]]
+
+    def ask(self, wish: Wish, allowed: Callable[[], bool]) -> bool:
+        selected = self._selected()
+        if selected is None:
             return False
-        return self._request(likely[0], states[likely[0]], wish, allowed)
+        return self._request(*selected, wish, allowed)
 
     def _request(self, name: str, state: str, wish: Wish, allowed: Callable[[], bool]) -> bool:
         if wish in ("next", "previous") and self._read(name, f"CanGo{_METHOD[wish]}") != "true":
             return False
-        if not allowed():
+        if self._selected() != (name, state) or not allowed():
             return False
-        if state == _STATE.get(wish) or (wish == "pause" and state == "Stopped"):
+        if wish == "pause" and state == "Stopped":
+            return False
+        if state == _STATE.get(wish):
             return True
         self._send(name, "/org/mpris/MediaPlayer2", f"{_PLAYER}.Player.{_METHOD[wish]}")
         return wish not in _STATE or settled(lambda: self._read(name, "PlaybackStatus") == _STATE[wish])
@@ -95,6 +104,8 @@ function Wait-Answer($operation, $type) {
 $player = (Wait-Answer ($managers::RequestAsync()) $managers).GetCurrentSession()
 if ($null -eq $player) { 'none'; exit }
 if ($wanted -and [string]$player.GetPlaybackInfo().PlaybackStatus -eq $wanted) { 'yes'; exit }
+[Console]::WriteLine('ready')
+if ([Console]::ReadLine() -ne 'send') { exit }
 if (-not (Wait-Answer ($player.$method()) ([bool]))) { 'no'; exit }
 $tries = 0
 while ($wanted -and [string]$player.GetPlaybackInfo().PlaybackStatus -ne $wanted) {
@@ -106,11 +117,30 @@ while ($wanted -and [string]$player.GetPlaybackInfo().PlaybackStatus -ne $wanted
 _WINDOWS_METHOD = {"play": "TryPlayAsync", "pause": "TryPauseAsync", "next": "TrySkipNextAsync", "previous": "TrySkipPreviousAsync"}
 
 
+def windows_reply(command: list[str], allowed: Callable[[], bool]) -> bool:
+    try:
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as task:
+            deadline = threading.Timer(12, task.kill)
+            deadline.start()
+            try:
+                assert task.stdout is not None
+                status = task.stdout.readline().strip()
+                if status == "ready":
+                    reply, _ = task.communicate("send\n" if allowed() else "stop\n")
+                    status = reply.strip()
+                return task.wait() == 0 and status == "yes"
+            finally:
+                deadline.cancel()
+    except OSError as error:
+        raise MediaError("Windows media session unavailable") from error
+
+
 class WindowsMedia:
     def ask(self, wish: Wish, allowed: Callable[[], bool]) -> bool:
         powershell = Path(environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
         script = f"$method = '{_WINDOWS_METHOD[wish]}'; $wanted = '{_STATE.get(wish, '')}'\n{_ASK_WINDOWS}"
-        return allowed() and asked(str(powershell), "-NoProfile", "-NonInteractive", "-Command", script) == "yes"
+        return allowed() and windows_reply([str(powershell), "-NoProfile", "-NonInteractive", "-Command", script], allowed)
 
 
 def computer_media(platform: str) -> Media | None:

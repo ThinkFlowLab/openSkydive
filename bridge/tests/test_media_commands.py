@@ -1,6 +1,7 @@
 """Play, pause, next and previous: which sentences, what each system's player is told, and what is left as it was."""
 
 import subprocess
+import sys
 from collections.abc import Callable
 
 import pytest
@@ -167,7 +168,7 @@ def test_a_player_may_take_a_moment(monkeypatch):
 @pytest.mark.parametrize("answer, done", (("yes", True), ("no", False), ("none", False), ("", False)))
 def test_windows_asks_the_systems_media_controls(monkeypatch, answer, done):
     commands: list[tuple[str, ...]] = []
-    monkeypatch.setattr(computer_media, "asked", lambda *command, **_: commands.append(command) or answer)
+    monkeypatch.setattr(computer_media, "windows_reply", lambda command, check: commands.append(tuple(command)) or answer == "yes")
     assert WindowsMedia().ask("next", lambda: True) is done
     assert commands[0][0].endswith("powershell.exe") and "TrySkipNextAsync" in commands[0][-1]
 
@@ -209,7 +210,7 @@ def test_linux_requires_a_bounded_list_of_known_states(monkeypatch, states: dict
     assert not players.told
 
 
-@pytest.mark.parametrize("program,seconds", [("powershell.exe", 10), ("dbus-send", 2)])
+@pytest.mark.parametrize("program,seconds", [("dbus-send", 2)])
 def test_media_process_has_a_deadline_and_checks_the_exit_status(monkeypatch, program: str, seconds: int) -> None:
     def run(command: tuple[str, ...], **options: object) -> subprocess.CompletedProcess[str]:
         assert options == {"stdin": subprocess.DEVNULL, "capture_output": True, "encoding": "utf-8", "errors": "replace",
@@ -264,3 +265,47 @@ async def test_a_change_during_player_lookup_cancels_the_request(change: str) ->
     told.session.use_media(Restricted())
     await told.says("pause the music")
     assert "failed" in told.kinds and not told.planner.queries
+
+
+def test_stopped_is_not_reported_as_paused(monkeypatch) -> None:
+    players = Players({"a": "Stopped"}, False, True)
+    monkeypatch.setattr(computer_media, "asked", players)
+    assert not LinuxMedia().ask("pause", lambda: True)
+    assert not players.told
+
+
+def test_a_second_player_started_during_the_skip_check(monkeypatch) -> None:
+    players = Players({"a": "Paused", "b": "Playing"}, False, True)
+
+    def bus(*command: str) -> str:
+        value = players(*command)
+        if command[-1] == "string:CanGoNext":
+            players.states["a"] = "Playing"
+        return value
+
+    monkeypatch.setattr(computer_media, "asked", bus)
+    assert not LinuxMedia().ask("next", lambda: True)
+    assert not players.told
+
+
+@pytest.mark.parametrize("permit", [True, False])
+def test_windows_waits_for_permission_after_player_lookup(tmp_path, permit: bool) -> None:
+    ready = tmp_path / "ready"
+    action = tmp_path / "action"
+    script = """import sys
+from pathlib import Path
+Path(sys.argv[1]).touch()
+print('ready', flush=True)
+if sys.stdin.readline().strip() == 'send':
+    Path(sys.argv[2]).touch()
+    print('yes')
+"""
+    assert computer_media.windows_reply([sys.executable, "-c", script, str(ready), str(action)],
+                                        lambda: permit or not ready.exists()) is permit
+    assert ready.exists() and action.exists() is permit
+
+
+@pytest.mark.parametrize("reply,code,confirmed", [("yes", 0, True), ("yes", 1, False), ("none", 0, False)])
+def test_windows_requires_a_successful_exit_and_result(reply: str, code: int, confirmed: bool) -> None:
+    script = f"print({reply!r}); raise SystemExit({code})"
+    assert computer_media.windows_reply([sys.executable, "-c", script], lambda: True) is confirmed
