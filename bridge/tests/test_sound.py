@@ -383,3 +383,10 @@ def test_linux_opens_a_new_output_for_each_command() -> None:
     select = computer_sound.output_for("linux")
     assert select is LinuxSound and select() is not select()
     assert computer_sound.output_for("unsupported") is None
+
+
+@pytest.mark.parametrize("volume,mute", [(PACTL, ""), ("", "Mute: yes")])
+def test_linux_requires_both_readings(monkeypatch: pytest.MonkeyPatch, volume: str, mute: str) -> None:
+    Tool(monkeypatch, volume=volume, mute=mute, **{"get-default-sink": "A"})
+    with pytest.raises(NoSound):
+        LinuxSound().level()
