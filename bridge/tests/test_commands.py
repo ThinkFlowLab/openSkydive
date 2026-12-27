@@ -329,12 +329,16 @@ def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one(title
 ])
 def test_mac_browser_navigation_observes_the_system_window_order(words, titles, order, wanted):
     target = Target("Google Chrome", 7, visible_count=sum(order), mac_rows=order)
+    assert sent_windows(words, target, titles) == wanted
+
+
+def sent_windows(words: str, target: Target, titles: tuple[str | None, ...]) -> list[int]:
     step = plan(words, target=target, scope=EveryApp(), platform="darwin")
     sent = []
     app = SimpleNamespace(press_key=lambda keys, *, window, **_: sent.append(window))
     computer = SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: listed(*titles))
     exec(step.code, {"computer": computer})  # noqa: S102
-    assert sent == wanted
+    return sent
 
 
 @pytest.mark.parametrize("first", ["zoom in", "tab 2"])
@@ -381,3 +385,13 @@ def test_window_order_controls_reuse(platform, words, order, reuse) -> None:
     target = Target("Google Chrome", 7, visible_count=2, mac_rows=order)
     step = build_step(match(words), target=target, scope=EveryApp(), platform=platform, cached_binding=(3, 7))
     assert step.used_window_cache is reuse
+
+
+@pytest.mark.parametrize("words", ["close this tab", "tab 2"])
+@pytest.mark.parametrize("titles, name, wanted", [
+    (("Window", "One", "Other"), "Window", []), (("Window",), "Window", []),
+    (("Window", "One", "Other"), "One", [2]), (("Window", "Window", "Other"), "Window", [2]),
+])
+def test_window_order_filters_named_accessories(words, titles, name, wanted):
+    target = Target("Google Chrome", 7, title=name, visible_count=2, mac_rows=(False, True, True))
+    assert sent_windows(words, target, titles) == wanted
