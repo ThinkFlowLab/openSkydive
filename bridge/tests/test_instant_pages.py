@@ -199,7 +199,7 @@ def test_popup_cleanup_waits_for_the_two_mac_windows(monkeypatch, stuck):
     start = at[0]
     try:
         if stuck:
-            with pytest.raises(SystemExit, match="Chrome.*popup"):
+            with pytest.raises(SystemExit, match="The browser.*popup"):
                 browser.back_to_the_page(())
             assert at[0] - start == instant_pages.OPENS_WITHIN_S
         else:
@@ -273,7 +273,7 @@ def test_a_chrome_that_does_not_quit_is_an_error(monkeypatch):
 
 
 @pytest.mark.parametrize("never, said", (
-    ("port", "Chrome opened no debugging port"), ("window 1", "the first window did not open"),
+    ("port", "The browser opened no debugging port"), ("window 1", "the first window did not open"),
     ("window 2", "the pages ['Before', 'Three', 'Two'] did not open"), ("front", "did not come to the front"),
 ))
 def test_what_does_not_open_ends_the_run_and_chrome(monkeypatch, never, said):
@@ -319,7 +319,7 @@ class Parts:
         return Part
 
 
-NO_BOOKMARK = "FAIL 'bookmark this page': Chrome quit with 0 bookmark(s) in its file\n"
+NO_BOOKMARK = "FAIL 'bookmark this page': The browser quit with 0 bookmark(s) in its file\n"
 
 
 @pytest.mark.parametrize("failed, kept, count, said, code", (

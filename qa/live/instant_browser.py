@@ -47,7 +47,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
             each.close()
         film.save(out / "film.gif")
     for words in lost_bookmarks(steps, kept):
-        print(f"FAIL {words!r}: Chrome quit with {kept} bookmark(s) in its file")
+        print(f"FAIL {words!r}: The browser quit with {kept} bookmark(s) in its file")
         if words not in failed:
             failed.append(words)
     print(f"{len(steps) - len(failed)} of {len(steps)} commands did what they say")
