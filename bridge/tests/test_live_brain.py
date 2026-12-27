@@ -1347,8 +1347,9 @@ def test_a_click_is_read_again_twice_before_the_model_hears_that_it_did_nothing(
     assert told[1] == ("text", "The window at least 3 s after that click (read for you):\nTree: unchanged")
 
 
+@pytest.mark.parametrize("steered", [True, False])
 @pytest.mark.parametrize("waits, ripple", [(0, False), (1, False), (2, False), (1, True), (2, True)])
-def test_a_point_click_can_change_only_the_controls(waits: int, ripple: bool) -> None:
+def test_a_point_click_can_change_only_the_controls(waits: int, ripple: bool, steered: bool) -> None:
     plain = painted((250, 250, 250), 60)
     click = act(2, "click", app=1, title="Add", at=[100, 100])
     b = brain([[act(1, "look", app=1)], [click], [act(3, "finish", answer="Added")], [act(4, "apps")]])
@@ -1362,6 +1363,8 @@ def test_a_point_click_can_change_only_the_controls(waits: int, ripple: bool) ->
         call = ask(b, history).calls[0]
         assert call["id"].startswith("osk_wait")
     history += result(call["id"], (DONE if waits == 0 else "") + "\nTree: diff\n~\t4 unknown Value: Mugs: 1", plain)
+    if steered:
+        history.append({"role": "user", "content": "[STEERING] Thanks"})
     assert ask(b, history).text == "Added"
     assert not any(live_brain.NO_EFFECT in str(item) or live_brain.MISSED in str(item) for item in sent())
 
@@ -1692,14 +1695,15 @@ def test_a_clicks_own_picture_is_given_with_its_reads_but_neither_judged_nor_tak
     assert sent()[-3:-1] == [("picture", png(10, own)), ("picture", png(10, 12))]
 
 
-def test_a_click_that_changes_nothing_is_told_where_earlier_clicks_worked():
+@pytest.mark.parametrize("update", ["", "\nTree: diff\n~\t5 button Tocked"])
+def test_a_click_that_changes_nothing_is_told_where_earlier_clicks_worked(update: str) -> None:
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick row 1", at=[140, 300])],
                [act(3, "click", app=1, title="Tick row 2", at=[190, 340])], [act(4, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
-    history += result("c1", "w", png(10, 10))
+    history += result("c1", TICK, png(10, 10))
     ask(b, history)
-    history += result("c2", DONE, png(10, 11))
+    history += result("c2", DONE + update, png(10, 11))
     ask(b, history)
     history += result("c3", DONE, png(10, 11))
     unanswered(b, history, png(10, 11))
@@ -3365,16 +3369,25 @@ def test_named_checkbox_does_not_guess_a_duplicate_or_partial_name():
         assert live_brain._as_titled(args, tree) == args
 
 
-def test_three_point_misses_survive_a_fresh_look_at_the_same_picture():
+@pytest.mark.parametrize("update", [False, True])
+def test_three_point_misses_survive_a_fresh_look_at_the_same_picture(update: bool) -> None:
     pic = png(524, 310)
     click = lambda i: act(i, "click", app=1, title="Click here", at=[59, 613])
+    extra = [[act(7, "click", app=1, title="Tock", element=5)], [act(8, "look", app=1)]] if update else []
+    last = 7 + len(extra)
     b = brain([[act(1, "look", app=1)], [click(2)], [click(3)], [act(4, "look", app=1)],
-               [click(5)], [act(6, "look", app=1)], [click(7)], [act(8, "click", app=1, title="Click Verified", element=3)]])
+               [click(5)], [act(6, "look", app=1)], *extra, [click(last)], [act(last + 1, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Check Verified"}]
-    for i in range(1, 7):
-        assert unanswered(b, history, pic).calls[0]["id"] == f"c{i}"
-        history += result(f"c{i}", DONE, pic)
-    assert unanswered(b, history, pic).calls[0]["id"] == "c8"
+    for i in range(1, last):
+        call = unanswered(b, history, pic).calls[0]["id"]
+        if i == 8:
+            assert call.startswith("osk_look")
+            history += result(call, "Tree: unchanged", pic)
+        else:
+            assert call == f"c{i}"
+            text = DONE + "\nTree: diff\n~\t5 button Tocked" if i == 7 else DONE
+            history += result(call, text, pic)
+    assert unanswered(b, history, pic).calls[0]["id"] == f"c{last + 1}"
 
 
 @pytest.mark.parametrize("platform,element,press", [("darwin", 3, True), ("darwin", 4, False), ("win32", 3, False)])

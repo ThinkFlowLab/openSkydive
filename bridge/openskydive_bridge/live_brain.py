@@ -1699,15 +1699,17 @@ class LiveBrain:
             return None
         call_id, app, text, picture = found
         if lists_news(_slimmed(text), self._known.get(app, {})):
-            # An updated control rules out a pixel-only miss, even if the picture reverted.
-            self._clicked.discard(app)
-            self._missed_points.pop(app, None)
+            if picture == self._pictured.get(app):
+                self._clicked.discard(app)  # A control can answer a point click without changing pixels.
             return None
         reads = sum(m.get("tool_call_id") in self._later for m in new)
         if reads >= len(READ_AGAIN_AT) or any(_person_said(m) is not None for m in new):
             return None
         if picture is not None and self._shows_an_answer(app, picture):
             return None
+        return self._next_read(call_id, app, text, picture, reads)
+
+    def _next_read(self, call_id: str, app: int, text: str, picture: str | None, reads: int) -> dict:
         since = self._later.get(call_id, SETTLE)
         at = since if picture is None else READ_AGAIN_AT[reads]
         self._note_window("wait", app, text)
@@ -1717,17 +1719,18 @@ class LiveBrain:
         return look
 
     def _read_after_click(self, new: list[dict]) -> tuple[str, int, str, str | None] | None:
-        """The read that ends ``new``, when it is one after the model's click that the model need not hear of yet: its call's
-        id, its app, its text and its picture, or None for a later read that failed."""
-        read = next((m for m in reversed(new) if m.get("role") == "tool"), None)
-        if self._queue or read is None:
+        """Pair the last tool result with its picture, even when the user speaks next."""
+        index = next((i for i in reversed(range(len(new))) if new[i].get("role") == "tool"), None)
+        if self._queue or index is None:
             return None
-        pictured = _picture_message(new[-1])
-        call_id, text, app = str(read.get("tool_call_id")), text_of(parts_of(read.get("content"))), self._app_now
-        if (call_id != self._handed or app not in self._clicked | self._acted_on
-                or not self._may_be_early(call_id, text, pictured)):
+        read = new[index]
+        image = next(iter(new[index + 1:]), {})
+        call_id, text = str(read.get("tool_call_id")), text_of(parts_of(read.get("content")))
+        pictured = _picture_message(image)
+        if call_id != self._handed or not self._may_be_early(call_id, text, pictured):
             return None
-        return call_id, app, text, pictures_of(parts_of(new[-1].get("content")))[-1] if pictured else None
+        app = self._acting[self._groups.get(call_id, [call_id])[-1]]
+        return call_id, app, text, pictures_of(parts_of(image.get("content")))[-1] if pictured else None
 
     def _may_be_early(self, call_id: str, text: str, pictured: bool) -> bool:
         """Whether a read after a click may be made again: the click was sent, the driver was not reset since (its new numbers
