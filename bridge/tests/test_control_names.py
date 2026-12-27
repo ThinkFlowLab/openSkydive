@@ -182,3 +182,18 @@ def test_driver_fields_cannot_hide_a_duplicate(extra: str) -> None:
 def test_unavailable_click_is_a_field_outside_the_label() -> None:
     assert named(tree("1 button Save, Click: unavailable"), "Save", None) is None
     assert named(tree('1 button "Save, Click: unavailable"'), "Save, Click: unavailable", None).number == 1
+
+
+def test_quoted_attribute_values_do_not_set_click_flags() -> None:
+    shown = tree("1 button Save", '2 button Save, Description: "Example, Click: unavailable, other"')
+    assert named(shown, "Save", None) is None
+    links = tree('1 link "Save, Secondary Actions: jump"', '2 link News, Secondary Actions: open, Description: jump',
+                 '3 link News, Secondary Actions: open, jump, URL: abc')
+    assert [c.number for c in controls(links) if c.jumps] == [3]
+
+
+@pytest.mark.parametrize("mark", ["( )", "(*)"])
+def test_tab_name_can_start_with_item(mark: str) -> None:
+    shown = tree(f"1 {mark} tab Item Three")
+    assert named(shown, "Three", "tab") is None
+    assert named(shown, "Item Three", "tab").number == 1

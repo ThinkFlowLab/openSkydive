@@ -30,7 +30,7 @@ SAID = {
 }
 LIKE = {"checkbox": {"checkbox", "switch"}}
 _WORDS = re.compile(
-    rf"(?:[\[(](?P<mark>[ x*-])[\])] )?(?P<role>{'|'.join(sorted(map(re.escape, KINDS), key=len, reverse=True))}|\S+)"
+    rf"(?:[\[(](?P<mark>[ x*-])[\])] )?(?P<role>(?<=\) )tab|{'|'.join(sorted(map(re.escape, KINDS), key=len, reverse=True))}|\S+)"
     r"(?= |$)(?: \((?P<states>(?-i:[a-z, -]+))\))?(?: (?P<name>.*))?", re.IGNORECASE | re.DOTALL)
 _ATTRIBUTES = re.compile(
     r"(?:^|, )(?:Actions|Click|Activate|ID|Help|Landmark|Control value|Description|Document text|Document|Has popup|Maximum|Minimum|Multiple selection|"
@@ -81,9 +81,10 @@ def _control(number: int, words: str) -> Control | None:
     on = "on" in flags if flags else None
     rest = line["name"] or ""
     kind, name = KINDS.get(line["role"].casefold(), "other"), _name(rest)
-    blocked = _UNAVAILABLE.search(_fields(rest))
+    fields = _fields(rest)
+    blocked = _UNAVAILABLE.search(fields)
     return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not (states & _OFF or blocked), on, "selected" in states,
-                   kind == "link" and _JUMPS.search(words) is not None)
+                   kind == "link" and _JUMPS.search(fields) is not None)
 
 
 def _check_marks(states: set[str], mark: str | None) -> set[str]:
@@ -94,8 +95,7 @@ def _check_marks(states: set[str], mark: str | None) -> set[str]:
 
 
 def _fields(rest: str) -> str:
-    quoted = _QUOTED.match(rest)
-    return rest[quoted.end():] if quoted else rest
+    return _QUOTED.sub('""', rest)
 
 
 def _name(rest: str) -> str:
