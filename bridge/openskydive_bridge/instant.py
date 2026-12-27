@@ -605,6 +605,8 @@ def _private_directory(app_name: str, title: str | None, single: bool) -> list[s
         "        root = root[1:]",
         "    if root and root[0].startswith('Reported AX focus in window ' + slot + ' at capture: element '):",
         "        root = root[1:]",
+        "    if root and root[0] in ('Index is 0-based.', 'Index is 0-based. Row/Column are 1-based.'):",
+        "        root = root[1:]",
         "    if root and slot.isdecimal() and (direct or member):",
         "        number, sep, role = root[0].partition(' ')",
         "        name = role.removeprefix('standard ').removeprefix('browser ')",
