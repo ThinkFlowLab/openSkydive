@@ -127,16 +127,19 @@ def _name(rest: str) -> str:
     return (rest[:field.start()] if field else rest).strip()
 
 
-def _single_rows(tree: str, numbers: set[int]) -> set[int]:
+def _single_rows(tree: str) -> set[int] | None:
     """A heading can supply an extra role for one row. Separate rows must agree."""
     counts: Counter[int] = Counter()
     spans = []
+    # The shared row reader splits pipe separators even inside quoted fields.
     for line in tree.splitlines():
+        if " | " in line and any(" | " in token[0] for token in _QUOTED.finditer(line)):
+            return None
         content = line.lstrip("+~ \t")
         if group := alike_on(content):
             spans.extend(group.spans)
         else:
-            counts.update(item.number for item in elements_on(content) if item.number in numbers)
+            counts.update(item.number for item in elements_on(content))
     # Count overlapping ranges without expanding thousands of element numbers per line.
     starts = sorted(first for first, _ in spans)
     ends = sorted(last for _, last in spans)
@@ -157,14 +160,11 @@ def _reported(number: int, labels: list[str], single: bool) -> Control | None:
 
 def controls(tree: str) -> Iterator[Control]:
     """Every element of the tree, by the first of its lines whose role is known."""
-    # The shared row reader splits pipe separators even inside quoted fields.
-    for line in tree.splitlines():
-        if " | " in line and any(" | " in token[0] for token in _QUOTED.finditer(line)):
-            return
-    result = []
     labels = tree_labels(tree)
-    multiple = {number for number, lines in labels.items() if lines[1:]}
-    single = _single_rows(tree, multiple) if multiple else set()
+    single = _single_rows(tree)
+    if single is None:
+        return
+    result = []
     for number, lines in labels.items():
         row = _reported(number, lines, number in single)
         if row is None:
