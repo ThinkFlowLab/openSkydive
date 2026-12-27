@@ -123,6 +123,10 @@ The check flags a lower success rate, a median time increase over 30% or a media
 model calls. It retries flagged and inconclusive tasks. It fails if the same flag appears twice, the retry is
 inconclusive, or the only comparable round has a flag. Each job summary shows the timings and reported cost.
 
+Every release comparison also runs Instant commands in Chrome on Windows and macOS at the selected commit.
+These jobs use a stand-in model and save the instant-windows and instant-macos artifacts even on test failure.
+The system selector applies only to the six-task comparison. An Instant failure fails the release check.
+
 For a manual comparison run `gh workflow run release-check.yml --ref main`. Add `-f commit=<commit>` for an earlier
 commit or `-f items=calc` for one task.
 

@@ -1,7 +1,7 @@
 # The instant commands (no model) in a real Chrome on a real Windows and a real macOS desktop: qa/live/instant_browser.py.
 # The bridge runs as the app starts it. A stand-in takes the model's place and counts requests: no key, no paid call.
 # windows-keys: the driver's keys and pastes for two windows of Chrome, Edge and Firefox (qa/live/browser_keys.py).
-# It also runs on drafts, which is where a new command is tried out, and once a day, as Chrome and the systems change.
+# Pull requests run windows-keys. Daily and manual runs also test Instant commands.
 # Linux is not here: the instant commands do not run there.
 name: instant-browser
 
@@ -25,12 +25,18 @@ on:
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate:
+        description: Verified release commit for the two Instant checks
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: instant-browser-${{ inputs.candidate && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -38,11 +44,13 @@ env:
 
 jobs:
   windows:
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
@@ -54,6 +62,7 @@ jobs:
           path: ${{ runner.temp }}/instant
 
   windows-keys:
+    if: ${{ !inputs.candidate }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -65,6 +74,7 @@ jobs:
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -73,6 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
