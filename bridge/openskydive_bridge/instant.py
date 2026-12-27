@@ -489,7 +489,7 @@ def _history(app: str, window: str, title: str | None, item: str) -> list[str]:
         "        'Menu tree partial:', 'Application menu tree partial:', 'Window menu tree partial:')",
         "complete = len(group) < len(entries) and not any(row.startswith(gaps) for row in rows)",
         "if same and complete and len(items) == 1 and str(items[0]) in group:",
-        "    browser.element(items[0], window=ref).click()",
+        '    browser.element(items[0], window=ref).perform_action("AXPress")',
         f"    print({json.dumps(MARKER_PRESSED)})",
         "else:",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
