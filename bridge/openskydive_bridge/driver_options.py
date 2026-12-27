@@ -62,6 +62,11 @@ def plan_quick_clicks(env: Mapping[str, str] | None = None, system: str | None =
     return option if on else ""
 
 
+def unseen_click() -> str:
+    """A click can omit the post-click observation when the bridge checks the element itself."""
+    return UNSEEN if sys.platform == "darwin" and element_click_supported(UNSEEN) else plan_quick_clicks()
+
+
 def _source() -> Path | None:
     spec = importlib.util.find_spec("computer_use")  # the top-level package: nothing is imported
     if spec is None or not spec.submodule_search_locations:

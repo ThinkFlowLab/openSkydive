@@ -3607,6 +3607,11 @@ data-chip: Collapse · K1
 - Could not verify the save location. Check the folder, filename and extension.
 + Could not verify the exact text. Check the content and capitalization.
 
+## failed.pressUnsure, panel
+(as before, but)
+- Could not verify the exact text. Check the content and capitalization.
++ openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
+
 ## failed.agentStopped, pill
 title: The agent stopped unexpectedly
 The agent stopped unexpectedly
@@ -4069,6 +4074,13 @@ data-chip: Expand · K1
 - Could not verify the save location. Check the folder, filename and extension.
 + title: Could not verify the exact text. Check the content and capitalization.
 + Could not verify the exact text. Check the content and capitalization.
+
+## failed.pressUnsure, pill
+(as before, but)
+- title: Could not verify the exact text. Check the content and capitalization.
+- Could not verify the exact text. Check the content and capitalization.
++ title: openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
++ openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
 
 ## nothing changed
 Failed
@@ -6143,10 +6155,17 @@ data-chip: Expand · K1
 + title: Reset zoom
 + Reset zoom
 
-## step.goBack
+## step.press
 (as before, but)
 - title: Reset zoom
 - Reset zoom
++ title: Press “E1”
++ Press “E1”
+
+## step.goBack
+(as before, but)
+- title: Press “E1”
+- Press “E1”
 + title: Go back
 + Go back
 
@@ -6523,9 +6542,19 @@ data-chip: Collapse · K1
 - Menu command sent.
 + Choose E1 from the History menu.
 
-## done.shortcutSent
+## done.pressed
 (as before, but)
 - Choose E1 from the History menu.
++ Pressed “E1”.
+
+## done.controlChanged
+(as before, but)
+- Pressed “E1”.
++ Not run: “E1” changed before it was pressed.
+
+## done.shortcutSent
+(as before, but)
+- Not run: “E1” changed before it was pressed.
 + Shortcut sent.
 
 ## done.notMoved

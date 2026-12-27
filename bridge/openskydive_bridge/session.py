@@ -37,6 +37,7 @@ from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
+from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands.sound import Level, NoSound, Sound
 from .local_agent import BrowserAgent, CommandPreview, LocalAgent, SoundAgent
@@ -626,10 +627,14 @@ class Session:
     async def _ready_for(self, step: InstantStep, current: Target | None) -> str | None:
         """Why the step may not go to the window found just before it, or None once that window is in front of its small one."""
         changed = instant_mod.target_matches(step.target, current, self._scope)
-        if changed is not None and current is not None:
-            return self._changed_window(step, current, changed)
-        if changed is not None or current.small_window is None:
+        if current is None:
             return changed
+        if changed is not None:
+            return self._changed_window(step, current, changed)
+        if current.small_window is None:
+            return None
+        if step.aim is not None:
+            return LeftToTheAgent("done.notInFront")
         show, held = self._show, self._arbiter.epoch
         meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(show, BringsWindows)
         in_front = meant and await while_wanted(lambda wanted: show.bring(current.window, wanted),
@@ -678,7 +683,7 @@ class Session:
             if (
                 isinstance(self._scope, OneApp)
                 or self._private
-                or any((self._confirm_all, step.target.mac_rows))
+                or any((self._confirm_all, step.target.mac_rows, step.aim))
                 or self._mode != "act"
             ):
                 self._instant_cache = None
@@ -717,7 +722,7 @@ class Session:
             if self._run_log_folder is not None
             else RunLog.off()
         )
-        agent = InstantAgent(
+        agent = agent_for(step)(
             step,
             self._driving.desktop,
             worker=self._driving.worker,
