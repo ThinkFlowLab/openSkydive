@@ -5483,7 +5483,7 @@ def test_a_point_in_a_window_that_is_not_known_is_matched_with_every_list():
     ('Window 1: "" (modal, parent=0, not expanded); window=1', False), ('Window 1: "" (outside read scope); window=1', False), ('Menu for window=1: ""', False), ("Window 1 bounds (0, 0)", False)])
 def test_which_lines_open_the_part_of_a_window(line, opens):
     tree = f"Window 0\n3 button Save\n{line}\n31 button Cancel"
-    assert live_brain._lines_of_window(tree, 1) == ([line, "31 button Cancel"] if opens else [])
+    assert live_brain._lines_of_windows(tree, [1]).splitlines() == ([line, "31 button Cancel"] if opens else [])
 
 
 def test_a_button_in_view_is_asked_about_when_one_of_its_name_behind_would_be():
@@ -5517,8 +5517,8 @@ def test_in_a_picture_of_two_windows_a_name_is_looked_for_in_both_when_none_is_b
 def test_a_window_that_a_header_only_names_does_not_take_the_rows_that_follow():
     supplement = 'Window 2: "Palette" (App-level supplement); window=2'
     tree = f'Window 0: "note.txt", App: "gedit"\n{supplement}\nImage: Window 0\nTree: full\n\t17 button Rename\n{supplement}\n\t55 button Brush'
-    assert "\t17 button Rename" in live_brain._lines_of_window(tree, 0) and "\t55 button Brush" not in live_brain._lines_of_window(tree, 0)
-    assert live_brain._lines_of_window(tree, 2) == [supplement, "\t55 button Brush"]
+    assert "\t17 button Rename" in live_brain._lines_of_windows(tree, [0]) and "\t55 button Brush" not in live_brain._lines_of_windows(tree, [0])
+    assert live_brain._lines_of_windows(tree, [2]).splitlines() == [supplement, "\t55 button Brush"]
 
 
 @pytest.mark.parametrize("fresh", ["Tree: unavailable\nAX: unavailable; Image: collected.", "Tree: deferred (MCP text budget)."])
@@ -5551,7 +5551,7 @@ def test_a_new_instruction_that_came_before_a_drop_is_no_part_of_the_record():
 def test_the_header_of_a_second_read_does_not_take_its_rows_either():
     supplement = 'Window 2: "Palette" (App-level supplement); window=2'
     read = 'Window 0: "note.txt", App: "gedit"\n%s\nImage: Window 0\nTree: full\n\t%s button Rename\n%s\n\t55 button Brush'
-    lines = live_brain._lines_of_window("\n".join(read % (supplement, n, supplement) for n in (17, 18)), 0)
+    lines = live_brain._lines_of_windows("\n".join(read % (supplement, n, supplement) for n in (17, 18)), [0])
     assert "\t17 button Rename" in lines and "\t18 button Rename" in lines and "\t55 button Brush" not in lines
 
 

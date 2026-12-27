@@ -891,11 +891,6 @@ def _by_window(tree: str) -> tuple[list[str], dict[int, list[str]]]:
     return first, parts
 
 
-def _lines_of_window(tree: str, seen: int) -> list[str]:
-    first, parts = _by_window(tree)
-    return first + parts.get(seen, [])
-
-
 def _lines_of_windows(tree: str, view: list[int]) -> str:
     first, parts = _by_window(tree)
     return "\n".join(line for n in view for line in (*first, *parts.get(n, [])))
