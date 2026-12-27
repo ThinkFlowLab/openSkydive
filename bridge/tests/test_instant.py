@@ -391,7 +391,6 @@ def test_private_mode_scope_and_target_matches():
     assert "list_windows" not in step.code
     assert 'app = computer.app("Safari")' in step.code
     assert 'app.read(view="tree")' in step.code
-    assert 'app.press_key("ctrl+tab")' in step.code
     assert OneApp("Safari").refusal(step.code) is None
     assert code_check.check(step.code) is None
 

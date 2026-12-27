@@ -1,5 +1,3 @@
-"""Scrolling by command: the page moves and the control that has the keyboard keeps its value (issue 787)."""
-
 import asyncio
 import base64
 import contextlib
@@ -117,7 +115,6 @@ class Desktop(FakeDesktop):
 
 
 class Conversation:
-    """One session with a browser in front, to which one command after another is said."""
 
     def __init__(self, monkeypatch, platform: str, desktop: FakeDesktop, **given: object) -> None:
         monkeypatch.setattr(session_mod, "PLATFORM", platform)
@@ -200,6 +197,7 @@ async def test_without_one_window_and_its_picture_no_wheel_turns(monkeypatch, ch
     ('Window 1: "Docs", App: "Chrome"; computer.app("Chrome").read(window=1).', 1),
     ('Window 1: "Mail"; window=1\nWindow 2: "Docs - Google Chrome"; window=2', 2),
     ('Window 1: "Docs - Google Chrome"; window=1\nWindow 2: "Docs - Google Chrome"; window=2', None),
+    ('Window 1: "Docs" (not expanded); window=1\nWindow 0: (current, reports input); window=0', None),
     ('Window 1: "Docs - Google Chrome" (not expanded); window=1\nWindow 0: (current, reports input); window=0', None),
     ('Window 1: "Docs - Google Chrome"; window=1\nWindow 0, App: "Chrome"; window=0', None),
     ('Window 1: "Mail" (current); window=1', None), ('0 text Docs - Google Chrome window=3', None), ("", None),
@@ -210,6 +208,10 @@ async def test_private_mode_turns_the_wheel_in_the_shared_app_only(monkeypatch, 
             return SimpleNamespace(text=headers) if view == "tree" else super().read(view=view, window=window)
     browser = Shared()
     target = replace(CHROME, title="文档 - Google Chrome") if "文档" in headers else CHROME
+    for words in ("close this tab", "zoom in", "next tab"):
+        step = build_step(match(words), target=target, scope=OneApp(CHROME.app), platform="darwin")
+        await Desktop(browser).call(words, step.code)
+    assert browser.pressed == (["cmd+w", "cmd+=", "ctrl+tab"] if window is not None else [])
     said = Conversation(monkeypatch, "darwin", Desktop(browser), scope=OneApp("Google Chrome"), instant_target=lambda: target)
     for _ in range(2):
         done = await said.say("scroll down")
