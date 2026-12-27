@@ -611,7 +611,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         return None
     sent = json.dumps(MARKER_SENT)
     accessible = target.program.replace("-", " ").title()
-    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\([^()]*\) )?"?{re.escape(title)}"?(?:, (?:Document|Actions): |$)'
+    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\([^()]*\) )?"?{re.escape(title)}"?(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
     return "\n".join([
         "import re",
         "import time",
@@ -624,6 +624,10 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "        if (error.code, error.target, error.effect) != ('element_not_found', 'application', 'none'):",
         "            raise",
         "        return {}, set()",
+        "    if 'Tree: unavailable' in lines:",
+        "        index = lines.index('Tree: unavailable') + 1",
+        "        if index < len(lines) and '(current, not expanded); window=' in lines[index] and lines[index] in lines[:index-1]:",
+        "            lines = lines[:index] + lines[index+1:]",
         "    named = [re.match('Window ([0-9]+)[:,] (.*)', line) for line in lines if line.startswith('Window ') and line[7:8].isdecimal()]",
         "    matched = {int(name[1]): name[2].startswith(wanted) for name in named if name and name[2].startswith('\"')}",
         "    hidden = [name for name in named if name and name[2].startswith(('App: ', '('))]",
