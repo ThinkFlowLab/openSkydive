@@ -2799,9 +2799,11 @@ class LiveVoice:
 
     @staticmethod
     def _may_start(turn: _Turn, heard: str) -> bool:
-        """Whether a stop's words could start a task had the ear called them a request: loud enough, quoted, not cut off."""
+        """Whether a stop's words could start a task had the ear called them a request: loud and long
+        enough, quoted, not cut off."""
         ear = turn.intent or {}
-        return not turn.faint and ear.get("complete") is not False and vd.grounded(str(ear.get("evidence") or ""), heard)
+        return not (turn.faint or turn.short_over_reply) and ear.get("complete") is not False and vd.grounded(
+            str(ear.get("evidence") or ""), heard)
 
     async def _after_the_first(self, turn: _Turn, event: LiveEvent) -> None:
         """A second call. A change, a request, a pause or a stop in the user's words cancels a yes that waits, and so does

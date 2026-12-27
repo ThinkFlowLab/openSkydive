@@ -98,7 +98,7 @@ async def test_a_stop_while_a_request_is_on_its_way_stops_it():
     await app.session.close()
 
 
-DOUBTFUL = ["faint", "misquoted", "cut_off"]
+DOUBTFUL = ["faint", "misquoted", "cut_off", "short"]
 
 
 async def says_in_doubt(app, words, doubt):
@@ -107,7 +107,9 @@ async def says_in_doubt(app, words, doubt):
         await microphone_sentence(app, words)
     else:
         await app.speak(words)
-    call = {"faint": ear("stop", words), "misquoted": ear("stop", "打开浏览器"), "cut_off": ear("stop", words, complete=False)}
+    app.live._turn.short_over_reply = doubt == "short"  # too short, over the app's voice
+    call = {"faint": ear("stop", words), "short": ear("stop", words),
+            "misquoted": ear("stop", "打开浏览器"), "cut_off": ear("stop", words, complete=False)}
     await app.backend.says(call[doubt], DONE)
     await asyncio.sleep(SETTLED)
 
