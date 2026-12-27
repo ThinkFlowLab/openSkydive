@@ -196,6 +196,7 @@ async def test_without_one_window_and_its_picture_no_wheel_turns(monkeypatch, ch
 
 
 @pytest.mark.parametrize("headers, window", [
+    ('Window 1: "文档"; window=1', 1), ('Window 2: "文档 - Google Chrome"; window=2', 2),
     ('Window 1: "Docs", App: "Chrome"; computer.app("Chrome").read(window=1).', 1),
     ('Window 1: "Mail"; window=1\nWindow 2: "Docs - Google Chrome"; window=2', 2),
     ('Window 1: "Docs - Google Chrome"; window=1\nWindow 2: "Docs - Google Chrome"; window=2', None),
@@ -208,7 +209,8 @@ async def test_private_mode_turns_the_wheel_in_the_shared_app_only(monkeypatch, 
         def read(self, *, view, window=None):
             return SimpleNamespace(text=headers) if view == "tree" else super().read(view=view, window=window)
     browser = Shared()
-    said = Conversation(monkeypatch, "darwin", Desktop(browser), scope=OneApp("Google Chrome"))
+    target = replace(CHROME, title="文档 - Google Chrome") if "文档" in headers else CHROME
+    said = Conversation(monkeypatch, "darwin", Desktop(browser), scope=OneApp("Google Chrome"), instant_target=lambda: target)
     for _ in range(2):
         done = await said.say("scroll down")
     assert [turn[-1] for turn in browser.scrolled] == ([] if window is None else [window] * 2)
