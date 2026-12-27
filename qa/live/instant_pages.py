@@ -65,12 +65,21 @@ function values() {
 }
 </script>""" % (_OPTIONS, _OPTIONS)
 LINES = "".join(f'<p style="padding:0 40px;color:#0006">{number}</p>' for number in range(1, 30))
+NAMED = """<style>button, input, label, a {font: 24px sans-serif; margin: 0 8px}</style><div style="padding:0 32px;font:24px sans-serif">
+<button>Count up</button><button>Delete draft</button><button>Twin</button><button>Twin</button><button disabled>Locked</button>
+<a href="#here">More news</a></div><div style="padding:20px 32px;font:24px sans-serif">
+<label><input type="checkbox">Rush order</label><label><input type="checkbox" checked>Gift wrap</label>
+<input type="password" aria-label="Secret code" size="8"></div>
+<script>window.pressed = []; document.addEventListener('click', event => {
+  const el = event.target;
+  if (el.matches('button, a, [type=password], [type=checkbox]')) pressed.push(el.labels?.[0]?.textContent || el.textContent || el.ariaLabel) })</script>"""
 COLOURS = {"Before": "#d8b4fe", "One": "#93c5fd", "Two": "#86efac", "Three": "#fcd34d", "Other": "#d1d5db"}
 LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: document.title, width: innerWidth,
  view: innerHeight, values: typeof values === 'function' ? values() : '',
  scroll: Math.round(typeof area === 'undefined' || area.hidden ? scrollY : area.scrollTop),
  bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
  loaded: performance.timeOrigin, ready: document.readyState === 'complete', focused: document.hasFocus(),
+ pressed: window.pressed || [], ticked: [...document.querySelectorAll('label input:checked')].map(el => el.parentElement.textContent),
  text: (document.querySelector('textarea') || {value: ''}).value})"""
 Found = TypeVar("Found")
 OPENS_WITHIN_S = 25.0
@@ -81,8 +90,9 @@ FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engin
 
 
 def page(name: str) -> str:
+    controls = NAMED if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true" else CONTROLS
     return PAGE.format(name=name, colour=COLOURS[name], field=FIELD if name == "Three" else "",
-                       controls=CONTROLS if name == "Two" else "", lines=LINES)
+                       controls=controls if name == "Two" else "", lines=LINES)
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
@@ -145,7 +155,7 @@ def window_in(looks: list[dict], others: set[int]) -> Window | None:
         return None
     look = front[0]
     tab = Tab(look["title"], look["width"], look["scroll"], look["bottom"], look["loaded"], look["text"], look["focused"],
-              look["values"], look["view"])
+              look["values"], look["view"], tuple(look["pressed"]), tuple(look["ticked"]))
     return Window(tuple(sorted(look["id"] for look in mine)), tab)
 
 
