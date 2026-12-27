@@ -811,8 +811,9 @@ def build_step(
     risky = _is_risky(chord)
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
     shared_app = app_name if isinstance(scope, OneApp) else None
-    cached = _reuse(target, plat, chord, cached_binding) if chord is not None and shared_app is None else None
-    skip_observe = chord is not None and shared_app is None and _leaves_out_the_read(skip_postwrite_observe)
+    window_keys = chord if plat != "linux" and shared_app is None else None
+    cached = _reuse(target, plat, window_keys, cached_binding) if window_keys is not None else None
+    skip_observe = window_keys is not None and _leaves_out_the_read(skip_postwrite_observe)
     code = _window_code(intent.command, target, clean_title, plat, shared_app, cached, surely=risky, skip_observe=skip_observe)
 
     if code is None or not _only_to_the_app(code, scope):
