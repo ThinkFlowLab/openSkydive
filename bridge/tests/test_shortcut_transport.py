@@ -14,6 +14,7 @@ from .test_driver_patches import PATCHED, _other_python
 
 @pytest.mark.parametrize("kind", KINDS)
 async def test_every_call_of_an_agent_tells_the_driver_and_the_model_cannot_say_it(kind, monkeypatch):
+    pytest.importorskip("openjiuwen")
     agent, sent = agent_of(kind, monkeypatch, None)
     await agent._toolkit.call("computer_use", {"title": "Look", "code": "x = 0", "_ask_first": []})
     agent._authorize.not_asked = lambda code: ["ctrl+w"] if "press" in code else None  # noqa: SLF001
