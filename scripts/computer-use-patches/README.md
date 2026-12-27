@@ -190,6 +190,8 @@ Each patch's note says what it does in full. In short:
   no longer empties that read. It reads that window once, no longer twice, but looks again while
   only the window's frame is there. A caller can say how long a read may take, and gets what was read by then. Not for
   the Linux driver commit.
+- `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows.patch` gives a browser time to read a Windows
+  paste when the clipboard started empty. A newer copy ends the wait.
 
 ## Adding a patch
 

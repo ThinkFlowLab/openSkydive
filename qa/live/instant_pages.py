@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from sys import platform
 from typing import TypeVar
 
 from websockets.exceptions import ConnectionClosed, WebSocketException
@@ -18,6 +19,7 @@ from websockets.sync.client import connect
 from instant_bench import _activate_pid_macos, _find_chrome
 from instant_commands import Tab, Window
 from instant_live import Clock
+from openskydive_bridge import instant
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>{name}</title>
 <body style="margin:0;height:5000px;font:60px sans-serif;background:linear-gradient({colour},#fff)">
@@ -179,6 +181,16 @@ class Browser:
         self._devtools.ask(page_shown, "Page.bringToFront", {})
         for kind in ("mousePressed", "mouseReleased"):
             self._devtools.ask(page_shown, "Input.dispatchMouseEvent", {"type": kind, "x": 5, "y": 5, "button": "left", "clickCount": 1})
+
+        if platform == "darwin":
+            self._until(self._only_page_windows, "Chrome did not close its popup")
+
+    def _only_page_windows(self) -> bool:
+        window = instant._mac_front_window(self._process.pid)
+        if window is None:
+            return False
+        _, _, _, count, extra_rows = window
+        return count == len(self._others) + 1 and not extra_rows
 
     def others(self) -> list[tuple]:
         """What the other windows show, to see that no command reached them."""

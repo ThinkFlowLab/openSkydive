@@ -140,6 +140,7 @@ type EventBody =
   | { type: "voice_number"; id: string; question: string; note: string }
   /** Voice could not pass on something the person said; the bar shows it for a few seconds. */
   | { type: "voice_alert"; text: string }
+  | { type: "voice_reply"; text: string }
   /** The bridge ends, since a run that was ended did not let go. What waited for it does not run by itself. */
   | { type: "helper_ended"; reason: string }
   /** The bridge asks the core for a ChatGPT token. The core answers it and passes it on to no page. */
@@ -152,7 +153,7 @@ export type SteerState = "taken" | "read" | "not_taken";
 const STEER_STATES: readonly SteerState[] = ["taken", "read", "not_taken"];
 
 /** What this overlay can show, sent with every request: it shows a confirm's picture, and allows none without it. */
-export type UiFeature = "confirm_picture" | "voice_number";
+export type UiFeature = "confirm_picture" | "voice_number" | "voice_reply";
 export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 
 /**
@@ -257,6 +258,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_queue: { text: "string", count: "number" },
   voice_number: { id: "string", question: "string", note: "string" },
   voice_alert: { text: "string" },
+  voice_reply: { text: "string" },
   helper_ended: { reason: "string" },
   model_access_wanted: { id: "string", refused: "number" },
 };

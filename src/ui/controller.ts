@@ -130,7 +130,10 @@ function recap(state: OverlayState): { previous_request: string; previous_summar
 }
 
 /** GPT-Live reads back no number. */
-const numberField = (provider: VoiceProvider | undefined): Pick<VoiceStart, "ui"> => (provider === "gpt-live" ? {} : { ui: ["voice_number"] });
+function voiceFeatures(provider: VoiceProvider | undefined): Pick<VoiceStart, "ui"> {
+  if (provider === "gpt-live") return {};
+  return { ui: provider === "asr-chat" ? ["voice_number", "voice_reply"] : ["voice_number"] };
+}
 const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
 
 /** What the bar alone does, with an action of the same name. */
@@ -689,7 +692,7 @@ export class Controller {
       ...(pictures && screenIdle === true ? { voice_screen_idle: true } : {}),
       ...(isVoiceEar(provider) && this.state.voiceApprovals ? { voice_answers: true } : {}),
       ...soundField(this.state),
-      ...numberField(provider),
+      ...voiceFeatures(provider),
     };
     this.voiceStart = { command, provider: opening, sent: false };
     this.awaitQuiet();

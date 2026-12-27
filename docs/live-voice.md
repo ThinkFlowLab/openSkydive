@@ -435,10 +435,11 @@ desktop agent still uses its own model and sharing settings.
   (for a model that takes no pictures).
   Audio stays on this machine via the X-ASR model already required below; the transcript goes to
   `/chat/completions`, with what [privacy.md](privacy.md) lists. It is picked in **Settings → Voice** and turned on
-  with the microphone; left on, it starts with the bar. What the model writes is neither shown nor spoken, so a
-  question gets no answer. Steps are approved by clicking, whatever the setting for voice approvals: its transcript
-  and the local check come from the same recognizer, so one cannot catch the other's mistake. For the same reason a
-  misheard "continue", or "yes" to a number read back, is not caught. A reply may take 20 s.
+  with the microphone. If you leave it on, it starts with the bar. The panel displays the latest answer as plain text under
+  Local ASR + Chat. The server must include the answer with a question or chat intent in the same reply. Replies over 4,096 characters end with an ellipsis. The reply clears when you start
+  speaking again, close the panel, turn voice off or switch to Private mode. Only a click can approve a step.
+  The same recognizer transcribes speech and checks the words locally. It can miss a mistake in "continue"
+  or "yes" to a number read back. A reply may take 20 s.
 - Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
   your OK, and when a task ends with a result. After an [instant command](using.md) whose shortcut was sent it says nothing, also when it could not check what the shortcut did: you see that. It says so when the command failed or did not run. GPT Realtime speaks only to answer a question and to ask which one you meant.
   If the model ends its reply without saying "which one?", the bar shows the question. To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
