@@ -309,3 +309,22 @@ async def test_website_voice_only_reads_the_generic_preview(request_text: str, m
     else:
         assert not opened and len(words) == 1
         assert app.of("done")[0].fields["summary"] in words[0] and "SkyDive" not in words[0]
+
+@pytest.mark.parametrize("request_text", ["pause the music", "下一首"])
+@pytest.mark.parametrize("mode, success", [("guide", True), ("dry", True), ("act", True), ("act", False)])
+async def test_device_voice_previews_and_failures(request_text: str, mode: str, success: bool) -> None:
+    app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
+    effect = Mock(return_value=success)
+    player = Mock()
+    player.ask = effect
+    app.session.use_media(player)
+    await app.voice_on()
+    await app.live._connect()
+    await app.send("start", task="t1", text=request_text, mode=mode)
+    words = await aloud(app, "done" if success else "failed")
+    assert effect.call_count == int(mode == "act")
+    if mode == "act" and success:
+        assert not words
+    else:
+        end = app.of("done")[0].fields["summary"] if success else app.of("failed")[0].fields["reason"]
+        assert len(words) == 1 and end in words[0]

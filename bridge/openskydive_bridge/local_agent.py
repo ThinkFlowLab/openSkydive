@@ -153,7 +153,14 @@ class BrowserAgent(LocalAgent):
         raise AgentFailed(Message("failed.instantFailed", title=page.title))
 
 
-class MediaAgent(LocalAgent):
+class PreviewAgent(LocalAgent):
+    _preview: CommandPreview
+
+    def aloud(self, answer: str, failure: str) -> str:
+        return failure or (answer if self._preview.mode in ("guide", "dry") else "")
+
+
+class MediaAgent(PreviewAgent):
     def __init__(self, request: Request, player: Media, epoch: Callable[[], int | None], preview: CommandPreview) -> None:
         self._request, self._player, self._epoch, self._preview = request, player, epoch, preview
 
