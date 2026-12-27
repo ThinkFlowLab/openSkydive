@@ -118,6 +118,16 @@ It uses the real model and costs money. Set it up once: in **Settings → Enviro
 the branch `main`, and add an OpenRouter key with a spending limit as the secret `OPENROUTER_API_KEY`. A run sends the
 demo pages' made-up contents to OpenRouter.
 
+## Test an installed release
+
+Run `gh workflow run release-installed.yml --ref main -f build_run=RUN_ID` with the numeric ID of a successful
+[Build installers](https://github.com/ThinkFlowLab/openSkydive/actions/workflows/build.yml) tag run while its
+artifacts are available. The tag must still point to the built commit on `main`.
+
+Each GitHub runner installs its package and asks the app through MCP to calculate 12 × 7. The check reads 84 from
+Calculator. It then sends two Escape presses after the first input on a local form. The app must report a stop within
+1.5 seconds and the form must record no more edits or clicks for three seconds. These tasks use the release-check key.
+
 ## Sign Mac releases as one app
 
 macOS keeps a permission for the app it was given to. It recognises an app signed without a certificate by its exact

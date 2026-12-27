@@ -1,0 +1,52 @@
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.release_path import QA
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("jq"), reason="Ubuntu build verification")
+
+
+@pytest.fixture
+def build(tmp_path: Path) -> dict[str, object]:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base", "--allow-empty")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("tag", "v1")
+    return {"event": "push", "path": ".github/workflows/build.yml", "head_sha": git("rev-parse", "HEAD"),
+            "head_branch": "v1", "head_repository": {"full_name": "ThinkFlowLab/openSkydive"}, "conclusion": "success"}
+
+
+def verify(build: dict[str, object], tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["bash", str(QA / "release/verify-build.sh")], cwd=tmp_path,
+                          text=True, capture_output=True, input=json.dumps(build), timeout=5)
+
+
+def test_published_build_matches_the_tag_on_main(build: dict[str, object], tmp_path: Path) -> None:
+    result = verify(build, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == build["head_sha"]
+
+
+@pytest.mark.parametrize("change", [
+    {"event": "pull_request"}, {"event": "schedule"}, {"conclusion": "failure"}, {"head_sha": "a" * 40},
+    {"path": ".github/workflows/untrusted.yml"}, {"head_branch": "main"}, {"head_branch": "v1~0"},
+    {"head_repository": {"full_name": "fork/openSkydive"}}, {"head_branch": "v1\nNEXT=1"},
+])
+def test_refuse_unrelated_artifacts(build: dict[str, object], tmp_path: Path, change: dict[str, object]) -> None:
+    assert verify(build | change, tmp_path).returncode != 0
+
+
+def test_reject_a_tag_outside_main(build: dict[str, object], tmp_path: Path) -> None:
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                    "commit", "-qm", "other", "--allow-empty"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "tag", "v2"], cwd=tmp_path, check=True)
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
+    assert verify(build | {"head_branch": "v2", "head_sha": sha}, tmp_path).returncode != 0
