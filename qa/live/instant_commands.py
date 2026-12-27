@@ -264,6 +264,10 @@ def steps_for(platform: str) -> tuple[Step, ...]:
     return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
 
 
+def brave_steps(steps: tuple[Step, ...]) -> tuple[Step, ...]:
+    return tuple(replace(step, change=tabs(+1, "Downloads")) if step.words == "show the downloads page" else step for step in steps)
+
+
 def edge_steps(steps: tuple[Step, ...], panel_visible: Callable[[str, str], bool]) -> tuple[Step, ...]:
     panels = {"show the downloads page": "Downloads", "open the history": "History"}
 
