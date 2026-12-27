@@ -617,7 +617,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         f"app = computer.app({json.dumps(target.program)})",
         "def windows():",
         "    try:",
-        "        lines = app.read(view='tree').text.splitlines()",
+        "        lines = app.read(view='tree', full=True).text.splitlines()",
         "    except RuntimeError as error:",
         "        if 'Application selector has no unique match' not in str(error):",
         "            raise",
