@@ -902,7 +902,7 @@ def _may_paste(args: dict) -> bool:
 
 
 def _enter_waits(args: dict) -> bool:
-    return sys.platform == "darwin" and bool(args.get("enter")) and _may_paste(args)
+    return sys.platform in ("darwin", "win32") and bool(args.get("enter")) and _may_paste(args)
 
 
 def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int | None = 0,
