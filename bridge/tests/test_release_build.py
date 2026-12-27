@@ -24,8 +24,8 @@ def build(tmp_path: Path) -> dict[str, object]:
             "head_branch": "v1", "head_repository": {"full_name": "ThinkFlowLab/openSkydive"}, "conclusion": "success"}
 
 
-def verify(build: dict[str, object], tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["bash", str(QA / "release/verify-build.sh")], cwd=tmp_path,
+def verify(build: dict[str, object], tmp_path: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["bash", str(QA / "release/verify-build.sh"), *options], cwd=tmp_path,
                           text=True, capture_output=True, input=json.dumps(build), timeout=5)
 
 
@@ -55,11 +55,26 @@ def test_reject_a_tag_outside_main(build: dict[str, object], tmp_path: Path) -> 
 @pytest.mark.parametrize(("conclusion", "expected"), [(None, True), ("failure", False), ("success", False)])
 def test_requested_event_must_be_unfinished(build: dict[str, object], tmp_path: Path,
                                           conclusion: str | None, expected: bool) -> None:
-    result = subprocess.run(["bash", str(QA / "release/verify-build.sh"), "--requested"], cwd=tmp_path,
-                            text=True, capture_output=True, input=json.dumps(build | {"conclusion": conclusion}), timeout=5)
+    result = verify(build | {"conclusion": conclusion}, tmp_path, "--requested")
     assert (result.returncode == 0) == expected
     assert result.stdout.strip() == (build["head_sha"] if expected else "")
 
 
 def test_installed_job_refuses_an_unfinished_build(build: dict[str, object], tmp_path: Path) -> None:
     assert verify(build | {"conclusion": None}, tmp_path).returncode != 0
+
+
+@pytest.mark.parametrize("tag", ["v1.2.3+build.4", "v4.0.0-rc.2+mac.9", "v1@preview"])
+@pytest.mark.parametrize("requested", [False, True])
+def test_build_tag_formats(build: dict[str, object], tmp_path: Path, tag: str, requested: bool) -> None:
+    subprocess.run(["git", "tag", tag], cwd=tmp_path, check=True)
+    event = build | {"head_branch": tag, "conclusion": None if requested else "success"}
+    options = ["--requested"] if requested else []
+    result = verify(event, tmp_path, *options)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == build["head_sha"]
+
+
+def test_reject_nested_tag_outside_build_pattern(build: dict[str, object], tmp_path: Path) -> None:
+    subprocess.run(["git", "tag", "v2/other"], cwd=tmp_path, check=True)
+    assert verify(build | {"head_branch": "v2/other"}, tmp_path).returncode != 0
