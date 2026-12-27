@@ -30,6 +30,14 @@ HISTORY_AND_TABS = (
 )
 
 
+def checked_step(browser: Browser, session: Session, step: Step) -> dict:
+    before = browser.editor_selection()
+    row = session.say(step)
+    if browser.editor_selection() != before:
+        row["faults"].append("The text or selection in Three changed")
+    return row
+
+
 def run(out: Path, selector: Path) -> int:
     if sys.platform != "darwin" or os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("Layout tests require a hosted Mac")
@@ -50,7 +58,7 @@ def run(out: Path, selector: Path) -> int:
             source = f"com.apple.keylayout.{layout}"
             subprocess.run([selector, source], check=True, timeout=10)
             for number, step in enumerate(HISTORY_AND_TABS, 1):
-                row = session.say(step)
+                row = checked_step(browser, session, step)
                 active = subprocess.check_output([selector], text=True, timeout=10).strip()
                 if active != source:
                     raise RuntimeError(f"Expected {source}, saw {active}")

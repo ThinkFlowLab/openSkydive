@@ -62,3 +62,22 @@ def test_layout_probe_restores_the_original_even_if_chrome_switches_layout(monke
     assert session.call_args.kwargs["closes_small_windows"]
     assert commands.check_output.call_args_list == [call([selector], text=True, timeout=10)] * (1 + len(active))
     assert commands.run.call_args_list == [call([selector, source], check=True, timeout=10) for source in [*sources, "US"]]
+
+
+@pytest.mark.parametrize("observed", [("abc3", 4, 4), ("abc", 1, 1), ("abc", 0, 3)])
+def test_a_successful_tab_switch_cannot_edit_the_field_or_selection(observed: tuple[str, int, int]) -> None:
+    app = Mock()
+    app.editor_selection.side_effect = [("abc", 0, 0), observed]
+    app.say.return_value = {"faults": []}
+    assert instant_layouts.checked_step(app, app, HISTORY_AND_TABS[2])["faults"]
+
+
+def test_the_layout_check_reads_the_editor_even_in_a_background_tab() -> None:
+    browser = Mock()
+    browser._url.return_value = "http://localhost/Three"
+    dev = browser._devtools
+    target = {"url": "http://localhost/Three"}
+    dev.targets.return_value = [{"url": "http://localhost/Two"}, target]
+    dev.ask.return_value = {"result": {"value": ["abc", 1, 2]}}
+    assert instant_layouts.Browser.editor_selection(browser) == ("abc", 1, 2)
+    assert dev.ask.call_args.args[0] == target

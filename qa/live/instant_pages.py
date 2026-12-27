@@ -197,6 +197,13 @@ class Browser:
         return [(look["title"], look["width"], look["scroll"], look["loaded"])
                 for look in self._devtools.looks() if look["window"] in self._others]
 
+    def editor_selection(self) -> tuple[str, int, int]:
+        editor, = (target for target in self._devtools.targets() if target["url"] == self._url("Three"))
+        read = "((t) => [t.value, t.selectionStart, t.selectionEnd])(document.querySelector('textarea'))"
+        result = self._devtools.ask(editor, "Runtime.evaluate", {"expression": read, "returnByValue": True})
+        text, start, end = result["result"]["value"]
+        return text, start, end
+
     def quit(self) -> int:
         """Quits Chrome as a person would, which writes what it still has to its files, and says how many bookmarks it kept."""
         any_page, *_ = self._devtools.targets()
