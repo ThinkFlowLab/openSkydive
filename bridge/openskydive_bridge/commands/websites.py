@@ -64,11 +64,13 @@ _VERB = ("open|play|click|press|tap|send|call|text|forward|notify|copy|paste|dow
 _MORE = "|".join((
     r"\b(?:but|do not|don't|never|not|without|except|exclud(?:e|ing)|omit|leave out|avoid|skip)\b",
     "不要|别|不含|不能|除外|除了|排除|去掉|禁止|省略",
-    r"\bthen\b", rf"(?:[,;.!?&]|\band\b)\s*(?:(?:also|please|just)\s+)*(?:{_VERB})\b",
+    r"\bthen\b",
     r"\b(?:first|top) (?:one|result|video|link|hit|item)\b", r"\b(?:this|these|selected|selection|clipboard|copied|on (?:the|my) screen)\b",
     "然后|接着|随后|并|再|第[一二三1-3][个条]|这|那[个首些]|选中|剪贴板|屏幕",
 ))
 _DIRECTION = re.compile(
+    rf"\b(?:{_VERB}|please|also|ping|mail|dm|contact|fax|invite|alert|deliver|submit|pay|transfer|dispatch)\b|"
+    r"请|给|告诉|通知|联系|分享|转发|发送|发信|打电话|提醒|回复|打开|播放|点击|复制|下载|保存|总结|翻译|购买|下单|付款|转账|搜索|查找|"
     r"[,;。、]|[.!?]\s|\b(?:my|our|me|no|hide|keep|remove|redact|mask|protect|strip|filter|tracking|history|privacy|"
     r"incognito|inprivate|private(?:ly)?|guest|anonym\w*|confidential\w*|discreet\w*|secret\w*|stealth\w*|"
     r"off[ -]the[ -]record|under the radar|tab|window|engine|mode|profile|session|using|via|browser|"
