@@ -389,7 +389,7 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     """Verify ``current`` still names the exact ``bound`` window, title, and scope; else return refusal note."""
     if current is None:
         return Message("done.windowUnread")
-    if current.app.casefold() != bound.app.casefold() or current.window != bound.window:
+    if (current.app.casefold(), current.window, current.program) != (bound.app.casefold(), bound.window, bound.program):
         return Message("done.windowChanged")
     if bound.title is not None and current.title != bound.title:
         return Message("done.titleChanged")
@@ -709,17 +709,23 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "    except RuntimeError as error:",
         "        if 'Application selector has no unique match' not in str(error):",
         "            raise",
-        "        return {}",
+        "        return {}, set()",
         "    named = [re.match('Window ([0-9]+): (.*)', line) for line in lines if line.startswith('Window ')]",
-        "    matched = {int(name[1]): name[2].startswith(wanted) for name in named if name}",
+        "    matched = {int(name[1]): name[2].startswith(wanted) for name in named if name and name[2].startswith('\"')}",
+        "    reports = [line.partition(': ')[2] for line in lines if line.startswith('Reported input window:')]",
+        "    if any(ref != 'unknown' and not (ref.isdecimal() and int(ref) in matched) for ref in reports):",
+        "        return None, set()",
         "    if len(matched) != len(named) or any(line.startswith('Directory partial:') for line in lines):",
-        "        return None",
-        "    return matched",
+        "        return None, set()",
+        "    flags = {int(name[1]): name[2].rsplit('\"', 1)[-1] for name in named}",
+        "    active = {ref for ref, text in flags.items() if 'current' in text or 'reports input' in text}",
+        "    active.update(int(ref) for ref in reports if ref.isdecimal())",
+        "    return matched, active",
         "t0 = time.perf_counter()",
-        "before = windows()",
+        "before, active = windows()",
         "found = [ref for ref, same in (before or {}).items() if same]",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
-        "if len(found) != 1:",
+        "if len(found) != 1 or active.difference(found):",
         f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
         f"    print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
         "else:",
@@ -727,7 +733,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         *_indented(_presses("app", chord, ", window=found[0]", True), "    "),
         "    input_ms = (time.perf_counter() - t1) * 1000.0",
         f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
-        f"    print({json.dumps(MARKER_VERIFIED)} if (windows() or {{}}).get(found[0]) is False else {sent})" if command.retitles else f"    print({sent})",
+        f"    print({json.dumps(MARKER_VERIFIED)} if (windows()[0] or {{}}).get(found[0]) is False else {sent})" if command.retitles else f"    print({sent})",
     ])
 
 

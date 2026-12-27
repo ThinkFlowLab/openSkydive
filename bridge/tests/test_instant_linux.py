@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -213,7 +214,8 @@ def test_linux_scroll_never_sends_form_control_keys(words: str) -> None:
     assert plan(words, target=CHROME, scope=EveryApp(), platform="linux") is None
 
 
-@pytest.mark.parametrize("gap", ["Directory partial: unresolved", "Window 0: unrelated; window=0"])
+@pytest.mark.parametrize("gap", ["Directory partial: unresolved", "Window 0: unrelated; window=0",
+                                 "Reported input window: 2", "Reported input window: outside this observation (observed focus)"])
 def test_linux_refuses_incomplete_or_contradictory_window_lists(gap: str) -> None:
     class Incomplete(LinuxApp):
         def read(self, *, view: str) -> SimpleNamespace:
@@ -221,3 +223,26 @@ def test_linux_refuses_incomplete_or_contradictory_window_lists(gap: str) -> Non
     app = Incomplete([HI, OTHER], [OTHER], 0)
     assert ABORT_PREFIX + "incomplete" in run("close this tab", app)
     assert not app.sent
+
+@pytest.mark.parametrize("program", [None, "Other", "Google-chrome"])
+def test_linux_checks_the_class_again_after_approval(program: str | None) -> None:
+    step = plan("close this tab", target=CHROME, scope=EveryApp(), platform="linux")
+    refusal = instant.target_matches(step.target, replace(CHROME, program=program), EveryApp())
+    assert (refusal is None) == (program == CHROME.program)
+
+
+@pytest.mark.parametrize("heading, outcome", [
+    ("(main, current, reports input)", "incomplete"),
+    ('"Other" (reports input)', "ambiguous"),
+    ('"Other" (current)', "ambiguous"),
+    ('"reports input" (not expanded)', "sent"),
+])
+def test_another_window_cannot_receive_a_close(heading: str, outcome: str) -> None:
+    class Headings(LinuxApp):
+        def read(self, *, view: str) -> SimpleNamespace:
+            title = json.dumps(HI)
+            return SimpleNamespace(text=f"Window 0: {heading}; window=0\nWindow 1: {title} (not expanded); window=1")
+    app = Headings([HI, HI], [], 0)
+    printed = run("close this tab", app)
+    assert app.sent == ([("ctrl+w", 1)] if outcome == "sent" else [])
+    assert (MARKER_SENT if outcome == "sent" else ABORT_PREFIX + outcome) in printed
