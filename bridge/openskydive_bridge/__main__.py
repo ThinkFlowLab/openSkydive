@@ -12,6 +12,7 @@ from . import instant, weather
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
+from .computer_appearance import appearance_control
 from .computer_browser import page_opener
 from .computer_folders import folder_opener
 from .computer_media import computer_media
@@ -281,6 +282,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
     session.use_folders(folder_opener(sys.platform))
+    session.use_appearance(appearance_control(sys.platform, os.environ))
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))

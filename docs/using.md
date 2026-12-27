@@ -313,6 +313,8 @@ openSkydive answers these questions on your computer in all modes, including whe
 
 The whole request must match a command. openSkydive sends ambiguous requests such as `next page`, `1,500 + 200`, `3 - 5`, `24/7` and `1920x1080` to the model. To ask for subtraction, say `what is 3 - 5` or `3 - 5 =`.
 
+On Windows or GNOME, use `dark mode on` or `dark mode off` to change the desktop theme. Windows changes both the system and app settings. On GNOME, turning dark mode off restores the default preference. Apps can ignore that preference.
+
 To enable [weather forecasts](privacy.md#optional-weather-forecasts), launch the app with `OPENSKYDIVE_WEATHER=met.no`.
 Ask `weather in Tokyo` or `东京天气怎么样`. In Act mode, the app sends the city's approximate coordinates to MET Norway
 and shows the forecast for the displayed UTC hour. It reuses that forecast until it expires. Guide and Dry run preview the request locally.

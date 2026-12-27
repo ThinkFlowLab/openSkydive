@@ -40,10 +40,11 @@ from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, Ta
 from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands.media import Media
+from .computer_appearance import Appearance
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener
-from .local_agent import BrowserAgent, CommandPreview, LocalAgent, MediaAgent, SoundAgent
+from .local_agent import BrowserAgent, CommandPreview, LocalAgent, MediaAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -294,6 +295,7 @@ class Session:
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
+        self._appearance: Appearance | None = None
         self._player: Media | None = None
         self._open_folder: FolderOpener | None = None
         self._open_page: Callable[[str], bool] | None = None
@@ -435,7 +437,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -469,6 +471,20 @@ class Session:
         await self._run_local(command, LocalAgent(deliver))
         return True
 
+    def use_appearance(self, change: Appearance | None) -> None:
+        if self._answers:
+            self._appearance = change
+
+    async def _theme(self, command: Command) -> bool:
+        if self._appearance is None or not self._local_change_allowed() or self._follows_the_model(command):
+            return False
+        request = instant_mod.theme_request(command.text, _language_name(command))
+        if request is None:
+            return False
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, ThemeAgent(*request, self._appearance, self._desktop_epoch, self._mode))
+        return True
+
     def use_media(self, player: Media | None) -> None:
         if self._answers:
             self._player = player
@@ -480,10 +496,10 @@ class Session:
         if request is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, MediaAgent(request, self._player, self._media_epoch, self._preview()))
+        await self._run_local(command, MediaAgent(request, self._player, self._desktop_epoch, self._preview()))
         return True
 
-    def _media_epoch(self) -> int | None:
+    def _desktop_epoch(self) -> int | None:
         return self._arbiter.epoch if self._local_change_allowed() and self._arbiter.free else None
 
     def use_browser(self, opener: Callable[[str], bool]) -> None:

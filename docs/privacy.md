@@ -155,6 +155,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Desktop appearance
+
+A local appearance command changes the current user’s theme. Windows saves the system and app preferences in the
+Personalize registry key. GNOME saves the color scheme in its desktop settings. These settings persist after the app closes.
+
 ## Media players
 
 Windows uses the current system media session through Windows PowerShell. Linux lists media players on the local

@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import subprocess
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import ParamSpec, TypeVar
@@ -10,6 +11,7 @@ from .agent_port import Authorize, OnEvent
 from .commands.media import Media, MediaError, Request
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
 from .commands.websites import Page
+from .computer_appearance import Appearance
 from .driver import plain_failure
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -184,3 +186,33 @@ class MediaAgent(PreviewAgent):
         if not confirmed:
             raise AgentFailed(Message("failed.instantFailed", title=self._request.title))
         return self._request.result
+
+
+class ThemeAgent(LocalAgent):
+    def __init__(self, dark: bool, chinese: bool, change: Appearance, epoch: Callable[[], int | None], mode: str) -> None:
+        self._dark, self._chinese, self._change, self._epoch, self._mode = dark, chinese, change, epoch, mode
+
+    def _label(self, kind: str, on: str, off: str) -> Message:
+        action = "darkOn" if self._dark else "darkOff"
+        message = Message(f"{kind}.{action}")
+        return message.worded(on if self._dark else off) if self._chinese else message
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        title = self._label("step", "打开深色模式", "关闭深色模式")
+        if self._mode == "guide":
+            return title
+        if self._mode == "dry":
+            dry = Message("done.dryRun", title=title)
+            return dry.worded(f"预览完成：{title}（未执行）。") if self._chinese else dry
+        if (note := await authorize(str(title), "")) is not None:
+            return note
+        epoch = self._epoch()
+        if epoch is None:
+            return Message("done.interrupted")
+        on_event("acted", {})
+        try:
+            if await _in_time(self._change, self._dark, lambda: self._epoch() == epoch):
+                return self._label("done", "深色模式已打开。", "深色模式已关闭。")
+        except (OSError, subprocess.SubprocessError) as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=title)) from error
+        raise AgentFailed(Message("failed.instantFailed", title=title))

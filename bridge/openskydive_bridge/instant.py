@@ -29,7 +29,7 @@ from typing import Any, Callable, Mapping
 from . import code_check, commands, driver_patches, x11
 from .chords import RISKY_CHORDS, normalize_chord
 from .commands.aimed import Aimed
-from .commands.shortcut import Shortcut, Way, Wheel, chord_of, shown_keys
+from .commands.shortcut import Shortcut, Way, Wheel, chord_of, sentence, shown_keys
 from .commands.media import Request, request
 from .commands.websites import Page, destination
 from .commands.sound import Change
@@ -432,6 +432,33 @@ def unavailable_answer(first: Message, text: str, language: str | None) -> Messa
     else:
         message, chinese = Message("done.timeUnavailable"), "无法重新查询时间。"
     return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
+
+
+_DARK = r"(?:深色|暗黑|暗色|黑暗)模式"
+_ON = r"(?:打开|开启|切换到|切到|换成|使用)"
+
+
+_USE_DARK = sentence(r"(?:turn on|enable|switch to|use) (?:the )?dark mode|(?:turn |switch )?(?:the )?dark mode(?: on)?", rf"{_ON}?{_DARK}")
+_USE_LIGHT = sentence(r"(?:turn off|disable) (?:the )?dark mode|(?:turn |switch )?(?:the )?dark mode off|(?:turn on|enable|switch to|use) (?:the )?light mode|light mode(?: on)?",
+                            rf"(?:关闭|关掉|退出){_DARK}|{_ON}?(?:浅色|亮色|明亮)模式")
+
+
+def appearance(text: str) -> bool | None:
+    said = whole_command(text)
+    if not said:
+        return None
+    if _USE_DARK.fullmatch(said.casefold()):
+        return True
+    if _USE_LIGHT.fullmatch(said.casefold()):
+        return False
+    return None
+
+
+def theme_request(text: str, language: str | None) -> tuple[bool, bool] | None:
+    dark = appearance(text)
+    if dark is None:
+        return None
+    return dark, _speaks_chinese(language, bool(_CJK.search(text)))
 
 
 def media_request(text: str, language: str | None) -> Request | None:

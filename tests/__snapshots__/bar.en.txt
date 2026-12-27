@@ -6421,10 +6421,24 @@ data-chip: Expand · K1
 + title: Turn the sound on
 + Turn the sound on
 
-## step.musicPlay
+## step.darkOn
 (as before, but)
 - title: Turn the sound on
 - Turn the sound on
++ title: Turn dark mode on
++ Turn dark mode on
+
+## step.darkOff
+(as before, but)
+- title: Turn dark mode on
+- Turn dark mode on
++ title: Turn dark mode off
++ Turn dark mode off
+
+## step.musicPlay
+(as before, but)
+- title: Turn dark mode off
+- Turn dark mode off
 + title: Play the music
 + Play the music
 
@@ -6971,9 +6985,19 @@ data-chip: Collapse · K1
 - Today is Sunday, E1.
 + E1.
 
-## done.musicPlay
+## done.darkOn
 (as before, but)
 - E1.
++ Dark mode is on.
+
+## done.darkOff
+(as before, but)
+- Dark mode is on.
++ Dark mode is off.
+
+## done.musicPlay
+(as before, but)
+- Dark mode is off.
 + The music is playing.
 
 ## done.musicPause
