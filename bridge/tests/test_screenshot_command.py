@@ -114,8 +114,9 @@ def test_windows_resolves_the_users_screenshots_folder(tmp_path: Path, monkeypat
         capture(lambda: True)
 
 
-def test_x11_uses_the_configured_pictures_directory(tmp_path: Path, monkeypatch) -> None:
-    pictures = tmp_path / "Bilder"
+@pytest.mark.parametrize("name", ["Bilder", "Pictures ", " Images "])
+def test_x11_uses_the_configured_pictures_directory(tmp_path: Path, monkeypatch, name: str) -> None:
+    pictures = tmp_path / name
     read = Mock(return_value=Image.new("RGB", (4, 3)))
     monkeypatch.setattr(computer_capture.ImageGrab, "grab", read)
     resolve = Mock(return_value=SimpleNamespace(stdout=f"{pictures}\n"))
@@ -129,6 +130,13 @@ def test_x11_uses_the_configured_pictures_directory(tmp_path: Path, monkeypatch)
     assert capture(lambda: True).parent == pictures / "Screenshots"
     read.assert_called_once_with(all_screens=True, xdisplay=":1")
     resolve.assert_called_once_with(["xdg-user-dir", "PICTURES"], check=True, capture_output=True, text=True, timeout=2)
+
+
+def test_a_relative_directory_cannot_become_absolute_by_trimming_spaces(tmp_path: Path, monkeypatch) -> None:
+    result = SimpleNamespace(stdout=f"  {tmp_path}/Bilder\n")
+    monkeypatch.setattr(computer_capture.subprocess, "run", Mock(return_value=result))
+    with pytest.raises(OSError, match="Pictures folder unavailable"):
+        computer_capture._linux_folder()
 
 
 def test_a_failed_encoding_leaves_no_image(tmp_path: Path, monkeypatch) -> None:

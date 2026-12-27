@@ -56,7 +56,7 @@ def _windows_folder() -> Path:
 
 def _linux_folder() -> Path:
     try:
-        name = subprocess.run(["xdg-user-dir", "PICTURES"], check=True, capture_output=True, text=True, timeout=2).stdout.strip()
+        name = subprocess.run(["xdg-user-dir", "PICTURES"], check=True, capture_output=True, text=True, timeout=2).stdout.removesuffix("\n")
     except FileNotFoundError:
         return Path.home() / "Pictures" / "Screenshots"
     if not Path(name).is_absolute():
