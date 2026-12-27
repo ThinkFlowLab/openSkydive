@@ -36,6 +36,7 @@ _ATTRIBUTES = re.compile(
     r"(?:^|, )(?:Actions|Click|Activate|ID|Help|Landmark|Control value|Description|Document text|Document|Has popup|Maximum|Minimum|Multiple selection|"
     r"Offscreen|Placeholder|Protected|Range value|Secondary Actions|Selected children|Selection required|Shortcut|URL|Value): ",
 )
+_FIELD = re.compile(r", [A-Z][A-Za-z ()-]*: ")
 _UNAVAILABLE = re.compile(r"(?:^|, )Click: unavailable(?:, |$)")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _OFF = frozenset({"disabled", "reported disabled", "hidden"})
@@ -80,8 +81,7 @@ def _control(number: int, words: str) -> Control | None:
     on = "on" in flags if flags else None
     rest = line["name"] or ""
     kind, name = KINDS.get(line["role"].casefold(), "other"), _name(rest)
-    quoted = _QUOTED.match(rest)
-    blocked = _UNAVAILABLE.search(rest, quoted.end() if quoted else 0)
+    blocked = _UNAVAILABLE.search(_fields(rest))
     return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not (states & _OFF or blocked), on, "selected" in states,
                    kind == "link" and _JUMPS.search(words) is not None)
 
@@ -91,6 +91,11 @@ def _check_marks(states: set[str], mark: str | None) -> set[str]:
     if mark in ("x", " "):
         flags.add("on" if mark == "x" else "off")
     return flags
+
+
+def _fields(rest: str) -> str:
+    quoted = _QUOTED.match(rest)
+    return rest[quoted.end():] if quoted else rest
 
 
 def _name(rest: str) -> str:
@@ -117,9 +122,8 @@ def _incomplete(words: str) -> bool:
     line = _WORDS.fullmatch(own_words(words))
     if line is None or KINDS.get(line["role"].casefold()) == "shown":
         return False
-    rest = line["name"] or ""
-    quoted = _QUOTED.match(rest)
-    field = re.compile(r", [A-Z][A-Za-z ()-]*: ").search(rest, quoted.end() if quoted else 0)
+    rest = _fields(line["name"] or "")
+    field = _FIELD.search(rest)
     return len(words) >= MAX_LABEL or field is not None and not _ATTRIBUTES.match(rest, field.start())
 
 
