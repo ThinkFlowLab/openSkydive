@@ -343,16 +343,21 @@ def _strip_polite(text: str) -> str:
     return stripped or s
 
 
-def match(text: str) -> Intent | None:
-    """The command that is the whole of ``text``, or ``None`` to fall back to the planner."""
+def whole_command(text: str) -> str | None:
+    """``text`` without its polite words, when it is short enough to be one command; else None."""
     if not isinstance(text, str):
         return None
     raw = text.strip()
     if not raw or "\n" in raw or "\r" in raw or len(raw) > MAX_CHARS:
         return None
-    norm = _normalize(raw)
-    command = commands.asked(_strip_polite(norm).casefold())
-    return None if command is None else Intent(command, cjk=bool(_CJK.search(norm)))
+    return _strip_polite(_normalize(raw))
+
+
+def match(text: str) -> Intent | None:
+    """The command that is the whole of ``text``, or ``None`` to fall back to the planner."""
+    said = whole_command(text)
+    command = None if said is None else commands.asked(said.casefold())
+    return None if command is None else Intent(command, cjk=bool(_CJK.search(_normalize(text))))
 
 
 def _use_zh(intent: Intent, language: str | None) -> bool:
