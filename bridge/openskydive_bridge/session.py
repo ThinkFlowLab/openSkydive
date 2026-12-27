@@ -19,7 +19,7 @@ from .agent_port import AgentPort, OnEvent
 from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
-from . import close_app
+from . import close_app, open_first
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
@@ -35,11 +35,16 @@ from .keys import READY_TIMEOUT
 from .openjiuwen_shapes import AgentFailed
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
-from . import commands, instant as instant_mod, live_openai, voice_screen
+from . import commands, instant as instant_mod, live_openai, voice_screen, weather
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
+from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
+from .commands.media import Media
+from .computer_appearance import Appearance
 from .commands.sound import Level, NoSound, Sound
-from .local_agent import BrowserAgent, CommandPreview, LocalAgent, SoundAgent
+from .commands.websites import Page
+from .computer_folders import FolderOpener
+from .local_agent import BrowserAgent, CommandPreview, LocalAgent, MediaAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -290,7 +295,11 @@ class Session:
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
+        self._appearance: Appearance | None = None
+        self._player: Media | None = None
+        self._open_folder: FolderOpener | None = None
         self._open_page: Callable[[str], bool] | None = None
+        self._weather: weather.Weather | None = None
         self._output: Callable[[], Sound] | None = None
         self._instant_target = instant_target
         self._instant_focus = instant_focus
@@ -428,7 +437,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -452,7 +461,7 @@ class Session:
 
         first = answer()
         if first is None:
-            return False
+            return await self._forecast(command, language)
 
         async def deliver() -> Message:
             await self._arbiter.admit()
@@ -462,12 +471,43 @@ class Session:
         await self._run_local(command, LocalAgent(deliver))
         return True
 
+    def use_appearance(self, change: Appearance | None) -> None:
+        if self._answers:
+            self._appearance = change
+
+    async def _theme(self, command: Command) -> bool:
+        if self._appearance is None or not self._local_change_allowed() or self._follows_the_model(command):
+            return False
+        request = instant_mod.theme_request(command.text, _language_name(command))
+        if request is None:
+            return False
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, ThemeAgent(*request, self._appearance, self._desktop_epoch, self._preview()))
+        return True
+
+    def use_media(self, player: Media | None) -> None:
+        if self._answers:
+            self._player = player
+
+    async def _playback(self, command: Command) -> bool:
+        if self._player is None or not self._local_change_allowed() or self._follows_the_model(command):
+            return False
+        request = instant_mod.media_request(command.text, _language_name(command))
+        if request is None:
+            return False
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, MediaAgent(request, self._player, self._desktop_epoch, self._preview()))
+        return True
+
+    def _desktop_epoch(self) -> int | None:
+        return self._arbiter.epoch if self._local_change_allowed() and self._arbiter.free else None
+
     def use_browser(self, opener: Callable[[str], bool]) -> None:
         if self._answers:
             self._open_page = opener
 
     async def _website(self, command: Command) -> bool:
-        if self._background or self._open_page is None or not self._local_change_allowed() or self._follows_the_model(command):
+        if self._open_page is None or not self._remote_request_allowed(command):
             return False
         page = instant_mod.website(command.text, _language_name(command))
         if page is None:
@@ -478,6 +518,66 @@ class Session:
 
     def _preview(self) -> CommandPreview:
         return CommandPreview(self._mode, self._arbiter.admit)
+
+    def use_weather(self, service: weather.Weather | None) -> None:
+        self._weather = service
+
+    def _remote_request_allowed(self, command: Command) -> bool:
+        return not self._background and self._local_change_allowed() and not self._follows_the_model(command)
+
+    async def _forecast(self, command: Command, language: str | None) -> bool:
+        service = self._weather
+        if service is None or not self._remote_request_allowed(command):
+            return False
+        city = weather.asked(instant_mod.whole_command(command.text) or "")
+        if city is None:
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, language)
+        mode = self._mode
+
+        async def deliver() -> Message:
+            await self._arbiter.admit()
+            if not self._local_change_allowed() or service is not self._weather:
+                return Message("done.interrupted")
+            if mode != "act":
+                return weather.preview(city, chinese)
+            return await service.report(city, chinese)
+
+        self._last_without_model = self._last_answered = command.task
+        await self._run_local(command, LocalAgent(deliver))
+        return True
+
+    def use_folders(self, opener: FolderOpener | None) -> None:
+        if self._answers:
+            self._open_folder = opener
+
+    async def _folder(self, command: Command) -> bool:
+        opener = self._open_folder
+        if opener is None or not self._remote_request_allowed(command):
+            return False
+        key = open_first.known_folder(command.text)
+        if key is None:
+            return False
+        place = open_first.PLACES[key]
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        label = Message(f"folder.{key}")
+        title = Message("step.openFolder", folder=label)
+        result = Message("done.folderOpened", folder=label)
+        if chinese:
+            title, result = title.worded(f"打开{place.chinese}"), result.worded(f"正在打开{place.chinese}。")
+        destination = Page(key, title, result, chinese)
+
+        def allowed() -> bool:
+            return self._instant_agent is agent and self._running() and self._local_change_allowed() and self._arbiter.free
+
+        def dispatch(name: str) -> bool:
+            epoch = self._arbiter.epoch
+            return opener(name, lambda: allowed() and self._arbiter.epoch == epoch)
+
+        agent = BrowserAgent(destination, dispatch, allowed, self._preview())
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, agent)
+        return True
 
     def use_output(self, output: Callable[[], Sound] | None) -> None:
         if self._answers:
@@ -626,10 +726,14 @@ class Session:
     async def _ready_for(self, step: InstantStep, current: Target | None) -> str | None:
         """Why the step may not go to the window found just before it, or None once that window is in front of its small one."""
         changed = instant_mod.target_matches(step.target, current, self._scope)
-        if changed is not None and current is not None:
-            return self._changed_window(step, current, changed)
-        if changed is not None or current.small_window is None:
+        if current is None:
             return changed
+        if changed is not None:
+            return self._changed_window(step, current, changed)
+        if current.small_window is None:
+            return None
+        if step.aim is not None:
+            return LeftToTheAgent("done.notInFront")
         show, held = self._show, self._arbiter.epoch
         meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(show, BringsWindows)
         in_front = meant and await while_wanted(lambda wanted: show.bring(current.window, wanted),
@@ -678,7 +782,7 @@ class Session:
             if (
                 isinstance(self._scope, OneApp)
                 or self._private
-                or any((self._confirm_all, step.target.mac_rows))
+                or any((self._confirm_all, step.target.mac_rows, step.aim))
                 or self._mode != "act"
             ):
                 self._instant_cache = None
@@ -717,7 +821,7 @@ class Session:
             if self._run_log_folder is not None
             else RunLog.off()
         )
-        agent = InstantAgent(
+        agent = agent_for(step)(
             step,
             self._driving.desktop,
             worker=self._driving.worker,

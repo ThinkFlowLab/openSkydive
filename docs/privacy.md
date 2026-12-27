@@ -155,12 +155,43 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Desktop appearance
+
+A local appearance command changes the current user’s theme. Windows saves the system and app preferences in the
+Personalize registry key. GNOME saves the color scheme in its desktop settings. These settings persist after the app closes.
+
+## Media players
+
+Windows uses the current system media session through Windows PowerShell. Linux lists media players on the local
+session bus and reads their playback status. The command can ask a player to start, pause or skip a track. The player
+may contact its streaming service. The command does not send song names to a model.
+## Opening folders
+
+On macOS and Linux, a local folder command checks the location of a standard directory under your home folder.
+In Act mode it sends the directory path to Finder or the Linux file manager. The file manager may record the folder in its history.
+The command does not list the files inside the folder.
+
 ## Websites and searches
 
 In Act mode, a local website command sends the address to your default browser. The browser contacts the requested site.
 For a search, the browser sends your search words to the site you name, such as YouTube or GitHub. A request to search
 the web goes to Google. The address and search words can appear in browser history and in your account on the site.
 See the [site names and addresses](../bridge/openskydive_bridge/commands/websites.py). You can also name a domain directly.
+
+## Optional weather forecasts
+
+Weather requests to MET Norway are off by default. Launch openSkydive with `OPENSKYDIVE_WEATHER=met.no` to opt in.
+Unset the variable and restart to turn them off. Unknown cities and requests outside the local command rules
+follow your normal model settings, including when the weather service is off.
+
+In Act mode, the bridge sends the selected city's approximate coordinates to
+[MET Norway](https://api.met.no/weatherapi/locationforecast/2.0/documentation) at `https://api.met.no/weatherapi/locationforecast/2.0/compact`.
+The bridge uses a built-in list of cities. It sends neither your device location nor the words you spoke to the weather service.
+[MET Norway logs the IP address and coordinates](https://api.met.no/doc/TermsOfService). The bridge caches forecasts in
+memory for the session and requests an update when you ask after expiry. Guide and Dry run preview the request locally.
+
+Forecasts come from the Norwegian Meteorological Institute (MET Norway) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The app extracts temperature and precipitation for the current UTC hour.
 
 ## Permissions
 

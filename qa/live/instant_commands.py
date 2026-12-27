@@ -198,6 +198,8 @@ STEPS = (
     Step("伦敦现在几点", nothing, calendar=lambda now: f"伦敦，{now.astimezone(ZoneInfo('Europe/London')):%Y-%m-%d %H:%M}。"),
     Step("how many days until 24 December?", nothing, calendar=days_left),
     Step("到12月24日还有几天", nothing, calendar=days_left_zh),
+    Step("weather in London", nothing, mode="dry", says="Preview a weather request for London from MET Norway."),
+    Step("伦敦天气如何", nothing, mode="dry", says="预览：向挪威气象局查询伦敦的天气。"),
     Step("next tab", nothing, mode="dry"),
     Step("next tab and reload", nothing, asks_model=True),
     Step("refresh the page", loads_again),

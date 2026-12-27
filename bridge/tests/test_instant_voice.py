@@ -266,11 +266,15 @@ async def test_voice_pause_before_sound(words: str, decision: str, mode: str) ->
 
 @pytest.mark.parametrize("decision", ["stop", "resume"])
 @pytest.mark.parametrize("mode", ["act", "guide", "dry"])
-@pytest.mark.parametrize("words", ["open example.com"])
+@pytest.mark.parametrize("words", ["open example.com", "pause the music", "dark mode on"])
 async def test_pause_other_local_commands(words: str, decision: str, mode: str) -> None:
     app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
     effect = Mock(return_value=True)
+    player = Mock()
+    player.ask = effect
+    app.session.use_media(player)
     app.session.use_browser(effect)
+    app.session.use_appearance(effect)
     try:
         await app.voice_on()
         await app.speak(words)
@@ -306,3 +310,23 @@ async def test_website_voice_only_reads_the_generic_preview(request_text: str, m
     else:
         assert not opened and len(words) == 1
         assert app.of("done")[0].fields["summary"] in words[0] and "SkyDive" not in words[0]
+
+@pytest.mark.parametrize("request_text", ["pause the music", "下一首", "dark mode on", "关闭深色模式"])
+@pytest.mark.parametrize("mode, success", [("guide", True), ("dry", True), ("act", True), ("act", False)])
+async def test_device_voice_previews_and_failures(request_text: str, mode: str, success: bool) -> None:
+    app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
+    effect = Mock(return_value=success)
+    player = Mock()
+    player.ask = effect
+    app.session.use_media(player)
+    app.session.use_appearance(effect)
+    await app.voice_on()
+    await app.live._connect()
+    await app.send("start", task="t1", text=request_text, mode=mode)
+    words = await aloud(app, "done" if success else "failed")
+    assert effect.call_count == int(mode == "act")
+    if mode == "act" and success:
+        assert not words
+    else:
+        end = app.of("done")[0].fields["summary"] if success else app.of("failed")[0].fields["reason"]
+        assert len(words) == 1 and end in words[0]

@@ -259,6 +259,11 @@ class Browser:
         front_id = self.shown_id()
         return next(target for target in self._devtools.targets() if target["id"] == front_id)
 
+    def media_probe(self, expression: str) -> object:
+        result = self._devtools.ask(self._page_shown(), "Runtime.evaluate",
+                                    {"expression": expression, "returnByValue": True, "awaitPromise": True})
+        return result["result"]["value"]
+
     def give_the_keyboard(self, control: str) -> None:
         """Puts the page Two back as it was, away from its top, with this control in use."""
         answer = self._devtools.ask(self._page_shown(), "Runtime.evaluate", {"expression": f"give({json.dumps(control)})"})
