@@ -36,7 +36,7 @@ class Desktop(Protocol):
         ...
 
     async def call(self, title: str, code: str, *, real_keys: str | None = None,
-                   front_keys: bool = False) -> Mapping[str, Any]:
+                   front_keys: bool = ..., ask_first: list[str] | None = ...) -> Mapping[str, Any]:
         """The computer_use tool's result as MCP sends it: ``content`` blocks and ``isError``.
 
         ``real_keys``: the chord this call may press once on the person's keyboard, which only Instant's own step names.
@@ -138,6 +138,15 @@ def plain_failure(error: Exception, failed: Message | None) -> Exception:
     return AgentFailed(failed)
 
 
+def _key_options(authorize: Authorize, code: str) -> dict[str, bool | list[str]]:
+    front_keys = getattr(authorize, "front_keys", None)
+    allowed: dict[str, bool | list[str]] = {"front_keys": True} if front_keys is not None and front_keys(code) else {}
+    blocked = getattr(authorize, "not_asked", lambda _: None)(code)
+    if blocked is not None:
+        allowed["ask_first"] = blocked
+    return allowed
+
+
 async def run_step(
     desktop: Desktop,
     worker: Worker,
@@ -207,11 +216,9 @@ async def run_step(
             if timings is not None:
                 timings["recheck_ms"] = round((time.perf_counter() - t_recheck) * 1000.0, 1)
 
-    front_keys = getattr(authorize, "front_keys", None)
-
     async def send() -> Mapping[str, Any]:
-        allowed = {"front_keys": True} if front_keys is not None and front_keys(code) else {}
         on_event("tool_call", {"name": TOOL, "arguments": {"code": code, "title": title}})
+        allowed = _key_options(authorize, code)
         if timings is None:
             return await desktop.call(title, code, **allowed)
         t_call = time.perf_counter()
