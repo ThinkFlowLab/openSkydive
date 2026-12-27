@@ -406,7 +406,11 @@ def _presses(app: str, chord: str, rest: str, retry: bool) -> list[str]:
     With ``retry`` the press is tried once more when the driver says that it sent nothing: its first call can come before
     it is ready. Not on Windows, where the permission for the real keyboard ends with the first try."""
     press = f"{app}.press_key({json.dumps(chord)}{rest})"
-    first = [
+    return _retry_press(press, []) if retry else [press, f"print({json.dumps(MARKER_PRESSED)})"]
+
+
+def _retry_press(press: str, recheck: list[str]) -> list[str]:
+    return [
         "for last in (False, True):",
         "    try:",
         f"        {press}",
@@ -415,8 +419,9 @@ def _presses(app: str, chord: str, rest: str, retry: bool) -> list[str]:
         f"        if last or {json.dumps(NOTHING_SENT)} not in map(str.strip, str(error).splitlines()):",
         "            raise",
         f"        time.sleep({RETRY_AFTER_S})",
-    ] if retry else [press]
-    return [*first, f"print({json.dumps(MARKER_PRESSED)})"]
+        *_indented(recheck, "        "),
+        f"print({json.dumps(MARKER_PRESSED)})",
+    ]
 
 
 _HISTORY = {"cmd+[": "Back", "cmd+]": "Forward"}
@@ -699,7 +704,14 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         return None
     sent = json.dumps(MARKER_SENT)
     accessible = target.program.replace("-", " ").title()
-    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\([^()]*\) )?"?{re.escape(title)}"?(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
+    name = re.escape(title)
+    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\(reports focus\) )?(?:"{name}"|{name})(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
+    recheck = [
+        "current, reported = windows()",
+        "if matching(current) != found or reported.difference(found):",
+        f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
+        "    return",
+    ]
     return "\n".join([
         "import re",
         "import time",
@@ -748,17 +760,21 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "before, active = windows()",
         *(["if before == {}:", f"    app = computer.app({json.dumps(accessible)})", "    before, active = windows()"]
           if accessible != target.program else []),
-        "found = [ref for ref, same in (before or {}).items() if same]",
+        "def matching(rows):",
+        "    return [ref for ref, same in (rows or {}).items() if same]",
+        "found = matching(before)",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
-        "if len(found) != 1 or active.difference(found):",
-        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
-        f"    print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
-        "else:",
+        "def try_shortcut():",
+        "    if len(found) != 1 or active.difference(found):",
+        f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
+        f"        print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
+        "        return",
         "    t1 = time.perf_counter()",
-        *_indented(_presses("app", chord, ", window=found[0]", True), "    "),
+        *_indented(_retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck), "    "),
         "    input_ms = (time.perf_counter() - t1) * 1000.0",
         f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
         f"    print({json.dumps(MARKER_VERIFIED)} if (windows()[0] or {{}}).get(found[0]) is False else {sent})" if command.retitles else f"    print({sent})",
+        "try_shortcut()",
     ])
 
 
