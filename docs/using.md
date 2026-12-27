@@ -298,8 +298,15 @@ These commands run on your computer without calling a model when the window in f
 - **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
 - **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
-The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results. Right after a task
-that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page` go to the model too, because they can mean what it did or said.
+openSkydive answers these questions on your computer in all modes, including when you share one app.
+
+- Time and date examples include `what time is it?`, `what day is it?`, `现在几点了` and `今天星期几`.
+- Arithmetic examples include `what is 12 times 7?`, `15% of 80` and `12乘以7等于多少`. Results below one in absolute value can show extra decimal places to preserve six significant digits.
+- Unit conversions include `5 miles in km`, `20 celsius in fahrenheit` and `5公里是多少英里`.
+
+The whole request must match a command. openSkydive sends ambiguous requests such as `next page`, `1,500 + 200`, `3 - 5`, `24/7` and `1920x1080` to the model. To ask for subtraction, say `what is 3 - 5` or `3 - 5 =`.
+
+After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`.
 
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
