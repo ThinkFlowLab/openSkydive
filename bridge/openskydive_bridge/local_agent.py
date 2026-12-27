@@ -85,7 +85,7 @@ class SoundAgent(LocalAgent):
         if stayed(before, wanted, now):
             raise NoSound(f"the sound is {now}, not {wanted}")
         done = self._change.done(now).spoken(self._chinese)
-        self._heard_anyway = done if self._change.quiet else ""
+        self._heard_anyway = done
         return done
 
     async def _set_level(self, before: Level, wanted: Level, epoch: int, authorize: Authorize) -> str | None:

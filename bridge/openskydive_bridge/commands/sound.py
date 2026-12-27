@@ -40,7 +40,6 @@ class Change:
     done: Callable[[Level], Reply]
     may_mean_the_answer: bool  # "it" can be what the model just did
     key: Reply  # what the person can press for it
-    quiet: bool  # cloud voice says nothing of it: it is heard, or shown when nothing plays, and after "mute" nothing can be heard
 
 
 _ONES = {word: value for value, word in enumerate("zero one two three four five six seven eight nine".split())}
@@ -103,23 +102,23 @@ _VOLUME_KEYS, _MUTE_KEY = Reply(Message("step.volumeKeys"), "音量键"), Reply(
 CHANGES = (
     Change("louder", sentence(r"(?:a (?:little|bit) )?louder", rf"turn {_THE_SOUND} up{_BIT}", rf"turn up {_THE_SOUND}{_BIT}", r"volume up",
                               r"(?:大声|响)一?点儿?", r"(?:调大|调高|增大|提高)(?:一点)?(?:音量|声音)", r"(?:音量|声音)调?[大高]一?点儿?", r"把(?:音量|声音)调[大高](?:一?点儿?)?"),
-           _UP, _louder, _volume, may_mean_the_answer=False, key=_VOLUME_KEYS, quiet=True),
-    Change("louder_it", sentence(r"make it (?:a (?:little|bit) )?louder", rf"turn it up{_BIT}"), _UP, _louder, _volume, may_mean_the_answer=True, key=_VOLUME_KEYS, quiet=True),
+           _UP, _louder, _volume, may_mean_the_answer=False, key=_VOLUME_KEYS),
+    Change("louder_it", sentence(r"make it (?:a (?:little|bit) )?louder", rf"turn it up{_BIT}"), _UP, _louder, _volume, may_mean_the_answer=True, key=_VOLUME_KEYS),
     Change("quieter", sentence(r"(?:a (?:little|bit) )?quieter", rf"turn {_THE_SOUND} down{_BIT}", rf"turn down {_THE_SOUND}{_BIT}", r"volume down",
                                r"小声一?点儿?", r"(?:调小|调低|减小|降低)(?:一点)?(?:音量|声音)", r"(?:音量|声音)调?[小低]一?点儿?", r"把(?:音量|声音)调[小低](?:一?点儿?)?"),
-           _DOWN, _quieter, _volume, may_mean_the_answer=False, key=_VOLUME_KEYS, quiet=True),
+           _DOWN, _quieter, _volume, may_mean_the_answer=False, key=_VOLUME_KEYS),
     Change("quieter_it", sentence(r"make it (?:a (?:little|bit) )?quieter", rf"turn it down{_BIT}"), _DOWN, _quieter, _volume,
-           may_mean_the_answer=True, key=_VOLUME_KEYS, quiet=True),
+           may_mean_the_answer=True, key=_VOLUME_KEYS),
     Change("volume", sentence(rf"(?:(?:set|turn|put) )?(?:the )?(?:volume|sound)(?: up| down)? (?:to|at) (?P<a>{_NUMBER}){_PERCENT}",
                               rf"turn (?:up|down) {_THE_SOUND} to (?P<b>{_NUMBER}){_PERCENT}",
                               rf"(?:set|turn|put) (?:the )?volume (?P<c>{_NUMBER}){_PERCENT}", rf"(?:the )?volume (?P<d>{_NUMBER})(?: ?%| percent)",
                               rf"把?(?:(?:音量|声音)[调设开]?[到为成]|音量)(?:百分之)?(?P<e>{_NUMBER})%?"),
-           _SET, _to, _volume, may_mean_the_answer=False, key=_VOLUME_KEYS, quiet=True),
-    Change("volume_or_book", sentence(rf"(?:the )?volume (?P<a>{_NUMBER})"), _SET, _to, _volume, may_mean_the_answer=True, key=_VOLUME_KEYS, quiet=True),
+           _SET, _to, _volume, may_mean_the_answer=False, key=_VOLUME_KEYS),
+    Change("volume_or_book", sentence(rf"(?:the )?volume (?P<a>{_NUMBER})"), _SET, _to, _volume, may_mean_the_answer=True, key=_VOLUME_KEYS),
     Change("mute", sentence(rf"mute{_OUTPUT}", r"turn (?:the )?sound off|turn off (?:the )?sound", r"静音|关[掉闭]?声音"),
            Reply(Message("step.mute"), "静音"), _muted,
-           lambda level: Reply(Message("done.muted"), "电脑已静音，麦克风没有变化。"), may_mean_the_answer=False, key=_MUTE_KEY, quiet=True),
+           lambda level: Reply(Message("done.muted"), "电脑已静音，麦克风没有变化。"), may_mean_the_answer=False, key=_MUTE_KEY),
     Change("unmute", sentence(rf"unmute{_OUTPUT}", r"turn (?:the )?sound (?:back )?on|turn on (?:the )?sound", r"取消静音|打?开声音"),
            Reply(Message("step.unmute"), "取消静音"), _unmuted,
-           lambda level: Reply(Message("done.unmuted"), "电脑的声音已打开，麦克风没有变化。"), may_mean_the_answer=False, key=_MUTE_KEY, quiet=False),
+           lambda level: Reply(Message("done.unmuted"), "电脑的声音已打开，麦克风没有变化。"), may_mean_the_answer=False, key=_MUTE_KEY),
 )

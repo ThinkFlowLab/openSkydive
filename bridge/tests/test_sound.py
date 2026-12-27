@@ -129,12 +129,11 @@ async def test_after_a_pause_the_level_of_now_counts():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("words, mode, said", (
-    ("louder", "act", False), ("quieter", "act", False), ("volume to 30", "act", False), ("mute", "act", False), ("unmute", "act", True),
+    ("louder", "act", False), ("quieter", "act", False), ("volume to 30", "act", False), ("mute", "act", False), ("unmute", "act", False), ("取消静音", "act", False),
     ("louder", "dry", True), ("mute", "guide", True)))
 async def test_what_cloud_voice_says_of_it(words, mode, said):
-    """A volume is heard, and after "mute" nothing is; what did not happen is said."""
     change, heard, _ = sound_change(words, None)
-    agent = SoundAgent(change, heard, FakeSound(50, words == "unmute"), lambda: 0, mode=mode, chinese=False)
+    agent = SoundAgent(change, heard, FakeSound(50, words in ("unmute", "取消静音")), lambda: 0, mode=mode, chinese=False)
     answer = await agent.run("", "", lambda kind, data: None, goes_on)
     assert agent.aloud(answer, "") == (answer if said else "") and agent.aloud("", "It failed.") == "It failed."
 
