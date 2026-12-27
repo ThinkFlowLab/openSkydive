@@ -1,6 +1,6 @@
 import type { OverlayState, Phase } from "./overlayState";
 import { bridgeWords } from "./bridgeWords";
-import { adoptedRequest, isRunning, isTyping, sayOf, taskMode } from "./overlayState";
+import { adoptedRequest, isRunning, isTyping, sayOf, takesRequest, taskMode } from "./overlayState";
 import type { OverlayMode } from "./protocol";
 
 export interface HistoryRecord {
@@ -46,6 +46,9 @@ const YOUR_MOVE: readonly Phase[] = ["prompt", "paused", "confirm"];
 
 /** True while the bar holds the keyboard: the prompt, or a panel the person opened or typed in. */
 const holdsKeyboard = (state: OverlayState): boolean => state.phase !== "idle" && state.focused;
+
+export const submittedFromBar = (prev: OverlayState, next: OverlayState): boolean =>
+  holdsKeyboard(prev) && takesRequest(prev.phase) && next.phase === "thinking" && !next.fromAgent;
 
 /** The agent goes on after the person's move, unless they are in the middle of words in the bar. */
 const handsBack = (prev: OverlayState, next: OverlayState): boolean =>

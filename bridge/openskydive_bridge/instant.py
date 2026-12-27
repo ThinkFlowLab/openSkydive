@@ -159,6 +159,7 @@ class Target:
     program: str | None = None
     small_window: int | None = None
     mac_rows: tuple[bool, ...] = ()  # Normal windows in the driver’s front-to-back listing.
+    x11_pid: int | None = None
 
     @property
     def clean_title(self) -> str | None:
@@ -389,7 +390,9 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     """Verify ``current`` still names the exact ``bound`` window, title, and scope; else return refusal note."""
     if current is None:
         return Message("done.windowUnread")
-    if (current.app.casefold(), current.window, current.program) != (bound.app.casefold(), bound.window, bound.program):
+    if (current.app.casefold(), current.window, current.program, current.x11_pid) != (
+        bound.app.casefold(), bound.window, bound.program, bound.x11_pid
+    ):
         return Message("done.windowChanged")
     if bound.title is not None and current.title != bound.title:
         return Message("done.titleChanged")
@@ -713,9 +716,13 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
     accessible = target.program.replace("-", " ").title()
     name = _linux_title(title)
     root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\(reports focus\) )?{name}(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
+    # The input guard treats function parameters as possible app selectors.
+    def matching(rows: str) -> str:
+        return f"[ref for ref, same in ({rows} or {{}}).items() if same]"
+
     recheck = [
         "current, reported = windows()",
-        "if matching(current) != found or reported.difference(found):",
+        f"if {matching('current')} != found or reported.difference(found):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "    return",
     ]
@@ -777,9 +784,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "before, active = windows()",
         *(["if before == {}:", f"    app = computer.app({json.dumps(accessible, ensure_ascii=False)})", "    before, active = windows()"]
           if accessible != target.program else []),
-        "def matching(rows):",
-        "    return [ref for ref, same in (rows or {}).items() if same]",
-        "found = matching(before)",
+        f"found = {matching('before')}",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "def try_shortcut():",
         "    if len(found) != 1 or active.difference(found):",
@@ -1034,6 +1039,7 @@ def build_step(
         visible_count=target.visible_count,
         mac_rows=target.mac_rows,
         program=target.program,
+        x11_pid=target.x11_pid,
     )
     step = InstantStep(
         action=intent.action,
@@ -1444,7 +1450,7 @@ def _active_x11_window(display: x11.Display, local_host: str) -> Target | None:
     name = _linux_program(int(pids[0]))
     if name is None:
         return None
-    return Target(app=name, window=win_id, title="".join(display.texts(win_id, "_NET_WM_NAME")).strip() or None,
+    return Target(app=name, window=win_id, x11_pid=int(pids[0]), title="".join(display.texts(win_id, "_NET_WM_NAME")).strip() or None,
                   program=next(reversed(display.texts(win_id, "WM_CLASS")), None))
 
 
@@ -1459,20 +1465,30 @@ def _linux_target_reader() -> TargetReader | None:
     if not display.atom("_NET_ACTIVE_WINDOW") or display.atom("_NET_ACTIVE_WINDOW") not in supported:
         display.close()
         return None
-    local_host = _short_host(socket.gethostname())
+    return X11Reader(display, _short_host(socket.gethostname()))
 
-    def read() -> Target | None:
+
+@dataclass(frozen=True)
+class X11Reader:
+    display: x11.Display
+    local_host: str
+
+    def __call__(self) -> Target | None:
+        return self._read(False)
+
+    def after_transfer(self) -> Target | None:
+        return self._read(True)
+
+    def _read(self, wait: bool) -> Target | None:
         try:
-            target = _active_x11_window(display, local_host)
-            if target and target.app.casefold() == OWN_PROGRAM:
-                if not display.wait_for_switch(int(target.window), 0.2):
+            target = _active_x11_window(self.display, self.local_host)
+            if wait and target and target.app.casefold() == OWN_PROGRAM:
+                if not self.display.wait_for_switch(int(target.window), 0.2):
                     return None
-                target = _active_x11_window(display, local_host)
+                target = _active_x11_window(self.display, self.local_host)
             return target if target and target.app.casefold() != OWN_PROGRAM else None
         except (OSError, ValueError):
             return None
-
-    return read
 
 
 def desktop_target_reader(

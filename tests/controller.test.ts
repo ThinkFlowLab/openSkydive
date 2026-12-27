@@ -142,6 +142,13 @@ describe("Controller", () => {
     expect(last().phase).toBe("idle");
   });
 
+  it("returns focus with a request typed at the prompt", () => {
+    controller.handle({ type: "open" });
+    const sending = vi.spyOn(transport, "send");
+    controller.handle({ type: "submit", text: "next tab" });
+    expect(sending).toHaveBeenCalledWith(expect.objectContaining({ type: "start" }), true);
+  });
+
   it("starts a task in the chosen mode", () => {
     controller.handle({ type: "open" });
     controller.handle({ type: "setMode", mode: "dry" });

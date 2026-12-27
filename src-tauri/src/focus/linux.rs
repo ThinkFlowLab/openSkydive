@@ -163,6 +163,27 @@ fn keep_last() {
     }
 }
 
+pub fn for_request(line: String, typed: bool, focused: bool, transfer: impl FnOnce() -> Option<Owner>) -> String {
+    let Ok(mut command) = serde_json::from_str::<serde_json::Value>(&line) else {
+        return line;
+    };
+    if typed && matches!(command["type"].as_str(), Some("start" | "follow_up")) {
+        let target = if focused { transfer() } else { None };
+        command["x11_target"] = serde_json::json!(target);
+    } else if command.get("x11_target").is_none() {
+        return line;
+    } else if let Some(fields) = command.as_object_mut() {
+        fields.remove("x11_target");
+    }
+    command.to_string()
+}
+
+pub fn transfer() -> Option<Owner> {
+    use super::FrontApp;
+    let saved = System.frontmost()?;
+    System.activate(saved).then_some(saved)
+}
+
 pub fn watch() {
     if on_x11() {
         std::thread::spawn(keep_last);
@@ -194,6 +215,30 @@ impl super::FrontApp for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_persons_request_from_the_focused_bar_transfers_the_window() {
+        for kind in ["start", "follow_up", "drive", "stop"] {
+            for typed in [true, false] {
+                for focused in [true, false] {
+                    let before = serde_json::json!({"type":kind, "text":"paste", "x11_target":[1,2]});
+                    let eligible = typed && matches!(kind, "start" | "follow_up");
+                    let mut called = false;
+                    let line = for_request(before.to_string(), typed, focused, || {
+                        called = true;
+                        Some((7, 42))
+                    });
+                    let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(called, eligible && focused);
+                    assert_eq!(sent.get("x11_target").is_some(), eligible);
+                    assert_eq!(sent["x11_target"], serde_json::json!(called.then_some((7, 42))));
+                    assert_eq!(sent["text"], "paste");
+                }
+            }
+        }
+        let declined = for_request(r#"{"type":"start"}"#.into(), true, true, || None);
+        assert!(declined.contains(r#""x11_target":null"#));
+    }
 
     #[test]
     fn only_an_external_window_replaces_the_previous_one() {

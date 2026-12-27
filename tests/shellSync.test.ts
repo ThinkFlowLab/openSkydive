@@ -91,3 +91,12 @@ describe("createShellSync", () => {
     expect(asked.confirm?.screenText).toEqual(["Account 4711"]);
   });
 });
+
+it("leaves focus with the bar until Linux receives the typed task", () => {
+  const shell = recorder();
+  const sync = createShellSync(shell, "linux");
+  const prompt = reduce(initialState(), { type: "ui/open" });
+  sync(prompt);
+  sync(reduce(prompt, { type: "ui/submit", task: "t", text: "paste", at: 1 }));
+  expect(shell.calls.map(([name]) => name)).not.toContain("return_focus");
+});
