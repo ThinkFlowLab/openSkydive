@@ -1,0 +1,363 @@
+"""Asked to close an app by voice, the bridge closes that window now: the task beside it is neither stopped nor queued behind."""
+import asyncio
+import contextlib
+import io
+from types import SimpleNamespace as Row
+
+import pytest
+
+from openskydive_bridge import close_app, session as session_module
+from openskydive_bridge.driver import Driving
+from openskydive_bridge.protocol import Command
+from openskydive_bridge.scope import OneApp
+
+from .test_instant import FakeDesktop
+from .test_live_voice import SLOW, App, LiveEvent, Steerable, ear
+from .test_voice_queue_order import until
+
+DONE = LiveEvent("turn_done")
+SAID = "把计算器关掉"
+
+
+@pytest.fixture(autouse=True)
+def on_windows(monkeypatch):
+    monkeypatch.setattr(session_module.sys, "platform", "win32")
+
+
+# --- the sentence -----------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("said, name", [
+    ("把计算器关掉", "计算器"), ("帮我把计算器关一下", "计算器"), ("计算器关了吧", "计算器"), ("关一下计算器", "计算器"),
+    ("请把 计算 器 关掉。", "计算器"), ("能帮我把计算器关掉吗？", "计算器"), ("关闭计算器窗口", "计算器"), ("退出微信", "微信"),
+    ("please close the calculator", "calculator"), ("Can you close Notepad?", "notepad"), ("Quit Notepad.", "notepad"),
+    ("Close the calculator, please.", "calculator"), ("shut the calculator down", "calculator")])
+def test_a_whole_order_to_close_names_its_app(said, name):
+    assert name in close_app.asked(said)
+
+
+@pytest.mark.parametrize("said", [
+    "关闭计算器，不要", "关闭计算器不要", "关计算器，不对，关记事本", "关闭计算器，可以吗", "把计算器关了吗", "计算器关了",
+    "关计算器干嘛", "停掉计算器的任务", "Close the calculator, no",
+    "别关计算器", "不要关计算器", "不要把计算器关掉", "先别把计算器关掉", "计算器别关掉", "Don't close the calculator",
+    "never close the calculator", "计算器关了", "计算器关了吗", "计算器怎么关不掉", "关计算器干嘛", "为什么把计算器关了", "他说把计算器关掉",
+    "把计算器关了，然后别做了", "把计算器关了再打开记事本", "close the calculator and stop", "close the calculator then open Notepad",
+    "停掉计算器的任务", "停止音乐", "停", "退出吧", "退出", "关掉", "关机", "把它关掉", "关掉任务", "Quit what you're doing.", "Quit this job.", "Shut it down.", "关掉音乐其他的都取消", "Did you close the calculator?", ""])
+def test_any_other_sentence_orders_no_window_closed(said):
+    assert "计算器" not in close_app.asked(said) and not close_app.asked(said)
+
+
+# --- the code the driver runs -----------------------------------------------------------------------------------------
+class Computer:
+    def __init__(self, windows, stays=False, alias=()):
+        self.windows, self.stays, self.alias, self.closed = windows, stays, alias, []
+
+    def list_apps(self):
+        return [Row(display_name=n, aliases=self.alias, is_running=True) for n in self.windows]
+
+    def list_windows(self, app_name):
+        return Row(windows=[Row(app_id=7, window_ref=ref) for ref in self.windows.get(app_name, ())], stop_reasons=[])
+
+    def app(self, app_id):
+        def close_window(ref):
+            self.closed.append((app_id, ref))
+            if not self.stays:
+                self.windows = {n: [r for r in refs if r != ref] for n, refs in self.windows.items()}
+        return Row(close_window=close_window)
+
+
+def ran(code, computer):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        exec(code, {"computer": computer})
+    return {"content": [{"type": "text", "text": out.getvalue()}], "isError": False}
+
+
+@pytest.mark.parametrize("windows, meant, what", [
+    ({"计算器": [3], "记事本": [4]}, "", "one"), ({"计算器": [3, 5]}, "", "several"), ({"计算器": []}, "", "several"),
+    ({"记事本": [4]}, "", "none"), ({"计算器助手": [4]}, "", "none"), ({"Calculator": [3]}, "Calculator", "meant")])
+def test_only_the_one_window_of_the_app_named_is_found(windows, meant, what):
+    computer = Computer(windows)
+    found = close_app.found_in(ran(close_app.find_code(close_app.asked(SAID), meant), computer))
+    assert found.what == what and not computer.closed
+    if what == "one":
+        assert (found.app, found.app_id, found.window) == ("计算器", 7, 3)
+
+
+@pytest.mark.parametrize("stays, came", [(False, "closed"), (True, "still_open")])
+def test_the_window_is_asked_to_close_once(stays, came, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    computer = Computer({"计算器": [3]}, stays)
+    assert close_app.came_of(ran(close_app.close_code(close_app.Found("one", "计算器", 7, 3)), computer)) == came
+    assert computer.closed == [(7, 3)]
+
+
+# --- with a task -----------------------------------------------------------------------------------------------------
+class Desk(FakeDesktop):
+    """The session's own line to the driver. ``wait_at`` holds that call until ``go`` is set."""
+
+    def __init__(self, found=("one", "计算器", 7, 3), came="closed", wait_at=None):
+        super().__init__()
+        self.found, self.came, self.wait_at, self.go = found, came, wait_at, asyncio.Event()
+        self.at = asyncio.Event()
+
+    async def call(self, title, code, **_):
+        self.calls.append((title, code))
+        if title == self.wait_at:
+            self.at.set()
+            await self.go.wait()
+        text = repr(self.found) if title == close_app.FIND_TITLE else repr(self.came)
+        return {"content": [{"type": "text", "text": f"{close_app.MARK} {text}"}], "isError": self.came == "error" and title == close_app.CLOSE_TITLE}
+
+    @property
+    def closes(self):
+        return [title for title, _ in self.calls].count(close_app.CLOSE_TITLE)
+
+
+async def app_with(desk, state="running", **start):
+    agent = Steerable([("Reading", "app.read()")] * 200, step_delay=start.pop("step_delay", SLOW))
+    app = App(agent, driving=Driving(desk, lambda _: None))
+    app.agent = agent
+    await app.voice_on()
+    if state != "idle":
+        await app.send("start", **{"task": "t1", "text": "Export this report", "mode": "act", **start})
+    if state == "paused":
+        await app.send("pause", task="t1")
+    return app
+
+
+def order(kind="stop", words=SAID, **more):
+    return ear(kind, words, **{"close_app": "计算器", "only_close": True, **more})
+
+
+async def says(app, words=SAID, call=None):
+    await app.speak(words)
+    await app.backend.says(call or order(words=words), DONE)
+    await until(lambda: not app.live._closings)
+
+
+def holder(app):
+    return app.session._arbiter.holder
+
+
+def told(app):
+    return [e.fields["text"] for e in app.of("voice_alert")]
+
+
+def untouched(app):
+    return not app.of("voice_request") and not app.of("voice_steer") and not app.live._queued
+
+
+@pytest.mark.parametrize("kind", ["stop", "change", "request", "pause"])
+async def test_a_running_task_goes_on_by_itself(kind):
+    app = await app_with(desk := Desk())
+    await says(app, call=order(kind))
+    assert desk.closes == 1 and app.session._running() and not app.session._arbiter.paused and untouched(app)
+    assert told(app)[-1] == "已关闭计算器" and app.agent.steered == [close_app.TOLD_AGENT]
+    assert "计算器" not in close_app.TOLD_AGENT
+    await app.session.close()
+
+
+@pytest.mark.parametrize("kind", ["stop", "change"])
+async def test_a_paused_task_stays_paused_and_is_not_ended(kind):
+    app = await app_with(desk := Desk(), "paused")
+    await says(app, call=order(kind))
+    assert desk.closes == 1 and app.session._running() and holder(app) == "pause_button" and untouched(app)
+    assert "任务仍暂停" in told(app)[-1]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("kind", ["stop", "request"])
+async def test_with_no_task_none_is_started(kind):
+    app = await app_with(desk := Desk(), "idle")
+    await says(app, call=order(kind))
+    assert desk.closes == 1 and not app.session._running() and untouched(app) and told(app) == ["已关闭计算器"]
+    await app.session.close()
+
+
+async def test_a_task_held_meanwhile_goes_on_only_once_the_window_is_gone():
+    app = await app_with(desk := Desk(wait_at=close_app.CLOSE_TITLE))
+    await app.speak(SAID)
+    await app.backend.says(order(), DONE)
+    await desk.at.wait()
+    assert holder(app) == "voice_soft"
+    desk.go.set()
+    await until(lambda: holder(app) != "voice_soft")
+    assert app.session._running() and not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("came", ["still_open", "unsure", "error"])
+async def test_an_app_that_may_ask_to_save_leaves_the_task_paused_and_the_answer_to_the_user(came):
+    app = await app_with(desk := Desk(came=came), step_delay=0.01)
+    await says(app)
+    assert desk.closes == 1 and app.session._running() and holder(app) == "voice" and "任务已暂停" in told(app)[-1]
+    steps = len(app.of("step"))
+    await asyncio.sleep(0.1)
+    assert len(app.of("step")) == steps  # the task answers no question for the user
+    await app.session.close()
+
+
+# --- called off -------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("wait_at", [close_app.FIND_TITLE, "step"])
+@pytest.mark.parametrize("by", ["stop", "pause", "private", "gone", "speech"])
+async def test_nothing_is_closed_once_the_user_stops_it(by, wait_at):
+    app = await app_with(desk := Desk(wait_at=wait_at))
+    if wait_at == "step":
+        await until(lambda: app.of("step"))
+        app.session._authorize.under_way = True
+        app.session._authorize.step_ended = lambda *_: None
+    await app.speak(SAID)
+    saying = asyncio.create_task(app.backend.says(order()))
+    if wait_at == "step":
+        await saying
+        await until(lambda: app.session._closing is not None)
+    else:
+        await desk.at.wait()
+    if by in ("stop", "pause"):
+        app.session.arrived(Command(by, {"task": "t1"}))
+        await app.send(by, task="t1")
+    elif by == "private":
+        app.session.arrived(Command("private_mode", {"on": True}))
+        await app.send("private_mode", on=True)
+    elif by == "gone":
+        app.session._app_gone()
+    else:
+        await app.live.speech_start()
+    desk.go.set()
+    await saying
+    await until(lambda: not app.live._closings)
+    assert desk.closes == 0
+    if app.session._running() and by != "private":
+        assert app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_step_that_does_not_end_is_cut_and_the_task_goes_on_after(monkeypatch):
+    monkeypatch.setattr(session_module, "STEP_OVER_S", 0.05)
+    app = await app_with(desk := Desk())
+    await until(lambda: app.of("step"))
+    held = []
+    app.session._authorize.under_way = True
+    was = desk.call
+
+    async def call(title, code, **more):
+        if title == close_app.CLOSE_TITLE:
+            held.append(holder(app))
+            app.session._authorize.under_way = False
+        return await was(title, code, **more)
+    desk.call = call
+    await says(app)
+    assert held == ["voice"] and desk.closes == 1 and app.session._running() and not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("cut", [False, True])
+@pytest.mark.parametrize("then", ["pause", "speech"])
+async def test_a_pause_or_a_new_sentence_meanwhile_is_not_let_go(monkeypatch, cut, then):
+    """The hold is of voice already, so neither changes who holds the task: it must not go on over them."""
+    monkeypatch.setattr(session_module, "STEP_OVER_S", 0.05)
+    app = await app_with(desk := Desk(wait_at=close_app.CLOSE_TITLE))
+    await until(lambda: app.of("step"))
+    app.session._authorize.under_way = cut
+    await app.speak(SAID)
+    await app.backend.says(order(), DONE)
+    await desk.at.wait()
+    assert holder(app) == ("voice" if cut else "voice_soft")
+    hands = app.live._hands
+    hands.pause() if then == "pause" else hands.soft_hold()
+    desk.go.set()
+    await until(lambda: not app.live._closings)
+    await asyncio.sleep(0.05)
+    assert desk.closes == 1 and app.session._running() and app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_your_hands_on_the_desk_meanwhile_pause_the_task_as_ever():
+    app = await app_with(desk := Desk(wait_at=close_app.CLOSE_TITLE))
+    await app.speak(SAID)
+    await app.backend.says(order(), DONE)
+    await desk.at.wait()
+    assert app.session._pause_for_hands("test")
+    desk.go.set()
+    await until(lambda: not app.live._closings)
+    assert desk.closes == 1 and app.session._running() and holder(app) == "user_input"
+    await app.session.close()
+
+
+async def test_a_step_planned_before_the_window_closed_is_not_done_after():
+    app = await app_with(desk := Desk(wait_at=close_app.CLOSE_TITLE), step_delay=0.02)
+    answers, was = [], app.session._authorize
+    asked = type(was).__call__
+
+    class Watched(type(was)):
+        async def __call__(self, *args, **more):
+            answers.append("asked")
+            answers.append(await asked(self, *args, **more))
+            return answers[-1]
+    was.__class__ = Watched
+    await app.speak(SAID)
+    await app.backend.says(order(), DONE)
+    await desk.at.wait()
+    await until(lambda: answers and answers[-1] == "asked")  # the next step waits for the hold to go
+    waiting = len(answers)
+    await asyncio.sleep(0.05)
+    assert len(answers) == waiting
+    desk.go.set()
+    await until(lambda: len(answers) > waiting + 1)
+    assert answers[waiting] is not None and answers[waiting] != "asked"  # refused; the ones after it are judged anew
+    await app.session.close()
+
+
+# --- not closed from here ---------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("words, more", [
+    ("把计算器关了，然后别做了", {}), ("别关计算器", {}), ("计算器怎么关不掉", {}), (SAID, {"only_close": False}),
+    (SAID, {"complete": False}), ("停", {})])
+async def test_a_stop_that_is_not_only_that_order_holds_the_task_and_closes_nothing(words, more):
+    app = await app_with(desk := Desk())
+    await says(app, words, order(words=words, **more))
+    assert desk.closes == 0 and app.session._running() and holder(app) == "voice"
+    await app.session.close()
+
+
+async def test_what_else_was_asked_is_not_dropped():
+    words = "把计算器关了再打开记事本"
+    app = await app_with(desk := Desk(), "idle")
+    await says(app, words, order("request", words))
+    assert desk.closes == 0 and [e.fields["text"] for e in app.of("voice_request")] == [words]
+    await app.session.close()
+
+
+async def test_a_holding_word_only_this_computer_heard_closes_nothing():
+    app = await app_with(desk := Desk())
+    await app.speak(SAID)
+    app.live._turn.local_words = "停"
+    await app.backend.says(order(), DONE)
+    await until(lambda: not app.live._closings)
+    assert desk.closes == 0 and holder(app) == "voice"
+    await app.session.close()
+
+
+@pytest.mark.parametrize("found", [("several", "计算器", 0, 0), ("meant", "Calculator", 0, 0)])
+async def test_a_window_this_computer_cannot_tell_is_for_the_tasks_model(found):
+    app = await app_with(desk := Desk(found=found), "idle")
+    await says(app)
+    assert desk.closes == 0 and [e.fields["text"] for e in app.of("voice_request")] == [SAID]
+    await app.session.close()
+
+
+async def test_a_paused_task_is_not_ended_over_a_window_that_is_not_there():
+    app = await app_with(desk := Desk(found=("none", "", 0, 0)), "paused")
+    await says(app)
+    assert desk.closes == 0 and app.session._running() and app.session._arbiter.paused and "没找到" in told(app)[-1]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("how", ["guide", "dry", "confirm_all", "one_app"])
+async def test_where_the_gate_would_not_let_it_nothing_is_closed(how):
+    app = await app_with(desk := Desk(), mode=how if how in ("guide", "dry") else "act")
+    if how == "one_app":
+        app.session._scope = OneApp("Notes")
+    if how == "confirm_all":
+        app.session._confirm_all = True
+    await says(app)
+    assert desk.closes == 0
+    await app.session.close()

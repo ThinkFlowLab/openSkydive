@@ -1,0 +1,187 @@
+"""Closing one app's window on the user's spoken words, at once and without a model.
+
+"把计算器关掉" is an order for a window, not for the task. It is carried out here only when all three agree: the ear says
+that closing an app is all of the sentence (``only_close``), the whole sentence is such an order (``asked``), and this
+computer runs exactly one app of that name with exactly one window (``find_code``). With any of them missing nothing is
+closed here, and the sentence goes the way it always went.
+
+``close_window`` is the window's own normal close. What the app asks then ("save?") is the user's to answer.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+FIELDS = ("close_app", "only_close")
+CLOSE_APP = {"type": "string", "description":
+             "Only when the user now orders one app's window closed (\"把计算器关掉\", \"close the calculator\", \"quit Notepad\"), "
+             "with any kind: that app's name as this computer shows it, in its language. Leave it out when they "
+             "say not to close it, ask or talk about closing it, take it back, quote it, or mean the task itself or "
+             "what an app does (\"停止播放\", \"停掉计算器的任务\"). Such an order is no stop of the task: it is a change "
+             "while a task runs, else a request."}
+ONLY_CLOSE = {"type": "boolean", "description":
+              "True only when closing that app is all the user asked for. Not true when they also want anything else, "
+              "the task stopped included (\"把计算器关了，然后别做了\"), or when you are not sure."}
+
+# How long this computer is asked which windows there are, before the sentence goes the usual way.
+FIND_TIMEOUT_S = 3.0
+CLOSE_TIMEOUT_S = 15.0
+FIND_TITLE, CLOSE_TITLE = "Find the window to close", "Close the window"
+MARK = "openskydive-close:"
+
+ONE, SEVERAL, MEANT, NONE = "one", "several", "meant", "none"
+CLOSED, STILL_OPEN, UNSURE, NOT_SENT = "closed", "still_open", "unsure", "not_sent"
+
+_LEAD = r"(?:(?:请|麻烦你?|你?帮我|你?给我|现在|先)\s*)*"
+_CLOSE_ZH = r"(?:关掉|关闭|关上|关下|关一下|关了|关|退出|退了)"
+_TAIL = r"(?:一下|掉)?\s*(?:吧|啦|了|呀|啊|哈)*"
+_ORDERS = tuple(re.compile(p, re.IGNORECASE) for p in (
+    _LEAD + r"[把将]\s*(?P<app>.+?)\s*(?:给我|都)?\s*" + _CLOSE_ZH + _TAIL,
+    _LEAD + r"(?:关掉|关闭|关上|关了|关下|关一下|关|退出)(?:一下)?\s*(?:这个|那个)?\s*(?P<app>.+?)\s*(?:吧|啦|呀|啊|哈)*",
+    # "计算器关了" alone may tell that it is closed: that order needs its 吧 (or 关掉, 关一下).
+    _LEAD + r"(?P<app>.+?)\s*(?:给我|帮我)?\s*(?:关掉|关闭|关一下|关下)\s*(?:吧|啦|呀|啊|哈)*",
+    _LEAD + r"(?P<app>.+?)\s*(?:给我|帮我)?\s*(?:关了|退了|关|退出)\s*吧",
+    r"(?:(?:please|now|just|can you|could you|would you|will you)\s+)*(?:close|quit|exit|shut(?:\s+down)?)\s+"
+    r"(?:down\s+)?(?:(?:the|my|this|that)\s+)?(?P<app>.+?)(?:\s+(?:for me|now|please))*",
+    r"(?:(?:please|now|just|can you|could you|would you|will you)\s+)*shut\s+(?:(?:the|my|this|that)\s+)?(?P<app>.+?)\s+down"
+    r"(?:\s+(?:for me|now|please))*",
+))
+_POLITE_QUESTION = re.compile(r"(?:please\s+)?(?:can|could|would|will) you\b", re.IGNORECASE)
+_KIND_OF = re.compile(r"(?:的?(?:窗口|程序|应用程序|应用|软件)|\s+(?:app|application|window|program))$", re.IGNORECASE)
+# "能帮我把计算器关一下吗": a question that asks for it.
+_POLITE_ZH = re.compile(r"你?(?:能不能|可不可以|可以|能)\s*(?:帮我|给我)\s*(?P<order>.+?)吗?\??")
+# What is in the place of the name and is none: "先别把计算器关掉", "把它关掉", "关机", "关掉任务".
+_NO_NAME = re.compile(r"把|将|别|不|甭|勿|怎么|干嘛|为什么|其他|就|\b(?:not|never|don't|and|then|what|you|it)\b", re.IGNORECASE)
+_NO_APP = frozenset(("掉", "上", "下", "了", "一下", "机", "吧", "它", "他", "她", "这个", "那个", "这", "那", "窗口", "任务", "这个任务",
+                     "当前任务", "全部", "所有", "it", "this", "that", "them", "down", "everything", "all", "task", "job", "work", "window"))
+_QUITS = re.compile(r"退出|退了|\b(?:quit|exit)\b", re.IGNORECASE)
+
+
+def with_close_fields(tools) -> tuple[dict, ...]:
+    """The ear's ``intent`` with the two optional fields; other tools as they are."""
+    return tuple({**tool, "parameters": {**tool["parameters"], "properties": {
+        **tool["parameters"]["properties"], "close_app": CLOSE_APP, "only_close": ONLY_CLOSE}}}
+        if tool["name"] == "intent" else tool for tool in tools)
+
+
+def plain(name: object) -> str:
+    """A name to compare: width, case and spaces aside, nothing else."""
+    return "".join(unicodedata.normalize("NFKC", str(name)).casefold().split())
+
+
+def asked(text: str) -> tuple[str, ...]:
+    """What the sentence, whole, orders closed: the names it can be read as naming, none when it is no such order.
+    Whether one of them is an app is told by the apps of this computer alone."""
+    said = " ".join(unicodedata.normalize("NFKC", text).split())
+    said = re.sub(r"(?<=[\u3000-\u9fff]) (?=[\u3000-\u9fff])", "", said)  # the ear's words come in pieces
+    if polite := _POLITE_ZH.fullmatch(said):
+        said = polite["order"]
+    if said.endswith("?"):
+        if not _POLITE_QUESTION.match(said):
+            return ()
+        said = said[:-1]
+    said = re.sub(r"^(please|can you|could you|请),\s*", r"\1 ", said.rstrip(" .。!"), flags=re.IGNORECASE)
+    said = re.sub(r",\s*(please|now)$", r" \1", said, flags=re.IGNORECASE)
+    names: list[str] = []
+    for order in _ORDERS:
+        match = order.fullmatch(said)
+        if match is None or re.search(r"[,.;:!?，。、；：！？\n\"“”‘「『]", match["app"].strip()) or (
+                _NO_NAME.search(match["app"])):
+            continue
+        name = match["app"].strip()
+        names += [name, _KIND_OF.sub("", name)]
+    return tuple(dict.fromkeys(p for n in names if (p := plain(n)) and p not in _NO_APP))
+
+
+def quits(text: str) -> bool:
+    """Whether the order is to quit: on macOS an app whose window is closed still runs, so that is not the same."""
+    return _QUITS.search(text) is not None
+
+
+@dataclass(frozen=True)
+class Found:
+    """What this computer runs by that name. ``MEANT``: by the name the ear gave only, not by the user's own word."""
+
+    what: str
+    app: str = ""  # its name as this computer shows it
+    app_id: int = 0
+    window: int = 0
+
+
+NOTHING = Found(NONE)
+
+
+def find_code(names: tuple[str, ...], meant: str = "") -> str:
+    """Reads the running apps' names and, of the one named, its windows. Does nothing to any of them."""
+    return f"""import time
+names, meant = {names!r}, {plain(meant)!r}
+def plain(name):
+    return ''.join(str(name).casefold().split())
+apps = [a for a in computer.list_apps() if a.is_running]
+def shown(wanted):
+    rows = [a for a in apps if any(plain(n) in wanted for n in (a.display_name, *(a.aliases or ())))]
+    return sorted({{str(a.display_name) for a in rows if not plain(a.display_name).startswith('openskydive')}})
+said = shown(names)
+found = said or shown([meant] if meant else [])
+if not found:
+    print({MARK!r}, repr(('none', '', 0, 0)))
+elif len(found) > 1:
+    print({MARK!r}, repr(('several', '', 0, 0)))
+elif not said:
+    print({MARK!r}, repr(('meant', found[0], 0, 0)))
+else:
+    for last in (False, True):
+        cat = computer.list_windows(app_name=found[0])
+        if last or (cat.windows and not cat.stop_reasons):
+            break
+        time.sleep(0.1)
+    if len(cat.windows) == 1 and not cat.stop_reasons:
+        row = cat.windows[0]
+        print({MARK!r}, repr(('one', found[0], row.app_id, row.window_ref)))
+    else:
+        print({MARK!r}, repr(('several', found[0], 0, 0)))"""
+
+
+def close_code(found: Found) -> str:
+    """Asks that window to close, once, and looks whether the app still shows one."""
+    return f"""import time
+computer.app({int(found.app_id)}).close_window({int(found.window)})
+for look in range(8):
+    cat = computer.list_windows(app_name={found.app!r})
+    if not cat.windows and not cat.stop_reasons:
+        break
+    time.sleep(0.15)
+print({MARK!r}, repr('closed' if not cat.windows and not cat.stop_reasons else 'still_open' if cat.windows else 'unsure'))"""
+
+
+def _printed(result: Mapping) -> str:
+    """The rest of the last line of ours, or "" when the call failed."""
+    if result.get("isError"):
+        return ""
+    text = "\n".join(str(block.get("text") or "") for block in result.get("content") or () if isinstance(block, Mapping))
+    lines = [line[len(MARK):].strip() for line in text.splitlines() if line.startswith(MARK)]
+    return lines[-1] if lines else ""
+
+
+def found_in(result: Mapping) -> Found:
+    try:
+        what, app, app_id, window = ast.literal_eval(_printed(result))
+        found = Found(str(what), str(app), int(app_id), int(window))
+    except (ValueError, SyntaxError, TypeError):
+        return NOTHING
+    return found if found.what in (ONE, SEVERAL, MEANT) else NOTHING
+
+
+def came_of(result: Mapping) -> str:
+    """After the close was sent: ``UNSURE`` for anything that does not say so."""
+    said = _printed(result).strip("'")
+    return said if said in (CLOSED, STILL_OPEN) else UNSURE
+
+
+# For the model that runs the task, in English as its other notes. It names no app: nothing new leaves the computer.
+TOLD_AGENT = ("The user has just closed a window themselves. Look at the screen again before you go on. Do not open it "
+              "again unless they ask for it.")

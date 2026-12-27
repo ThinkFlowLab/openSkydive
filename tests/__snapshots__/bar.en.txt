@@ -4474,10 +4474,73 @@ data-chip: Expand · K1
 + title: Paused. Say continue, or say exit to end the task
 + Paused. Say continue, or say exit to end the task
 
-## voiceSaid.wordPaused
+## voiceSaid.stillPaused
 (as before, but)
 - title: Paused. Say continue, or say exit to end the task
 - Paused. Say continue, or say exit to end the task
++ title: Still paused. Say stop to end the task, or say continue
++ Still paused. Say stop to end the task, or say continue
+
+## voiceSaid.windowNotFound
+(as before, but)
+- title: Still paused. Say stop to end the task, or say continue
+- Still paused. Say stop to end the task, or say continue
++ title: No window by that name is open. Still paused: say stop to end the task, or say continue
++ No window by that name is open. Still paused: say stop to end the task, or say continue
+
+## voiceSaid.closedNone
+(as before, but)
+- title: No window by that name is open. Still paused: say stop to end the task, or say continue
+- No window by that name is open. Still paused: say stop to end the task, or say continue
++ title: Paused. No window was closed: to close it, say only that
++ Paused. No window was closed: to close it, say only that
+
+## voiceSaid.windowClosed
+(as before, but)
+- title: Paused. No window was closed: to close it, say only that
+- Paused. No window was closed: to close it, say only that
++ title: Closed E1
++ Closed E1
+
+## voiceSaid.windowClosedPaused
+(as before, but)
+- title: Closed E1
+- Closed E1
++ title: Closed E1. Still paused: say continue to go on
++ Closed E1. Still paused: say continue to go on
+
+## voiceSaid.windowStillOpen
+(as before, but)
+- title: Closed E1. Still paused: say continue to go on
+- Closed E1. Still paused: say continue to go on
++ title: E1 may still be open. See if it asks you something
++ E1 may still be open. See if it asks you something
+
+## voiceSaid.windowStillOpenPaused
+(as before, but)
+- title: E1 may still be open. See if it asks you something
+- E1 may still be open. See if it asks you something
++ title: E1 may still be open, so the task is paused. See if it asks you something, then say continue
++ E1 may still be open, so the task is paused. See if it asks you something, then say continue
+
+## voiceSaid.windowNotClosed
+(as before, but)
+- title: E1 may still be open, so the task is paused. See if it asks you something, then say continue
+- E1 may still be open, so the task is paused. See if it asks you something, then say continue
++ title: E1 was not closed. Say it again to close it
++ E1 was not closed. Say it again to close it
+
+## voiceSaid.windowNotClosedPaused
+(as before, but)
+- title: E1 was not closed. Say it again to close it
+- E1 was not closed. Say it again to close it
++ title: E1 was not closed, and the task is paused. Say it again, or say continue
++ E1 was not closed, and the task is paused. Say it again, or say continue
+
+## voiceSaid.wordPaused
+(as before, but)
+- title: E1 was not closed, and the task is paused. Say it again, or say continue
+- E1 was not closed, and the task is paused. Say it again, or say continue
 + title: Paused: you said stop or wait. Say continue, or press Resume
 + Paused: you said stop or wait. Say continue, or press Resume
 

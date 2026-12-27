@@ -132,11 +132,15 @@ Every change to cloud voice is checked against this rule.
   when the change is taken: the bar says so, and "继续" or Resume goes on. No other word list reads what you mean.
 - **A stop is a pause.** "取消", "不做了", "stop the task": the ear's stop pauses the task, as the hard pause does. The
   task ends only on an exit said while it is paused (the ear's stop, your words quoted), or the overlay's button.
-- **Closing something is not a stop.** The ear often calls "把计算器关掉" or "quit Notepad" a stop. With no task running,
-  starting or waiting, such a sentence is a request like any other. Said while the task is paused, it does not end the task:
-  the model that runs tasks is asked whether the words are for the task, unless they are a plain "停" or "取消", and the task
-  ends only if it says so. A request to close something is queued. With no clear answer the task stays paused and the bar says
-  how to end it. While a task runs, such a sentence still pauses it, as any stop does.
+- **Closing something is not a stop.** "把计算器关掉" or "quit Notepad" closes that window at once, whether a task runs, is
+  paused or none is there, and neither ends nor queues anything. It does so only when the ear says closing is all you
+  asked, your whole sentence is such an order, and exactly one open window of one running app has that name; every other
+  sentence goes the usual way ("别关计算器" closes nothing, "把计算器关了，然后别做了" pauses the task). The computer looks the name up
+  itself: no list of apps is sent. A running task waits meanwhile, its step under way gets 1.5 seconds to end, its model
+  is told that you closed a window (not which), and it goes on by itself; a paused one stays paused. Where the app may
+  be asking whether to save, the task stays paused and the answer is yours. Pause, Stop, Private mode, or speaking again
+  before the window is asked to close calls it off. With Ask before every action on, or outside Act mode, the task's
+  model gets the request instead. Not on Linux. On macOS "quit" goes to the model too: closing a window does not quit an app.
 - **Going on and answering a card are the ear's.** "继续" (or "好了，没问题了，你继续做吧") goes on only by the ear's resume
   with your words quoted, and only from a pause voice made. With Approve confirmations by voice on, "批准粘贴", "同意粘贴",
   "嗯，可以" answer the card yes and "跳过" no: the ear's answer, quoting your whole sentence, which is not a question. A

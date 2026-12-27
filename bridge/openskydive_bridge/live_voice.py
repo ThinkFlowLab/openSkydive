@@ -90,7 +90,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import open_first
+from . import close_app, open_first
 from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, ONE_HEARING, PAUSE, REPLACED, RESUME,
                         DROPPED, START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
                         as_legacy)
@@ -101,7 +101,6 @@ from .protocol import Event
 from .redact import Redactor
 from .request_language import AS_ONE_EN, AS_ONE_ZH, LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, LEVEL_MS, FloorDetector, _rms, has_a_sound, levels
-from .stop_meaning import END, OTHER, UNSURE, WhatStops
 from . import voice_decide as vd
 from .voice_numbers import (Conflict, about_money, ask_both, ask_whole, corrects_number, find_quote_conflict, find_request_conflict, heard_once,
                             in_digits, is_no, is_own_yes, is_question, is_yes, needs_checking, only_a_number, only_agrees,
@@ -162,6 +161,20 @@ HELD_START_ZH = HELD_NOT_CAUGHT.worded("没听清后面这句，任务先暂停�
 # A stop is a pause (the user's decision, 2026-12-21): the task ends on an exit said while it is paused, or the button.
 STOP_IS_PAUSE = Message("voiceSaid.stopIsPause")
 STILL_PAUSED = Message("voiceSaid.stillPaused")
+NOT_FOUND = Message("voiceSaid.windowNotFound")
+CLOSED_NONE = Message("voiceSaid.closedNone")
+# The same in Chinese, for a user who spoke Chinese.
+_WINDOW_ZH = {
+    "voiceSaid.stillPaused": "任务仍暂停。说“停”结束任务，或说“继续”",
+    "voiceSaid.windowNotFound": "没找到要关的窗口，任务仍暂停。说“停”结束任务，或说“继续”",
+    "voiceSaid.closedNone": "任务已暂停，没有关窗口。要关窗口，请单独再说一次",
+    "voiceSaid.windowClosed": "已关闭{name}",
+    "voiceSaid.windowClosedPaused": "已关闭{name}。任务仍暂停，说“继续”接着做",
+    "voiceSaid.windowStillOpen": "{name}可能还没关上。请看看它是否在问你",
+    "voiceSaid.windowStillOpenPaused": "{name}可能还没关上，任务已暂停。请看看它是否在问你，处理好后说“继续”",
+    "voiceSaid.windowNotClosed": "没有关闭{name}。要关请再说一次",
+    "voiceSaid.windowNotClosedPaused": "没有关闭{name}，任务已暂停。要关请再说一次，或说“继续”",
+}
 # A longer sentence began with a holding word: the pause it made stays, and the bar says why (``_say_why_it_waits``).
 WORD_PAUSED_EN = Message("voiceSaid.wordPaused")
 WORD_PAUSED_ZH = WORD_PAUSED_EN.worded("你说了“停”或“等”，任务已暂停。说“继续”，或按 Resume")
@@ -422,8 +435,10 @@ class VoiceHands:
     # Whether the screen may go to the model with a sentence spoken while no task runs: the user's own switch for it,
     # every app shared, not Private mode (``voice_screen``).
     may_show_idle: Callable[[], bool] = lambda: False
-    # Whether a sentence may go to the model that runs tasks (``_weigh_stop``): every app is shared, not Private mode.
-    may_ask: Callable[[], bool] = lambda: False
+    # The window that the user's whole sentence orders closed, by the names of this computer's apps, and its close, right
+    # now and without a model (close_app.py). None here: such a sentence goes the usual way.
+    find_window: Callable[[str, str], Awaitable[close_app.Found]] | None = None
+    close_window: Callable[[close_app.Found, Callable[[], bool]], Awaitable[str]] | None = None
     # The picture for this sentence, small (``voice_screen``), or None: taken at speech onset, sent at most once,
     # only once the sentence is the model's. None here: no picture ever.
     picture: Callable[[], Awaitable[bytes | None]] | None = None
@@ -456,6 +471,11 @@ class VoiceHands:
 
 
 REPLY_BYTES_PER_S = 48000  # the reply's audio: 16-bit PCM at 24 kHz (Qwen, Gemini, OpenAI)
+
+
+def _in_words(note: Message, heard: str) -> Message:
+    """A sentence about a window, in the language the user spoke."""
+    return note.worded(_WINDOW_ZH[note.code].format(**note.values)) if _SYLLABLE.search(heard) else note
 
 
 def _language(request: str) -> str:
@@ -562,10 +582,10 @@ class _Turn:
     loss_told: bool = False  # the user was told that this sentence did not get through
     say_again: str = ""  # its request was refused: what the bar says unless the user is told otherwise
     failed: bool = False  # it got no answer, for a reason the user was told: none is waited for
-    weighed: str = ""  # a stop that may be for something else (``_weigh_stop``): what it would have done
     why: str = ""  # that reason
     sending: bool = False  # it ended, and is on its way to the model (``_finish_speech``)
     cut_off: bool = False  # no connection has it, so no reply to it can come (``_cut_off``)
+    closes: bool = False  # it ordered a window closed, and that is under way or done (``_close_it``)
     hands_paused_at_start: bool = False  # your hands had paused the task before it began: only then may it go on
     nothing_to_hold: bool = False  # as it began nothing ran, was on its way, waited or was still undecided
 
@@ -776,7 +796,6 @@ class LiveVoice:
         ledger: Ledger | None = None,
         spotter: Callable[[], Spotter | None] | None = None,
         require_local: bool = False,
-        what_stops: WhatStops | None = None,
     ):
         self._factory = backend_factory
         self.providers: dict[str, Callable[[], LiveBackend]] = {}
@@ -839,8 +858,7 @@ class LiveVoice:
         self._incomplete: set[int] = set()  # sentences the ear said were cut off mid-request (``complete`` false)
         self._rest_on_start: tuple[str, str, float] | None = None  # (a request on its way, its whole words, when)
         self._rest_task: asyncio.Task | None = None  # that steer, once the task began
-        self._what_stops = what_stops
-        self._weighing: asyncio.Task | None = None  # what the last sentence's stop is for (``_weigh_stop``)
+        self._closings: set[asyncio.Task] = set()  # windows being closed on the user's words (``_close_it``)
         self._resumed = 0  # times Resume was pressed
         self._steering = 0  # spoken changes on their way to the task, not yet taken
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
@@ -1316,10 +1334,10 @@ class LiveVoice:
         self._preview_words = ""
         self._preview_spotting = False
         connection = self._connecting if self.provider == "gpt-live" else None
-        for task in (self._input, self._connecting, self._waiting, self._keeper, self._weighing):
+        for task in (self._input, self._connecting, self._waiting, self._keeper, *self._closings):
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
-        self._input = self._connecting = self._waiting = self._keeper = self._weighing = None
+        self._input = self._connecting = self._waiting = self._keeper = None
         self._mark("live_turned_off", reason=reason[:120], why=why or ("bridge" if reason else "unspecified"))
         self._frames = asyncio.Queue(maxsize=50)
         if self._new_detector is not None:
@@ -2466,6 +2484,7 @@ class LiveVoice:
         if answers:
             bind_question(self._hands.question)
         tools = open_first.with_open_fields((INTENT_TOOL,)) if open_first.offered(os.environ) else (INTENT_TOOL,)
+        tools = close_app.with_close_fields(tools)
         await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS, tools,
                            lambda event, source=backend: self._on_event(source, event))
         if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
@@ -2775,6 +2794,13 @@ class LiveVoice:
             if (heard.rstrip("。.!！") in RESUME_WORDS
                     and vd.whole(evidence, heard)):
                 event = replace(event, args={**event.args, "kind": RESUME})
+        if turn is not None and turn.closes:
+            await self._answer(event, "ignored: the window is being closed")
+            return
+        if turn is not None and first:
+            event = await self._close_asked(turn, event)
+            if event is None:
+                return
         if turn is not None and first and self._stops_nothing(turn, event):
             event = replace(event, args={**event.args, "kind": "request"})
         if turn is not None and first and self._lets_go_on(event) and not turn.confirmed:
@@ -2786,7 +2812,7 @@ class LiveVoice:
 
     def _stops_nothing(self, turn: _Turn, event: LiveEvent) -> bool:
         """"把计算器关掉" that the ear calls a stop, with nothing that a stop could be for: it is a request (the user's
-        decision, 2026-12-27). A sentence that may be a holding word is asked about first (``_weigh_stop``)."""
+        decision, 2026-12-27). Not a short one with a holding word in it."""
         heard = " ".join(turn.heard).strip()
         return (event.name == INTENT and event.args.get("kind") == STOP and event.args.get("complete") is not False
                 and turn is self._turn and turn.task_epoch == self._task_epoch and turn.nothing_to_hold
@@ -2797,13 +2823,69 @@ class LiveVoice:
         plain = any(vd.only_hold(words) or is_no(words) for words in (heard, turn.local_words))
         return bool(heard) and not (plain or self._echo(turn))
 
-    @staticmethod
-    def _may_start(turn: _Turn, heard: str) -> bool:
-        """Whether a stop's words could start a task had the ear called them a request: loud and long
-        enough, quoted, not cut off."""
-        ear = turn.intent or {}
-        return not (turn.faint or turn.short_over_reply) and ear.get("complete") is not False and vd.grounded(
-            str(ear.get("evidence") or ""), heard)
+    def _may_close(self, turn: _Turn, event: LiveEvent, heard: str) -> bool:
+        """Whether the sentence may order a window closed: heard whole and clearly, in both hearings, as the newest one,
+        with no holding word in it and nothing asked that it could answer. ``only_close`` or, in a pause, a stop: a stop
+        that means a window must not end the task."""
+        ear, h = event.args, self._hands
+        kind = ear.get("kind")
+        return (h.find_window is not None and event.name == INTENT and kind in (STOP, PAUSE, "change", "request")
+                and (ear.get("only_close") is True or kind == STOP and turn.paused_at_start)
+                and turn is self._turn and turn.task_epoch == self._task_epoch and ear.get("complete") is not False
+                and not (turn.playback_only or turn.faint or turn.short_over_reply or turn.cut or turn.cut_in
+                         or turn.keep_hold or turn.unfinished_before or self._echo(turn))
+                and bool(close_app.asked(heard)) and vd.grounded(str(ear.get("evidence") or ""), heard)
+                and not vd.hold(heard) and not vd.hold(turn.local_words) and not vd.more_said(turn.local_words, heard)
+                and not h.asking() and self._unchecked is None and self._half is None and self._vague is None)
+
+    async def _close_asked(self, turn: _Turn, event: LiveEvent) -> LiveEvent | None:
+        """"把计算器关掉" closes that window now, whether a task runs, is paused or none is there, and ends or stops none (the
+        user's decision, 2026-12-27). None when it is taken; else the call to go on with: a window that cannot be closed
+        from here is the task's model's to close, never a stop."""
+        heard = " ".join(turn.heard).strip()
+        if not self._may_close(turn, event, heard):
+            return event
+        h, only, since, resumed = self._hands, event.args.get("only_close") is True, self._clock(), self._resumed
+
+        def still() -> bool:
+            return (self.on and self._turns == turn.n and turn.task_epoch == self._task_epoch
+                    and resumed == self._resumed and " ".join(turn.heard).strip() == heard)
+
+        found = await h.find_window(heard, str(event.args.get("close_app") or "")[:80])
+        self._mark("live_close_found", turn=turn.n, what=found.what, only=only, ms=round(1000 * (self._clock() - since)))
+        if not still():
+            return event
+        if only and found.what == close_app.ONE:
+            turn.called = turn.closes = turn.handled = True
+            turn.intent = dict(event.args)
+            closing = asyncio.create_task(self._close_it(turn, heard, found, h.close_window(found, still)))
+            self._closings.add(closing)
+            closing.add_done_callback(self._closings.discard)
+            await self._answer(event, "done")
+            return None
+        if only and found.what != close_app.NONE:
+            return replace(event, args={**event.args, "kind": "change" if h.running() else "request"})
+        if event.args.get("kind") == STOP and turn.paused_at_start:
+            turn.called = turn.handled = True
+            turn.intent = dict(event.args)
+            self._alert(_in_words(NOT_FOUND if found.what == close_app.NONE else STILL_PAUSED, heard))
+            await self._answer(event, "not done: the task stays paused")
+            return None
+        return event
+
+    async def _close_it(self, turn: _Turn, heard: str, found: close_app.Found, closed: Awaitable[str]) -> None:
+        """Tells the user what came of it. The session holds the task meanwhile, and lets it go on or not."""
+        came, since = close_app.UNSURE, self._clock()
+        try:
+            came = await closed
+        except Exception as error:  # noqa: BLE001
+            log.warning("Closing a window failed: %s", type(error).__name__)
+            if self._hands.running():
+                self._hands.pause()
+        self._mark("live_window_closed", turn=turn.n, came=came, ms=round(1000 * (self._clock() - since)))
+        paused = self._hands.running() and (turn.paused_at_start or came != close_app.CLOSED)
+        note = {close_app.CLOSED: "windowClosed", close_app.NOT_SENT: "windowNotClosed"}.get(came, "windowStillOpen")
+        self._alert(_in_words(Message("voiceSaid." + note + ("Paused" if paused else ""), name=found.app), heard))
 
     async def _after_the_first(self, turn: _Turn, event: LiveEvent) -> None:
         """A second call. A change, a request, a pause or a stop in the user's words cancels a yes that waits, and so does
@@ -3925,20 +4007,20 @@ class LiveVoice:
         action, reason = vd.decide(vd.Heard(kind=kind, evidence=evidence, transcript=heard, local=turn.local_words),
                                    self._state(turn))
         h = self._hands
-        if (kind == STOP and ear is not None and self._what_stops is not None and turn is self._turn
-                and (turn.paused_at_start if h.running() else turn.nothing_to_hold and self._nothing_acts())
-                and self._may_be_for_another(turn, heard) and (action == vd.EXIT or self._may_start(turn, heard))):
-            turn.weighed = action
+        # A stop that names a window to close too.
+        closes = kind == STOP and ear is not None and bool(ear.get("close_app") or close_app.asked(heard))
         if action == vd.NOTHING and kind in (PAUSE, STOP) and not h.running():
             self._stop_waiting(turn)  # said before a request's task began: it begins held, and what waits behind it goes
-            if not turn.weighed:
-                self._say_nothing_runs(turn, heard)
-        if action == vd.EXIT and turn.weighed:  # the task stays paused until it is known what the stop is for
-            await self._did(turn, PAUSE, True, heard, "", kind=kind)
+            self._say_nothing_runs(turn, heard)
+        if action == vd.EXIT and closes:  # it may be for that window alone: the task is not ended on it
+            self._alert(_in_words(CLOSED_NONE, heard))
+            await self._did(turn, PAUSE, True, heard, CLOSED_NONE, kind=kind)
             await self._answer(event, "paused")
         elif action == vd.PAUSE:
             done = PAUSE in turn.done or h.pause() or h.paused()
-            note = "" if kind == PAUSE else STOP_IS_PAUSE
+            note = "" if kind == PAUSE else CLOSED_NONE if closes else STOP_IS_PAUSE
+            if closes and done:
+                self._alert(_in_words(CLOSED_NONE, heard))
             await self._did(turn, PAUSE, done, heard, note, kind=kind)
             await self._answer(event, "paused" if done else "not done: nothing to pause")
         elif action == vd.EXIT:
@@ -4142,41 +4224,6 @@ class LiveVoice:
         self._start_next()  # one stuck behind a request that never began goes once that one is given up
         self._ask_for_all(turn)
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
-        if turn.weighed and turn.task_epoch == self._task_epoch:
-            self._weighing = asyncio.create_task(self._weigh_stop(turn, heard))
-
-    async def _weigh_stop(self, turn: "_Turn", heard: str) -> None:
-        """A stop that is more than a holding word may be for something else: "把计算器关掉". Said while nothing runs or the
-        task is paused, the model that runs tasks is asked. A paused task ends only if the stop is for it, and is never let
-        go on here. (A task that runs is paused by it, as by any stop, and nothing is asked.)"""
-        meant, since, resumed = UNSURE, self._clock(), self._resumed
-        try:
-            if self.on and self._hands.may_ask():
-                meant = await self._what_stops(heard)
-        except Exception as error:
-            log.warning("Could not tell what a stop is for: %s", type(error).__name__)
-        # A sentence begun since, Resume pressed, or another task: this one decides nothing any more.
-        late = (not self.on or turn.task_epoch != self._task_epoch or self._turns != turn.n
-                or resumed != self._resumed)
-        self._mark("live_stop_weighed", turn=turn.n, meant=meant, late=late, ms=round(1000 * (self._clock() - since)))
-        h = self._hands
-        if late or h.running() and not (h.paused() or h.paused_by_other() or h.paused_by_hands()):  # it goes on again
-            return
-        if meant == OTHER and self._may_start(turn, heard) and self._numbers_differ(turn, heard, heard, True, heard, "") is None:
-            done, note, submit = await self._apply(START_TASK, "", heard)
-            self._emit(Event("voice_intent", {"intent": START_TASK, "text": heard, "heard": heard, "done": done, "note": note}))
-            if done and note == QUEUED:
-                self._queue(turn, heard)
-            elif done:
-                self._request(heard, heard, submit, by=(turn, heard))
-        elif turn.weighed == vd.NOTHING:
-            self._say_nothing_runs(turn, heard)
-        elif meant == END and turn.weighed == vd.EXIT:
-            await h.stop()
-            await self._did(turn, STOP, True, heard, "", kind=STOP)
-        else:
-            zh = bool(_SYLLABLE.search(heard))
-            self._alert(STILL_PAUSED.worded("任务仍暂停。说“停”结束任务，或说“继续”") if zh else STILL_PAUSED)
 
     def _let_go_of(self, turn: "_Turn") -> None:
         """A sentence of no task ends. It holds nothing, unless this task began under it and no answer to it came: it may
