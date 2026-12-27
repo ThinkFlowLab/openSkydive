@@ -55,7 +55,15 @@ jobs:
             xdg-user-dirs-update --set DOWNLOAD "$HOME/Downloads"
             xdg-user-dirs-update --set DOCUMENTS "$HOME/Documents"
             xdg-mime default pcmanfm.desktop inode/directory
-            python -m pytest -q -s tests/live_folders.py'
+            echo "Configured handler"
+            xdg-mime query default inode/directory
+            if ! python -m pytest -q -s tests/live_folders.py; then
+              echo "Checking file manager startup"
+              xdotool search --onlyvisible --class pcmanfm || echo "No visible PCManFM window"
+              XDG_UTILS_DEBUG_LEVEL=2 timeout 8 xdg-open "$HOME/Downloads/" || echo "xdg-open ended with status $?"
+              xdotool search --onlyvisible --class pcmanfm || echo "No visible PCManFM window"
+              exit 1
+            fi'
 
   volume:
     strategy:
