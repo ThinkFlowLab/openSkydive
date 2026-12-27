@@ -3114,12 +3114,15 @@ def test_repeated_click_in_one_shared_app_never_probes_an_app_by_number() -> Non
     assert len(codes) == 4 and all(refusal is None for _, refusal in codes[1:])
 
 
-def test_repeat_after_a_text_result_uses_no_earlier_picture() -> None:
+@pytest.mark.parametrize("requested_again", [False, True])
+def test_repeat_after_a_text_result_uses_no_earlier_picture(requested_again: bool) -> None:
     click = {"app": 1, "title": "Add", "element": 9}
     b = brain([[act(1, "look", app=1)], [act(2, "click", **click)], [act(3, "click", **click)]])
     history = [SYSTEM, {"role": "user", "content": "Add two"}]
     history += result(ask(b, history).calls[0]["id"], "Window 3: shop", png(120, 80))
     history += result(ask(b, history).calls[0]["id"], DONE + "\nWindow 3: shop\nTree: unchanged")
+    if requested_again:
+        history.append({"role": "user", "content": "Add another one"})
     assert ask(b, history).calls[0]["id"] == "c3"
 
 
