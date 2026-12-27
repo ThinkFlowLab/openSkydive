@@ -96,26 +96,29 @@ jobs:
           xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
           sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth xdotool libxtst6 at-spi2-core x11-utils \
             gnome-calculator fonts-noto-cjk python3-tk
-      - name: Install both versions, each with its own driver
+      - name: Restore warm results for the last release
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .release-baseline/warm.json
+          key: warm-v1-${{ matrix.system }}-${{ env.LAST }}-latest
+          restore-keys: warm-v1-${{ matrix.system }}-${{ env.LAST }}-
+      - name: Install the candidate and its driver
         run: |
-          for version in last new; do
-            commit="$LAST"; [ "$version" = last ] || commit="$NEW"
-            git worktree add -q --detach "$RUNNER_TEMP/$version" "$commit"
-            if [ "$RUNNER_OS" = Windows ]; then
-              pwsh -NoProfile -File "$RUNNER_TEMP/$version/scripts/setup-agent.ps1" -CuDir "$RUNNER_TEMP/$version-driver"
-            else
-              bash qa/release/desktop.sh "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
-            fi
-            if [ "$RUNNER_OS" = macOS ]; then
-              test -x "$RUNNER_TEMP/$version-driver/os_adapter/macos/.build/parent/computer-use-driver"
-            fi
-          done
+          git worktree add -q --detach "$RUNNER_TEMP/new" "$NEW"
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -File "$RUNNER_TEMP/new/scripts/setup-agent.ps1" -CuDir "$RUNNER_TEMP/new-driver"
+          else
+            bash qa/release/desktop.sh "$RUNNER_TEMP/new/scripts/setup-agent.sh" "$RUNNER_TEMP/new-driver"
+          fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            test -x "$RUNNER_TEMP/new-driver/os_adapter/macos/.build/parent/computer-use-driver"
+          fi
       - name: Check Background mode on the candidate
         timeout-minutes: 15
         run: |
           cd "$RUNNER_TEMP/new"
           bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$RUNNER_TEMP/new/$BRIDGE_PYTHON" -u qa/live/background.py --out "$RUNNER_TEMP/background"
-      - name: Compare them
+      - name: Compare three attempts per task with the saved release
         timeout-minutes: 160 # the artifact still has every run of an unfinished check
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -123,7 +126,7 @@ jobs:
         run: |
           [ -n "$OPENROUTER_API_KEY" ] || { echo "::error::The environment release-check has no OPENROUTER_API_KEY"; exit 1; }
           bash qa/release/desktop.sh "$RUNNER_TEMP/new/$BRIDGE_PYTHON" -u qa/release/release_compare.py \
-            --items "$ITEMS" --out "$RUNNER_TEMP/release-check" --last "$LAST" "$RUNNER_TEMP/last/$BRIDGE_PYTHON" \
+            --items "$ITEMS" --out "$RUNNER_TEMP/release-check" --last "$LAST" .release-baseline/warm.json \
             --new "$NEW" "$RUNNER_TEMP/new/$BRIDGE_PYTHON" --summary "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -131,3 +134,18 @@ jobs:
           name: release-check-${{ matrix.system }}
           path: ${{ runner.temp }}/release-check/**/runs.jsonl
           retention-days: 14
+      - name: Stage a complete candidate for future comparisons
+        if: ${{ !cancelled() }}
+        id: stage
+        run: |
+          if [ -f "$RUNNER_TEMP/release-check/warm.json" ]; then
+            mkdir -p .release-baseline
+            cp "$RUNNER_TEMP/release-check/warm.json" .release-baseline/warm.json
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save warm results for this commit
+        if: ${{ !cancelled() && steps.stage.outputs.complete == 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .release-baseline/warm.json
+          key: warm-v1-${{ matrix.system }}-${{ env.NEW }}-${{ github.run_id }}-${{ github.run_attempt }}

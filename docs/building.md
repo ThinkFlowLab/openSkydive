@@ -115,13 +115,20 @@ hand.
 
 ## Compare a version with the last release
 
-The workflow `release-check` runs six demo tasks (calculator, long calculation, form, export, whiteboard, inbox) with the
-last release and with a commit on `main`, in turn on the same hosted machine. Each machine first checks Background mode
+The workflow `release-check` runs six demo tasks (calculator, long calculation, form, export, whiteboard, inbox) on the
+selected commit from `main`. Each machine first checks Background mode
 with scripted steps. A failure stops that job before the first paid call. Select `-f system=macos` for macOS,
 `-f system=windows` for Windows or `-f system=all` for all three systems. The default is Linux. Each system compares its own results.
-The check flags a lower success rate, a median time increase over 30% or a median increase of more than two
-model calls. It retries flagged and inconclusive tasks. It fails if the same flag appears twice, the retry is
-inconclusive, or the only comparable round has a flag. Each job summary shows the timings and reported cost.
+Each task gets one cold start and two warm attempts per system. A full run costs at most 18 attempts per system,
+54 across all three. The summary compares the two warm results with saved results for the previous release commit
+on the same OS and model. Reported cost includes the cold start. A lower success rate, a median time increase
+over 30% or a median increase of more than two model calls makes the comparison inconclusive. The job exits
+with an error for review. It never retries a task.
+
+GitHub caches the warm results of each complete, valid six-task run, including the first run with no baseline.
+A missing or incompatible baseline leaves the comparison inconclusive. To establish a baseline after cache
+eviction or on first use, run the manual check for the previous release commit with all six tasks on each
+required OS. This separate run costs money. A partial task selection cannot replace a baseline.
 
 Every release comparison also runs Instant commands in Chrome on Windows and macOS at the selected commit.
 These jobs use a stand-in model and save the instant-windows and instant-macos artifacts even on test failure.
@@ -133,8 +140,8 @@ A candidate without `qa/live/instant_browser.py` (including v0.3.3) fails both I
 For a manual comparison run `gh workflow run release-check.yml --ref main`. Add `-f commit=<commit>` for an earlier
 commit or `-f items=calc` for one task.
 
-On macOS the hosted shell starts each checkout's driver with its desktop permissions. Both drivers use the debug
-build for this mode. The comparison measures these two source builds. Installed apps use the packaged release driver.
+On macOS the hosted shell starts the candidate driver with its desktop permissions. This mode uses the debug
+build. Installed apps use the packaged release driver.
 
 It uses the real model and costs money. Set it up once: in **Settings → Environments**, make `release-check`, limit it to
 the branch `main`, and add an OpenRouter key with a spending limit as the secret `OPENROUTER_API_KEY`. A run sends the
