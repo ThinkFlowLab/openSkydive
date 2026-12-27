@@ -44,7 +44,10 @@ _DROPPED = re.compile(r"""['"‘’“”«»「」『』.,:;!…·、。()\[\]{
 _HYPHEN = re.compile(r"(?<=\w)[-‐‑–—_](?=\w)")
 _WHOLE = re.compile(r"(?m)^Tree: full$")
 _PARTLY = re.compile(r"\b(?:partial|incomplete|unavailable)\b")
-_OUTSIDE = re.compile(r"Window [0-9]+ tree partial: Only the window root's parent was not read\.")
+_WINDOW_SCOPE = re.compile(
+    r"""^Window ([0-9]+)(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*" \(window scope\); """
+    r"""computer\.app\('application:[^'\s]+'\)\.read\(window=\1\)\.$"""
+)
 _TOKEN = re.compile(r"[^\s()\[\]|/,:;·—–-]+")
 _NO_SPACES = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 _MEMORY = re.compile(r" - [^-]+ - [\d.,]+ [KMG]B$")  # what a browser adds to the title of a tab now and then
@@ -136,8 +139,14 @@ def is_whole(tree: str) -> bool:
         for words in labels:
             if _incomplete(words):
                 return False
-    said = [line for line in tree.splitlines() if not starts_with_number(line.lstrip("+~ \t"))]
-    return bool(_WHOLE.search(tree)) and not any(_PARTLY.search(line) and not _OUTSIDE.fullmatch(line) for line in said) and unusable(window_state(tree)) is None
+    if not _WHOLE.search(tree) or unusable(window_state(tree)) is not None:
+        return False
+    headers = [line for line in tree.splitlines() if not starts_with_number(line.lstrip("+~ \t"))]
+    gaps = [line for line in headers if _PARTLY.search(line)]
+    if not gaps:
+        return True
+    scopes = [match[1] for line in headers if (match := _WINDOW_SCOPE.fullmatch(line))]
+    return len(scopes) == 1 and gaps == [f"Window {scopes[0]} tree partial: Only the parent of the requested node was not read."]
 
 
 def _nowhere(tree: str, number: int) -> bool:

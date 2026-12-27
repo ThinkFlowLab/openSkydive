@@ -200,10 +200,14 @@ def test_tab_name_can_start_with_item(mark: str) -> None:
 
 
 def test_only_the_parent_can_be_outside_a_complete_window() -> None:
-    note = "Window 0 tree partial: Only the window root's parent was not read."
-    page = tree("1 button Save")
-    assert named(page + note, "save", None) is not None
-    for extra in (" Time limit.", "\nWindow 0 tree partial: Missing.", "\nOther controls unavailable"):
-        assert named(page + note + extra, "save", None) is None
-    assert named(page + note.replace("parent", "child"), "save", None) is None
-    assert named(tree("1 button Save", "2 button Save") + note, "save", None) is None
+    note = "Window 1 tree partial: Only the parent of the requested node was not read."
+    original = "Window 1 tree partial: Related objects remain unread within this node/depth/time budget."
+    page = TREES["linux"].replace(original, note).rstrip()
+    assert named(page, "Count up", None) is not None
+    for extra in (" Time limit.", "\nWindow 1 tree partial: Missing.", "\nOther controls unavailable"):
+        assert named(page + extra, "Count up", None) is None
+    for before, after in (("parent", "child"), ("Window 1 tree", "Window 0 tree"), ("window scope", "element scope"),
+                          ("window=1).", "window=0)."), ("window scope", ""), ("Tree: full", "Tree: abbreviated")):
+        assert named(page.replace(before, after), "Count up", None) is None
+    assert named(tree("1 button Save") + note, "save", None) is None
+    assert named(page + "\n999 button Count up", "Count up", None) is None
