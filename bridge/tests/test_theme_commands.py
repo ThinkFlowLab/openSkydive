@@ -200,3 +200,29 @@ async def test_theme_timeout_revokes_pending_writes(monkeypatch, stalled: str) -
     finally:
         release.set()
         await told.session.close()
+
+
+def test_windows_rejects_a_retry_until_rollback_finishes(monkeypatch) -> None:
+    registry = MagicMock()
+    values = {"AppsUseLightTheme": 1, "SystemUsesLightTheme": 1}
+    control = appearance_control("win32", {})
+    assert control is not None
+    retried = False
+
+    def write(key: object, part: str, reserved: int, kind: int, value: int) -> None:
+        nonlocal retried
+        values[part] = value
+        if not retried:
+            retried = True
+            assert not control(True, lambda: True)
+
+    registry.QueryValueEx.side_effect = lambda key, name: (values[name], registry.REG_DWORD)
+    registry.SetValueEx.side_effect = write
+    monkeypatch.setattr(computer_appearance, "winreg", registry, raising=False)
+    monkeypatch.setattr(computer_appearance, "notify_windows", Mock())
+    permission = iter([True, True, False])
+    with pytest.raises(InterruptedError):
+        control(True, lambda: next(permission))
+    assert retried and tuple(values.values()) == (1, 1)
+    assert control(True, lambda: True)
+    assert tuple(values.values()) == (0, 0)

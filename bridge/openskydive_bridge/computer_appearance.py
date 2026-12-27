@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from threading import Lock
 
 if sys.platform == "win32":
     import winreg
@@ -12,6 +13,7 @@ if sys.platform == "win32":
 Appearance = Callable[[bool, Callable[[], bool]], bool]
 _COLOURS = ["org.gnome.desktop.interface", "color-scheme"]
 _THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+_WINDOWS_CHANGE = Lock()
 _VALUES = ("AppsUseLightTheme", "SystemUsesLightTheme")
 
 
@@ -32,6 +34,15 @@ def notify_windows() -> None:
 
 
 def _windows(dark: bool, allowed: Callable[[], bool]) -> bool:
+    if not _WINDOWS_CHANGE.acquire(blocking=False):
+        return False
+    try:
+        return _set_preferences(dark, allowed)
+    finally:
+        _WINDOWS_CHANGE.release()
+
+
+def _set_preferences(dark: bool, allowed: Callable[[], bool]) -> bool:
     if not allowed():
         return False
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _THEME, access=winreg.KEY_READ | winreg.KEY_WRITE) as key:
