@@ -343,5 +343,6 @@ def test_calendar_reply_uses_the_minute_of_the_command(monkeypatch: pytest.Monke
     time = Time()
     reply = {"type": "done", "summary": f"Tokyo, 2026-07-01 01:{minute}."}
     trial = session(time, FakeBridge(time, [reply]), FakeBrowser(ONE))
+    trial.model.requests.append("previous request")
     step = next(s for s in STEPS if s.words == "what time is it in Tokyo?")
     assert (not trial.say(step)["faults"]) == valid
