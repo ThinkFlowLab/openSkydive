@@ -63,5 +63,5 @@ def test_window_order_from_native_rows(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize("row, count", [(("Browser", 7), None), (("Browser", 7, None, 1), 1)])
 def test_window_order_without_popup_details(row, count, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(instant, "_mac_front_window", lambda pid: row)
-    foreground = SimpleNamespace(front=lambda: 11, name=lambda pid: "Browser")
+    foreground = SimpleNamespace(front=lambda: 11, name=lambda pid: None)
     assert instant._mac_target_reader(foreground)() == instant.Target("Browser", 7, visible_count=count)
