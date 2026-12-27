@@ -33,6 +33,7 @@ def clock() -> datetime:
     ("15 % of 80", "12."), ("what's 7.5 percent of 200?", "15."), ("80的百分之15是多少", "12。"), ("80的15%", "12。"),
     ("convert 5 miles to km", "8.04672 km."), ("5 miles in km", "8.04672 km."), ("how much is 100 fahrenheit in celsius?", "37.777778 °C."),
     ("20 °C in °F", "68 °F."), ("20 degrees celsius in fahrenheit", "68 °F."), ("20℃等于多少℉", "68 °F。"), ("5公里是多少英里", "3.106856 mi。"),
+    ("1 mL to L", "0.001 l."), ("calculate 12×7", "84."), ("12 × 7 =", "84."),
     ("2 hours in minutes", "120 min."), ("48 hours in days", "2 d."),
 ))
 def test_what_is_answered(words, answered):
@@ -41,6 +42,7 @@ def test_what_is_answered(words, answered):
 
 @pytest.mark.parametrize("words", (
     "what is 7 / 0", "7 divided by 0", "5 miles in kilos", "5 celsius in km", "what time is it in Tokyo", "what is the meaning of life", "12 times", "1 2 3", "5",
+    "1 Mm to m", "1 ML to L", "5 m in Mm", "5 litres in ML", "1920×1080", "800 × 600",
     "3 - 5", "10 - 12", "9 / 11", "24 / 7", "555 - 1234", "1 / 3", "how much is 24/7", "1,5000 + 1", "12,3456 + 1",
     "24/7", "9/11", "what is 9/11?", "what is 24/7", "7-11", "2026-12", "1920x1080", "1920 x 1080", "what is 1920x1080", "3-2",
     "1,500 + 200", "what is 10% of 1,500", "1,234.5 + 1", "5² + 3", "½ + 1", "5公里是英里",

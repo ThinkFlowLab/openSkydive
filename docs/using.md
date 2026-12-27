@@ -306,7 +306,7 @@ openSkydive answers these questions on your computer in all modes, including whe
 
 The whole request must match a command. openSkydive sends ambiguous requests such as `next page`, `1,500 + 200`, `3 - 5`, `24/7` and `1920x1080` to the model. To ask for subtraction, say `what is 3 - 5` or `3 - 5 =`.
 
-After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`.
+After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`. If openSkydive can undo its last typing step, `undo` reverses that step first.
 
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.

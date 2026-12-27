@@ -41,7 +41,7 @@ _SIGNS = {
     "times": _TIMES, "multiplied by": _TIMES, "x": _TIMES, "*": _TIMES, "×": _TIMES, "乘以": _TIMES, "乘": _TIMES,
     "divided by": _DIVIDED, "/": _DIVIDED, "÷": _DIVIDED, "除以": _DIVIDED,
 }
-_LOOSE = "[-/x]"  # also in 24/7, "3 - 5" guests and 1920x1080: a sum only when it is asked for
+_LOOSE = "[-/x×]"  # also in 24/7, "3 - 5" guests and 1920x1080: a sum only when it is asked for
 _CLEAR = "|".join(re.escape(sign) for sign in _SIGNS if not re.fullmatch(_LOOSE, sign))
 _SUMS = (  # what comes before the sum, the gap around its sign, the signs, what comes after
     (_ASKED, " ?", _CLEAR, r"(?: ?=)?\??"),

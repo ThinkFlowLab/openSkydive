@@ -389,7 +389,7 @@ def answer(text: str, language: str | None, now: Callable[[], datetime], *, afte
     said = whole_command(text)
     if not said or any(not c.isdecimal() and any(map(str.isdecimal, _normalize(c))) for c in text):
         return None
-    if (asked := commands.question(said.casefold())) is None:
+    if (asked := commands.question(said)) is None:
         return None
     question, heard = asked
     if question.may_mean_the_answer and after_the_model:

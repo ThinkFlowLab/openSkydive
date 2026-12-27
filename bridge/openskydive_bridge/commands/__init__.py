@@ -19,4 +19,7 @@ def asked(sentence: str) -> Shortcut | None:
 
 def question(sentence: str) -> tuple[Question, re.Match[str]] | None:
     """The question that is the whole sentence, with what was heard in it."""
+    if re.search(r"(?<![A-Za-z])M[mMlL](?![A-Za-z])", sentence):  # M means mega and m means milli.
+        return None
+    sentence = sentence.casefold()
     return next(((asked, heard) for asked in QUESTIONS.values() if (heard := asked.words.fullmatch(sentence))), None)
