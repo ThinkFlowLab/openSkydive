@@ -10,7 +10,7 @@ import time
 import pytest
 
 from openskydive_bridge import driver_patches, foreground
-from openskydive_bridge.arbiter import Arbiter, stop
+from openskydive_bridge.arbiter import Arbiter, resume_button, stop, voice_soft_hold
 from openskydive_bridge.authorizer import Authorizer
 from openskydive_bridge.confirmation import Confirmations
 from openskydive_bridge.foreground import MacShow, WindowsShow, pick_window, running_bundle
@@ -594,6 +594,18 @@ def the_task_is_paused(authorize):
     authorize._arbiter.signal(pause_signal())
 
 
+def the_task_is_paused_and_resumed_at_once(authorize):
+    authorize._arbiter.signal(pause_signal())
+    authorize._arbiter.signal(resume_button())
+    assert authorize._arbiter.free  # only the count of holds tells
+
+
+def the_person_speaks(authorize):
+    held = authorize.holds
+    authorize._arbiter.signal(voice_soft_hold())
+    assert authorize.holds == held  # only the hold itself tells: speaking is not counted
+
+
 def the_task_is_stopped(authorize):
     authorize._arbiter.signal(stop())
 
@@ -608,6 +620,7 @@ def nothing_is_said(authorize):
 
 @pytest.mark.parametrize("cancelled, ends", (
     (False, the_person_moves), (False, the_task_is_paused), (False, the_task_is_stopped),
+    (False, the_task_is_paused_and_resumed_at_once), (False, the_person_speaks),
     (False, a_new_instruction_comes), (True, the_task_is_stopped), (True, nothing_is_said)))
 async def test_on_windows_no_window_comes_forward_once_the_task_was_interrupted(cancelled, ends):
     """The window in front did not change, so only the interruption says that the task's window is not wanted."""
