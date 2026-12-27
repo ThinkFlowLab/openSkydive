@@ -13,7 +13,7 @@ from PIL import Image
 
 from openskydive_bridge import driver_patches, session as session_mod
 from openskydive_bridge.gate import keys_to_front, takes_over_input
-from openskydive_bridge.instant import Target, _only_to_the_app
+from openskydive_bridge.instant import Target, _only_to_the_app, build_step, match
 from openskydive_bridge.page_focus import PageFocus
 from openskydive_bridge.page_wheel import page_moved, picture_in
 from openskydive_bridge.protocol import Command, Event
@@ -482,3 +482,9 @@ def test_the_picture_of_the_window_is_not_the_one_of_a_small_window_over_it():
 @pytest.mark.parametrize("content", ([], [{"type": "text", "text": "x"}], [{"type": "image", "data": "bm8gcGljdHVyZQ=="}]))
 def test_an_answer_without_a_picture_has_none(content):
     assert picture_in(content) is None
+
+
+def test_a_scroll_reads_its_window_even_when_a_binding_is_cached() -> None:
+    step = build_step(match("scroll down"), target=CHROME, scope=EveryApp(), platform="darwin",
+                      cached_binding=(5, 9), skip_postwrite_observe=True)
+    assert step is not None and not step.used_window_cache and not step.skip_postwrite_observe
