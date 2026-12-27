@@ -502,8 +502,8 @@ def _indented(lines: list[str], indent: str) -> list[str]:
     return [indent + line for line in lines]
 
 
-def _reuse(target: Target, platform: str, chord: str, binding: tuple[int, int] | None) -> tuple[int, int] | None:
-    if platform == "darwin" and (target.mac_rows or normalize_chord(chord) in RISKY_CHORDS):
+def _reuse(target: Target, platform: str, chord: str, menu: str | None, binding: tuple[int, int] | None) -> tuple[int, int] | None:
+    if platform == "darwin" and (menu or target.mac_rows or normalize_chord(chord) in RISKY_CHORDS):
         return None
     return binding
 
@@ -892,7 +892,7 @@ def build_step(
     clean_title = target.clean_title
     shared_app = app_name if isinstance(scope, OneApp) else None
     menu = _menu_item(app_name, chord)
-    cached = _reuse(target, plat, chord, cached_binding) if chord is not None and shared_app is None and menu is None else None
+    cached = _reuse(target, plat, chord, menu, cached_binding) if chord is not None and shared_app is None else None
     skip_observe = chord is not None and shared_app is None and _leaves_out_the_read(skip_postwrite_observe)
     code = _window_code(intent.command, target, clean_title, plat, shared_app, cached, menu=menu, surely=risky, skip_observe=skip_observe)
 
