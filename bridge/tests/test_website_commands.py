@@ -5,6 +5,7 @@ import webbrowser
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from tests.test_instant import _wait_for
 from tests.test_local_answers import Told
 
 from openskydive_bridge import computer_browser
@@ -12,6 +13,7 @@ from openskydive_bridge.commands.websites import SITES
 from openskydive_bridge.instant import website
 from openskydive_bridge.local_agent import BrowserAgent
 from openskydive_bridge.messages import Message
+from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import OneApp
 
 
@@ -203,3 +205,25 @@ async def test_a_failed_or_uncertain_launch_is_not_replayed(error: type[OSError]
     await told.says("open GitHub")
     assert opened_urls == ["https://github.com/"] and not told.planner.queries
     assert told.said == [Message(f"failed.{code}", title="Open a website")]
+
+
+@pytest.mark.parametrize("words", [
+    "google cats in a private window?", "google cats in incognito mode", "search Bing for dogs in Firefox?",
+    "google cats in Safari for me", "search Google for dogs using Chrome please", "google privately for tacos",
+    "Google cats with no history", "google in a new tab cats", "look up planets in Arc on Wikipedia",
+    "search Reddit for cats in Tor Browser", "Google cats in InPrivate!", "google in guest mode kittens",
+    "在谷歌搜索天气，用隐身模式", "在谷歌搜索天气，使用 Firefox", "百度一下天气，用无痕窗口", "百度一下天气，用Safari", "在谷歌搜索天气，改用Chrome浏览器", "在谷歌搜索天气，不要记录历史",
+])
+def test_browser_and_privacy_directions_do_not_go_to_the_default_browser(words: str) -> None:
+    assert opened(words) is None
+
+
+@pytest.mark.asyncio
+async def test_a_background_task_cannot_raise_the_default_browser() -> None:
+    pages: list[str] = []
+    told = Told()
+    told.session.use_browser(lambda url: pages.append(url) is None)
+    await told.session.handle(Command("start", {"task": "t", "text": "open GitHub", "mode": "act", "background": True}))
+    await _wait_for(told._events, "done", "failed", "incomplete")
+    await told.session.close()
+    assert not pages and told.planner.queries

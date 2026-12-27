@@ -155,6 +155,13 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Websites and searches
+
+In Act mode, a local website command sends the address to your default browser. The browser contacts the requested site.
+For a search, the browser sends your search words to the site you name, such as YouTube or GitHub. A request to search
+the web goes to Google. The address and search words can appear in browser history and in your account on the site.
+See the [site names and addresses](../bridge/openskydive_bridge/commands/websites.py). You can also name a domain directly.
+
 ## Permissions
 
 - **Accessibility and Screen Recording on macOS** go to **Jiuwen CUA** (`com.openjiuwen.cua`), the computer-use helper

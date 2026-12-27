@@ -467,7 +467,7 @@ class Session:
             self._open_page = opener
 
     async def _website(self, command: Command) -> bool:
-        if self._open_page is None or not self._local_change_allowed() or self._follows_the_model(command):
+        if self._background or self._open_page is None or not self._local_change_allowed() or self._follows_the_model(command):
             return False
         page = instant_mod.website(command.text, _language_name(command))
         if page is None:

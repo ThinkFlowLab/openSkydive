@@ -64,9 +64,13 @@ _VERB = ("open|play|click|press|tap|send|copy|paste|download|save|email|write|ty
 _MORE = "|".join((
     r"\bthen\b", rf"(?:[,;.!?&]|\band\b)\s*(?:(?:also|please|just)\s+)*(?:{_VERB})\b",
     r"\b(?:first|top) (?:one|result|video|link|hit|item)\b", r"\b(?:this|these|selected|selection|clipboard|copied|on (?:the|my) screen)\b",
-    r"\b(?:in|with|using) (?:google chrome|chrome|safari|firefox|(?:microsoft )?edge|brave|opera|vivaldi|incognito|(?:a|an) (?:new|private|incognito) (?:tab|window))$",
     "然后|接着|随后|并且|第[一二三1-3][个条]|这|那[个首些]|选中|剪贴板|屏幕", "(?:并|再|[,;。、])\\s*(?:打开|播放|点|发|复制|下载|保存|告诉|总结|翻译|买|放|看|把)",
 ))
+_BROWSER = re.compile(
+    r"\b(?:incognito|inprivate|private(?:ly)?|guest mode|without (?:saving|recording)|no history|new (?:tab|window)|browser|"
+    r"chrome|chromium|safari|firefox|edge|brave|opera|vivaldi|arc|tor)\b|隐身|无痕|私密|隐私|浏览器|新窗口|新标签|历史|访客|不.{0,3}记录",
+    re.IGNORECASE | re.ASCII,
+)
 _PRODUCTS = r"(?!(?:maps?|mail|docs|sheets|slides|drive|calendar|translate|photos|chrome|meet|earth|play|keep|forms|classroom|home|地图|日历)\b)"
 
 
@@ -128,7 +132,7 @@ def destination(sentence: str, original: str, chinese: bool) -> Page | None:
     elif heard := _SEARCH.fullmatch(sentence):
         site = _site(heard)
         query = re.sub(r" for me$", "", _group(heard, "query").rstrip("?!"), flags=re.IGNORECASE)
-        if not query.strip() or query.casefold() in {"it", "that", "those", "them", "him", "her"}:
+        if not query.strip() or _BROWSER.search(query) or query.casefold() in {"it", "that", "those", "them", "him", "her"}:
             return None
         address = site.search + quote_plus(query)
         title = Reply(Message("step.searchSite"), "搜索网站")
