@@ -586,7 +586,7 @@ async def test_typed_close_after_approval(monkeypatch, prompt, window, pid, titl
         await session.close()
 
 
-@pytest.mark.parametrize("words", ["zoom in", "next tab", "paste", "close this tab"])
+@pytest.mark.parametrize("words", ["zoom in", "next tab", "paste", "close this tab", "click Save"])
 @pytest.mark.parametrize("focus,flag", [("unknown", "current"), ("0", "current"), ("unknown", "current, reports input")])
 def test_unexpanded_directory_current_is_not_the_input_report(words: str, focus: str, flag: str) -> None:
     class Selected(LinuxApp):

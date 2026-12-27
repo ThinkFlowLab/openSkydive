@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from openskydive_bridge.controls import controls, is_whole, named, plain
+from openskydive_bridge.controls import controls, is_whole, named, plain, scoped_tree
 
 TREES = {path.stem: path.read_text(encoding="utf-8") for path in (Path(__file__).parent / "fixtures" / "controls").glob("*.txt")}
 HEAD = 'Window 0: "Shop", App: "Shop"; computer.app(\'instance:A:1\').read(window=0).\nTree: full\n0 standard window Shop\n'
@@ -309,3 +309,24 @@ def test_inline_actions_can_hide_a_duplicate(role: str, parent: str) -> None:
 
 def test_inline_text_does_not_make_another_button_ambiguous() -> None:
     assert named(tree("1 button Clear", "2 text field City [3 region [4 static text Clear]]"), "Clear", None).number == 1
+
+
+def test_only_the_parent_can_be_outside_a_complete_window() -> None:
+    note = "Window 1 tree partial: Only the parent of the requested node was not read."
+    original = "Window 1 tree partial: Related objects remain unread within this node/depth/time budget."
+    page = TREES["linux"].replace(original, note).rstrip()
+    assert named(page, "Count up", None) is not None
+    for extra in (" Time limit.", "\nWindow 1 tree partial: Missing.", "\nOther controls unavailable"):
+        assert named(page + extra, "Count up", None) is None
+    for before, after in (("parent", "child"), ("Window 1 tree", "Window 0 tree"), ("window scope", "element scope"),
+                          ("window=1).", "window=0)."), ("window scope", ""), ("Tree: full", "Tree: abbreviated")):
+        assert named(page.replace(before, after), "Count up", None) is None
+    assert named(tree("1 button Save") + note, "save", None) is None
+    assert named(page + "\n999 button Count up", "Count up", None) is None
+
+
+def test_a_label_cannot_start_the_requested_window() -> None:
+    header = """Window 1, App: "Chrome" (window scope); computer.app('application:1').read(window=1)."""
+    page = f"{header}\nTree: full\n4 button Save"
+    assert scoped_tree(f"2 text {header}\n3 button Delete\n{page}") == page
+    assert scoped_tree(f"{page}\n{page}") == ""

@@ -48,6 +48,10 @@ _DROPPED = re.compile(r"""['"‘’“”«»「」『』.,:;!…·、。()\[\]{
 _HYPHEN = re.compile(r"(?<=\w)[-‐‑–—_](?=\w)")
 _WHOLE = re.compile(r"(?m)^Tree: full$")
 _PARTLY = re.compile(r"\b(?:partial|incomplete|unavailable)\b")
+_WINDOW_SCOPE = re.compile(
+    r"""^Window ([0-9]+)(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*" \(window scope\); """
+    r"""computer\.app\('application:[^'\s]+'\)\.read\(window=\1\)\.$"""
+)
 _MEMORY = re.compile(r" - [^-]+ - [\d.,]+ [KMG]B$")  # what a browser adds to the title of a tab now and then
 _JUMPS = re.compile(r", Secondary Actions: (?:.*, )?jump\b")
 _NOWHERE = re.compile(r'(?m)^(?:Window|Viewport) bounds of element \d+ .*\bunknown: (?=[^"\n]*$)([\d–, ]+)')
@@ -147,6 +151,15 @@ def _incomplete(words: str) -> bool:
     return len(words) >= MAX_LABEL or field is not None and not _ATTRIBUTES.match(rest, field.start())
 
 
+def scoped_tree(tree: str) -> str:
+    """The driver can include an application lookup before the requested window."""
+    lines = tree.splitlines(keepends=True)
+    scopes = [i for i, line in enumerate(lines) if _WINDOW_SCOPE.fullmatch(line.rstrip("\r\n"))]
+    if not scopes:
+        return tree
+    return "".join(lines[scopes[0]:]) if len(scopes) == 1 else ""
+
+
 def is_whole(tree: str) -> bool:
     """Whether the tree has the whole window, with no dialog in front of it. Only then is one match the only one."""
     if _INLINE_ACTION.search(tree):
@@ -155,8 +168,16 @@ def is_whole(tree: str) -> bool:
         for words in labels:
             if _incomplete(words):
                 return False
-    said = [line for line in tree.splitlines() if not starts_with_number(line.lstrip("+~ \t"))]
-    return bool(_WHOLE.search(tree)) and not any(map(_PARTLY.search, said)) and unusable(window_state(tree)) is None
+    return bool(_WHOLE.search(tree)) and unusable(window_state(tree)) is None and _complete_headers(tree)
+
+
+def _complete_headers(tree: str) -> bool:
+    headers = [line for line in tree.splitlines() if not starts_with_number(line.lstrip("+~ \t"))]
+    gaps = [line for line in headers if _PARTLY.search(line)]
+    if not gaps:
+        return True
+    scopes = [match[1] for line in headers if (match := _WINDOW_SCOPE.fullmatch(line))]
+    return len(scopes) == 1 and gaps == [f"Window {scopes[0]} tree partial: Only the parent of the requested node was not read."]
 
 
 def _nowhere(tree: str, number: int) -> bool:

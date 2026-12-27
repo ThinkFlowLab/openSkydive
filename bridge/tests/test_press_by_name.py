@@ -18,7 +18,7 @@ from openskydive_bridge import aimed_agent, authorizer, code_check, commands, dr
 from openskydive_bridge.controls import Control, controls
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
-from openskydive_bridge.instant import MARKER_SENT, Intent, Target, build_step, match, plan
+from openskydive_bridge.instant import MARKER_SENT, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.runs_commands import UNREAD, Apps, CommandInput, Kind, Reader
 from openskydive_bridge.scope import EveryApp, OneApp
@@ -76,7 +76,7 @@ def test_its_texts_are_in_the_catalogue(command):
 CHROME = Target("Google Chrome", window=7, title="Shop - Google Chrome", visible_count=1, program="chrome")
 
 
-@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("platform", sorted(VERIFIED_PLATFORMS))
 def test_it_begins_with_a_look_at_that_window(platform):
     step = plan("click save", target=CHROME, scope=EveryApp(), platform=platform)
     assert step is not None and "window=" in step.code and ".click(" not in step.code and "press_key" not in step.code
@@ -368,6 +368,17 @@ async def test_a_look_that_a_pause_cut_is_made_again_after_it():
 
 
 @pytest.mark.asyncio
+async def test_on_linux_the_click_goes_to_the_app_by_the_name_it_was_found_with(monkeypatch):
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    desktop = Shop(*SAVE, before="INSTANT_APP Google chrome\n")
+    front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
+    assert (await said("click save", desktop, front=lambda: front))[0] == "Pressed “Save”."
+    assert "print(\"INSTANT_APP \" + called)" in desktop.codes[0]
+    assert desktop.codes[1] == desktop.codes[0]
+    assert all(code.startswith('computer.app("Google chrome").element(4).') for code in desktop.codes[2:]) and desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
 async def test_a_look_that_does_not_say_its_app_presses_nothing():
     desktop = Shop(*SAVE)
     desktop._answer = lambda code: tree(*SAVE).split("\n", 1)[1]
@@ -416,8 +427,8 @@ def test_the_window_is_looked_for_as_each_system_lists_it(platform, target, aske
     assert f'computer.list_windows(app_name="{asked}")' in code and f"expected_count = {count}\n" in code
 
 
-def test_linux_requires_a_separate_window_lookup():
-    target = Target("chrome", 9, "Shop - Google Chrome", program="Google-chrome")
+@pytest.mark.parametrize("target", (Target("chrome", 9, None, program="Google-chrome"), Target("chrome", 9, "A"), Target("chrome", 9, " ", program="Google-chrome")))
+def test_linux_needs_the_class_and_the_title_of_the_window_to_look_at(target):
     assert plan("click save", target=target, scope=EveryApp(), platform="linux") is None
 
 
@@ -563,7 +574,7 @@ async def test_terminal_opened_while_confirming_stops_the_click():
     assert not desktop.pressed and not model and summary.startswith("Not run")
 
 
-@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("platform", sorted(VERIFIED_PLATFORMS))
 def test_a_refused_control_lookup_stays_with_the_planner(platform: str) -> None:
     class Blocked(EveryApp):
         def refusal(self, code: str) -> str:
@@ -595,3 +606,27 @@ async def test_explicit_control_names_still_click(words: str, row: str) -> None:
     desktop = Shop(row)
     await said(words, desktop)
     assert desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target, swap, pressed", [("Save", False, [4]), ("Publish", False, []), ("Other", False, []), ("Save", True, [])])
+async def test_linux_names_come_from_the_scoped_read(monkeypatch: pytest.MonkeyPatch, target: str, swap: bool, pressed: list[int]) -> None:
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    note = "Window 1 tree partial: Only the parent of the requested node was not read."
+    intro = f"INSTANT_APP Google Chrome\nTree: full\nWindow 1: (current); window=1\n3 button Other\n{note}\n"
+    header = """Window 1, App: "Google Chrome" (window scope); computer.app('application:1').read(window=1)."""
+    desktop = Shop("3 button Other", "4 button Save", before="")
+    original = desktop._answer
+    reply = f"{intro}{header}\nTree: full\n0 window Shop\n4 button Save\n{note}"
+
+    def answer(code: str) -> str:
+        if code != desktop.codes[0]:
+            return original(code)
+        if swap and len(desktop.codes) == 2:
+            return reply.replace("application:1", "application:2")
+        return reply
+
+    desktop._answer = answer
+    front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
+    await said("click " + target, desktop, front=lambda: front)
+    assert desktop.pressed == pressed
