@@ -193,10 +193,10 @@ def test_popup_cleanup_waits_for_the_two_mac_windows(monkeypatch, stuck):
     try:
         if stuck:
             with pytest.raises(SystemExit, match="Chrome.*popup"):
-                browser.back_to_the_page()
+                browser.back_to_the_page(())
             assert at[0] - start == instant_pages.OPENS_WITHIN_S
         else:
-            browser.back_to_the_page()
+            browser.back_to_the_page(())
             assert list(windows) == []
     finally:
         browser.close()
@@ -213,7 +213,7 @@ def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
     assert [(id, method) for id, method, _ in chrome.asked] == [("Before", "Page.navigate"), ("Before", "Page.bringToFront")]
     assert browser.window().front.name == "One" and browser.window().tabs == ("Before", "Three", "Two")
     assert browser.others() == [("Other", 900, 5, 1.5)]
-    browser.back_to_the_page()
+    browser.back_to_the_page(())
     click = {"x": 5, "y": 5, "button": "left", "clickCount": 1}
     assert chrome.asked[2:] == [("Before", "Page.bringToFront", {}),
                                 ("Before", "Input.dispatchMouseEvent", {"type": "mousePressed", **click}),
@@ -345,5 +345,18 @@ def test_scroll_setup_requires_focus(monkeypatch: pytest.MonkeyPatch, reply: dic
         monkeypatch.setattr(chrome, "ask", lambda *args: reply)
         with pytest.raises(RuntimeError, match="slider"):
             browser.give_the_keyboard("slider")
+    finally:
+        browser.close()
+
+
+def test_mac_popup_closes_while_the_capture_indicator_remains(monkeypatch: pytest.MonkeyPatch) -> None:
+    browser, _ = opened(monkeypatch, FakeChrome())
+    monkeypatch.setattr(instant_pages, "platform", "darwin")
+    badge = (False, True, True)
+    rows = iter([badge, (False, False, True, True), (True, False, True), badge])
+    monkeypatch.setattr(instant, "_mac_front_window", lambda pid: ("Chrome", 2, "One", 2, next(rows)))
+    try:
+        browser.back_to_the_page(browser.extra_rows())
+        assert list(rows) == []
     finally:
         browser.close()
