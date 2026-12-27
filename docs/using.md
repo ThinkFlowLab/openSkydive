@@ -304,7 +304,11 @@ that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark th
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
 
-For scrolling, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. If the page stays still, openSkydive tries the middle once. It skips that turn when it detects a focused number field. A wheel turn could change its value.
+On Linux, instant browser commands require X11 and a window title the driver can match. Scrolling goes to the model.
+The model also receives the request in Private mode, when the bar has keyboard focus or when a screen reader changes
+how the driver reports the window. Background mode asks before sending the keys.
+
+For scrolling on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. If the page stays still, openSkydive tries the middle once. It skips that turn when it detects a focused number field. A wheel turn could change its value.
 openSkydive compares pictures of the window on your computer to check for movement. A playing video can look like scrolling.
 
 On Windows, `scroll to the top` and `scroll to the bottom` use Home and End when the page, a button, a link, a check box or a radio button has focus. In lists, sliders and text fields, openSkydive leaves these commands to the model.
