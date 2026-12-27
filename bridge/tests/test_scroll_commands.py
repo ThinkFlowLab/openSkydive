@@ -247,6 +247,7 @@ async def test_where_the_edge_does_not_scroll_the_wheel_turns_in_the_middle(monk
     said = Conversation(monkeypatch, "darwin", Desktop(browser))
     done = await said.say("scroll down")
     assert [at for _, at, *_ in browser.scrolled] == [EDGE, MIDDLE] and browser.at == 0.65
+    assert browser.apps == [5, 5, 5]
     assert (done.fields["summary"], browser.lists, said.planner.queries) == ("Scrolled down.", 1, [])
     await said.session.close()
 
