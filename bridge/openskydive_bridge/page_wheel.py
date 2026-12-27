@@ -12,7 +12,6 @@ from .pointer import RULERS, png_size
 PLACES = ((0.985, 0.6), (0.5, 0.6))
 _BELOW_THE_BARS = 0.25  # what changes above this part of the window can be the browser's own
 _FAR_ENOUGH = 0.15  # of the window's height; the shortest turn moves the page by more
-ON_A_NUMBER = "INSTANT_ON_A_NUMBER"
 
 
 @dataclass(frozen=True)
@@ -38,10 +37,23 @@ def turn_lines(app: str, seen: Seen, wheel: Wheel, sent: str) -> list[str]:
         f"print({json.dumps(sent)})",
         "if after is None or after.screenshot is None:",
         f'    app.read(view="image", window={seen.window_ref})',
-        "text = '' if after is None else after.text",
-        "held = text.partition('at capture: element ')[2].partition('.')[0]",
-        "if not held or any(line.strip().startswith(held + ' ') and 'AXIncrement' in line for line in text.splitlines()):",
-        f"    print({json.dumps(ON_A_NUMBER)})",
+    ]
+
+
+def after_focus(lines: list[str], window: int, declined: str) -> list[str]:
+    return [
+        lines[0],
+        f"rows = app.read(view='tree', full=True, window={window}).text.split(chr(10))",
+        f"prefix = 'Reported AX focus in window {window} at capture: element '",
+        "reports = [line for line in rows if line.startswith('Reported AX focus in window ')]",
+        "report = reports[0] if len(reports) == 1 else ''",
+        "held = report[len(prefix):-1] if report.startswith(prefix) and report.endswith('.') else ''",
+        "details = [line.strip() for line in rows if line.strip().startswith((held + ' ', 'Region: ' + held + ' '))]",
+        "page = (held + ' HTML content', 'Region: ' + held + ' HTML content', held + ' slider', held + ' container')",
+        "if 'Tree: full' in rows and held.isdecimal() and any(row.startswith(page) for row in details) and not any('AXIncrement' in row for row in details):",
+        *['    ' + line for line in lines[1:]],
+        "else:",
+        f"    print({json.dumps(declined)})",
     ]
 
 

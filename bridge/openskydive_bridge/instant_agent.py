@@ -32,7 +32,7 @@ from .instant import (
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 from .page_focus import PageFocus
-from .page_wheel import ON_A_NUMBER, PLACES, Seen, page_moved, picture_in
+from .page_wheel import PLACES, Seen, page_moved, picture_in
 from .run_log import RunLog
 
 
@@ -311,6 +311,8 @@ class InstantAgent:
 
     def _recheck(self, authorize: Authorize) -> Callable[[], Awaitable[str | None] | str | None] | None:
         """The last look at the target before the step is sent; for real keys, once the bar gave the keyboard back."""
+        if _turned_once(self._step) and self._focus is not None:
+            return self._before_middle
         if self._step.real_keys is None:
             return self._recheck_target
 
@@ -324,6 +326,11 @@ class InstantAgent:
             return await self._target_refused()  # what has the keyboard can take a while to be known
 
         return look
+
+    async def _before_middle(self) -> str | None:
+        if await self._focus.on_a_number():
+            return self._step.sent_summary
+        return await self._target_refused()
 
     async def _target_refused(self) -> str | None:
         found = self._recheck_target() if self._recheck_target is not None else None
@@ -385,7 +392,7 @@ class InstantAgent:
             picture = picture_in(content)
             if binding is None or picture is None:
                 raise WindowNotFound("unseen")
-            return "looked", turn_step(step, Seen(*binding, picture, 0))
+            return "looked", turn_step(step, Seen(*binding, picture, 0), False)
         if step.seen is not None:
             return await self._turned(step, step.seen, content)
         outcome, self._seen = ("verified", step.verified_summary) if kind == "verified" else ("sent", step.sent_summary)
@@ -399,12 +406,9 @@ class InstantAgent:
         if moved:
             self._seen = step.verified_summary
             return "verified", self._worker.told(step.verified_summary)
-        if seen.place + 1 < len(PLACES) and step.look is not None and not await self._on_a_number(content):
-            return "sent", turn_step(step.look, replace(seen, picture=picture, place=seen.place + 1))
+        if seen.place + 1 < len(PLACES) and step.look is not None:
+            return "sent", turn_step(step.look, replace(seen, picture=picture, place=seen.place + 1), self._focus is None)
         return "sent", self._worker.told(step.sent_summary)
-
-    async def _on_a_number(self, content: tuple[Mapping[str, Any], ...]) -> bool:
-        return ON_A_NUMBER in _joined_text(content).splitlines() if self._focus is None else await self._focus.on_a_number()
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
         step = self._step

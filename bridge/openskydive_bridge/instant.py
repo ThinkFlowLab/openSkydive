@@ -47,7 +47,7 @@ from .foreground import (
 )
 from .gate import keys_to_front, takes_over_input
 from .messages import Message
-from .page_wheel import Seen, turn_lines
+from .page_wheel import Seen, after_focus, turn_lines
 from .scope import OneApp, Scope
 
 SWITCH = "OPENSKYDIVE_INSTANT"
@@ -745,11 +745,13 @@ def _window_code(command: Shortcut, target: Target, title: str | None, platform:
     )
 
 
-def turn_step(look: InstantStep, seen: Seen) -> InstantStep:
+def turn_step(look: InstantStep, seen: Seen, check_ax: bool) -> InstantStep:
     turn = look.turn
     assert turn is not None
     app = seen.app_id if turn.shared_app is None else json.dumps(turn.shared_app)
     code = [*turn_lines(f"computer.app({app})", seen, turn.wheel, MARKER_PRESSED), f"print({json.dumps(MARKER_SENT)})"]
+    if check_ax:
+        code = after_focus(code, seen.window_ref, ABORT_PREFIX + "missing")
     return replace(look, title=turn.title, code="\n".join(code), turn=None, look=look, seen=seen,
                    bound_app=None if turn.shared_app is not None else seen.app_id)
 

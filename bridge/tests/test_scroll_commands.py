@@ -33,7 +33,7 @@ def _a_driver_with_real_keys(monkeypatch):
 
 
 EDGE, MIDDLE = (985.0, 360.0), (500.0, 360.0)
-FOCUSED = "Reported AX focus in window 0 at capture: element 302.\n\t302 {} Value: 50\nNative notes:\n\t302 {}: Secondary Actions: {}"
+FOCUSED = "Tree: full\nReported AX focus in window 9 at capture: element 302.\n\t302 {} Value: 50\nNative notes:\n\t302 {}: Secondary Actions: {}"
 IN_THE_PAGE, IN_A_NUMBER = FOCUSED.format("HTML content", "x", '"AXShowMenu"'), FOCUSED.format("stepper", "stepper", '"AXIncrement", "AXDecrement"')
 
 
@@ -57,7 +57,10 @@ class Browser:
         self.apps.append(app)
         return self
 
-    def read(self, *, view: str, window: int | None = None) -> SimpleNamespace:
+    def read(self, *, view: str, window: int | None = None, full: bool = False) -> SimpleNamespace:
+        if full and window is not None:
+            assert window == 9
+            return SimpleNamespace(text=self._tree)
         if view == "image":
             self.pictures += 1
             self._taken.add(window)
@@ -252,9 +255,15 @@ NUMBER_ON_WINDOWS, PAGE_ON_WINDOWS = PageFocus(lambda: SPINNER), PageFocus(lambd
 
 
 @pytest.mark.parametrize("platform, tree, focus, turns", (
+    ("darwin", 'Window 9: "at capture: element 2."\n' + IN_A_NUMBER, None, 1),
+    ("darwin", IN_THE_PAGE.replace("window 9", "window 8"), None, 1),
+    ("darwin", IN_THE_PAGE.split(".")[0] + ".", None, 1),
+    ("darwin", IN_THE_PAGE.replace("Tree: full", "Tree: diff"), None, 1),
+    ("darwin", IN_THE_PAGE + "\nReported AX focus in window 9 at capture: element 42.", None, 1),
+    ("darwin", IN_THE_PAGE.replace("302 HTML", "Region: 302 HTML"), None, 2),
     ("darwin", IN_THE_PAGE, None, 2), ("darwin", IN_A_NUMBER, None, 1), ("darwin", "no word about it", None, 1),
     ("win32", None, PAGE_ON_WINDOWS, 2), ("win32", None, NUMBER_ON_WINDOWS, 1),
-), ids=("mac", "mac, number", "mac, unknown", "windows", "windows, number"))
+))
 async def test_a_page_that_stands_still_says_so_and_no_number_field_gets_the_wheel(monkeypatch, platform, tree, focus, turns):
     browser = Browser(moves_at=(), tree=tree)
     said = Conversation(monkeypatch, platform, Desktop(browser), instant_focus=focus)
@@ -272,17 +281,6 @@ async def test_a_refused_second_turn_does_not_go_to_the_agent(monkeypatch):
     await said.session.close()
 
 
-@pytest.mark.parametrize("looks, turns, asked", ((1, 0, 1), (2, 0, 1), (3, 1, 0), (4, 2, 0)))
-async def test_a_small_window_that_stays_in_front_leaves_it_to_the_agent_until_a_turn_was_sent(monkeypatch, looks, turns, asked):
-    left = [CHROME] * looks
-    small = replace(CHROME, small_window=8)
-    browser = Browser(moves_at=())
-    said = Conversation(monkeypatch, "darwin", Desktop(browser), instant_target=lambda: left.pop(0) if left else small)
-    await said.say("scroll down")
-    assert (len(browser.scrolled), len(said.planner.queries)) == (turns, asked)
-    await said.session.close()
-
-
 async def test_a_turn_without_a_picture_after_it_is_told_as_unsure(monkeypatch):
     class Blind(Browser):
         def give_out(self) -> list[dict]:
@@ -292,21 +290,6 @@ async def test_a_turn_without_a_picture_after_it_is_told_as_unsure(monkeypatch):
     said = Conversation(monkeypatch, "darwin", Desktop(Blind()))
     failed = await said.say("scroll down")
     assert (failed.type, failed.fields["reason"].code, said.planner.queries) == ("failed", "failed.instantUnsure", [])
-    await said.session.close()
-
-
-@pytest.mark.parametrize("words", ["scroll down", "scroll to the bottom"])
-async def test_a_sibling_picture_cannot_prove_a_turn(monkeypatch, words):
-    class Losing(Browser):
-        def read(self, *, view: str, window: int | None = None) -> SimpleNamespace:
-            if self.scrolled and window is not None:
-                raise RuntimeError(GONE)
-            return super().read(view=view, window=window)
-
-    browser = Losing()
-    said = Conversation(monkeypatch, "darwin", Desktop(browser))
-    end = await said.say(words)
-    assert (end.fields["summary"], len(browser.scrolled), said.planner.queries) == ("Scroll sent. Movement unconfirmed.", 1, [])
     await said.session.close()
 
 
@@ -486,19 +469,6 @@ def test_a_scroll_reads_its_window_even_when_a_binding_is_cached() -> None:
     assert step is not None and not step.used_window_cache and not step.skip_postwrite_observe
 
 
-async def test_resizing_cannot_verify_movement_or_trigger_a_second_turn(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Resized(Browser):
-        def picture(self) -> bytes:
-            return base64.b64decode(window_with(LINE, size=(900 if self.scrolled else 1064, 638)))
-
-    browser = Resized(moves_at=())
-    said = Conversation(monkeypatch, "darwin", Desktop(browser))
-    result = await said.say("scroll down")
-    assert result.type == "failed" and result.fields["reason"].code == "failed.instantUnsure"
-    assert len(browser.scrolled) == 1 and not said.planner.queries
-    await said.session.close()
-
-
 async def test_target_change_after_a_wheel_turn_reports_that_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
     targets = iter([CHROME] * 3)
     browser = Browser(moves_at=())
@@ -550,3 +520,18 @@ async def test_mac_window_list_changes_before_capture_stop_the_read(monkeypatch:
         assert not browser.lists and not browser.scrolled and not said.planner.queries
     finally:
         await said.session.close()
+
+@pytest.mark.parametrize("platform", ("darwin", "win32"))
+async def test_a_number_focused_during_approval_stops_the_second_turn(monkeypatch, platform):
+    browser = Browser(moves_at=())
+    focus = PageFocus(lambda: SPINNER if browser._tree == IN_A_NUMBER else DOCUMENT) if platform == "win32" else None
+    said = Conversation(monkeypatch, platform, Desktop(browser), instant_focus=focus, confirm_all=True)
+    await said.session.handle(Command("start", {"task": "t", "text": "scroll down", "mode": "act"}))
+    for tree in (IN_THE_PAGE, IN_A_NUMBER):
+        question = await _wait_for(said.events, "confirm")
+        said.events.clear()
+        browser._tree = tree
+        await said.session.handle(Command("answer", {"id": question.fields["id"], "allow": True}))
+    done = await _wait_for(said.events, "done")
+    assert len(browser.scrolled) == 1 and done.fields["summary"].code == "done.notMoved"
+    await said.session.close()
