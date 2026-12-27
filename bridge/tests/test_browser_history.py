@@ -130,3 +130,10 @@ def test_incomplete_history_is_never_clicked(bad: str, private: bool) -> None:
 
 def test_history_command_group_needs_a_boundary() -> None:
     assert not performed("go back", MENU.partition("4 menu item")[0], False, False)
+
+
+@pytest.mark.parametrize("message", ["Application menu tree partial:", "Window menu tree partial:"])
+def test_driver_menu_warnings_are_not_page_names(message: str) -> None:
+    assert not performed("go back", MENU + "\n" + message + " timeout", False, False)
+    shown = MENU.replace("Other", "Service unavailable").replace("8 menu item Back", "8 menu item A partial guide")
+    assert performed("go back", shown, False, False) == [(2, 1)]
