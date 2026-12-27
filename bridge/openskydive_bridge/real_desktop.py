@@ -11,7 +11,7 @@ from . import driver_patches
 from .driver_connection import kept
 from .driver_options import background_input
 from .openjiuwen_shapes import AgentFailed
-from .real_agent import FRONT_KEYS, GATED_TOOL, NOT_INSTALLED, RESET_TOOL
+from .real_agent import ASK_FIRST, FRONT_KEYS, GATED_TOOL, NOT_INSTALLED, RESET_TOOL
 
 
 def _library():
@@ -45,13 +45,15 @@ class ComputerUseDesktop:
                 self._turn = None
 
     async def call(self, title: str, code: str, *, real_keys: str | None = None,
-                   front_keys: bool = False) -> Mapping[str, Any]:
+                   front_keys: bool = False, ask_first: list[str] | None = None) -> Mapping[str, Any]:
         await self._driver_checked()
         connection = self._connected()
         allowed = {} if real_keys is None else {"real_keys": real_keys}  # a driver without patch 0063 takes no such word
         arguments: dict[str, Any] = {"title": title, "code": code}
         if front_keys and driver_patches.offers_front_keys():
             arguments[FRONT_KEYS] = True
+        if ask_first is not None:
+            arguments[ASK_FIRST] = ask_first
         calling = connection.call(GATED_TOOL, arguments, **allowed)
         result = await (self._turn.run(calling) if self._turn is not None else calling)
         return result.model_dump(mode="json", by_alias=True, exclude_none=True)

@@ -137,7 +137,7 @@ def _answered(python: str, answer: Future, keep: Mapping[str, list[str]] | None 
 def _ask(python: str) -> Mapping[str, list[str]]:
     wanted = [("computer_use_mcp", marker) for marker, _ in REQUIRED.values()]
     wanted += [("computer_use", ELEMENT_BASELINE[0]), ("computer_use", CLOSED_APPS[0]),
-               ("computer_use", AGREED_PASTE[0]), ("computer_use", SOURCE)]
+               ("computer_use", AGREED_PASTE[0]), ("computer_use", ASK_FIRST[0]), ("computer_use", SOURCE)]
     try:
         found = json.loads(_run(python, _ASK_FILES, json.dumps(wanted)))
         names = [PREFIX, *(f"{package}/{marker}" for package, marker in wanted)]
@@ -207,6 +207,9 @@ REAL_KEYS = ("session/real_keys.py", 1)
 # keyboard, the keys that a Windows app in front takes no other way.
 FRONT_KEYS = ("session/real_keys.py", 2)
 
+# Patch 0071 checks the final shortcut before dispatch.
+ASK_FIRST = ("session/ask_first.py", 1)
+
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
 # off, whatever the environment the bridge starts in says.
 NO_SAVED_METHODS_ENV = {"COMPUTER_USE_EXPERIENCE_DISABLED": "1"}
@@ -241,6 +244,11 @@ def offers_real_keys() -> bool:
 def offers_front_keys() -> bool:
     """Whether the installed driver has patch 0069, which only a Windows driver acts on."""
     return sys.platform == "win32" and _offers(*FRONT_KEYS)
+
+
+def offers_ask_first() -> bool:
+    """Whether the installed driver has patch 0071."""
+    return _offers(*ASK_FIRST)
 
 
 def _offers(marker: str, revision: int) -> bool:

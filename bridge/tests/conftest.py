@@ -86,6 +86,8 @@ def _driver_patched(monkeypatch, request):
         monkeypatch.setattr("openskydive_bridge.driver_patches.offers_element_baseline", lambda: False)
         # Nor on patch 0011, which offers the ear two more fields on Linux and Windows (test_open_first.py).
         monkeypatch.setattr("openskydive_bridge.driver_patches.offers_closed_apps", lambda: False)
+        # Tests opt into driver-side shortcut checks explicitly.
+        monkeypatch.setattr("openskydive_bridge.driver_patches.offers_ask_first", lambda: False)
 
 
 @pytest.fixture(autouse=True)
