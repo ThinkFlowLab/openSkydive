@@ -230,3 +230,15 @@ async def test_weather_accepts_the_exact_size_and_reading_limits(monkeypatch: py
     app.session.use_weather(weather.configured(ENABLED, lambda: NOW))
     await app.says("weather in Paris")
     assert "−100 °C" in app.said[0] and "1000 mm" in app.said[0]
+
+
+@pytest.mark.asyncio
+async def test_weather_and_search_require_separate_requests(requests: list[httpx.Request]) -> None:
+    app = Told()
+    app.session.use_weather(weather.configured(ENABLED, lambda: NOW))
+    opened: list[str] = []
+    app.session.use_browser(lambda address: opened.append(address) is None)
+    await app.says("weather in Tokyo", "search Google for Tokyo weather", "weather in London and open YouTube")
+    assert [str(call.url) for call in requests] == [TOKYO]
+    assert opened == ["https://www.google.com/search?q=Tokyo+weather"]
+    assert len(app.planner.queries) == 1

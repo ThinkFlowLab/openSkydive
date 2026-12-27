@@ -468,7 +468,7 @@ class Session:
             self._open_page = opener
 
     async def _website(self, command: Command) -> bool:
-        if self._background or self._open_page is None or not self._local_change_allowed() or self._follows_the_model(command):
+        if self._open_page is None or not self._remote_request_allowed(command):
             return False
         page = instant_mod.website(command.text, _language_name(command))
         if page is None:
@@ -483,12 +483,12 @@ class Session:
     def use_weather(self, service: weather.Weather | None) -> None:
         self._weather = service
 
-    def _weather_allowed(self, command: Command) -> bool:
-        return not self._background and self._output_allowed() and not self._follows_the_model(command)
+    def _remote_request_allowed(self, command: Command) -> bool:
+        return not self._background and self._local_change_allowed() and not self._follows_the_model(command)
 
     async def _forecast(self, command: Command, language: str | None) -> bool:
         service = self._weather
-        if service is None or not self._weather_allowed(command):
+        if service is None or not self._remote_request_allowed(command):
             return False
         city = weather.asked(instant_mod.whole_command(command.text) or "")
         if city is None:
@@ -497,7 +497,7 @@ class Session:
 
         async def deliver() -> Message:
             await self._arbiter.admit()
-            if not self._output_allowed() or service is not self._weather:
+            if not self._local_change_allowed() or service is not self._weather:
                 return Message("done.interrupted")
             if self._mode != "act":
                 return weather.preview(city, chinese)
