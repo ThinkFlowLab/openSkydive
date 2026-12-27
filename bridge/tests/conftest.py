@@ -65,6 +65,17 @@ def _no_default_browser(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_early_driver(monkeypatch):
+    """On Windows the driver's server starts beside the agent's build: no test starts the one installed here."""
+    from openskydive_bridge.real_agent import RealAgent
+
+    def none(self):
+        raise RuntimeError("no driver in a test")
+
+    monkeypatch.setattr(RealAgent, "_new_connection", none)
+
+
+@pytest.fixture(autouse=True)
 def _driver_patched(monkeypatch, request):
     """The tests stand in for the driver (or run an unpatched one): the check for its patches is
     test_driver_patches.py's to test."""

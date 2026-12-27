@@ -40,7 +40,8 @@ class AgentPort(Protocol):
 # One of the two is "". Without the method the answer is said, and a failure is not.
 # It may also have ``warm()``: called once when the bridge starts, to get ready before the first task without
 # looking at the screen, acting or asking a model.
-# It may also have ``warm_driver() -> bool``: called when the user starts to speak and no task goes on, with every app
-# shared, to get what runs its steps ready. It reads nothing on screen, acts on nothing and is given no words.
+# It may also have ``warm_driver(allowed) -> bool``: called when the user starts to speak and no task goes on, with every app
+# shared, to get what runs its steps ready. It reads nothing on screen, acts on nothing and is given no
+# words; what it does later than at once, it does only if ``allowed()`` still says so.
 # It may also have ``get_ready(allowed) -> bool``: the same, called when the user opens the bar. It may list the running
 # apps, on this computer only, if ``allowed()`` still says so just before.

@@ -231,6 +231,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. It also holds what some
   fields said just before and just after the agent typed into them (the next entry says which). On Windows, with
   Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said.
+  If you speak or open the bar while openSkydive is still starting, that entry follows as soon as the driver runs, unless you
+  chose Private mode or paused by then. A task given in that time gets one too.
   On Windows it gets the same entry when you open the bar and no task runs, with voice on or off; that one also holds that list of the running apps, without window titles. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
   also holds the titles and text the agent read from your windows, the names and window titles of other apps that newly showed a window on Windows, and the names of the apps it listed (on macOS and
