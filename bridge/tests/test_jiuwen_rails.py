@@ -305,3 +305,24 @@ async def test_the_model_s_first_view_of_a_keypad_says_to_type_on_it(closed):
     assert 'typed all at once with app.type_text("...", window=0) as the characters of a keyboard' in seen
     assert "such as + - * / =" in seen
     assert rails["HintRail"].screen_keys.show([CALC], *READ) == [CALC]  # "read again to click one" holds
+
+
+@pytest.mark.parametrize("live", [False, True])
+async def test_a_read_keypad_is_one_line_for_every_agent_but_the_live_model(live):
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    from .test_open_first import RUNNING, Toolkit, agent_with
+    from .test_screen_keys import CALC, SHORT
+
+    async def seen(ctx):
+        return None
+
+    toolkit = Toolkit(read=CALC, running=RUNNING, closed="")
+    agent = agent_with(toolkit, [], kind=JiuwenAgent)
+    agent._brain = object() if live else None
+    rail = next(rail for rail in agent._rails(toolkit) if isinstance(rail, HintRail))
+    rail._hints = SimpleNamespace(after_tool_call=seen)
+    message = ToolMessage(content=CALC, tool_call_id="t")
+    await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
+        tool_msg=message, tool_name="computer_use", tool_args={"code": "print(app.read())"})))
+    assert message.content == (CALC if live else SHORT)

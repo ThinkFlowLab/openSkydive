@@ -30,7 +30,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   On Windows that can also be a folder of yours or a Settings page: the names it shows, such as those of your files, go to the
   model as they do when the agent opens it. The voice model gets the fixed list of places, the same on every Windows computer, and
   nothing about yours.
-  A typed or handed-over task that only says to open one app opens it the same way, with any voice setting.
+  A typed or handed-over task that only says to open one app, folder of yours or Settings page opens it the same way, with
+  any voice setting.
   For this, on Windows openSkydive also looks the named app up in the Start menu's list when no open window is its own.
   The installed apps that have its name in theirs ("Calculator (Beta)" for "Calculator") are not sent to the model, but the driver's
   own log, described below, keeps their names.
@@ -217,6 +218,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **Where your mouse pointer is:** in Act mode, or during a Background step that took over the mouse, openSkydive looks at the
   pointer's position about 20 times a second, to pause when you move the mouse yourself. It keeps the places of the last
   second in memory only. They are not logged and not sent. The setting *Pause when I use the mouse or keyboard* turns it off.
+- On X11, openSkydive watches for changes to the active window. It keeps the last external window number and process ID in memory to return keyboard focus when you leave the bar. It discards these numbers on exit.
 - **When your keyboard and mouse were used (Linux with X11):** at the same times, openSkydive asks the X server how long ago each
   keyboard was used, which mouse buttons are down and how far the wheel has turned, to tell your input from the agent's.
   It does not listen to your keys and cannot learn here which key it was. It keeps only the last answer, in memory; it is

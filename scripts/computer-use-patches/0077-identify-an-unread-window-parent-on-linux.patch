@@ -1,0 +1,120 @@
+What: A full Linux window read can leave its parent application unread. The diagnostic for
+  missing descendants also covers this case. A caller cannot tell whether another button
+  with the same name might be missing from the window.
+Default behaviour changed: none. The desktop helper sets COMPUTER_USE_UNREAD_PARENT=1 to
+  identify a missing parent. The two model clients explicitly disable that detail.
+  The graph, limits and unread list stay the same.
+Systems: Linux.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the driver identifies references outside the window in its partial reads.
+Test: tests/regression/test_linux_read_ahead.py checks window and element reads.
+
+diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+--- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
++++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+@@ -8,4 +8,5 @@
+ import json
+ import math
++import os
+ import time
+ from collections import deque
+@@ -862,5 +863,8 @@
+         unread.difference_update(seen)
+         if unread:
+-            reasons.append("Related objects remain unread within this node/depth/time budget.")
++            if os.environ.get("COMPUTER_USE_UNREAD_PARENT") == "1" and _only_parent_unread(root.ref, relations, unread):
++                reasons.append("Only the parent of the requested node was not read.")
++            else:
++                reasons.append("Related objects remain unread within this node/depth/time budget.")
+         if time.monotonic() >= self.until:
+             reasons.append("Native collection time budget exhausted.")
+@@ -900,2 +904,15 @@
+             relation=relation,
+         )
++
++
++def _only_parent_unread(root: str, relations: list[dict], unread: set[str]) -> bool:
++    for edge in relations:
++        optional = edge["property"].startswith(("Selection.", "TableCell.", "Table."))
++        if optional and edge["state"] == "unsupported" and not edge.get("detail"):
++            continue
++        if edge["state"] not in ("complete", "absent"):
++            return False
++        if unread.intersection(edge["targets"]):
++            if (edge["source"], edge["property"]) != (root, "parent"):
++                return False
++    return True
+diff --git a/tests/regression/test_linux_read_ahead.py b/tests/regression/test_linux_read_ahead.py
+--- a/tests/regression/test_linux_read_ahead.py
++++ b/tests/regression/test_linux_read_ahead.py
+@@ -798,2 +798,68 @@
+     desktop.silent = False
+     assert desktop.ask(driver)[1] and desktop.opened, "it was only busy: asked again at the next read"
++
++
++@pytest.mark.parametrize("value", [None, "0", "true"])
++def test_model_reads_keep_the_general_partial_warning(driver, monkeypatch, value):
++    switch = "COMPUTER_USE_UNREAD_PARENT"
++    if value is None:
++        monkeypatch.delenv(switch, raising=False)
++    else:
++        monkeypatch.setenv(switch, value)
++    app = window(3)
++    app.nodes["/0"].parent = app.add("/app")
++    snapshot = read(driver, app)
++    assert snapshot["stopReasons"] == ["Related objects remain unread within this node/depth/time budget."]
++
++
++def test_only_the_application_is_outside_the_window(driver, monkeypatch):
++    monkeypatch.setenv("COMPUTER_USE_UNREAD_PARENT", "1")
++    app = window(3)
++    app.nodes["/0"].parent = app.add("/app")
++    snapshot = read(driver, app)
++    assert len(snapshot["unread"]) == 1
++    assert snapshot["stopReasons"] == ["Only the parent of the requested node was not read."]
++
++
++@pytest.mark.parametrize("gap", ["budget", "child", "parent", "same", "label", "pagination"])
++def test_a_gap_in_the_window_stays_unresolved(driver, gap, monkeypatch):
++    monkeypatch.setenv("COMPUTER_USE_UNREAD_PARENT", "1")
++    app = window(3)
++    outside = app.add("/app")
++    app.nodes["/0"].parent = outside
++    match gap:
++        case "child":
++            app.nodes["/1"].children.append(outside)
++        case "parent":
++            app.nodes["/1"].parent = app.add("/other")
++        case "same":
++            app.nodes["/1"].parent = outside
++        case "label":
++            app.nodes["/1"].relations = [(2, [(app.bus_name, outside.path)])]
++        case "pagination":
++            for i in range(129):
++                app.add(f"/m{i}", app.nodes["/1"])
++    snapshot = read(driver, app, max_nodes=2 if gap == "budget" else 2000)
++    assert "Only the parent of the requested node was not read." not in snapshot["stopReasons"]
++
++
++def test_a_window_without_selection_and_table_interfaces(driver, monkeypatch):
++    monkeypatch.setenv("COMPUTER_USE_UNREAD_PARENT", "1")
++    app = window(3)
++    app.nodes["/0"].parent = app.add("/app")
++    optional = ("Selection.selectedChildren", "TableCell.rowHeaderCells", "TableCell.columnHeaderCells", "Table.cells", "Table.viewportCandidates")
++    with patch.object(driver.facts, "RELATIONS", driver.facts.RELATIONS + optional):
++        snapshot = read(driver, app)
++    assert snapshot["stopReasons"] == ["Only the parent of the requested node was not read."]
++
++
++def test_an_element_read_can_leave_its_own_parent_outside(driver, monkeypatch):
++    monkeypatch.setenv("COMPUTER_USE_UNREAD_PARENT", "1")
++    app = window(3)
++    ax = accessibility(driver, app, True)
++    store = driver.store.NativeStore(ax)
++    label = store.keep("w", app.nodes["/t1"])
++    snapshot = driver.facts.NativeFacts(ax, store, "s").collect(
++        dict(node=label, surface="w"), dict(fields=FIELDS, maxNodes=20, maxDepth=4, followRelations=[]), ax.ctx)
++    assert len(snapshot["unread"]) == 1
++    assert snapshot["stopReasons"] == ["Only the parent of the requested node was not read."]

@@ -7,6 +7,7 @@ import queue
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -37,6 +38,7 @@ class Shows(Protocol):
     def others(self) -> list[tuple]: ...
     def extra_rows(self) -> tuple[bool, ...]: ...
     def back_to_the_page(self, before: tuple[bool, ...]) -> None: ...
+    def close_others(self) -> None: ...
     def give_the_keyboard(self, control: str) -> None: ...
 
 
@@ -77,6 +79,10 @@ class Film(threading.Thread):
         if self.frames:
             first, *rest = self.frames
             first.save(path, save_all=True, append_images=rest, duration=round(self._every_s * 1000), loop=0)
+
+
+def clock_now() -> datetime:
+    return datetime.now().astimezone()
 
 
 def reply_to(event: dict, asks: bool) -> dict | None:
@@ -166,17 +172,24 @@ class Session:
             seen = current
         return seen
 
-    def say(self, step: Step) -> dict:
-        """Sends one command and says what came of it."""
+    def _prepare_browser(self, step: Step) -> None:
+        if step.alone:
+            self.browser.close_others()
         if step.keyboard_in:
             self.browser.give_the_keyboard(step.keyboard_in)
+
+    def say(self, step: Step) -> dict:
+        """Sends one command and says what came of it."""
+        self._prepare_browser(step)
         before, others, asked = self.browser.window(), self.browser.others(), len(self.model.requests)
         cleanup = step.opens_a_bubble and self.closes_small_windows
         extra = self.browser.extra_rows() if cleanup else ()
+        start = clock_now()
         began = self.clock.now()
         for line in lines_for(step, self._last):
             self.bridge.send(line)
         ending, summary = self.ending(step.asks)
+        moments = (start, clock_now())
         took = self.clock.now() - began
         if cleanup:
             self.browser.back_to_the_page(extra)
@@ -189,7 +202,7 @@ class Session:
                 changed.add("another window changed")
             if step.keyboard_in and (window.front.values, window.front.text) != (before.front.values, before.front.text):
                 changed.add("a control value changed")
-            return Seen(window, ending, len(self.model.requests) - asked, "another window changed" in changed)
+            return Seen(window, ending, len(self.model.requests) - asked, summary, "another window changed" in changed, moments)
 
         seen, found = self.settled(step, before, look)
         found.extend(sorted(changed.difference(found)))

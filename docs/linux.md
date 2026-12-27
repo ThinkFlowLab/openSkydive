@@ -6,6 +6,9 @@ openSkydive needs an X11 session. On Wayland the agent can read apps, but it can
 type. `start.sh` warns when the session is Wayland. Pick an X11 session, such as "GNOME on Xorg" or
 "Plasma (X11)", at the login screen.
 
+On X11 the bar can return the keyboard to the window you were using. It skips minimized windows and windows on another workspace.
+
+
 You need [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org), Git and the
 packages in `scripts/linux-packages.txt`. On Debian or Ubuntu:
 

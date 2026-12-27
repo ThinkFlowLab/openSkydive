@@ -25,8 +25,8 @@ _FIELD_START = re.compile(r"\btext field ")
 _FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80})'
                     r'(?:, Visual label: \d+)?(?:, Placeholder: [^,|\n]{1,100})?, Value: ([^|\n]{0,500}?)'
                     r'(?=, (?:Selected text|Actions):|$)', re.M)
-_CLOSED = re.compile(r'^Window \d+ has closed, so the whole app is read\.$', re.M)
-_CANCELS = re.compile(r'^(?:button|按钮)(?: \([^)\n]*\))? (?:取消|cancel|不(?:保存|存储|儲存|存檔)|(?:don[\x27’]t|do not) save|discard(?: changes)?)(?=,|$)|\.press_key\("esc(?:ape)?"', re.I | re.M)
+_CLOSED = re.compile(r'^Window \d+ is not a window of this app now, so the whole app is read\.$', re.M)
+_CANCELS = re.compile(r'^(?:button|按钮)(?: \([^)\n]*\))? (?:取消|cancel|不(?:保存|存储|儲存|存檔)|(?:don[\x27’]t|do not) save|discard(?: changes)?|放弃更改)(?=…|,|$)|\.press_key\("esc(?:ape)?"', re.I | re.M)
 _EDIT = re.compile(r'替换|改为|改成|换成|填成|填为|修改|编辑|填写|填入|输入|写入|勾选|选中|取消选择|(?:方式|选项|下拉框)(?:切换到|设为)'
                    r'|\b(?:edit|replace|fill|type|check|uncheck)\b', re.I)
 _ACTIONS = {
@@ -214,6 +214,12 @@ def app_blocker(request: str, result) -> str:
     if project and app.startswith("intellij idea") and signs.no_sdk:
         return Message("failed.noSdk")
     return ""
+
+
+def _right(click: ast.Call) -> bool:
+    option = click.args[0] if len(click.args) == 1 else None
+    return (isinstance(option, ast.Call) and isinstance(option.func, ast.Name) and option.func.id == "ClickOption"
+            and [ast.unparse(word) for word in option.keywords] == ["button='right'"])
 
 
 class _Signs(NamedTuple):
@@ -628,7 +634,7 @@ class TaskOutcome:
         if len(code) > 16000 or not (self.restricted or self.save_requested or self.boxes
                                      or self.digits or self.equals or self.operators or self.captions):
             return None
-        if not re.search(r'\.(?:click|perform_action|press_key|type_text)\b|\bgetattr\b', code):
+        if not re.search(r'\.(?:click|perform_action|press_key|type_text|paste)\b|\bgetattr\b', code):
             return None
         try:
             tree = ast.parse(code)
@@ -639,7 +645,7 @@ class TaskOutcome:
         if self.captions:
             for call in ast.walk(tree):
                 if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                        and call.func.attr == "type_text"):
+                        and call.func.attr in ("type_text", "paste")):
                     continue
                 node = call.func.value
                 if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
@@ -673,7 +679,7 @@ class TaskOutcome:
                 continue
             selector = target.args[0].value
             label = self.boxes.get(str(selector)) if isinstance(selector, int) else selector
-            if label not in self.boxes.values():
+            if label not in self.boxes.values() or call.func.attr == "click" and _right(call):
                 continue
             press = (call.func.attr == "perform_action" and call.args
                      and isinstance(call.args[0], ast.Constant) and call.args[0].value == "AXPress")

@@ -342,6 +342,26 @@ def test_a_plain_sighting_keeps_a_risky_label():
     assert _clicks_first(reads, 1)
 
 
+def test_the_latest_words_of_a_number_are_those_of_its_last_read_and_none_once_the_gate_asks_about_it():
+    labels = ElementLabels()
+    assert labels.latest(4) == ""
+    for value in ('""', "Ann", '""'):
+        labels.saw(f"Tree: full\n4 text field Name, Value: {value}")
+        assert labels.latest(4) == f"text field Name, Value: {value}"
+    labels.saw("Tree: full\n4 button Send")
+    labels.saw('Tree: full\n4 text field Name, Value: ""')
+    assert labels.latest(4) == ""
+
+
+def test_a_number_has_no_latest_words_while_a_tree_too_much_to_read_may_have_changed_them():
+    labels, empty = ElementLabels(), 'Tree: full\n4 text field Name, Value: ""'
+    labels.saw(empty)
+    labels.saw(TOO_MUCH)
+    assert labels.latest(4) == ""
+    labels.saw(empty)
+    assert labels.latest(4) == 'text field Name, Value: ""'
+
+
 def _a_page(pick: random.Random) -> str:
     """Lines that name some numbers one by one and some in ranges, by a heading's role, their own words, or a menu."""
     roles = ["button", "button Delete", "cell", "row 1", "text"]

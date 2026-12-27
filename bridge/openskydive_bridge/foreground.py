@@ -17,6 +17,7 @@ watch_and_click needs only to read which app is in front, to stop when another c
 back on either.
 """
 
+import asyncio
 import ctypes
 import logging
 import os
@@ -24,9 +25,15 @@ import re
 import socket
 import subprocess
 import sys
-from typing import Callable, Iterable, Protocol, runtime_checkable
+import threading
+import time
+from typing import Callable, Iterable, Protocol, TypeVar, runtime_checkable
+
+from .window_app import names_of_window
 
 log = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 # Each pattern reads "key"="value" lines (macOS 26 and before) and the record macOS 27 prints for -only queries.
 _PID = re.compile(r'"pid"\s*=\s*(\d+)|^\s*pid = (\d+)', re.M)
@@ -246,15 +253,28 @@ def desktop_foreground() -> Foreground | None:
 
 # --- Bringing the app a task acts on forward, by its computer-use name ---------------------------------------------
 
-Shower = Callable[[str, tuple[str, ...]], bool]
+Wanted = Callable[[], bool]
+"""Whether the window is still wanted in front: no longer once the task is paused, stopped or told something new."""
+
+Shower = Callable[[str, tuple[str, ...], Wanted], bool]
 """Bring the running app with this name (and, if known, these window titles) forward; whether it is in front."""
+
+
+async def while_wanted(bring: Callable[[Wanted], T], wanted: Wanted) -> T:
+    """Run ``bring`` in a thread, and tell it when it is no longer wanted, also when the caller is cancelled: the thread
+    itself goes on then, and would bring the window forward after the task was stopped."""
+    left = threading.Event()
+    try:
+        return await asyncio.to_thread(bring, lambda: not left.is_set() and wanted())
+    finally:
+        left.set()
 
 
 @runtime_checkable
 class BringsWindows(Protocol):
     """A ``Shower`` that can also bring one window to the front, by the system's handle for it (Windows)."""
 
-    def bring(self, window: int) -> bool: ...
+    def bring(self, window: int, wanted: Wanted) -> bool: ...
 
 
 _ENTRY = re.compile(r'^\s*\d+\) "((?:[^"\\]|\\.)*)" ASN:', re.M)
@@ -293,10 +313,10 @@ class MacShow:
     """Brings a running app forward by opening its bundle, as clicking it in the Dock does: macOS switches to the
     Space its window is on and shows a minimized window again. An app that is not running is not started here."""
 
-    def __call__(self, name: str, titles: tuple[str, ...] = ()) -> bool:
+    def __call__(self, name: str, titles: tuple[str, ...] = (), wanted: Wanted = lambda: True) -> bool:
         try:
             path = running_bundle(_lsappinfo("list"), name)
-            if path is None:
+            if path is None or not wanted():
                 return False
             opened = subprocess.run(["/usr/bin/open", "-a", path], capture_output=True, timeout=_TIMEOUT)
         except (OSError, subprocess.SubprocessError):
@@ -307,23 +327,28 @@ class MacShow:
 Window = tuple[int, str, str]  # the window, its title, its program's file name without .exe
 
 
-def pick_window(windows: Iterable[Window], name: str, titles: tuple[str, ...] = ()) -> int | None:
-    """The window of the app named ``name``, front-most first: of its program, one with a title computer-use showed
-    for it, then any; else one with such a title, else one titled just the name (a Store app's window belongs to
-    ApplicationFrameHost). Never one whose title only holds the name (Notes - Google Docs): None rather than a guess."""
+def pick_window(windows: Iterable[Window], name: str, titles: tuple[str, ...] = (),
+                names_of: Callable[[int], tuple[str, ...]] = lambda window: ()) -> int | None:
+    """The window of the app named ``name``, front-most first: of the app itself, one with a title computer-use showed
+    for it, then any; else one with such a title, else one titled just the name. The app itself is known by its program,
+    or else by ``names_of`` its window, the names computer-use calls it by. A title may have changed since it was shown.
+    Never one whose title only holds the name (Notes - Google Docs): None rather than a guess."""
     windows = list(windows)
     wanted = name.strip().casefold()
     if not wanted:
         return None
     shown = {title.casefold() for title in titles}
-    for matches in (lambda title, program: program.casefold() == wanted and title.casefold() in shown,
-                    lambda title, program: program.casefold() == wanted,
-                    lambda title, program: title.casefold() in shown,
-                    lambda title, program: title.casefold() == wanted):
-        for window, title, program in windows:
-            if matches(title, program):
-                return window
-    return None
+    own = [w for w in windows if w[2].casefold() == wanted] or [
+        w for w in windows if wanted in (known.casefold() for known in names_of(w[0]))]
+    titled = [w for w in own or windows if _as_shown(w[1]) in shown]
+    found = titled or own or [w for w in windows if w[1].casefold() == wanted]
+    return found[0][0] if found else None
+
+
+def _as_shown(title: str) -> str:
+    """A title as computer-use's app list writes it, to compare with one from there."""
+    title = " ".join(title.split())
+    return (title[:63] + "…" if len(title) > 64 else title).casefold()
 
 
 SW_RESTORE = 9
@@ -371,47 +396,108 @@ def is_cloaked(window: int) -> bool:
     return bool(value.value)
 
 
+def _helper_command(target: int, front: int) -> list[str] | None:
+    """The driver's own short program for a refused window (patch 0075); None where the driver does not have it."""
+    from . import driver_patches
+
+    if not driver_patches.offers_bring_forward():
+        return None
+    from computer_use.native import bring_forward
+
+    return bring_forward.command(target, front)
+
+
+def ask_a_new_process(target: int, front: int, wanted: Wanted) -> None:
+    """Let a process that has just started ask Windows, as the driver does. It is ended after ``_HELPER_SECONDS``, and
+    as soon as the window is not wanted, so that it cannot bring the window forward later."""
+    try:
+        command = _helper_command(target, front)
+        if command is None:
+            log.info("The driver cannot bring a window forward for the bridge (patch 0075 is not there)")
+            return
+        until = time.monotonic() + _HELPER_SECONDS
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+            try:
+                while (still := wanted()) and time.monotonic() < until:
+                    try:
+                        said, _ = process.communicate(timeout=_LOOK_SECONDS)
+                    except subprocess.TimeoutExpired:
+                        continue
+                    log.info("A new process asked for the window: %s", said.decode("ascii", "replace").strip()[:40])
+                    return
+                log.info("A new process was ended before it had asked for the window: %s",
+                         "it took too long" if still else "the window is no longer wanted")
+            finally:
+                process.kill()  # nothing for one that has ended
+    except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as error:
+        log.info("A new process could not ask for the window: %s", type(error).__name__)
+
+
+_HELPER_SECONDS = 1.0
+_LOOK_SECONDS = 0.01  # between two looks at the window in front and at whether it is still wanted
+_SETTLE_SECONDS = 0.3  # Windows may show a granted window in front a moment after the call
+
+
 class WindowsShow:
     """Restores the app's window if it is minimized and makes it the foreground window (user32, through ctypes).
 
-    Windows lets a process that has not had the last input take the foreground only in some cases; when
-    ``SetForegroundWindow`` is refused, this thread's input is joined to the foreground window's for that one call
-    (``AttachThreadInput``), and parted again. No key or click is sent. ``windows`` lists the top-level windows,
-    front-most first (given for tests, with ``user32`` and ``kernel32``).
+    Windows lets a process that has not had the last input take the foreground only in some cases. When
+    ``SetForegroundWindow`` is refused, ``ask`` has a process that has just started make the call, the same way and
+    with the same program as the driver. Joining the input of the window in front (``AttachThreadInput``) does not
+    do: Windows denies it for a Store app such as Settings or Calculator. No key or click is sent, and nothing is
+    asked when another window came forward since, as the person may have gone there, or once ``wanted`` says no.
+    ``windows`` lists the top-level windows, front-most first (given for tests, as the others are).
     """
 
-    def __init__(self, user32=None, kernel32=None, windows: Callable[[], list[Window]] | None = None):
+    def __init__(self, user32=None, kernel32=None, windows: Callable[[], list[Window]] | None = None,
+                 ask: Callable[[int, int, Wanted], None] = ask_a_new_process,
+                 names_of: Callable[[int], tuple[str, ...]] = names_of_window):
         self._user32 = user32 if user32 is not None else _user32()
         self._kernel32 = kernel32 if kernel32 is not None else _kernel32()
         self._windows = windows if windows is not None else self._listed
+        self._ask = ask
+        self._names_of = names_of
 
-    def __call__(self, name: str, titles: tuple[str, ...] = ()) -> bool:
+    def __call__(self, name: str, titles: tuple[str, ...] = (), wanted: Wanted = lambda: True) -> bool:
         try:
-            window = pick_window(self._windows(), name, titles)
+            window = pick_window(self._windows(), name, titles, self._names_of)
         except (OSError, AttributeError, ValueError, TypeError):
             return False
-        return window is not None and self.bring(window)
+        return window is not None and self.bring(window, wanted)
 
-    def bring(self, window: int) -> bool:
+    def bring(self, window: int, wanted: Wanted = lambda: True) -> bool:
         try:
+            if not wanted():
+                return False
             u = self._user32
+            before = u.GetForegroundWindow() or 0
             if u.IsIconic(window):
                 u.ShowWindow(window, SW_RESTORE)
-            if u.SetForegroundWindow(window) and u.GetForegroundWindow() == window:
+            granted = u.SetForegroundWindow(window)
+            front = self._settled(window, before, wanted) if granted else u.GetForegroundWindow() or 0
+            if front == window:
                 return True
-            front = u.GetForegroundWindow()
-            theirs = u.GetWindowThreadProcessId(front, None) if front else 0
-            mine = self._kernel32.GetCurrentThreadId()
-            joined = bool(theirs) and theirs != mine and bool(u.AttachThreadInput(mine, theirs, True))
-            try:
-                u.BringWindowToTop(window)
-                u.SetForegroundWindow(window)
-            finally:
-                if joined:
-                    u.AttachThreadInput(mine, theirs, False)
-            return u.GetForegroundWindow() == window
+            if before and front and front != before:
+                log.info("Another window came forward, so the task's window stays behind")
+                return False
+            if not wanted():
+                log.info("The task's window is no longer wanted in front, so it is not asked for again")
+                return False
+            self._ask(window, front, wanted)
+            return self._settled(window, front, wanted) == window
         except (OSError, AttributeError, ValueError, TypeError):
             return False
+
+    def _settled(self, window: int, front: int, wanted: Wanted) -> int:
+        """The window in front, once it is ``window`` or one that is not ``front``, after a short wait, or once
+        ``window`` is not wanted."""
+        until = time.monotonic() + _SETTLE_SECONDS
+        while (now := self._user32.GetForegroundWindow() or 0) in (0, front) and now != window:
+            if time.monotonic() >= until or not wanted():
+                break
+            time.sleep(_LOOK_SECONDS)
+        return now
 
     def _listed(self) -> list[Window]:
         import ctypes
@@ -533,8 +619,6 @@ def _declare_show(user32, kernel32) -> None:
         ("IsIconic", wintypes.BOOL, [wintypes.HWND]),
         ("ShowWindow", wintypes.BOOL, [wintypes.HWND, ctypes.c_int]),
         ("SetForegroundWindow", wintypes.BOOL, [wintypes.HWND]),
-        ("BringWindowToTop", wintypes.BOOL, [wintypes.HWND]),
-        ("AttachThreadInput", wintypes.BOOL, [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]),
         ("IsWindowVisible", wintypes.BOOL, [wintypes.HWND]),
         ("GetWindow", wintypes.HWND, [wintypes.HWND, ctypes.c_uint]),
         ("GetWindowTextLengthW", ctypes.c_int, [wintypes.HWND]),
@@ -542,7 +626,6 @@ def _declare_show(user32, kernel32) -> None:
     ):
         getattr(user32, call).restype = restype
         getattr(user32, call).argtypes = argtypes
-    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL

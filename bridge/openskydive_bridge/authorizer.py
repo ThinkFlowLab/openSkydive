@@ -16,7 +16,7 @@ from . import driver_patches
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .chords import RISKY_CHORDS, Pressed, read_keys
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
-from .foreground import Foreground, Shower
+from .foreground import Foreground, Shower, Wanted, while_wanted
 from .messages import Message
 from .gate import (
     Decision,
@@ -36,6 +36,7 @@ from .gate import (
 from .code_apps import Reading
 from .element_labels import ElementLabels, result_text
 from .element_numbers import element_numbers
+from .id_ledger import apps_of
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
@@ -167,6 +168,9 @@ NOT_RUN = {
 # would then be pressed on a menu gone (v8.1 test 12-21: Notes' "删除", asked about twice, the note left).
 MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu closes when the user answers the "
                "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
+MENU_MAY_CLOSE = MENU_CLOSES + " If the menu is closed already, press Escape first."
+_RIGHT_CLICK = re.compile(r"ClickOption\([^()\n]*[\"']right[\"']")
+_AT_A_POINT = re.compile(r"\.click\([^\n]*\bat\s*=")
 WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (their numbers come from the screen's text "
                     "or from an earlier call), and the app shows buttons the user must be asked about. Write each "
                     "element's number in this call, as in app.element(12).click().")
@@ -515,7 +519,9 @@ class Authorizer:
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
+        self.first_task = False  # whether no task came before this one in its conversation; set by the session
         self.app_request = self.app_blocker = ""
+        self._menu_in: set = set()
         self._closed_at = -1
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
@@ -672,6 +678,8 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
+        if asked and _AT_A_POINT.search(code) and not _RIGHT_CLICK.search(code) and self._menu_in & apps_of(code):
+            return MENU_MAY_CLOSE
         if asked and self._labels.in_menu(code, numbers.exact):
             return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
         # A pause while the question is open invalidates the action, even if a
@@ -725,6 +733,8 @@ class Authorizer:
         self._real_keys = False
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
+        if is_input(code):
+            self._menu_in = apps_of(code) if _RIGHT_CLICK.search(code) else set()
         if close is not NO_CLOSE:
             self._closed_at = withdrawn
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
@@ -1052,7 +1062,8 @@ class Authorizer:
                 if why := outcome.refusal(step.code, step.labels):
                     return f"{why} For another control, name the control again in the same step."
                 asking += outcome.asking
-        why = outcome.refusal(code, self._labels.of(code), title)
+        listed = self._labels.as_listed(code)
+        why = outcome.refusal(listed, self._labels.of(listed), title)
         outcome.asking = list(dict.fromkeys(asking + outcome.asking))
         return why
 
@@ -1135,8 +1146,8 @@ class Authorizer:
     async def _show_app(self, code: str) -> None:
         """Bring the app this step binds forward, unless it is the one last brought forward (see the class).
 
-        Paused or stopped while it is brought forward, your app is brought back at once: the step itself is then
-        stopped by ``before_dispatch``."""
+        Paused, stopped or told something new while it is brought forward, nothing more is asked for, and your app is
+        brought back at once where it can be: the step itself is then stopped by ``before_dispatch``."""
         if self._show is None:
             return
         app = self._app_of(code)
@@ -1144,20 +1155,22 @@ class Authorizer:
             return
         held, user_unread = self.holds, self._user_app is None
 
-        def bring() -> tuple[int | None, bool, int | None]:
+        def wanted() -> bool:
+            return self.holds == held and self._arbiter.free and self._confirmations.withdrawals == self._admission[1]
+
+        def bring(wanted: Wanted) -> tuple[int | None, bool, int | None]:
             user = self._front() if user_unread else None  # your app, before the agent brought any forward
-            shown = self._show(*app)
+            shown = self._show(*app, wanted)
             return user, shown, self._front() if shown else None
 
         try:
-            user, shown, left = await asyncio.to_thread(bring)
+            user, shown, left = await while_wanted(bring, wanted)
         except Exception:  # noqa: BLE001 - showing is a courtesy: a failure never stops the step
             log.warning("Bringing the task's app forward failed", exc_info=True)
             user, shown, left = None, False, None
         if user_unread and self._user_app is None:
             self._user_app = user
-        steered = self._confirmations.withdrawals != self._admission[1]
-        if self.holds != held or not self._arbiter.free or steered:
+        if not wanted():
             # The step will not run. Your app comes back as at a Pause: not when your hands paused it (you are at
             # the desk, in the app you chose), and only if the app in front is still the one just brought there.
             if shown and self._arbiter.holder != "user_input":

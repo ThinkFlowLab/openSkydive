@@ -4,7 +4,9 @@ A new instant command gets a line in ``STEPS``: what is said, and what must have
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 SLACK = 3  # px a page's width may differ at the same zoom
 ONE_ZOOM = 1.2  # Chrome's steps near 100 % change the width by less than this
@@ -36,7 +38,9 @@ class Seen:
     window: Window
     ending: str
     model_calls: int
+    said: str  # what the bar says at the end
     others_changed: bool  # another window of the browser shows something else than before
+    moments: tuple[datetime, ...] = ()
 
 
 # (at the start of the run, before the command, after it) -> what is wrong, or ""
@@ -133,8 +137,29 @@ class Step:
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
     keyboard_in: str = ""  # the control of the page Two that gets the keyboard first (instant_pages.CONTROLS)
+    alone: bool = False
+    says: str = ""  # A trailing space marks the prefix of a time or date.
+    calendar: Callable[[datetime], str] | None = None
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
+
+
+def december(now: datetime) -> tuple[str, int]:
+    today = now.date()
+    day = today.replace(month=12, day=24)
+    if day < today:
+        day = day.replace(year=today.year + 1)
+    return day.isoformat(), (day - today).days
+
+
+def days_left(now: datetime) -> str:
+    day, count = december(now)
+    return f"{count} {'day' if count == 1 else 'days'} until {day}."
+
+
+def days_left_zh(now: datetime) -> str:
+    day, count = december(now)
+    return f"距离 {day} 还有 {count} 天。"
 
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
@@ -162,6 +187,17 @@ STEPS = (
     Step("scroll up", scrolls("up")),
     Step("滚动到底部", scrolls("bottom")),
     Step("scroll to the top", scrolls("top")),
+    Step("What is 12 times 7?", nothing, says="84."),
+    Step("80的百分之15是多少", nothing, says="12。"),
+    Step("5 miles in km", nothing, says="8.04672 km."),
+    Step("what time is it?", nothing, says="It is "),
+    Step("what's the date?", nothing, says="Today is "),
+    Step("几点了", nothing, says="现在是 "),
+    Step("今天星期几", nothing, says="今天是 "),
+    Step("what time is it in Tokyo?", nothing, calendar=lambda now: f"Tokyo, {now.astimezone(ZoneInfo('Asia/Tokyo')):%Y-%m-%d %H:%M}."),
+    Step("伦敦现在几点", nothing, calendar=lambda now: f"伦敦，{now.astimezone(ZoneInfo('Europe/London')):%Y-%m-%d %H:%M}。"),
+    Step("how many days until 24 December?", nothing, calendar=days_left),
+    Step("到12月24日还有几天", nothing, calendar=days_left_zh),
     Step("next tab", nothing, mode="dry"),
     Step("next tab and reload", nothing, asks_model=True),
     Step("refresh the page", loads_again),
@@ -218,12 +254,40 @@ def scrolling(platform: str) -> tuple[Step, ...]:
             Step("scroll down", scrolls_a_page("down"), keyboard_in="only an area scrolls"), Step("tab 1", shows("One")))
 
 
+def steps_for(platform: str) -> tuple[Step, ...]:
+    if platform != "linux":
+        return (*scrolling(platform), *STEPS)
+    wheel = {"scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top"}
+    steps = [replace(step, change=nothing, asks_model=True) if step.words in wheel else step for step in STEPS[:-1]]
+    return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
+
+
+def edge_steps(steps: tuple[Step, ...], panel_visible: Callable[[str, str], bool]) -> tuple[Step, ...]:
+    panels = {"show the downloads page": "Downloads", "open the history": "History"}
+
+    def opens(panel: str) -> Change:
+        def change(first: Window, before: Window, now: Window) -> str:
+            return (nothing(first, before, replace(now, front=replace(now.front, focused=before.front.focused)))
+                    or _said(panel_visible(panel, before.front.name), f"Edge did not show {panel}"))
+        return change
+
+    return tuple(replace(step, change=opens(panels[step.words])) if step.words in panels else step for step in steps)
+
+
+def _reply_matches(step: Step, now: Seen) -> bool:
+    if step.calendar:
+        return any(now.said == step.calendar(when) for when in now.moments)
+    return now.said.startswith(step.says) if step.says.endswith(" ") else not step.says or step.says == now.said
+
+
 def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     """What is wrong after ``step``; ``first``: the window as the run began."""
+    correct = _reply_matches(step, now)
     found = [
         _said(now.ending == "done", f"it ended with {now.ending}"),
         step.change(first, before, now.window),
         _said(not now.others_changed, "another window changed"),
+        _said(correct, f"unexpected calendar answer: {now.said!r}" if step.calendar else f"it said {now.said!r}, not {step.says!r}"),
     ]
     if step.asks_model:
         found.append(_said(now.model_calls > 0, "the model was not asked"))

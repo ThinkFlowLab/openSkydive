@@ -100,6 +100,7 @@ class ComputerUseDesktop:
             config = driver_patches.with_driver_python(agent_config(allow_global_input=not background_input()))
             # Which mode the caller is in is not known here, so no other application is named (0, whatever the
             # environment says).
-            env = {**driver_patches.NO_SAVED_METHODS_ENV, **driver_patches.opened_apps_env(False)}
+            env = {**driver_patches.NO_SAVED_METHODS_ENV, **driver_patches.opened_apps_env(False),
+                   driver_patches.UNREAD_PARENT: "1"}
             self._connection = kept(mcp_connection(with_driver_env(config, env).mcp_config()))
         return self._connection

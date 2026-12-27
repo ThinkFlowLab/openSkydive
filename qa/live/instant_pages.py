@@ -3,6 +3,8 @@
 import contextlib
 import http.server
 import json
+import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -164,16 +166,26 @@ def port_in(profile: Path) -> int | None:
     return int(words[0]) if words else None
 
 
+def _test_browser() -> str:
+    if os.environ.get("OPENSKYDIVE_TEST_BROWSER") != "edge":
+        return _find_chrome()
+    edge = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    if not edge.is_file():
+        raise FileNotFoundError(edge)
+    return str(edge)
+
+
 class Browser:
     """Two windows: one that no command is for, and in front of it the one under test."""
 
     def __init__(self, chrome_flags: tuple[str, ...], clock: Clock) -> None:
+        program = _test_browser()
         self._clock = clock
         self._server = _Server(("127.0.0.1", 0), _Pages)
         threading.Thread(target=self._server.serve_forever, name="instant-pages", daemon=True).start()
         self._folder = tempfile.TemporaryDirectory(prefix="openskydive-instant-", ignore_cleanup_errors=True)
         self._profile = Path(self._folder.name)
-        self._chrome = [_find_chrome(), f"--user-data-dir={self._profile}", *FLAGS, *chrome_flags, "--new-window"]
+        self._chrome = [program, f"--user-data-dir={self._profile}", *FLAGS, *chrome_flags, "--new-window"]
         self._process = self._open("--window-position=40,60", "--window-size=700,600", self._url("Other", "localhost"))
         try:
             self._open_pages()
@@ -182,7 +194,7 @@ class Browser:
             raise
 
     def _open_pages(self) -> None:
-        self._devtools = DevTools(self._until(lambda: port_in(self._profile), "Chrome opened no debugging port"))
+        self._devtools = DevTools(self._until(lambda: port_in(self._profile), "The browser opened no debugging port"))
         self._others = self._until(lambda: {look["window"] for look in self._devtools.looks()}, "the first window did not open")
         # Started as a person would: Windows gives the front to a window of a program that was just started.
         self._open("--window-position=200,120", "--window-size=1000,700", *map(self._url, ("Before", "Two", "Three")))
@@ -215,6 +227,13 @@ class Browser:
     def window(self) -> Window:
         return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")
 
+    def panel_visible(self, panel: str, title: str) -> bool:
+        probe = Path(__file__).with_name("edge_panel.ps1")
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(probe), str(self._process.pid), panel],
+                                capture_output=True, text=True, check=True, timeout=ANSWERS_WITHIN_S)
+        owners = result.stdout.splitlines()
+        return len(owners) == 1 and re.match(re.escape(title) + r"(?: and [0-9]+ more pages?)? - ", owners[0]) is not None
+
     def _page_shown(self) -> dict:
         front_id = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
         return next(target for target in self._devtools.targets() if target["id"] == front_id)
@@ -223,7 +242,7 @@ class Browser:
         """Puts the page Two back as it was, away from its top, with this control in use."""
         answer = self._devtools.ask(self._page_shown(), "Runtime.evaluate", {"expression": f"give({json.dumps(control)})"})
         if answer.get("result", {}).get("value") is not True:
-            raise RuntimeError(f"Chrome could not focus {control}: {answer}")
+            raise RuntimeError(f"The browser could not focus {control}: {answer}")
         self._clock.sleep(0.15)  # the browser tells the system what has the keyboard a little later
 
     def extra_rows(self) -> tuple[bool, ...]:
@@ -238,7 +257,7 @@ class Browser:
             self._devtools.ask(page_shown, "Input.dispatchMouseEvent", {"type": kind, "x": 5, "y": 5, "button": "left", "clickCount": 1})
 
         if platform == "darwin":
-            self._until(lambda: self._only_page_windows(before), "Chrome did not close its popup")
+            self._until(lambda: self._only_page_windows(before), "The browser did not close its popup")
 
     def _only_page_windows(self, before: tuple[bool, ...]) -> bool:
         window = instant._mac_front_window(self._process.pid)
@@ -246,6 +265,15 @@ class Browser:
             return False
         _, _, _, count, extra_rows = window
         return count == len(self._others) + 1 and extra_rows in ((), before)
+
+    def close_others(self) -> None:
+        siblings = [page for page in self._devtools.targets()
+                    if self._devtools.ask(page, "Browser.getWindowForTarget", {})["windowId"] in self._others]
+        for target in siblings:
+            with contextlib.suppress(WebSocketException):  # Chrome can close the socket before replying.
+                self._devtools.ask(target, "Page.close", {})
+        closing = {page["id"] for page in siblings}
+        self._until(lambda: closing.isdisjoint(page["id"] for page in self._devtools.targets()), "the other window did not close")
 
     def others(self) -> list[tuple]:
         """What the other windows show, to see that no command reached them."""
