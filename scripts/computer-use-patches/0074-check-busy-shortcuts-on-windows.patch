@@ -1,0 +1,84 @@
+What: check Ctrl+F8 in a Windows app with a responsive or blocked message loop.
+Default behaviour changed: no. The test pauses only its own window.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (this commit lacks DirectedInputClient and DirectedPair)
+Upstream: TODO
+Remove when: the driver tests shortcut delivery to a busy window.
+Test: tests/manual/windows_keyboard_handoff.py
+
+diff --git a/tests/manual/fixtures/KeyboardFocusHandoff.cs b/tests/manual/fixtures/KeyboardFocusHandoff.cs
+index e872336..f1f0d52 100644
+--- a/tests/manual/fixtures/KeyboardFocusHandoff.cs
++++ b/tests/manual/fixtures/KeyboardFocusHandoff.cs
+@@ -111,7 +111,56 @@ namespace ComputerUse.Windows
+                                  neighborAdded = after[1].Length - before[1].Length, before, after });
+             }
++            Shortcut(pairs, w.Native, false);
++            Shortcut(pairs, w.Native, true);
+             return actual;
+         }
+
++        static void Shortcut(DirectedInputChannel pairs, Window target, bool busy)
++        {
++            Focus(original);
++            int whole = 0, plain = 0;
++            KeyEventHandler record = (sender, e) => {
++                if (e.Key != Key.F8) return;
++                if (Keyboard.Modifiers == ModifierKeys.Control) whole++;
++                else plain++;
++                e.Handled = true;
++            };
++            window.Dispatcher.Invoke(new Action(() => window.PreviewKeyDown += record));
++            var input = new DirectedInputClient(pairs.Call, null, target, target);
++            var entered = new ManualResetEventSlim();
++            var resume = new ManualResetEventSlim();
++            bool refused = false;
++            input.Keyboard(new NativeWindowKey { Code = 0x77, Data = 0x420001, Modifiers = QueueModifiers.Control, Accelerator = true }, R());
++            try
++            {
++                if (busy)
++                {
++                    window.Dispatcher.BeginInvoke(new Action(() => {
++                        entered.Set();
++                        if (!resume.Wait(5000)) throw new TimeoutException("The shortcut probe stalled");
++                    }));
++                    if (!entered.Wait(2000)) throw new TimeoutException("The receiver did not stall");
++                }
++                try { input.Press(500, R()); }
++                catch (DirectedNotSent error)
++                {
++                    if (error.Code != "input_unavailable") throw;
++                    refused = true;
++                }
++                if (!refused) input.Up(500, R());
++            }
++            finally
++            {
++                resume.Set();
++                if (!input.Cancel(R())) throw new Exception("The key reservation did not end");
++                window.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
++                    new Action(() => window.PreviewKeyDown -= record));
++                entered.Dispose();
++                resume.Dispose();
++            }
++            if (plain != 0 || refused != busy || whole != (busy ? 0 : 1))
++                throw new Exception(String.Format("busy={0}, refused={1}, Ctrl+F8={2}, plain F8={3}", busy, refused, whole, plain));
++        }
++
+         [STAThread]
+         static int Main(string[] args)
+diff --git a/tests/manual/windows_keyboard_handoff.py b/tests/manual/windows_keyboard_handoff.py
+index 07ba88a..d753c87 100644
+--- a/tests/manual/windows_keyboard_handoff.py
++++ b/tests/manual/windows_keyboard_handoff.py
+@@ -52,5 +52,8 @@ def run(output):
+     report = output / "received.json"
+     subprocess.run([executable, report], timeout=45, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+-    cases = json.loads(report.read_bytes())["cases"]
++    result = json.loads(report.read_bytes())
++    if "error" in result:
++        raise RuntimeError(result["error"])
++    cases = result["cases"]
+     changed_key, stable_key, changed_sequence, stable_sequence = cases
+     assert changed_key["switches"] == 1 and changed_key["dispatch"] == "notDispatched", cases
