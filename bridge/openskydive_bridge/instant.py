@@ -282,8 +282,6 @@ class CachedWindowBinding:
 
 @dataclass(frozen=True)
 class Turn:
-    """A turn of the wheel that waits for a picture of the window: the driver takes a place only in one that a call before gave out."""
-
     wheel: Wheel
     title: Message
     shared_app: str | None  # in Private mode, where the app goes by its name
@@ -318,7 +316,6 @@ class InstantStep:
 
     @property
     def command_title(self) -> str:
-        """What the person asked for, also while this step only looks at the window."""
         return self.title if self.turn is None else self.turn.title
 
     def shown_summary(self, mode: str) -> str:
@@ -678,7 +675,6 @@ def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Sco
 
 def _window_code(command: Shortcut, target: Target, title: str | None, platform: str, shared_app: str | None, cached: tuple[int, int] | None, *,
                  surely: bool, skip_observe: bool) -> str:
-    """The script for one window: the shared app's, the one an earlier command found, or else the one the driver lists."""
     chord, retry = chord_of(command.keys[platform]), platform != "win32"
     if shared_app is not None:
         return _build_one_app_code(shared_app, chord, title)
@@ -707,7 +703,6 @@ def _window_code(command: Shortcut, target: Target, title: str | None, platform:
 
 
 def turn_step(look: InstantStep, seen: Seen) -> InstantStep:
-    """The turn of the wheel that ``look`` was for, at a place in the picture of the window that it got from the driver."""
     turn = look.turn
     assert turn is not None
     app = seen.app_id if turn.shared_app is None else json.dumps(turn.shared_app)
@@ -717,7 +712,6 @@ def turn_step(look: InstantStep, seen: Seen) -> InstantStep:
 
 
 def shown_step(step: InstantStep) -> InstantStep:
-    """The step to show outside Act: the turn of the wheel in place of the look before it. Its script has no place, so that it could not run."""
     if step.turn is None:
         return step
     code = f"computer.app({json.dumps(step.target.app)}).scroll({json.dumps(step.turn.wheel.direction)})"
@@ -725,7 +719,6 @@ def shown_step(step: InstantStep) -> InstantStep:
 
 
 def _looks_first(step: InstantStep, wheel: Wheel, shared_app: str | None) -> InstantStep:
-    """``step`` with its look at the window; ``turn_step`` makes the turn of the wheel from what that finds."""
     look = Message("step.look")
     return replace(step, title=look.worded("查看窗口") if step.cjk else look, turn=Turn(wheel, step.title, shared_app))
 
@@ -823,7 +816,6 @@ def build_step(
 
 
 def _guide_summary(title: Message, way: Way, zh: bool) -> Message:
-    """What the person does to have it without openSkydive."""
     chord = chord_of(way)
     if chord is None:
         message, chinese = Message("done.guideWheel", title=title), f"用鼠标滚轮或触控板可{title}。"
