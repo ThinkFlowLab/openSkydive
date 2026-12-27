@@ -21,6 +21,7 @@ from tests import live_path  # noqa: E402, F401 - makes qa/live importable
 import instant_browser  # noqa: E402
 import instant_pages  # noqa: E402
 from openskydive_bridge import instant  # noqa: E402
+from openskydive_bridge.runs_commands import Apps  # noqa: E402
 from instant_commands import STEPS, Tab, Window, scrolling  # noqa: E402
 from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
@@ -444,3 +445,19 @@ def test_edge_panel_probe_uses_the_test_browser_process(monkeypatch, reply: str,
         assert browser.panel_visible("Downloads", "Three") is visible
     finally:
         browser.close()
+
+
+def test_linux_browser_diagnosis_reports_only_name_matches(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(instant_browser, "_linux_target_reader", lambda: lambda: instant.Target(
+        "brave", 5, "Private title", program="Brave-browser"))
+    monkeypatch.setattr(instant_browser, "LinuxApps", lambda: lambda: Apps(
+        others=frozenset({"brave-browser", "brave", "private title"})))
+    instant_browser.report_selectors()
+    assert capsys.readouterr().out == "Browser match: process=True class=True spaced=False\n"
+
+
+@pytest.mark.parametrize("reader", [None, lambda: None, lambda: instant.Target("brave", 5, "Private title")])
+def test_browser_diagnosis_without_a_window_class(monkeypatch, capsys, reader) -> None:
+    monkeypatch.setattr(instant_browser, "_linux_target_reader", lambda: reader)
+    instant_browser.report_selectors()
+    assert capsys.readouterr().out == "Browser match: no window class\n"
