@@ -745,7 +745,9 @@ def shown_step(step: InstantStep) -> InstantStep:
     return replace(step, title=step.turn.title, code=code, turn=None)
 
 
-def _looks_first(step: InstantStep, wheel: Wheel, shared_app: str | None) -> InstantStep:
+def _with_wheel_look(step: InstantStep, wheel: Way, shared_app: str | None) -> InstantStep:
+    if not isinstance(wheel, Wheel):
+        return step
     look = Message("step.look")
     return replace(step, title=look.worded("查看窗口") if step.cjk else look, turn=Turn(wheel, step.title, shared_app))
 
@@ -838,7 +840,7 @@ def build_step(
         bound_app=None if cached is None else cached[0],
         real_keys=_on_the_keyboard(chord, plat),
     )
-    return _looks_first(step, way, shared_app) if isinstance(way, Wheel) else step
+    return _with_wheel_look(step, way, shared_app)
 
 
 def _guide_summary(title: Message, way: Way, zh: bool) -> Message:
