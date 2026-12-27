@@ -4,7 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests import live_media
+pytest.importorskip("websockets")
+from tests import live_media  # noqa: E402
 
 
 @pytest.mark.asyncio
