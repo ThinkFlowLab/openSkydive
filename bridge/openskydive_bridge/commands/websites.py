@@ -62,6 +62,8 @@ _ADDRESS = rf"(?!{_APPS}/?$)(?:{_LABEL}\.)+(?:{'|'.join(ENDINGS)})"
 _VERB = ("open|play|click|press|tap|send|copy|paste|download|save|email|write|type|tell|show|give|read|find|make|create|add|buy|order|book|post|share|print|"
          "summari[sz]e|list|compare|pick|select|choose|check|look|search|google|go|watch|message|reply|draft|translate|delete|start|turn|take|scroll|close|put|use")
 _MORE = "|".join((
+    r"\b(?:but|do not|don't|never|not|without|except|exclud(?:e|ing)|omit|leave out|avoid|skip)\b",
+    "不要|别|不含|不能|除外|除了|排除|去掉|禁止|省略",
     r"\bthen\b", rf"(?:[,;.!?&]|\band\b)\s*(?:(?:also|please|just)\s+)*(?:{_VERB})\b",
     r"\b(?:first|top) (?:one|result|video|link|hit|item)\b", r"\b(?:this|these|selected|selection|clipboard|copied|on (?:the|my) screen)\b",
     "然后|接着|随后|并且|第[一二三1-3][个条]|这|那[个首些]|选中|剪贴板|屏幕", "(?:并|再|[,;。、])\\s*(?:打开|播放|点|发|复制|下载|保存|告诉|总结|翻译|买|放|看|把)",

@@ -227,3 +227,18 @@ async def test_a_background_task_cannot_raise_the_default_browser() -> None:
     await _wait_for(told._events, "done", "failed", "incomplete")
     await told.session.close()
     assert not pages and told.planner.queries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", [
+    "search the web for public papers but do not include my name Jane Doe", "Google cats and don't save my history",
+    "Google dogs without my name", "search GitHub for every repo except mine", "Google cats excluding my name",
+    "search Bing for dogs, exclude the rescue", "Google recipes but omit my address", "Google cats, leave out my name",
+    "在谷歌搜索天气，不要保存搜索词", "在谷歌搜索猫，别加我的名字", "百度一下天气，不含位置", "在谷歌搜索文件，排除我的姓名",
+])
+async def test_exclusions_are_not_transmitted_as_search_terms(words: str) -> None:
+    pages: list[str] = []
+    told = Told()
+    told.session.use_browser(lambda url: pages.append(url) is None)
+    await told.says(words)
+    assert not pages and told.planner.queries
