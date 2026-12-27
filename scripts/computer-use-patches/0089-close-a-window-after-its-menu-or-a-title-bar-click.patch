@@ -138,7 +138,7 @@ index 62f237e..483ddcd 100644
              {
                  root.Validate();
 diff --git a/os_adapter/windows/Sources/Control/Directed/NativeMenuItem.cs b/os_adapter/windows/Sources/Control/Directed/NativeMenuItem.cs
-index 6eda7f2..b4f6ce2 100644
+index 6eda7f2..7ef206c 100644
 --- a/os_adapter/windows/Sources/Control/Directed/NativeMenuItem.cs
 +++ b/os_adapter/windows/Sources/Control/Directed/NativeMenuItem.cs
 @@ -31,6 +31,7 @@ namespace ComputerUse.Windows
@@ -149,7 +149,7 @@ index 6eda7f2..b4f6ce2 100644
          [DllImport("user32.dll")] internal static extern int GetMenuItemCount(IntPtr menu);
          [DllImport("user32.dll")] static extern bool GetMenuBarInfo(IntPtr h, int kind, int item, ref Bar result);
          [DllImport("user32.dll")] static extern int MenuItemFromPoint(IntPtr h, IntPtr menu, Native.POINT p);
-@@ -52,6 +53,18 @@ namespace ComputerUse.Windows
+@@ -52,6 +53,20 @@ namespace ComputerUse.Windows
              Disabled = (item.State & 3) != 0;
          }
  
@@ -161,8 +161,10 @@ index 6eda7f2..b4f6ce2 100644
 +            if (command == 0xf020) return (style & 0x20000) != 0;
 +            if (command == 0xf030) return (style & 0x10000) != 0;
 +            if (command != 0xf060) return true;
-+            uint state = GetMenuState(GetSystemMenu(window, false), (uint)command, 0);
-+            return state == UInt32.MaxValue || (state & 3) == 0;
++            // A window menu without the command makes the button unavailable
++            // too: its state is then all ones.
++            IntPtr menu = GetSystemMenu(window, false);
++            return menu == IntPtr.Zero || (GetMenuState(menu, (uint)command, 0) & 3) == 0;
 +        }
 +
          static bool Query(IntPtr site, bool top, int index, out Bar result)
@@ -264,10 +266,10 @@ index 522363c..a6b488a 100644
                    PointerFrame.Refresh(0, PointerFrame.Pending) == 0,
 diff --git a/tests/regression/test_windows_close_window.py b/tests/regression/test_windows_close_window.py
 new file mode 100644
-index 0000000..4759ce4
+index 0000000..1fa5cab
 --- /dev/null
 +++ b/tests/regression/test_windows_close_window.py
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,65 @@
 +# coding: utf-8
 +"""Windows close, minimize and maximize in the background, after a menu too, on a desktop nobody sees."""
 +
@@ -323,6 +325,7 @@ index 0000000..4759ce4
 +    "caption": "a click on the title itself is what it was",
 +    "drag": "a drag that starts on a button is refused before anything is sent",
 +    "noclose": "an unavailable close button is refused",
++    "removed": "the same when the window menu has no close command",
 +}
 +
 +
@@ -334,10 +337,10 @@ index 0000000..4759ce4
 +    assert result.read_text(encoding="utf-8") == "", CASES[case]
 diff --git a/tests/regression/windows_fixtures/close_window.cs b/tests/regression/windows_fixtures/close_window.cs
 new file mode 100644
-index 0000000..631e0ac
+index 0000000..e1ecd8b
 --- /dev/null
 +++ b/tests/regression/windows_fixtures/close_window.cs
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,285 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -400,6 +403,7 @@ index 0000000..631e0ac
 +        static extern bool AppendMenuW(IntPtr menu, uint flags, IntPtr id, string text);
 +        [DllImport("user32.dll")] static extern IntPtr GetSystemMenu(IntPtr window, bool revert);
 +        [DllImport("user32.dll")] static extern int EnableMenuItem(IntPtr menu, uint id, uint flags);
++        [DllImport("user32.dll")] static extern bool DeleteMenu(IntPtr menu, uint id, uint flags);
 +        [DllImport("user32.dll")] static extern bool GetMenuBarInfo(IntPtr window, int kind, int item, ref Bar bar);
 +        [DllImport("user32.dll")] static extern int GetMessageW(out Message message, IntPtr window, uint first, uint last);
 +        [DllImport("user32.dll")] static extern bool TranslateMessage(ref Message message);
@@ -427,6 +431,7 @@ index 0000000..631e0ac
 +            var window = CreateWindowExW(shape == "help" ? 0x400 : 0, name, "app", shape == "help" ? 0x00C80000u : style,
 +                                         50, 50, 400, 300, IntPtr.Zero, menu, IntPtr.Zero, IntPtr.Zero);
 +            if (shape == "noclose") EnableMenuItem(GetSystemMenu(window, false), 0xf060, 1);
++            if (shape == "removed") DeleteMenu(GetSystemMenu(window, false), 0xf060, 0);
 +            Native.ShowWindow(window, 5);
 +            Message message;
 +            while (GetMessageW(out message, IntPtr.Zero, 0, 0) > 0)
@@ -489,20 +494,29 @@ index 0000000..631e0ac
 +            ((Action)prepare.Invoke(null, new object[] { record, new Request(CancellationToken.None, 5000) }))();
 +        }
 +
-+        static string Click(Window root, int hit, string kind = "click")
++        static bool FindButton(IntPtr window, int hit, out int x, out int y)
 +        {
 +            Native.RECT bounds;
-+            Native.GetWindowRect(root.Handle, out bounds);
-+            var identity = Wire.Obj("handle", root.Handle.ToInt64().ToString(), "pid", (int)root.Pid, "started", root.Started.ToString());
-+            int y = bounds.Top + 16, last = -1, x = -1;
++            Native.GetWindowRect(window, out bounds);
++            int last = -1;
++            x = -1;
++            y = bounds.Top + 16;
 +            for (int at = bounds.Right - 4; at > bounds.Left; at--)
 +            {
-+                bool inside = NativeClientPoint.FrameHit(root.Handle, new Native.POINT { X = at, Y = y }, 500) == hit;
++                bool inside = NativeClientPoint.FrameHit(window, new Native.POINT { X = at, Y = y }, 500) == hit;
 +                if (inside && last < 0) last = at;
-+                if (!inside && last - at > 10) { x = (last + at) / 2; break; }
++                if (!inside && last - at > 10) { x = (last + at) / 2; return true; }
 +                if (!inside) last = -1;
 +            }
-+            if (x < 0) throw new Exception("no such button: " + hit);
++            return false;
++        }
++
++        static string Click(Window root, int hit, string kind = "click")
++        {
++            int x = -1, y = 0;
++            // A window that was just maximized or restored may still be moving.
++            if (!Until(() => FindButton(root.Handle, hit, out x, out y))) throw new Exception("no such button: " + hit);
++            var identity = Wire.Obj("handle", root.Handle.ToInt64().ToString(), "pid", (int)root.Pid, "started", root.Started.ToString());
 +            var pair = new DirectedPair(Wire.Obj("op", "reserve", "id", "click", "kind", kind, "root", identity, "source", identity,
 +                "expires", NativeDragSession.Uptime + 5000, "press", 0x201, "x", x, "y", y, "frameHit", hit));
 +            var limit = new DirectedDeadline(NativeDragSession.Uptime + 5000, () => true);
@@ -555,6 +569,7 @@ index 0000000..631e0ac
 +            case "help": Click(root, 21); Thread.Sleep(200); Close(root, false); break;
 +            case "drag": Check(Click(root, 20, "drag") == "refused", "a drag began on a button"); Close(root, true); break;
 +            case "noclose":
++            case "removed":
 +                Check(Click(root, 20) == "refused", "an unavailable button was pressed");
 +                Check(!Until(closed, 300), "an unavailable button closed the window");
 +                Close(root, false);
