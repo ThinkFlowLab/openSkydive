@@ -129,7 +129,25 @@ def test_a_driver_that_keeps_to_the_window_passes_everywhere(browser, capsys):
     assert try_all(world.desk) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == f"PASS {browser}, ctrl+a for A, A in front: 1 of 1" and lines[3] == f"PASS {browser}, paste for A, A in front: 20 of 20"
-    assert len(lines) == (25 if browser == "firefox" else 24) and all(line.startswith("PASS") for line in lines)
+    assert len(lines) == (26 if browser == "firefox" else 25) and all(line.startswith("PASS") for line in lines)
+
+
+def test_paste_trials_detect_a_lost_read_only_when_the_clipboard_started_empty() -> None:
+    world = World(fixed)
+    paste = world._paste
+    world._paste = lambda words, window: paste(words, window) if world.board.there else "dispatched"
+    assert try_all(world.desk) == 3
+
+
+@pytest.mark.parametrize("left", ({TEXT: text("zz")}, {NOT_KEPT: b"mark"}))
+def test_empty_clipboard_trial_checks_restoration(left: dict[str, bytes]) -> None:
+    world = World(fixed)
+    world.board.put(THEIRS)
+    trial = next(run for name, _, run in trials("chrome") if "empty clipboard" in name)
+    assert trial(world.desk) == []
+    assert world.board.there == {}
+    world.board.put = lambda contents: Board.put(world.board, contents or left)
+    assert trial(world.desk) == ["the clipboard is not empty"]
 
 
 def test_firefox_alone_gives_keys_to_the_window_used_last():
@@ -159,17 +177,17 @@ def test_each_failure_is_counted_and_three_are_shown(capsys):
     (B_FRONT, "text", lambda world, what: "B", ["before", "the driver says"]),
 ))
 def test_what_an_act_must_do(place, act, gives, wrong):
-    found = try_act(World(gives).desk, place, act)
+    found = try_act(World(gives).desk, place, act, THEIRS)
     assert [each.startswith(start) for each, start in zip(found, wrong, strict=True)] == [True] * len(wrong)
 
 
 def test_a_paste_of_another_text_and_a_clipboard_that_is_not_put_back_are_faults():
     world = World(lambda world, what: "A")
     world._put = lambda receiver, words: world.text.update({receiver: "the person's own"}) or "dispatched"  # noqa: SLF001
-    assert try_act(world.desk, FRONT, "paste") == ["the text is not there: \"the person's own|16-16\""]
+    assert try_act(world.desk, FRONT, "paste", THEIRS) == ["the text is not there: \"the person's own|16-16\""]
     world = World(lambda world, what: "A")
     world.restores = False
-    assert [each[:17] for each in try_act(world.desk, FRONT, "paste")] == ["the clipboard has"]
+    assert [each[:17] for each in try_act(world.desk, FRONT, "paste", THEIRS)] == ["the clipboard has"]
 
 
 def test_the_way_out_that_a_refusal_names_is_tried():
