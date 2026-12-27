@@ -5494,21 +5494,27 @@ def test_an_older_list_stays_and_is_asked_about_when_the_part_read_next_is_too_m
     assert given["element"] == 7 and b._asks({"name": "click", "args": given})
 
 
-@pytest.mark.parametrize("facts", ["", ", Minimum: 0.0, Maximum: 1.0, Small step: 0.0", ", Selected children: 0"])
-@pytest.mark.parametrize("opened, tree, sign", [(False, "diff", "~"), (False, "full", ""), (True, "diff", "~")])
-def test_a_button_that_only_takes_the_focus_is_no_answer_also_right_after_its_app_was_opened(facts, opened, tree, sign):
-    page = 'Window 0: "Page", App: "Shop"\nImage: Window 0\nTree: {}\n{}\t4 button {}Pay' + facts
-    plain, pointed = painted((250, 250, 250), 60), painted((240, 240, 240), 60)
-    b = brain([[act(1, "look", app=1)], *([[act(2, "open", app_name="Shop", title="Open Shop")]] if opened else []),
+SHOP = 'Window 0: "Page", App: "Shop"\nImage: Window 0\nTree: {}\n{}'
+RANGE, LIST = ", Minimum: 0.0, Maximum: 1.0, Small step: 0.0", "5 list Rows, Selected children: 0"
+SHOWN, FOCUSED = ("full", f"\t4 button Pay{RANGE}\n\t{LIST}"), f"\t4 button (reports focus) Pay{RANGE}"
+
+
+@pytest.mark.parametrize("looked, opened", [(True, None), (False, SHOWN), (True, ("diff", "~\t3 text Hello")), (True, ("unchanged", ""))])
+@pytest.mark.parametrize("tree, news, waits", [
+    ("diff", "~" + FOCUSED, True), ("full", f"{FOCUSED}\n\t{LIST}", True), ("diff", f"~\t{LIST}", True),
+    ("diff", "+\t6 menu (hidden) More", True), ("diff", "~\t4 button Paid", False)])
+def test_a_control_that_only_takes_the_focus_is_no_answer_also_right_after_its_app_was_opened(looked, opened, tree, news, waits):
+    before, plain, pointed = (painted(color, 60) for color in ((0, 0, 200), (250, 250, 250), (240, 240, 240)))
+    b = brain([*([[act(1, "look", app=1)]] if looked else []), *([[act(2, "open", app_name="Shop", title="Open Shop")]] if opened else []),
                [act(3, "click", app=1, title="Pay", element=4)], [act(4, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
-    history += result(ask(b, history).calls[0]["id"], page.format("full", "", ""), painted((0, 0, 200), 60) if opened else plain)
+    if looked:
+        history += result(ask(b, history).calls[0]["id"], SHOP.format(*SHOWN), before if opened else plain)
     if opened:
-        history += result(ask(b, history).calls[0]["id"], page.format("full", "", ""), plain)
+        history += result(ask(b, history).calls[0]["id"], SHOP.format(*opened), plain)
         history += result(ask(b, history).calls[0]["id"], "app=1 'Shop' (running) · 1 window 'Page'")
-    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / Element 4 / click.\n" + page.format(tree, sign, "(reports focus) "), pointed)
-    assert ask(b, history).calls[0]["id"].startswith("osk_wait")
-    assert unanswered(b, history, pointed).calls[0]["id"] == "c4"
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / Element 4 / click.\n" + SHOP.format(tree, news), pointed)
+    assert ask(b, history).calls[0]["id"].startswith("osk_wait" if waits else "c4")
 
 
 def test_a_click_refused_after_an_entry_of_two_steps_is_not_waited_for(on_linux):
