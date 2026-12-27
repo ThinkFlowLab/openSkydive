@@ -65,7 +65,7 @@ def number(words: str) -> int | None:
 def stayed(before: Level, wanted: Level, now: Level) -> bool:
     """Whether the output did not take a change. A level that is neither is somebody's own, and what is told."""
     kept_percent = abs(now.percent - before.percent) <= NEAR < abs(now.percent - wanted.percent)
-    return kept_percent or (now.muted == before.muted != wanted.muted)
+    return kept_percent or now.muted != wanted.muted
 
 
 def _louder(heard: re.Match[str], now: Level) -> Level:

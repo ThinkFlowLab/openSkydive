@@ -108,7 +108,7 @@ class Told:
         self.session = Session(self.planner, lambda _: None, confirm=True, confirm_all=self.confirm_all, scope=self.scope, instant=self.instant,
                                driving=Driving(self.desktop, lambda _: None), instant_target=lambda: CHROME)
         if self.sound is not None:
-            self.session.use_output(self.sound)
+            self.session.use_output(lambda: self.sound)
         self.session._emit = self.session._to_the_app(_auto_ack_keys(self.session, self._events))
 
     async def says(self, *requests: str) -> "Told":

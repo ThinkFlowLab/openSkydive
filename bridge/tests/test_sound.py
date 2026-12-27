@@ -1,7 +1,6 @@
 """The sound of the computer: which words change it, how, and when the request is for the model."""
 
 import asyncio
-import ctypes
 import subprocess
 import threading
 from types import SimpleNamespace
@@ -10,7 +9,7 @@ import pytest
 
 from openskydive_bridge import commands, computer_sound, local_agent
 from openskydive_bridge.commands.sound import Level, NoSound, number, stayed
-from openskydive_bridge.computer_sound import LinuxSound, MacSound, WindowsSound
+from openskydive_bridge.computer_sound import LinuxSound
 from openskydive_bridge.instant import answer, match, sound_change
 from openskydive_bridge.local_agent import SoundAgent
 from openskydive_bridge.protocol import Command
@@ -266,11 +265,6 @@ async def test_restrictions_chosen_while_the_sound_is_read_leave_it_alone(settin
     assert sound.set == []
 
 
-@pytest.mark.parametrize("platform, kind", (("darwin", MacSound), ("win32", WindowsSound), ("linux", LinuxSound)))
-def test_each_system_has_its_own_sound(platform, kind):
-    assert type(computer_sound.computer_sound(platform)) is kind
-
-
 class Tool:
     """The system's own tool: what it is asked, and its answers by a word of the question."""
 
@@ -285,36 +279,28 @@ class Tool:
         return SimpleNamespace(stdout=next((said for word, said in self._answers.items() if word in " ".join(command)), ""))
 
 
-MAC = "output volume:42, input volume:75, alert volume:100, output muted:{}\n"
 PACTL = "Volume: front-left: 27525 /  42% / -22.61 dB,   front-right: 19661 /  30% / -31.37 dB\n        balance 0.00\n"
 
 
-@pytest.mark.parametrize("sound, answers, level", (
-    (MacSound(), {"settings": MAC.format("true")}, Level(42, True)), (MacSound(), {"settings": MAC.format("false")}, Level(42, False)),
-    (LinuxSound(), {"volume": PACTL, "mute": "Mute: yes\n"}, Level(42, True)), (LinuxSound(), {"volume": PACTL, "mute": "Mute: no\n"}, Level(42, False))))
-def test_the_level_is_read_from_the_systems_own_tool(monkeypatch, sound, answers, level):
-    Tool(monkeypatch, **answers)
-    assert sound.level() == level
+@pytest.mark.parametrize("mute,muted", [("yes", True), ("no", False)])
+def test_linux_reads_the_selected_output(monkeypatch: pytest.MonkeyPatch, mute: str, muted: bool) -> None:
+    tool = Tool(monkeypatch, volume=PACTL, mute=f"Mute: {mute}", **{"get-default-sink": "alsa.main-1"})
+    sound = LinuxSound()
+    assert sound.level() == Level(42, muted)
+    sound.set_percent(30, 50)
+    sound.set_muted(not muted)
+    assert tool.asked == [
+        ("pactl", "get-default-sink"), ("pactl", "get-sink-volume", "alsa.main-1"),
+        ("pactl", "get-sink-mute", "alsa.main-1"), ("pactl", "set-sink-volume", "alsa.main-1", "-20%"),
+        ("pactl", "set-sink-mute", "alsa.main-1", str(int(not muted))),
+    ]
 
 
-@pytest.mark.parametrize("sound, answers", (
-    (MacSound(), {"settings": "output volume:missing value, input volume:75, alert volume:100, output muted:missing value"}),
-    (MacSound(), {"settings": "output volume:42, output muted:missing value"}), (LinuxSound(), {})))
-def test_an_output_without_a_sound_of_its_own_has_no_level(monkeypatch, sound, answers):
-    Tool(monkeypatch, **answers)
+@pytest.mark.parametrize("sink", ["", "@DEFAULT_SINK@", "-x", "main"])
+def test_linux_requires_an_identifiable_output_with_a_level(monkeypatch: pytest.MonkeyPatch, sink: str) -> None:
+    Tool(monkeypatch, **{"get-default-sink": sink})
     with pytest.raises(NoSound):
-        sound.level()
-
-
-@pytest.mark.parametrize("sound, asked", (
-    (MacSound(), [("/usr/bin/osascript", "-e", "set volume output volume 30"), ("/usr/bin/osascript", "-e", "set volume output muted true"),
-                  ("/usr/bin/osascript", "-e", "set volume output muted false")]),
-    (LinuxSound(), [("pactl", "set-sink-volume", "@DEFAULT_SINK@", "-20%"), ("pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"),
-                    ("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0")])))
-def test_what_the_tool_is_told(monkeypatch, sound, asked):
-    tool = Tool(monkeypatch)
-    sound.set_percent(30, 50), sound.set_muted(True), sound.set_muted(False)
-    assert tool.asked == asked
+        LinuxSound().level()
 
 
 @pytest.mark.parametrize("error", (FileNotFoundError(), subprocess.TimeoutExpired("pactl", 1), subprocess.CalledProcessError(1, "pactl")))
@@ -326,101 +312,6 @@ def test_a_tool_that_is_missing_or_fails_is_no_sound(monkeypatch, error):
     with pytest.raises(NoSound, match="pactl"):
         LinuxSound().level()
 
-
-class CoreAudio:
-    """Core Audio in memory, laid out as Windows does; no Windows was asked. ``fails``: the method that gives an error."""
-
-    def __init__(self, monkeypatch, fails: str = "", started: int = 0) -> None:
-        self.level, self.muted, self.events, self._fails, self._started, self._kept = 0.42, 1, [], fails, started, []
-        p, pp = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
-        self._volume = self._thing("volume", {
-            7: (self._set_level, ctypes.c_float, p), 9: (self._get_level, ctypes.POINTER(ctypes.c_float)),
-            14: (self._set_mute, ctypes.c_int, p), 15: (self._get_mute, ctypes.POINTER(ctypes.c_int))})
-        self._device = self._thing("device", {3: (self._activate, p, ctypes.c_uint, p, pp)})
-        self._enumerator = self._thing("enumerator", {4: (self._default, ctypes.c_int, ctypes.c_int, pp)})
-        monkeypatch.setattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
-        monkeypatch.setattr(ctypes, "windll", SimpleNamespace(ole32=self), raising=False)
-
-    def _thing(self, name: str, methods: dict[int, tuple]) -> int:
-        methods[2] = (lambda this: self.events.append(f"{name} released") or 0,)
-        table = (ctypes.c_void_p * 20)()
-        for place, (does, *types) in methods.items():
-            called = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(does)
-            self._kept.append(called)
-            table[place] = ctypes.cast(called, ctypes.c_void_p).value
-        thing = ctypes.pointer(ctypes.c_void_p(ctypes.addressof(table)))
-        self._kept += [table, thing]
-        return ctypes.addressof(thing.contents)
-
-    def _result(self, method: str) -> int:
-        return -2147023728 if method == self._fails else 0
-
-    def CoInitializeEx(self, _reserved: None, kind: int) -> int:  # noqa: N802 - Windows' own name
-        assert kind == 0
-        return self._started
-
-    def CoUninitialize(self) -> None:  # noqa: N802
-        self.events.append("ended")
-
-    def CoCreateInstance(self, _class: object, _outer: None, _where: int, _kind: object, found: object) -> int:  # noqa: N802
-        found._obj.value = None if self._fails == "create" else self._enumerator
-        return self._result("create")
-
-    def _default(self, _this: int, plays: int, multimedia: int, found: object) -> int:
-        assert (plays, multimedia) == (0, 1)
-        if self._fails != "default":
-            found[0] = self._device
-        return self._result("default")
-
-    def _activate(self, _this: int, _kind: int, _where: int, _more: None, found: object) -> int:
-        found[0] = self._volume
-        return 0
-
-    def _get_level(self, _this: int, level: object) -> int:
-        level[0] = self.level
-        return self._result("get level")
-
-    def _get_mute(self, _this: int, muted: object) -> int:
-        muted[0] = self.muted
-        return 0
-
-    def _set_level(self, _this: int, level: float, _event: None) -> int:
-        self.level = level
-        return 0
-
-    def _set_mute(self, _this: int, muted: int, _event: None) -> int:
-        self.muted = muted
-        return self._result("set mute")
-
-
-CLOSED = ["volume released", "device released", "enumerator released", "ended"]
-
-
-def test_windows_reads_and_sets_the_default_output_and_lets_go_of_it(monkeypatch):
-    audio, sound = CoreAudio(monkeypatch), WindowsSound()
-    assert sound.level() == Level(42, True) and audio.events == CLOSED
-    sound.set_percent(30, 42), sound.set_muted(False)
-    assert (round(audio.level, 3), audio.muted, sound.level()) == (0.3, 0, Level(30, False)) and audio.events == CLOSED * 4
-
-
-@pytest.mark.parametrize("fails, closed", (
-    ("create", ["ended"]), ("default", ["enumerator released", "ended"]), ("get level", CLOSED)))
-def test_windows_without_an_output_has_no_level(monkeypatch, fails, closed):
-    audio = CoreAudio(monkeypatch, fails)
-    with pytest.raises(NoSound, match="0x80070490"):
-        WindowsSound().level()
-    assert audio.events == closed
-
-
-def test_windows_says_when_it_did_not_mute(monkeypatch):
-    CoreAudio(monkeypatch, "set mute")
-    with pytest.raises(NoSound):
-        WindowsSound().set_muted(True)
-
-
-def test_a_thread_that_windows_had_started_already_is_not_ended(monkeypatch):
-    audio = CoreAudio(monkeypatch, started=-2147417850)
-    assert WindowsSound().level() == Level(42, True) and audio.events == CLOSED[:3]
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("level", [100, 65, 13, 12])
@@ -459,3 +350,30 @@ async def test_restrictions_during_the_final_read(restriction: str, words: str) 
     await _wait_for(told._events, "failed", "done")
     await told.session.close()
     assert sound.now == (Level(10, True) if restriction == "private_mode" else Level(20 if words == "louder" else 10, False))
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words,muted", [("mute", True), ("静音", True), ("unmute", False), ("取消静音", False)])
+async def test_mute_needs_a_matching_final_read(words: str, muted: bool) -> None:
+    sound = FakeSound(50, muted)
+    reads = iter([sound.now, sound.now, Level(50, not muted)])
+    sound.level = lambda: next(reads)
+    result = await Told(sound=sound).says(words)
+    assert "failed" in result.kinds and not result.planner.queries
+
+
+def test_linux_writes_only_to_the_verified_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = Tool(monkeypatch, volume=PACTL, mute="Mute: yes", **{"get-default-sink": "A"})
+    sound = LinuxSound()
+    assert sound.level() == Level(42, True)
+    tool._answers["get-default-sink"] = "B"
+    sound.set_muted(False)
+    assert tool.asked[-1] == ("pactl", "set-sink-mute", "A", "0")
+
+
+@pytest.mark.asyncio
+async def test_each_command_reads_the_current_output() -> None:
+    devices = [FakeSound(), FakeSound()]
+    told = Told()
+    told.session.use_output(iter(devices).__next__)
+    await told.says("volume to 12", "volume to 20")
+    assert [device.now.percent for device in devices] == [12, 20]

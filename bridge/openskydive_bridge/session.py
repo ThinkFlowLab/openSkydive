@@ -289,7 +289,7 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
-        self._sound: Sound | None = None
+        self._output: Callable[[], Sound] | None = None
         self._instant_target = instant_target
         self._instant_focus = instant_focus
         self._run_log_folder = run_log_folder
@@ -459,9 +459,9 @@ class Session:
         await self._run_local(command, LocalAgent(deliver))
         return True
 
-    def use_output(self, sound: Sound) -> None:
+    def use_output(self, output: Callable[[], Sound]) -> None:
         if self._answers:
-            self._sound = sound
+            self._output = output
 
     def _output_allowed(self) -> bool:
         return not (self._private or isinstance(self._scope, OneApp) or self._confirm_all)
@@ -473,16 +473,17 @@ class Session:
 
     async def _sound_changed(self, command: Command) -> bool:
         asked = instant_mod.sound_change(command.text, _language_name(command))
-        if asked is None or self._sound is None or not self._output_allowed():
+        if asked is None or self._output is None or not self._output_allowed():
             return False
         change, heard, chinese = asked
         if change.may_mean_the_answer and self._follows_the_model(command):
             return False
-        level = await self._sound_level(self._sound)
+        sound = self._output()
+        level = await self._sound_level(sound)
         if level is None or not self._output_allowed() or change.wants(heard, level) is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, SoundAgent(change, heard, self._sound, self._output_epoch, mode=self._mode, chinese=chinese))
+        await self._run_local(command, SoundAgent(change, heard, sound, self._output_epoch, mode=self._mode, chinese=chinese))
         return True
 
     async def _sound_level(self, sound: Sound) -> Level | None:
