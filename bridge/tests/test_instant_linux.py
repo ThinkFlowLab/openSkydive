@@ -4,11 +4,12 @@ import contextlib
 import io
 import json
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import instant, session as session_mod, x11
+from openskydive_bridge import driver_patches, instant, session as session_mod, x11
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED, NOTHING_SENT, Target, plan
 from openskydive_bridge.kept_names import KeptNames
@@ -339,6 +340,25 @@ def test_linux_uses_the_accessible_browser_name_only_when_the_class_is_missing()
     assert app.sent == [("ctrl+=", 0)]
 
 
+@pytest.fixture
+def class_aware_driver(monkeypatch, tmp_path: Path) -> None:
+    query = tmp_path / "native" / "query"
+    query.mkdir(parents=True)
+    (query / "directory.py").write_text("REVISION = 1\n")
+    monkeypatch.setattr(driver_patches, "_find", lambda package: SimpleNamespace(submodule_search_locations=[str(tmp_path)]))
+    monkeypatch.setattr(driver_patches, "driver_python", lambda: None)
+
+
+@pytest.mark.parametrize("words", ["close this tab", "paste", "next tab"])
+def test_linux_declines_a_suffixed_shortcut_on_a_driver_without_class_checks(words: str, monkeypatch) -> None:
+    monkeypatch.setattr(driver_patches, "_find", lambda package: None)
+    monkeypatch.setattr(driver_patches, "driver_python", lambda: None)
+    target = replace(CHROME, app="brave", program="Brave-browser")
+    assert plan(words, target=target, scope=EveryApp(), platform="linux") is None
+    assert plan(words, target=CHROME, scope=EveryApp(), platform="linux") is not None
+
+
+@pytest.mark.usefixtures("class_aware_driver")
 @pytest.mark.parametrize("process,program", [
     ("brave", "Brave-browser"), ("vivaldi", "vivaldi-stable"),
     ("firefox", "Firefox-developer-edition"), ("brave", "Brave-browser-beta"),
@@ -557,6 +577,7 @@ def test_reused_window_number_of_a_different_process(monkeypatch):
 
 
 @pytest.mark.parametrize("words", ["next tab", "paste", "close this tab", "zoom in"])
+@pytest.mark.usefixtures("class_aware_driver")
 @pytest.mark.parametrize("process,program,alternate", [
     ("chrome", "Google-chrome", "Google Chrome"), ("chromium", "Chromium", "Chromium"),
     ("firefox", "firefox", "Firefox"), ("brave", "Brave-browser", "brave"), ("vivaldi", "vivaldi-stable", "vivaldi"),
