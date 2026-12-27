@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from PIL import Image
+from PIL import Image, features
 from tests.test_local_answers import Told
 
 from openskydive_bridge import computer_capture
@@ -71,7 +71,8 @@ def test_a_withdrawn_permission_cannot_write_the_picture(tmp_path: Path, monkeyp
 
 
 @pytest.mark.parametrize("env", [{}, {"DISPLAY": ":1", "WAYLAND_DISPLAY": "wayland-0"}, {"DISPLAY": ":1", "XDG_SESSION_TYPE": "wayland"}])
-def test_linux_requires_x11(env: dict[str, str]) -> None:
+def test_linux_requires_x11(env: dict[str, str], monkeypatch) -> None:
+    monkeypatch.setattr(features, "check_feature", lambda name: name == "xcb")
     assert capture_for("linux", env) is None
 
 
@@ -119,6 +120,7 @@ def test_x11_uses_the_configured_pictures_directory(tmp_path: Path, monkeypatch)
     monkeypatch.setattr(computer_capture.ImageGrab, "grab", read)
     resolve = Mock(return_value=SimpleNamespace(stdout=f"{pictures}\n"))
     monkeypatch.setattr(computer_capture.subprocess, "run", resolve)
+    monkeypatch.setattr(features, "check_feature", lambda name: name == "xcb")
     capture = capture_for("linux", {"DISPLAY": ":1"})
     assert capture is not None
     with pytest.raises(PermissionError):
@@ -181,7 +183,7 @@ async def test_a_request_about_one_window_goes_to_the_planner() -> None:
 
 def test_a_withdrawn_permission_during_encoding_keeps_the_folder_empty(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(computer_capture.ImageGrab, "grab", lambda all_screens, xdisplay: Image.new("RGB", (4, 3)))
-    allowed = iter([True, True, False])
+    allowed = iter([True, True, True, False])
     with pytest.raises(PermissionError):
         save_screen(tmp_path, datetime(2026, 12, 26), lambda: next(allowed), None)
     assert not list(tmp_path.iterdir())
@@ -193,6 +195,7 @@ def test_local_pictures_fallback_is_only_for_a_missing_xdg_tool(tmp_path: Path, 
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     resolve = Mock(side_effect=FileNotFoundError()) if missing else Mock(return_value=SimpleNamespace(stdout="relative"))
     monkeypatch.setattr(computer_capture.subprocess, "run", resolve)
+    monkeypatch.setattr(features, "check_feature", lambda name: name == "xcb")
     capture = capture_for("linux", {"DISPLAY": ":1"})
     assert capture is not None
     if missing:
@@ -200,3 +203,25 @@ def test_local_pictures_fallback_is_only_for_a_missing_xdg_tool(tmp_path: Path, 
     else:
         with pytest.raises(OSError):
             capture(lambda: True)
+
+
+def test_interruption_when_opening_the_staging_file_prevents_encoding(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(computer_capture.ImageGrab, "grab", lambda all_screens, xdisplay: Image.new("RGB", (4, 3)))
+    opener = Mock(wraps=computer_capture._private)
+    encode = Mock()
+    monkeypatch.setattr(computer_capture, "_private", opener)
+    monkeypatch.setattr(Image.Image, "save", encode)
+    with pytest.raises(PermissionError):
+        save_screen(tmp_path, datetime(2026, 12, 26), lambda: not opener.called, None)
+    encode.assert_not_called()
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_x11_without_xcb_falls_back_to_the_planner(monkeypatch) -> None:
+    monkeypatch.setattr(features, "check_feature", lambda name: False)
+    monkeypatch.setattr(computer_capture.ImageGrab, "grab", lambda **kwargs: pytest.fail("tried an unavailable capture"))
+    told = Told()
+    told.session.use_capture(capture_for("linux", {"DISPLAY": ":1"}))
+    await told.says("take a screenshot")
+    assert told.planner.queries

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from uuid import UUID
 
 if importlib.util.find_spec("PIL"):
-    from PIL import ImageGrab
+    from PIL import ImageGrab, features
 
 Capture = Callable[[Callable[[], bool]], Path]
 _SCREENSHOTS = UUID("B7BEDE81-DF94-4682-A7D8-57A52620B86F").bytes_le
@@ -35,6 +35,7 @@ def save_screen(folder: Path, now: datetime, allowed: Callable[[], bool], displa
         with TemporaryDirectory(dir=folder) as staging:
             pending = Path(staging) / "screen.png"
             with open(pending, "xb", opener=_private) as stream:
+                _check(allowed)
                 picture.save(stream, "PNG")
             _check(allowed)
             target.hardlink_to(pending)
@@ -69,6 +70,8 @@ def capture_for(platform: str, env: Mapping[str, str]) -> Capture | None:
     if platform == "win32":
         folder, display = _windows_folder, None
     elif platform == "linux" and env.get("DISPLAY") and not env.get("WAYLAND_DISPLAY") and env.get("XDG_SESSION_TYPE") != "wayland":
+        if not features.check_feature("xcb"):
+            return None
         folder, display = _linux_folder, env["DISPLAY"]
     else:
         return None
