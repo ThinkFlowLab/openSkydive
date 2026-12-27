@@ -839,16 +839,20 @@ def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
     return _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck)
 
 
+def _linux_alternate(process: str, program: str) -> str:
+    # The input guard checks every possible selector, even when the class lookup succeeds.
+    if program.casefold().startswith(process.casefold() + "-"):
+        return process
+    return program.replace("-", " ").title()
+
+
 def _build_linux_code(target: Target, title: str | None, chord: str | None, command: Shortcut | Aimed) -> str | None:
     """For Linux, whose driver has no list of windows: a read of the app names them, and the keys go to the one with ``title``."""
     if not (target.program and target.program.strip()) or title is None:
         return None
     strict = _requires_linux_focus(chord)
     sent = json.dumps(MARKER_SENT)
-    # The input guard checks every possible selector, even when the class lookup succeeds.
-    process = target.app.strip()
-    suffixed = target.program.casefold().startswith(process.casefold() + "-")
-    accessible = process if suffixed else target.program.replace("-", " ").title()
+    accessible = _linux_alternate(target.app.strip(), target.program)
     root = linux_window_root(title)
     # The input guard treats function parameters as possible app selectors.
     def matching(rows: str) -> str:
