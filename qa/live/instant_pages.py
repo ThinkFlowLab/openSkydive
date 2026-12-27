@@ -4,6 +4,7 @@ import contextlib
 import http.server
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -231,7 +232,7 @@ class Browser:
         result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(probe), str(self._process.pid), panel],
                                 capture_output=True, text=True, check=True, timeout=ANSWERS_WITHIN_S)
         owners = result.stdout.splitlines()
-        return len(owners) == 1 and owners[0].startswith(title + " - ")
+        return len(owners) == 1 and re.match(re.escape(title) + r"(?: and [0-9]+ more pages?)? - ", owners[0]) is not None
 
     def _page_shown(self) -> dict:
         front_id = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
