@@ -65,6 +65,8 @@ class CiJobsTest(unittest.TestCase):
         cases = {
             "docs/using.md": set(),
             "qa/update/macos.sh": set(),
+            "qa/linux-remote-start/typed_commands.py": {"linux-remote-start", "bridge"},
+            "qa/isolated_x11.py": {"linux-remote-start", "bridge", "demo-replay"},
             "qa/update/in_app.py": CORE,
             "bridge/tests/fixtures/driver/README.md": set(),
             "assets/demo/clip.gif": set(),
