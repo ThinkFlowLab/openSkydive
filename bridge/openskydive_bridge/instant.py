@@ -829,20 +829,24 @@ def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
     return _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck)
 
 
-def _linux_alternate(process: str, program: str, chord: str | None) -> str:
+def _linux_names(target: Target, chord: str | None) -> tuple[str, str] | None:
+    program = target.program
+    if not program or not program.strip():
+        return None
     # Several browser channels can share a process name and window title.
-    if chord is not None and program.casefold().startswith(process.casefold() + "-"):
-        return program
-    return program.replace("-", " ").title()
+    if chord is not None and program.casefold().startswith(target.app.strip().casefold() + "-"):
+        return (program, program) if driver_patches.checks_linux_classes() else None
+    return program, program.replace("-", " ").title()
 
 
 def _build_linux_code(target: Target, title: str | None, chord: str | None, command: Shortcut | Aimed) -> str | None:
     """For Linux, whose driver has no list of windows: a read of the app names them, and the keys go to the one with ``title``."""
-    if not (target.program and target.program.strip()) or title is None:
+    names = _linux_names(target, chord)
+    if names is None or title is None:
         return None
     strict = _requires_linux_focus(chord)
     sent = json.dumps(MARKER_SENT)
-    accessible = _linux_alternate(target.app.strip(), target.program, chord)
+    program, accessible = names
     root = linux_window_root(title)
     # The input guard treats function parameters as possible app selectors.
     def matching(rows: str) -> str:
@@ -859,7 +863,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str | None, comm
         "import re",
         "import time",
         f"wanted = {json.dumps(json.dumps(title, ensure_ascii=False), ensure_ascii=False)}",
-        f"called = {json.dumps(target.program, ensure_ascii=False)}", "app = computer.app(called)",
+        f"called = {json.dumps(program, ensure_ascii=False)}", "app = computer.app(called)",
         "def windows():",
         "    try:",
         "        lines = app.read(view='tree', full=True).text.split(chr(10))",
@@ -918,7 +922,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str | None, comm
         "t0 = time.perf_counter()",
         "before, active = windows()",
         *(["if before == {}:", f"    called = {json.dumps(accessible, ensure_ascii=False)}", "    app = computer.app(called)", "    before, active = windows()"]
-          if accessible != target.program else []),
+          if accessible != program else []),
         f"found = {matching('before')}",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "if len(found) != 1 or active.difference(found):",
