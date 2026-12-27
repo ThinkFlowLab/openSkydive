@@ -2,8 +2,8 @@ What: Linux users can select a running app by the name in its desktop entry. The
   entry for every window of the process. A match needs the declared StartupWMClass or evidence that the program
   and window correspond to the entry. The driver retains the translated and original names.
   An accessibility service can report a different name from X11 for the same running process. For example, the
-  accessible name Brave can hide the class Brave-browser. Retain a class with a channel suffix only when all
-  windows of a known process share it. Refuse a name if another running app reports the same X11 key.
+  accessible name Brave can hide the class Brave-browser. Retain a shared class when it adds a suffix to the
+  displayed name or the verified executable name. Refuse a name if another running app reports the same X11 key.
   This includes processes with several window classes and can also block a matching X11 instance name.
   The MCP server receives the desktop locale variables. On a Chinese Ubuntu 24.04 desktop, the language pack
   supplied translations for 98 of 158 entries.
@@ -15,7 +15,7 @@ Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 000
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned driver preserves both Linux names and passes the desktop locale.
-Test: tests/unit_tests/test_linux_running_app_names.py passed 43 cases. Twelve reproduced class collisions.
+Test: tests/unit_tests/test_linux_running_app_names.py passed 46 cases. Twelve reproduced class collisions.
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
 index 9313b2c..4ee8536 100644
@@ -95,7 +95,7 @@ index adeabbd..8ec0239 100644
          server = Server(native_backend, output=output)
          for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
-index 0bdff48..99853da 100644
+index 0bdff48..18e75d3 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 @@ -5,6 +5,7 @@
@@ -122,19 +122,22 @@ index 0bdff48..99853da 100644
  class DirectoryRead(NamedTuple):
      """Application catalogue, window membership, and discovery limitations."""
  
-@@ -114,6 +124,49 @@ class NativeDirectory:
+@@ -114,6 +124,52 @@ class NativeDirectory:
              self.accessibility_gap(error, ctx, notes, detail)
              return [], False
  
 +    @staticmethod
-+    def channel_class(items, display_name):
++    def channel_class(items, display_name, executable):
 +        """A channel suffix shared by the X11 classes of every window in this process."""
 +        window = items[0].window
 +        name = window.app
 +        if not isinstance(name, str) or not name.strip() or len(name) > 4000 or "\x00" in name:
 +            return []
-+        prefix = display_name.casefold() + "-"
-+        if name != name.strip() or not name.casefold().startswith(prefix) or name.casefold() == prefix:
++        names = [display_name, os.path.basename(executable or "")]
++        channel = name.casefold()
++        if name != name.strip() or not any(
++            base and channel.startswith(base.casefold() + "-") and channel != base.casefold() + "-" for base in names
++        ):
 +            return []
 +        for item in items:
 +            other = item.window
@@ -164,7 +167,7 @@ index 0bdff48..99853da 100644
 +            ]
 +            app = applications[app_id]
 +            names = list(entries[0].names) if len(entries) == 1 else []
-+            names.extend(NativeDirectory.channel_class(items, app["displayName"]))
++            names.extend(NativeDirectory.channel_class(items, app["displayName"], executable))
 +            names = [name for name in dict.fromkeys(names) if name != app["displayName"] and len(name) <= 4096]
 +            if names:
 +                app["aliases"] = names
@@ -172,7 +175,7 @@ index 0bdff48..99853da 100644
      def discover(self, ctx, *, include_installations=True, window_summary=False) -> DirectoryRead:
          ax, notes = self.b.ax, []
          windows = self.windows(ctx, notes)
-@@ -191,13 +244,16 @@ class NativeDirectory:
+@@ -191,13 +247,16 @@ class NativeDirectory:
          except self.b.ax.glib.Error as error:
              gap(notes, "Installed application directory unavailable: " + str(error))
              installed = []
@@ -189,7 +192,7 @@ index 0bdff48..99853da 100644
                  identifier_local = self.identity(("installation", record.key))
                  # A retained target remains immutable across catalogue refreshes.
                  self.installations.setdefault(identifier_local, record)
-@@ -213,12 +269,19 @@ class NativeDirectory:
+@@ -213,12 +272,19 @@ class NativeDirectory:
                      path=record.path,
                      identifier=record.identifier,
                  )
@@ -278,10 +281,10 @@ index 268e4f6..6eba6dd 100644
      def validate(self, ctx=None):
 diff --git a/tests/unit_tests/test_linux_running_app_names.py b/tests/unit_tests/test_linux_running_app_names.py
 new file mode 100644
-index 0000000..181aef0
+index 0000000..fa15447
 --- /dev/null
 +++ b/tests/unit_tests/test_linux_running_app_names.py
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,318 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""On Linux a running application also has the names of the installed entry whose program it runs."""
@@ -587,3 +590,16 @@ index 0000000..181aef0
 +def test_unrelated_window_classes_leave_the_application_list_unchanged(monkeypatch, name, group):
 +    directory = accessible_directory(monkeypatch, {7: name}, [window(7, group, group)])
 +    assert "aliases" not in select_application(directory, name)
++
++
++@pytest.mark.parametrize("binary,group", [("brave", "Brave-browser"), ("my-editor", "My-Editor-beta")])
++def test_localized_display_name_preserves_a_shared_executable_channel(monkeypatch, binary, group):
++    monkeypatch.setattr(native_directory, "process_executable", lambda pid, birth: f"/opt/{binary}/{binary}")
++    directory = accessible_directory(monkeypatch, {7: "应用程序"}, [window(7, group, group)])
++    assert select_application(directory, group) == select_application(directory, "应用程序")
++
++
++def test_a_different_executable_cannot_supply_a_browser_alias(monkeypatch):
++    monkeypatch.setattr(native_directory, "process_executable", lambda pid, birth: "/opt/tools/editor")
++    directory = accessible_directory(monkeypatch, {7: "Notes"}, [window(7, "Brave-browser", "Brave-browser")])
++    assert "aliases" not in select_application(directory, "Notes")
