@@ -23,7 +23,7 @@ SHOWN = (
     "standard window", "document", "document web", "web area", "html content", "scroll area", "section", "paragraph", "label", "tab group",
     "tab list", "page tab list", "文本", "静态文本", "标题", "图像", "滚动区", "html 内容",
 )
-FIELDS = ("text field", "text area", "text entry", "textfield", "文本栏", "文本框", "文本区域")
+FIELDS = ("secure text field", "text field", "text area", "text entry", "textfield", "文本栏", "文本框", "文本区域")
 KINDS = {role: kind for kind, roles in PRESSED.items() for role in roles} | dict.fromkeys(SHOWN, "shown") | dict.fromkeys(FIELDS, "other")
 SAID = {
     "button": ("button", "按钮"), "link": ("link", "链接"), "tab": ("tab", "标签页", "选项卡", "标签"), "checkbox": ("checkbox", "check box", "复选框"),
@@ -33,9 +33,10 @@ _WORDS = re.compile(
     rf"(?:[\[(](?P<mark>[ x*-])[\])] )?(?P<role>{'|'.join(sorted(map(re.escape, KINDS), key=len, reverse=True))}|\S+)"
     r"(?= |$)(?: \((?P<states>(?-i:[a-z, -]+))\))?(?: (?P<name>.*))?", re.IGNORECASE | re.DOTALL)
 _ATTRIBUTES = re.compile(
-    r"(?:^|, )(?:Actions|Click|Activate|Control value|Description|Document text|Document|Has popup|Maximum|Minimum|Multiple selection|"
+    r"(?:^|, )(?:Actions|Click|Activate|ID|Help|Landmark|Control value|Description|Document text|Document|Has popup|Maximum|Minimum|Multiple selection|"
     r"Offscreen|Placeholder|Protected|Range value|Secondary Actions|Selected children|Selection required|Shortcut|URL|Value): ",
 )
+_UNAVAILABLE = re.compile(r"(?:^|, )Click: unavailable(?:, |$)")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _OFF = frozenset({"disabled", "reported disabled", "hidden"})
 _DROPPED = re.compile(r"""['"‘’“”«»「」『』.,:;!…·、。()\[\]{}\s]""")
@@ -77,8 +78,11 @@ def _control(number: int, words: str) -> Control | None:
     if len(flags) > 1:
         return None
     on = "on" in flags if flags else None
-    kind, name = KINDS.get(line["role"].casefold(), "other"), _name(line["name"] or "")
-    return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not states & _OFF, on, "selected" in states,
+    rest = line["name"] or ""
+    kind, name = KINDS.get(line["role"].casefold(), "other"), _name(rest)
+    quoted = _QUOTED.match(rest)
+    blocked = _UNAVAILABLE.search(rest, quoted.end() if quoted else 0)
+    return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not (states & _OFF or blocked), on, "selected" in states,
                    kind == "link" and _JUMPS.search(words) is not None)
 
 
@@ -109,16 +113,21 @@ def controls(tree: str) -> Iterator[Control]:
         yield from sorted(read, key=lambda control: control.kind == "other")[:1]
 
 
-def _static(words: str) -> bool:
+def _incomplete(words: str) -> bool:
     line = _WORDS.fullmatch(own_words(words))
-    return line is not None and KINDS.get(line["role"].casefold()) == "shown"
+    if line is None or KINDS.get(line["role"].casefold()) == "shown":
+        return False
+    rest = line["name"] or ""
+    quoted = _QUOTED.match(rest)
+    field = re.compile(r", [A-Z][A-Za-z ()-]*: ").search(rest, quoted.end() if quoted else 0)
+    return len(words) >= MAX_LABEL or field is not None and not _ATTRIBUTES.match(rest, field.start())
 
 
 def is_whole(tree: str) -> bool:
     """Whether the tree has the whole window, with no dialog in front of it. Only then is one match the only one."""
     for labels in tree_labels(tree).values():
         for words in labels:
-            if len(words) >= MAX_LABEL and not _static(words):
+            if _incomplete(words):
                 return False
     said = [line for line in tree.splitlines() if not starts_with_number(line.lstrip("+~ \t"))]
     return bool(_WHOLE.search(tree)) and not any(map(_PARTLY.search, said)) and unusable(window_state(tree)) is None
