@@ -378,3 +378,16 @@ def test_windows_requires_safe_delivery_in_the_other_python(monkeypatch, tmp_pat
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
     assert driver_patches.shortcut_driver_ready() is (revision == 4)
     assert driver_patches._asked(python)["computer_use/native/bring_forward.py"] == ["REVISION = 1"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+@pytest.mark.parametrize("local,remote", [(0, 1), (1, 0), (1, 1)])
+def test_linux_class_checks_must_run_in_both_interpreters(monkeypatch, tmp_path, local: int, remote: int) -> None:
+    here = tmp_path / "here"
+    query = here / "native/query"
+    query.mkdir(parents=True)
+    (query / "directory.py").write_text(f"REVISION = {local}\n")
+    monkeypatch.setattr(driver_patches, "_find", lambda name: SimpleNamespace(submodule_search_locations=[str(here)]))
+    files = {**PATCHED, "computer_use/native/query/directory.py": f"REVISION = {remote}\n"}
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, files))
+    assert driver_patches.checks_linux_classes() is (local == remote == 1)
