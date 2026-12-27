@@ -224,3 +224,12 @@ def test_unavailable_button_with_an_inline_child(caption: str, child: str) -> No
     page = TREES["windows"].replace("304 button New tab [303 region]", f"304 button {caption}, Click: unavailable{child}")
     assert not next(c for c in controls(page) if c.number == 304).enabled
     assert named(page, "Pay", None) is None
+
+
+@pytest.mark.parametrize("field", ["Description: Order", "ID: pay", "Actions: press"])
+@pytest.mark.parametrize("child", ["3 region, Click: unavailable, Description: X", "3 link Now, Secondary Actions: jump"])
+def test_inline_fields_belong_to_the_child(field: str, child: str) -> None:
+    first = f"1 link Pay, {field} [{child}]"
+    link = next(c for c in controls(tree(first)) if c.number == 1)
+    assert link.enabled and not link.jumps
+    assert named(tree(first, "2 link Pay"), "Pay", None) is None

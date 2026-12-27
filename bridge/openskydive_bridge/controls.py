@@ -82,6 +82,8 @@ def _control(number: int, words: str) -> Control | None:
     rest = line["name"] or ""
     kind, name = KINDS.get(line["role"].casefold(), "other"), _name(rest)
     fields = _fields(rest)
+    if start := _ATTRIBUTES.search(fields):
+        fields = own_words(fields[start.start():])
     blocked = _UNAVAILABLE.search(fields)
     return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not (states & _OFF or blocked), on, "selected" in states,
                    kind == "link" and _JUMPS.search(fields) is not None)

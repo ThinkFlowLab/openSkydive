@@ -32,12 +32,6 @@ AX: collected; Image: not requested.
 							19 button View site information, Value: ￼, Secondary Actions: showContextMenu
 								20 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 							21 text field (text-input) Address and search bar, Placeholder: Search Google or type a URL, Value: 127.0.0.1:37859/Two, Secondary Actions: activate, showContextMenu
-							22 static text (hidden) "", Secondary Actions: doDefault, showContextMenu
-							23 static text (hidden) "", Secondary Actions: doDefault, showContextMenu
-							24 button (hidden) Value: ￼, Secondary Actions: showContextMenu
-								25 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							26 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							27 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 							28 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 							29 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
 							30 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
