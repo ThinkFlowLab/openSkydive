@@ -430,8 +430,8 @@ desktop agent still uses its own model and sharing settings.
   (for a model that takes no pictures).
   Audio stays on this machine via the X-ASR model already required below; the transcript goes to
   `/chat/completions`, with what [privacy.md](privacy.md) lists. It is picked in **Settings → Voice** and turned on
-  with the microphone. If you leave it on, it starts with the bar. The panel shows the latest reply as plain text
-  under Local ASR + Chat. Replies over 4,096 characters end with an ellipsis. The reply clears when you start
+  with the microphone. If you leave it on, it starts with the bar. The panel displays the latest answer as plain text under
+  Local ASR + Chat. The server must include the answer with a question or chat intent in the same reply. Replies over 4,096 characters end with an ellipsis. The reply clears when you start
   speaking again, close the panel, turn voice off or switch to Private mode. Only a click can approve a step.
   The same recognizer transcribes speech and checks the words locally. It can miss a mistake in "continue"
   or "yes" to a number read back. A reply may take 20 s.

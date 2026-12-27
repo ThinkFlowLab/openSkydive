@@ -2602,6 +2602,11 @@ class LiveVoice:
         if self.shows_reply and self.provider == "asr-chat":
             self._emit(Event("voice_reply", {"text": text[:4095] + "…" if len(text) > 4096 else text}))
 
+    def _display_answer(self, turn: _Turn) -> None:
+        intent = turn.intent or {}
+        if turn.handled and intent.get("kind") in ("question", "chat") and intent.get("complete") is not False:
+            self._display_reply(self._app_said.get(turn.n, ""))
+
     def _reply_said(self, text: str, any_order: bool) -> None:
         """Words of a reply. Sent in no order (Gemini), the ones for a sentence begun near the app's own voice may be late
         ones of the reply played then: they count as heard before that sentence."""
@@ -2697,7 +2702,7 @@ class LiveVoice:
                         self._waiting.cancel()
                     self._waiting = asyncio.create_task(self._let_go_without_reply(answered))
                 elif answered is self._turn:
-                    self._display_reply(self._app_said.get(answered.n, ""))
+                    self._display_answer(answered)
                     self._show_unsaid_question(answered.unsaid)
                     await self._turn_done()
                 else:

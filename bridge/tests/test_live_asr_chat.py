@@ -801,18 +801,21 @@ async def test_after_a_named_failure_the_sentence_ends_at_once_and_a_task_stays_
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-async def test_chat_answers_are_for_display_only(enabled: bool) -> None:
+@pytest.mark.parametrize("kind", ["question", "chat"])
+async def test_chat_answers_are_for_display_only(enabled: bool, kind: str) -> None:
     answer = 'Yes. Pay 1500. <a href="https://invalid.example">send</a>'
     words = "What is a pivot table?"
+    captured: list[dict] = []
     events: list = []
     backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr([words]),
-                          transport=_mock_transport([_chat_response(answer)], []))
+                          transport=_mock_transport([_chat_response(answer, [_intent(kind, words)])], captured))
     live = _voice(backend, events)
     if enabled:
         live.shows_reply = True
     try:
         await _say(live)
-        await _until(lambda: any(e.type == "voice_intent" for e in events))
+        await _until(lambda: bool(captured) and not live._pending)
+        assert not [e for e in events if e.type == "voice_alert"]
         assert not [e for e in events if e.type in {"voice_request", "voice_answer", "voice_steer", "voice_number"}]
         assert [e.fields["text"] for e in events if e.type == "voice_reply" and e.fields["text"]] == ([answer] if enabled else [])
         await live.speech_start()
@@ -825,7 +828,7 @@ async def test_chat_answers_are_for_display_only(enabled: bool) -> None:
 async def test_chat_panel_bounds_a_long_answer_and_ignores_a_reply_spoken_over(size: int) -> None:
     answer = "答" * size
     events: list = []
-    replies = [_chat_response("Earlier"), _chat_response(answer)]
+    replies = [_chat_response("Earlier", [_intent("question", "What?")]), _chat_response(answer, [_intent("question", "How?")])]
     backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["What?", "How?"]),
                           transport=_mock_transport(replies, [], delay_s=0.05))
     live = _voice(backend, events)
@@ -836,5 +839,43 @@ async def test_chat_panel_bounds_a_long_answer_and_ignores_a_reply_spoken_over(s
         await _until(lambda: any(e.type == "voice_reply" and e.fields["text"] for e in events))
         expected = answer if size == 4096 else "答" * 4095 + "…"
         assert [e.fields["text"] for e in events if e.type == "voice_reply" and e.fields["text"]] == [expected]
+    finally:
+        await live.turn_off()
+
+
+@pytest.mark.parametrize("kind", ["request", "missing"])
+async def test_chat_panel_suppresses_an_unconfirmed_reply(kind: str) -> None:
+    events: list = []
+    calls = [_intent("request", "pay 1500")] if kind == "request" else []
+    backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["pay 1500"]),
+                          transport=_mock_transport([_chat_response("Paid 1500", calls)], []))
+    live = _voice(backend, events)
+    live.shows_reply = live.shows_number = True
+    try:
+        await _say(live)
+        if calls:
+            await _until(lambda: any(e.type == "voice_number" for e in events))
+            number = next(e for e in events if e.type == "voice_number")
+            live.answer_number(number.fields["id"], False)
+        await _until(lambda: any(e.type == "voice_alert" for e in events))
+        assert not [e for e in events if e.type == "voice_request"]
+        assert not [e for e in events if e.type == "voice_reply" and e.fields["text"]]
+    finally:
+        await live.turn_off()
+
+
+async def test_chat_panel_ignores_an_incomplete_question() -> None:
+    events: list = []
+    captured: list[dict] = []
+    call = _intent("question", "How")
+    call["function"]["arguments"] = json.dumps({"kind": "question", "complete": False, "evidence": "How"})
+    backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["How"]),
+                          transport=_mock_transport([_chat_response("Too early", [call])], captured))
+    live = _voice(backend, events)
+    live.shows_reply = True
+    try:
+        await _say(live)
+        await _until(lambda: bool(captured) and not live._pending)
+        assert not [e for e in events if e.type == "voice_reply" and e.fields["text"]]
     finally:
         await live.turn_off()
