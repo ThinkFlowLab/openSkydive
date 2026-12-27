@@ -30,7 +30,7 @@ def _linux_read(seen: str, title: str) -> tuple[str, re.Match[str] | None]:
     if not tree.startswith((f"Window {ref}, App: ", f"Window {ref}: {json.dumps(title, ensure_ascii=False)}, App: ")):
         return "", None
     reports = [line.partition(": ")[2] for line in tree.splitlines() if line.startswith("Reported input window:")]
-    if reports not in ([ref], ["unknown"]):
+    if reports not in ([ref], ["unknown"]) or "\nDetailed observation:" in tree:
         return "", None
     if tree.startswith(f"Window {ref},"):
         root = re.search(r"(?m)^[0-9]+ .*", tree)
