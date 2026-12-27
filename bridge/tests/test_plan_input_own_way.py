@@ -101,6 +101,121 @@ async def test_a_last_click_with_its_check_beside_expect_is_pressed_and_still_ch
     assert desktop.ran == ["Type the sum", "Press equals"] and outcome.finished is finished
 
 
+PRESS_TWO = {"kind": "click", "title": "Press 2", "element": 7, "label": "button Two",
+             "expect": {"kind": "tree_text", "text": "1+2"}}
+TWO = "  7 button Two\n"
+SHOWN_IN_TWO = ("Expression is 1 +", "Display is 2")
+
+
+def pressing(*shows, before=("Expression is 1 +", "Display is 1"), **options) -> Keypad:
+    desktop = Keypad(*shows, extra=TWO, **options)
+    desktop.lines = before
+    return desktop
+
+
+def app(lines: str) -> str:
+    """The tree of a window with these lines, and a button that a step presses."""
+    return f'Window 0: "App", App: "App"; computer.app("App").read(window=0).\nTree: full\n1 window App\n{lines}  7 button Two\n'
+
+
+class Shows(Keypad):
+    """An app of any kind: its whole tree before the click, and after it."""
+
+    def __init__(self, before: str, after: str):
+        super().__init__()
+        self.before, self.after = app(before), app(after)
+
+    def tree(self) -> str:
+        return self.after if self.ran else self.before
+
+
+ELSE = {"kind": "key", "title": "Press Tab", "text": "tab", "window": 0, "expect": {"kind": "none"}}
+
+
+@pytest.mark.parametrize("check", ["1+2", "1 + 2", "Display is 1+2", "Expression is 1 + 2"])
+async def test_a_click_whose_checks_text_the_app_shows_in_two_elements_is_not_waited_for(check):
+    desktop = pressing(SHOWN_IN_TWO, ("Expression is 1 + 2=", "Display is 3"))
+    outcome, waited = await run(desktop, PRESS_TWO | {"expect": {"kind": "tree_text", "text": check}},
+                                EQUALS | {"expect": {"kind": "tree_text", "text": "Display is 3"}})
+    assert outcome.finished and desktop.ran == ["Press 2", "Press equals"] and waited == 0
+
+
+# Windows Calculator, as the driver writes it: a button and its icon stand between the two texts.
+CALCULATOR = ('  14 text "Expression is {} ", Offscreen: true\n  18 button Open history flyout, Visual label: 19, Shortcut: "Alt, I"\n'
+              "  19 text (read-only) \ue81c\n  15 text (heading level 1, clickable, focusable, reports focus) Display is {}\n"
+              "  16 pane {}\n").format
+
+
+@pytest.mark.parametrize("check,before,after", [
+    ("1+2", CALCULATOR("1 +", 1, 1), CALCULATOR("1 +", 2, 2)),
+    ("Display is 12+30", CALCULATOR("12 +", 3, 3), CALCULATOR("12 +", 30, 30)),
+    ("Quantity 2", "  2 text Quantity\n  3 text 1\n", "  2 text Quantity\n  3 text 2\n"),  # a form
+    ("Quantity 2", "  2 text Quantity\n  8 button Less\n  3 text 1\n  9 button More\n",
+     "  2 text Quantity\n  8 button Less\n  3 text 2\n  9 button More\n"),
+    ("Quantity: 2 of 5", "  2 text Quantity:\n  3 text 1\n  4 text of 5\n",
+     "  2 text Quantity:\n  3 text 2\n  4 text of 5\n"),
+    ("Ln 3, Col 1", '  2 text "Ln 2,"\n  3 text Col 1\n', '  2 text "Ln 3,"\n  3 text Col 1\n'),  # a status bar
+    ("Total 1,368", "  2 text Total\n  3 group\n  4 text 5\n", '  2 text Total\n  3 group\n  4 text "1,368"\n'),
+])
+async def test_text_in_elements_that_follow_each_other_is_read_as_one_in_any_app(check, before, after):
+    desktop = Shows(before, after)
+    outcome, waited = await run(desktop, PRESS_TWO | {"expect": {"kind": "tree_text", "text": check}}, ELSE, app="App")
+    assert desktop.ran == ["Press 2", "Press Tab"] and waited == 0, outcome.records
+
+
+@pytest.mark.parametrize("check,before,after", [
+    # a web form
+    ("Name: Bob", "  2 text Name:\n  3 text Email:\n", "  2 text Name:\n  3 text Email: Bob\n"),
+    ("Name: Bob", "  2 text Name:\n  3 text Email:\n  4 text -\n", "  2 text Name:\n  3 text Email:\n  4 text Bob\n"),
+    ("Password changed", "  2 link Forgot password\n  3 text Email\n", "  2 link Forgot password\n  3 text Email changed\n"),
+    ("Quantity 2", "  2 text Quantity\n  3 text 1\n", "  2 text Quantity\n  3 text 22\n"),
+    ("Quantity 2", "  2 text Quantity\n  3 text 1\n", "  2 text Quantity\n  3 text 2.5\n"),
+    ("Quantity 2", "  2 text Quantity\n  3 text 1\n", "  2 text Quantity\n  3 text -2\n"),
+    ("Quantity 2", "  2 text 1\n  3 text Quantity\n", "  2 text 2\n  3 text Quantity\n"),  # the other way round
+    ("Order sent", "  2 text Order\n  3 text not sent\n", "  2 text Order\n  3 text not sent yet\n"),
+    ("Order sent", "  2 text Order\n  3 text sent\n  4 text 1\n", "  2 text Order\n  3 text sent\n  4 text 2\n"),  # before too
+    # Notepad
+    ("Ln 3, Col 1", '  2 text "Ln 2,"\n  3 text Col 1\n', '  2 text "Ln 3,"\n  3 text Col 14\n'),
+    ("notes.txt saved", "  2 tab notes.txt\n  3 text Ln 1\n", "  2 tab notes.txt\n  3 text Not saved\n"),
+    ("notes.txt saved", "  2 tab notes.txt\n  3 text Ln 1\n", "  2 tab old-notes.txt\n  3 text saved\n"),
+    ("Order 2", "  2 text Order\n  3 button 1\n", "  2 text Order\n  3 button 2\n"),  # a button is not what the app shows
+    ("hello world", "  2 document hello\n  3 text 100%\n", "  2 document hello w\n  3 text orld\n"),  # no word is put together
+])
+async def test_texts_that_only_stand_together_are_no_match(check, before, after):
+    desktop = Shows(before, after)
+    outcome, waited = await run(desktop, PRESS_TWO | {"expect": {"kind": "tree_text", "text": check}}, ELSE, app="App")
+    assert desktop.ran == ["Press 2"] and not outcome.complete and waited >= 2.5
+
+
+@pytest.mark.parametrize("check,before,after", [
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 -", "Display is 2")),  # another sign
+    ("1*2", ("Expression is 1 ×", "Display is 1"), ("Expression is 1 ×", "Display is 2")),  # not as written
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is 22")),  # another number
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 21 +", "Display is 2")),
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is 0.2")),  # of another number
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is -2")),
+    ("1+2", ("Expression is -1 +", "Display is -1"), ("Expression is -1 +", "Display is 2")),
+    ("2+2", ("Expression is 3 +", "Display is 3"), ("Expression is 3 +", "Display is 2")),
+    ("1+2+1", ("Expression is 3 +", "Display is 3"), ("Expression is 3 +", "Display is 1")),  # it is not what it shows
+    ("1+2", ("Expression is 1 +", "Display is 2"), ("Expression is 1 +", "Display is 2")),  # the click changed nothing
+    ("Total 1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is 2")),  # it says more
+    ("Saved", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is 2")),
+])
+async def test_a_click_whose_checks_text_does_not_show_still_stops_the_plan(check, before, after):
+    desktop = pressing(after, RESULT, before=before)
+    outcome, waited = await run(desktop, PRESS_TWO | {"expect": {"kind": "tree_text", "text": check}}, EQUALS)
+    assert desktop.ran == ["Press 2"] and not outcome.complete and waited >= 2.5
+
+
+async def test_a_check_shown_in_two_elements_ends_no_task_and_lets_nothing_harmful_follow():
+    outcome, waited = await run(pressing(SHOWN_IN_TWO), PRESS_TWO)
+    assert not outcome.finished and waited >= 2.5
+    for desktop, submit in ((pressing(SHOWN_IN_TWO), click(5, "button Pay now")),
+                            (pressing(SHOWN_IN_TWO, asking=("Press equals",)), EQUALS)):
+        outcome, waited = await run(desktop, PRESS_TWO, submit)
+        assert desktop.ran == ["Press 2"] and not outcome.complete and waited >= 2.5
+
+
 @pytest.mark.parametrize("text,check,lines", [
     ("789+123", "789+", ("Expression is 789 +", "Display is 123")),  # a part of it
     ("123*456", "123×456", TAKEN),  # the model guessed the app's sign
