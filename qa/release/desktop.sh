@@ -13,5 +13,6 @@ case "$RUNNER_OS" in
     export DEMO_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     exec "$@"
     ;;
+  Windows) exec "$@" ;;
   *) echo "Unsupported runner: $RUNNER_OS" >&2; exit 2 ;;
 esac

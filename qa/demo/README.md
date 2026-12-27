@@ -307,7 +307,7 @@ does not import it). The items, pages, seeds, time limits, judging and report ar
 | Desk checks | browser windows open, processes from CIM, idle time from `GetLastInputInfo` | this user's processes from `ps`, idle time from XScreenSaver |
 | Front app | recorded, not brought back | recorded (`xprop`), not brought back |
 | Load | CPU % and the busiest processes, and whether a CI job (`runner.worker`) is running | load average and the busiest processes |
-| `calc` control | Calculator; display "Display is N" in its tree | gnome-calculator, moved to the screen origin (the driver reads a GTK4 window's tree only there); display = the entry's value, "" when cleared |
+| `calc` control | Calculator reports “Display is N”. Classic Windows Calculator (`win32calc`) reports the value under “Result”. | gnome-calculator, moved to the screen origin (the driver reads a GTK4 window's tree only there); display = the entry's value, "" when cleared |
 | `jiuwen+local` | torch on the CPU | torch |
 
 Pass `--bridge-python` (on Windows the venv's python is `Scripts\python.exe`) and set `PYTHONUTF8=1` on Windows.

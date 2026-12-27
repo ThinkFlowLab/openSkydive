@@ -12,7 +12,7 @@ on:
       system:
         description: Desktop to compare
         type: choice
-        options: [linux, macos, all]
+        options: [linux, macos, windows, all]
         default: linux
       items:
         description: Tasks, separated by commas. Empty is all six.
@@ -30,11 +30,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(inputs.system == 'all' && '["linux","macos"]' || inputs.system == 'macos' && '["macos"]' || '["linux"]') }}
-    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-latest' || 'macos-latest' }}
+        system: ${{ fromJSON(inputs.system == 'all' && '["linux","macos","windows"]' || inputs.system == 'macos' && '["macos"]' || inputs.system == 'windows' && '["windows"]' || '["linux"]') }}
+    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-latest' || format('{0}-latest', matrix.system) }}
     defaults:
       run:
         shell: bash
+    env:
+      PYTHONUTF8: "1"
+      BRIDGE_PYTHON: ${{ matrix.system == 'windows' && 'bridge/.venv/Scripts/python.exe' || 'bridge/.venv/bin/python' }}
     environment: release-check
     timeout-minutes: 210
     steps:
@@ -68,7 +71,11 @@ jobs:
           for version in last new; do
             commit="$LAST"; [ "$version" = last ] || commit="$NEW"
             git worktree add -q --detach "$RUNNER_TEMP/$version" "$commit"
-            bash qa/release/desktop.sh "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
+            if [ "$RUNNER_OS" = Windows ]; then
+              pwsh -NoProfile -File "$RUNNER_TEMP/$version/scripts/setup-agent.ps1" -CuDir "$RUNNER_TEMP/$version-driver"
+            else
+              bash qa/release/desktop.sh "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
+            fi
             if [ "$RUNNER_OS" = macOS ]; then
               test -x "$RUNNER_TEMP/$version-driver/os_adapter/macos/.build/parent/computer-use-driver"
             fi
@@ -77,7 +84,7 @@ jobs:
         timeout-minutes: 15
         run: |
           cd "$RUNNER_TEMP/new"
-          bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" bridge/.venv/bin/python -u qa/live/background.py --out "$RUNNER_TEMP/background"
+          bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$RUNNER_TEMP/new/$BRIDGE_PYTHON" -u qa/live/background.py --out "$RUNNER_TEMP/background"
       - name: Compare them
         timeout-minutes: 160 # the artifact still has every run of an unfinished check
         env:
@@ -85,9 +92,9 @@ jobs:
           ITEMS: ${{ inputs.items || 'calc,calc-long,form,export,whiteboard,inbox' }}
         run: |
           [ -n "$OPENROUTER_API_KEY" ] || { echo "::error::The environment release-check has no OPENROUTER_API_KEY"; exit 1; }
-          bash qa/release/desktop.sh "$RUNNER_TEMP/new/bridge/.venv/bin/python" -u qa/release/release_compare.py \
-            --items "$ITEMS" --out "$RUNNER_TEMP/release-check" --last "$LAST" "$RUNNER_TEMP/last/bridge/.venv/bin/python" \
-            --new "$NEW" "$RUNNER_TEMP/new/bridge/.venv/bin/python" --summary "$GITHUB_STEP_SUMMARY"
+          bash qa/release/desktop.sh "$RUNNER_TEMP/new/$BRIDGE_PYTHON" -u qa/release/release_compare.py \
+            --items "$ITEMS" --out "$RUNNER_TEMP/release-check" --last "$LAST" "$RUNNER_TEMP/last/$BRIDGE_PYTHON" \
+            --new "$NEW" "$RUNNER_TEMP/new/$BRIDGE_PYTHON" --summary "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
