@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import code_loop, live_port
+from openskydive_bridge import code_loop, live_port, real_agent
 from openskydive_bridge.first_look import look_code
 from openskydive_bridge.open_first import (CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
                                            UNFINISHED_NOTE, Hints, choose_open, enabled, noted, only_answer,
@@ -1007,6 +1007,69 @@ async def test_an_open_past_the_limit_is_cut_and_the_brain_is_told_the_app_may_s
     assert "15 s" not in content  # not the limit of the model's own calls
     (mark,) = [fields for event, fields in marks if event == "first_look"]
     assert mark["cut"] is True and mark["ok"] is False
+
+
+class SlowToolkit(HangingToolkit):
+    """A driver that opens the window at once and collects its content until the time it was given, or for ever."""
+
+    async def call(self, name, inputs):
+        within = inputs.get(real_agent.READ_WITHIN)
+        if within is None:
+            return await super().call(name, inputs)
+        self.calls.append(inputs)
+        await asyncio.sleep(within / 1000)
+        return SimpleNamespace(success=True, data={"content": self.read}, error=None)
+
+
+def _driver_reads_within(monkeypatch, offers=True):
+    monkeypatch.setattr(real_agent.driver_patches, "offers_read_within", lambda: offers)
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.8)
+    monkeypatch.setattr(real_agent, "READ_RESERVE", 0.4)
+
+
+@pytest.mark.parametrize("listing_s", (0, 0.2))
+async def test_an_opened_window_that_is_slow_to_read_is_given_as_far_as_it_was_read(monkeypatch, listing_s):
+    _driver_reads_within(monkeypatch)
+    words = "打开计算器，算 12*7"
+    toolkit, sent = SlowToolkit(), []
+    lists = toolkit.connection_call
+
+    async def listed(name, inputs):
+        await asyncio.sleep(listing_s)
+        return await lists(name, inputs)
+
+    toolkit.connection = SimpleNamespace(call=listed)
+    agent, marks = _spoken(toolkit, sent, words)
+    brain, session, reset = agent._agent.invoke, agent.session, []
+
+    async def asked(inputs):
+        reset.append((toolkit.resets, agent.session - session))
+        return await brain(inputs)
+
+    agent._agent.invoke = asked
+    await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words)), 5)
+    assert reset == [(0, 0)] and len(sent) == 1  # the driver's worker is the one that read the window
+    (call,) = toolkit.calls
+    assert 0 < call[real_agent.READ_WITHIN] <= 400 - listing_s * 1000  # what the listing left, less the reserve
+    assert real_agent.READ_WITHIN not in str(agent.given)  # the model is shown no argument of the bridge's
+    assert toolkit.read in agent.given[1]["content"] and noted(OPENED_NOTE, "计算器") in agent.given[1]["content"]
+    (mark,) = [fields for event, fields in marks if event == "first_look"]
+    assert mark["ok"] is True and "cut" not in mark
+
+
+async def test_only_the_first_look_and_only_a_driver_that_can_is_told_how_long_to_read(monkeypatch):
+    _driver_reads_within(monkeypatch, offers=False)
+    words = "打开计算器，算 12*7"
+    toolkit, sent = SlowToolkit(), []
+    agent, _ = _spoken(toolkit, sent, words)
+    await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words)), 5)
+    assert real_agent.READ_WITHIN not in toolkit.calls[0] and toolkit.resets == 1  # cut at the limit, as before
+
+    _driver_reads_within(monkeypatch)
+    toolkit = HangingToolkit(hangs=0)
+    agent, _ = _spoken(toolkit, [], words)
+    await toolkit.call("computer_use", {"title": "Read", "code": look_code("计算器"), real_agent.READ_WITHIN: 1})
+    assert real_agent.READ_WITHIN not in toolkit.calls[0]  # the model's own word is dropped
 
 
 async def test_the_listing_counts_toward_the_limit_and_a_pause_does_not(monkeypatch):

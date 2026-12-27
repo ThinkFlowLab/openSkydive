@@ -137,7 +137,7 @@ def _answered(python: str, answer: Future, keep: Mapping[str, list[str]] | None 
 def _ask(python: str) -> Mapping[str, list[str]]:
     wanted = [("computer_use_mcp", marker) for marker, _ in REQUIRED.values()]
     wanted += [("computer_use", ELEMENT_BASELINE[0]), ("computer_use", CLOSED_APPS[0]),
-               ("computer_use", AGREED_PASTE[0]), ("computer_use", SOURCE)]
+               ("computer_use", AGREED_PASTE[0]), ("computer_use", READ_WITHIN[0]), ("computer_use", SOURCE)]
     try:
         found = json.loads(_run(python, _ASK_FILES, json.dumps(wanted)))
         names = [PREFIX, *(f"{package}/{marker}" for package, marker in wanted)]
@@ -208,6 +208,8 @@ REAL_KEYS = ("session/real_keys.py", 1)
 # Patch 0069, the next revision of that file: the bridge says in which calls the driver may press, on the person's
 # keyboard, the keys that a Windows app in front takes no other way.
 FRONT_KEYS = ("session/real_keys.py", 2)
+# Patch 0071: the bridge says how long the reads of its first look may go on collecting on Windows.
+READ_WITHIN = ("session/read_within.py", 1)
 
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
 # off, whatever the environment the bridge starts in says.
@@ -248,6 +250,11 @@ def offers_real_keys() -> bool:
 def offers_front_keys() -> bool:
     """Whether the installed driver has patch 0069, which only a Windows driver acts on."""
     return sys.platform == "win32" and _offers(*FRONT_KEYS)
+
+
+def offers_read_within() -> bool:
+    """Whether the installed driver stops collecting in time (patch 0071), which only a Windows driver acts on."""
+    return sys.platform == "win32" and _offers(*READ_WITHIN)
 
 
 def _offers(marker: str, revision: int) -> bool:

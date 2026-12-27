@@ -70,6 +70,9 @@ BASELINE = "_baseline"
 AGREED_PASTE = "_agreed_paste"
 # The argument that lets the driver press keys on the person's keyboard for a Windows app in front (patch 0069).
 FRONT_KEYS = "_front_keys"
+# The argument that tells the driver how many milliseconds the first look's reads may go on collecting (patch 0071).
+READ_WITHIN = "_read_within"
+READ_RESERVE = 2.0  # seconds of the first look's time kept for checking, writing out and returning what was read
 # Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
 # readback, an open that is the whole request): the call is not marked (patch 0009).
 _FOR_THE_BRIDGE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_the_bridge", default=False)
@@ -85,6 +88,7 @@ class _Preparing:
 
     def __init__(self, left: float):
         self.left = left
+        self.until = time.monotonic() + left
         self.cut = False
 
 
@@ -147,6 +151,7 @@ class RealAgent:
         self._denied = False  # macOS denied the driver a permission in this task
         self._takes_agreed: bool | None = None  # whether the driver has patch 0047
         self._takes_front: bool | None = None  # whether the driver has patch 0069
+        self._takes_read_within: bool | None = None  # whether the driver has patch 0071's limit on collecting
         self._baseline: bool | None = None  # whether the driver keeps what the model saw of each element (patch 0009)
         self._toolkit = None
         # The driver connection made beside the agent's build (``_begin_early``), until the agent has it: what its maker
@@ -568,6 +573,16 @@ class RealAgent:
             self._takes_front = driver_patches.offers_front_keys()
         return {**inputs, FRONT_KEYS: True} if self._takes_front else inputs
 
+    def _with_read_within(self, inputs: Any, preparing: "_Preparing") -> Any:
+        """The first look, saying how long it may collect (patch 0071): a window with much in it then comes back in time
+        with what was read and the driver's note that the rest is unread. Without the word the limit cuts the call, which
+        loses what was read, and the driver's worker with it."""
+        if self._takes_read_within is None:
+            self._takes_read_within = driver_patches.offers_read_within()
+        if not self._takes_read_within:
+            return inputs
+        return {**inputs, READ_WITHIN: max(0, int((preparing.until - READ_RESERVE - time.monotonic()) * 1000))}
+
     def _model_sees(self, code: str) -> bool:
         """Whether what this call of the model's returns goes to the model, as the driver returns it, when the call
         ends: only such a call is marked "model" (patch 0009)."""
@@ -750,9 +765,10 @@ class RealAgent:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
         if isinstance(inputs, dict):
-            # Only the bridge marks a call (patches 0009, 0047 and 0069): one of the model's own is dropped. A step of
-            # run_plan's is not marked: its result goes to the plan, not to the model.
-            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE, FRONT_KEYS, FORGET)}
+            # Only the bridge marks a call (patches 0009, 0047, 0069 and 0071): one of the model's own is dropped. A step
+            # of run_plan's is not marked: its result goes to the plan, not to the model.
+            inputs = {key: value for key, value in inputs.items()
+                      if key not in (BASELINE, AGREED_PASTE, FRONT_KEYS, READ_WITHIN, FORGET)}
             if (not plan_step and not _FOR_THE_BRIDGE.get() and self._marks() and isinstance(code, str)
                     and self._model_sees(code)):
                 inputs[BASELINE] = "model"
@@ -773,10 +789,15 @@ class RealAgent:
         check_step = getattr(self._authorize, "before_dispatch", None)
         preparing = None if plan_step else _PREPARING.get()
         outcome = None
+
+        def marked() -> Any:
+            """The call as it is sent."""
+            asked = self._with_front_keys(self._with_agreed_paste(inputs, code), code)
+            return asked if preparing is None else self._with_read_within(asked, preparing)
+
         try:
             outcome = await self._recorded(inputs, code, lambda: limited(
-                lambda: call(name, self._with_front_keys(self._with_agreed_paste(inputs, code), code)),
-                code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
+                lambda: call(name, marked()), code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                 offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
                 prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))
             if preparing is not None and isinstance(outcome, Cut):

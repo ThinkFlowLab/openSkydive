@@ -24,6 +24,15 @@ What: on Windows a folder or a Settings page opens by a fixed name.
   The new process knew no elements, so a tree that had been read was thrown away: 5 of 6 first reads of the Wi-Fi page
   and 6 of 6 of Calculator had no elements. This happened before this patch too. The process is still replaced when the
   window is there, or when that cannot be told.
+  Opening an app or a place and reading it in one call reads its window once. The driver read the whole window to find
+  the app, dropped that and read the same window again in the same scope, which took as long again. It now answers with
+  the first of the two, if that one is of the exact window and has its elements; the other windows are read as before.
+  An app that is open already was read once before too.
+  A caller can say how long a read may take (computer-use-read-within, in milliseconds, in the call's metadata). The
+  driver then ends its collecting in that time and answers with what it has read, marked as incomplete the way a read
+  past its own budget is, and it leaves out the second pass over the whole tree when too little time is left for one.
+  It is no limit on the call: nothing is cancelled, and the window stays open. Without it a read is as before.
+  openSkydive gives it for the read before the agent's first turn (session/read_within.py says that the driver can).
 Default behaviour changed: yes, for opening an app too: its window is enough, the driver no longer waits for the call,
   and the read that opens it waits for its elements.
 Systems: Windows. The macOS and Linux drivers are unchanged.
@@ -32,8 +41,43 @@ Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver
 Upstream: TODO
 Remove when: the pinned commit opens these places by a name.
 Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs and ShellOpeningTests.cs;
-  tests/unit_tests/test_linux_startup_elements.py for the wait; ReadSubscriptions in IntentTests.cs for the listener
+  tests/unit_tests/test_linux_startup_elements.py for the wait; ReadSubscriptions in IntentTests.cs for the listener;
+  tests/regression/test_opening_reads_a_window_once.py for the single read;
+  tests/unit_tests/test_read_within.py and CollectionTime in IntentTests.cs for the time a read may take
 
+diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+index 2c5ce2bfb16c7165bd67dc388153bc05cf881ae8..f60ca73e8adcd61c5a59d436d22c67fef9d60077 100644
+--- a/computer_use_agent/connection.py
++++ b/computer_use_agent/connection.py
+@@ -229,6 +229,12 @@ class McpConnection:
+             front = arguments.pop("_front_keys")
+             if name == "computer_use" and front is True:
+                 meta["computer-use-front-keys"] = True
++        # So does the time its reads may go on collecting (computer_use.session.read_within).
++        if isinstance(arguments, dict) and "_read_within" in arguments:
++            arguments = dict(arguments)
++            within = arguments.pop("_read_within")
++            if name == "computer_use" and isinstance(within, int):
++                meta["computer-use-read-within"] = within
+         # And what the worker is to forget between calls (interface_adapter.mcp.between_calls), in a request with no code.
+         if isinstance(arguments, dict) and "_forget" in arguments:
+             arguments = dict(arguments)
+diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
+index f510c7682bdcea37b707a547a26021abd315f723..1161787110816264daa14acc821ffd068aa59242 100644
+--- a/computer_use_agent/toolkit.py
++++ b/computer_use_agent/toolkit.py
+@@ -254,8 +254,9 @@ class ComputerUseToolkit:
+                 },
+             )
+             return output
+-        # A host's marks are for the connection only (computer_use.session.element_baseline, agreed_paste and real_keys).
+-        hidden = ("_baseline", "_agreed_paste", "_front_keys")
++        # A host's marks are for the connection only (computer_use.session.element_baseline, agreed_paste, real_keys and
++        # read_within).
++        hidden = ("_baseline", "_agreed_paste", "_front_keys", "_read_within")
+         shown = {key: value for key, value in inputs.items() if key not in hidden} if isinstance(inputs, dict) else inputs
+         self.emit("tool_call", {"name": name, "arguments": shown})
+         pause = self._pause if name == "computer_use" else None
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
 index 9d0bf0735697a7723925abdc7467d857af1d7015..c1152170b843a776f5cc47c42d0be888bda5ce99 100644
 --- a/computer_use_engine/client/computer.py
@@ -56,6 +100,48 @@ index 9d0bf0735697a7723925abdc7467d857af1d7015..c1152170b843a776f5cc47c42d0be888
                      selector != running.application
                      and self._controller.interfaces.windows.application_ended(running.session, running.application)
                  ):
+diff --git a/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py b/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
+index b63371ebf29f9d37784f397dab5232252735499b..785d614333d9e48c5dedc0aa15476a8c6dd766ea 100644
+--- a/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
++++ b/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
+@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
+ 
+ from computer_use.interaction.read.acquisition.facts.model import QUERY, CollectedFacts, FactProfile
+ from computer_use.pipeline import Contract, Pass
++from computer_use.session import read_within
+ from computer_use.session.operations import current_operation_budget
+ 
+ if TYPE_CHECKING:
+@@ -44,6 +45,9 @@ def create(*, reader: NativeReader) -> Callable[[FactProfile, Control], Awaitabl
+                     settling_ms = min(settling_ms, hard_left)
+                 if settling_ms > 0:
+                     options = {**options, "settle_result_rows_ms": settling_ms}
++        collect_ms = read_within.collect_ms()
++        if collect_ms is not None and "nativeReadCollectionTime" in reader.port.capabilities:
++            options = {**options, "collect_ms": collect_ms}
+         reply = await reader.port.nodes(
+             read.token,
+             target,
+diff --git a/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py b/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
+index b9918a1cb41a32cc65e08946a9632f8eb89c1979..61eb499239a8ee108cfa4acb56f0da8a3037f28d 100644
+--- a/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
++++ b/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
+@@ -22,6 +22,7 @@ from computer_use.interaction.read.acquisition.model import (
+     Refresh,
+ )
+ from computer_use.pipeline import Contract, Pass
++from computer_use.session import read_within
+ 
+ if TYPE_CHECKING:
+     from computer_use.pipeline.core import Control
+@@ -80,6 +81,7 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
+                 and window_content_unexposed(components.tree)
+             )
+             and remaining_ms >= 400
++            and read_within.may_read_again()
+         )
+         else False
+     )
 diff --git a/computer_use_engine/interaction/read/app.py b/computer_use_engine/interaction/read/app.py
 index b38d81d06551904ff7bb11786869a3776134572a..2d74900100a59d7867a3a9925eed9995ff22d365 100644
 --- a/computer_use_engine/interaction/read/app.py
@@ -234,6 +320,108 @@ index 79bfdd68842d015733559a5ab1658a5271e290ca..5832fa2ea590dc48f1871dca4d54e243
          and cast("Callable[[], int]", control.remaining)() > READ_AFTER_WAIT_MS
      )
  
+diff --git a/computer_use_engine/interaction/read/views/source.py b/computer_use_engine/interaction/read/views/source.py
+index 3bf54bfee0700c5eeb29ee839eb7b13042960987..141178ba33779c1ecf315391f8693cd4e2ecb371 100644
+--- a/computer_use_engine/interaction/read/views/source.py
++++ b/computer_use_engine/interaction/read/views/source.py
+@@ -33,6 +33,10 @@ class WindowSource:
+     def read_app_root(plan, directory, item, anchor, view):
+         return True
+ 
++    @staticmethod
++    def covers_member(controller, first, directory, item, view):
++        return False
++
+     @staticmethod
+     def use_unselected_members(ui, request):
+         return False
+diff --git a/computer_use_engine/interaction/read/views/window_collection.py b/computer_use_engine/interaction/read/views/window_collection.py
+index 72d728809ac0419fede7d49dfe6eda263a2586ca..8c8bbe3dfb2216321ffafefc89f8dd8fcec28a7d 100644
+--- a/computer_use_engine/interaction/read/views/window_collection.py
++++ b/computer_use_engine/interaction/read/views/window_collection.py
+@@ -332,7 +332,10 @@ async def collect_window_batch(reader, ui, request, directory, first, source, *,
+             and principal_error is None
+             and window_anchor(ui) is None
+             and identity != plan.menu_origin
+-            and source.read_app_root(plan, directory, item, anchor, member_view)
++            and (
++                source.read_app_root(plan, directory, item, anchor, member_view)
++                or source.covers_member(controller, first, directory, item, member_view)
++            )
+         )
+         if initial_app_root:
+             initial = False
+diff --git a/computer_use_engine/interaction/read/views/windows_content.py b/computer_use_engine/interaction/read/views/windows_content.py
+index 39a0055783b7a82b3a9e7a577fca9bf753a518a7..666963ff7fc4564c898fdc28c3c769221cbdc3bb 100644
+--- a/computer_use_engine/interaction/read/views/windows_content.py
++++ b/computer_use_engine/interaction/read/views/windows_content.py
+@@ -11,6 +11,7 @@ from computer_use.diagnostics import local_failure
+ from computer_use.errors import ComputerUseError, format_failure
+ from computer_use.interaction.query.instances.scope import allowed, member_target
+ from computer_use.interaction.read.acquisition.components.support import collect_component
++from computer_use.interaction.read.acquisition.loading import window_content_unexposed
+ from computer_use.interaction.read.model import AppObservation, MenuAppObservation
+ from computer_use.interaction.records import instance_state, window_anchor
+ from computer_use.native.contracts import Binding
+@@ -18,6 +19,7 @@ from computer_use.native.query.directory import select_surface
+ from computer_use.pipeline import Contract, Effect
+ from computer_use.pipeline.core import Node
+ from computer_use.protocol.primitives import frozen
++from computer_use.session.interfaces import WindowIdentity
+ 
+ from .source import WindowSource
+ 
+@@ -119,6 +121,21 @@ class WindowsWindowSource(WindowSource):
+         # tree here would collect owned popups twice and confuse their pixel maps.
+         return False
+ 
++    @staticmethod
++    def covers_member(controller, first, directory, item, view):
++        """Whether opening the application already read this exact window, in the scope a member read would use."""
++        return (
++            view == "tree"
++            and isinstance(first, AppObservation)
++            and first.scope_confirmed
++            and first.tree is not None
++            and not window_content_unexposed(first.tree)
++            and first.directory["session"] == directory["session"]
++            and WindowIdentity(first.target.root_window, first.target.surface, first.target.instance)
++            == WindowIdentity.of(item)
++            and "nativeStrictWindowRead" in controller.transport.capabilities
++        )
++
+     @staticmethod
+     def use_unselected_members(ui, request):
+         return (
+diff --git a/computer_use_engine/native/port.py b/computer_use_engine/native/port.py
+index f700cda1c631b80f76e56e69e4252e293bd337f3..d90a75dda0a4e9e3518d7da56cec2589c71d3caf 100644
+--- a/computer_use_engine/native/port.py
++++ b/computer_use_engine/native/port.py
+@@ -111,6 +111,7 @@ class NativePort(Protocol):
+         focused_element: bool | None = None,
+         strict_window: bool = False,
+         settle_result_rows_ms: int | None = None,
++        collect_ms: int | None = None,
+     ) -> "NativeReadCapture":
+         pass
+ 
+diff --git a/computer_use_engine/native/queries.py b/computer_use_engine/native/queries.py
+index 79a0c7cd0f9c87f31d4ffc784ca3b335ff40d0ee..6a9f3899b4f05e67ca211f36d3e1019cd764abb4 100644
+--- a/computer_use_engine/native/queries.py
++++ b/computer_use_engine/native/queries.py
+@@ -83,6 +83,7 @@ class NativeNodeQuery:
+         strict_window: Windows-only collection restricted to the bound native window.
+         also_nodes: Optional further nodes to start from in the same collection, after the target.
+         settle_result_rows_ms: Optional macOS settling deadline measured from native collection start.
++        collect_ms: Windows-only time after which the collection returns what it has.
+     """
+ 
+     fields: Iterable[str]
+@@ -100,3 +101,4 @@ class NativeNodeQuery:
+     strict_window: bool = False
+     settle_result_rows_ms: int | None = None
+     also_nodes: Iterable[str] = ()
++    collect_ms: int | None = None
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
 index 9aca5b6c06a0041a47dd110bc77f348b26349850..84d75335887cebbb9eb1479d23ffe2fff89830ba 100644
 --- a/computer_use_engine/native/query/closed_apps.py
@@ -270,6 +458,121 @@ index 844aa50cee3ad9bb50bd2ee45df18898268e9b3c..8c87ac4821499dc372351eeedc2e120f
  def window_binding(binding):
      return replace(binding, node=None, capture=None)
  
+diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
+index 4af420ad50f58d403ae653b41e6bc0e747be3e12..4139eefde6823649efe714152797ea0474e0bd95 100644
+--- a/computer_use_engine/native/transport.py
++++ b/computer_use_engine/native/transport.py
+@@ -838,6 +838,7 @@ class ConnectionPort:
+         focused_element=None,
+         strict_window=False,
+         settle_result_rows_ms=None,
++        collect_ms=None,
+     ):
+         """Collect unified observation facts with their separate query scope."""
+ 
+@@ -855,6 +856,7 @@ class ConnectionPort:
+             focused_element=focused_element,
+             strict_window=strict_window,
+             settle_result_rows_ms=settle_result_rows_ms,
++            collect_ms=collect_ms,
+         )
+         payload, _ = await self._nodes_payload(
+             operation, target, request, timeout_ms, decode_response=require_read_engine().open_read_envelope,
+@@ -902,6 +904,10 @@ class ConnectionPort:
+             if "nativeReadSeveralNodes" not in self.capabilities:
+                 raise ValueError("This driver cannot read several nodes in one request")
+             query["alsoNodes"] = list(request.also_nodes)
++        if request.collect_ms is not None:
++            if "nativeReadCollectionTime" not in self.capabilities:
++                raise ValueError("This driver cannot limit the time of a collection")
++            query["collectMs"] = request.collect_ms
+         if (
+             request.settle_result_rows_ms is not None and self.platform == "macos"
+             and "nativeResultRowSettling" in self.capabilities
+diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
+index 570ecf367b6c06205620fd7cdc44643d664d2e2f..fcc468dd500b332c5bf776bc6acfaff01d046342 100644
+--- a/computer_use_engine/protocol/execution.py
++++ b/computer_use_engine/protocol/execution.py
+@@ -543,6 +543,7 @@ _inspect_queries = {
+             primaryFields=array(enum("Text.LineRanges"), min=1, max=1).optional(),
+             strictWindow=boolean().optional(),
+             alsoNodes=array(identity, min=1, max=255).optional(),
++            collectMs=number(integer=True, min=1, max=60000).optional(),
+             poolReadMetadata=enum(True).optional(),
+             poolProperties=enum(True).optional(),
+             maxNodes=number(integer=True, min=1, max=2000),
+diff --git a/computer_use_engine/session/read_within.py b/computer_use_engine/session/read_within.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b444c6ecb2e7126cc38ab376d5ffef7fd692310
+--- /dev/null
++++ b/computer_use_engine/session/read_within.py
+@@ -0,0 +1,66 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""How long the reads of this call may go on collecting, on Windows. Without its host's word: as long as ever.
++
++A host that waits only so long for a call, and then stops the driver's worker, says how long as request metadata. Reads
++then stop collecting in time and give what they have, with the driver's own note that the rest is unread. It is no
++deadline: nothing fails when it passes, and what was read is still checked and returned.
++"""
++
++from __future__ import annotations
++
++import time
++from contextvars import ContextVar
++from typing import Any, Mapping
++
++REVISION = 1
++META_KEY = "computer-use-read-within"  # the request metadata a host gives the milliseconds with
++ARGUMENT = "_read_within"  # how a host gives that to the client, which sends it as metadata, never as an argument
++LEAST_MS = 300  # a collection gets this much even when the time is over: a window's outline is better than nothing
++WHOLE_MS = 2500  # what the driver lets one collection take (NativeRead.cs)
++
++# In the MCP server: when the call being sent to the worker is to stop collecting (time.monotonic).
++CALL_UNTIL: ContextVar[float | None] = ContextVar("computer_use_read_within", default=None)
++
++_until: float | None = None  # in the worker: the same, for the call under way
++
++
++def _valid(ms: object) -> bool:
++    return isinstance(ms, int) and not isinstance(ms, bool) and ms >= 0
++
++
++def until_of(metadata: Mapping[str, Any] | None) -> float | None:
++    ms = (metadata or {}).get(META_KEY)
++    return time.monotonic() + ms / 1000 if _valid(ms) else None
++
++
++def message_fields() -> dict[str, int]:
++    """What the server adds to the message that sends a call to the worker: the time left by then."""
++    until = CALL_UNTIL.get()
++    return {} if until is None else {"readWithin": max(0, int((until - time.monotonic()) * 1000))}
++
++
++def run_started(ms: object) -> None:
++    global _until
++    _until = time.monotonic() + ms / 1000 if _valid(ms) else None
++
++
++def run_ended() -> None:
++    run_started(None)
++
++
++def left_ms() -> int | None:
++    """The time left for collecting; None when the host gave no limit."""
++    return None if _until is None else max(0, int((_until - time.monotonic()) * 1000))
++
++
++def collect_ms() -> int | None:
++    """What the next collection may take."""
++    left = left_ms()
++    return None if left is None else min(WHOLE_MS, max(LEAST_MS, left))
++
++
++def may_read_again() -> bool:
++    """Whether a window that was read may be read a second time, for content that was still loading."""
++    left = left_ms()
++    return left is None or left >= WHOLE_MS
 diff --git a/computer_use_engine/session/windows.py b/computer_use_engine/session/windows.py
 index 8676d165e941045a5003a25d9ff6b01519d5a34b..cd4da90fdd8fb11e9505932427d8339a8a5c4e1f 100644
 --- a/computer_use_engine/session/windows.py
@@ -291,6 +594,110 @@ index 8676d165e941045a5003a25d9ff6b01519d5a34b..cd4da90fdd8fb11e9505932427d8339a
          key = (state.session, selector)
          previous = self._application_selectors.get(key)
          if previous is None or self.application_ended(state.session, previous):
+diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+index ff638d20e9dc5876d84479ecbdc403dfced9a138..808e0a9a9940ca5ebd1077a2816ac87ae36754a4 100644
+--- a/interface_adapter/mcp/runtime.py
++++ b/interface_adapter/mcp/runtime.py
+@@ -1041,10 +1041,11 @@ class Runtime:
+                 acknowledged.add(id(delivery))
+         for state in run["deliveredObservations"]:
+             observation_delivered(state)
+-        from computer_use.session import agreed_paste, element_baseline
++        from computer_use.session import agreed_paste, element_baseline, read_within
+ 
+         element_baseline.run_delivered(error is None and not run["cancellation"].cancelled.is_set())
+         agreed_paste.run_ended()
++        read_within.run_ended()
+         # Host-only failure metadata retains exact pending pixels for delivery feedback.
+         # pylint: disable-next=protected-access
+         pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
+@@ -1336,11 +1337,12 @@ class Runtime:
+         run["cancellation"].track_executor(self.executor)
+         scope = application_activity_scope.set(message.get("activityScope"))
+         token = _runs.set(run)
+-        from computer_use.session import agreed_paste, element_baseline, real_keys  # what this call's reads may set (openSkydive patch 0009)
++        from computer_use.session import agreed_paste, element_baseline, read_within, real_keys  # what this call's reads may set (openSkydive patch 0009)
+ 
+         element_baseline.run_started(message.get("baseline"))
+         agreed_paste.run_started(message.get("agreedPaste"))
+         real_keys.run_started(message.get("realKeys"), message.get("frontKeys"))
++        read_within.run_started(message.get("readWithin"))
+         try:
+             try:
+                 if run["cancellation"].cancelled.is_set():
+diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
+index ba44879ed8a00515f1cba79196a1c5ea43856c93..e4976bb2bd16255d807b6f35269102441c6c941b 100644
+--- a/interface_adapter/mcp/server.py
++++ b/interface_adapter/mcp/server.py
+@@ -16,7 +16,7 @@ from computer_use.diagnostics import SDK_VERSION
+ from computer_use.native.preview import latest_preview_sink
+ from computer_use.protocol.primitives import trim
+ from computer_use.protocol.schema import obj, string
+-from computer_use.session import agreed_paste, element_baseline, real_keys
++from computer_use.session import agreed_paste, element_baseline, read_within, real_keys
+ 
+ from mcp import types
+ from mcp.server.lowlevel import Server
+@@ -157,6 +157,7 @@ class ComputerUseServer:
+             agreed_paste.CALL_TEXT.set(agreed_paste.text_of(metadata))
+             real_keys.CALL_CHORD.set(real_keys.chord_of(metadata))
+             real_keys.CALL_FRONT.set(real_keys.front_of(metadata))
++            read_within.CALL_UNTIL.set(read_within.until_of(metadata))
+             progress_token = metadata.get("progressToken")
+             progress = 0
+ 
+diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
+index 4d07046f183e332434680dbdd8e8c6f998b8c426..4d14fd4228673eec46e7072f085cb5b3bcc8198f 100644
+--- a/interface_adapter/mcp/session.py
++++ b/interface_adapter/mcp/session.py
+@@ -14,7 +14,7 @@ from collections import deque
+ from computer_use.native import driver_exec
+ from computer_use.native.helper_broker import BROKER_ENV, HelperBroker
+ from computer_use.native.preview import is_preview_event
+-from computer_use.session import agreed_paste, element_baseline, real_keys
++from computer_use.session import agreed_paste, element_baseline, read_within, real_keys
+ from computer_use.session.operations import env_milliseconds
+ 
+ from . import between_calls
+@@ -496,6 +496,7 @@ class ExecutionSession:
+                         **element_baseline.message_fields(),
+                         **agreed_paste.message_fields(),
+                         **real_keys.message_fields(),
++                        **read_within.message_fields(),
+                         **between_calls.message_fields(),
+                     ),
+                 )
+diff --git a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
+index d82a1b304dab53983e8904507ee137a6e8fb03fe..6f138d0c17b8004121cce7b6f3f04b965c8a5d0a 100644
+--- a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
++++ b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
+@@ -8,6 +8,13 @@ namespace ComputerUse.Windows
+ {
+     internal static class NativeQuerySchema
+     {
++        // How long one collection may take. A caller that waits less asks for less, and gets what was read by then: the
++        // time only ends the collection, never the request.
++        internal static double CollectMs(Dictionary<string, object> query)
++        {
++            return query.ContainsKey("collectMs") ? Math.Min(2500, Wire.Num(query, "collectMs", 1, 60000, true)) : 2500;
++        }
++
+         static readonly string[] FollowRelations = { "RawViewChildren",
+                                                      "LabeledBy",
+                                                      "Selection.Selection",
+@@ -72,9 +79,11 @@ namespace ComputerUse.Windows
+                 break;
+             case "nodes":
+                 Wire.Keys(query, "kind,fields,maxNodes,maxDepth",
+-                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,poolReadMetadata,poolProperties,alsoNodes");
++                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,poolReadMetadata,poolProperties,alsoNodes,collectMs");
+                 if (query.ContainsKey("strictWindow"))
+                     Wire.Bool(query, "strictWindow");
++                if (query.ContainsKey("collectMs"))
++                    CollectMs(query);
+                 if (query.ContainsKey("poolReadMetadata"))
+                     Wire.Bool(query, "poolReadMetadata");
+                 if (query.ContainsKey("poolProperties"))
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
 index 3c2802db4f81554fd90645bb3c9e4b38df2d5647..1f28def0a6454aa6eb852948d2841322d6e55c2b 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
@@ -304,8 +711,21 @@ index 3c2802db4f81554fd90645bb3c9e4b38df2d5647..1f28def0a6454aa6eb852948d2841322
          {
              var found = new List<IntPtr>();
              // Window classes are readable for every process, so an elevated
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 7912953c1d8a81deeeabd949a295b559f79dfe1c..8ef2adce6c1d11ff11d456b40339628ff84de57d 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -1820,7 +1820,7 @@ namespace ComputerUse.Windows
+         public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
+         {
+             request = r;
+-            until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + 2500));
++            until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + NativeQuerySchema.CollectMs(query)));
+             string kind = Wire.Str(query, "kind");
+             if (kind == "nodes" && Wire.Now >= until)
+                 throw new Failure("observation_unavailable",
 diff --git a/os_adapter/windows/Sources/Read/NativeReadEvents.cs b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
-index b97174c0d09e64f65e124ec7af3d9556449f113d..40a95cb67096472cc09f34cea10c05c95bf4bc39 100644
+index b97174c0d09e64f65e124ec7af3d9556449f113d..ac479843967733daa47242eba3ca56cb0e3deb3e 100644
 --- a/os_adapter/windows/Sources/Read/NativeReadEvents.cs
 +++ b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
 @@ -119,6 +119,7 @@ namespace ComputerUse.Windows
@@ -324,69 +744,87 @@ index b97174c0d09e64f65e124ec7af3d9556449f113d..40a95cb67096472cc09f34cea10c05c9
                  client = UiaClient.Current;
                  using (UiaClient.TransactionBudget(300))
                  {
-@@ -222,6 +224,7 @@ namespace ComputerUse.Windows
+@@ -222,58 +224,24 @@ namespace ComputerUse.Windows
              // Its CCW retains the managed object for as long as COM needs it.
              var old = listener;
              old.Stop();
-+            bool failed = false;
++            var removals = new List<Action>();
++            if (text)
++                removals.Add(() => client.RemoveAutomationEventHandler(20015, root, old));
++            if (selection)
++                removals.Add(() => client.RemoveAutomationEventHandler(20014, root, old));
++            if (properties)
++                removals.Add(() => client.RemovePropertyChangedEventHandler(root, old));
++            if (structure)
++                removals.Add(() => client.RemoveStructureChangedEventHandler(root, old));
              try
              {
-                 using (UiaClient.TransactionBudget(300))
-@@ -233,7 +236,7 @@ namespace ComputerUse.Windows
-                         }
-                         catch
-                         {
+-                using (UiaClient.TransactionBudget(300))
+-                {
+-                    if (text)
+-                        try
+-                        {
+-                            client.RemoveAutomationEventHandler(20015, root, old);
+-                        }
+-                        catch
+-                        {
 -                            removalFailed = true;
-+                            failed = true;
-                         }
- 
-                     if (selection)
-@@ -243,7 +246,7 @@ namespace ComputerUse.Windows
-                         }
-                         catch
-                         {
+-                        }
+-
+-                    if (selection)
+-                        try
+-                        {
+-                            client.RemoveAutomationEventHandler(20014, root, old);
+-                        }
+-                        catch
+-                        {
 -                            removalFailed = true;
-+                            failed = true;
-                         }
- 
-                     if (properties)
-@@ -253,7 +256,7 @@ namespace ComputerUse.Windows
-                         }
-                         catch
-                         {
+-                        }
+-
+-                    if (properties)
+-                        try
+-                        {
+-                            client.RemovePropertyChangedEventHandler(root, old);
+-                        }
+-                        catch
+-                        {
 -                            removalFailed = true;
-+                            failed = true;
-                         }
- 
-                     if (structure)
-@@ -263,17 +266,20 @@ namespace ComputerUse.Windows
-                         }
-                         catch
-                         {
+-                        }
+-
+-                    if (structure)
+-                        try
+-                        {
+-                            client.RemoveStructureChangedEventHandler(root, old);
+-                        }
+-                        catch
+-                        {
 -                            removalFailed = true;
-+                            failed = true;
-                         }
-                 }
-             }
-             catch
-             {
+-                        }
+-                }
+-            }
+-            catch
+-            {
 -                removalFailed = true;
-+                failed = true;
++                if (NativeListenerRemoval.Run(() => UiaClient.TransactionBudget(300), removals, watched.Native.Validate))
++                    removalFailed = true;
              }
              finally
              {
-+                if (failed && NativeListenerRemoval.NeedsNewWorker(watched.Native.Validate))
-+                    removalFailed = true;
                  listener = null;
 +                watched = null;
                  root = null;
                  client = null;
                  structure = properties = text = selection = false;
 diff --git a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
-index 268a06ec40a0755a76b8e45a285dd4bb70ea0b3c..b8075785688a2951e14744717648880249ee34e2 100644
+index 268a06ec40a0755a76b8e45a285dd4bb70ea0b3c..ad8732d718e3edc2044eb0f6ccce8b8485bc0cb8 100644
 --- a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
 +++ b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
-@@ -5,6 +5,29 @@ using System.Threading;
+@@ -1,10 +1,58 @@
+ // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+ using System;
++using System.Collections.Generic;
+ using System.Threading;
  
  namespace ComputerUse.Windows
  {
@@ -395,7 +833,31 @@ index 268a06ec40a0755a76b8e45a285dd4bb70ea0b3c..b8075785688a2951e147447176488802
 +    // stays: a new one would drop every element reference read so far.
 +    internal static class NativeListenerRemoval
 +    {
-+        internal static bool NeedsNewWorker(Action requireWindow)
++        // Every removal is tried. True when one failed and the window may still be there.
++        internal static bool Run(Func<IDisposable> limit, IEnumerable<Action> removals, Action requireWindow)
++        {
++            bool failed = false;
++            try
++            {
++                using (limit())
++                    foreach (var remove in removals)
++                        try
++                        {
++                            remove();
++                        }
++                        catch
++                        {
++                            failed = true;
++                        }
++            }
++            catch
++            {
++                failed = true;
++            }
++            return failed && NeedsNewWorker(requireWindow);
++        }
++
++        static bool NeedsNewWorker(Action requireWindow)
 +        {
 +            try
 +            {
@@ -416,6 +878,18 @@ index 268a06ec40a0755a76b8e45a285dd4bb70ea0b3c..b8075785688a2951e147447176488802
      // UIA requires serial registration/removal on one MTA. Removing an event
      // handler can outlive the entire tree read, even with a transaction timeout.
      // Keep only the newest request. A cold or switching listener has no token,
+diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+index 8a3879946c8ab8cd5fa30b088e09b4a6ab2d8c3f..0ad27b164bd70c2a6831d568e1e0a106932bc96f 100644
+--- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
++++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+@@ -21,6 +21,7 @@ namespace ComputerUse.Windows
+                                                       "nativeReadMetadataPoolV1",
+                                                       "nativePropertyPoolV1",
+                                                       "nativeReadSeveralNodes",
++                                                      "nativeReadCollectionTime",
+                                                       "nativeRelations",
+                                                       "nativeNodePages",
+                                                       "nativeNodeDepthBudget",
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 index 2c3494cba695334842c20923d0c49295417ca5f3..e6411a9096db467a68423626c718571fd3477d52 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
@@ -1005,22 +1479,46 @@ index 0000000000000000000000000000000000000000..1d5a26c3bf65ffcea37b6bba743e7527
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index cf8970178f0572ee72813c274e46a0ba34d7d7f8..297575c0da5bf10fb216d6aef639dbd8e2c35b14 100644
+index cf8970178f0572ee72813c274e46a0ba34d7d7f8..adcf84f3d8137fdf057aa33af1d865cb7be36929 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -138,6 +138,11 @@ namespace ComputerUse.Windows
+@@ -138,6 +138,35 @@ namespace ComputerUse.Windows
                  Require(threads.Count == 1 && !threads.Contains(Thread.CurrentThread.ManagedThreadId),
                          "UIA subscription lifecycle escaped its single worker");
              }
-+            Require(!NativeListenerRemoval.NeedsNewWorker(() => { throw new NativeWindowEnded("closed"); }),
-+                    "a closed window replaced the read worker");
-+            Require(NativeListenerRemoval.NeedsNewWorker(() => { }) &&
-+                    NativeListenerRemoval.NeedsNewWorker(() => { throw new Failure("observation_incomplete", "unknown"); }),
++            ListenerRemovals();
++            CollectionTime();
++        }
++
++        static void CollectionTime()
++        {
++            // A caller may only shorten a collection.
++            Func<object, double> asked = value => NativeQuerySchema.CollectMs(
++                value == null ? new Dictionary<string, object>()
++                              : new Dictionary<string, object> { { "collectMs", value } });
++            Require(asked(null) == 2500 && asked(700) == 700 && asked(9000) == 2500, "wrong collection time");
++        }
++
++        static void ListenerRemovals()
++        {
++            Action works = () => { }, fails = () => { throw new InvalidOperationException("not removed"); };
++            Action open = works, closed = () => { throw new NativeWindowEnded("closed"); };
++            Action unknown = () => { throw new Failure("observation_incomplete", "unknown"); };
++            Func<IDisposable> limit = () => new ManualResetEvent(false);
++            Require(NativeListenerRemoval.Run(limit, new[] { fails }, open) &&
++                    NativeListenerRemoval.Run(limit, new[] { fails }, unknown) &&
++                    NativeListenerRemoval.Run(() => { throw new InvalidOperationException("no client"); }, new[] { works }, open),
 +                    "a listener left on a window that may still be there kept the read worker");
++            Require(!NativeListenerRemoval.Run(limit, new[] { fails }, closed), "a closed window replaced the read worker");
++            int removed = 0, asked = 0;
++            Require(NativeListenerRemoval.Run(limit, new Action[] { fails, () => removed++, fails, () => removed++ }, open) &&
++                    removed == 2, "one listener that was not removed kept the others");
++            Require(!NativeListenerRemoval.Run(limit, new[] { works, works }, () => asked++) && asked == 0,
++                    "removed listeners replaced the read worker");
          }
  
          static void Require(bool condition, string message)
-@@ -1604,6 +1609,7 @@ namespace ComputerUse.Windows
+@@ -1604,6 +1633,7 @@ namespace ComputerUse.Windows
              HeldDragTests.Run();
              AppHeldDragTests.Run();
              ShellWindowTests.Run();
@@ -1258,6 +1756,82 @@ index 9741c9fe644e7d85e9d26dc99fe2610177a90718..dac00668cfbb3b542c6d79a3cca9720d
          }
  
          static void Role(string expected, string name, uint pid, bool icons, bool empty)
+diff --git a/tests/regression/test_opening_reads_a_window_once.py b/tests/regression/test_opening_reads_a_window_once.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..60f9f6041dd669780d9c2f857f786557b97f9f32
+--- /dev/null
++++ b/tests/regression/test_opening_reads_a_window_once.py
+@@ -0,0 +1,70 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""The read that confirms an opened Windows window is the read the caller gets, not a reason for a second one."""
++
++import asyncio
++from dataclasses import replace
++from unittest.mock import AsyncMock
++
++import pytest
++from computer_use.interaction.query.instances.scope import adopt, member_target
++from computer_use.interaction.read.model import AppObservation
++from computer_use.interaction.read.presentation.document import DisplayDocument
++from computer_use.interaction.read.views import windows_content
++from computer_use.interaction.read.views.pipeline import InterfaceReadPipeline
++from computer_use.interaction.read.views.window_parts import WindowPart
++from computer_use.native.scopes import WorkingWindow
++
++from regression.test_compat_d34_read_contracts import directory, setup, window
++from regression.test_compat_dynamic_observation import tree
++
++pytestmark = pytest.mark.usefixtures("native_read")
++
++
++def read_after_opening(*others, view="tree", strict=True, **changes):
++    """Read an application whose opening already read window A; which windows were read again, and the answer."""
++    a = window("A")
++    listed = dict(directory(a, *others), platform="windows")
++    controller, app, state = setup(listed)
++    controller.transport.capabilities = {"nativeStrictWindowRead"} if strict else set()
++    target = member_target(state, a)
++    first = replace(AppObservation(
++        WorkingWindow("application", "Fixture", target), target, None, listed, listed, tree(a, "Read while opening"),
++        None, DisplayDocument.join(()), {}, {}, (), True,
++    ), **changes)
++    adopt(controller, app, listed, first.selection)
++    controller.reader.read = AsyncMock(side_effect=AssertionError("the application was read again"))
++    pipeline, again = InterfaceReadPipeline(controller), []
++
++    async def member(_ui, item, view, **_options):
++        again.append((item["window"], view))
++        return WindowPart(member_target(state, item), tree=tree(item, "Read again"))
++
++    pipeline.windows.member = member
++    return again, asyncio.run(pipeline.collect_resolved(app, view, True, None, listed, first, None, None)).text
++
++
++def test_the_window_read_while_opening_is_not_read_again():
++    again, text = read_after_opening()
++    assert again == []
++    assert "Read while opening" in text
++
++
++def test_a_popup_of_that_window_is_still_read_by_itself():
++    again, text = read_after_opening({**window("Popup", parent="A"), "modal": True})
++    assert ("Popup", "tree") in again
++    assert "Read again" in text
++
++
++@pytest.mark.parametrize("case", [{"tree": None}, {"scope_confirmed": False}, {"strict": False}])
++def test_a_first_read_that_cannot_stand_for_the_window_is_repeated(case):
++    again, text = read_after_opening(**case)
++    assert ("A", "tree") in again
++    assert "Read again" in text
++
++
++def test_a_window_without_its_content_yet_is_read_again(monkeypatch):
++    monkeypatch.setattr(windows_content, "window_content_unexposed", lambda _tree: True)
++    again, text = read_after_opening()
++    assert again == [("A", "tree")]
++    assert "Read again" in text
 diff --git a/tests/regression/test_windows_application_directory.py b/tests/regression/test_windows_application_directory.py
 index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..ce52f9b33f81d1696723f1bc33233b9165f96244 100644
 --- a/tests/regression/test_windows_application_directory.py
@@ -1463,3 +2037,153 @@ index f64b77349693bedf08c0f142bcc80b618c36fd9c..d40795db1ca7f86d135af5606eefe180
      (listing(False, platform="macos"), {}),
      (listing(False), {"budget": 1500}),  # what is left of the call is for the read itself
      (listing(True, False), {}),  # one of its windows can be read
+diff --git a/tests/unit_tests/test_read_within.py b/tests/unit_tests/test_read_within.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..700c7b47b3d091a5060e127495e87371a1f4c22b
+--- /dev/null
++++ b/tests/unit_tests/test_read_within.py
+@@ -0,0 +1,144 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A host that waits only so long says so: reads then stop collecting in time and give what they have (Windows)."""
++
++import asyncio
++from types import SimpleNamespace
++
++import pytest
++from computer_use.interaction.read.acquisition.facts.passes.collect_native_facts import create
++from computer_use.interaction.read.acquisition.model import Refresh
++from computer_use.interaction.read.acquisition.passes import classify_read_attempt as classify
++from computer_use.native.contracts import Binding
++from computer_use.native.queries import NativeNodeQuery
++from computer_use.native.transport import ConnectionPort
++from computer_use.protocol.execution import decode_inspect_query
++from computer_use.session import read_within
++from computer_use_agent.connection import McpConnection
++from computer_use_mcp.runtime import Runtime
++from computer_use_mcp.server import ComputerUseServer
++from mcp.shared.memory import create_connected_server_and_client_session
++
++LEFT = "from computer_use.session import read_within\nprint('left', read_within.left_ms())"
++
++
++@pytest.fixture(autouse=True)
++def no_limit():
++    read_within.run_ended()
++    yield
++    read_within.run_ended()
++
++
++def _collected(capabilities=("nativeReadCollectionTime",)):
++    asked = {}
++
++    async def nodes(*args, **options):
++        asked.update(options, timeout=args[5])
++
++    port = SimpleNamespace(platform="windows", capabilities=capabilities, nodes=nodes)
++    read = SimpleNamespace(remaining=lambda: 9000, token="t")
++    request = SimpleNamespace(read=read, query_remaining=None, settle_result_rows=False, max_nodes=2000, scope_kind="window")
++    plan = SimpleNamespace(scope=SimpleNamespace(request=request, target="w"), options={}, fields=[], max_depth=9)
++    pass_ = create(reader=SimpleNamespace(port=port))
++    try:
++        asyncio.run(pass_(plan, None))
++    except TypeError:  # CollectedFacts may refuse the stand-ins; what was asked is what counts
++        pass
++    return asked
++
++
++def test_a_collection_gets_the_time_left_and_the_request_keeps_its_own():
++    assert "collect_ms" not in _collected()
++    read_within.run_started(1200)
++    asked = _collected()
++    assert 1000 <= asked["collect_ms"] <= 1200 and asked["timeout"] == 9000
++    read_within.run_started(0)
++    assert _collected()["collect_ms"] == read_within.LEAST_MS  # an outline at least
++    read_within.run_started(600000)
++    assert _collected()["collect_ms"] == read_within.WHOLE_MS  # never more than without a limit
++    assert "collect_ms" not in _collected(capabilities=())  # an older driver
++
++
++def _classified(monkeypatch):
++    monkeypatch.setattr(classify, "refreshable", lambda tree: True)
++    monkeypatch.setattr(classify, "busy_nodes", lambda tree: ("n",))
++    monkeypatch.setattr(classify, "can_refresh_image", lambda **options: False)
++    target = SimpleNamespace(node="root")
++    state = SimpleNamespace(attempt=0, plan=SimpleNamespace(scope_managed=True, limits={"fields": None, "max_depth": None}))
++    components = SimpleNamespace(tree=object(), image=None, gaps=())
++    attempt = SimpleNamespace(collected=SimpleNamespace(state=state, components=components), target=target,
++                              current=target, scope_confirmed=True)
++    return classify.classify_read_attempt(attempt, SimpleNamespace(remaining=lambda: 9000)).refresh
++
++
++def test_a_window_still_loading_is_read_again_only_when_a_whole_read_fits(monkeypatch):
++    assert _classified(monkeypatch) is Refresh.TREE
++    read_within.run_started(4000)
++    assert _classified(monkeypatch) is Refresh.TREE
++    read_within.run_started(1500)
++    assert _classified(monkeypatch) is Refresh.KEEP
++
++
++def test_the_driver_is_asked_in_the_query():
++    sent = []
++
++    async def request(*args, **options):
++        sent.append((args, options))
++        return {}
++
++    port = object.__new__(ConnectionPort)
++    port.connection = SimpleNamespace(request=request, platform="windows", capabilities=("nativeReadCollectionTime",))
++    port._check = lambda operation: None
++    port._observation_options = lambda: {}
++    for collect_ms in (None, 700):
++        with pytest.raises(Exception):  # the stand-in's empty reply; the request went before it
++            asyncio.run(port._nodes_payload("o", Binding("s", "i", "w", "x", "n"), NativeNodeQuery(
++                ["name"], 10, 3, collect_ms=collect_ms), 5000))
++    assert [args[1]["query"].get("collectMs") for args, _ in sent] == [None, 700]
++    assert [args[2]["timeoutMs"] for args, _ in sent] == [5000, 5000]
++    for args, _ in sent:  # what the connection does with it before it goes out
++        assert decode_inspect_query(args[1]["query"]) == args[1]["query"]
++
++
++def test_only_a_whole_number_of_milliseconds_is_a_limit():
++    for ms in (None, True, "900", 1.5, -1):
++        read_within.run_started(ms)
++        assert read_within.left_ms() is None and read_within.may_read_again()
++        assert read_within.until_of({read_within.META_KEY: ms}) is None
++    assert read_within.until_of(None) is None and read_within.message_fields() == {}
++
++
++@pytest.mark.parametrize("ending", ("pass", "raise ValueError('later')", "this is no Python"))
++def test_the_limit_ends_with_its_call(ending):
++    async def run():
++        runtime = Runtime(lambda _event: None)
++        try:
++            await runtime.execute({"code": ending, "executionId": 1, "readWithin": 5000})
++            assert read_within.left_ms() is None
++        finally:
++            await runtime.close()
++
++    asyncio.run(run())
++
++
++def test_the_limit_goes_with_one_call_through_the_server():
++    """As the host's mark, which is no argument for the server."""
++    async def run():
++        host = ComputerUseServer()
++        try:
++            async with create_connected_server_and_client_session(host.server) as client:
++                connection = object.__new__(McpConnection)
++                connection.session, connection._active, connection._needs_reset = client, None, False
++
++                async def left(**more):
++                    result = await connection._invoke("computer_use", {"code": LEFT, **more})
++                    return "".join(part.text for part in result.content if part.type == "text")
++
++                said = await left(_read_within=60000)
++                assert 0 < int(said.split("left ")[1].split()[0]) <= 60000
++                assert "left None" in await left()
++                assert "left " not in await left(read_within=60000)  # refused: no argument of the tool
++        finally:
++            await host.close()
++
++    asyncio.run(run())

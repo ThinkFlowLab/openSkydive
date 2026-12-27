@@ -185,7 +185,8 @@ Each patch's note says what it does in full. In short:
   or a Settings page from a fixed list and asks Windows to bring its window forward; a caller cannot give a path or an
   address. Whatever is opened, its window is enough: the driver no longer waits for a call to Windows that can hang for
   many seconds. The read that opens a window waits for its elements, as 0012 does on Linux, and a window closed earlier
-  no longer empties that read. Not for the Linux driver commit.
+  no longer empties that read. It reads that window once, no longer twice. A caller can say how long a read may take, and
+  gets what was read by then. Not for the Linux driver commit.
 
 ## Adding a patch
 
