@@ -244,3 +244,5 @@ def test_only_the_requested_change_can_pass():
     assert not typed_commands.closed_front(before, replace(closed, others=zoomed.others))
     assert not typed_commands.only_the_other_zoomed(before, replace(zoomed, tabs=("A", "B")))
     assert not typed_commands.only_the_other_zoomed(before, replace(zoomed, width=800))
+    assert not typed_commands.only_the_other_zoomed(before, replace(zoomed, others=()))
+    assert not typed_commands.only_the_other_zoomed(replace(before, others=()), zoomed)

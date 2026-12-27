@@ -40,7 +40,6 @@ def until(what: Callable[[], object], seconds: float) -> bool:
         time.sleep(0.1)
     return False
 
-
 @dataclass(frozen=True)
 class Seen:
     front: str  # the page in front in the window under test
@@ -114,7 +113,6 @@ class Desk:
         xdotool("type", "--delay", "30", words)
         time.sleep(0.3)
         xdotool("key", "Return")
-
 
 @dataclass(frozen=True)
 class Case:
