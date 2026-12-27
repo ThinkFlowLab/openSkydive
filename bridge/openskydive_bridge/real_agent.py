@@ -22,7 +22,7 @@ from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_h
 from .driver_connection import FORGET, RESET_TOOL, kept
 from .driver_options import background_input
 from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ,
-                        WINDOW_FOR_KEYS, IdLedger, names_a_window, one_app, plan_app, shows_window)
+                        WINDOW_FOR_KEYS, IdLedger, kept_behind, names_a_window, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
     CHATGPT,
@@ -341,11 +341,12 @@ class RealAgent:
                    **({"cut": True} if preparing.cut else {}), **seen)
         content = _content(output)
         opened = ok and (sys.platform != "win32" or names_a_window(content))
+        behind = opened and sys.platform == "win32" and kept_behind(content)
         if opening and content.strip():
-            note = (open_first.OPENED_NOTE if opened else open_first.NO_WINDOW_NOTE if ok else
-                    open_first.UNFINISHED_NOTE)
+            note = (open_first.BEHIND_NOTE if behind else open_first.OPENED_NOTE if opened else
+                    open_first.NO_WINDOW_NOTE if ok else open_first.UNFINISHED_NOTE)
             content += open_first.noted(note, app)
-        if opening and opened and hint.only:
+        if opening and opened and not behind and hint.only:
             self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
         # A reply with nothing in it is not given: some providers refuse an empty tool result.

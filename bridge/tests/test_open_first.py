@@ -13,7 +13,7 @@ import pytest
 
 from openskydive_bridge import code_loop, live_port, real_agent
 from openskydive_bridge.first_look import look_code
-from openskydive_bridge.open_first import (CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
+from openskydive_bridge.open_first import (BEHIND_NOTE, CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
                                            UNFINISHED_NOTE, Hints, choose_open, enabled, noted, only_answer,
                                            is_place, open_or_why, running_named, split_listing, typed,
                                            with_open_fields)
@@ -224,6 +224,34 @@ async def test_on_windows_an_open_that_shows_no_window_is_not_called_opened(monk
     content = agent.given[1]["content"]
     assert content == NO_WINDOW + noted(NO_WINDOW_NOTE, "计算器") and "opened it" not in content
     assert len(toolkit.calls) == 1  # and it is not opened a second time
+
+
+PREPARED = ('Window 0: "计算器".\nTree: full\n0 button AC\nObservation preparation: activation={}; window raise={}; '
+            "foreground={}. Focus/stacking may have changed; no global input was sent. Redraw freshness remains unknown.")
+
+
+@pytest.mark.parametrize("only", [False, True])
+async def test_on_windows_an_open_left_behind_another_window_is_not_reported_as_done(monkeypatch, only):
+    monkeypatch.setattr(sys, "platform", "win32")
+    read = PREPARED.format("requested", "unknown", "false")
+    toolkit, sent, hints = Toolkit(read=read), [], Hints()
+    hints.remember("打开计算器", "计算器", only)
+    agent = agent_with(toolkit, sent, hints=hints)
+    answer = await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
+    assert len(sent) == 1 and not answer.startswith("已打开")  # the brain goes on: nothing is claimed
+    assert agent.given[1]["content"] == read + noted(BEHIND_NOTE, "计算器")
+    assert len(toolkit.calls) == 1  # and it is not opened a second time
+
+
+@pytest.mark.parametrize("raised, front", [("requested", "true"), ("unknown", "true"), ("notRequested", "true"),
+                                           ("requested", "false"), ("unsupported", "false")])
+async def test_on_windows_an_open_that_was_not_kept_behind_ends_as_before(monkeypatch, raised, front):
+    monkeypatch.setattr(sys, "platform", "win32")
+    toolkit, sent, hints = Toolkit(read=PREPARED.format("requested", raised, front)), [], Hints()
+    hints.remember("打开计算器", "计算器", True)
+    agent = agent_with(toolkit, sent, hints=hints)
+    answer = await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
+    assert sent == [] and answer.startswith("已打开计算器")
 
 
 @pytest.mark.parametrize("system, read", [("win32", CHOICE), ("win32", 'Window 0: "计算器".\nTree: full\n0 button AC'),

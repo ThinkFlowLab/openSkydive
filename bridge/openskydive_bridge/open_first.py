@@ -185,6 +185,10 @@ OPENED_NOTE = ("\n(openSkydive made this call before your first turn, not you: t
 NO_WINDOW_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}{closed}"
                   ", so openSkydive tried to open it. No window of {app} is there yet, so do not say "
                   "that it is open: read it again first.)")
+# On Windows, for an open whose window Windows kept behind another one: the person does not see it yet.
+BEHIND_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}{closed}"
+               ", so openSkydive opened it and read its window. Windows did not let the window come to the front, so do "
+               "not say that the person can see it: bring it forward first.)")
 # For an open that failed or was cut (at code_loop.PREPARE_LIMIT, by a pause): it may have been sent, and cannot be
 # taken back. The bridge does not open the app a second time.
 UNFINISHED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}{closed}"
