@@ -235,6 +235,11 @@ Each patch's note says what it does in full. In short:
 - `0090-say-whether-the-field-took-the-text-on-windows.patch`: on Windows, the receipt for typed text says when the field
   did not change, or that this cannot be told. Only the length and the selection are compared. Nothing is typed again.
   Needs 0089. Not for the Linux driver commit.
+- `0091-focus-the-named-field-before-typing-on-windows.patch`: on Windows, text and keys for a named text field reach
+  it without a click first. When the field has no focus and its window is in front, the driver gives it the focus,
+  checks that the focus is there, and checks again before every character. Otherwise nothing is typed. A password field
+  gets no focus. A field that takes its whole text at once is replaced without it. Needs 0090. Not for the Linux driver
+  commit.
 
 ## Adding a patch
 
