@@ -35,7 +35,10 @@ class Talks(Protocol):
 class Shows(Protocol):
     def window(self) -> Window: ...
     def others(self) -> list[tuple]: ...
-    def back_to_the_page(self) -> None: ...
+    def extra_rows(self) -> tuple[bool, ...]: ...
+    def back_to_the_page(self, before: tuple[bool, ...]) -> None: ...
+    def close_others(self) -> None: ...
+    def give_the_keyboard(self, control: str) -> None: ...
 
 
 class Counts(Protocol):
@@ -137,38 +140,73 @@ class Session:
                 asks = asks and event["type"] != "confirm"
         return "nothing within the time", ""
 
-    def settled(self, step: Step, before: Window, look: Callable[[], Seen]) -> list[str]:
-        """The faults once the page had its time: at once when it is right and was to change, else after the wait."""
+    def settled(self, step: Step, before: Window, look: Callable[[], Seen]) -> tuple[Seen, list[str]]:
         changes = step.change is not nothing
         deadline = self.clock.now() + (CHANGES_WITHIN_S if changes else STAYS_FOR_S)
-        found = faults(step, self._first, before, look())
+        seen = look()
+        found = faults(step, self._first, before, seen)
         while (found or not changes) and self.clock.now() < deadline:
             self.clock.sleep(LOOKS_EVERY_S)
-            found = faults(step, self._first, before, look())
-        return found
+            seen = look()
+            found = faults(step, self._first, before, seen)
+        if not found and seen.window.front.scroll != before.front.scroll:
+            seen = self._after_scroll(seen, look)
+            found = faults(step, self._first, before, seen)
+        return seen, found
+
+    def _after_scroll(self, seen: Seen, look: Callable[[], Seen]) -> Seen:
+        deadline = self.clock.now() + CHANGES_WITHIN_S
+        steady = self.clock.now()
+        while self.clock.now() - steady < STAYS_FOR_S:
+            if self.clock.now() >= deadline:
+                raise RuntimeError("The page kept scrolling")
+            self.clock.sleep(LOOKS_EVERY_S)
+            current = look()
+            if current.window.front.scroll != seen.window.front.scroll:
+                steady = self.clock.now()
+            seen = current
+        return seen
+
+    def _prepare_browser(self, step: Step) -> None:
+        if step.alone:
+            self.browser.close_others()
+        if step.keyboard_in:
+            self.browser.give_the_keyboard(step.keyboard_in)
 
     def say(self, step: Step) -> dict:
         """Sends one command and says what came of it."""
+        self._prepare_browser(step)
         before, others, asked = self.browser.window(), self.browser.others(), len(self.model.requests)
+        cleanup = step.opens_a_bubble and self.closes_small_windows
+        extra = self.browser.extra_rows() if cleanup else ()
         began = self.clock.now()
         for line in lines_for(step, self._last):
             self.bridge.send(line)
         ending, summary = self.ending(step.asks)
         took = self.clock.now() - began
-        if step.opens_a_bubble and self.closes_small_windows:
-            self.browser.back_to_the_page()
+        if cleanup:
+            self.browser.back_to_the_page(extra)
+
+        changed: set[str] = set()
 
         def look() -> Seen:
-            return Seen(self.browser.window(), ending, len(self.model.requests) - asked, self.browser.others() != others)
+            window = self.browser.window()
+            if self.browser.others() != others:
+                changed.add("another window changed")
+            if step.keyboard_in and (window.front.values, window.front.text) != (before.front.values, before.front.text):
+                changed.add("a control value changed")
+            return Seen(window, ending, len(self.model.requests) - asked, summary, "another window changed" in changed)
 
-        found = self.settled(step, before, look)
+        seen, found = self.settled(step, before, look)
+        found.extend(sorted(changed.difference(found)))
         self._last = step.words, summary
-        return {"words": step.words, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
-                "model_calls": len(self.model.requests) - asked, "front": asdict(self.browser.window().front)}
+        return {"words": step.words, "keyboard_in": step.keyboard_in, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
+                "model_calls": seen.model_calls, "front": asdict(seen.window.front)}
 
 
 def told(number: int, row: dict) -> str:
-    return (f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {row['words']!r} ({row['mode']}) {row['seconds']:.2f} s: "
+    keyboard = f", keyboard in: {row['keyboard_in']}" if row["keyboard_in"] else ""
+    return (f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {row['words']!r} ({row['mode']}{keyboard}) {row['seconds']:.2f} s: "
             f"{'; '.join(row['faults']) or row['said']}")
 
 

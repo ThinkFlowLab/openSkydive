@@ -295,3 +295,20 @@ def test_the_script_opens_each_browser_and_closes_it_again(monkeypatch, tmp_path
     monkeypatch.setattr(browser_keys.sys, "argv", ["x", "chrome", "firefox"])
     assert browser_keys.main() == code
     assert killed == ["e", "A", "B"] * 2 and capsys.readouterr().out == f"{failed * 2} went wrong\n"
+
+
+@pytest.mark.parametrize("before,after,accepted", [
+    ("aaxystart|4-4", "aaxyzzstart|6-6", True),
+    ("abc|0-0", "zzabc|2-2", True),
+    ("abcde|1-4", "azze|3-3", True),
+    ("a" * 42 + "end|42-42", "a" * 42 + "zzend|44-44", True),
+    ("abzz|1-1", "abzz|4-4", False),
+    ("abzz|1-1", "abzzzz|3-3", False),
+    ("abc|1-2", "azzc|1-3", False),
+    ("aaxy|4-4", "aaxyzz|6-6", True),
+])
+def test_paste_is_checked_at_the_previous_selection(before: str, after: str, accepted: bool):
+    world = World(lambda world, what: "A")
+    observations = iter([before, after])
+    world.desk.fields = lambda: {"A": next(observations)}
+    assert try_act(world.desk, FRONT, "paste", THEIRS) == ([] if accepted else [f"the text is not there: {after!r}"])

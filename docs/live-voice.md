@@ -132,6 +132,17 @@ Every change to cloud voice is checked against this rule.
   when the change is taken: the bar says so, and "继续" or Resume goes on. No other word list reads what you mean.
 - **A stop is a pause.** "取消", "不做了", "stop the task": the ear's stop pauses the task, as the hard pause does. The
   task ends only on an exit said while it is paused (the ear's stop, your words quoted), or the overlay's button.
+- **Closing something is not a stop.** "把计算器关掉" or "quit Notepad" closes that window at once, whether a task runs, is
+  paused or none is there, and neither ends nor queues anything. It does so only when the ear says closing is all you
+  asked, your whole sentence is such an order, and exactly one open window of one running app has that name; every other
+  sentence goes the usual way ("别关计算器" closes nothing, "把计算器关了，然后别做了" pauses the task). The computer looks the name up
+  itself: no list of apps is sent. The name may be in the other language ("close the calculator" where the app is called
+  计算器): when no app has the word you said, the ear's English or Chinese name for it counts, for an app with one window. On Windows "关闭下载文件夹" or "close the Downloads window" closes that folder the same way,
+  when exactly one File Explorer window shows it and no app has the name; a window with more tabs goes to the task's model.
+  A running task waits meanwhile, its step under way gets 1.5 seconds to end, its model is told that you closed a window (not which), and it goes on by itself; a paused one stays paused. Where the app may
+  be asking whether to save, the task stays paused and the answer is yours. Pause, Stop, Private mode, or speaking again
+  before the window is asked to close calls it off. With Ask before every action on, or outside Act mode, the task's
+  model gets the request instead. Not on Linux. On macOS "quit" goes to the model too: closing a window does not quit an app.
 - **Going on and answering a card are the ear's.** "继续" (or "好了，没问题了，你继续做吧") goes on only by the ear's resume
   with your words quoted, and only from a pause voice made. With Approve confirmations by voice on, "批准粘贴", "同意粘贴",
   "嗯，可以" answer the card yes and "跳过" no: the ear's answer, quoting your whole sentence, which is not a question. A
@@ -216,7 +227,12 @@ Every change to cloud voice is checked against this rule.
   listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.
   A task that you type, that another program hands over with `run_task`, or for which the voice model names no app,
   opens an app this way only when the whole of it is the command to open that app ("打开计算器", "open Calculator"). With
-  any more words the agent is asked first.
+  any more words the agent is asked first. On Windows such a command opens the same 36 places by their English or Chinese
+  name, with the word for what they are: "打开下载文件夹", "打开 Wi-Fi 设置". "打开蓝牙" goes to the agent, as it may ask to turn
+  it on. A name that something else may have too opens this way only as the first task of a conversation: the Recycle Bin,
+  your home, Documents, Pictures, Music and Videos folders, and the Settings pages that other apps have as well (accounts,
+  display, privacy, notifications and others). Later "打开账户设置" may mean the app you work in, and "打开图片文件夹" a folder in
+  the one that is open.
   The classic agent and the live brains never open. How an app is known to
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
   the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an
@@ -430,12 +446,14 @@ desktop agent still uses its own model and sharing settings.
   (for a model that takes no pictures).
   Audio stays on this machine via the X-ASR model already required below; the transcript goes to
   `/chat/completions`, with what [privacy.md](privacy.md) lists. It is picked in **Settings → Voice** and turned on
-  with the microphone; left on, it starts with the bar. What the model writes is neither shown nor spoken, so a
-  question gets no answer. Steps are approved by clicking, whatever the setting for voice approvals: its transcript
-  and the local check come from the same recognizer, so one cannot catch the other's mistake. For the same reason a
-  misheard "continue", or "yes" to a number read back, is not caught. A reply may take 20 s.
+  with the microphone. If you leave it on, it starts with the bar. The panel displays the latest answer as plain text under
+  Local ASR + Chat. The server must include the answer with a question or chat intent in the same reply. Replies over 4,096 characters end with an ellipsis. The reply clears when you start
+  speaking again, close the panel, turn voice off or switch to Private mode. Only a click can approve a step.
+  The same recognizer transcribes speech and checks the words locally. It can miss a mistake in "continue"
+  or "yes" to a number read back. A reply may take 20 s.
 - Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
   your OK, and when a task ends with a result. After an [instant command](using.md) whose shortcut was sent it says nothing, also when it could not check what the shortcut did: you see that. It says so when the command failed or did not run. GPT Realtime speaks only to answer a question and to ask which one you meant.
+  Local time, date, arithmetic and conversion results appear in the panel. The bridge sends no speech request for those results. Cloud voice still receives your spoken input when enabled.
   If the model ends its reply without saying "which one?", the bar shows the question. To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
   comes from what the model knows: it does not look at your screen, and it can start nothing. Whether you asked it or somebody else in
   the room is the model's judgement. A question said while a task runs pauses the task, as before, and is not answered.

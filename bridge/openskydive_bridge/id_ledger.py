@@ -71,6 +71,7 @@ _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
 _ANY_APP = re.compile(r"computer\.app\b")
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 _WINDOW_LINE = re.compile(r"^Window \d+\b", re.M)
+_KEPT_BEHIND = re.compile(r"^Observation preparation: activation=\w+; window raise=unknown; foreground=false\.", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
 _HEADER_ID = re.compile(r"""Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*"(?: \([^()]*\))?; computer\.app\('([^'\\\n]+)'\)""")
 _OTHER_PART = re.compile(r"""App: |Action \[|Element \d+:|Captured text |Scope: application menu|Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: """)
@@ -89,6 +90,11 @@ def shows_window(text: str) -> bool:
 def names_a_window(text: str) -> bool:
     """Whether a read's result shows the app has a window: its tree, or the windows to choose from."""
     return shows_window(text) or _WINDOW_LINE.search(text) is not None
+
+
+def kept_behind(text: str) -> bool:
+    """Whether the driver asked Windows to bring the window it read to the front, and another one stayed there."""
+    return _KEPT_BEHIND.search(text) is not None
 
 
 def names_elements(code: str) -> bool:

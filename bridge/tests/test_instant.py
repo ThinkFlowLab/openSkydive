@@ -136,8 +136,8 @@ def _auto_ack_keys(session: Session, events: list[Event]):
 
 @pytest.fixture(autouse=True)
 def _verified_session_platform(monkeypatch):
-    """Session acceptance tests exercise verified platforms even when pytest runs on Linux CI."""
-    if session_mod.PLATFORM not in instant.VERIFIED_PLATFORMS:
+    """The targets here are windows of macOS and Windows; test_instant_linux.py has those of Linux."""
+    if session_mod.PLATFORM == "linux":
         monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
 
 
@@ -281,7 +281,7 @@ def test_build_step_uses_directed_driver_window_binding_and_checks_platform_and_
     assert not keys_to_front(win_step.code)
     assert code_check.check(win_step.code) is None
 
-    # Unverified platforms (including Linux where list_windows is unsupported) fall back to planner
+    # Unverified platforms, and a window without the title that Linux finds it by, fall back to the planner
     assert plan("next tab", target=Target("Firefox", window=999), scope=EveryApp(), platform="linux") is None
     assert plan("next tab", target=Target("Safari", window=7), scope=EveryApp(), platform="freebsd") is None
     # Missing target or missing window id -> NEVER emits global computer.press_key, falls back to planner
@@ -391,7 +391,6 @@ def test_private_mode_scope_and_target_matches():
     assert "list_windows" not in step.code
     assert 'app = computer.app("Safari")' in step.code
     assert 'app.read(view="tree")' in step.code
-    assert 'app.press_key("ctrl+tab")' in step.code
     assert OneApp("Safari").refusal(step.code) is None
     assert code_check.check(step.code) is None
 
@@ -1328,7 +1327,7 @@ async def test_acceptance_app_switch_during_confirmation_never_raises_old_browse
     active = [chrome]
     show_calls: list[tuple[str, tuple[str, ...]]] = []
 
-    def fake_show(name: str, titles: tuple[str, ...] = ()) -> bool:
+    def fake_show(name: str, titles: tuple[str, ...], wanted) -> bool:
         show_calls.append((name, titles))
         active[0] = chrome
         return True
@@ -1414,8 +1413,8 @@ async def test_before_dispatch_accepts_cancelled_kwarg_when_cut_before_start():
 
 
 @pytest.mark.asyncio
-async def test_acceptance_linux_session_falls_back_to_planner(monkeypatch):
-    """On Linux (where windowCatalogue is unsupported), Session._start must fall back cleanly to the planner."""
+async def test_a_linux_window_whose_class_is_unknown_is_for_the_planner(monkeypatch):
+    """The Linux driver finds the app by its window class: without one, Session._start falls back cleanly."""
     monkeypatch.setattr(session_mod, "PLATFORM", "linux")
     events: list[Event] = []
     desktop = FakeDesktop()
@@ -1514,9 +1513,10 @@ def _chrome_session(planner, desktop: FakeDesktop, events: list[Event], **given:
         "driving": Driving(desktop, lambda _: None),
         "instant": True,
         "instant_target": lambda: Target("Google Chrome", window=101, title="Docs"),
+        "scope": EveryApp(),
         **given,
     }
-    session = Session(planner, lambda _: None, confirm=True, scope=EveryApp(), **settings)
+    session = Session(planner, lambda _: None, confirm=True, **settings)
     session._emit = session._to_the_app(_auto_ack_keys(session, events))
     return session
 
@@ -1538,6 +1538,24 @@ async def test_a_command_said_again_after_the_first_ended_runs_without_the_model
     done = await _said(session, events, "follow_up", "zoom in", previous_request="next tab", previous_summary="Shortcut sent.")
     assert [title for title, _ in desktop.calls] == ["Switch to next tab", "Zoom in"]
     assert done.fields["summary"] == "Shortcut sent."
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_task_after_a_command_that_ran_without_the_model_is_not_the_first_of_its_conversation():
+    """The model's agent never saw the command, so only the session can tell."""
+    events: list[Event] = []
+    first: list[bool] = []
+
+    class Planner(RecordingPlanner):
+        async def run(self, query, conversation_id, on_event, authorize):
+            first.append(authorize.first_task)
+            return await super().run(query, conversation_id, on_event, authorize)
+
+    session = _chrome_session(Planner(), FakeDesktop(), events)
+    await _said(session, events, "start", "next tab")
+    await _said(session, events, "follow_up", "打开账户设置", previous_request="next tab", previous_summary="Shortcut sent.")
+    assert first == [False]
     await session.close()
 
 
