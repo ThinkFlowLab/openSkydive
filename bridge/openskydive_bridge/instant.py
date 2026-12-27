@@ -1053,7 +1053,7 @@ def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, pla
     code = _build_every_app_code(target.listed_as, None, target.clean_title, mac_rows=target.mac_rows,
                                  visible_count=target.visible_count if platform == "darwin" else None,
                                  command=command, menu=None, platform=platform, surely=True)
-    if code is None or not _only_to_the_app(code, scope):
+    if not _only_to_the_app(code, scope):
         return None
     zh = _speaks_chinese(language, intent.cjk)
     name = intent.heard["name"]

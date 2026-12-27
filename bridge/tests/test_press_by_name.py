@@ -539,3 +539,12 @@ async def test_terminal_opened_while_confirming_stops_the_click():
 
     summary, _, model = await said("click delete draft", desktop, allow=True, reader=read)
     assert not desktop.pressed and not model and summary.startswith("Not run")
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_a_refused_control_lookup_stays_with_the_planner(platform: str) -> None:
+    class Blocked(EveryApp):
+        def refusal(self, code: str) -> str:
+            return "window access suspended"
+
+    assert plan("click save", target=CHROME, scope=Blocked(), platform=platform) is None
