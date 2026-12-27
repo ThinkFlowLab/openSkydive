@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
-from tests.test_commands import listed
+from tests.test_commands import UNSENT, Refusing, listed
 from tests.test_instant import RecordingPlanner, _auto_ack_keys, _wait_for
 
 import openskydive_bridge.session as session_mod
@@ -480,3 +480,19 @@ async def test_named_click_cannot_supply_a_cached_window():
     desktop = BindingInPage(*SAVE)
     assert await said("click save", desktop) == ("Pressed “Save”.", [], [])
     assert desktop.pressed == [4]
+
+
+@pytest.mark.parametrize("platform, attempts", [("darwin", 2), ("win32", 1)])
+def test_fresh_window_keeps_the_platforms_retry_limit(platform, attempts, monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.driver_patches.offers_real_keys", lambda: True)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    window = Refusing(UNSENT)
+    target = Target("Google Chrome", 7, "Shop", visible_count=1)
+    computer = SimpleNamespace(app=lambda number: window, list_windows=lambda app_name: listed("Shop"))
+    step = plan("zoom in", target=target, scope=EveryApp(), platform=platform)
+    if attempts == 1:
+        with pytest.raises(RuntimeError, match="Effect: none"):
+            exec(step.code, {"computer": computer})
+    else:
+        exec(step.code, {"computer": computer})
+    assert (window.tried, window.sent) == (attempts, attempts - 1)
