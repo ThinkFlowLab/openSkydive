@@ -25,6 +25,11 @@ on:
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
+    inputs:
+      named:
+        description: Run Chrome commands for named controls and tabs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,6 +39,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  OPENSKYDIVE_TEST_NAMED: ${{ inputs.named }}
   PYTHONUTF8: "1"
 
 jobs:
@@ -55,6 +61,7 @@ jobs:
           path: ${{ runner.temp }}/instant
 
   windows-keys:
+    if: github.event_name != 'workflow_dispatch' || !inputs.named
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

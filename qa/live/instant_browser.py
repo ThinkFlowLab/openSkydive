@@ -20,7 +20,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
 from PIL import ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
-from instant_commands import STEPS, lost_bookmarks, scrolling  # noqa: E402
+from instant_commands import BY_NAME, STEPS, lost_bookmarks, scrolling  # noqa: E402
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all, warm_up  # noqa: E402
 from instant_pages import Browser  # noqa: E402
 from openskydive_bridge.run_log import VARIABLE  # noqa: E402
@@ -39,7 +39,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:
             session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
             warm_up(session)
-            steps = (*scrolling(sys.platform), *STEPS)
+            steps = BY_NAME if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true" else (*scrolling(sys.platform), *STEPS)
             failed = say_all(session, steps, film, ImageGrab.grab, out)
         kept = browser.quit()
     finally:

@@ -23,6 +23,8 @@ class Tab:
     focused: bool = True  # whether keys reach the page, and not the browser's own fields
     values: str = ""  # of the page's controls: its lists, number, slider and buttons
     view: int = 0  # the height that is seen of the page
+    pressed: tuple[str, ...] = ()
+    ticked: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,7 @@ class Seen:
     ending: str
     model_calls: int
     others_changed: bool  # another window of the browser shows something else than before
+    said: str = ""
 
 
 # (at the start of the run, before the command, after it) -> what is wrong, or ""
@@ -132,6 +135,7 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
+    says: str = ""
     keyboard_in: str = ""  # the control of the page Two that gets the keyboard first (instant_pages.CONTROLS)
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
@@ -222,6 +226,7 @@ def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     """What is wrong after ``step``; ``first``: the window as the run began."""
     found = [
         _said(now.ending == "done", f"it ended with {now.ending}"),
+        _said(step.says in now.said, f"unexpected reply: {now.said!r}"),
         step.change(first, before, now.window),
         _said(not now.others_changed, "another window changed"),
     ]
@@ -236,3 +241,33 @@ def lost_bookmarks(steps: Iterable[Step], kept: int) -> list[str]:
     """The words that were to make a bookmark, unless Chrome's file has one for each."""
     said = [step.words for step in steps if step.bookmarks]
     return said if kept != len(said) else []
+
+def presses(name: str, *, ticked: tuple[str, ...] | None = None) -> Change:
+    def change(first: Window, before: Window, now: Window) -> str:
+        checked = before.front.ticked if ticked is None else ticked
+        expected = replace(before.front, pressed=(*before.front.pressed, name), ticked=checked, focused=now.front.focused)
+        return nothing(first, replace(before, front=expected), now)
+    return change
+
+
+BY_NAME = (
+    Step("next tab", shows("Two")),
+    Step("click count up", presses("Count up")),
+    Step("点击“Count up”按钮", presses("Count up")),
+    Step("press the more news link", presses("More news")),
+    Step("click delete draft", presses("Delete draft"), asks=True),
+    Step("click twin", nothing, asks_model=True),
+    Step("click locked", nothing, asks_model=True),
+    Step("click secret code", nothing, asks_model=True),
+    Step("click home", nothing, asks_model=True),  # a hidden button of the browser, not on the page
+    Step("click count up", nothing, mode="dry", says="Count up"),
+    Step("tick rush order", presses("Rush order", ticked=("Rush order", "Gift wrap")), says="is ticked"),
+    Step("勾选“Rush order”", nothing, says="本来就已勾选"),
+    Step("untick the gift wrap checkbox", presses("Gift wrap", ticked=("Rush order",)), says="not ticked any more"),
+    Step("取消勾选 Gift wrap", nothing, says="没有勾选"),
+    Step("tick count up", nothing, asks_model=True),  # it is no checkbox
+    Step("go to the three tab", shows("Three")),
+    Step("切换到 Two 标签页", shows("Two")),
+    Step("go to the two tab", nothing, says="already showing"),
+    Step("go to the four tab", nothing, asks_model=True),
+)

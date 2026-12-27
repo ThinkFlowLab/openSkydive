@@ -26,7 +26,7 @@ from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
 
 LOOK = {"shown": True, "title": "One", "width": 900, "scroll": 5, "bottom": 4000, "loaded": 1.5, "ready": True, "focused": True, "text": "abc",
-        "values": "5,50", "view": 600}
+        "values": "5,50", "view": 600, "pressed": [], "ticked": []}
 
 
 COUNT = len(STEPS) + len(scrolling(sys.platform))
