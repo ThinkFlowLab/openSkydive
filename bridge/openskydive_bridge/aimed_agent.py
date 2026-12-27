@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import re
 from dataclasses import replace
 
@@ -42,6 +43,10 @@ class AimedAgent(InstantAgent):
         if await authorize.is_command_line(step.target.app, step.target.program or step.target.app):
             raise WindowNotFound("unsure")
         seen = await self._look(step.code)
+        if os.environ.get("GITHUB_ACTIONS") and os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true":
+            self._run_log.mark("fixture_headers", heads=[
+                re.sub(r"[a-z0-9]{8,}", "_", re.sub(r'"[^"]*"', '"_"', line))[:190]
+                for line in seen.splitlines() if line.startswith(("Window ", "Tree: ", "Scope: "))][:12])
         found = command.find(seen, heard["name"], command.kind(heard))
         read_from = _READ_FROM.search(seen)
         self._run_log.mark("instant_looked", found=found is not None)
