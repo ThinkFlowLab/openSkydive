@@ -12,6 +12,7 @@ from openskydive_bridge.confirmation import Confirmations
 from openskydive_bridge.foreground import MacShow, WindowsShow, pick_window, running_bundle
 from openskydive_bridge.gate import Gate
 from openskydive_bridge.hands_off import HandsOff
+from openskydive_bridge.plan_runner import Reply
 from openskydive_bridge.run import Run
 from openskydive_bridge.scope import EveryApp, OneApp
 
@@ -733,3 +734,112 @@ async def test_an_app_bound_by_name_is_shown_with_the_windows_the_app_list_gave(
     await listed(authorize)
     assert await authorize("Read", 'app = computer.app("textedit")\napp.read()') is None
     assert show.calls == [("textedit", ("Untitled", "Bob's letter"))]
+
+
+class Listing:
+    """The bridge's own look at the running apps; ``text`` None: it cannot be made."""
+
+    def __init__(self, text=APPS):
+        self.text, self.codes = text, []
+
+    async def __call__(self, code):
+        self.codes.append(code)
+        return Reply(self.text is not None, self.text or "")
+
+
+def looking(show, listing, **options):
+    authorize = authorizer_for(show, **options)
+    authorize.reads_with(listing)
+    return authorize
+
+
+@pytest.mark.parametrize(("number", "shown"), [
+    (0, ("Notes", ("Shopping",))), (1, ("TextEdit", ("Untitled", "Bob's letter"))),
+])
+async def test_a_number_that_came_from_a_list_of_windows_is_brought_forward_too(number, shown):
+    """12-27, Windows: the model took the number from ``list_windows``, the window stayed behind, and it said it was in front."""
+    show, listing = Shown(), Listing()
+    authorize = looking(show, listing)
+    assert await authorize("Find the window", 'print(computer.list_windows(app_name="notes"))') is None
+    authorize.step_ended("tool_result", result(f"app={number} window=9 'Shopping' (background app)"))
+    assert await authorize("Read", f"computer.app({number}).read()") is None
+    assert show.calls == [shown]
+    assert authorize.not_in_front() is None
+    assert await authorize("Read", f"computer.app({number}).read()") is None
+    assert len(listing.codes) == 1  # known now
+
+
+async def test_an_app_listed_before_it_had_a_window_is_brought_forward_once_it_has_one():
+    show, listing = Shown(), Listing("app=0 'Notes' (running) · 0 windows")
+    authorize = looking(show, listing)
+    await listed(authorize, listing.text)
+    assert await authorize("Read", "computer.app(0).read()") is None
+    assert show.calls == [] and authorize.not_in_front() is None  # there is no window to bring
+    listing.text = APPS
+    assert await authorize("Read", "computer.app(0).read()") is None
+    assert show.calls == [("Notes", ("Shopping",))]
+
+
+@pytest.mark.parametrize("text", [None, "app=7 'Other' (running) · 1 window 'x'"], ids=["no list", "not in it"])
+async def test_a_number_that_stands_for_no_known_app_is_said_not_to_be_in_front_and_the_step_runs(text):
+    show = Shown()
+    authorize = looking(show, Listing(text))
+    assert await authorize("Read", "computer.app(0).read()") is None
+    assert show.calls == []
+    note = authorize.not_in_front()
+    assert "computer.app(0)" in note and "not brought to the front" in note
+    assert authorize.not_in_front() is None  # said once
+
+
+@pytest.mark.parametrize("answer", [False, OSError("gone")])
+@pytest.mark.parametrize("bound", ["0", "'Notes'"])
+async def test_a_window_that_could_not_be_brought_forward_is_said_not_to_be_in_front(answer, bound):
+    show = Shown(answer)
+    authorize = authorizer_for(show)
+    await listed(authorize)
+    assert await authorize("Read", f"computer.app({bound}).read()") is None
+    note = authorize.not_in_front()
+    assert f"computer.app({bound})" in note and "Shopping" not in note
+    show.answer = True
+    assert await authorize("Read", f"computer.app({bound}).read()") is None
+    assert authorize.not_in_front() is None
+
+
+async def test_an_app_that_is_not_open_yet_is_not_said_to_be_behind():
+    authorize = authorizer_for(Shown(False))
+    await listed(authorize)
+    for bound in ("2", "'Calculator'", "'Maps'"):
+        assert await authorize("Open it", f"computer.app({bound}).read()") is None
+        assert authorize.not_in_front() is None
+
+
+async def test_in_private_mode_a_number_is_not_looked_up():
+    show, listing = Shown(), Listing()
+    authorize = looking(show, listing, scope=OneApp("Notes"))
+    await authorize("Read", "computer.app(1).read()")
+    assert show.calls == [] and listing.codes == [] and authorize.not_in_front() is None
+
+
+async def test_in_background_mode_a_number_is_not_looked_up():
+    listing = Listing()
+    authorize = looking(None, listing)
+    assert await authorize("Read", "computer.app(1).read()") is None
+    assert listing.codes == [] and authorize.not_in_front() is None
+
+
+async def test_paused_while_the_number_is_looked_up_nothing_is_brought_forward_and_the_step_does_not_run():
+    show, asked, answer = Shown(), asyncio.Event(), asyncio.Event()
+
+    async def look(code):
+        asked.set()
+        await answer.wait()
+        return Reply(True, APPS)
+
+    authorize = looking(show, look)
+    step = asyncio.create_task(authorize("Read", "computer.app(0).read()"))
+    await asyncio.wait_for(asked.wait(), 2)
+    authorize.paused(by_your_input=False)
+    authorize._arbiter.signal(pause_signal())
+    answer.set()
+    assert await asyncio.wait_for(step, 2) is not None
+    assert show.calls == [] and authorize.not_in_front() is None

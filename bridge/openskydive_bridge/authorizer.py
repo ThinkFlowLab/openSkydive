@@ -156,6 +156,14 @@ def _lists_apps(code: str) -> bool:
                and node.func.attr == "list_apps" for node in ast.walk(tree))
 
 
+def not_in_front_note(bound: int | str) -> str:
+    """What the model is told when the window of the app its code binds (``computer.app(bound)``) stayed where it was. It
+    names the app only as that code does."""
+    return (f"The window of computer.app({bound!r}) was not brought to the front: it may still be behind another window. "
+            "This is only about which window the user sees; the result below stands. Do not say the window is in front "
+            "unless a result shows it.")
+
+
 NOT_RUN = {
     "act": "Not run: the user chose Skip. Do something else, or finish.",
     "dry": "Not run: this is a dry run. The step was added to the plan shown to the user.",
@@ -535,6 +543,7 @@ class Authorizer:
         # The driver session (AppNames.session), when the step last allowed lists the apps: its result is read for them.
         self._listing: int | None = None
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
+        self._not_in_front: str | None = None  # see ``not_in_front``
         self._commands = (CommandInput(runs_commands, self.scrub, lambda number: self._labels.words(number))
                           if runs_commands is not None else None)
         self.keep_names_of(self._labels, self._apps)
@@ -1139,10 +1148,22 @@ class Authorizer:
         stopped by ``before_dispatch``."""
         if self._show is None:
             return
+        bound, held = _bound_app(code), self.holds
+        if bound is not None:
+            self._not_in_front = None
+        if isinstance(bound, int) and not self._has_window(bound) and self._gate.check("", LIST_APPS) is Decision.ALLOW:
+            # A number the driver gave some other way (``list_windows``), or an app with no window when it was listed.
+            known = await self._list_again({bound})
+            if self._will_not_run(held):
+                return
+            if not known:
+                log.info("Could not bring the task's app forward: no listed app has its number")
+                self._not_in_front = not_in_front_note(bound)
+                return
         app = self._app_of(code)
         if app is None or app[0].casefold() == self._shown:
             return
-        held, user_unread = self.holds, self._user_app is None
+        user_unread = self._user_app is None
 
         def bring() -> tuple[int | None, bool, int | None]:
             user = self._front() if user_unread else None  # your app, before the agent brought any forward
@@ -1156,8 +1177,7 @@ class Authorizer:
             user, shown, left = None, False, None
         if user_unread and self._user_app is None:
             self._user_app = user
-        steered = self._confirmations.withdrawals != self._admission[1]
-        if self.holds != held or not self._arbiter.free or steered:
+        if self._will_not_run(held):
             # The step will not run. Your app comes back as at a Pause: not when your hands paused it (you are at
             # the desk, in the app you chose), and only if the app in front is still the one just brought there.
             if shown and self._arbiter.holder != "user_input":
@@ -1167,6 +1187,23 @@ class Authorizer:
             self._shown = app[0].casefold()
         else:
             log.info("Could not bring the task's app forward (it may not be running yet)")
+            if any(name.casefold() == app[0].casefold() and count for name, _, count in self._apps.listed.values()):
+                self._not_in_front = not_in_front_note(bound)
+
+    def _has_window(self, number: int) -> bool:
+        """Whether the last app list showed this number, and not as an app without a window."""
+        listed = self._apps.listed.get(number)
+        return listed is not None and listed[2] != 0
+
+    def _will_not_run(self, held: int) -> bool:
+        """Whether the admitted step was paused, stopped or given a new instruction since ``held``."""
+        return self.holds != held or not self._arbiter.free or self._confirmations.withdrawals != self._admission[1]
+
+    def not_in_front(self) -> str | None:
+        """What the model is told, once and with the step's result, when the app it acts on is not in front as in Act mode
+        it should be; None when it is, or is not open yet."""
+        note, self._not_in_front = self._not_in_front, None
+        return note
 
     def _take_back(self, left: int | None) -> None:
         app = self._user_app

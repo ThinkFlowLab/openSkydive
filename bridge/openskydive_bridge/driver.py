@@ -267,6 +267,9 @@ async def run_step(
     cleared = worker.cleared_note()
     if cleared is not None:
         content = ({"type": "text", "text": cleared}, *content)
+    not_in_front = getattr(authorize, "not_in_front", None)
+    if not_in_front is not None and (behind := not_in_front()):
+        content = ({"type": "text", "text": behind}, *content)
     return StepExecution("ran", content=content, is_error=result.get("isError") is True)
 
 

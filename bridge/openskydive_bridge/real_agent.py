@@ -836,6 +836,9 @@ class RealAgent:
                 self._given(code, _content(outcome), _blocks(outcome))  # not one the model does not get
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
+            not_in_front = getattr(self._authorize, "not_in_front", None)
+            if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front()):
+                note = behind if note is None else f"{note} {behind}"
             if (not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get()
                     and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
                 where = f"\n{WINDOW_FOR_KEYS}" if sys.platform == "win32" else ""

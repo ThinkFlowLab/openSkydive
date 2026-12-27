@@ -68,7 +68,8 @@ Check the context of ambiguous matches. For omitted content, follow the driver's
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "saw_element",
-                    "may_look", "asks", "admitted", "before_dispatch", "pressed_unasked")
+                    "may_look", "asks", "admitted", "before_dispatch", "pressed_unasked",
+                    "not_in_front")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -332,7 +333,8 @@ class JiuwenAgent(RealAgent):
         options = {
             "card": card,
             "tools": [*toolkit.tools,
-                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
+                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames,
+                                  lambda: self._part("not_in_front", lambda: None)()),
                       *local],
             "system_prompt": toolkit.system_prompt + tree_guidance + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit),

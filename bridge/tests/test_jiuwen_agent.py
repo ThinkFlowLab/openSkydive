@@ -1312,6 +1312,16 @@ async def test_retry_does_not_replay_the_valid_prefix_of_an_invalid_plan(needs_c
     assert desktop.display == "78"
 
 
+async def test_a_plans_report_says_that_its_app_stayed_behind(needs_computer_use):
+    from openskydive_bridge.jiuwen_tools import RunPlanTool
+    from openskydive_bridge.plan_runner import PlanState
+    from .test_plan_runner import Calculator
+
+    tool = RunPlanTool(lambda: Calculator(), PlanState(), not_in_front=lambda: "It stayed behind.")
+    done = await tool.invoke({"app": "Calculator", "steps": [_press(9, "7")]})
+    assert done.success and done.data["content"].startswith("It stayed behind.\n\n")
+
+
 async def test_a_click_that_changed_the_display_is_not_replayed_on_a_failed_check(needs_computer_use, monkeypatch):
     from openskydive_bridge.jiuwen_tools import RunPlanTool, PlanRail
     from openskydive_bridge.plan_runner import PlanState, TIMEOUTS
