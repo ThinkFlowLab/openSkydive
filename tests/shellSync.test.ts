@@ -100,3 +100,16 @@ it("leaves focus with the bar until Linux receives the typed task", () => {
   sync(reduce(prompt, { type: "ui/submit", task: "t", text: "paste", at: 1 }));
   expect(shell.calls.map(([name]) => name)).not.toContain("return_focus");
 });
+
+it.each(["macos", "windows", "linux"])("preserves other shell effects on %s", (platform) => {
+  const shell = recorder();
+  const sync = createShellSync(shell, platform);
+  const prompt = reduce(initialState(), { type: "ui/open" });
+  sync(prompt);
+  sync(reduce(prompt, { type: "ui/submit", task: "t", text: "paste", at: 1 }));
+  const names = shell.calls.map(([name]) => name);
+  expect(names).toContain("set_escape");
+  expect(names.includes("return_focus")).toBe(platform !== "linux");
+  sync(initialState());
+  expect(shell.calls.map(([name]) => name)).toContain("return_focus");
+});

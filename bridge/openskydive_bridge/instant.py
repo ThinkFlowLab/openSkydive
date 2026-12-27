@@ -1476,8 +1476,13 @@ class X11Reader:
     def __call__(self) -> Target | None:
         return self._read(False)
 
-    def after_transfer(self) -> Target | None:
-        return self._read(True)
+    def for_request(self, expected: object) -> Target | None:
+        match expected:
+            case [window, pid] if type(window) is int and type(pid) is int:
+                target = self._read(True)
+                if target and (target.window, target.x11_pid) == (window, pid):
+                    return target
+        return None
 
     def _read(self, wait: bool) -> Target | None:
         try:

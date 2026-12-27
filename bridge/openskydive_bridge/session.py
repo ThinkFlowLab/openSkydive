@@ -478,22 +478,23 @@ class Session:
     def _clear_instant_cache(self) -> None:
         self._instant_cache = None
 
+    def _requested_window(self, command: Command) -> Target | None:
+        read = self._instant_target
+        if "x11_target" not in command.fields:
+            return read() if read is not None else None
+        if not isinstance(read, instant_mod.X11Reader):
+            return None
+        return read.for_request(command.x11_target)
+
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
         """Match a finalized request and bind its concrete target window; None falls back to the planner."""
         if (intent := self._instant_intent(command)) is None:
             return None
         t_lookup = time.perf_counter()
-        read = self._instant_target
-        if "x11_target" in command.fields:
-            if not isinstance(read, instant_mod.X11Reader) or command.x11_target is None:
-                return None
-            read = read.after_transfer
         try:
-            target = await asyncio.wait_for(asyncio.to_thread(read), TARGET_READ_TIMEOUT_S)
+            target = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
         except (TimeoutError, Exception):
             target = None
-        if "x11_target" in command.fields and (target is None or command.x11_target != [target.window, target.x11_pid]):
-            return None
         target = instant_mod.target_of(intent.command, target)
         lookup_ms = (time.perf_counter() - t_lookup) * 1000.0
         t_build = time.perf_counter()

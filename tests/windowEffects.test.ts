@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
-import { windowEffects } from "../src/core/windowEffects";
+import { submittedFromBar, windowEffects } from "../src/core/windowEffects";
 
 const after = (from: OverlayState, inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, from);
 const idle = initialState();
@@ -162,4 +162,12 @@ describe("windowEffects", () => {
       expect(types(panelWorking, next)).toEqual([]);
     });
   });
+});
+
+it("only binds the previous app on a local submission from the focused bar", () => {
+  expect(submittedFromBar(prompt, thinking)).toBe(true);
+  expect(submittedFromBar({ ...prompt, focused: false }, thinking)).toBe(false);
+  expect(submittedFromBar({ ...working, focused: true }, thinking)).toBe(false);
+  expect(submittedFromBar(prompt, done)).toBe(false);
+  expect(submittedFromBar(prompt, { ...thinking, fromAgent: true })).toBe(false);
 });

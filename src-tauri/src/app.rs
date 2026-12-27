@@ -352,8 +352,9 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String, from
     #[cfg(target_os = "linux")]
     let line = crate::focus::linux::for_request(
         line,
-        from_bar == Some(true) && command.remote.is_none(),
-        from_bar == Some(true) && bar_focused(&app),
+        from_bar,
+        command.remote.is_some(),
+        || bar_focused(&app),
         crate::focus::linux::transfer,
     );
     let _ = core.commands.lock().unwrap().send(line);
@@ -714,17 +715,23 @@ fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
 
 #[cfg(target_os = "linux")]
 fn bar_focused(app: &AppHandle) -> bool {
-    window(app, BAR).is_some_and(|bar| matches!(bar.is_focused(), Ok(true)))
+    window(app, BAR).and_then(|bar| bar.is_focused().ok()).unwrap_or_default()
 }
 
 #[tauri::command]
 fn return_focus(app: AppHandle, core: tauri::State<'_, Core>) {
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
     #[cfg(target_os = "linux")]
-    if !bar_focused(&app) {
-        return;
+    if bar_focused(&app) {
+        restore_focus(&core);
     }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        restore_focus(&core);
+    }
+}
+
+fn restore_focus(core: &Core) {
     if !core.focus.lock().unwrap().restore() {
         eprintln!("openSkydive: the system did not give the keyboard back to the app you were in");
     }

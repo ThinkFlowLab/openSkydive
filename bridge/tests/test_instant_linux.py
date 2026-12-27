@@ -197,7 +197,7 @@ def test_the_bar_returns_the_keyboard_once(monkeypatch, pid: int | None) -> None
     monkeypatch.setattr(display, "wait_for_switch", switch)
     monkeypatch.setattr(x11, "open_display", lambda: display)
     monkeypatch.setattr(instant, "_linux_program", {7: "openskydive", 42: "chrome"}.get)
-    assert instant.desktop_target_reader("linux", None).after_transfer() == (CHROME if pid == 42 else None)
+    assert instant.desktop_target_reader("linux", None).for_request([9, 42]) == (CHROME if pid == 42 else None)
     assert waits == [21]
 
 
@@ -495,7 +495,7 @@ def test_linux_refuses_a_duplicate_unicode_window_title(title: str, words: str) 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["start", "follow_up"])
 @pytest.mark.parametrize("words", ["next tab", "paste", "undo"])
-@pytest.mark.parametrize("expected, direct", [([9, 42], True), ([10, 42], False), ([9, 43], False), (None, False), ([9], False)])
+@pytest.mark.parametrize("expected, direct", [([9, 42], True), ([10, 42], False), ([9, 43], False), (None, False), ([9], False), ([9.0, 42], False), ([9, 42.0], False)])
 async def test_typed_shortcuts_only_reach_the_window_that_received_focus(monkeypatch, kind, words, expected, direct):
     monkeypatch.setattr(session_mod, "PLATFORM", "linux")
     monkeypatch.setattr(x11, "open_display", lambda: Display())

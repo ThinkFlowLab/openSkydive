@@ -163,12 +163,18 @@ fn keep_last() {
     }
 }
 
-pub fn for_request(line: String, typed: bool, focused: bool, transfer: impl FnOnce() -> Option<Owner>) -> String {
+pub fn for_request(
+    line: String,
+    from_bar: Option<bool>,
+    remote: bool,
+    focused: impl FnOnce() -> bool,
+    transfer: impl FnOnce() -> Option<Owner>,
+) -> String {
     let Ok(mut command) = serde_json::from_str::<serde_json::Value>(&line) else {
         return line;
     };
-    if typed && matches!(command["type"].as_str(), Some("start" | "follow_up")) {
-        let target = if focused { transfer() } else { None };
+    if from_bar == Some(true) && !remote && matches!(command["type"].as_str(), Some("start" | "follow_up")) {
+        let target = if focused() { transfer() } else { None };
         command["x11_target"] = serde_json::json!(target);
     } else if command.get("x11_target").is_none() {
         return line;
@@ -224,7 +230,7 @@ mod tests {
                     let before = serde_json::json!({"type":kind, "text":"paste", "x11_target":[1,2]});
                     let eligible = typed && matches!(kind, "start" | "follow_up");
                     let mut called = false;
-                    let line = for_request(before.to_string(), typed, focused, || {
+                    let line = for_request(before.to_string(), Some(typed), false, || focused, || {
                         called = true;
                         Some((7, 42))
                     });
@@ -236,7 +242,12 @@ mod tests {
                 }
             }
         }
-        let declined = for_request(r#"{"type":"start"}"#.into(), true, true, || None);
+        let start = r#"{"type":"start"}"#;
+        for (marker, remote) in [(Some(true), true), (None, false)] {
+            let line = for_request(start.into(), marker, remote, || panic!(), || panic!());
+            assert_eq!(line, start);
+        }
+        let declined = for_request(start.into(), Some(true), false, || true, || None);
         assert!(declined.contains(r#""x11_target":null"#));
     }
 
