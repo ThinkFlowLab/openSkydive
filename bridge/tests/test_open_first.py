@@ -1410,6 +1410,9 @@ async def test_typed_words_that_look_like_a_place_open_none_and_are_the_brain_s(
     ("打开此电脑", "this-pc"), ("open This PC", "this-pc"), ("打开桌面文件夹", "desktop-folder"),
     ("打开 Windows 设置", "settings"), ("打开 Windows 更新设置", "settings-update"),
     ("打开启动应用设置", "settings-startup-apps"), ("启动蓝牙设置", "settings-bluetooth"),
+    ("打开 Wi-Fi 设置页", "settings-wifi"), ("打开 WLAN 设置页面。", "settings-wifi"),
+    ("open the Wi-Fi settings page", "settings-wifi"), ("打开 Windows 设置页", "settings"),
+    ("打开 Windows 更新设置页面", "settings-update"),
 ])
 def test_a_typed_command_names_a_place_in_any_task_of_a_conversation(places, words, place):
     for first in (True, False):
@@ -1424,6 +1427,7 @@ def test_a_typed_command_names_a_place_in_any_task_of_a_conversation(places, wor
     ("打开回收站", "recycle-bin"), ("open the Recycle Bin", "recycle-bin"), ("打开个人文件夹", "home-folder"),
     ("打开文档文件夹", "documents"), ("打开图片文件夹", "pictures"), ("open the Music folder", "music"),
     ("打开视频文件夹", "videos"), ("打开显示设置", "settings-display"),
+    ("打开账户设置页", "settings-accounts"), ("open display settings page", "settings-display"),
 ])
 def test_a_name_that_something_else_may_have_too_is_a_place_only_in_the_first_task(places, words, place):
     assert typed(words, True).app == f"place:{place}"
@@ -1443,13 +1447,16 @@ def names_no_place(hint):
     "打开 Chrome 的下载文件夹", "打开微信通知设置", "打开浏览器的账户设置", "打开下载文件夹\n删掉报告", "打开下载设置", "打开蓝牙文件夹",
     "打开回收站文件夹", "打开回收站设置", "关闭 Wi-Fi 设置", "下载文件夹", "Wi-Fi 设置", "Don't open Wi-Fi settings",
     "How do I open Wi-Fi settings", "open Wi-Fi settings and turn it off", "open the Downloads folder in Chrome",
+    "打开 Wi-Fi 设置页然后关掉 Wi-Fi", "别打开 Wi-Fi 设置页", "怎么打开 Wi-Fi 设置页", "打开 Wi-Fi 设置页吗", "打开 Wi-Fi 设置页，算了",
+    "打开 Wi-Fi 页面", "打开 Wi-Fi 页", "打开设置页", "open settings page", "启动应用设置页", "打开微信通知设置页", "打开下载文件夹页面",
+    "open the Wi-Fi settings page and turn it off", "Don't open the Wi-Fi settings page", "open the Wi-Fi page",
 ])
 def test_other_typed_words_name_no_place(places, words):
     assert all(names_no_place(typed(words, first)) for first in (True, False))
 
 
 def test_no_two_places_have_one_typed_name_and_each_opens_by_both_its_names(places):
-    from openskydive_bridge.open_first import PLACES, _name_and_kind
+    from openskydive_bridge.open_first import PLACES, _name_and_kind, _typed_places
 
     seen = {}
     for key, place in PLACES.items():
@@ -1460,6 +1467,10 @@ def test_no_two_places_have_one_typed_name_and_each_opens_by_both_its_names(plac
     # A folder that is called by one bare word needs "folder" too.
     for key in ("downloads", "documents", "pictures", "music", "videos"):
         for words in (f"open {PLACES[key].english} folder", f"打开{PLACES[key].chinese}"):
+            assert typed(words, True).app == f"place:{key}"
+    # And every Settings page with "page" after "settings".
+    for (name, kind), key in _typed_places().items():
+        for words in (f"open {name} settings page", f"打开{name}设置页", f"打开{name}设置页面") if kind == "settings" else ():
             assert typed(words, True).app == f"place:{key}"
 
 

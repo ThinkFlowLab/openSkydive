@@ -311,12 +311,13 @@ _OPEN = re.compile(r"(?:open|launch)\s+(?:the\s+)?(.+)|(?:打开|启动)\s*(.+)"
 
 
 _SETTINGS, _FOLDER = "settings", "folder"
-_KIND = re.compile(r"(.+?)(?:(settings|设置)|(folder|文件夹))")
+_KIND = re.compile(r"(.+?)(?:(settings|设置)(?:page|页面?)?|(folder|文件夹))")
 
 
 def _name_and_kind(name: str) -> tuple[str, str]:
     """A place's name without the word for what it is, and that word's kind. Case, spaces, hyphens and quotation marks
-    do not count, and the two parts may be in two languages: "Wi-Fi 设置", "wifi settings"."""
+    do not count, and the two parts may be in two languages: "Wi-Fi 设置", "wifi settings". "设置页" and "settings page" are
+    "设置" and "settings"."""
     plain = re.sub(r"[\s\-\"“”「」]", "", re.sub(r"^(?:the|your)\s+", "", name.strip(), flags=re.IGNORECASE)).casefold()
     said = _KIND.fullmatch(plain)
     return (said[1], _SETTINGS if said[2] else _FOLDER) if said else (plain, "")
