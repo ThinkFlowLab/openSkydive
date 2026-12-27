@@ -1,0 +1,128 @@
+"""Match one enabled control in a complete accessibility tree."""
+
+from pathlib import Path
+
+import pytest
+
+from openskydive_bridge.controls import controls, is_whole, named, plain
+
+TREES = {path.stem: path.read_text(encoding="utf-8") for path in (Path(__file__).parent / "fixtures" / "controls").glob("*.txt")}
+HEAD = 'Window 0: "Shop", App: "Shop"; computer.app(\'instance:A:1\').read(window=0).\nTree: full\n0 standard window Shop\n'
+
+
+def tree(*lines: str) -> str:
+    return HEAD + "".join(f"\t{line}\n" for line in lines)
+
+
+@pytest.fixture(params=sorted(TREES))
+def recorded(request) -> str:
+    return TREES[request.param]
+
+
+@pytest.mark.parametrize("one, other, same", (
+    ("Save as…", "save as", True), ("Sign-up", "sign up", True), ("“Ｓave”", "SAVE", True), ("Log in", "login", True), ("Don’t save", "dont save", True),
+    ("保存 。", "保存", True), ("C#", "C", False), ("C++", "C", False), ("Zoom -", "Zoom", False), ("+¥30", "30", False),
+    ("Save", "Saved", False), ("Send", "Sent", False), ("A/B", "AB", False),
+))
+def test_names_are_the_same_but_for_case_spaces_and_punctuation(one, other, same):
+    assert (plain(one) == plain(other)) is same
+
+
+def test_the_controls_of_a_real_window(recorded):
+    assert is_whole(recorded)
+    shown = {control.name: (control.kind, control.enabled, control.on) for control in controls(recorded)}
+    assert shown["Count up"] == ("button", True, None)
+    assert shown["Locked"] == ("button", False, None)
+    assert shown["Rush order"] == ("checkbox", True, False) and shown["Gift wrap"] == ("checkbox", True, True)
+    tabs = [(control.name[:3], control.selected) for control in controls(recorded) if control.kind == "tab"]
+    assert ("Two", True) in tabs and ("One", False) in tabs
+
+
+@pytest.mark.parametrize("name, kind, found", (
+    ("count up", None, "Count up"), ("COUNT-UP", "button", "Count up"), ("delete draft", None, "Delete draft"), ("more news", None, "More news"),
+    ("more news", "link", "More news"), ("more news", "button", None), ("gift wrap", "checkbox", "Gift wrap"), ("reload", None, "Reload"),
+    ("twin", None, None), ("locked", None, None), ("count", None, None), ("count up now", None, None), ("coutn up", None, None),
+    ("secret code", None, None), ("address and search bar", None, None), ("close", None, None), ("home", None, None), ("29", None, None), ("…", None, None),
+))
+def test_only_the_one_control_with_that_name_is_found(recorded, name, kind, found):
+    control = named(recorded, name, kind)
+    assert (control and control.name) == found
+
+
+@pytest.mark.parametrize("lines, found", (
+    (("1 button Save", "2 text Save", "3 group Save"), 1),
+    (("1 button Save", "2 button (disabled) Save"), 1),
+    (("1 button (reported disabled) Save",), None),
+    (("1 button Save", "2 link Save"), None),
+    (("1 button Save", "2 text field (text-input) Save, Value: \"x\""), None),
+    (("1 button Save", "2 menu item Save"), None),
+    (("1 button Save", "2 fancy thing (clickable) Save, Actions: Press"), None),
+    (("1 secure text field Save",), None),
+    (("1 button \"Save\", Actions: AXShowMenu",), 1),
+    (("1 button Save, Description: Keeps the file",), 1),
+    (("Elements [button]: 1 Save | 2 Send",), 1),
+    (("Elements [button Save]: 1, 2",), None),
+    (("Toolbar [top]: 1 button Save",), 1),
+    (("1 button Save", "2 [x] checkbox Save"), None),
+    (("1 button \"Save, then close\"",), None),
+    (("1 button Value: Save",), None),
+    (("1 button Save", '2 button "C:\\q" Save'), 1),
+    (("1 button Save", "2 button (hidden) Save"), 1),
+))
+def test_what_makes_a_name_unclear(lines, found):
+    control = named(tree(*lines), "save", None)
+    assert (control and control.number) == found
+
+
+def test_a_name_that_ends_in_its_kind_is_found_too():
+    shown = tree("1 link Download button", "2 link Radio")
+    assert named(shown, "download", "button").number == 1
+    assert named(shown, "radio", "button") is None
+    assert named(tree("1 link Download button", "2 button Download"), "download", "button") is None
+
+
+@pytest.mark.parametrize("before, after", (
+    ("Tree: full", "Tree: diff"), ("Tree: full", "Tree: partial (presentation budget exhausted)"),
+    ("Tree: full", "Tree: full\nNative tree collection incomplete: time"),
+))
+def test_a_part_of_a_window_does_not_say_that_a_name_is_the_only_one(before, after):
+    assert named(tree("1 button Save"), "save", None) is not None
+    assert named(tree("1 button Save").replace(before, after), "save", None) is None
+
+
+def test_words_of_the_app_do_not_make_a_window_a_part():
+    assert is_whole(tree("1 button Save", "2 text Payment incomplete"))
+
+
+def test_linux_calls_every_window_partial_and_only_a_large_one_may_be():
+    note = "Window 1 tree partial: Related objects remain unread within this node/depth/time budget.\n"
+    many = tuple(f"{number} text x" for number in range(2, 1000))
+    assert named(tree("1 button Save") + note, "save", None).number == 1
+    assert named(tree("1 button Save", *many) + note, "save", None) is None
+    assert named(tree("1 button Save") + note.replace("budget.", "budget. Native collection time budget exhausted."), "save", None) is None
+
+
+def test_a_button_that_the_system_knows_no_place_of_is_not_there():
+    shown = tree("1 button Home", "2 button Save", "9 button More")
+    placed = "Window bounds of element 0 (reported geometry): outside: 2; unknown: 1, 5–12, …\n"
+    assert [named(shown + placed, name, None) for name in ("home", "more")] == [None, None]
+    assert named(shown + placed, "save", None).number == 2
+    assert named(shown, "home", None).number == 1
+
+
+@pytest.mark.parametrize("line", [
+    '1 button "Save" and delete', '1 button "Save", Erase: all',
+    '1 button Save, Delete: all', '1 button Save, Charge: $20',
+    '1 checkbox (on, off) Save', '1 [x] checkbox (off) Save',
+    '1 button (reported disabled, hidden) Save',
+])
+def test_shorter_names_and_contradictory_states_do_not_select_a_control(line: str) -> None:
+    assert named(tree(line), "Save", None) is None
+
+
+@pytest.mark.parametrize("line", [
+    '1 button "Save", Description: A file', '1 button "Save", Actions: AXPress',
+    '1 button Save, Value: ￼, Secondary Actions: doDefault', '1 button Save, Shortcut: ⌘S',
+])
+def test_only_driver_fields_can_follow_the_name(line: str) -> None:
+    assert named(tree(line), "save", "button").number == 1
