@@ -57,6 +57,11 @@ only Replace does not, as in find and replace. For a hard guarantee, turn on Set
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
 
+With risk checks on, openSkydive asks before a direct window close. A request such as “Close Calculator” or
+“关闭计算器” permits one direct close of that app. If openSkydive cannot match the app to your request, it asks.
+The setting to ask before every step still applies.
+
+
 A click at a point, as on a page drawn as one picture, has no button name to go by. Before a step that clicks at a point,
 openSkydive reads the text there, or up to 24 pixels beside it, on your computer. It asks when that text names something
 risky, such as a price. It does not ask in these cases:

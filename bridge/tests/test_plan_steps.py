@@ -7,6 +7,7 @@ import pytest
 from openskydive_bridge import plan_steps
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_runner import refusal_kind
+from openskydive_bridge.chords import normalize_chord, risky_chord, unreadable_chord
 from openskydive_bridge.plan_steps import (
     Expect,
     Step,
@@ -29,7 +30,6 @@ from openskydive_bridge.plan_steps import (
     names_elements,
     read_plan,
     read_step,
-    risky_chord,
     step_code,
     none_on_screen,
     on_screen_code,
@@ -878,3 +878,22 @@ def test_the_field_with_the_focus_is_found_without_reading_the_tree_for_each_ele
     tree = "Tree: full\n" + "".join(f"{n} text field (reports focus) N{n}\n" for n in range(300))
     assert plan_steps._focused_field(tree) is None and len(lines) <= 3 * 301
     assert plan_steps._focused_field("Tree: full\n4 text field (reports focus) Name\n5 button Go\n") == 4
+
+
+def test_shortcut_spelling_for_plus_and_unknown_modifiers() -> None:
+    assert normalize_chord("Ctrl++") == "ctrl++"
+    assert unreadable_chord("hyper+q")
+    with pytest.raises(ValueError, match="unknown modifier 'hyper'"):
+        normalize_chord("hyper+q")
+
+
+@pytest.mark.parametrize(("key", "harm", "opens"), [
+    ("a", False, False), ("shift+8", False, False), ("Delete", True, False),
+    ("Ctrl+C", True, False), ("Ctrl+N", True, True), ("Ctrl+W", True, True),
+    ("Return", False, True), ("", True, True),
+])
+def test_shortcut_checks_for_plan_steps(key: str, harm: bool, opens: bool) -> None:
+    step = Step("key", "Continue", Expect(), text=key)
+    assert may_do_harm(step, "") == harm
+    assert may_open_a_window(step) == opens
+    assert not may_do_harm(Step("focus", "Continue", Expect(), element=5), "5 text field Name")

@@ -1,0 +1,308 @@
+What: A host can list unapproved shortcuts in computer-use-ask-first request metadata.
+  The driver checks the normalized shortcut before Computer, App or Element sends a key.
+  A blocked shortcut returns Effect: none. This also covers a key computed during execution.
+Default behaviour changed: no. The host supplies the list per call.
+Systems: all.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: both pinned drivers check host restrictions at dispatch.
+Test: tests/unit_tests/test_ask_first.py
+
+diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+--- a/computer_use_agent/connection.py
++++ b/computer_use_agent/connection.py
+@@ -219,2 +219,7 @@
+                 meta["computer-use-baseline"] = mark
++        if isinstance(arguments, dict) and "_ask_first" in arguments:
++            arguments = dict(arguments)
++            chords = arguments.pop("_ask_first")
++            if name == "computer_use":
++                meta["computer-use-ask-first"] = chords
+         # So does the text the person agreed to have pasted into a terminal (computer_use.session.agreed_paste).
+diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
+--- a/computer_use_agent/toolkit.py
++++ b/computer_use_agent/toolkit.py
+@@ -259,2 +259,4 @@
+         shown = {key: value for key, value in inputs.items() if key not in hidden} if isinstance(inputs, dict) else inputs
++        if isinstance(shown, dict):
++            shown.pop("_ask_first", None)
+         self.emit("tool_call", {"name": name, "arguments": shown})
+diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
+--- a/computer_use_engine/client/computer.py
++++ b/computer_use_engine/client/computer.py
+@@ -39,2 +39,3 @@
+ from computer_use.native.contracts import Intent
++from computer_use.session import ask_first
+ from computer_use.protocol.captures import discard_visual_text
+@@ -144,2 +145,3 @@
+
++@ask_first.checked
+ def _key(key, controller):
+diff --git a/computer_use_engine/session/ask_first.py b/computer_use_engine/session/ask_first.py
+new file mode 100644
+--- /dev/null
++++ b/computer_use_engine/session/ask_first.py
+@@ -0,0 +1,63 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""Shortcuts the host blocks for this call."""
++
++from __future__ import annotations
++
++from contextvars import ContextVar
++from functools import wraps
++from typing import Callable, Mapping, TypeVar
++
++from computer_use.diagnostics import local_failure
++
++Controller = TypeVar("Controller")
++
++REVISION = 1
++META_KEY = "computer-use-ask-first"  # the request metadata a host gives the shortcuts with
++ARGUMENT = "_ask_first"  # how a host gives them to the client, which sends them as metadata, never as an argument
++
++# In the MCP server: the list of the call being sent to the worker.
++CALL_CHORDS: ContextVar[list[str] | None] = ContextVar("computer_use_ask_first", default=None)
++
++_chords: list[str] = []  # in the worker: of the newest call, also once it ended
++
++
++def chords_of(metadata: Mapping[str, object] | None) -> list[str] | None:
++    chords = (metadata or {}).get(META_KEY)
++    if chords is None:
++        return None
++    if not isinstance(chords, list) or not all(isinstance(chord, str) for chord in chords):
++        raise ValueError("Invalid list of shortcuts to ask about")
++    return chords
++
++
++def message_fields() -> dict[str, list[str]]:
++    """What the server adds to the message that sends a call to the worker."""
++    chords = CALL_CHORDS.get()
++    return {} if chords is None else {"askFirst": chords}
++
++
++def run_started(chords: object) -> None:
++    global _chords
++    _chords = chords if isinstance(chords, list) else []
++
++
++def checked(normalize: Callable[[str, Controller], str]) -> Callable[[str, Controller], str]:
++    """Compare the normalized shortcut just before dispatch."""
++
++    @wraps(normalize)
++    def key(written: str, controller: Controller) -> str:
++        chord = normalize(written, controller)
++        if any(_keys(chord) == _keys(normalize(held, controller)) for held in _chords):
++            raise local_failure(
++                f'Nothing was pressed: {written} requires approval. Use a separate step such as app.press_key("{written}") to request approval.',
++                "input_unavailable",
++            )
++        return chord
++
++    return key
++
++
++def _keys(chord: str) -> tuple[frozenset[str], str]:
++    *modifiers, key = chord.split("+")
++    return frozenset(modifiers), key
+diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+--- a/interface_adapter/mcp/runtime.py
++++ b/interface_adapter/mcp/runtime.py
+@@ -59,2 +59,3 @@
+ from computer_use.session.events import observation_delivered
++from computer_use.session import ask_first
+ from computer_use.session.images import presented_capture
+@@ -1335,2 +1336,3 @@
+         )
++        ask_first.run_started(message.get("askFirst"))
+         run["cancellation"].track_executor(self.executor)
+diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
+--- a/interface_adapter/mcp/server.py
++++ b/interface_adapter/mcp/server.py
+@@ -14,2 +14,3 @@
+ from computer_use.compile import ExperienceLibrary
++from computer_use.session import ask_first
+ from computer_use.diagnostics import SDK_VERSION
+@@ -154,2 +155,3 @@
+                 raise ValueError("code must not be blank")
++            ask_first.CALL_CHORDS.set(ask_first.chords_of(metadata))
+             session = self._execution_session(context)
+diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
+--- a/interface_adapter/mcp/session.py
++++ b/interface_adapter/mcp/session.py
+@@ -13,2 +13,3 @@
+
++from computer_use.session import ask_first
+ from computer_use.native import driver_exec
+@@ -494,2 +495,3 @@
+                         executionId=id_,
++                        **ask_first.message_fields(),
+                         **({"activityScope": activity_scope} if activity_scope is not None else {}),
+diff --git a/tests/unit_tests/test_ask_first.py b/tests/unit_tests/test_ask_first.py
+new file mode 100644
+--- /dev/null
++++ b/tests/unit_tests/test_ask_first.py
+@@ -0,0 +1,161 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A call presses no shortcut that its host names as one the person was not asked about, however its code comes to it."""
++
++import asyncio
++import inspect
++from types import SimpleNamespace
++
++import pytest
++from computer_use.client.computer import _key, computer_for_controller
++from computer_use.interaction.agent.requests import UIKeyboard
++from computer_use.interaction.requests import ComputerInput
++from computer_use.protocol.validation import normalize_key
++from computer_use.session import ask_first, operations
++from computer_use_agent.connection import McpConnection
++from computer_use_mcp.runtime import Runtime
++from regression.compatibility.test_public_sync_sdk import Controller
++
++HELD = ["ctrl+w", "super+q", "alt+f4", "super+return", "ctrl+shift+w", "shift+delete", "shift+backspace"]
++APP = 'app = computer.app("Notes")\n'
++CLOSE = 'computer.app("Notes").press_key("ctrl+w", window=3)'
++
++
++class Recording(Controller):
++    def __init__(self, platform):
++        super().__init__()
++        self.transport.platform = platform
++        self.pressed = []
++
++    async def run(self, request):
++        if isinstance(request, UIKeyboard):
++            self.pressed.append(request.parameters["key"])
++            return None
++        if isinstance(request, ComputerInput):
++            self.pressed.append(request.intent.parameters["key"])
++            return None
++        return await super().run(request)
++
++
++@pytest.fixture(autouse=True)
++def nothing_held(monkeypatch):
++    monkeypatch.setattr(operations, "_guard", None)  # a host's guard another test left
++    ask_first.run_started(None)
++    yield
++    ask_first.run_started(None)
++
++
++def runs(*steps, platform="macos"):
++    """Keys and output from consecutive calls to one worker."""
++    controller = Recording(platform)
++
++    async def run():
++        said = []
++        runtime = Runtime(lambda _event: None)
++        with computer_for_controller(controller) as computer:
++            runtime.task_namespace.update(computer=computer)
++            try:
++                for number, (code, held) in enumerate(steps, 1):
++                    said.append(await runtime.execute({"code": code, "executionId": number, "askFirst": held}))
++            finally:
++                await runtime.close()
++        return said
++
++    said = asyncio.run(run())
++    return controller.pressed, "\n".join(str(item) for item in said)
++
++
++@pytest.mark.parametrize("platform", ("macos", "linux", "windows"))
++def test_a_shortcut_that_is_held_back_is_not_pressed_and_the_code_is_told_what_to_do(platform):
++    pressed, said = runs((CLOSE, HELD), platform=platform)
++    assert pressed == [] and "Nothing was pressed: ctrl+w" in said and "Effect: none" in said and 'press_key("ctrl+w")' in said
++
++
++@pytest.mark.parametrize("platform", ("macos", "linux", "windows"))
++def test_one_that_was_asked_about_is_and_so_is_every_other_key(platform):
++    held = [chord for chord in HELD if chord != "ctrl+w"]
++    keys = f'{CLOSE}\nfor key in ("a", "ctrl+a", "Return", "+"[:0] or "Tab"):\n    computer.app("Notes").press_key(key, window=3)'
++    assert runs((keys, held), platform=platform)[0] == ["ctrl+w", "a", "ctrl+a", "Return", "Tab"]
++
++
++def test_without_the_hosts_list_nothing_is_refused():
++    assert runs((CLOSE, None))[0] == ["ctrl+w"]
++
++
++def test_the_shared_keyboard_is_held_to_it_too():
++    assert runs(('computer.press_key("ctrl+w")', HELD))[0] == []
++    assert runs(('computer.press_key("ctrl+w")', []))[0] == ["ctrl+w"]
++
++
++@pytest.mark.parametrize("steps", (
++    (APP + 'k = "a"\ndef f():\n    app.press_key(k, window=3)', 'k = "ctrl+w"\nf()'),
++    (APP + 'k = "a"\nf = lambda: app.press_key(k, window=3)', 'k = "ctrl+w"\nf()'),
++    (APP + 'k = "a"\ng = (app.press_key(k, window=3) for _ in range(1))', 'k = "ctrl+w"\nlist(g)'),
++    (APP + 'ks = ["a"]\ndef f():\n    for k in ks:\n        app.press_key(k, window=3)', 'ks.append("ctrl+w")\nks.pop(0)\nf()'),
++    (APP + 'd = {"k": "a"}\ndef f():\n    app.press_key(d["k"], window=3)', 'd["k"] = "ctrl+w"\nf()'),
++    (APP + "press = app.press_key", 'press("ctrl+w", window=3)'),
++    (APP + 'k = "a"\nif True:\n    k = str("ctrl+w")\napp.press_key(k, window=3)',),
++    (APP + 'import json\nk = "a"\nif True:\n    k = json.loads(\'"ctrl+w"\')\napp.press_key(k, window=3)',),
++    (APP + 'k = "a"\nif True:\n    k = next(iter(["ctrl+w"]))\napp.press_key(k, window=3)',),
++    (APP + 'import re\nk = "a"\nif True:\n    k = re.sub("x", "w", "ctrl+x")\napp.press_key(k, window=3)',),
++    (APP + 'from collections import namedtuple\nk = namedtuple("K", "key")("ctrl+w").key\napp.press_key(k, window=3)',),
++    (APP + 'ks = []\nks.append(str("ctrl+w"))\napp.press_key(ks[0], window=3)',),
++    (APP + 'try:\n    raise ValueError("ctrl+w")\nexcept ValueError as e:\n    k = str(e)\napp.press_key(k, window=3)',),
++    (APP + 'ks = list("w")\nk = "ctrl"\nfor part in ks:\n    k = k + "+" + part\napp.press_key(k, window=3)',),
++))
++def test_however_the_code_comes_to_it(steps):
++    pressed, said = runs(*((step, HELD) for step in steps))
++    assert pressed == [] and "Nothing was pressed: ctrl+w" in said
++
++
++@pytest.mark.parametrize("platform, written", (
++    ("windows", "Ctrl + W"), ("windows", "control+w"), ("windows", "WIN+q"), ("windows", "Alt+F4"), ("windows", "shift+ctrl+W"),
++    ("windows", "Shift+Del"), ("windows", "windows+Enter"), ("macos", "cmd+q"), ("macos", "cmd+Return"), ("macos", "shift+BackSpace"),
++    ("macos", "shift+ctrl+w"), ("linux", "super+q"), ("linux", "super+Return"), ("linux", "alt+F4")))
++def test_every_spelling_that_the_driver_takes_is_compared_as_it_sends_it(platform, written):
++    if platform == "windows" and "windows" not in inspect.signature(normalize_key).parameters:
++        pytest.skip("this driver has no spellings of its own for Windows")
++    ask_first.run_started(HELD)
++    with pytest.raises(Exception, match="Nothing was pressed"):
++        _key(written, SimpleNamespace(transport=SimpleNamespace(platform=platform)))
++
++
++def test_a_shortcut_of_the_host_that_the_driver_does_not_know_lets_no_key_through():
++    ask_first.run_started(["hyper+w"])
++    with pytest.raises(Exception, match="unsupported key"):
++        _key("a", SimpleNamespace(transport=SimpleNamespace(platform="macos")))
++
++
++def test_the_list_stays_until_the_next_call_starts():
++    ask_first.run_started(HELD)
++    assert runs((CLOSE, HELD), ("x = 1", HELD))[0] == []
++    with pytest.raises(Exception, match="Nothing was pressed"):
++        _key("ctrl+w", SimpleNamespace(transport=SimpleNamespace(platform="macos")))
++
++
++def test_the_client_sends_the_list_as_request_metadata_and_never_as_an_argument():
++    sent = []
++
++    class Session:
++        async def call_tool(self, name, arguments=None, **options):
++            sent.append((name, arguments, options))
++            return SimpleNamespace(isError=False)
++
++    connection = object.__new__(McpConnection)
++    connection.session, connection._active, connection._needs_reset = Session(), None, False
++    call = {"title": "t", "code": "x"}
++    asyncio.run(connection._invoke("computer_use", {**call, "_ask_first": HELD}))
++    asyncio.run(connection._invoke("other", {**call, "_ask_first": HELD}))
++    assert sent == [("computer_use", call, {"meta": {ask_first.META_KEY: HELD}}), ("other", call, {})]
++
++
++def test_the_server_passes_it_to_the_worker_and_refuses_a_list_it_cannot_read():
++    assert ask_first.chords_of(None) is None and ask_first.chords_of({}) is None and ask_first.message_fields() == {}
++    token = ask_first.CALL_CHORDS.set(ask_first.chords_of({ask_first.META_KEY: HELD}))
++    try:
++        assert ask_first.message_fields() == {"askFirst": HELD}
++    finally:
++        ask_first.CALL_CHORDS.reset(token)
++    for wrong in ("ctrl+w", [1], {"ctrl+w": 1}):
++        with pytest.raises(ValueError):
++            ask_first.chords_of({ask_first.META_KEY: wrong})

@@ -53,6 +53,9 @@
     "unpatched": "The computer-use driver installed here lacks openSkydive's patch {names}, or has an older version of it. The driver needs compatible worker cleanup. Run scripts\\setup-agent.ps1 on Windows, or scripts/setup-agent.sh on macOS and Linux.",
     "unpatchedElsewhere": "The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names lacks openSkydive's patch {names}, or has an older version of it. openSkydive's setup does not change that Python: install a driver with the patches of scripts/computer-use-patches there, or unset OPENSKYDIVE_DRIVER_PYTHON.",
     "driverUnreadable": "The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: {why}",
+    "driverEnded": "The computer-use driver stopped during this step. The step may or may not have run, and it is not run again. Look at the screen before you go on.",
+    "driverNotRestarted": "The computer-use driver stopped and could not be started again. Try again, or restart openSkydive.",
+    "driverLeftBehind": "The computer-use driver stopped, and openSkydive could not make sure that its last step has ended, so it did not start the driver again. Check the screen, then restart openSkydive.",
     "instantUnsure": "This command may or may not have run: {title}.",
     "instantFailed": "openSkydive could not finish this command: {title}.",
     "undoFailed": "openSkydive could not finish putting back the old text. Please look at the field.",
@@ -229,6 +232,8 @@
   "ask": {
     "question": "{step}?",
     "goOn": "Continue?",
+    "closesWindow": "{step} (this step may close a window in {app})",
+    "unknownWindow": "{step} (this step may close a window in an unknown app)",
     "takeOver": "Take over your mouse and keyboard to {step}?",
     "takeOverPlain": "Take over your mouse and keyboard?",
     "keysGoTo": "{question} The keys go to {app}, the app in front now.",
