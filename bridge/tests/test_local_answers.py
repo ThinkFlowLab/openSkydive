@@ -8,6 +8,7 @@ import pytest
 
 from openskydive_bridge import commands, session as session_mod
 from openskydive_bridge.commands.answers import converted, written
+from openskydive_bridge.commands.sound import Sound
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import answer, match
 from openskydive_bridge.protocol import Command
@@ -99,12 +100,15 @@ class Told:
     scope: Scope = EveryApp()
     confirm_all: bool = False
     instant: bool = True
+    sound: Sound | None = None
 
     def __post_init__(self) -> None:
         self._events, self.kinds, self.said = [], [], []
         self.planner, self.desktop = RecordingPlanner(), FakeDesktop()
         self.session = Session(self.planner, lambda _: None, confirm=True, confirm_all=self.confirm_all, scope=self.scope, instant=self.instant,
                                driving=Driving(self.desktop, lambda _: None), instant_target=lambda: CHROME)
+        if self.sound is not None:
+            self.session.use_output(self.sound)
         self.session._emit = self.session._to_the_app(_auto_ack_keys(self.session, self._events))
 
     async def says(self, *requests: str) -> "Told":
@@ -113,7 +117,8 @@ class Told:
             await self.session.handle(Command("follow_up" if self.said else "start", {"task": "t", "text": words, "mode": self.mode}))
             ended = await _wait_for(self._events, "done", "failed", "incomplete")
             self.kinds += [event.type for event in self._events]
-            self.said.append(ended.fields.get("summary", ended.type))
+            self.said.append(ended.fields.get("summary") or ended.fields["reason"])
+            self.detail = ended.fields.get("detail")
         self.kept = [field.before for field in self.session._undo.fields]
         await self.session.close()
         return self

@@ -38,7 +38,8 @@ from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
-from .local_agent import LocalAgent
+from .commands.sound import Level, NoSound, Sound
+from .local_agent import LocalAgent, SoundAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -52,6 +53,7 @@ from .pointer import Box
 from .run import CALL_ENDED, NOTHING_CHANGED, Run
 from .runs_commands import Reader
 
+SOUND_READ_TIMEOUT_S = 2.0
 TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
 BRAIN_PRIVATE = Message("failed.privateMode")
 
@@ -287,6 +289,7 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
+        self._sound: Sound | None = None
         self._instant_target = instant_target
         self._instant_focus = instant_focus
         self._run_log_folder = run_log_folder
@@ -422,7 +425,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        if await self._answered(command):
+        if await self._answered(command) or await self._sound_changed(command):
             return True
         if not self._instant:
             return False
@@ -452,11 +455,44 @@ class Session:
             assert result is not None
             return result
 
-        self._asked_for = command.text
         self._last_without_model = self._last_answered = command.task
-        self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
-        await self._begin(command.task, command.text, LocalAgent(deliver), pictures=_shows_pictures(command))
+        await self._run_local(command, LocalAgent(deliver))
         return True
+
+    def use_output(self, sound: Sound) -> None:
+        if self._answers:
+            self._sound = sound
+
+    def _output_allowed(self) -> bool:
+        return not (self._private or isinstance(self._scope, OneApp) or self._confirm_all)
+
+    async def _sound_changed(self, command: Command) -> bool:
+        asked = instant_mod.sound_change(command.text, _language_name(command))
+        if asked is None or self._sound is None or not self._output_allowed():
+            return False
+        change, heard, chinese = asked
+        if change.may_mean_the_answer and self._follows_the_model(command):
+            return False
+        level = await self._sound_level()
+        if level is None or not self._output_allowed() or change.wants(heard, level) is None:
+            return False
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, SoundAgent(change, heard, self._sound, mode=self._mode, chinese=chinese))
+        return True
+
+    async def _sound_level(self) -> Level | None:
+        """None on a computer that cannot say it."""
+        if self._sound is None:
+            return None
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(self._sound.level), SOUND_READ_TIMEOUT_S)
+        except (NoSound, TimeoutError):
+            return None
+
+    async def _run_local(self, command: Command, agent: LocalAgent) -> None:
+        self._asked_for = command.text
+        self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
+        await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
 
     def _instant_intent(self, command: Command) -> instant_mod.Intent | None:
         """The instant command that is asked for, unless its words can mean what was just done or answered."""

@@ -306,6 +306,11 @@ openSkydive answers these questions on your computer in all modes, including whe
 
 The whole request must match a command. openSkydive sends ambiguous requests such as `next page`, `1,500 + 200`, `3 - 5`, `24/7` and `1920x1080` to the model. To ask for subtraction, say `what is 3 - 5` or `3 - 5 =`.
 
+Use `louder`, `quieter`, `volume to 30`, `mute` or `unmute` to change the computer’s audio output. Chinese commands include `大声点`, `小声一点`, `音量调到30`, `静音` and `取消静音`.
+The microphone stays unchanged. Relative commands change volume by ten percentage points. Raising the volume or setting a level also unmutes the output.
+The model receives the request when you share one app, require confirmation for every step or have no readable output level. Linux needs `pactl` from `pulseaudio-utils`.
+After a model task, phrases like `turn it up` and `volume 3` can refer to that task. Use `volume to 3` to set the output directly.
+
 After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`. If openSkydive can undo its last typing step, `undo` reverses that step first.
 
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what

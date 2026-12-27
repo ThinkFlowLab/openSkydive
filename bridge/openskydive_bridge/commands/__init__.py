@@ -1,14 +1,19 @@
-"""Match complete requests against the browser shortcuts and local questions."""
+"""Match complete requests for browser commands, local answers and output volume."""
 
 import re
+from collections.abc import Mapping
+from typing import TypeVar
 
-from . import answers, pages, scroll, tabs, text, zoom
+from . import answers, pages, scroll, sound, tabs, text, zoom
 from .answers import Question
 from .shortcut import Shortcut
+from .sound import Change
 
+_Kind = TypeVar("_Kind", Question, Change)
 GROUPS = (tabs, pages, scroll, text, zoom)
 ALL: dict[str, Shortcut] = {command.action: command for group in GROUPS for command in group.COMMANDS}
 QUESTIONS: dict[str, Question] = {question.action: question for question in answers.QUESTIONS}
+CHANGES: dict[str, Change] = {change.action: change for change in sound.CHANGES}
 
 
 def asked(sentence: str) -> Shortcut | None:
@@ -17,9 +22,17 @@ def asked(sentence: str) -> Shortcut | None:
     return found[0] if len(found) == 1 else None
 
 
+def _whole(kind: Mapping[str, _Kind], sentence: str) -> tuple[_Kind, re.Match[str]] | None:
+    """The one of these that is the whole sentence, with what was heard in it."""
+    return next(((asked, heard) for asked in kind.values() if (heard := asked.words.fullmatch(sentence))), None)
+
+
 def question(sentence: str) -> tuple[Question, re.Match[str]] | None:
     """The question that is the whole sentence, with what was heard in it."""
     if re.search(r"(?<![A-Za-z])M[mMlL](?![A-Za-z])", sentence):  # M means mega and m means milli.
         return None
-    sentence = sentence.casefold()
-    return next(((asked, heard) for asked in QUESTIONS.values() if (heard := asked.words.fullmatch(sentence))), None)
+    return _whole(QUESTIONS, sentence.casefold())
+
+
+def change(sentence: str) -> tuple[Change, re.Match[str]] | None:
+    return _whole(CHANGES, sentence)

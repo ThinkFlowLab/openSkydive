@@ -29,6 +29,7 @@ from typing import Any, Callable, Mapping
 from . import code_check, commands, driver_patches, x11
 from .chords import RISKY_CHORDS, normalize_chord
 from .commands.shortcut import Shortcut, Way, Wheel, chord_of, shown_keys
+from .commands.sound import Change
 from .driver_options import background_input
 from .foreground import (
     browser_window, instant_window, is_cloaked,
@@ -384,10 +385,16 @@ def _speaks_chinese(language: str | None, cjk: bool) -> bool:
     return "chinese" in language.casefold() or "中文" in language if language else cjk
 
 
-def answer(text: str, language: str | None, now: Callable[[], datetime], *, after_the_model: bool) -> Message | None:
-    """Answer one local question or leave the request to the model."""
+def _numeric_command(text: str) -> str | None:
     said = whole_command(text)
     if not said or any(not c.isdecimal() and any(map(str.isdecimal, _normalize(c))) for c in text):
+        return None
+    return said
+
+
+def answer(text: str, language: str | None, now: Callable[[], datetime], *, after_the_model: bool) -> Message | None:
+    """Answer one local question or leave the request to the model."""
+    if not (said := _numeric_command(text)):
         return None
     if (asked := commands.question(said)) is None:
         return None
@@ -396,6 +403,13 @@ def answer(text: str, language: str | None, now: Callable[[], datetime], *, afte
         return None
     reply = question.reply(heard, now())
     return None if reply is None else reply.spoken(_speaks_chinese(language, bool(_CJK.search(text))))
+
+
+def sound_change(text: str, language: str | None) -> tuple[Change, re.Match[str], bool] | None:
+    """The change of the sound that a request is, what was heard in it, and whether to answer in Chinese."""
+    if not (said := _numeric_command(text)) or (asked := commands.change(said.casefold())) is None:
+        return None
+    return *asked, _speaks_chinese(language, bool(_CJK.search(text)))
 
 
 def target_matches(bound: Target, current: Target | None, scope: Scope) -> Message | None:
