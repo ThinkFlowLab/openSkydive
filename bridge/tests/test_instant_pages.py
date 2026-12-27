@@ -389,3 +389,27 @@ def test_mac_popup_closes_while_the_capture_indicator_remains(monkeypatch: pytes
         assert list(rows) == []
     finally:
         browser.close()
+
+
+def test_windows_edge_run_uses_the_same_isolated_profile_in_both_windows(monkeypatch, tmp_path):
+    edge = tmp_path / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    edge.parent.mkdir(parents=True)
+    edge.touch()
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", "edge")
+    chrome = FakeChrome()
+    browser, _ = opened(monkeypatch, chrome)
+    try:
+        assert [command[0] for command in chrome.starts] == [str(edge)] * 2
+        assert all(f"--user-data-dir={chrome.profile}" in command for command in chrome.starts)
+    finally:
+        browser.close()
+
+
+def test_missing_edge_stops_the_run_before_opening_a_different_browser(monkeypatch, tmp_path):
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", "edge")
+    chrome = FakeChrome()
+    with pytest.raises(FileNotFoundError, match="msedge.exe"):
+        opened(monkeypatch, chrome)
+    assert not chrome.starts

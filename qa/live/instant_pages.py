@@ -3,6 +3,7 @@
 import contextlib
 import http.server
 import json
+import os
 import subprocess
 import tempfile
 import threading
@@ -164,16 +165,26 @@ def port_in(profile: Path) -> int | None:
     return int(words[0]) if words else None
 
 
+def _test_browser() -> str:
+    if os.environ.get("OPENSKYDIVE_TEST_BROWSER") != "edge":
+        return _find_chrome()
+    edge = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    if not edge.is_file():
+        raise FileNotFoundError(edge)
+    return str(edge)
+
+
 class Browser:
     """Two windows: one that no command is for, and in front of it the one under test."""
 
     def __init__(self, chrome_flags: tuple[str, ...], clock: Clock) -> None:
+        program = _test_browser()
         self._clock = clock
         self._server = _Server(("127.0.0.1", 0), _Pages)
         threading.Thread(target=self._server.serve_forever, name="instant-pages", daemon=True).start()
         self._folder = tempfile.TemporaryDirectory(prefix="openskydive-instant-", ignore_cleanup_errors=True)
         self._profile = Path(self._folder.name)
-        self._chrome = [_find_chrome(), f"--user-data-dir={self._profile}", *FLAGS, *chrome_flags, "--new-window"]
+        self._chrome = [program, f"--user-data-dir={self._profile}", *FLAGS, *chrome_flags, "--new-window"]
         self._process = self._open("--window-position=40,60", "--window-size=700,600", self._url("Other", "localhost"))
         try:
             self._open_pages()

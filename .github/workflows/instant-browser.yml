@@ -25,6 +25,11 @@ on:
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
+    inputs:
+      edge:
+        description: Run the Windows instant commands in Microsoft Edge
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,7 +43,7 @@ env:
 
 jobs:
   linux:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.edge
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +74,8 @@ jobs:
           path: ${{ runner.temp }}/instant
 
   windows:
+    env:
+      OPENSKYDIVE_TEST_BROWSER: ${{ inputs.edge && 'edge' || 'chrome' }}
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 25
@@ -86,6 +93,7 @@ jobs:
           path: ${{ runner.temp }}/instant
 
   windows-keys:
+    if: inputs.edge != true
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -97,7 +105,7 @@ jobs:
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.edge
     runs-on: macos-latest
     timeout-minutes: 30
     env:
