@@ -333,6 +333,7 @@ NO_BOOKMARK = "FAIL 'bookmark this page': The browser quit with 0 bookmark(s) in
 @pytest.mark.parametrize("platform, closes", (("win32", False), ("darwin", True), ("linux", True)))
 def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, kept, count, said, code, platform, closes):
     parts = Parts(kept)
+    monkeypatch.setattr(instant_browser, "report_selectors", lambda: pytest.fail("diagnosed a regular run"))
     monkeypatch.setattr(instant_browser.sys, "platform", platform)
     for name, part in (("Browser", "browser"), ("Bridge", "bridge"), ("ScriptedModel", "model"), ("Film", "film"), ("Session", "session")):
         monkeypatch.setattr(instant_browser, name, parts.part(part))
