@@ -1894,19 +1894,19 @@ class LiveBrain:
 
     async def _turn(self, new: list[dict], fresh: bool, prints: list[str]) -> Reply:
         checked = await self._checked_click(new, fresh)
-        if checked:
-            self._sent = prints
-            return await self._actions(False, checked)
-        await self._send_new(new, opening=fresh)
+        if not checked:
+            await self._send_new(new, opening=fresh)
         self._sent = prints
         asked = await self._ask_to_compare(self._rest)
+        if checked:
+            return await self._actions(asked, checked)
         reply = await self._reply()
         if not fresh and len(reply.calls) == 1 and self._repeats_click(reply.calls[0], new):
             frames = pictures_of(parts_of(new[-1].get("content")))
             if len(frames) > 1:
                 await self._wire.output(reply.calls[0]["id"], "Not run. The window changed during the click. "
                                         "This earlier picture may show a temporary result. Check before repeating.")
-                await self._picture(frames[-2], None, False)
+                await self._picture(frames[-2], self._acting[self._handed], False)
                 reply = await self._reply()
             else:
                 return self._probe_repeat(reply)

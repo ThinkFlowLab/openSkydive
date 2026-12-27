@@ -3093,13 +3093,43 @@ def test_finish_after_a_repeat_check(changed: bool) -> None:
 
 def test_a_repeat_after_two_frames_checks_the_temporary_result() -> None:
     click = {"app": 1, "title": "Add", "element": 9}
-    b = brain([[act(1, "look", app=1)], [act(2, "click", **click)], [act(3, "click", **click)], [act(4, "apps")]])
+    b = brain([[act(1, "look", app=1)], [act(2, "click", **click)], [act(3, "click", **click)], [act(4, "click", app=1, title="Next", at=[500, 500])]])
     history = [SYSTEM, {"role": "user", "content": "Add one"}]
     history += result(ask(b, history).calls[0]["id"], "Window 3: shop", png(120, 80))
     history += result(ask(b, history).calls[0]["id"], DONE)
     images = [png(120, height) for height in (89, 85, 80)]
     parts = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + p}} for p in images]
     history.append({"role": "user", "content": [{"type": "text", "text": "Images loaded by tool results:"}, *parts]})
-    assert ask(b, history).calls[0]["id"] == "c4"
+    assert "(60, 40)" in ask(b, history).calls[0]["args"]["code"]
     assert sent()[-2:] == [("picture", images[-2]), ("reply",)]
     assert sent()[-3][:2] == ("output", "c3")
+
+
+def test_repeated_click_in_one_shared_app_never_probes_an_app_by_number() -> None:
+    click = {"app": 1, "title": "Press 5", "element": 3}
+    _, _, codes, answer = in_scope([[act(1, "open", app_name="Calculator", title="Open Calculator")],
+                                    [act(2, "click", **click)], [act(3, "click", **click)],
+                                    [act(4, "finish", answer="Done")]], request="Type 55")
+    assert answer.text == "Done"
+    assert len(codes) == 4 and all(refusal is None for _, refusal in codes[1:])
+
+
+def test_repeat_after_a_text_result_uses_no_earlier_picture() -> None:
+    click = {"app": 1, "title": "Add", "element": 9}
+    b = brain([[act(1, "look", app=1)], [act(2, "click", **click)], [act(3, "click", **click)]])
+    history = [SYSTEM, {"role": "user", "content": "Add two"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 3: shop", png(120, 80))
+    history += result(ask(b, history).calls[0]["id"], DONE + "\nWindow 3: shop\nTree: unchanged")
+    assert ask(b, history).calls[0]["id"] == "c3"
+
+
+def test_repeat_after_a_stale_result_never_uses_another_calls_picture() -> None:
+    click = {"app": 1, "title": "Add", "element": 9}
+    b = brain([[act(1, "look", app=1)], [act(2, "click", **click)], [act(3, "look", app=1)],
+               [act(4, "click", **click)]])
+    history = [SYSTEM, {"role": "user", "content": "Add two"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 3: shop", png(120, 80))
+    history += result(ask(b, history).calls[0]["id"], DONE, png(120, 80))
+    assert ask(b, history).calls[0]["id"] == "c3"
+    history += result("c2", DONE, png(120, 80))
+    assert ask(b, history).calls[0]["id"] == "c4"
