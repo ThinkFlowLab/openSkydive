@@ -190,8 +190,8 @@ class MediaAgent(PreviewAgent):
 
 
 class ThemeAgent(LocalAgent):
-    def __init__(self, dark: bool, chinese: bool, change: Appearance, epoch: Callable[[], int | None], mode: str) -> None:
-        self._dark, self._chinese, self._change, self._epoch, self._mode = dark, chinese, change, epoch, mode
+    def __init__(self, dark: bool, chinese: bool, change: Appearance, epoch: Callable[[], int | None], preview: CommandPreview) -> None:
+        self._dark, self._chinese, self._change, self._epoch, self._preview = dark, chinese, change, epoch, preview
 
     def _label(self, kind: str, on: str, off: str) -> Message:
         action = "darkOn" if self._dark else "darkOff"
@@ -200,11 +200,8 @@ class ThemeAgent(LocalAgent):
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         title = self._label("step", "打开深色模式", "关闭深色模式")
-        if self._mode == "guide":
-            return title
-        if self._mode == "dry":
-            dry = Message("done.dryRun", title=title)
-            return dry.worded(f"预览完成：{title}（未执行）。") if self._chinese else dry
+        if (preview := await self._preview.before(title, self._chinese)) is not None:
+            return preview
         if (note := await authorize(str(title), "")) is not None:
             return note
         epoch = self._epoch()
