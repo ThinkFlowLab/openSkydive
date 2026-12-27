@@ -1,31 +1,23 @@
-What: on Linux a running application is also listed, and found, by the names of the installed desktop entry whose
-  program it runs. Before, it had one name, the one its toolkit reports: the program's (gnome-calculator, gedit). The
-  user sees and says the entry's (Calculator, Text Editor, 计算器), which only the separate row of the installed
-  application had. So a host could not tell that the application the user names is running, and
-  computer.app("Calculator") chose the installed row and started a second copy. macOS already lists a running
-  application with its other names. A name is given only on evidence, from exactly one entry, that holds for every
-  window of the process (a browser also shows web applications with entries of their own): the entry's declared
-  StartupWMClass is a class of the window; or, where it declares none, the process runs the very file the entry's
-  command names and the window carries the entry's ID, or that file's name if the command gives it no program to run
-  (an interpreter, or a shared Electron, runs many). With two such entries, or an entry that could not be read, it
-  gets none. An installed application also keeps its untranslated
-  name as an alias. The agent also starts the MCP server with the host's LANG, LANGUAGE, LC_ALL and LC_MESSAGES: they
-  were dropped, so Gio gave every name untranslated on a desktop in another language. The provider now also sets its
-  messages locale from them, which Python leaves at "C": seen on Ubuntu 24.04 in Chinese, where 98 of 158 entries keep
-  their translated names in the language pack and were listed in English only.
-Default behaviour changed: on Linux only. computer.app(name) with an entry's name selects the running application
-  where it started or raised another before; its aliases are new in list_apps(). No installation identity is given:
-  identifier and path stay None. Applications the server launches inherit the desktop's language, as they do from its
-  menu, and GLib's error texts may be in that language. A key in McpConfig.env still wins; an unset one stays unset.
-Systems: Linux. connection.py passes the four variables only there. Applied on all three.
+What: Linux users can select a running app by the name in its desktop entry. The driver requires one matching
+  entry for every window of the process. A match needs the declared StartupWMClass or evidence that the program
+  and window correspond to the entry. The driver retains the translated and original names.
+  An accessibility service can report a different name from X11 for the same running process. For example, the
+  accessible name Brave can hide the class Brave-browser. Retain the exact class shared by all windows of a
+  process with a known start time. A shared class across two running apps leaves the selector ambiguous.
+  The MCP server receives the desktop locale variables. On a Chinese Ubuntu 24.04 desktop, the language pack
+  supplied translations for 98 of 158 entries.
+Default behaviour changed: Linux running apps can match these additional names in computer.app and list_apps.
+  The driver keeps the existing process identity. It assigns no installed path or identifier based on a class.
+  Applications launched through the server inherit the locale. Explicit McpConfig.env settings take precedence.
+Systems: Linux. Applied on all three.
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 0002-0009)
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
 Upstream: TODO
-Remove when: the pinned commit gives running Linux applications their desktop entry's names and passes the language.
-Test: tests/unit_tests/test_linux_running_app_names.py (8 of its 15 cases fail without the change, all pass with it).
+Remove when: the pinned driver preserves both Linux names and passes the desktop locale.
+Test: tests/unit_tests/test_linux_running_app_names.py passed 24 cases. Three failed without the class check.
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index 1a54cfe..9608400 100644
+index 9313b2c..4ee8536 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
 @@ -6,6 +6,7 @@
@@ -71,7 +63,7 @@ index adeabbd..8ec0239 100644
          server = Server(native_backend, output=output)
          for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
-index 0bdff48..ea26a39 100644
+index 0bdff48..c5c76f1 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 @@ -5,6 +5,7 @@
@@ -98,10 +90,23 @@ index 0bdff48..ea26a39 100644
  class DirectoryRead(NamedTuple):
      """Application catalogue, window membership, and discovery limitations."""
  
-@@ -114,6 +124,33 @@ class NativeDirectory:
+@@ -114,6 +124,46 @@ class NativeDirectory:
              self.accessibility_gap(error, ctx, notes, detail)
              return [], False
  
++    @staticmethod
++    def common_class(items):
++        """The X11 application name shared by every window of this process."""
++        window = items[0].window
++        name = window.app
++        if not isinstance(name, str) or not name.strip() or len(name) > 4000 or "\x00" in name:
++            return []
++        for item in items:
++            other = item.window
++            if not other.wm_class or other.wm_class[-1] != name or other.app != name:
++                return []
++        return [name]
++
 +    @staticmethod
 +    def name_running(applications, members, installed, ctx):
 +        """Give a running application the names of the installed entry whose program it runs.
@@ -122,17 +127,17 @@ index 0bdff48..ea26a39 100644
 +                record for record in installed
 +                if all(record.runs_as(executable, classes) for classes in windows)
 +            ]
-+            if len(entries) != 1:
-+                continue
 +            app = applications[app_id]
-+            names = [name for name in entries[0].names if name != app["displayName"] and len(name) <= 4096]
++            names = list(entries[0].names) if len(entries) == 1 else []
++            names.extend(NativeDirectory.common_class(items))
++            names = [name for name in dict.fromkeys(names) if name != app["displayName"] and len(name) <= 4096]
 +            if names:
 +                app["aliases"] = names
 +
      def discover(self, ctx, *, include_installations=True, window_summary=False) -> DirectoryRead:
          ax, notes = self.b.ax, []
          windows = self.windows(ctx, notes)
-@@ -191,13 +228,16 @@ class NativeDirectory:
+@@ -191,13 +241,16 @@ class NativeDirectory:
          except self.b.ax.glib.Error as error:
              gap(notes, "Installed application directory unavailable: " + str(error))
              installed = []
@@ -149,7 +154,7 @@ index 0bdff48..ea26a39 100644
                  identifier_local = self.identity(("installation", record.key))
                  # A retained target remains immutable across catalogue refreshes.
                  self.installations.setdefault(identifier_local, record)
-@@ -213,12 +253,19 @@ class NativeDirectory:
+@@ -213,12 +266,19 @@ class NativeDirectory:
                      path=record.path,
                      identifier=record.identifier,
                  )
@@ -238,10 +243,10 @@ index 268e4f6..6eba6dd 100644
      def validate(self, ctx=None):
 diff --git a/tests/unit_tests/test_linux_running_app_names.py b/tests/unit_tests/test_linux_running_app_names.py
 new file mode 100644
-index 0000000..ca7d278
+index 0000000..780ebe5
 --- /dev/null
 +++ b/tests/unit_tests/test_linux_running_app_names.py
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,247 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""On Linux a running application also has the names of the installed entry whose program it runs."""
@@ -253,6 +258,8 @@ index 0000000..ca7d278
 +from types import SimpleNamespace
 +
 +import pytest
++from computer_use.errors import ComputerUseError
++from computer_use.native.query.directory import select_application
 +from computer_use_agent import McpConfig
 +from computer_use_agent import connection as connection_module
 +from computer_use_agent.connection import McpConnection
@@ -436,3 +443,54 @@ index 0000000..ca7d278
 +    monkeypatch.setattr(sys, "platform", "test")
 +    monkeypatch.setattr(sys, "argv", ["provider"])
 +    assert provider.main() == 0
++
++
++def accessible_directory(monkeypatch, programs, windows):
++    accessible = SimpleNamespace(get_process_id=lambda pid: pid, get_name=programs.get)
++    ax = SimpleNamespace(
++        applications=lambda notes: list(programs),
++        live=lambda obj: None,
++        call=lambda method, obj: method(obj),
++        atspi=SimpleNamespace(Accessible=accessible),
++        glib=SimpleNamespace(Error=GLibError),
++    )
++    monkeypatch.setattr(native_directory, "process_start", lambda pid: f"birth-{pid}")
++    directory = NativeDirectory(SimpleNamespace(ax=ax, installed=lambda: []), None, "session")
++    monkeypatch.setattr(directory, "windows", lambda ctx, notes: windows)
++    return directory.applications(SimpleNamespace(check=lambda: None))
++
++
++@pytest.mark.parametrize("name,group", [("Brave", "Brave-browser"), ("Editor", "Editor-dev")])
++def test_accessibility_keeps_the_window_class_selectable(monkeypatch, name, group):
++    windows = [window(7, group, "instance", group), window(7, group, "second", group)]
++    directory = accessible_directory(monkeypatch, {7: name}, windows)
++    app = select_application(directory, group)
++    assert app == select_application(directory, name)
++    assert app["identifier"] is None and app["path"] is None
++    with pytest.raises(ComputerUseError, match="no unique match"):
++        select_application(directory, "instance")
++
++
++def test_the_same_window_class_in_two_running_apps_is_ambiguous(monkeypatch):
++    windows = [window(7, "Editor-dev", "Editor-dev"), window(8, "Editor-dev", "Editor-dev")]
++    directory = accessible_directory(monkeypatch, {7: "Editor", 8: "Editor-dev"}, windows)
++    with pytest.raises(ComputerUseError) as raised:
++        select_application(directory, "Editor-dev")
++    assert raised.value.code == "ambiguous_target"
++
++
++def test_a_mixed_class_is_not_the_name_of_a_whole_process(monkeypatch):
++    windows = [window(7, "Editor-dev", "Editor-dev"), window(7, "Web App", "Web App")]
++    directory = accessible_directory(monkeypatch, {7: "Editor"}, windows)
++    assert "aliases" not in select_application(directory, "Editor")
++
++
++@pytest.mark.parametrize("group", ["", " ", "Editor\x00", "e" * 4001])
++def test_unusable_window_class_is_not_an_alias(monkeypatch, group):
++    directory = accessible_directory(monkeypatch, {7: "Editor"}, [window(7, group, group)])
++    assert "aliases" not in select_application(directory, "Editor")
++
++
++def test_a_class_matching_the_app_name_adds_no_alias(monkeypatch):
++    directory = accessible_directory(monkeypatch, {7: "Editor"}, [window(7, "Editor", "Editor")])
++    assert "aliases" not in select_application(directory, "Editor")
