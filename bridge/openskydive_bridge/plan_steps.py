@@ -24,7 +24,7 @@ from typing import TypeVar
 
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
-from .element_labels import MAX_ELEMENTS, NOT_READ, numbers_with, tree_labels
+from .element_labels import MAX_ELEMENTS, NOT_READ, numbers_with, text_inside, tree_labels
 from .element_sets import TooMuch
 from .gate import _ROLES, risky_element, risky_words
 from .read_ahead import while_wanted
@@ -393,6 +393,8 @@ def _without_numbers(line: str) -> str:
 _FOCUS_MARK = "reports focus"
 _ROLE_STATES = re.compile(
     rf"^(\s*(?:\[[ xX✓-]?\] )?(?:(?:{'|'.join(_ROLES)}|[^\s()]+) )?)\(([^()]*)\)", re.IGNORECASE)
+_ROLE = re.compile(rf"^\s*(?:\[[ xX✓-]?\] )?(?:{'|'.join(sorted(_ROLES, key=len, reverse=True))}|\S+)(?: |$)",
+                   re.IGNORECASE)
 
 
 def without_focus(words: str) -> str:
@@ -661,13 +663,16 @@ def input_arrived(step: Step, steps, first: str, before: str, after: str, fresh:
     than the input. ``steps`` ran so far, this one last; ``first`` is the tree from before the entry it belongs to
     (``begins_entry``), ``before`` the last read before it, and ``fresh`` says that no other step ran since that read.
 
-    A click on a text field: that field has the focus. Tab: the text field its check names got it. Typing, or a key of
-    one character: ``_in_field`` when it went to a text field, else ``_in_window``. Any other step does something else
-    than enter input, and only its check says whether it did."""
+    A click on a text field: that field has the focus. On anything else: the check's text shows in elements
+    that follow each other (``_shown_across``). Tab: the text field its check names got it. Typing, or a key of one
+    character: ``_in_field`` when it went to a text field, else ``_in_window``. Any other step does something else than
+    enter input, and only its check says whether it did."""
     text = step.expect.text if step.expect.kind == "tree_text" else None
     if step.kind in ("click", "double_click") and step.element is not None:
         there = step.element in focused(after) and _is_text_field(element_label(after, step.element))
-        return Arrival(True) if there and (text is None or _says_only(text, "", step.element, after, True)) else None
+        if there:
+            return Arrival(True) if text is None or _says_only(text, "", step.element, after, True) else None
+        return Arrival(True) if text is not None and _shown_across(text, before, after) else None
     if text is None:
         return None
     if moves_the_focus(step):
@@ -760,6 +765,106 @@ def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bo
         and not any(ends_in(n, typed[:cut]) for cut in range(1, len(typed) + 1))
         for n in while_wanted(new) if n != shows and n in base)
     return Arrival(filling=not worked_out and _plain_text(entry).startswith(part))
+
+
+def _shown_across(text: str, before: str, after: str) -> bool:
+    """Whether a check's text shows in elements that follow each other in the tree, and did not before: read in that
+    order, spaces aside, the end of the first and the whole text of each next one ("Quantity" and 2 for "Quantity 2").
+    Buttons between them, and the icons in those, are passed over: they say what can be done, not what the app shows.
+
+    Of the element that kept the focus, which is known to show the input, the end is enough: "1 +" and "Display is 2"
+    show "1+2", also when the check begins as that element does ("Display is 1+2"). Any other element that says more is
+    about something else: "Name:" and "Email: Bob" do not show "Name: Bob"."""
+    wanted, shows = _tokens(text), _innermost_focus(after)
+    if shows is None or shows != _innermost_focus(before):
+        return _across(wanted, after) and not _across(wanted, before)
+    name = _same_start(wanted, _own_words(element_label(after, shows))[0])
+    return any(_across(wanted[skip:], after, shows, skip) and not _across(wanted[skip:], before, shows, skip)
+               for skip in {0, name})
+
+
+def _across(wanted: list[str], tree: str, shows: int | None = None, name: int = 0) -> bool:
+    """``_shown_across`` for one tree, whose element ``shows`` may say more, and must end the text after the first
+    ``name`` words of its own when there are any."""
+    elements = tree_words(tree)
+    icons = {text_inside(words) for words in while_wanted(elements.values())}
+    parts: set[int] = set()  # how much of the text the elements up to this one may show
+    for number, words in while_wanted(elements.items()):
+        shown, starts = _own_words(words)
+        if not shown or number in icons or _plain(words).startswith(tuple(f"{role} " for role in _ROLES[1])):
+            continue
+        ends = [n for n, word in enumerate(wanted, 1) if word == shown[-1]]
+        now = set()
+        for end in ends:
+            for start in (0, *parts):
+                at = len(shown) - (end - start)
+                if start < end and at in starts and shown[at:] == wanted[start:end] and (
+                        not start or not at or number == shows):
+                    if end < len(wanted):
+                        now.add(end)
+                    elif not name or number == shows and at >= name:
+                        return True
+        parts = now
+    return False
+
+
+_WHOLE_NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+
+
+@_when_too_much(False)
+def guessed_wrong(text: str, step: Step, was_shown: dict[int, set[str]], before: str, after: str, fresh: bool) -> bool:
+    """Whether a click entered its input and its check only guessed wrong how the app would show it: "1+2+1" where a
+    calculator has made 3 of 1+2. The element with the focus, the same as before, shows what came in:
+
+    - A check that ends in a word or a number names what the click enters, so that is what the element must end in.
+      One that ends in a sign ("1+2+") does not say what shows then: the element must have changed, and by this click
+      (``fresh``: no other step ran since the tree before). It must name several numbers, which the app may have made
+      one of, and a sign that this element has not shown: "100%" is a value, and another one is not what was asked.
+    - Only the element's last word changed. In "Page 4 of 5" that is not what the click changed.
+    - Every other word and number of the check stood in that element after an earlier step (``was_shown``). One that has
+      not ("Saved") asks for something else than the input, and stays a check.
+    - No new word shows anywhere, as an error would; numbers and signs may change."""
+    shows = _innermost_focus(after)
+    if shows is None or shows == step.element or shows != _innermost_focus(before):
+        return False
+    wanted, (now, starts) = _tokens(text), _own_words(element_label(after, shows))
+    was, began = _own_words(element_label(before, shows))
+    if not now or now == was or now[:max(starts)] != was[:max(began, default=0)]:
+        return False
+    if wanted and wanted[-1][0].isalnum():
+        last = now[max(starts):]
+        if wanted[-len(last):] != last:
+            return False
+        wanted = wanted[:-len(last)]
+    elif not fresh or len(_WHOLE_NUMBER.findall(text)) < 2 or wanted and wanted[-1] in was_shown.get(shows, set()):
+        return False
+    said = {word for word in wanted if word[0].isalnum()}
+    return bool(said) and said <= was_shown.get(shows, set()) and _said(after) <= _said(before)
+
+
+@_when_too_much(None)
+def focus_shows(tree: str) -> tuple[int, set[str]] | None:
+    """The element with the focus, and the words, numbers and signs it shows."""
+    shows = _innermost_focus(tree)
+    return None if shows is None else (shows, set(_own_words(element_label(tree, shows))[0]))
+
+
+def _said(tree: str) -> set[str]:
+    """Every word a tree shows, numbers aside, but for what its buttons are called."""
+    return {word for words in while_wanted(tree_words(tree).values())
+            if not _plain(words).startswith(tuple(f"{role} " for role in _ROLES[1]))
+            for word in _own_words(words)[0] if word[0].isalpha()}
+
+
+def _own_words(words: str) -> tuple[list[str], set[int]]:
+    """The tokens of an element's text, without its role, and where a word begins among them: 0.2 and -2 are one each,
+    so neither ends in 2."""
+    shown: list[str] = []
+    starts = set()
+    for word in _ungrouped(visible(_ROLE.sub("", _spoken(words)))).split():
+        starts.add(len(shown))
+        shown += _tokens(word)
+    return shown, starts
 
 
 def _tokens(text: str) -> list[str]:
@@ -1375,7 +1480,11 @@ def read_step(data: object, tree: str | None) -> Step:
     risky = data.get("risky", False)
     if not isinstance(risky, bool):
         raise InvalidStep("risky must be true or false")
-    expect = _expect(data.get("expect"))
+    asked = data.get("expect")
+    if kind in ("click", "double_click") and text and asked in ("tree_text", {"kind": "tree_text"}):
+        # The check's text written beside `expect`, not in it. A click has no text of its own, so it can be nothing else.
+        asked, text = {"kind": "tree_text", "text": text}, None
+    expect = _expect(asked)
     if kind in ("click", "double_click") and (element is None) == (at is None):
         raise InvalidStep(f"{kind} needs exactly one of element or at")
     if kind == "scroll" and (element is None) == (at is None):

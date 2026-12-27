@@ -281,6 +281,31 @@ def test_a_step_that_cannot_run_as_written_is_refused(fields, message):
         read_plan(plan(step(**fields)), None)
 
 
+@pytest.mark.parametrize("kind", ["click", "double_click"])
+@pytest.mark.parametrize("expect", ["tree_text", {"kind": "tree_text"}])
+def test_a_clicks_check_text_beside_expect_is_its_check(kind, expect):
+    read = read_step({"kind": kind, "title": "Equals", "at": [1, 2], "expect": expect, "text": " 1,026 "}, None)
+    assert read.expect == Expect("tree_text", "1,026") and read.text is None
+
+
+@pytest.mark.parametrize("fields", [
+    {"kind": "type", "text": "12"},  # the text to type
+    {"kind": "key", "text": "Return"},  # the key to press
+    {"kind": "click", "at": [1, 2]},
+    {"kind": "click", "at": [1, 2], "text": "  "},
+    {"kind": "click", "at": [1, 2], "text": "4", "expect": {"kind": "tree_text", "text": ""}},
+])
+def test_text_that_is_not_plainly_a_clicks_check_is_not_taken_as_one(fields):
+    with pytest.raises(InvalidStep, match="tree_text needs text"):
+        read_step({"title": "Step", "expect": "tree_text", **fields}, None)
+
+
+def test_a_clicks_own_check_text_is_kept():
+    read = read_step({"kind": "click", "title": "Equals", "at": [1, 2], "text": "5",
+                      "expect": {"kind": "tree_text", "text": "4"}}, None)
+    assert read.expect == Expect("tree_text", "4")
+
+
 def test_a_sum_of_three_numbers_fits_in_one_plan():
     keys = ["Clear", *"123+456+789="]
     assert len(read_plan(plan(*[step(at=[1, 2], title=key) for key in keys]), None).steps) == 13
