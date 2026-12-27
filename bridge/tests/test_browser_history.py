@@ -94,6 +94,7 @@ def test_conflicting_focus_is_refused(private: bool) -> None:
 def test_driver_menu_may_add_the_application_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(globals(), "TITLE", "Docs über Küche")
     assert performed("go back", MENU, False, False) == [(2, 1)]
+    assert performed("go back", MENU, True, False) == [(2, 1)]
 
 
 @pytest.mark.parametrize("words,item", [("go back", "Back"), ("前进", "Forward")])
@@ -116,3 +117,16 @@ def test_window_order_and_risky_commands_require_fresh_selection(monkeypatch: py
     target = Target("Google Chrome", 7, TITLE, visible_count=1, mac_rows=rows)
     step = build_step(match(words), target=target, scope=EveryApp(), platform="darwin", cached_binding=(3, 5))
     assert step is not None and step.bound_app is None
+
+
+@pytest.mark.parametrize("private", [False, True])
+@pytest.mark.parametrize("bad", [
+    "Directory partial: timeout", "Menu discovery partial: budget exhausted",
+    "Tree: partial", "Menu tree partial: depth limit", "Tree: unavailable",
+])
+def test_incomplete_history_is_never_clicked(bad: str, private: bool) -> None:
+    assert not performed("go back", MENU + "\n" + bad, private, True)
+
+
+def test_history_command_group_needs_a_boundary() -> None:
+    assert not performed("go back", MENU.partition("4 menu item")[0], False, False)
