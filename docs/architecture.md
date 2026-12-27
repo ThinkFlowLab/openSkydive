@@ -109,6 +109,9 @@ own connection.
   its four.
 - Each step that sends a picture waits until the server has it and 1.2 s more. Gemini Live answers from the pictures it has
   taken in by then: without the wait it chose each action from the screen as it was one step earlier.
+- If the first read shows no response to a click, the app waits 1 second before reading again. If the window still
+  shows no response, it waits another 1.5 seconds before the last read. Each read takes additional time.
+  The model can still repeat a click if the page responds later or an unlisted control changes appearance on hover.
 - It runs only on Gemini Live. It is not available on Linux and is off in Private mode.
 - A reply is billed for the whole conversation so far: about $0.018 at 24,000 text tokens and $0.075 at 100,000. The
   bridge shortens the conversation past 110,000 tokens, and actions stop at $3 until the agent restarts.

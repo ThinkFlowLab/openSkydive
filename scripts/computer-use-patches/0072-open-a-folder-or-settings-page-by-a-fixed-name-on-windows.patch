@@ -1,0 +1,2537 @@
+What: on Windows a folder or a Settings page opens by a fixed name.
+  computer.app("place:downloads") opens one of 36 places: This PC, the Recycle Bin, the folders of the person and the
+  pages of the Settings app. The driver knows the address of each (NativePlaces.cs); a caller cannot give a path or an
+  address, and any other name after "place:" is an unknown app. The identifier of a place in the answer to the lookup is
+  its fixed name; it has no path.
+  A Settings page is always asked for, because the app has one window that may show another page. A folder that a window
+  already shows is not opened a second time. The driver then asks Windows to bring the window forward; a window that
+  stays behind is no failed launch. The read is of the one window that shows the place, not of the other folder windows.
+  Every opening through the desktop Shell (an app, a folder, a Settings page, the folder window of a reopened File
+  Explorer) now sends its request on a thread of its own (NativeShellOpening.cs), and the window confirms it. Before, the
+  driver looked for the window only after ShellExecute returned. Of 8 openings of Downloads on Windows 10, seven calls
+  returned after 0.14 to 0.17 s and one after 23.6 s, while the window was there after 0.27 to 0.36 s each time. The
+  driver answered such an opening with an error although the folder was open. The last checks stay on the thread that
+  asked, and the request leaves only after they passed; one that was given up is never sent. If Settings was open before,
+  its window proves nothing, so there the call must return too. Without a window and without an answer the outcome is
+  unknown. At most four calls may hang; a further opening is refused before it is sent.
+  Opening and reading in one call now waits on Windows too until the elements of the opened window can be read, as
+  patch 0012 does on Linux: at most four more looks, 1.5 s of pauses in all, and never the last 2 s of the call. A look
+  at a window that does not answer ends after 1 s, so such a window can cost about 5 s more. Before, 5 of 14 first reads
+  of Downloads and 4 of 5 of the Wi-Fi page had no elements at all. The desktop and the other windows of File Explorer
+  do not count as the window that opened.
+  The process that reads windows is no longer replaced because a window was closed. Windows refuses (E_INVALIDARG) to
+  remove the listener of a closed window, and any refusal replaced that process in the middle of the next first read.
+  The new process knew no elements, so a tree that had been read was thrown away: 5 of 6 first reads of the Wi-Fi page
+  and 6 of 6 of Calculator had no elements. This happened before this patch too. The process is still replaced when the
+  window is there, or when that cannot be told.
+  Opening an app or a place and reading it in one call reads its window once. The driver read the whole window to find
+  the app, dropped that and read the same window again in the same scope, which took as long again. It now answers with
+  the first of the two, if that one is of the exact window and has its elements; the other windows are read as before.
+  An app that is open already was read once before too.
+  A window that shows only its frame is no longer taken for a read one. Patches before this one already read such a
+  window again, but on Windows that never happened: every read names what the window stands in (the desktop) and never
+  reads it, so each tree counted as having a part missing; the buttons of the title bar counted as content, and so did
+  an empty pane that can take the focus. None of the three does now on Windows (publication/loading.rs). A window that
+  this read opened is looked at up to six times while only its frame is there, 0.2 s or a change apart, because a
+  Settings page draws later. Any other read repeats once at most. That is the old rule, but it takes effect on Windows
+  only now: each read of a window that offers nothing beyond such a frame waits up to 0.2 s and reads the tree once
+  more. A common title bar, with its system menu, still counts as content, so a window with one is read once.
+  Reading again does not take the picture again; the answer then says that the picture came first. The note that a
+  window's content is not exposed, and the picture of a related window that comes with it, now appear on Windows for
+  such windows too. The first read of the Wi-Fi page had only the frame in 18 of 18 openings, and in 15 of 18 with the
+  second read of the window that the paragraph above removes. An opened window that never shows more than the frame
+  costs these looks.
+  A caller can say how long a read may take (computer-use-read-within, in milliseconds, in the call's metadata). The
+  driver then ends its collecting in that time and answers with what it has read, marked as incomplete the way a read
+  past its own budget is, and it leaves out the second pass over the whole tree when too little time is left for one.
+  It is no limit on the call: nothing is cancelled, and the window stays open. Without it a read is as before.
+  openSkydive gives it for the read before the agent's first turn (session/read_within.py says that the driver can).
+Default behaviour changed: yes, for opening an app too: its window is enough, the driver no longer waits for the call,
+  and the read that opens it waits for its elements.
+Systems: Windows. The macOS and Linux drivers behave as before.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0071)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
+Upstream: TODO
+Remove when: the pinned commit opens these places by a name.
+Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs and ShellOpeningTests.cs;
+  tests/unit_tests/test_linux_startup_elements.py for the wait; ReadSubscriptions in IntentTests.cs for the listener;
+  tests/regression/test_opening_reads_a_window_once.py for the single read and the looks at a frame;
+  the Rust tests in publication/loading.rs for what counts as content;
+  tests/unit_tests/test_read_within.py and CollectionTime in IntentTests.cs for the time a read may take
+
+diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+index 3fdef4648e002d0bcdf40086c5b29fec370e4aba..d6969398e71f7930a71471b5f77b49549c99efaa 100644
+--- a/computer_use_agent/connection.py
++++ b/computer_use_agent/connection.py
+@@ -234,6 +234,12 @@ class McpConnection:
+             front = arguments.pop("_front_keys")
+             if name == "computer_use" and front is True:
+                 meta["computer-use-front-keys"] = True
++        # So does the time its reads may go on collecting (computer_use.session.read_within).
++        if isinstance(arguments, dict) and "_read_within" in arguments:
++            arguments = dict(arguments)
++            within = arguments.pop("_read_within")
++            if name == "computer_use" and isinstance(within, int):
++                meta["computer-use-read-within"] = within
+         # And what the worker is to forget between calls (interface_adapter.mcp.between_calls), in a request with no code.
+         if isinstance(arguments, dict) and "_forget" in arguments:
+             arguments = dict(arguments)
+diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
+index 4220fb2927d90f48f3e1689ad92740da4c392ee0..f56ead827870ba2dcef6a980e48957621b433617 100644
+--- a/computer_use_agent/toolkit.py
++++ b/computer_use_agent/toolkit.py
+@@ -254,8 +254,9 @@ class ComputerUseToolkit:
+                 },
+             )
+             return output
+-        # A host's marks are for the connection only (computer_use.session.element_baseline, agreed_paste and real_keys).
+-        hidden = ("_baseline", "_agreed_paste", "_front_keys")
++        # A host's marks are for the connection only (computer_use.session.element_baseline, agreed_paste, real_keys and
++        # read_within).
++        hidden = ("_baseline", "_agreed_paste", "_front_keys", "_read_within")
+         shown = {key: value for key, value in inputs.items() if key not in hidden} if isinstance(inputs, dict) else inputs
+         if isinstance(shown, dict):
+             shown.pop("_ask_first", None)
+diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
+index 15629ae73b9559c83ae7f2796b8ee744d6aaaab8..b3f18c58ac60183a0fb37fc907f9b5498bd33e5c 100644
+--- a/computer_use_engine/client/computer.py
++++ b/computer_use_engine/client/computer.py
+@@ -37,6 +37,7 @@ from computer_use.interaction.agent.requests import (
+ from computer_use.interaction.requests import ComputerInput
+ from computer_use.interaction.write.request.observation import POSTWRITE_VIEW
+ from computer_use.native.contracts import Intent
++from computer_use.native.scopes import is_place
+ from computer_use.session import ask_first
+ from computer_use.protocol.captures import discard_visual_text
+ from computer_use.protocol.primitives import nonempty
+@@ -260,7 +261,8 @@ class Computer:
+         if app is not None and isinstance(selector, str):
+             running = self._controller.state(app).running
+             if running is not None:
+-                if running.session != self._controller.transport.session or (
++                # A place is asked for to open it: the process behind it outlives its window.
++                if is_place(selector) or running.session != self._controller.transport.session or (
+                     selector != running.application
+                     and self._controller.interfaces.windows.application_ended(running.session, running.application)
+                 ):
+diff --git a/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs b/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs
+index 4961e6fc8a578436ac193f77e591636b6623e639..755184762da39b34b2bb9365ad4ae6bc9e882154 100644
+--- a/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs
++++ b/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs
+@@ -54,12 +54,19 @@ fn named_content(node: &Value) -> bool {
+         || nonempty(inner(node, "text", "content"))
+ }
+ 
+-fn content(node: &Value) -> bool {
++fn on_windows(observation: &Value) -> bool {
++    observation.get("backend").and_then(Value::as_str) == Some("windows")
++}
++
++/// Whether a node shows or offers something. On Windows an empty pane says that it can take the focus: it does neither.
++fn content(node: &Value, windows: bool) -> bool {
+     !matches!(
+         node.get("role").and_then(Value::as_str),
+         Some("group" | "split_group" | "scroll_area" | "unknown")
+     ) || named_content(node)
+-        || !items(node, "actions").is_empty()
++        || items(node, "actions")
++            .iter()
++            .any(|action| !windows || action.get("kind").and_then(Value::as_str) != Some("focus"))
+ }
+ 
+ fn shell(observation: &Value) -> bool {
+@@ -223,6 +230,60 @@ fn shell(observation: &Value) -> bool {
+     true
+ }
+ 
++/// The title bar that Windows puts on an application it shows in its own frame, and everything in it. That frame is
++/// there before the application has drawn, and its buttons lie inside the client area.
++fn frame_title_bar(observation: &Value) -> HashSet<&str> {
++    if !on_windows(observation) {
++        return HashSet::new();
++    }
++    let nodes = entries(observation, "nodes");
++    let by_key: HashMap<_, _> = nodes.iter().map(|(key, node)| (key.as_str(), node)).collect();
++    let mut pending: Vec<_> = nodes
++        .iter()
++        .filter(|(_, node)| {
++            node.get("role").and_then(Value::as_str) == Some("window")
++                && node.get("identifier").and_then(Value::as_str) == Some("TitleBar")
++        })
++        .map(|(key, _)| key.as_str())
++        .collect();
++    let mut inside = HashSet::new();
++    while let Some(key) = pending.pop() {
++        if !inside.insert(key) {
++            continue;
++        }
++        for (_, relation) in by_key.get(key).map(|node| entries(node, "relations")).unwrap_or_default() {
++            if relation.get("kind").and_then(Value::as_str) == Some("children") {
++                pending.extend(items(relation, "targets").iter().filter_map(Value::as_str));
++            }
++        }
++    }
++    inside
++}
++
++/// What a window stands in on Windows: its parent, which a read of the window names and never reads.
++fn around(observation: &Value) -> HashSet<&str> {
++    if !on_windows(observation) {
++        return HashSet::new();
++    }
++    let roots: HashSet<_> = items(observation, "roots").iter().filter_map(Value::as_str).collect();
++    entries(observation, "nodes")
++        .iter()
++        .filter(|(key, _)| roots.contains(key.as_str()))
++        .flat_map(|(_, node)| entries(node, "relations"))
++        .filter(|(_, relation)| relation.get("kind").and_then(Value::as_str) == Some("parent"))
++        .flat_map(|(_, relation)| items(relation, "targets"))
++        .filter_map(Value::as_str)
++        .collect()
++}
++
++/// Whether a part of the window itself was named and not read.
++fn parts_unread(snapshot: &FactSnapshot) -> bool {
++    let around = around(&snapshot.observation);
++    items(&snapshot.facts, "unread")
++        .iter()
++        .any(|key| key.as_str().is_none_or(|key| !around.contains(key)))
++}
++
+ pub(crate) fn window_content_unexposed(snapshot: &FactSnapshot) -> bool {
+     let observation = &snapshot.observation;
+     let [key] = items(observation, "roots") else { return false };
+@@ -239,16 +300,19 @@ pub(crate) fn window_content_unexposed(snapshot: &FactSnapshot) -> bool {
+     let Some((client, [x, y, w, h])) = client else {
+         return shell(observation);
+     };
+-    if !items(&snapshot.facts, "stopReasons").is_empty()
+-        || !items(&snapshot.facts, "unread").is_empty()
+-    {
++    if !items(&snapshot.facts, "stopReasons").is_empty() || parts_unread(snapshot) {
+         return false;
+     }
++    let windows = on_windows(observation);
++    let title_bar = frame_title_bar(observation);
++    let around = around(observation);
+     for (key, node) in nodes {
+         if key == root
++            || title_bar.contains(key.as_str())
++            || around.contains(key.as_str())
+             || node.get("role").and_then(Value::as_str) == Some("window")
+             || node.get("role_detail").and_then(Value::as_str) == Some("title_bar")
+-            || !content(node)
++            || !content(node, windows)
+         {
+             continue;
+         }
+@@ -278,10 +342,10 @@ pub(crate) fn busy_nodes(snapshot: &FactSnapshot) -> Vec<&str> {
+ }
+ 
+ pub(crate) fn refreshable(snapshot: &FactSnapshot) -> bool {
+-    if snapshot.observation.get("backend").and_then(Value::as_str) != Some("windows") {
++    if !on_windows(&snapshot.observation) {
+         return true;
+     }
+-    items(&snapshot.facts, "unread").is_empty()
++    !parts_unread(snapshot)
+         && !items(&snapshot.observation, "issues").iter().any(|issue| {
+             match issue.get("state").and_then(Value::as_str) {
+                 Some("timeout") => true,
+@@ -341,4 +405,70 @@ mod tests {
+         );
+         assert!(!window_content_unexposed(&content));
+     }
++
++    /// What Windows shows of an application in its own frame (Settings, Calculator) before the application has drawn.
++    const FRAME: &str = r#"{
++        "root":{"role":"window","name":"Settings",
++                "geometry":{"client":{"x":0,"y":0,"width":300,"height":200,"space":"screen"}},
++                "relations":{"children":{"kind":"children","targets":["bar","pane"]}}},
++        "bar":{"role":"window","name":"Settings","identifier":"TitleBar",
++               "geometry":{"bounds":{"x":0,"y":0,"width":300,"height":20,"space":"screen"}},
++               "relations":{"children":{"kind":"children","targets":["menu","close"]}}},
++        "menu":{"role":"menu_bar","name":"System","geometry":{},
++                "relations":{"children":{"kind":"children","targets":["item"]}}},
++        "item":{"role":"menu_item","name":"System","actions":[{"kind":"expand"}]},
++        "close":{"role":"button","name":"Close Settings","actions":[{"kind":"invoke"}],
++                 "geometry":{"bounds":{"x":280,"y":0,"width":20,"height":20,"space":"screen"}}},
++        "pane":{"role":"group","name":"","actions":[{"kind":"focus","available":true}],
++                "geometry":{"bounds":{"x":0,"y":20,"width":300,"height":180,"space":"screen"}},
++                "relations":{"children":{"kind":"children","targets":[]}}}
++    }"#;
++
++    fn on(backend: &str, nodes: &str) -> FactSnapshot {
++        let mut read = snapshot(nodes, "[]");
++        let Value::Map(fields) = &mut read.observation else { unreachable!() };
++        fields.push(("backend".into(), Value::Text(backend.into())));
++        read
++    }
++
++    #[test]
++    fn the_title_bar_of_an_application_frame_is_not_its_content() {
++        assert!(window_content_unexposed(&on("windows", FRAME)));
++        let drawn = FRAME.replace(r#""role":"group","name":"""#, r#""role":"group","name":"Wi-Fi""#);
++        assert!(!window_content_unexposed(&on("windows", &drawn)));
++        let pressed = FRAME.replace(r#"[{"kind":"focus","available":true}]"#, r#"[{"kind":"invoke"}]"#);
++        assert!(!window_content_unexposed(&on("windows", &pressed)));
++        let other = FRAME.replace("\"TitleBar\"", "\"Toolbar\"");
++        assert!(!window_content_unexposed(&on("windows", &other)));
++    }
++
++    #[test]
++    fn elsewhere_a_pane_that_takes_the_focus_still_counts() {
++        let pane = r#"{
++            "root":{"role":"window","name":"Canvas",
++                    "geometry":{"client":{"x":0,"y":0,"width":300,"height":200,"space":"screen"}}},
++            "pane":{"role":"group","name":"","actions":[{"kind":"focus","available":true}],
++                    "geometry":{"bounds":{"x":0,"y":20,"width":300,"height":180,"space":"screen"}}}
++        }"#;
++        assert!(window_content_unexposed(&on("windows", pane)));
++        assert!(!window_content_unexposed(&on("macos", pane)));
++        assert!(!window_content_unexposed(&on("linux", pane)));
++    }
++
++    /// Windows names what a window stands in (the desktop) as its parent, and a read of the window never reads it.
++    #[test]
++    fn what_a_window_stands_in_is_not_a_missing_part_of_it() {
++        let read = |unread: &str| {
++            let nodes = FRAME
++                .replacen(r#""relations":{"#, r#""relations":{"parent":{"kind":"parent","targets":["desktop"]},"#, 1)
++                .replacen("\"root\":", "\"desktop\":{},\"root\":", 1);
++            let mut read = on("windows", &nodes);
++            read.facts = decode_json(format!(r#"{{"unread":{unread}}}"#).as_bytes()).unwrap();
++            read
++        };
++        let whole = read(r#"["desktop"]"#);
++        assert!(refreshable(&whole) && window_content_unexposed(&whole));
++        let partial = read(r#"["desktop","pane"]"#);
++        assert!(!refreshable(&partial) && !window_content_unexposed(&partial));
++    }
+ }
+diff --git a/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py b/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
+index b63371ebf29f9d37784f397dab5232252735499b..785d614333d9e48c5dedc0aa15476a8c6dd766ea 100644
+--- a/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
++++ b/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
+@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
+ 
+ from computer_use.interaction.read.acquisition.facts.model import QUERY, CollectedFacts, FactProfile
+ from computer_use.pipeline import Contract, Pass
++from computer_use.session import read_within
+ from computer_use.session.operations import current_operation_budget
+ 
+ if TYPE_CHECKING:
+@@ -44,6 +45,9 @@ def create(*, reader: NativeReader) -> Callable[[FactProfile, Control], Awaitabl
+                     settling_ms = min(settling_ms, hard_left)
+                 if settling_ms > 0:
+                     options = {**options, "settle_result_rows_ms": settling_ms}
++        collect_ms = read_within.collect_ms()
++        if collect_ms is not None and "nativeReadCollectionTime" in reader.port.capabilities:
++            options = {**options, "collect_ms": collect_ms}
+         reply = await reader.port.nodes(
+             read.token,
+             target,
+diff --git a/computer_use_engine/interaction/read/acquisition/model.py b/computer_use_engine/interaction/read/acquisition/model.py
+index 639c8aeb2218303de43b2c9268a23ee5efcfec67..d7890298a2bfff6c04e4d1906790296d3d46314b 100644
+--- a/computer_use_engine/interaction/read/acquisition/model.py
++++ b/computer_use_engine/interaction/read/acquisition/model.py
+@@ -84,6 +84,11 @@ class Components:
+     image_precedes_tree: bool = False
+ 
+ 
++# How often a window may be collected for one read. Only a window this read just opened on Windows gets them all: its
++# frame is there before the application has drawn, and nothing else says when the content comes.
++MAX_ATTEMPTS = 6
++
++
+ @dataclass(frozen=True)
+ class ReadRunState:
+     """Read-attempt state owned by the bounded acquisition loop.
+diff --git a/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py b/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
+index b9918a1cb41a32cc65e08946a9632f8eb89c1979..af44d70ab5846ac2564c353eb78c931d5ff75d0c 100644
+--- a/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
++++ b/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
+@@ -16,14 +16,18 @@ from computer_use.interaction.read.acquisition.loading import (
+     window_content_unexposed,
+ )
+ from computer_use.interaction.read.acquisition.model import (
++    MAX_ATTEMPTS,
+     PURE,
+     ClassifiedAttempt,
+     RecheckedAttempt,
+     Refresh,
+ )
++from computer_use.native.contracts import Dispatch
+ from computer_use.pipeline import Contract, Pass
++from computer_use.session import read_within
+ 
+ if TYPE_CHECKING:
++    from computer_use.interaction.read.acquisition.model import Components, ReadRunState
+     from computer_use.pipeline.core import Control
+ 
+ 
+@@ -31,7 +35,8 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
+     """Select the next collection action from the scope recheck and component evidence.
+ 
+     A first attempt may refresh a confirmed changed scope, stale image geometry, or eligible
+-    busy or positively unexposed content when budget remains. Return that decision or keep the
++    busy or positively unexposed content when budget remains. A window that this read opened may
++    go on doing so while its content is unexposed. Return that decision or keep the
+     collected components, annotating an unresolved scope change as a gap.
+     """
+     state, components = attempt.collected.state, attempt.collected.components
+@@ -70,7 +75,7 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
+     matches_refreshable = (
+         True
+         if (
+-            state.attempt == 0
++            (state.attempt == 0 or _awaits_first_content(state, components))
+             and target.node is not None
+             and refreshable(components.tree)
+             and (
+@@ -80,6 +85,7 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
+                 and window_content_unexposed(components.tree)
+             )
+             and remaining_ms >= 400
++            and read_within.may_read_again()
+         )
+         else False
+     )
+@@ -88,6 +94,18 @@ def classify_read_attempt(attempt: RecheckedAttempt, control: Control) -> Classi
+     return ClassifiedAttempt(attempt, Refresh.KEEP)
+ 
+ 
++def _awaits_first_content(state: ReadRunState, components: Components) -> bool:
++    """Whether a window that this read opened on Windows still shows only its frame."""
++    launch = state.plan.launch
++    return (
++        state.attempt < MAX_ATTEMPTS - 1
++        and launch is not None
++        and launch["dispatch"] == Dispatch.DISPATCHED.value
++        and state.directory["platform"] == "windows"
++        and window_content_unexposed(components.tree)
++    )
++
++
+ stage = Pass.define(
+     name="classify_read_attempt",
+     function=classify_read_attempt,
+diff --git a/computer_use_engine/interaction/read/acquisition/pipeline.py b/computer_use_engine/interaction/read/acquisition/pipeline.py
+index 9600ef099640b808b5a0d9b1fe66e495ee792b2a..32089f64c1c7dbd6e73ca31073eb703640c49aea 100644
+--- a/computer_use_engine/interaction/read/acquisition/pipeline.py
++++ b/computer_use_engine/interaction/read/acquisition/pipeline.py
+@@ -19,6 +19,7 @@ from computer_use.interaction.read.acquisition.content import prefer_earlier_bud
+ from computer_use.interaction.read.acquisition.directory.service import select_surface
+ from computer_use.interaction.read.acquisition.helpers import window_binding
+ from computer_use.interaction.read.acquisition.model import (
++    MAX_ATTEMPTS,
+     CollectedAttempt,
+     Components,
+     ReadPlan,
+@@ -409,7 +410,7 @@ class AcquisitionPipeline(Pipeline["ReadPlan", "AcquiredObservation"]):
+             name="AcquisitionPipeline",
+             steps=[
+                 WindowChoiceServiceNode("SelectObservedScope", services, discover, ReadPlan, ReadRunState),
+-                Repeat(name="ReadRefreshLoop", body=body, gate=read_refresh_gate(), max_iterations=2),
++                Repeat(name="ReadRefreshLoop", body=body, gate=read_refresh_gate(), max_iterations=MAX_ATTEMPTS),
+             ],
+         )
+ 
+diff --git a/computer_use_engine/interaction/read/app.py b/computer_use_engine/interaction/read/app.py
+index b38d81d06551904ff7bb11786869a3776134572a..2d74900100a59d7867a3a9925eed9995ff22d365 100644
+--- a/computer_use_engine/interaction/read/app.py
++++ b/computer_use_engine/interaction/read/app.py
+@@ -366,6 +366,7 @@ class NativeAppReader:
+         installation: str | None = None,
+         on_scope: Callable[[RunningApplication | WorkingWindow], None] | None = None,
+         profile: SurfaceReadProfile = SurfaceReadProfile.ACCESSIBILITY,
++        window: str | None = None,
+         _control: Control | None = None,
+     ) -> tuple[ApplicationInfo, DirectoryFacts]:
+         """Observe the running scope associated with an application startup.
+@@ -375,6 +376,7 @@ class NativeAppReader:
+                 expiration.
+             on_scope: Callback that retains the established running/working scope in its
+                 existing owner.
++            window: The window that the launch opened, when the driver named it.
+             _control: Optional inherited control metadata; a subpipeline does not start a new
+                 call.
+         """
+@@ -383,7 +385,9 @@ class NativeAppReader:
+ 
+         control = _control or self.port.calls.control(remaining)
+         return await StartupDirectoryPipeline(self).arun(
+-            StartupDirectoryState(application, session, launched, installation, on_scope, profile=profile),
++            StartupDirectoryState(
++                application, session, launched, installation, on_scope, profile=profile, window=window
++            ),
+             control.with_remaining(remaining),
+         )
+ 
+diff --git a/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py b/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
+index 76eb9215e5c2e0f7f011e49b3dd6872627714039..b6edc7a993cef816e184cbb0aa6aa40452d674bb 100644
+--- a/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
++++ b/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
+@@ -7,7 +7,7 @@ from __future__ import annotations
+ 
+ from typing import TYPE_CHECKING
+ 
+-from computer_use.interaction.read.app import RunningApplication, StartingApplication
++from computer_use.interaction.read.app import RunningApplication, SelectedApplicationWindow, StartingApplication
+ from computer_use.interaction.read.app_read.model import RESOURCE, ApplicationSelection
+ from computer_use.pipeline import Contract, Pass
+ 
+@@ -25,6 +25,8 @@ def remember(value: ApplicationSelection, control: Control) -> ApplicationSelect
+         )
+         if value.installation is not None:
+             scope = StartingApplication(scope.application, scope.name, scope.session, value.installation, value.launch)
++        elif value.request.window is not None:
++            scope = SelectedApplicationWindow(scope.application, scope.name, scope.session, value.request.window)
+         value.request.on_scope(scope)
+     return value
+ 
+diff --git a/computer_use_engine/interaction/read/app_read/pipeline.py b/computer_use_engine/interaction/read/app_read/pipeline.py
+index 83ae9485349ed64f52dfc45904608956a42e6f64..1b65941385c6f624fc07120eae9f8fa87a1950a2 100644
+--- a/computer_use_engine/interaction/read/app_read/pipeline.py
++++ b/computer_use_engine/interaction/read/app_read/pipeline.py
+@@ -57,7 +57,7 @@ from computer_use.native.query.directory import (
+     select_or_query_application,
+     surfaces_query,
+ )
+-from computer_use.native.scopes import PendingApplicationLaunch
++from computer_use.native.scopes import PendingApplicationLaunch, is_place
+ from computer_use.pipeline import Contract, Effect, Pipeline, Scope, Select, Sequence
+ from computer_use.pipeline.core import Node
+ 
+@@ -309,8 +309,10 @@ class _LaunchDispatch(Node["ApplicationSelection", "ApplicationSelection"]):
+             except BaseException as error:
+                 # NativeUnitPipeline marks interrupted in-flight dispatches
+                 # unknown. Earlier cancellation needs no pending launch.
+-                if pipeline.state.dispatched != Dispatch.NOT_DISPATCHED or (
+-                    isinstance(error, ComputerUseError) and error.effect in ("possible", "partial")
++                # A place has none either: a second open only shows its window.
++                if not is_place(value.application.get("identifier")) and (
++                    pipeline.state.dispatched != Dispatch.NOT_DISPATCHED
++                    or (isinstance(error, ComputerUseError) and error.effect in ("possible", "partial"))
+                 ):
+                     candidates = (value.request.selector, value.application.get("path"))
+                     if value.applications.get("platform") == "windows":
+@@ -329,7 +331,13 @@ class _LaunchDispatch(Node["ApplicationSelection", "ApplicationSelection"]):
+             )
+             if value.installation is None or receipt["dispatch"] != Dispatch.DISPATCHED.value:
+                 installation = None
+-            return replace(value, application=value.launch["application"], installation=installation)
++            application, call = value.launch["application"], value.call
++            windows = application.get("windows", ())
++            # The identifier of a place is its fixed name (NativePlaces.cs): Windows reports the one window that shows it.
++            place = is_place(value.application.get("identifier"))
++            if place and self.services.port.platform == "windows" and len(windows) == 1:
++                call = replace(call, request=replace(call.request, window=windows[0]["window"]))
++            return replace(value, call=call, application=application, installation=installation)
+         finally:
+             self.children = ()
+ 
+@@ -367,6 +375,7 @@ class LaunchCoordinator(Pipeline["ApplicationSelection", "ApplicationSelection"]
+                 installation=value.installation,
+                 on_scope=value.request.on_scope,
+                 profile=value.request.directory_profile,
++                window=value.request.window,
+                 _control=control,
+             )
+             return replace(value, application=application, directory=directory)
+@@ -440,6 +449,7 @@ class AppReadPreparationPipeline(Pipeline["ReadCall", "ApplicationSelection"]):
+                 installation=selector.installation,
+                 on_scope=call.request.on_scope,
+                 profile=call.request.directory_profile,
++                window=call.request.window,
+                 _control=control,
+             )
+             return ApplicationSelection(call, application, directory)
+diff --git a/computer_use_engine/interaction/read/app_read/startup/model.py b/computer_use_engine/interaction/read/app_read/startup/model.py
+index 0721e0296a6b1d038329bb898b586b5d322f0c53..9a620526c3bc9bd9ed70f1419628221c73a5cdea 100644
+--- a/computer_use_engine/interaction/read/app_read/startup/model.py
++++ b/computer_use_engine/interaction/read/app_read/startup/model.py
+@@ -36,6 +36,7 @@ class StartupDirectoryState:
+             owner.
+         attempt: Zero-based startup-discovery attempt consumed by the startup gate.
+         profile: Original directory intent retained through all startup attempts.
++        window: The window that the launch opened, when the driver named it.
+     """
+ 
+     application: ApplicationInfo
+@@ -45,6 +46,7 @@ class StartupDirectoryState:
+     on_scope: Callable[[RunningApplication | WorkingWindow], None] | None = None
+     attempt: int = 0
+     profile: SurfaceReadProfile = SurfaceReadProfile.ACCESSIBILITY
++    window: str | None = None
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py b/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
+index 79bfdd68842d015733559a5ab1658a5271e290ca..5832fa2ea590dc48f1871dca4d54e243671770dc 100644
+--- a/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
++++ b/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
+@@ -22,6 +22,9 @@ if TYPE_CHECKING:
+ 
+ # What the call keeps for reading the window: waiting for its elements never uses this up.
+ READ_AFTER_WAIT_MS = 2000
++# What the provider says there while elements can still come. On Windows it covers a query that ran out of time
++# because the new window was still busy filling itself.
++MAY_GET_ELEMENTS = {"linux": ("atspi",), "windows": ("unavailable", "available")}
+ 
+ 
+ def startup_directory_gate(
+@@ -31,7 +34,7 @@ def startup_directory_gate(
+ 
+     A running surface, partial catalogue, non-launched scope, or final attempt completes the
+     read. Retry an eligible empty or stale startup result until the gate's attempt limit.
+-    On Linux, also retry while no window of the launched application has an accessibility
++    On Linux and Windows, also retry while the window that opened has no accessibility
+     root: the window is there first, and a read then finds no element in it.
+     """
+     state, directory = value.state, cast("DirectoryFacts", value.directory)
+@@ -50,15 +53,19 @@ def startup_directory_gate(
+ 
+ 
+ def _awaits_accessibility(state: StartupDirectoryState, directory: DirectoryFacts, control: Control) -> bool:
+-    """Whether a launched Linux application shows windows, but has not published their elements yet."""
++    """Whether the window that a launch opened is there, but has not published its elements yet."""
++    # The desktop and taskbar of Explorer were there before: they say nothing about the window that opened.
++    opened = [
++        surface for surface in directory["surfaces"]
++        if (surface["window"] == state.window if state.window is not None else surface.get("shellRole") is None)
++    ]
+     return (
+         state.launched
+         and state.attempt < 4
+         and state.profile is SurfaceReadProfile.ACCESSIBILITY
+-        and directory["platform"] == "linux"
+-        and (directory.get("provider") or {}).get("status") == "atspi"
+-        and bool(directory["surfaces"])
+-        and not any(surface["accessibility"] for surface in directory["surfaces"])
++        and (directory.get("provider") or {}).get("status") in MAY_GET_ELEMENTS.get(directory["platform"], ())
++        and bool(opened)
++        and not any(surface["accessibility"] for surface in opened)
+         and cast("Callable[[], int]", control.remaining)() > READ_AFTER_WAIT_MS
+     )
+ 
+diff --git a/computer_use_engine/interaction/read/views/source.py b/computer_use_engine/interaction/read/views/source.py
+index 3bf54bfee0700c5eeb29ee839eb7b13042960987..141178ba33779c1ecf315391f8693cd4e2ecb371 100644
+--- a/computer_use_engine/interaction/read/views/source.py
++++ b/computer_use_engine/interaction/read/views/source.py
+@@ -33,6 +33,10 @@ class WindowSource:
+     def read_app_root(plan, directory, item, anchor, view):
+         return True
+ 
++    @staticmethod
++    def covers_member(controller, first, directory, item, view):
++        return False
++
+     @staticmethod
+     def use_unselected_members(ui, request):
+         return False
+diff --git a/computer_use_engine/interaction/read/views/window_collection.py b/computer_use_engine/interaction/read/views/window_collection.py
+index 72d728809ac0419fede7d49dfe6eda263a2586ca..8c8bbe3dfb2216321ffafefc89f8dd8fcec28a7d 100644
+--- a/computer_use_engine/interaction/read/views/window_collection.py
++++ b/computer_use_engine/interaction/read/views/window_collection.py
+@@ -332,7 +332,10 @@ async def collect_window_batch(reader, ui, request, directory, first, source, *,
+             and principal_error is None
+             and window_anchor(ui) is None
+             and identity != plan.menu_origin
+-            and source.read_app_root(plan, directory, item, anchor, member_view)
++            and (
++                source.read_app_root(plan, directory, item, anchor, member_view)
++                or source.covers_member(controller, first, directory, item, member_view)
++            )
+         )
+         if initial_app_root:
+             initial = False
+diff --git a/computer_use_engine/interaction/read/views/windows_content.py b/computer_use_engine/interaction/read/views/windows_content.py
+index 39a0055783b7a82b3a9e7a577fca9bf753a518a7..666963ff7fc4564c898fdc28c3c769221cbdc3bb 100644
+--- a/computer_use_engine/interaction/read/views/windows_content.py
++++ b/computer_use_engine/interaction/read/views/windows_content.py
+@@ -11,6 +11,7 @@ from computer_use.diagnostics import local_failure
+ from computer_use.errors import ComputerUseError, format_failure
+ from computer_use.interaction.query.instances.scope import allowed, member_target
+ from computer_use.interaction.read.acquisition.components.support import collect_component
++from computer_use.interaction.read.acquisition.loading import window_content_unexposed
+ from computer_use.interaction.read.model import AppObservation, MenuAppObservation
+ from computer_use.interaction.records import instance_state, window_anchor
+ from computer_use.native.contracts import Binding
+@@ -18,6 +19,7 @@ from computer_use.native.query.directory import select_surface
+ from computer_use.pipeline import Contract, Effect
+ from computer_use.pipeline.core import Node
+ from computer_use.protocol.primitives import frozen
++from computer_use.session.interfaces import WindowIdentity
+ 
+ from .source import WindowSource
+ 
+@@ -119,6 +121,21 @@ class WindowsWindowSource(WindowSource):
+         # tree here would collect owned popups twice and confuse their pixel maps.
+         return False
+ 
++    @staticmethod
++    def covers_member(controller, first, directory, item, view):
++        """Whether opening the application already read this exact window, in the scope a member read would use."""
++        return (
++            view == "tree"
++            and isinstance(first, AppObservation)
++            and first.scope_confirmed
++            and first.tree is not None
++            and not window_content_unexposed(first.tree)
++            and first.directory["session"] == directory["session"]
++            and WindowIdentity(first.target.root_window, first.target.surface, first.target.instance)
++            == WindowIdentity.of(item)
++            and "nativeStrictWindowRead" in controller.transport.capabilities
++        )
++
+     @staticmethod
+     def use_unselected_members(ui, request):
+         return (
+diff --git a/computer_use_engine/native/port.py b/computer_use_engine/native/port.py
+index f700cda1c631b80f76e56e69e4252e293bd337f3..d90a75dda0a4e9e3518d7da56cec2589c71d3caf 100644
+--- a/computer_use_engine/native/port.py
++++ b/computer_use_engine/native/port.py
+@@ -111,6 +111,7 @@ class NativePort(Protocol):
+         focused_element: bool | None = None,
+         strict_window: bool = False,
+         settle_result_rows_ms: int | None = None,
++        collect_ms: int | None = None,
+     ) -> "NativeReadCapture":
+         pass
+ 
+diff --git a/computer_use_engine/native/queries.py b/computer_use_engine/native/queries.py
+index 79a0c7cd0f9c87f31d4ffc784ca3b335ff40d0ee..6a9f3899b4f05e67ca211f36d3e1019cd764abb4 100644
+--- a/computer_use_engine/native/queries.py
++++ b/computer_use_engine/native/queries.py
+@@ -83,6 +83,7 @@ class NativeNodeQuery:
+         strict_window: Windows-only collection restricted to the bound native window.
+         also_nodes: Optional further nodes to start from in the same collection, after the target.
+         settle_result_rows_ms: Optional macOS settling deadline measured from native collection start.
++        collect_ms: Windows-only time after which the collection returns what it has.
+     """
+ 
+     fields: Iterable[str]
+@@ -100,3 +101,4 @@ class NativeNodeQuery:
+     strict_window: bool = False
+     settle_result_rows_ms: int | None = None
+     also_nodes: Iterable[str] = ()
++    collect_ms: int | None = None
+diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
+index 9aca5b6c06a0041a47dd110bc77f348b26349850..84d75335887cebbb9eb1479d23ffe2fff89830ba 100644
+--- a/computer_use_engine/native/query/closed_apps.py
++++ b/computer_use_engine/native/query/closed_apps.py
+@@ -29,8 +29,9 @@ if TYPE_CHECKING:
+     from computer_use.protocol.records import NativeDirectory as DirectoryFacts
+     from computer_use.protocol.records import Record
+ 
+-# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes.
+-REVISION = 5
++# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes,
++# or what computer.app() opens by a fixed name: 6 has the folders and Settings pages of Windows (NativePlaces.cs).
++REVISION = 6
+ 
+ # The driver's lookups: by an exact name, ID or program, and by a part of the Start menu name.
+ EXACT, PART = "nativeWindowsApplicationLookup", "nativeWindowsApplicationNamePart"
+diff --git a/computer_use_engine/native/scopes.py b/computer_use_engine/native/scopes.py
+index 844aa50cee3ad9bb50bd2ee45df18898268e9b3c..8c87ac4821499dc372351eeedc2e120f5af72441 100644
+--- a/computer_use_engine/native/scopes.py
++++ b/computer_use_engine/native/scopes.py
+@@ -62,6 +62,15 @@ class QueryRootUnavailable(ComputerUseError):
+         })
+ 
+ 
++def is_place(selector) -> bool:
++    """Whether a selector is the fixed name of a Windows folder or Settings page (NativePlaces.cs).
++
++    A place is not an application: File Explorer or Settings goes on running after its window closed or
++    turned to another place. So opening one is always asked of Windows again, never answered from an
++    application that was found for it before."""
++    return isinstance(selector, str) and selector.casefold().startswith("place:")
++
++
+ def window_binding(binding):
+     return replace(binding, node=None, capture=None)
+ 
+diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
+index 4af420ad50f58d403ae653b41e6bc0e747be3e12..4139eefde6823649efe714152797ea0474e0bd95 100644
+--- a/computer_use_engine/native/transport.py
++++ b/computer_use_engine/native/transport.py
+@@ -838,6 +838,7 @@ class ConnectionPort:
+         focused_element=None,
+         strict_window=False,
+         settle_result_rows_ms=None,
++        collect_ms=None,
+     ):
+         """Collect unified observation facts with their separate query scope."""
+ 
+@@ -855,6 +856,7 @@ class ConnectionPort:
+             focused_element=focused_element,
+             strict_window=strict_window,
+             settle_result_rows_ms=settle_result_rows_ms,
++            collect_ms=collect_ms,
+         )
+         payload, _ = await self._nodes_payload(
+             operation, target, request, timeout_ms, decode_response=require_read_engine().open_read_envelope,
+@@ -902,6 +904,10 @@ class ConnectionPort:
+             if "nativeReadSeveralNodes" not in self.capabilities:
+                 raise ValueError("This driver cannot read several nodes in one request")
+             query["alsoNodes"] = list(request.also_nodes)
++        if request.collect_ms is not None:
++            if "nativeReadCollectionTime" not in self.capabilities:
++                raise ValueError("This driver cannot limit the time of a collection")
++            query["collectMs"] = request.collect_ms
+         if (
+             request.settle_result_rows_ms is not None and self.platform == "macos"
+             and "nativeResultRowSettling" in self.capabilities
+diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
+index 570ecf367b6c06205620fd7cdc44643d664d2e2f..fcc468dd500b332c5bf776bc6acfaff01d046342 100644
+--- a/computer_use_engine/protocol/execution.py
++++ b/computer_use_engine/protocol/execution.py
+@@ -543,6 +543,7 @@ _inspect_queries = {
+             primaryFields=array(enum("Text.LineRanges"), min=1, max=1).optional(),
+             strictWindow=boolean().optional(),
+             alsoNodes=array(identity, min=1, max=255).optional(),
++            collectMs=number(integer=True, min=1, max=60000).optional(),
+             poolReadMetadata=enum(True).optional(),
+             poolProperties=enum(True).optional(),
+             maxNodes=number(integer=True, min=1, max=2000),
+diff --git a/computer_use_engine/session/read_within.py b/computer_use_engine/session/read_within.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b444c6ecb2e7126cc38ab376d5ffef7fd692310
+--- /dev/null
++++ b/computer_use_engine/session/read_within.py
+@@ -0,0 +1,66 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""How long the reads of this call may go on collecting, on Windows. Without its host's word: as long as ever.
++
++A host that waits only so long for a call, and then stops the driver's worker, says how long as request metadata. Reads
++then stop collecting in time and give what they have, with the driver's own note that the rest is unread. It is no
++deadline: nothing fails when it passes, and what was read is still checked and returned.
++"""
++
++from __future__ import annotations
++
++import time
++from contextvars import ContextVar
++from typing import Any, Mapping
++
++REVISION = 1
++META_KEY = "computer-use-read-within"  # the request metadata a host gives the milliseconds with
++ARGUMENT = "_read_within"  # how a host gives that to the client, which sends it as metadata, never as an argument
++LEAST_MS = 300  # a collection gets this much even when the time is over: a window's outline is better than nothing
++WHOLE_MS = 2500  # what the driver lets one collection take (NativeRead.cs)
++
++# In the MCP server: when the call being sent to the worker is to stop collecting (time.monotonic).
++CALL_UNTIL: ContextVar[float | None] = ContextVar("computer_use_read_within", default=None)
++
++_until: float | None = None  # in the worker: the same, for the call under way
++
++
++def _valid(ms: object) -> bool:
++    return isinstance(ms, int) and not isinstance(ms, bool) and ms >= 0
++
++
++def until_of(metadata: Mapping[str, Any] | None) -> float | None:
++    ms = (metadata or {}).get(META_KEY)
++    return time.monotonic() + ms / 1000 if _valid(ms) else None
++
++
++def message_fields() -> dict[str, int]:
++    """What the server adds to the message that sends a call to the worker: the time left by then."""
++    until = CALL_UNTIL.get()
++    return {} if until is None else {"readWithin": max(0, int((until - time.monotonic()) * 1000))}
++
++
++def run_started(ms: object) -> None:
++    global _until
++    _until = time.monotonic() + ms / 1000 if _valid(ms) else None
++
++
++def run_ended() -> None:
++    run_started(None)
++
++
++def left_ms() -> int | None:
++    """The time left for collecting; None when the host gave no limit."""
++    return None if _until is None else max(0, int((_until - time.monotonic()) * 1000))
++
++
++def collect_ms() -> int | None:
++    """What the next collection may take."""
++    left = left_ms()
++    return None if left is None else min(WHOLE_MS, max(LEAST_MS, left))
++
++
++def may_read_again() -> bool:
++    """Whether a window that was read may be read a second time, for content that was still loading."""
++    left = left_ms()
++    return left is None or left >= WHOLE_MS
+diff --git a/computer_use_engine/session/windows.py b/computer_use_engine/session/windows.py
+index 8676d165e941045a5003a25d9ff6b01519d5a34b..cd4da90fdd8fb11e9505932427d8339a8a5c4e1f 100644
+--- a/computer_use_engine/session/windows.py
++++ b/computer_use_engine/session/windows.py
+@@ -10,6 +10,7 @@ from computer_use.diagnostics import local_failure
+ from computer_use.identity import FrozenRecord
+ from computer_use.native.contracts import Knowledge
+ from computer_use.native.query.directory import complete_surface_directory
++from computer_use.native.scopes import is_place
+ from computer_use.session.interfaces import (
+     DirectoryMembership,
+     InstanceState,
+@@ -66,6 +67,8 @@ class WindowReferences:
+ 
+     def remember_application_selector(self, selector, state):
+         """Reuse the first exact native instance until its lifetime ends."""
++        if is_place(selector):
++            return
+         key = (state.session, selector)
+         previous = self._application_selectors.get(key)
+         if previous is None or self.application_ended(state.session, previous):
+diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+index e381eb6a18d778f01f0e88cb278e0b27ffad93d1..127deffef541a239eb983bb40fafc0f4c3bb8d63 100644
+--- a/interface_adapter/mcp/runtime.py
++++ b/interface_adapter/mcp/runtime.py
+@@ -1042,10 +1042,11 @@ class Runtime:
+                 acknowledged.add(id(delivery))
+         for state in run["deliveredObservations"]:
+             observation_delivered(state)
+-        from computer_use.session import agreed_paste, element_baseline
++        from computer_use.session import agreed_paste, element_baseline, read_within
+ 
+         element_baseline.run_delivered(error is None and not run["cancellation"].cancelled.is_set())
+         agreed_paste.run_ended()
++        read_within.run_ended()
+         # Host-only failure metadata retains exact pending pixels for delivery feedback.
+         # pylint: disable-next=protected-access
+         pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
+@@ -1338,11 +1339,12 @@ class Runtime:
+         run["cancellation"].track_executor(self.executor)
+         scope = application_activity_scope.set(message.get("activityScope"))
+         token = _runs.set(run)
+-        from computer_use.session import agreed_paste, element_baseline, real_keys  # what this call's reads may set (openSkydive patch 0009)
++        from computer_use.session import agreed_paste, element_baseline, read_within, real_keys  # what this call's reads may set (openSkydive patch 0009)
+ 
+         element_baseline.run_started(message.get("baseline"))
+         agreed_paste.run_started(message.get("agreedPaste"))
+         real_keys.run_started(message.get("realKeys"), message.get("frontKeys"))
++        read_within.run_started(message.get("readWithin"))
+         try:
+             try:
+                 if run["cancellation"].cancelled.is_set():
+diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
+index ef829d64727fb36980bb76910d2cc123640e2a7c..2af24554fcc3cb02a5f39abdf1ce351540c3f083 100644
+--- a/interface_adapter/mcp/server.py
++++ b/interface_adapter/mcp/server.py
+@@ -17,7 +17,7 @@ from computer_use.diagnostics import SDK_VERSION
+ from computer_use.native.preview import latest_preview_sink
+ from computer_use.protocol.primitives import trim
+ from computer_use.protocol.schema import obj, string
+-from computer_use.session import agreed_paste, element_baseline, real_keys
++from computer_use.session import agreed_paste, element_baseline, read_within, real_keys
+ 
+ from mcp import types
+ from mcp.server.lowlevel import Server
+@@ -159,6 +159,7 @@ class ComputerUseServer:
+             agreed_paste.CALL_TEXT.set(agreed_paste.text_of(metadata))
+             real_keys.CALL_CHORD.set(real_keys.chord_of(metadata))
+             real_keys.CALL_FRONT.set(real_keys.front_of(metadata))
++            read_within.CALL_UNTIL.set(read_within.until_of(metadata))
+             progress_token = metadata.get("progressToken")
+             progress = 0
+ 
+diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
+index 56e11722e1c7ee316e703d3092902051aa9300c8..e0d15bc6c80a7b6678f2080c2864bd0a8c8f592e 100644
+--- a/interface_adapter/mcp/session.py
++++ b/interface_adapter/mcp/session.py
+@@ -15,7 +15,7 @@ from computer_use.session import ask_first
+ from computer_use.native import driver_exec
+ from computer_use.native.helper_broker import BROKER_ENV, HelperBroker
+ from computer_use.native.preview import is_preview_event
+-from computer_use.session import agreed_paste, element_baseline, real_keys
++from computer_use.session import agreed_paste, element_baseline, read_within, real_keys
+ from computer_use.session.operations import env_milliseconds
+ 
+ from . import between_calls
+@@ -498,6 +498,7 @@ class ExecutionSession:
+                         **element_baseline.message_fields(),
+                         **agreed_paste.message_fields(),
+                         **real_keys.message_fields(),
++                        **read_within.message_fields(),
+                         **between_calls.message_fields(),
+                     ),
+                 )
+diff --git a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
+index d82a1b304dab53983e8904507ee137a6e8fb03fe..6f138d0c17b8004121cce7b6f3f04b965c8a5d0a 100644
+--- a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
++++ b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
+@@ -8,6 +8,13 @@ namespace ComputerUse.Windows
+ {
+     internal static class NativeQuerySchema
+     {
++        // How long one collection may take. A caller that waits less asks for less, and gets what was read by then: the
++        // time only ends the collection, never the request.
++        internal static double CollectMs(Dictionary<string, object> query)
++        {
++            return query.ContainsKey("collectMs") ? Math.Min(2500, Wire.Num(query, "collectMs", 1, 60000, true)) : 2500;
++        }
++
+         static readonly string[] FollowRelations = { "RawViewChildren",
+                                                      "LabeledBy",
+                                                      "Selection.Selection",
+@@ -72,9 +79,11 @@ namespace ComputerUse.Windows
+                 break;
+             case "nodes":
+                 Wire.Keys(query, "kind,fields,maxNodes,maxDepth",
+-                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,poolReadMetadata,poolProperties,alsoNodes");
++                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,poolReadMetadata,poolProperties,alsoNodes,collectMs");
+                 if (query.ContainsKey("strictWindow"))
+                     Wire.Bool(query, "strictWindow");
++                if (query.ContainsKey("collectMs"))
++                    CollectMs(query);
+                 if (query.ContainsKey("poolReadMetadata"))
+                     Wire.Bool(query, "poolReadMetadata");
+                 if (query.ContainsKey("poolProperties"))
+diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
+index 3c2802db4f81554fd90645bb3c9e4b38df2d5647..1f28def0a6454aa6eb852948d2841322d6e55c2b 100644
+--- a/os_adapter/windows/Sources/Objects/NativeStore.cs
++++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
+@@ -448,7 +448,7 @@ namespace ComputerUse.Windows
+             applicationNames.Dispose();
+         }
+ 
+-        static IEnumerable<IntPtr> FolderWindows()
++        internal static IEnumerable<IntPtr> FolderWindows()
+         {
+             var found = new List<IntPtr>();
+             // Window classes are readable for every process, so an elevated
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 7912953c1d8a81deeeabd949a295b559f79dfe1c..8ef2adce6c1d11ff11d456b40339628ff84de57d 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -1820,7 +1820,7 @@ namespace ComputerUse.Windows
+         public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
+         {
+             request = r;
+-            until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + 2500));
++            until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + NativeQuerySchema.CollectMs(query)));
+             string kind = Wire.Str(query, "kind");
+             if (kind == "nodes" && Wire.Now >= until)
+                 throw new Failure("observation_unavailable",
+diff --git a/os_adapter/windows/Sources/Read/NativeReadEvents.cs b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
+index b97174c0d09e64f65e124ec7af3d9556449f113d..ac479843967733daa47242eba3ca56cb0e3deb3e 100644
+--- a/os_adapter/windows/Sources/Read/NativeReadEvents.cs
++++ b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
+@@ -119,6 +119,7 @@ namespace ComputerUse.Windows
+         readonly NativeReadSubscription<Listener> subscriptions;
+         // Only the subscription thread uses the following COM references.
+         Listener listener;
++        NativeWindowRecord watched;
+         UIA.IUIAutomationElement root;
+         UIA.IUIAutomation client;
+         bool structure, properties, text, selection;
+@@ -152,6 +153,7 @@ namespace ComputerUse.Windows
+             {
+                 selected.Native.Validate();
+                 listener = new Listener();
++                watched = selected;
+                 client = UiaClient.Current;
+                 using (UiaClient.TransactionBudget(300))
+                 {
+@@ -222,58 +224,24 @@ namespace ComputerUse.Windows
+             // Its CCW retains the managed object for as long as COM needs it.
+             var old = listener;
+             old.Stop();
++            var removals = new List<Action>();
++            if (text)
++                removals.Add(() => client.RemoveAutomationEventHandler(20015, root, old));
++            if (selection)
++                removals.Add(() => client.RemoveAutomationEventHandler(20014, root, old));
++            if (properties)
++                removals.Add(() => client.RemovePropertyChangedEventHandler(root, old));
++            if (structure)
++                removals.Add(() => client.RemoveStructureChangedEventHandler(root, old));
+             try
+             {
+-                using (UiaClient.TransactionBudget(300))
+-                {
+-                    if (text)
+-                        try
+-                        {
+-                            client.RemoveAutomationEventHandler(20015, root, old);
+-                        }
+-                        catch
+-                        {
+-                            removalFailed = true;
+-                        }
+-
+-                    if (selection)
+-                        try
+-                        {
+-                            client.RemoveAutomationEventHandler(20014, root, old);
+-                        }
+-                        catch
+-                        {
+-                            removalFailed = true;
+-                        }
+-
+-                    if (properties)
+-                        try
+-                        {
+-                            client.RemovePropertyChangedEventHandler(root, old);
+-                        }
+-                        catch
+-                        {
+-                            removalFailed = true;
+-                        }
+-
+-                    if (structure)
+-                        try
+-                        {
+-                            client.RemoveStructureChangedEventHandler(root, old);
+-                        }
+-                        catch
+-                        {
+-                            removalFailed = true;
+-                        }
+-                }
+-            }
+-            catch
+-            {
+-                removalFailed = true;
++                if (NativeListenerRemoval.Run(() => UiaClient.TransactionBudget(300), removals, watched.Native.Validate))
++                    removalFailed = true;
+             }
+             finally
+             {
+                 listener = null;
++                watched = null;
+                 root = null;
+                 client = null;
+                 structure = properties = text = selection = false;
+diff --git a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
+index 268a06ec40a0755a76b8e45a285dd4bb70ea0b3c..ad8732d718e3edc2044eb0f6ccce8b8485bc0cb8 100644
+--- a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
++++ b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
+@@ -1,10 +1,58 @@
+ // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+ using System;
++using System.Collections.Generic;
+ using System.Threading;
+ 
+ namespace ComputerUse.Windows
+ {
++    // Windows refuses to remove the listener of a window that has closed. Such a
++    // window reports nothing more and its listener is stopped, so the worker
++    // stays: a new one would drop every element reference read so far.
++    internal static class NativeListenerRemoval
++    {
++        // Every removal is tried. True when one failed and the window may still be there.
++        internal static bool Run(Func<IDisposable> limit, IEnumerable<Action> removals, Action requireWindow)
++        {
++            bool failed = false;
++            try
++            {
++                using (limit())
++                    foreach (var remove in removals)
++                        try
++                        {
++                            remove();
++                        }
++                        catch
++                        {
++                            failed = true;
++                        }
++            }
++            catch
++            {
++                failed = true;
++            }
++            return failed && NeedsNewWorker(requireWindow);
++        }
++
++        static bool NeedsNewWorker(Action requireWindow)
++        {
++            try
++            {
++                requireWindow();
++                return true;
++            }
++            catch (NativeWindowEnded)
++            {
++                return false;
++            }
++            catch
++            {
++                return true;
++            }
++        }
++    }
++
+     // UIA requires serial registration/removal on one MTA. Removing an event
+     // handler can outlive the entire tree read, even with a transaction timeout.
+     // Keep only the newest request. A cold or switching listener has no token,
+diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+index 8a3879946c8ab8cd5fa30b088e09b4a6ab2d8c3f..0ad27b164bd70c2a6831d568e1e0a106932bc96f 100644
+--- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
++++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+@@ -21,6 +21,7 @@ namespace ComputerUse.Windows
+                                                       "nativeReadMetadataPoolV1",
+                                                       "nativePropertyPoolV1",
+                                                       "nativeReadSeveralNodes",
++                                                      "nativeReadCollectionTime",
+                                                       "nativeRelations",
+                                                       "nativeNodePages",
+                                                       "nativeNodeDepthBudget",
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+index 2c3494cba695334842c20923d0c49295417ca5f3..e6411a9096db467a68423626c718571fd3477d52 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+@@ -13,6 +13,7 @@ namespace ComputerUse.Windows
+     internal sealed class NativeApplicationLaunch
+     {
+         const int ConfirmationMs = 7500, FolderMs = 2000, PublicationMs = 250, MaxEntries = 4096;
++        const string Unanswered = "The Windows desktop Shell has not answered the request, so whether it opens is not known.";
+         readonly string session;
+         readonly NativeReadStore store;
+         readonly Dictionary<string, NativeApplicationEntry> entries = new Dictionary<string, NativeApplicationEntry>();
+@@ -93,9 +94,10 @@ namespace ComputerUse.Windows
+         static bool OpenFolder(Request r)
+         {
+             bool appeared = false;
++            NativeShellOpening opening;
+             try
+             {
+-                NativeApplicationShell.OpenThisPc(() => {
++                opening = NativeApplicationShell.Open(new NativeApplicationEntry(NativePlace.ThisPc), r, r.Deadline - PublicationMs, () => {
+                     r.Check();
+                     string reason;
+                     if (!Native.Interactive(out reason, requireForeground: false))
+@@ -112,8 +114,8 @@ namespace ComputerUse.Windows
+                 throw;
+             }
+             double until = Math.Min(r.Deadline - PublicationMs, Wire.Now + FolderMs);
+-            for (int wait = 40; Wire.Now < until && !NativeReadStore.FolderWindowOpen(); wait = Math.Min(wait * 2, 250))
+-                r.Wait((int)Math.Max(0, Math.Min(wait, until - Wire.Now)));
++            if (!opening.Confirm(r, until, false, NativeReadStore.FolderWindowOpen) && !opening.Accepted)
++                throw new Failure("execution_unknown", Unanswered);
+             return true;
+         }
+ 
+@@ -127,7 +129,8 @@ namespace ComputerUse.Windows
+                            ? (key == "launchSelector" ? NativeApplicationShell.Find(selector.Trim(), request)
+                                                       : NativeApplicationShell.FindNamePart(selector.Trim(), request)).Select(entry =>
+                                  Wire.Obj("id", Retain(entry), "displayName", NativeReadStore.Text(entry.Name),
+-                                          "isRunning", false, "path", entry.Executable, "identifier", entry.ShellId))
++                                          "isRunning", false, "path", entry.Executable,
++                                          "identifier", entry.Place == null ? entry.ShellId : entry.Place.Name))
+                                      .ToArray()
+                            : Running(Require(selector), request, notes);
+             return Wire.Obj("kind", "applications", "session", session, "platform", "windows", "observed",
+@@ -174,14 +177,19 @@ namespace ComputerUse.Windows
+             {
+                 double until = Math.Min(request.Deadline - PublicationMs, Wire.Now + ConfirmationMs);
+                 request.ObservationDeadline = until;
+-                var running = FindWindow(entry, request, verifyAbsence: true);
++                // Settings has one window, which only a request turns to the page. Asked again for a folder that
++                // is open, Windows opens a second window.
++                bool page = entry.Place != null && entry.Place.Settings;
++                bool wasOpen = page && MayBeOpen(entry, request);
++                NativeWindowRecord window = null;
++                var running = page ? null : FindWindow(entry, request, out window, verifyAbsence: entry.Place == null);
+                 if (running != null)
+                 {
+                     receipt["detail"] = "A matching Windows application window was already open.";
+                 }
+                 else
+                 {
+-                    NativeApplicationShell.Open(entry, () => {
++                    var opening = NativeApplicationShell.Open(entry, request, until, () => {
+                         if (Wire.Now >= until)
+                             throw new Failure("deadline_exceeded", "no budget remains to start the Windows application");
+                         string reason;
+@@ -191,21 +199,31 @@ namespace ComputerUse.Windows
+                         write.Dispatched = true;
+                         receipt["dispatch"] = "unknown";
+                     });
+-                    receipt["dispatch"] = "dispatched";
+-                    receipt["detail"] = "The Windows desktop Shell opened a matching application window.";
+-                    for (int wait = 40; Wire.Now < until; wait = Math.Min(wait * 2, 250))
++                    bool confirmed;
++                    try
++                    {
++                        confirmed = opening.Confirm(request, until, wasOpen, () => {
++                            running = FindWindow(entry, request, out window);
++                            return running != null;
++                        });
++                    }
++                    finally
+                     {
+-                        running = FindWindow(entry, request);
+-                        if (running != null)
+-                            break;
+-                        request.Wait((int)Math.Max(0, Math.Min(wait, until - Wire.Now)));
++                        if (opening.Accepted)
++                            receipt["dispatch"] = "dispatched";
+                     }
+-                    if (running == null)
+-                        throw new Failure("observation_incomplete",
+-                                          "The Windows desktop Shell accepted startup, but no matching window was observed.");
++                    if (!confirmed)
++                        throw opening.Accepted
++                            ? new Failure("observation_incomplete",
++                                          "The Windows desktop Shell accepted startup, but no matching window was observed.")
++                            : new Failure("execution_unknown", Unanswered);
++                    receipt["detail"] = "The Windows desktop Shell opened a matching application window.";
+                 }
+                 receipt["application"] = running;
+                 receipt["confirmation"] = "confirmed";
++                // Explorer and Settings show a place without activating it.
++                if (entry.Place != null)
++                    BringForward(window, request);
+             }
+             catch (Failure error)
+             {
+@@ -227,19 +245,61 @@ namespace ComputerUse.Windows
+             return receipt;
+         }
+ 
+-        object FindWindow(NativeApplicationEntry entry, Request request, bool verifyAbsence = false)
++        // Whether the window of this entry can be there already. An incomplete list of windows does not rule it out.
++        bool MayBeOpen(NativeApplicationEntry entry, Request request)
++        {
++            NativeWindowRecord window;
++            try
++            {
++                return FindWindow(entry, request, out window, verifyAbsence: true) != null;
++            }
++            catch (Failure error)
++            {
++                if (error.Code != "observation_incomplete")
++                    throw;
++                return true;
++            }
++        }
++
++        // The place is open either way: a window that stays behind is no failed launch.
++        static void BringForward(NativeWindowRecord window, Request request)
++        {
++            try
++            {
++                Native.Foreground(window.Native, true, request);
++            }
++            catch (Failure)
++            {
++                request.Check();
++            }
++        }
++
++        object FindWindow(NativeApplicationEntry entry, Request request, out NativeWindowRecord window,
++                          bool verifyAbsence = false)
+         {
+-            var rows = Running(entry, request, new List<string>(), verifyAbsence);
++            NativeWindowRecord[] matches;
++            var rows = Running(entry, request, new List<string>(), out matches, verifyAbsence);
++            window = matches.FirstOrDefault();
+             if (rows.Length > 1)
+                 throw new Failure("ambiguous_target",
+                                   "Several Windows application instances match the launch entry. Select a running window.");
+             return rows.SingleOrDefault();
+         }
+ 
+-        object[] Running(NativeApplicationEntry entry, Request request, List<string> notes, bool verifyAbsence = false)
++        object[] Running(NativeApplicationEntry entry, Request request, List<string> notes)
++        {
++            NativeWindowRecord[] matches;
++            return Running(entry, request, notes, out matches);
++        }
++
++        object[] Running(NativeApplicationEntry entry, Request request, List<string> notes,
++                         out NativeWindowRecord[] matches, bool verifyAbsence = false)
+         {
+             var catalogue = store.Catalog(request, notes, accessibility: false);
+-            var matches = catalogue.Windows.Where(window => Matches(entry, window, request)).ToArray();
++            bool folder = entry.Place != null && !entry.Place.Settings;
++            IntPtr shown = folder ? NativeApplicationShell.PlaceWindow(entry.Place, request) : IntPtr.Zero;
++            matches = catalogue.Windows.Where(window => folder ? window.Native.Handle == shown && Current(window)
++                                                                   : Matches(entry, window, request)).ToArray();
+             // A verified matching identity stands on its own when unrelated
+             // windows omit metadata. The normal app read selects its windows.
+             if (matches.Length != 0)
+@@ -261,8 +321,11 @@ namespace ComputerUse.Windows
+             bool matches = entry.ShellId != null && window.ApplicationIdentifier != null
+                                ? NativeApplicationShell.Same(entry.ShellId, window.ApplicationIdentifier)
+                                : ProcessMatches(entry, window.Native.Pid);
+-            if (!matches)
+-                return false;
++            return matches && Current(window);
++        }
++
++        static bool Current(NativeWindowRecord window)
++        {
+             try
+             {
+                 window.Native.Validate();
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+index f21941cab50b08a56c47edadf55df73d8ebf8af4..cd0745c31b3d6e692ccf09a31618023894dc531e 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+@@ -13,6 +13,7 @@ namespace ComputerUse.Windows
+     internal sealed class NativeApplicationEntry
+     {
+         internal readonly string Name, ShellId, Executable;
++        internal readonly NativePlace Place;
+ 
+         internal NativeApplicationEntry(string name, string shellId, string executable)
+         {
+@@ -21,9 +22,14 @@ namespace ComputerUse.Windows
+             Executable = executable;
+         }
+ 
++        internal NativeApplicationEntry(NativePlace place) : this(place.Name, place.Settings ? NativePlace.SettingsId : null, null)
++        {
++            Place = place;
++        }
++
+         internal bool Same(NativeApplicationEntry entry)
+         {
+-            return NativeApplicationShell.Same(ShellId, entry.ShellId) &&
++            return Place == entry.Place && NativeApplicationShell.Same(ShellId, entry.ShellId) &&
+                    NativeApplicationShell.Same(Executable, entry.Executable);
+         }
+     }
+@@ -185,6 +191,9 @@ namespace ComputerUse.Windows
+         internal static NativeApplicationEntry[] Find(string selector, Request request)
+         {
+             CheckLookup(request);
++            var place = NativePlace.Named(selector);
++            if (place != null)
++                return new[] { new NativeApplicationEntry(place) };
+             string path = ExecutablePath(selector);
+             if (path != null)
+                 return File.Exists(path) ? new[] { new NativeApplicationEntry(Path.GetFileNameWithoutExtension(path), null, path) }
+@@ -265,45 +274,75 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
+-        internal static void Open(NativeApplicationEntry entry, Action sending)
++        internal static NativeShellOpening Open(NativeApplicationEntry entry, Request request, double until, Action sending)
+         {
+-            InvokeOpen(markSending => OpenEntry(entry, markSending), sending);
++            return NativeShellOpening.Send(markSending => OpenEntry(entry, markSending), request, until, sending);
+         }
+ 
+-        internal static void InvokeOpen(Action<Action> invoke, Action sending)
++        // The folder window that shows this place now, or zero.
++        internal static IntPtr PlaceWindow(NativePlace place, Request request)
+         {
+-            bool attempted = false;
++            object shell = null, windows = null;
+             try
+             {
+-                invoke(() => {
+-                    sending();
+-                    attempted = true;
+-                });
++                shell = Shell();
++                string path = FolderPath(((dynamic)shell).NameSpace(place.Target));
++                if (path == null)
++                    throw new Failure("observation_unavailable", "Windows does not have this folder");
++                windows = ((dynamic)shell).Windows();
++                var shown = new List<NativeShownFolder>();
++                int count = ((dynamic)windows).Count;
++                for (int index = 0; index < count; index++)
++                {
++                    request.Check();
++                    object item = null;
++                    try
++                    {
++                        item = ((dynamic)windows).Item(index);
++                        if (item == null)
++                            continue;
++                        var handle = new IntPtr(Convert.ToInt64(((dynamic)item).HWND));
++                        if (NativeShellWindows.Folder(Native.Class(handle)) && NativeWindowDiscovery.Visible(handle))
++                            shown.Add(new NativeShownFolder { Handle = handle, Name = ((dynamic)item).LocationName ?? "",
++                                                              Title = Native.Title(handle), Path = ShownPath(item) });
++                    }
++                    catch (COMException) { } // This window closed, or has not opened its folder yet.
++                    catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
++                    finally { Release(item); }
++                }
++                return NativePlace.Window(shown, path, NativeReadStore.FolderWindows());
+             }
+-            catch (Failure) { throw; }
+-            catch (NativeDesktopCleanupFailure) { throw; }
+-            catch (Exception error)
++            catch (COMException error)
+             {
+-                string code = attempted ? "execution_unknown" : "input_unavailable";
+-                throw new Failure(code, "Windows desktop Shell startup failed: " + error.Message);
++                throw new Failure("observation_unavailable", "Windows folder window lookup failed: " + error.Message);
++            }
++            finally
++            {
++                Release(windows);
++                Release(shell);
+             }
+         }
+ 
+-        // A fixed Shell location, never a path supplied by a caller.
+-        internal static void OpenThisPc(Action sending)
++        static string ShownPath(dynamic window)
+         {
+-            InvokeOpen(markSending => {
+-                object shell = null;
+-                try
+-                {
+-                    shell = Shell();
+-                    OpenFromDesktop(shell, "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", markSending);
+-                }
+-                finally
+-                {
+-                    Release(shell);
+-                }
+-            }, sending);
++            object view = window.Document;
++            try { return view == null ? null : FolderPath(((dynamic)view).Folder); }
++            finally { Release(view); }
++        }
++
++        static string FolderPath(object folder)
++        {
++            object self = null;
++            try
++            {
++                self = folder == null ? null : ((dynamic)folder).Self;
++                return self == null ? null : (string)((dynamic)self).Path;
++            }
++            finally
++            {
++                Release(self);
++                Release(folder);
++            }
+         }
+ 
+         static void OpenEntry(NativeApplicationEntry entry, Action sending)
+@@ -313,7 +352,9 @@ namespace ComputerUse.Windows
+             {
+                 shell = Shell();
+                 string target;
+-                if (entry.ShellId == null)
++                if (entry.Place != null)
++                    target = entry.Place.Target;
++                else if (entry.ShellId == null)
+                 {
+                     if (!File.Exists(entry.Executable))
+                         throw new Failure("stale_target", "the selected Windows executable is no longer available");
+diff --git a/os_adapter/windows/Sources/Windowing/NativePlaces.cs b/os_adapter/windows/Sources/Windowing/NativePlaces.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..539f3806f075b60a448566c171cb27f3e44ba2dd
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativePlaces.cs
+@@ -0,0 +1,91 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    // A Windows folder or Settings page that a caller may open by a fixed
++    // name. The caller never supplies a path or an address.
++    internal sealed class NativePlace
++    {
++        // The app that shows every Settings page.
++        internal const string SettingsId = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
++        internal readonly string Name, Target;
++
++        internal NativePlace(string name, string target)
++        {
++            Name = name;
++            Target = target;
++        }
++
++        internal bool Settings { get { return Target.StartsWith("ms-settings:", StringComparison.Ordinal); } }
++
++        internal static readonly NativePlace ThisPc =
++            new NativePlace("place:this-pc", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
++
++        internal static readonly NativePlace[] All = new[] {
++            ThisPc,
++            new NativePlace("place:recycle-bin", "::{645FF040-5081-101B-9F08-00AA002F954E}"),
++            new NativePlace("place:home-folder", "shell:Profile"),
++            new NativePlace("place:desktop-folder", "shell:Desktop"),
++            new NativePlace("place:downloads", "shell:Downloads"),
++            new NativePlace("place:documents", "shell:Personal"),
++            new NativePlace("place:pictures", "shell:My Pictures"),
++            new NativePlace("place:music", "shell:My Music"),
++            new NativePlace("place:videos", "shell:My Video"),
++            new NativePlace("place:settings", "ms-settings:"),
++            new NativePlace("place:settings-wifi", "ms-settings:network-wifi"),
++            new NativePlace("place:settings-network", "ms-settings:network-status"),
++            new NativePlace("place:settings-vpn", "ms-settings:network-vpn"),
++            new NativePlace("place:settings-proxy", "ms-settings:network-proxy"),
++            new NativePlace("place:settings-bluetooth", "ms-settings:bluetooth"),
++            new NativePlace("place:settings-printers", "ms-settings:printers"),
++            new NativePlace("place:settings-mouse", "ms-settings:mousetouchpad"),
++            new NativePlace("place:settings-display", "ms-settings:display"),
++            new NativePlace("place:settings-sound", "ms-settings:sound"),
++            new NativePlace("place:settings-notifications", "ms-settings:notifications"),
++            new NativePlace("place:settings-power", "ms-settings:powersleep"),
++            new NativePlace("place:settings-storage", "ms-settings:storagesense"),
++            new NativePlace("place:settings-background", "ms-settings:personalization-background"),
++            new NativePlace("place:settings-colors", "ms-settings:colors"),
++            new NativePlace("place:settings-taskbar", "ms-settings:taskbar"),
++            new NativePlace("place:settings-apps", "ms-settings:appsfeatures"),
++            new NativePlace("place:settings-default-apps", "ms-settings:defaultapps"),
++            new NativePlace("place:settings-startup-apps", "ms-settings:startupapps"),
++            new NativePlace("place:settings-date-time", "ms-settings:dateandtime"),
++            new NativePlace("place:settings-language", "ms-settings:regionlanguage"),
++            new NativePlace("place:settings-accounts", "ms-settings:yourinfo"),
++            new NativePlace("place:settings-sign-in", "ms-settings:signinoptions"),
++            new NativePlace("place:settings-microphone", "ms-settings:privacy-microphone"),
++            new NativePlace("place:settings-camera", "ms-settings:privacy-webcam"),
++            new NativePlace("place:settings-update", "ms-settings:windowsupdate"),
++            new NativePlace("place:settings-about", "ms-settings:about"),
++        };
++
++        internal static NativePlace Named(string selector)
++        {
++            return All.FirstOrDefault(place => String.Equals(place.Name, selector, StringComparison.OrdinalIgnoreCase));
++        }
++
++        // The window that shows this folder and is nearest to the user. One
++        // window can hold several folders in tabs: then only the folder that
++        // its title names is in view.
++        internal static IntPtr Window(IEnumerable<NativeShownFolder> shown, string path, IEnumerable<IntPtr> topFirst)
++        {
++            var all = shown.ToArray();
++            var found = all.Where(item => String.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase) &&
++                                          (all.Count(other => other.Handle == item.Handle) == 1 ||
++                                           item.Title.StartsWith(item.Name, StringComparison.Ordinal)))
++                           .Select(item => item.Handle).ToArray();
++            return topFirst.FirstOrDefault(found.Contains);
++        }
++    }
++
++    internal struct NativeShownFolder
++    {
++        internal IntPtr Handle;
++        internal string Path, Name, Title;
++    }
++}
+diff --git a/os_adapter/windows/Sources/Windowing/NativeShellOpening.cs b/os_adapter/windows/Sources/Windowing/NativeShellOpening.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d5a26c3bf65ffcea37b6bba743e7527eebc48dc
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeShellOpening.cs
+@@ -0,0 +1,144 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    // One request to the desktop Shell, on a thread of its own. ShellExecute
++    // can return many seconds after the window that it opened is there, so the
++    // window confirms the request, not the return of that call.
++    internal sealed class NativeShellOpening
++    {
++        // A call that never returns keeps its thread. Beyond this many, no
++        // further request is sent.
++        internal const int Limit = 4;
++        const int Preparing = 0, Ready = 1, Released = 2, Abandoned = 3;
++        static int active;
++
++        readonly ManualResetEvent prepared = new ManualResetEvent(false), decided = new ManualResetEvent(false);
++        int state = Preparing;
++        volatile bool returned;
++        Exception error;
++        bool confirmed;
++
++        internal static int Active { get { return Thread.VolatileRead(ref active); } }
++
++        // The call returned without an error, or its window was seen.
++        internal bool Accepted { get { return confirmed || (returned && error == null); } }
++
++        // invoke prepares the request, then calls its argument immediately
++        // before it sends. sending holds the last checks: it runs on this
++        // thread, and the request leaves only after it returned.
++        internal static NativeShellOpening Send(Action<Action> invoke, Request request, double until, Action sending)
++        {
++            var opening = new NativeShellOpening();
++            opening.Start(invoke);
++            int decision = Abandoned;
++            try
++            {
++                opening.Prepare(request, until);
++                sending();
++                decision = Released;
++            }
++            finally
++            {
++                // Only this thread decides, and only once.
++                Interlocked.Exchange(ref opening.state, decision);
++                opening.decided.Set();
++            }
++            return opening;
++        }
++
++        // Whether the window came in time. A window that was there before the
++        // request proves nothing: then the call must have returned as well.
++        internal bool Confirm(Request request, double until, bool mustReturn, Func<bool> shown)
++        {
++            for (int wait = 40;; wait = Math.Min(wait * 2, 250))
++            {
++                double left = until - Wire.Now;
++                if (left <= 0)
++                    return false;
++                request.Wait((int)Math.Ceiling(Math.Min(wait, left)));
++                bool ended = Finished();
++                if (shown() && (ended || !mustReturn))
++                    return confirmed = true;
++            }
++        }
++
++        bool Finished()
++        {
++            if (!returned)
++                return false;
++            if (error != null)
++                throw error;
++            return true;
++        }
++
++        void Start(Action<Action> invoke)
++        {
++            if (Interlocked.Increment(ref active) > Limit)
++            {
++                Interlocked.Decrement(ref active);
++                throw new Failure("input_unavailable", "earlier requests to the Windows desktop Shell have not returned");
++            }
++            try
++            {
++                var thread = new Thread(() => Run(invoke)) { IsBackground = true, Name = "Shell opening" };
++                thread.SetApartmentState(ApartmentState.STA);
++                thread.Start();
++            }
++            catch
++            {
++                Interlocked.Decrement(ref active);
++                throw;
++            }
++        }
++
++        void Prepare(Request request, double until)
++        {
++            WaitHandle.WaitAny(new WaitHandle[] { prepared, request.Token.WaitHandle },
++                               (int)Math.Ceiling(Math.Max(0, until - Wire.Now)));
++            request.Check();
++            if (!prepared.WaitOne(0))
++                throw new Failure("deadline_exceeded", "the Windows desktop Shell was not ready in time; nothing was sent");
++            if (Finished())
++                throw new Failure("input_unavailable", "Windows desktop Shell startup ended without a request");
++        }
++
++        // Nothing may leave this method: an unhandled exception on this thread
++        // would end the driver, also long after the request was answered.
++        void Run(Action<Action> invoke)
++        {
++            try
++            {
++                invoke(Submit);
++            }
++            catch (Failure failure) { error = failure; }
++            catch (NativeDesktopCleanupFailure failure) { error = failure; }
++            catch (Exception failure)
++            {
++                bool sent = Thread.VolatileRead(ref state) == Released;
++                error = new Failure(sent ? "execution_unknown" : "input_unavailable",
++                                    "Windows desktop Shell startup failed: " + failure.Message);
++            }
++            finally
++            {
++                returned = true;
++                prepared.Set();
++                Interlocked.Decrement(ref active);
++            }
++        }
++
++        void Submit()
++        {
++            if (Interlocked.CompareExchange(ref state, Ready, Preparing) == Preparing)
++            {
++                prepared.Set();
++                decided.WaitOne();
++            }
++            if (Thread.VolatileRead(ref state) != Released)
++                throw new Failure("cancelled", "the request was given up before it was sent");
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index cf8970178f0572ee72813c274e46a0ba34d7d7f8..adcf84f3d8137fdf057aa33af1d865cb7be36929 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -138,6 +138,35 @@ namespace ComputerUse.Windows
+                 Require(threads.Count == 1 && !threads.Contains(Thread.CurrentThread.ManagedThreadId),
+                         "UIA subscription lifecycle escaped its single worker");
+             }
++            ListenerRemovals();
++            CollectionTime();
++        }
++
++        static void CollectionTime()
++        {
++            // A caller may only shorten a collection.
++            Func<object, double> asked = value => NativeQuerySchema.CollectMs(
++                value == null ? new Dictionary<string, object>()
++                              : new Dictionary<string, object> { { "collectMs", value } });
++            Require(asked(null) == 2500 && asked(700) == 700 && asked(9000) == 2500, "wrong collection time");
++        }
++
++        static void ListenerRemovals()
++        {
++            Action works = () => { }, fails = () => { throw new InvalidOperationException("not removed"); };
++            Action open = works, closed = () => { throw new NativeWindowEnded("closed"); };
++            Action unknown = () => { throw new Failure("observation_incomplete", "unknown"); };
++            Func<IDisposable> limit = () => new ManualResetEvent(false);
++            Require(NativeListenerRemoval.Run(limit, new[] { fails }, open) &&
++                    NativeListenerRemoval.Run(limit, new[] { fails }, unknown) &&
++                    NativeListenerRemoval.Run(() => { throw new InvalidOperationException("no client"); }, new[] { works }, open),
++                    "a listener left on a window that may still be there kept the read worker");
++            Require(!NativeListenerRemoval.Run(limit, new[] { fails }, closed), "a closed window replaced the read worker");
++            int removed = 0, asked = 0;
++            Require(NativeListenerRemoval.Run(limit, new Action[] { fails, () => removed++, fails, () => removed++ }, open) &&
++                    removed == 2, "one listener that was not removed kept the others");
++            Require(!NativeListenerRemoval.Run(limit, new[] { works, works }, () => asked++) && asked == 0,
++                    "removed listeners replaced the read worker");
+         }
+ 
+         static void Require(bool condition, string message)
+@@ -1604,6 +1633,7 @@ namespace ComputerUse.Windows
+             HeldDragTests.Run();
+             AppHeldDragTests.Run();
+             ShellWindowTests.Run();
++            ShellOpeningTests.Run();
+             LaunchNameTests.Run();
+             WindowWalkTests.Run();
+             GeometryRecoveryTests.Run();
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index b5e280716c69bc5b53778447793cbc326c3ffb64..cb3221ad71b8c485fe0de798361ddbd068421a10 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -14,6 +14,8 @@
+     <Compile Include="$(NativeSources)/Windowing/NativeEndedWindows.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativePlaces.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativeShellOpening.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+diff --git a/tests/native/windows/ShellOpeningTests.cs b/tests/native/windows/ShellOpeningTests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d73f7200fc21ec5ce7a4e6f81d401855bb72c1b7
+--- /dev/null
++++ b/tests/native/windows/ShellOpeningTests.cs
+@@ -0,0 +1,168 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Runtime.InteropServices;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    internal static class ShellOpeningTests
++    {
++        internal static void Run()
++        {
++            WindowBeforeReturn();
++            WindowThatWasThere();
++            NoWindow();
++            Refused();
++            GivenUp();
++            Errors();
++            TooMany();
++        }
++
++        // The call hangs after its window came: the request is accepted, and a late error harms nobody.
++        static void WindowBeforeReturn()
++        {
++            foreach (bool fails in new[] { false, true })
++            {
++                var hang = new ManualResetEvent(false);
++                var request = new Request(CancellationToken.None, 5000);
++                bool sent = false, checkedFirst = false;
++                int main = Thread.CurrentThread.ManagedThreadId;
++                var opening = NativeShellOpening.Send(submit => {
++                    submit();
++                    checkedFirst = sent;
++                    hang.WaitOne();
++                    if (fails) throw new COMException("late");
++                }, request, Wire.Now + 4000, () => {
++                    Require(Thread.CurrentThread.ManagedThreadId == main, "the last checks run on the request's own thread");
++                    sent = true;
++                });
++                Require(!opening.Accepted, "a request that was only sent is not accepted yet");
++                Require(opening.Confirm(request, Wire.Now + 4000, false, () => true) && opening.Accepted && checkedFirst,
++                        "a window confirms the request while the call still hangs, and nothing leaves before the last checks");
++                Require(NativeShellOpening.Active == 1, "a hanging call keeps its thread");
++                hang.Set();
++                Idle();
++                Require(opening.Accepted, "a late end of the call does not take the window back");
++            }
++        }
++
++        // Settings may still show the page from before.
++        static void WindowThatWasThere()
++        {
++            var hang = new ManualResetEvent(false);
++            var request = new Request(CancellationToken.None, 5000);
++            var opening = NativeShellOpening.Send(submit => { submit(); hang.WaitOne(); }, request, Wire.Now + 4000, () => { });
++            Require(!opening.Confirm(request, Wire.Now + 200, true, () => true) && !opening.Accepted,
++                    "a window from before the request does not confirm it while the call hangs");
++            hang.Set();
++            Require(opening.Confirm(request, Wire.Now + 4000, true, () => true) && opening.Accepted,
++                    "it does once the call returned");
++            Idle();
++        }
++
++        static void NoWindow()
++        {
++            var hang = new ManualResetEvent(false);
++            var request = new Request(CancellationToken.None, 5000);
++            var opening = NativeShellOpening.Send(submit => { submit(); hang.WaitOne(); }, request, Wire.Now + 4000, () => { });
++            Require(!opening.Confirm(request, Wire.Now + 150, false, () => false) && !opening.Accepted,
++                    "without a window or an answer the outcome is unknown");
++            hang.Set();
++            Idle();
++            Require(!opening.Confirm(request, Wire.Now + 150, false, () => false) && opening.Accepted,
++                    "an answer without a window is an accepted request");
++        }
++
++        // The last checks refuse: nothing is sent.
++        static void Refused()
++        {
++            bool sent = false;
++            Fails("input_unavailable", () => NativeShellOpening.Send(submit => { submit(); sent = true; },
++                new Request(CancellationToken.None, 5000), Wire.Now + 4000,
++                () => { throw new Failure("input_unavailable", "locked"); }));
++            Idle();
++            Require(!sent, "a refused request is not sent");
++        }
++
++        // Preparation is ready only after the request was given up.
++        static void GivenUp()
++        {
++            foreach (bool cancel in new[] { false, true })
++            {
++                var slow = new ManualResetEvent(false);
++                var source = new CancellationTokenSource();
++                bool sent = false, asked = false;
++                if (cancel) source.CancelAfter(100);
++                Fails(cancel ? "cancelled" : "deadline_exceeded", () => NativeShellOpening.Send(submit => {
++                    slow.WaitOne();
++                    submit();
++                    sent = true;
++                }, new Request(source.Token, 5000), Wire.Now + (cancel ? 4000 : 100), () => { asked = true; }));
++                Require(NativeShellOpening.Active == 1, "a hanging preparation keeps its thread");
++                slow.Set();
++                Idle();
++                Require(!sent && !asked, "a request that was given up is never sent");
++            }
++        }
++
++        static void Errors()
++        {
++            var request = new Request(CancellationToken.None, 5000);
++            Fails("input_unavailable", () => NativeShellOpening.Send(submit => { throw new COMException("before"); },
++                request, Wire.Now + 4000, () => { }));
++            Fails("stale_target", () => NativeShellOpening.Send(submit => { throw new Failure("stale_target", "changed"); },
++                request, Wire.Now + 4000, () => { }));
++            var opening = NativeShellOpening.Send(submit => { submit(); throw new COMException("after"); },
++                                                  request, Wire.Now + 4000, () => { });
++            Fails("execution_unknown", () => opening.Confirm(request, Wire.Now + 4000, false, () => false));
++            Require(!opening.Accepted, "a call that failed is not accepted");
++            Idle();
++        }
++
++        static void TooMany()
++        {
++            var hang = new ManualResetEvent(false);
++            var request = new Request(CancellationToken.None, 9000);
++            // Hanging before and after the request both count.
++            for (int index = 0; index < NativeShellOpening.Limit; index++)
++            {
++                if (index % 2 == 0)
++                    NativeShellOpening.Send(submit => { submit(); hang.WaitOne(); }, request, Wire.Now + 4000, () => { });
++                else
++                    Fails("deadline_exceeded", () => NativeShellOpening.Send(submit => hang.WaitOne(), request,
++                                                                             Wire.Now + 50, () => { }));
++            }
++            bool asked = false;
++            Fails("input_unavailable", () => NativeShellOpening.Send(submit => submit(), request, Wire.Now + 4000,
++                                                                     () => { asked = true; }));
++            Require(!asked && NativeShellOpening.Active == NativeShellOpening.Limit, "no thread beyond the limit");
++            hang.Set();
++            Idle();
++            Require(NativeShellOpening.Send(submit => submit(), request, Wire.Now + 4000, () => { }) != null,
++                    "a thread that ended makes room");
++            Idle();
++        }
++
++        static void Idle()
++        {
++            Require(SpinWait.SpinUntil(() => NativeShellOpening.Active == 0, 4000), "the threads must end");
++        }
++
++        static void Fails(string code, Action action)
++        {
++            try { action(); }
++            catch (Failure error)
++            {
++                Require(error.Code == code, "expected " + code + ", not " + error.Code + ": " + error.Message);
++                return;
++            }
++            throw new InvalidOperationException("expected " + code);
++        }
++
++        static void Require(bool condition, string message)
++        {
++            if (!condition) throw new InvalidOperationException(message);
++        }
++    }
++}
+diff --git a/tests/native/windows/ShellWindowTests.cs b/tests/native/windows/ShellWindowTests.cs
+index 9741c9fe644e7d85e9d26dc99fe2610177a90718..dac00668cfbb3b542c6d79a3cca9720df46035b4 100644
+--- a/tests/native/windows/ShellWindowTests.cs
++++ b/tests/native/windows/ShellWindowTests.cs
+@@ -1,6 +1,7 @@
+ // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+ using System;
++using System.Linq;
+ 
+ namespace ComputerUse.Windows
+ {
+@@ -45,6 +46,30 @@ namespace ComputerUse.Windows
+             Require(NativeShellWindows.Reopen(new[] { Folder(2, true, true, true), Folder(3, true, false, true) },
+                                               out minimized) == NativeFolderReopen.AlreadyOpen,
+                     "an open folder window is enough even when another one is minimized");
++            Places();
++        }
++
++        static void Places()
++        {
++            Require(NativePlace.Named("PLACE:Downloads").Target == "shell:Downloads" &&
++                    NativePlace.Named("downloads") == null && NativePlace.Named("place:C:\\") == null &&
++                    NativePlace.Named(null) == null, "only the fixed names are places");
++            Require(NativePlace.All.Select(place => place.Name).Distinct().Count() == NativePlace.All.Length &&
++                    NativePlace.All.All(place => place.Settings || place.Target.StartsWith("shell:") ||
++                                                 place.Target.StartsWith("::{")),
++                    "each place has one name and is a Settings page or a folder that Windows knows");
++            var shown = new[] { Shown(1, "C:\\a", "a", "a"), Shown(2, "c:\\A", "a", "a"),
++                                Shown(3, "C:\\a", "a", "b and 1 more tab"), Shown(3, "C:\\b", "b", "b and 1 more tab") };
++            var order = new[] { new IntPtr(3), new IntPtr(2), new IntPtr(1) };
++            Require(NativePlace.Window(shown, "C:\\a", order) == new IntPtr(2),
++                    "the nearest window that shows the folder is taken, not one with the folder in a hidden tab");
++            Require(NativePlace.Window(shown, "C:\\b", order) == new IntPtr(3), "the tab in view counts");
++            Require(NativePlace.Window(shown, "C:\\c", order) == IntPtr.Zero, "no window shows the folder");
++        }
++
++        static NativeShownFolder Shown(int handle, string path, string name, string title)
++        {
++            return new NativeShownFolder { Handle = new IntPtr(handle), Path = path, Name = name, Title = title };
+         }
+ 
+         static void Role(string expected, string name, uint pid, bool icons, bool empty)
+diff --git a/tests/regression/test_opening_reads_a_window_once.py b/tests/regression/test_opening_reads_a_window_once.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad923c77b74ae888a05faf71e3a7069c29952512
+--- /dev/null
++++ b/tests/regression/test_opening_reads_a_window_once.py
+@@ -0,0 +1,123 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""The read that confirms an opened Windows window is the read the caller gets, not a reason for a second one."""
++
++import asyncio
++from dataclasses import replace
++from types import SimpleNamespace
++from unittest.mock import AsyncMock
++
++import pytest
++from computer_use.interaction.query.instances.scope import adopt, member_target
++from computer_use.interaction.read.acquisition.model import (
++    MAX_ATTEMPTS,
++    CollectedAttempt,
++    ReadRunState,
++    RecheckedAttempt,
++)
++from computer_use.interaction.read.acquisition.passes import classify_read_attempt as classify
++from computer_use.interaction.read.acquisition.passes.read_refresh_gate import read_refresh_gate
++from computer_use.interaction.read.model import AppObservation
++from computer_use.interaction.read.presentation.document import DisplayDocument
++from computer_use.interaction.read.views import windows_content
++from computer_use.interaction.read.views.pipeline import InterfaceReadPipeline
++from computer_use.interaction.read.views.window_parts import WindowPart
++from computer_use.native.scopes import WorkingWindow
++from computer_use.pipeline import Done
++
++from regression.test_compat_d34_read_contracts import directory, setup, window
++from regression.test_compat_dynamic_observation import tree
++
++pytestmark = pytest.mark.usefixtures("native_read")
++
++
++def read_after_opening(*others, view="tree", strict=True, **changes):
++    """Read an application whose opening already read window A; which windows were read again, and the answer."""
++    a = window("A")
++    listed = dict(directory(a, *others), platform="windows")
++    controller, app, state = setup(listed)
++    controller.transport.capabilities = {"nativeStrictWindowRead"} if strict else set()
++    target = member_target(state, a)
++    first = replace(AppObservation(
++        WorkingWindow("application", "Fixture", target), target, None, listed, listed, tree(a, "Read while opening"),
++        None, DisplayDocument.join(()), {}, {}, (), True,
++    ), **changes)
++    adopt(controller, app, listed, first.selection)
++    controller.reader.read = AsyncMock(side_effect=AssertionError("the application was read again"))
++    pipeline, again = InterfaceReadPipeline(controller), []
++
++    async def member(_ui, item, view, **_options):
++        again.append((item["window"], view))
++        return WindowPart(member_target(state, item), tree=tree(item, "Read again"))
++
++    pipeline.windows.member = member
++    return again, asyncio.run(pipeline.collect_resolved(app, view, True, None, listed, first, None, None)).text
++
++
++def test_the_window_read_while_opening_is_not_read_again():
++    again, text = read_after_opening()
++    assert again == []
++    assert "Read while opening" in text
++
++
++def test_a_popup_of_that_window_is_still_read_by_itself():
++    again, text = read_after_opening({**window("Popup", parent="A"), "modal": True})
++    assert ("Popup", "tree") in again
++    assert "Read again" in text
++
++
++@pytest.mark.parametrize("case", [{"tree": None}, {"scope_confirmed": False}, {"strict": False}])
++def test_a_first_read_that_cannot_stand_for_the_window_is_repeated(case):
++    again, text = read_after_opening(**case)
++    assert ("A", "tree") in again
++    assert "Read again" in text
++
++
++def test_a_window_without_its_content_yet_is_read_again(monkeypatch):
++    monkeypatch.setattr(windows_content, "window_content_unexposed", lambda _tree: True)
++    again, text = read_after_opening()
++    assert again == [("A", "tree")]
++    assert "Read again" in text
++
++
++def reads_until(shown_at, *, launch="dispatched", platform="windows"):
++    """How often a window is collected when its content shows in collection number shown_at (never for None)."""
++    target = SimpleNamespace(node="root")
++    plan = SimpleNamespace(
++        scope_managed=True, limits={"fields": None, "max_depth": None}, launch=launch and {"dispatch": launch}
++    )
++    listed = {"platform": platform}
++    state, reads = ReadRunState(plan, target, listed), 0
++    while True:
++        reads += 1
++        shown = shown_at is not None and reads >= shown_at
++        components = SimpleNamespace(tree="content" if shown else "frame", image=None, gaps=())
++        attempt = RecheckedAttempt(CollectedAttempt(state, components), listed, target, target, True, ())
++        decision = read_refresh_gate(
++            classify.classify_read_attempt(attempt, SimpleNamespace(remaining=lambda: 9000)), None
++        )
++        if isinstance(decision, Done):
++            return reads
++        state = decision.value
++
++
++@pytest.fixture
++def frame_first(monkeypatch):
++    monkeypatch.setattr(classify, "refreshable", lambda _tree: True)
++    monkeypatch.setattr(classify, "busy_nodes", lambda _tree: ())
++    monkeypatch.setattr(classify, "window_content_unexposed", lambda tree: tree == "frame")
++    monkeypatch.setattr(classify, "can_refresh_image", lambda **_options: False)
++
++
++def test_an_opened_window_is_read_until_its_content_shows(frame_first):
++    assert reads_until(1) == 1
++    assert reads_until(4) == 4
++
++
++def test_an_opened_window_that_never_shows_content_ends_the_wait(frame_first):
++    assert reads_until(None) == MAX_ATTEMPTS
++
++
++@pytest.mark.parametrize("case", [{"launch": None}, {"launch": "notDispatched"}, {"platform": "macos"}, {"platform": "linux"}])
++def test_any_other_read_repeats_once_at_most(frame_first, case):
++    assert reads_until(None, **case) == 2
+diff --git a/tests/regression/test_windows_application_directory.py b/tests/regression/test_windows_application_directory.py
+index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..ce52f9b33f81d1696723f1bc33233b9165f96244 100644
+--- a/tests/regression/test_windows_application_directory.py
++++ b/tests/regression/test_windows_application_directory.py
+@@ -2,6 +2,7 @@
+ 
+ import asyncio
+ from contextlib import asynccontextmanager
++from dataclasses import dataclass
+ from types import SimpleNamespace
+ from unittest.mock import AsyncMock
+ 
+@@ -92,6 +93,108 @@ def test_lost_installation_ticket_only_renews_an_exact_unsent_windows_launch(mon
+         assert bool(services.pending_launches) == (variant == "uncertain")
+ 
+ 
++# What NativeApplicationLaunch.Lookup gives for a folder or a Settings page.
++PLACE = {"id": "installation:place", "displayName": "place:downloads", "isRunning": False, "path": None,
++         "identifier": "place:downloads"}
++
++
++@pytest.mark.parametrize("identifier", ["place:downloads", None])
++def test_the_lookup_of_a_place_keeps_to_the_protocol(identifier):
++    found = directory(launchSelector="place:downloads", stopReasons=[], applications=[{**PLACE, "identifier": identifier}])
++    del found["scope"], found["nativeProcessNames"]
++    if identifier is None:
++        with pytest.raises(ValueError, match="launch candidate scope"):
++            decode_directory(found)
++    else:
++        assert select_application(decode_directory(found), "place:downloads", allow_catalogue_lookup=True) == PLACE
++
++
++@pytest.mark.parametrize("platform, entry, windows, bound", [
++    ("windows", {}, ["window:downloads"], "window:downloads"),
++    ("windows", {}, [], None),  # its window is not there yet
++    ("windows", {}, ["window:one", "window:two"], None),
++    # An app is read with all its windows.
++    ("windows", {"identifier": None, "path": r"C:\Test\edit.exe"}, ["window:editor"], None),
++    ("windows", {"identifier": "org.editor"}, ["window:editor"], None),
++    ("linux", {}, ["window:editor"], None),
++])
++def test_only_a_place_is_read_by_the_window_that_shows_it(monkeypatch, platform, entry, windows, bound):
++    from computer_use.interaction.read.app_read.model import ApplicationSelection
++    from computer_use.interaction.read.app_read.pipeline import _LaunchDispatch
++    from computer_use.interaction.write.pipeline import WritePipeline
++
++    @dataclass(frozen=True)
++    class Request:
++        selector: str = "place:downloads"
++        window: object = None
++
++    @dataclass(frozen=True)
++    class Call:
++        request: Request
++        receipt: object
++
++        def remaining(self):
++            return 2000
++
++    async def dispatch(self, intent, target, remaining, **kwargs):
++        return {"dispatch": "dispatched", "application": {
++            "id": "application:explorer", "isRunning": True,
++            "windows": [{"selector": "instance:" + window, "window": window} for window in windows]}}
++
++    monkeypatch.setattr(WritePipeline, "run_in_call", dispatch)
++    services = SimpleNamespace(port=SimpleNamespace(platform=platform), pending_launches={})
++    place = {**PLACE, **entry}
++    call = Call(Request(), SimpleNamespace(launch=None))
++    opened = asyncio.run(_LaunchDispatch(services)._arun(ApplicationSelection(call, place, None, directory()), None))
++    assert opened.application["id"] == "application:explorer"
++    assert opened.call.request.window == bound
++
++
++@pytest.mark.parametrize("selector, reused", [("place:downloads", False), ("Place:Downloads", False), ("Editor", True)])
++@pytest.mark.parametrize("kept", [True, False])
++def test_a_place_asked_for_again_is_opened_again(monkeypatch, selector, reused, kept):
++    # Explorer and Settings go on running without the window: their process says nothing about the place.
++    from computer_use import Computer
++    from computer_use.session.state import RunningApplication
++
++    with Computer() as computer:
++        controller = computer._controller
++        monkeypatch.setattr(type(controller.transport), "session", "session")
++        windows = controller.interfaces.windows
++        first = computer.app(selector)
++        assert controller.state(first).running is None
++        windows.remember_application_selector(selector, windows.application("session", "application:host", "Host"))
++        controller.state(first).running = RunningApplication("application:host", "Host", "session")
++        if not kept:
++            del first
++        again = computer.app(selector)
++        assert (controller.state(again).running is not None) == reused
++
++
++@pytest.mark.parametrize("entry, pending", [
++    (PLACE, False),
++    ({**PLACE, "identifier": "org.editor", "path": r"C:\Test\edit.exe"}, True),
++])
++def test_a_place_that_did_not_show_may_be_opened_again(monkeypatch, entry, pending):
++    from computer_use.interaction.read.app_read.model import ApplicationSelection
++    from computer_use.interaction.read.app_read.pipeline import _LaunchDispatch
++    from computer_use.interaction.write.pipeline import WritePipeline
++    from computer_use.native.contracts import Dispatch
++
++    async def dispatch(self, intent, target, remaining, **kwargs):
++        self.state.dispatched = Dispatch.UNKNOWN
++        raise ComputerUseError({"code": "execution_unknown", "detail": "no window yet", "target": "startup",
++                                "effect": "possible"})
++
++    monkeypatch.setattr(WritePipeline, "run_in_call", dispatch)
++    services = SimpleNamespace(port=SimpleNamespace(platform="windows"), pending_launches={})
++    call = SimpleNamespace(request=SimpleNamespace(selector="any"), remaining=lambda: 2000,
++                           receipt=SimpleNamespace(launch=None))
++    with pytest.raises(ComputerUseError):
++        asyncio.run(_LaunchDispatch(services)._arun(ApplicationSelection(call, entry, None, directory()), None))
++    assert bool(services.pending_launches) == pending
++
++
+ def test_directory_protocol_does_not_coerce_python_tuples_or_numeric_subclasses():
+     class IntegerSubclass(int):
+         pass
+diff --git a/tests/unit_tests/test_linux_startup_elements.py b/tests/unit_tests/test_linux_startup_elements.py
+index f64b77349693bedf08c0f142bcc80b618c36fd9c..d40795db1ca7f86d135af5606eefe18076511f74 100644
+--- a/tests/unit_tests/test_linux_startup_elements.py
++++ b/tests/unit_tests/test_linux_startup_elements.py
+@@ -1,7 +1,7 @@
+ # coding: utf-8
+ # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+-"""A Linux application that just opened shows its window before the elements in it can be read."""
++"""An application that just opened on Linux or Windows shows its window before the elements in it can be read."""
+ 
+ import asyncio
+ from types import SimpleNamespace
+@@ -17,12 +17,13 @@ from regression.test_compat_observation_budget_delivery import Port
+ APPLICATION = {"id": "application", "displayName": "Calculator", "isRunning": True}
+ 
+ 
+-def listing(*windows, platform="linux", provider="atspi", notes=()):
+-    """The windows of the application; each value says whether its elements can be read."""
++def listing(*windows, platform="linux", provider="atspi", notes=(), shell=()):
++    """The windows of the application; each value says whether its elements can be read. `shell`: the desktop's own."""
+     return {
+         "session": "session", "application": "application", "platform": platform, "stopReasons": list(notes),
+         "provider": {"status": provider, "attribute": None, "writeStatus": None},
+-        "surfaces": [{"window": f"w{n}", "accessibility": ready} for n, ready in enumerate(windows)],
++        "surfaces": [{"window": f"w{n}", "accessibility": ready, **({"shellRole": "desktop"} if n in shell else {})}
++                     for n, ready in enumerate(windows)],
+     }
+ 
+ 
+@@ -35,7 +36,7 @@ def started(monkeypatch):
+ 
+     monkeypatch.setattr(wait_startup_catalogue, "asyncio", SimpleNamespace(sleep=no_wait))
+ 
+-    def run(*answers, launched=True, profile=SurfaceReadProfile.ACCESSIBILITY, budget=30000):
++    def run(*answers, launched=True, profile=SurfaceReadProfile.ACCESSIBILITY, budget=30000, window=None):
+         port = Port(SimpleNamespace(now=100.0), expired_at="none")
+         port.connect = AsyncMock(return_value=Binding("session", None, None, None))
+         reader = NativeAppReader(port)
+@@ -44,7 +45,7 @@ def started(monkeypatch):
+         async def startup():
+             with port.calls.claim(budget) as remaining:
+                 return await reader._startup_directory(
+-                    APPLICATION, "session", remaining, launched=launched, profile=profile)
++                    APPLICATION, "session", remaining, launched=launched, profile=profile, window=window)
+ 
+         _, found = asyncio.run(startup())
+         return found, reader.directory.collect.await_count
+@@ -67,11 +68,34 @@ def test_startup_gives_the_window_as_it_is_after_the_last_attempt(started):
+     assert started(*[blank] * 5) == (blank, 5)
+ 
+ 
++def test_startup_waits_for_the_elements_on_windows_too(started):
++    blank = listing(False, platform="windows", provider="unavailable")
++    ready = listing(True, platform="windows", provider="available")
++    assert started(blank, ready) == (ready, 2)
++    assert started(*[blank] * 5) == (blank, 5)
++
++
++def test_the_desktop_of_explorer_does_not_stand_for_the_folder_that_opens(started):
++    def explorer(folder):
++        return listing(True, folder, platform="windows", provider="available", shell=(0,))
++
++    assert started(explorer(False), explorer(True)) == (explorer(True), 2)
++
++
++def test_startup_waits_for_the_window_it_opened_not_for_another_one(started):
++    def explorer(folder):
++        return listing(True, folder, platform="windows", provider="available")
++
++    assert started(explorer(False), explorer(True), window="w1") == (explorer(True), 2)
++    assert started(explorer(False), window="w0") == (explorer(False), 1)
++
++
+ @pytest.mark.parametrize("answer, options", [
+     (listing(False), {"launched": False}),  # it ran before: its window is not new
+     (listing(False), {"profile": SurfaceReadProfile.VISUAL}),  # a picture needs no elements
+     (listing(False, provider="unavailable"), {}),  # nothing on this desktop has any
+-    (listing(False, platform="windows"), {}),
++    (listing(True, platform="windows", provider="available"), {}),
++    (listing(False, platform="windows", provider="notRequested"), {}),  # it was not looked for
+     (listing(False, platform="macos"), {}),
+     (listing(False), {"budget": 1500}),  # what is left of the call is for the read itself
+     (listing(True, False), {}),  # one of its windows can be read
+diff --git a/tests/unit_tests/test_read_within.py b/tests/unit_tests/test_read_within.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..700c7b47b3d091a5060e127495e87371a1f4c22b
+--- /dev/null
++++ b/tests/unit_tests/test_read_within.py
+@@ -0,0 +1,144 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A host that waits only so long says so: reads then stop collecting in time and give what they have (Windows)."""
++
++import asyncio
++from types import SimpleNamespace
++
++import pytest
++from computer_use.interaction.read.acquisition.facts.passes.collect_native_facts import create
++from computer_use.interaction.read.acquisition.model import Refresh
++from computer_use.interaction.read.acquisition.passes import classify_read_attempt as classify
++from computer_use.native.contracts import Binding
++from computer_use.native.queries import NativeNodeQuery
++from computer_use.native.transport import ConnectionPort
++from computer_use.protocol.execution import decode_inspect_query
++from computer_use.session import read_within
++from computer_use_agent.connection import McpConnection
++from computer_use_mcp.runtime import Runtime
++from computer_use_mcp.server import ComputerUseServer
++from mcp.shared.memory import create_connected_server_and_client_session
++
++LEFT = "from computer_use.session import read_within\nprint('left', read_within.left_ms())"
++
++
++@pytest.fixture(autouse=True)
++def no_limit():
++    read_within.run_ended()
++    yield
++    read_within.run_ended()
++
++
++def _collected(capabilities=("nativeReadCollectionTime",)):
++    asked = {}
++
++    async def nodes(*args, **options):
++        asked.update(options, timeout=args[5])
++
++    port = SimpleNamespace(platform="windows", capabilities=capabilities, nodes=nodes)
++    read = SimpleNamespace(remaining=lambda: 9000, token="t")
++    request = SimpleNamespace(read=read, query_remaining=None, settle_result_rows=False, max_nodes=2000, scope_kind="window")
++    plan = SimpleNamespace(scope=SimpleNamespace(request=request, target="w"), options={}, fields=[], max_depth=9)
++    pass_ = create(reader=SimpleNamespace(port=port))
++    try:
++        asyncio.run(pass_(plan, None))
++    except TypeError:  # CollectedFacts may refuse the stand-ins; what was asked is what counts
++        pass
++    return asked
++
++
++def test_a_collection_gets_the_time_left_and_the_request_keeps_its_own():
++    assert "collect_ms" not in _collected()
++    read_within.run_started(1200)
++    asked = _collected()
++    assert 1000 <= asked["collect_ms"] <= 1200 and asked["timeout"] == 9000
++    read_within.run_started(0)
++    assert _collected()["collect_ms"] == read_within.LEAST_MS  # an outline at least
++    read_within.run_started(600000)
++    assert _collected()["collect_ms"] == read_within.WHOLE_MS  # never more than without a limit
++    assert "collect_ms" not in _collected(capabilities=())  # an older driver
++
++
++def _classified(monkeypatch):
++    monkeypatch.setattr(classify, "refreshable", lambda tree: True)
++    monkeypatch.setattr(classify, "busy_nodes", lambda tree: ("n",))
++    monkeypatch.setattr(classify, "can_refresh_image", lambda **options: False)
++    target = SimpleNamespace(node="root")
++    state = SimpleNamespace(attempt=0, plan=SimpleNamespace(scope_managed=True, limits={"fields": None, "max_depth": None}))
++    components = SimpleNamespace(tree=object(), image=None, gaps=())
++    attempt = SimpleNamespace(collected=SimpleNamespace(state=state, components=components), target=target,
++                              current=target, scope_confirmed=True)
++    return classify.classify_read_attempt(attempt, SimpleNamespace(remaining=lambda: 9000)).refresh
++
++
++def test_a_window_still_loading_is_read_again_only_when_a_whole_read_fits(monkeypatch):
++    assert _classified(monkeypatch) is Refresh.TREE
++    read_within.run_started(4000)
++    assert _classified(monkeypatch) is Refresh.TREE
++    read_within.run_started(1500)
++    assert _classified(monkeypatch) is Refresh.KEEP
++
++
++def test_the_driver_is_asked_in_the_query():
++    sent = []
++
++    async def request(*args, **options):
++        sent.append((args, options))
++        return {}
++
++    port = object.__new__(ConnectionPort)
++    port.connection = SimpleNamespace(request=request, platform="windows", capabilities=("nativeReadCollectionTime",))
++    port._check = lambda operation: None
++    port._observation_options = lambda: {}
++    for collect_ms in (None, 700):
++        with pytest.raises(Exception):  # the stand-in's empty reply; the request went before it
++            asyncio.run(port._nodes_payload("o", Binding("s", "i", "w", "x", "n"), NativeNodeQuery(
++                ["name"], 10, 3, collect_ms=collect_ms), 5000))
++    assert [args[1]["query"].get("collectMs") for args, _ in sent] == [None, 700]
++    assert [args[2]["timeoutMs"] for args, _ in sent] == [5000, 5000]
++    for args, _ in sent:  # what the connection does with it before it goes out
++        assert decode_inspect_query(args[1]["query"]) == args[1]["query"]
++
++
++def test_only_a_whole_number_of_milliseconds_is_a_limit():
++    for ms in (None, True, "900", 1.5, -1):
++        read_within.run_started(ms)
++        assert read_within.left_ms() is None and read_within.may_read_again()
++        assert read_within.until_of({read_within.META_KEY: ms}) is None
++    assert read_within.until_of(None) is None and read_within.message_fields() == {}
++
++
++@pytest.mark.parametrize("ending", ("pass", "raise ValueError('later')", "this is no Python"))
++def test_the_limit_ends_with_its_call(ending):
++    async def run():
++        runtime = Runtime(lambda _event: None)
++        try:
++            await runtime.execute({"code": ending, "executionId": 1, "readWithin": 5000})
++            assert read_within.left_ms() is None
++        finally:
++            await runtime.close()
++
++    asyncio.run(run())
++
++
++def test_the_limit_goes_with_one_call_through_the_server():
++    """As the host's mark, which is no argument for the server."""
++    async def run():
++        host = ComputerUseServer()
++        try:
++            async with create_connected_server_and_client_session(host.server) as client:
++                connection = object.__new__(McpConnection)
++                connection.session, connection._active, connection._needs_reset = client, None, False
++
++                async def left(**more):
++                    result = await connection._invoke("computer_use", {"code": LEFT, **more})
++                    return "".join(part.text for part in result.content if part.type == "text")
++
++                said = await left(_read_within=60000)
++                assert 0 < int(said.split("left ")[1].split()[0]) <= 60000
++                assert "left None" in await left()
++                assert "left " not in await left(read_within=60000)  # refused: no argument of the tool
++        finally:
++            await host.close()
++
++    asyncio.run(run())

@@ -49,7 +49,7 @@ class Desktop:
                                              {"type": "image", "data": base64.b64encode(png()).decode(),
                                               "mimeType": "image/png"}]}
 
-    async def call(self, title, code):
+    async def call(self, title, code, *, front_keys=False):
         self.calls.append(code)
         return self.result
 
@@ -154,7 +154,7 @@ async def test_no_picture_without_speech_and_none_between_sentences():
 
 async def test_a_sentence_whose_picture_was_not_ready_goes_without_one_and_its_end_does_not_wait():
     class Slow(Desktop):
-        async def call(self, title, code):
+        async def call(self, title, code, *, front_keys=False):
             self.calls.append(code)
             await asyncio.sleep(10)
 
@@ -225,7 +225,7 @@ async def test_private_mode_chosen_while_the_screen_was_read_keeps_it_here():
     app = app_with()
 
     class Racing(Desktop):
-        async def call(self, title, code):
+        async def call(self, title, code, *, front_keys=False):
             self.calls.append(code)
             await app.send("private_mode", on=True)
             return self.result
@@ -366,7 +366,7 @@ async def test_a_screen_read_not_back_in_time_is_left_to_finish_not_cancelled():
     finished = []
 
     class Slow(Desktop):
-        async def call(self, title, code):
+        async def call(self, title, code, *, front_keys=False):
             self.calls.append(code)
             await asyncio.sleep(1.7)
             finished.append(True)

@@ -473,7 +473,7 @@ async def test_a_stop_while_the_task_waits_for_the_connection(cls):
 def voice(**options):
     app = App(**options)
     app.warmed = []
-    app.session._agent.warm_driver = lambda: app.warmed.append(1) or True
+    app.session._agent.warm_driver = lambda allowed: app.warmed.append(1) or True
     return app
 
 
@@ -537,7 +537,7 @@ async def test_a_sentence_held_back_on_this_computer_warms_nothing():
 async def test_a_warming_that_fails_never_stops_the_voice():
     app = voice()
 
-    def broken():
+    def broken(allowed):
         raise RuntimeError("driver missing")
 
     app.session._agent.warm_driver = broken
@@ -610,4 +610,4 @@ async def test_getting_ready_that_fails_or_that_the_agent_does_not_offer_says_no
 
 
 def test_warming_takes_no_words_and_no_sound():
-    assert list(inspect.signature(RealAgent.warm_driver).parameters) == ["self"]
+    assert list(inspect.signature(RealAgent.warm_driver).parameters) == ["self", "allowed"]

@@ -142,11 +142,17 @@ pub fn hand_over(invocation: &Invocation) -> io::Result<ExitStatus> {
 }
 
 /// Hands each non-blank line of `reader` to `on_line`, then calls `on_end` once the stream closes.
+/// Bytes that are no UTF-8, as a Windows program prints in the system's code page, become U+FFFD and end nothing.
 pub fn pump(reader: impl Read, on_line: impl Fn(String), on_end: impl FnOnce()) {
-    for line in BufReader::new(reader).lines().map_while(Result::ok) {
+    let mut reader = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    while matches!(reader.read_until(b'\n', &mut bytes), Ok(1..)) {
+        let text = String::from_utf8_lossy(&bytes);
+        let line = text.trim_end_matches(['\r', '\n']);
         if !line.trim().is_empty() {
-            on_line(line);
+            on_line(line.to_string());
         }
+        bytes.clear();
     }
     on_end();
 }
@@ -339,6 +345,20 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         pump("one\n\n  \ntwo\n".as_bytes(), move |line| tx.send(line).unwrap(), || {});
         assert_eq!(rx.iter().collect::<Vec<_>>(), ["one", "two"]);
+    }
+
+    #[test]
+    fn pump_reads_on_after_a_line_that_is_no_utf8() {
+        let (tx, rx) = mpsc::channel();
+        let done = tx.clone();
+        // What a program such as `ping` starts with where Windows is in Chinese: GBK.
+        pump(
+            &b"one\r\n\xd5\xfd\xd4\xda Ping\r\ntwo\r\nthree"[..],
+            move |line| tx.send(line).unwrap(),
+            move || done.send("<end>".into()).unwrap(),
+        );
+        let lines: Vec<String> = rx.iter().collect();
+        assert_eq!(lines, ["one", "\u{fffd}\u{fffd}\u{fffd}\u{fffd} Ping", "two", "three", "<end>"]);
     }
 
     #[cfg(windows)]

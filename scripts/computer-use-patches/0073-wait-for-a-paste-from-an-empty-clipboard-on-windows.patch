@@ -1,0 +1,23 @@
+What: Windows can clear temporary text before the browser reads it when the clipboard started empty.
+  A browser window can answer a message while its renderer still needs the text. Both normal cleanup and
+  backup recovery now give the renderer the same time to read a paste for any initial clipboard contents.
+Default behaviour changed: an unconfirmed document paste with an empty clipboard can keep temporary text
+  available for up to one second from publication. A newer copy ends the wait.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (this commit lacks DirectedClipboard.cs)
+Upstream: TODO
+Remove when: the driver waits for document reads on an initially empty clipboard.
+Test: qa/live/browser_keys.py checks pastes into Chrome, Edge and Firefox on Windows.
+
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs b/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs
+index d7bcc61..ea5488b 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs
+@@ -108,5 +108,5 @@ namespace ComputerUse.Windows
+             // preserve the existing bounded wait even on an early reply.
+             // No wait can prove that a future read will not occur.
+-            if (documentPaste && saved.Count != 0)
++            if (documentPaste)
+                 while (Wire.Now < publishedAt + 1000 && OwnsPublication()) Thread.Sleep(10);
+         }

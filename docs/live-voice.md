@@ -201,14 +201,22 @@ Every change to cloud voice is checked against this rule.
   `intent` for a request can also name an app to open and say whether opening it is the whole request. The bridge
   opens it only when your words have that app's whole name (in upper or lower case) and it is closed; then it opens and reads it through the same checks as the agent's own calls
   (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
-  ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
+  ends with "Opened Calculator." and no model call; a follow-up is told what was done. When the ear quotes only part of the
+  sentence, the agent goes on after the opening, for the rest of it not to be lost. With no app named, a name two
   apps share, or an app already running, the task goes to the agent as before.
   Listing the apps, opening and the first read may take 8 s together, without the time you take for a pause or a
   question. After that the bridge cuts the read, resets the driver's session and asks the agent, which is told that the
   app may still be opening; the bridge does not open it again.
+  On Windows the ear can also pick one of 36 places from a fixed list: This PC, the Recycle Bin, your own folders (Downloads,
+  Documents and others) and pages of Windows Settings (Wi-Fi, Bluetooth, display and others). "打开下载文件夹" or "open the
+  Wi-Fi settings" alone then ends with no model call. A folder that a window already shows is not opened a second time.
+  It needs the driver patch 0072.
   When looking up the closed app fails, the running apps are listed once more without it, and nothing is opened or
   read before the agent is asked. Each
   listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.
+  A task that you type, that another program hands over with `run_task`, or for which the voice model names no app,
+  opens an app this way only when the whole of it is the command to open that app ("打开计算器", "open Calculator"). With
+  any more words the agent is asked first.
   The classic agent and the live brains never open. How an app is known to
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
   the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an
@@ -594,9 +602,12 @@ desktop agent still uses its own model and sharing settings.
   sends), is its echo when what was heard of it, by the ear or by this computer's spotter, is a stretch of what
   the app just said (its last two replies' own transcript, ignoring case, spaces, punctuation and traditional or
   simplified characters). A reply that was never played, or that began after your sentence, is no echo; one that was
-  played counts whole, also when you cut it. Gemini sends a reply's text in no fixed order, so text that comes for a
-  sentence begun that close to the app's voice counts as played. From 4 characters on, up to a third of them may be
-  misheard, never 3 in a row; shorter speech must be the app's words exactly. Echo may cut the audio, but it answers no question and no card, starts or changes no task,
+  played counts whole, also when you cut it. For a request or a change, a reply that ended more than 0.5 s before your
+  sentence is no echo either. That end is an estimate, so an answer to a question, "continue", an exit and taking back
+  what waits are still compared with both replies: said over the app's voice in the words of either, they do not count.
+  Gemini sends a reply's text in no fixed order, so text that comes for a sentence begun that close to the app's voice
+  counts as played. From 4 characters on, up to a third of them may be misheard, never 3 in a row; shorter speech must be the
+  app's words exactly. Echo may cut the audio, but it answers no question and no card, starts or changes no task,
   joins no request, drops no queued one, does not go on or exit; the task stays paused and the bar asks you to say it
   again. Anything else is your own speech, said over the app's voice or not: a quick "红色那个" to "哪一个？", or a
   new request while it talks, is handled at once (the user's decision, 2026-12-22). A pause ("停") always pauses. If

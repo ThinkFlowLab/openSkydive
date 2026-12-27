@@ -92,6 +92,258 @@ async def test_input_the_app_shows_its_own_way_goes_on_at_once_and_the_result_en
     assert "the input arrived, in other words" in outcome.text
 
 
+@pytest.mark.parametrize("shown,finished", [(RESULT, True), (("Expression is", "Display is 0"), False)])
+async def test_a_last_click_with_its_check_beside_expect_is_pressed_and_still_checked(shown, finished):
+    press = {"kind": "click", "title": "Press equals", "element": 4, "label": "button Equals",
+             "expect": "tree_text", "text": "Display is 56088"}
+    desktop = Keypad(TAKEN, shown)
+    outcome, _ = await run(desktop, SUM, press)
+    assert desktop.ran == ["Type the sum", "Press equals"] and outcome.finished is finished
+
+
+PRESS_TWO = {"kind": "click", "title": "Press 2", "element": 7, "label": "button Two",
+             "expect": {"kind": "tree_text", "text": "1+2"}}
+TWO = "  7 button Two\n"
+SHOWN_IN_TWO = ("Expression is 1 +", "Display is 2")
+
+
+def pressing(*shows, before=("Expression is 1 +", "Display is 1"), **options) -> Keypad:
+    desktop = Keypad(*shows, extra=TWO, **options)
+    desktop.lines = before
+    return desktop
+
+
+def app(lines: str) -> str:
+    """The tree of a window with these lines, and a button that a step presses."""
+    return f'Window 0: "App", App: "App"; computer.app("App").read(window=0).\nTree: full\n1 window App\n{lines}  7 button Two\n'
+
+
+class Shows(Keypad):
+    """An app of any kind: its whole tree before the click, and after it."""
+
+    def __init__(self, before: str, after: str):
+        super().__init__()
+        self.before, self.after = app(before), app(after)
+
+    def tree(self) -> str:
+        return self.after if self.ran else self.before
+
+
+ELSE = {"kind": "key", "title": "Press Tab", "text": "tab", "window": 0, "expect": {"kind": "none"}}
+
+
+@pytest.mark.parametrize("check", ["1+2", "1 + 2", "Display is 1+2", "Expression is 1 + 2"])
+async def test_a_click_whose_checks_text_the_app_shows_in_two_elements_is_not_waited_for(check):
+    desktop = pressing(SHOWN_IN_TWO, ("Expression is 1 + 2=", "Display is 3"))
+    outcome, waited = await run(desktop, PRESS_TWO | {"expect": {"kind": "tree_text", "text": check}},
+                                EQUALS | {"expect": {"kind": "tree_text", "text": "Display is 3"}})
+    assert outcome.finished and desktop.ran == ["Press 2", "Press equals"] and waited == 0
+
+
+# Windows Calculator, as the driver writes it: a button and its icon stand between the two texts.
+CALCULATOR = ('  14 text "Expression is {} ", Offscreen: true\n  18 button Open history flyout, Visual label: 19, Shortcut: "Alt, I"\n'
+              "  19 text (read-only) \ue81c\n  15 text (heading level 1, clickable, focusable, reports focus) Display is {}\n"
+              "  16 pane {}\n").format
+
+
+@pytest.mark.parametrize("check,before,after", [
+    ("1+2", CALCULATOR("1 +", 1, 1), CALCULATOR("1 +", 2, 2)),
+    ("Display is 12+30", CALCULATOR("12 +", 3, 3), CALCULATOR("12 +", 30, 30)),
+    ("Quantity 2", "  2 text Quantity\n  3 text 1\n", "  2 text Quantity\n  3 text 2\n"),  # a form
+    ("Quantity 2", "  2 text Quantity\n  8 button Less\n  3 text 1\n  9 button More\n",
+     "  2 text Quantity\n  8 button Less\n  3 text 2\n  9 button More\n"),
+    ("Quantity: 2 of 5", "  2 text Quantity:\n  3 text 1\n  4 text of 5\n",
+     "  2 text Quantity:\n  3 text 2\n  4 text of 5\n"),
+    ("Ln 3, Col 1", '  2 text "Ln 2,"\n  3 text Col 1\n', '  2 text "Ln 3,"\n  3 text Col 1\n'),  # a status bar
+    ("Total 1,368", "  2 text Total\n  3 group\n  4 text 5\n", '  2 text Total\n  3 group\n  4 text "1,368"\n'),
+])
+async def test_text_in_elements_that_follow_each_other_is_read_as_one_in_any_app(check, before, after):
+    desktop = Shows(before, after)
+    outcome, waited = await run(desktop, PRESS_TWO | {"expect": {"kind": "tree_text", "text": check}}, ELSE, app="App")
+    assert desktop.ran == ["Press 2", "Press Tab"] and waited == 0, outcome.records
+
+
+@pytest.mark.parametrize("check,before,after", [
+    # a web form
+    ("Name: Bob", "  2 text Name:\n  3 text Email:\n", "  2 text Name:\n  3 text Email: Bob\n"),
+    ("Name: Bob", "  2 text Name:\n  3 text Email:\n  4 text -\n", "  2 text Name:\n  3 text Email:\n  4 text Bob\n"),
+    ("Password changed", "  2 link Forgot password\n  3 text Email\n", "  2 link Forgot password\n  3 text Email changed\n"),
+    ("Quantity 2", "  2 text Quantity\n  3 text 1\n", "  2 text Quantity\n  3 text 22\n"),
+    ("Quantity 2", "  2 text Quantity\n  3 text 1\n", "  2 text Quantity\n  3 text 2.5\n"),
+    ("Quantity 2", "  2 text Quantity\n  3 text 1\n", "  2 text Quantity\n  3 text -2\n"),
+    ("Quantity 2", "  2 text 1\n  3 text Quantity\n", "  2 text 2\n  3 text Quantity\n"),  # the other way round
+    ("Order sent", "  2 text Order\n  3 text not sent\n", "  2 text Order\n  3 text not sent yet\n"),
+    ("Order sent", "  2 text Order\n  3 text sent\n  4 text 1\n", "  2 text Order\n  3 text sent\n  4 text 2\n"),  # before too
+    # Notepad
+    ("Ln 3, Col 1", '  2 text "Ln 2,"\n  3 text Col 1\n', '  2 text "Ln 3,"\n  3 text Col 14\n'),
+    ("notes.txt saved", "  2 tab notes.txt\n  3 text Ln 1\n", "  2 tab notes.txt\n  3 text Not saved\n"),
+    ("notes.txt saved", "  2 tab notes.txt\n  3 text Ln 1\n", "  2 tab old-notes.txt\n  3 text saved\n"),
+    ("Order 2", "  2 text Order\n  3 button 1\n", "  2 text Order\n  3 button 2\n"),  # a button is not what the app shows
+    ("hello world", "  2 document hello\n  3 text 100%\n", "  2 document hello w\n  3 text orld\n"),  # no word is put together
+])
+async def test_texts_that_only_stand_together_are_no_match(check, before, after):
+    desktop = Shows(before, after)
+    outcome, waited = await run(desktop, PRESS_TWO | {"expect": {"kind": "tree_text", "text": check}}, ELSE, app="App")
+    assert desktop.ran == ["Press 2"] and not outcome.complete and waited >= 2.5
+
+
+@pytest.mark.parametrize("check,before,after", [
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 -", "Display is 2")),  # another sign
+    ("1*2", ("Expression is 1 ×", "Display is 1"), ("Expression is 1 ×", "Display is 2")),  # not as written
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is 22")),  # another number
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 21 +", "Display is 2")),
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is 0.2")),  # of another number
+    ("1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is -2")),
+    ("1+2", ("Expression is -1 +", "Display is -1"), ("Expression is -1 +", "Display is 2")),
+    ("2+2", ("Expression is 3 +", "Display is 3"), ("Expression is 3 +", "Display is 2")),
+    ("1+2+1", ("Expression is 3 +", "Display is 3"), ("Expression is 3 +", "Display is 1")),  # it is not what it shows
+    ("1+2", ("Expression is 1 +", "Display is 2"), ("Expression is 1 +", "Display is 2")),  # the click changed nothing
+    ("Total 1+2", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is 2")),  # it says more
+    ("Saved", ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is 2")),
+])
+async def test_a_click_whose_checks_text_does_not_show_still_stops_the_plan(check, before, after):
+    desktop = pressing(after, RESULT, before=before)
+    outcome, waited = await run(desktop, PRESS_TWO | {"expect": {"kind": "tree_text", "text": check}}, EQUALS)
+    assert desktop.ran == ["Press 2"] and not outcome.complete and waited >= 2.5
+
+
+async def test_a_check_shown_in_two_elements_ends_no_task_and_lets_nothing_harmful_follow():
+    outcome, waited = await run(pressing(SHOWN_IN_TWO), PRESS_TWO)
+    assert not outcome.finished and waited >= 2.5
+    for desktop, submit in ((pressing(SHOWN_IN_TWO), click(5, "button Pay now")),
+                            (pressing(SHOWN_IN_TWO, asking=("Press equals",)), EQUALS)):
+        outcome, waited = await run(desktop, PRESS_TWO, submit)
+        assert desktop.ran == ["Press 2"] and not outcome.complete and waited >= 2.5
+
+
+def press(what, check, element=7, label="button Two"):
+    expect = {"kind": "none"} if check is None else {"kind": "tree_text", "text": check}
+    return {"kind": "click", "title": f"Step {what}", "element": element, "label": label, "expect": expect}
+
+
+# 1+2+1, one button after another, as a calculator that folds the sum shows it, with the checks a model guessed.
+FOLDED = [("Expression is", "Display is 1"), ("Expression is 1 +", "Display is 1"), ("Expression is 1 +", "Display is 2"),
+          ("Expression is 3 +", "Display is 3"), ("Expression is 3 +", "Display is 1"), ("Expression is 3 + 1=", "Display is 4")]
+GUESSED = ["1", "1+", "1+2", "1+2+", "1+2+1"]
+FROM_4 = ["1", None, "Display is 2", "1+2+", "1+2+1"]  # only the last two are guessed wrong
+
+
+async def folded(shows=FOLDED, checks=GUESSED, last="Display is 4", before="Display is 0", extra=TWO, **options):
+    """How a plan that presses 1+2+1= went, whose app shows this after each press; the ones that ran, and the wait."""
+    desktop = Keypad(*shows, extra=extra, **options)
+    desktop.lines = (desktop.lines[0], before)
+    steps = [press(n, check) for n, check in enumerate(checks, 1)]
+    outcome, waited = await run(desktop, *steps, press("equals", last, 4, "button Equals"))
+    return outcome, len(desktop.ran), waited
+
+
+@pytest.mark.parametrize("checks", [
+    GUESSED, ["1", None, "1+2", None, "1+2+1"], ["Display is 1", "1+", "Display is 1+2", "1+2+", "Display is 1+2+1"]])
+async def test_a_wrong_guess_of_what_shows_on_the_way_is_not_waited_for(checks):
+    outcome, ran, waited = await folded(checks=checks)
+    assert outcome.finished and ran == 6 and waited == 0, outcome.text
+
+
+async def test_the_result_still_has_to_show_at_the_end():
+    outcome, ran, waited = await folded([*FOLDED[:5], ("Expression is 3 + 1=", "Display is 5")])
+    assert ran == 6 and not outcome.finished and not outcome.complete and waited >= 2.5
+
+
+@pytest.mark.parametrize("last", ["none", "screen_change"])
+async def test_a_wrong_guess_stops_a_plan_whose_last_step_checks_no_text(last):
+    desktop = Keypad(*FOLDED, extra=TWO)
+    end = press("equals", None, 4, "button Equals") | {"expect": {"kind": last}}
+    outcome, waited = await run(desktop, *[press(n, c) for n, c in enumerate(GUESSED, 1)], end)
+    assert len(desktop.ran) == 4 and not outcome.complete and waited >= 2.5
+
+
+def fifth(expression, display):
+    return [*FOLDED[:4], (expression, display), FOLDED[5]]
+
+
+@pytest.mark.parametrize("shows,checks", [
+    (fifth("Expression is 3 +", "Display is 3"), GUESSED),  # the press was lost
+    (fifth("Expression is 3 +", "Display is 3"), ["1", "1+", "1+2", None, "1+2+1"]),  # lost, after one that was not read
+    (fifth("Expression is 3 +", "Display is 7"), GUESSED),  # another button
+    (fifth("Expression is 3 +", "Display is 11"), GUESSED),  # twice
+    (fifth("Expression is 3 +", "Display is 0.1"), GUESSED),
+    (fifth("Expression is 3 +", "Display is -1"), GUESSED),
+    (fifth("Expression is 3 +", "Display is 1"), [*GUESSED[:4], "Saved"]),  # it asks for something else
+    (fifth("Expression is 3 +", "Display is 1"), [*GUESSED[:4], "Saved 1"]),
+    (fifth("Expression is 3 +", "Display is 1"), [*GUESSED[:4], "1+5+1"]),  # 5 was never there
+    (fifth("Something went wrong", "Display is 1"), GUESSED),  # an error beside the display
+    (fifth("Expression is 3 +", "Not possible 1"), GUESSED),  # and in it
+])
+async def test_what_is_no_wrong_guess_still_stops_the_plan(shows, checks):
+    outcome, ran, waited = await folded(shows, checks)
+    assert ran == 5 and not outcome.complete and waited >= 2.5, outcome.text
+
+
+@pytest.mark.parametrize("before,shows,checks", [
+    ("Page 1 of 5", ["Page 2 of 5", "Page 3 of 5", "Page 4 of 5"], ["Page 2 of 5", "Page 3 of 5", "Page 2 of 5"]),
+    ("Zoom 90%", ["Zoom 100%", "Zoom 110%", "Zoom 120%"], ["Zoom 100%", "Zoom 110%", "Zoom 100%"]),
+    ("Volume 10", ["Volume 20", "Volume 30", "Volume 40"], ["Volume 20", "Volume 30", "20%"]),  # it shows no % at all
+    ("Volume 10", ["Volume 20.5", "Volume 30", "Volume 40"], ["Volume 20.5", "Volume 30", "Volume 20.5%"]),
+    ("Ln 1, Col 1", ["Ln 2, Col 1", "Ln 3, Col 1", "Ln 4, Col 1"], ["Ln 2, Col 1", "Ln 3, Col 1", "Ln 2, Col 1"]),
+    ("March 1 2027", ["March 2 2027", "March 3 2027", "March 4 2027"], ["March 2 2027", "March 3 2027", "March 2 2027"]),
+    ("Set 19 °C", ["Set 20 °C", "Set 21 °C", "Set 22 °C"], ["Set 20 °C", "Set 21 °C", "Set 20 °C"]),
+    ("Alarm 07:00", ["Alarm 08:00", "Alarm 09:00", "Alarm 10:00"], ["Alarm 08:00", "Alarm 09:00", "Alarm 08:00"]),
+])
+@pytest.mark.parametrize("right", [False, True])
+async def test_a_value_that_is_not_the_one_asked_for_is_no_wrong_guess(before, shows, checks, right):
+    # The last check says nothing about the value, so nothing after this step would find the mistake.
+    shows = [*shows[:2], shows[0] if right else shows[2]]
+    checks = [*checks[:2], shows[0] if right else checks[2]]
+    desktop = Keypad(*[("Reader", value) for value in shows], ("Bookmark added", shows[2]), extra=TWO)
+    desktop.lines = ("Reader", before)
+    outcome, waited = await run(desktop, *[press(n, check) for n, check in enumerate(checks, 1)],
+                                press("mark", "Bookmark added", 4, "button Equals"))
+    if right:
+        assert outcome.finished and len(desktop.ran) == 4 and waited == 0, outcome.text
+    else:
+        assert len(desktop.ran) == 3 and not outcome.complete and waited >= 2.5, outcome.text
+
+
+async def test_after_an_unread_press_a_sign_is_not_taken_as_pressed():
+    outcome, ran, waited = await folded(checks=["1", "1+", None, "1+2+", "1+2+1"])
+    assert ran == 4 and not outcome.complete and waited >= 2.5
+
+
+async def test_a_dialog_after_a_wrong_guess_stops_the_plan():
+    desktop = Keypad(*FOLDED, extra=TWO)
+    desktop.dialog_after = "Step 5"
+    outcome, _ = await run(desktop, *[press(n, c) for n, c in enumerate(GUESSED, 1)],
+                           press("equals", "Display is 4", 4, "button Equals"))
+    assert len(desktop.ran) == 5 and not outcome.complete and "did not expect" in outcome.text
+
+
+async def test_a_focus_that_went_elsewhere_after_a_wrong_guess_stops_the_plan():
+    class Moves(Keypad):
+        def tree(self):
+            tree = super().tree()
+            return tree if len(self.ran) != 5 else tree.replace("3 text (reports focus)", "3 text") + (
+                "  8 text (reports focus) Display is 1\n")
+
+    desktop = Moves(*FOLDED, extra=TWO + "  8 text Display is 3\n")
+    outcome, waited = await run(desktop, *[press(n, c) for n, c in enumerate(GUESSED, 1)],
+                                press("equals", "Display is 4", 4, "button Equals"))
+    assert len(desktop.ran) == 5 and not outcome.complete and waited >= 2.5
+
+
+@pytest.mark.parametrize("asking", ["Step 4", "Step 5", "Step equals"])
+async def test_a_wrong_guess_stops_a_plan_with_a_step_that_is_asked_about(asking):
+    outcome, ran, waited = await folded(checks=FROM_4, asking=(asking,))
+    assert ran == 4 and not outcome.complete and waited >= 2.5
+
+
+async def test_a_press_that_may_do_harm_is_no_wrong_guess():
+    desktop = Keypad(*FOLDED, extra=TWO)
+    steps = [press(n, c) for n, c in enumerate(FROM_4, 1)]
+    steps[3] |= {"element": 5, "label": "button Pay now"}
+    outcome, waited = await run(desktop, *steps, press("equals", "Display is 4", 4, "button Equals"))
+    assert len(desktop.ran) == 4 and not outcome.complete and waited >= 2.5
+
+
 @pytest.mark.parametrize("text,check,lines", [
     ("789+123", "789+", ("Expression is 789 +", "Display is 123")),  # a part of it
     ("123*456", "123×456", TAKEN),  # the model guessed the app's sign

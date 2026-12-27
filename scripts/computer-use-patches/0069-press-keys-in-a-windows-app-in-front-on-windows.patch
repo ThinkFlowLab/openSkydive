@@ -1,0 +1,583 @@
+What: on Windows Enter, Escape, Delete, Tab, the arrow keys, function keys, Space and shortcuts for a Windows app that is in
+  front, such as Calculator, go through SendInput. Enter and Escape for Calculator did nothing before: 0 of 3 each as messages,
+  3 of 3 each with SendInput. Such an app has a window of the class Windows.UI.Core.CoreWindow, which reads keys from the
+  system's input. It answers a posted WM_KEYDOWN and does nothing with it; only the character of a WM_CHAR arrives.
+  The driver chooses this by the class of the window that receives the key, not by a list of apps. It uses the way that patch
+  0063 added for a browser's chord: the key is pressed once, and the driver looks again just before it sends. If another window
+  has come to the front, or the person holds a key, the call fails with "Effect: none" and the key is not sent as messages. It
+  never brings a window forward.
+  Only a host can allow it, for one call, with the request metadata `computer-use-front-keys: true` (the client's argument
+  `_front_keys`), beside patch 0063's chord. Code cannot ask for it. Without it the key goes as messages, as before: a host whose
+  user is asked before any desktop input leaves it out.
+  The receipt names `globalHID` and, as mechanism, "SendInput to the checked window in front", so that a host can tell it from
+  desktop input that was sent to whatever is in front.
+Limits: only while the app is in front with no menu open, and only when the host allows global input and this
+  call. Otherwise the key goes as messages, and the receipt says what patch 0062 found. Letters, digits and punctuation stay messages: they work, and an input
+  method would compose with their real keys. So do chords that Windows takes itself (Win, Alt+Tab, Ctrl+Escape, Alt+Escape,
+  Ctrl+Alt). A paste, and text that replaces other text, are sent as before. A chord that another program has registered as a
+  hot key goes to that program. Windows gives no way to tie SendInput to a window: a switch between that last look and the
+  app's turn can still move the key. Only Enter and Escape in Calculator were tried on a desktop. Apps that show Windows
+  controls in a window of another class (WinUI 3, XAML islands) are not covered.
+Default behaviour changed: no. It needs the host's word with the call.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0068)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it has no window-directed keyboard on Windows)
+Upstream: TODO
+Remove when: the driver itself sends such a window keys that it takes.
+Test: tests/native/windows/ForegroundChordTests.cs (WindowsAppInFront, WindowsAppKeepsItsMessages, WindowsAppLosesTheFront),
+  tests/unit_tests/test_real_keys.py (test_front_keys_*)
+
+diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+index b3a187d..2c5ce2b 100644
+--- a/computer_use_agent/connection.py
++++ b/computer_use_agent/connection.py
+@@ -223,6 +223,12 @@ class McpConnection:
+             agreed = arguments.pop("_agreed_paste")
+             if name == "computer_use" and isinstance(agreed, str):
+                 meta["computer-use-agreed-paste"] = agreed
++        # So does the word that keys for a Windows app in front may go to the keyboard (computer_use.session.real_keys).
++        if isinstance(arguments, dict) and "_front_keys" in arguments:
++            arguments = dict(arguments)
++            front = arguments.pop("_front_keys")
++            if name == "computer_use" and front is True:
++                meta["computer-use-front-keys"] = True
+         # And what the worker is to forget between calls (interface_adapter.mcp.between_calls), in a request with no code.
+         if isinstance(arguments, dict) and "_forget" in arguments:
+             arguments = dict(arguments)
+diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
+index 7783ae0..f510c76 100644
+--- a/computer_use_agent/toolkit.py
++++ b/computer_use_agent/toolkit.py
+@@ -254,8 +254,8 @@ class ComputerUseToolkit:
+                 },
+             )
+             return output
+-        # A host's marks are for the connection only (computer_use.session.element_baseline and agreed_paste).
+-        hidden = ("_baseline", "_agreed_paste")
++        # A host's marks are for the connection only (computer_use.session.element_baseline, agreed_paste and real_keys).
++        hidden = ("_baseline", "_agreed_paste", "_front_keys")
+         shown = {key: value for key, value in inputs.items() if key not in hidden} if isinstance(inputs, dict) else inputs
+         self.emit("tool_call", {"name": name, "arguments": shown})
+         pause = self._pause if name == "computer_use" else None
+diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
+index c96797c..4af420a 100644
+--- a/computer_use_engine/native/transport.py
++++ b/computer_use_engine/native/transport.py
+@@ -51,7 +51,7 @@ from computer_use.native.queries import NativeNodeQuery, reading_write_result, r
+ from computer_use.protocol.captures import capture_metadata
+ from computer_use.protocol.primitives import utf16_length
+ from computer_use.protocol.records import relation_end, relation_slots
+-from computer_use.session import agreed_paste
++from computer_use.session import agreed_paste, real_keys
+ from computer_use.session.capture_options import settle_reported_requested, settle_requested
+ from computer_use.session.capture_options import visual_text_requested
+ from computer_use.session.operations import application_activity_scope, current_operation_budget
+@@ -392,6 +392,8 @@ class ConnectionPort:
+     def _intent_payload(self, intent, target=None):
+         value = dict(kind=intent.kind, parameters=dict(intent.parameters))
+         value["parameters"].update(agreed_paste.intent_fields(self.platform, intent))
++        if not isinstance(target, GlobalTarget):
++            value["parameters"].update(real_keys.intent_fields(self.platform, intent))
+         if self.platform == "macos" or isinstance(target, GlobalTarget):
+             value["globalInput"] = intent.global_input
+         return value
+diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
+index 29707ae..ce4e520 100644
+--- a/computer_use_engine/session/real_keys.py
++++ b/computer_use_engine/session/real_keys.py
+@@ -1,10 +1,13 @@
+ # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+-"""The one chord that this call may press on the person's own keyboard, on Windows.
++"""What this call may press on the person's own keyboard, on Windows. Without its host's word: nothing.
+ 
+ A browser in front takes the driver's messages for ctrl+Tab as a plain Tab. A host that carries out a shortcut the person
+ asked for names that chord with the one call that presses it, as request metadata. It is for one App.press_key of exactly
+ this chord in that call. Code cannot ask for it: no argument of press_key or of the tool says it.
++
++A Windows app, such as Calculator, does nothing with the driver's messages for Return or Escape. A host may say, for one
++call in the same way, that such keys go to the keyboard while that app's window is in front ("front keys").
+ """
+ 
+ from __future__ import annotations
+@@ -12,13 +15,18 @@ from __future__ import annotations
+ from contextvars import ContextVar
+ from typing import Any, Mapping
+ 
+-REVISION = 1
++REVISION = 2
+ META_KEY = "computer-use-real-keys"  # the request metadata a host names the chord with
++FRONT_META_KEY = "computer-use-front-keys"  # and the one it allows front keys with: true
++FRONT_ARGUMENT = "_front_keys"  # how a host gives that to the client, which sends it as metadata, never as an argument
+ 
+ # In the MCP server: the chord of the call being sent to the worker.
+ CALL_CHORD: ContextVar[str | None] = ContextVar("computer_use_real_keys", default=None)
+ 
++CALL_FRONT: ContextVar[bool] = ContextVar("computer_use_front_keys", default=False)
++
+ _chord: str | None = None  # in the worker: of the call under way, until it is pressed
++_front = False  # in the worker: whether the call under way allows front keys
+ 
+ 
+ def chord_of(metadata: Mapping[str, Any] | None) -> str | None:
+@@ -26,15 +34,22 @@ def chord_of(metadata: Mapping[str, Any] | None) -> str | None:
+     return chord if isinstance(chord, str) else None
+ 
+ 
+-def message_fields() -> dict[str, str]:
++def front_of(metadata: Mapping[str, Any] | None) -> bool:
++    return (metadata or {}).get(FRONT_META_KEY) is True
++
++
++def message_fields() -> dict[str, Any]:
+     """What the server adds to the message that sends a call to the worker."""
+     chord = CALL_CHORD.get()
+-    return {} if chord is None else {"realKeys": chord}
++    fields: dict[str, Any] = {} if chord is None else {"realKeys": chord}
++    if CALL_FRONT.get():
++        fields["frontKeys"] = True
++    return fields
+ 
+ 
+-def run_started(chord: object) -> None:
+-    global _chord
+-    _chord = chord if isinstance(chord, str) else None
++def run_started(chord: object, front: object = False) -> None:
++    global _chord, _front
++    _chord, _front = chord if isinstance(chord, str) else None, front is True
+ 
+ 
+ def run_ended() -> None:
+@@ -43,7 +58,13 @@ def run_ended() -> None:
+ 
+ def take(key: str) -> bool:
+     """Whether this press may use the keyboard. A yes is given once."""
++    global _chord
+     if _chord is None or key.casefold() != _chord.casefold():
+         return False
+-    run_ended()
++    _chord = None
+     return True
++
++
++def intent_fields(platform: str, intent: Any) -> dict[str, bool]:
++    """What a key press for an app or an element tells the Windows driver, which looks at the window itself."""
++    return {"frontKeys": True} if _front and platform == "windows" and intent.kind == "key" else {}
+diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
+index fea03dc..4cbc7f2 100644
+--- a/docs/windows-directed-input.md
++++ b/docs/windows-directed-input.md
+@@ -1,6 +1,8 @@
+ # Windows 定向输入、队列状态与交还
+ 
+-Windows 的 `App` 和 `Element` 可以在另一个窗口遮住原窗口时操作有定向能力的控件。用户可以继续在前台窗口打字。调用方仍使用同一套同步接口。只有显式 `Computer` 输入，以及宿主随单次调用以请求元数据 `computer-use-real-keys` 指明的一个组合键，会走全局键鼠路线。仅开启全局权限不会扩大对象操作的范围。该组合键在那次调用中只能由 `App.press_key` 按下一次，代码本身无法要求它。它只用于位于前台的浏览器窗口：它从键盘自身的状态读取 Ctrl 和 Alt，定向消息改变不了这个状态。窗口不在前台时不发送任何按键，也不改用消息。
++Windows 的 `App` 和 `Element` 可以在另一个窗口遮住原窗口时操作有定向能力的控件。用户可以继续在前台窗口打字。调用方仍使用同一套同步接口。只有显式 `Computer` 输入，以及宿主随单次调用以请求元数据 `computer-use-real-keys` 指明的一个组合键、以 `computer-use-front-keys` 允许的发给前台 Windows 应用窗口的非字符键，会走全局键鼠路线。仅开启全局权限不会扩大对象操作的范围。宿主指明的组合键在那次调用中只能由 `App.press_key` 按下一次，代码本身无法要求它。它只用于位于前台的浏览器窗口：它从键盘自身的状态读取 Ctrl 和 Alt，定向消息改变不了这个状态。窗口不在前台时不发送任何按键，也不改用消息。
++
++Windows 应用（接收窗口的类为 `Windows.UI.Core.CoreWindow`，例如计算器）会应答定向的按键消息，但只处理其中的字符；回车、Esc、方向键等不产生作用。宿主随该次调用以请求元数据 `computer-use-front-keys` 允许、全局输入已开启、该窗口位于前台且没有打开菜单时，`App.press_key` 对这类键改用 `SendInput`；没有这项允许时一律用消息，代码本身无法要求它。发送前再次核对前台窗口；此时窗口已变则不发送，也不改用消息。回执的 `mechanism` 为 `SendInput to the checked window in front`。字母、数字和标点仍用消息。窗口不在前台时仍用消息，回执会说明窗口是否有变化。Windows 自己会处理的组合键（Win、Alt+Tab、Ctrl+Alt 等）不走这条路线。
+ 
+ **能力边界**　SDK 对接收窗口投递输入，跟踪应用自己改变的捕获与焦点。在已核实的非前台队列中，可以让应用同步读到按下的键和按钮。系统指针、全局命中测试、异步键态等仍反映用户桌面。应用也有可能自行激活或移动指针。不能将此能力视为每个应用都有一套独立的完整 Windows 桌面。
+ 
+diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+index a15b99e..ff638d2 100644
+--- a/interface_adapter/mcp/runtime.py
++++ b/interface_adapter/mcp/runtime.py
+@@ -1340,7 +1340,7 @@ class Runtime:
+ 
+         element_baseline.run_started(message.get("baseline"))
+         agreed_paste.run_started(message.get("agreedPaste"))
+-        real_keys.run_started(message.get("realKeys"))
++        real_keys.run_started(message.get("realKeys"), message.get("frontKeys"))
+         try:
+             try:
+                 if run["cancellation"].cancelled.is_set():
+diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
+index 68c1b42..ba44879 100644
+--- a/interface_adapter/mcp/server.py
++++ b/interface_adapter/mcp/server.py
+@@ -156,6 +156,7 @@ class ComputerUseServer:
+             element_baseline.CALL_MARK.set(element_baseline.mark_of(metadata))
+             agreed_paste.CALL_TEXT.set(agreed_paste.text_of(metadata))
+             real_keys.CALL_CHORD.set(real_keys.chord_of(metadata))
++            real_keys.CALL_FRONT.set(real_keys.front_of(metadata))
+             progress_token = metadata.get("progressToken")
+             progress = 0
+ 
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+index b7fd0e8..165a37b 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+@@ -5,16 +5,22 @@ using System.Linq;
+ 
+ namespace ComputerUse.Windows
+ {
+-    // Fails when this window may not get real keys: it is not in front, or no browser.
+     internal interface INativeWindowForegroundChord
+     {
++        // This window is in front and does nothing with the messages of a key. Windows apps such as Calculator are like that.
++        bool OnlyRealKeys { get; }
++        // Fails when this window may not get real keys: it is not in front, or neither a browser nor a Windows app.
+         INativeGlobalKeyboardAuthority ForegroundInput(Request request);
+     }
+ 
+-    // Real keys, only for a caller that asks for them. A browser in front reads Ctrl and Alt from the keyboard's own state.
++    // Real keys for one window that is in front. A browser reads Ctrl and Alt from the keyboard's own state, and gets them for a
++    // caller that asks. A Windows app reads every key from the system's input, and gets them whenever they are allowed.
+     internal static class ForegroundChord
+     {
+-        internal const string Refused = "real keys go only to a browser window that is in front; the key was not sent";
++        internal const string Refused = "real keys go only to a browser or a Windows app that is in front; the key was not sent";
++
++        // What the receipt says when the driver chose real keys by itself, after it checked the window.
++        internal const string CheckedInput = "SendInput to the checked window in front";
+ 
+         // Such a chord never becomes a message: the browser would take ctrl+Tab for a plain Tab.
+         internal static bool Asked(NativeWriteOperation op)
+@@ -27,23 +33,49 @@ namespace ComputerUse.Windows
+         internal static INativeGlobalKeyboardAuthority Input(NativeWriteOperation op, NativeInputContract contract, Request r)
+         {
+             NativeGlobalInput.Require(r.GlobalInputAllowed);
+-            var window = op.Original["node"] == null ? contract.WindowKeyboard as INativeWindowForegroundChord : null;
+-            if (window == null) throw new Failure("input_unavailable", Refused);
++            var window = contract.WindowKeyboard as INativeWindowForegroundChord;
++            if (window == null || op.Original["node"] != null && Asked(op)) throw new Failure("input_unavailable", Refused);
+             return window.ForegroundInput(r);
+         }
+ 
++        // Messages stay the way for every other window and key, and for a call whose host did not allow this.
++        internal static bool Needed(NativeWriteOperation op, NativeInputContract contract, Request r)
++        {
++            var window = contract.WindowKeyboard as INativeWindowForegroundChord;
++            var parameters = Wire.Object(op.Intent["parameters"]);
++            return (string)op.Intent["kind"] == "key" && parameters.ContainsKey("frontKeys") && Wire.Bool(parameters, "frontKeys") &&
++                   r.GlobalInputAllowed && window != null && contract.WindowCommand == null &&
++                   contract.VirtualKeyboard == null && NoCharacter(NativeKeys.Chord(Wire.Str(parameters, "key"))) &&
++                   window.OnlyRealKeys;
++        }
++
+         internal static bool Browser(string windowClass)
+         {
+             return windowClass.StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal) || windowClass == "MozillaWindowClass";
+         }
+ 
+         // Windows itself takes Win chords, Alt+Tab, Ctrl+Escape, Alt+Escape, and Ctrl+Alt chords that start a program.
++        static bool TakenByWindows(int code, bool control, bool alt, bool super)
++        {
++            return super || control && alt || (control || alt) && code == 27 || alt && code == 9;
++        }
++
+         internal static bool StaysInWindow(NativeKeyEvent[] chord)
+         {
+             var key = EditorChord.From(chord);
+-            if (key == null || (key.Modifiers & QueueModifiers.Super) != 0 || key.Code == 27) return false;
++            if (key == null) return false;
+             bool alt = (key.Modifiers & QueueModifiers.Alt) != 0;
+-            return key.Control != alt && !(alt && key.Code == 9);
++            return (key.Control || alt) && !TakenByWindows(key.Code, key.Control, alt, (key.Modifiers & QueueModifiers.Super) != 0);
++        }
++
++        // A character arrives as a message, and an input method would compose with its real key. Space presses a button as well.
++        static bool NoCharacter(NativeKeyEvent[] chord)
++        {
++            var held = chord.Take(chord.Length / 2 - 1).Select(e => (int)e.Code).ToArray();
++            int code = chord[held.Length].Code;
++            bool control = held.Contains(17), alt = held.Contains(18);
++            return !new[] { 16, 17, 18, 91 }.Contains(code) && !TakenByWindows(code, control, alt, held.Contains(91)) &&
++                   (control || alt || code == 32 || !EditorChord.IsPrintable(code));
+         }
+     }
+ 
+diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+index 47f22c9..bc41e68 100644
+--- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+@@ -147,8 +147,9 @@ namespace ComputerUse.Windows
+                 Wire.Keys(p, "");
+             else if (kind == "key")
+             {
+-                Wire.Keys(p, "key", "realKeys");
+-                if (p.ContainsKey("realKeys")) Wire.Bool(p, "realKeys");
++                Wire.Keys(p, "key", "realKeys,frontKeys");
++                foreach (string word in new[] { "realKeys", "frontKeys" })
++                    if (p.ContainsKey(word)) Wire.Bool(p, word);
+                 NativeKeys.Chord(Wire.Str(p, "key"));
+             }
+             else if (SupportsText && (kind == "insert" || kind == "replace"))
+@@ -349,7 +350,7 @@ namespace ComputerUse.Windows
+ 
+         // Sent once, and only while the original window stays in front.
+         static void SendForegroundChord(NativeWriteOperation operation, NativeInputContract contract,
+-                                        Request r, Dictionary<string, object> result)
++                                        Request r, Dictionary<string, object> result, string mechanism)
+         {
+             var events = NativeKeys.Chord(Wire.Str(Wire.Object(operation.Intent["parameters"]), "key"));
+             Exception stopped = null;
+@@ -377,7 +378,7 @@ namespace ComputerUse.Windows
+                                      unknown, stopped, operation.Cleanup != "complete");
+                 if (dispatch != "notDispatched")
+                     result["impact"] = Wire.Obj("coverage", "complete", "effects", new[] {
+-                        Wire.Obj("stage", "input", "device", "keyboard", "transport", "globalHID", "mechanism", "SendInput",
++                        Wire.Obj("stage", "input", "device", "keyboard", "transport", "globalHID", "mechanism", mechanism,
+                                  "state", unknown ? "possible" : "invoked") },
+                         "foregroundChanged", "unknown", "clipboardRestoration", "notUsed");
+                 if (operation.DispatchEvidence) r.SystemInput.Include(result);
+@@ -447,7 +448,7 @@ namespace ComputerUse.Windows
+                         !restore && contract.WindowKeyboard == null && contract.WindowCommand == null)
+                         throw new Failure("input_unavailable", "object keyboard input requires a window-directed contract");
+                     if (restore) contract.VirtualKeyboard.Prepare(operation, r, result, preparation);
+-                    else if (ForegroundChord.Asked(operation)) SendForegroundChord(operation, contract, r, result);
++                    else if (ForegroundChord.Asked(operation)) SendForegroundChord(operation, contract, r, result, "SendInput");
+                     else
+                     {
+                         var trace = new KeyboardPreparation(operation, r, preparation);
+@@ -459,6 +460,8 @@ namespace ComputerUse.Windows
+                                                                                 contract.AppMessageLoopKey, r, trace);
+                             if (contract.Unit == "clipboard_paste")
+                                 NativePaste.SendDirected(clipboard, operation, contract, r, result, preparation);
++                            else if (ForegroundChord.Needed(operation, contract, r))
++                                SendForegroundChord(operation, contract, r, result, ForegroundChord.CheckedInput);
+                             else NativeWindowKeyboard.Execute(operation, contract, r, result, preparation);
+                         }
+                         finally { trace.Include(result); }
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index 9d7be4e..9aeabe5 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -738,10 +738,17 @@ namespace ComputerUse.Windows
+                 return NativeWindowKey.EditShortcut(17, code, editData);
+             }
+ 
++            bool WindowsApp { get { return Native.Class(recipient.Handle) == PointerDelivery.SystemInputClass; } }
++
++            public bool OnlyRealKeys
++            {
++                get { return !menuQueue && WindowsApp && Native.GetForegroundWindow() == root.Handle; }
++            }
++
+             public INativeGlobalKeyboardAuthority ForegroundInput(Request request)
+             {
+                 Func<bool> inFront = () => Native.GetForegroundWindow() == root.Handle;
+-                if (menuQueue || !inFront() || !ForegroundChord.Browser(Native.Class(root.Handle)))
++                if (menuQueue || !inFront() || !WindowsApp && !ForegroundChord.Browser(Native.Class(root.Handle)))
+                     throw new Failure("input_unavailable", ForegroundChord.Refused);
+                 var desktop = new NativeDesktopKeyboard(request.GlobalInputAllowed);
+                 return new ForegroundChordInput(desktop, () => { desktop.RequireIdle(null, request); root.Validate(); }, inFront);
+@@ -940,7 +947,7 @@ namespace ComputerUse.Windows
+ 
+             public Func<bool?> ObserveKey(Request request)
+             {
+-                if (menuQueue || Native.Class(recipient.Handle) != PointerDelivery.SystemInputClass) return null;
++                if (menuQueue || !WindowsApp) return null;
+                 var before = NativeWindowContent.Read(recipient.Handle, request);
+                 return () => before == null ? null : before.Differs(request);
+             }
+diff --git a/tests/native/windows/ForegroundChordTests.cs b/tests/native/windows/ForegroundChordTests.cs
+index 76de4f5..36a33de 100644
+--- a/tests/native/windows/ForegroundChordTests.cs
++++ b/tests/native/windows/ForegroundChordTests.cs
+@@ -14,7 +14,7 @@ namespace ComputerUse.Windows
+         readonly List<uint> messages = new List<uint>();
+         readonly List<string> sent = new List<string>();
+         readonly HashSet<int> held = new HashSet<int>();
+-        bool browserInFront = true, allowed = true, owned = true, element, asked = true;
++        bool browserInFront = true, allowed = true, owned = true, element, asked = true, front = true, windowsApp, menuCommand;
+         int accepts = Int32.MaxValue, looksInFront = Int32.MaxValue, looks;
+         NativeWriteOperation op;
+ 
+@@ -30,6 +30,9 @@ namespace ComputerUse.Windows
+             OtherRoutesAreNotOffered();
+             NothingToAnotherWindow();
+             PartOfTheChord();
++            WindowsAppInFront();
++            WindowsAppKeepsItsMessages();
++            WindowsAppLosesTheFront();
+         }
+ 
+         static void SentToTheWindowInFront()
+@@ -135,6 +138,70 @@ namespace ComputerUse.Windows
+             Check(Equals(result["retryReason"], null) && Equals(result["cleanup"], "complete"), "never sent twice");
+         }
+ 
++        // Calculator, Settings and other Windows apps answer the messages of a key and do nothing with them.
++        static void WindowsAppInFront()
++        {
++            foreach (var key in new Dictionary<string, string> {
++                { "Return", "+13 -13" }, { "Escape", "+27 -27" }, { "Delete", "+46 -46" }, { "BackSpace", "+8 -8" }, { "Tab", "+9 -9" },
++                { "shift+Tab", "+16 +9 -9 -16" }, { "Down", "+40 -40" }, { "F5", "+116 -116" }, { "space", "+32 -32" },
++                { "ctrl+c", "+17 +67 -67 -17" }, { "alt+Left", "+18 +37 -37 -18" }, { "alt+F4", "+18 +115 -115 -18" } })
++            {
++                foreach (bool onElement in new[] { false, true })
++                {
++                    var window = new ForegroundChordTests { windowsApp = true, asked = false, element = onElement };
++                    var result = window.Press(key.Key);
++                    Check(window.sent.SequenceEqual(new[] { key.Value }) && window.messages.Count == 0, key.Key + " once, as desktop input");
++                    window.Expect(result, "dispatched", null, key.Value.Split(' ').Length, null);
++                    var effect = Wire.Object(Wire.Array(Wire.Object(result["impact"])["effects"]).Single());
++                    Check(Equals(effect["transport"], "globalHID") && Equals(effect["mechanism"], ForegroundChord.CheckedInput),
++                          "the receipt says that the window was checked");
++                }
++            }
++            // A chord that the caller asked for keeps the receipt it had.
++            var requested = Wire.Object(Wire.Array(Wire.Object(new ForegroundChordTests().Press("ctrl+Tab")["impact"])["effects"]).Single());
++            Check(Equals(requested["mechanism"], "SendInput"), "a requested chord");
++        }
++
++        static void WindowsAppKeepsItsMessages()
++        {
++            Action<ForegroundChordTests, string, string> addressed = (window, key, why) => {
++                window.asked = false;
++                window.Press(key);
++                Check(window.sent.Count == 0 && window.messages.Count != 0, key + " as messages: " + why);
++            };
++            // Windows takes these itself, or an input method would compose with them.
++            foreach (var key in new[] { "alt+Tab", "alt+shift+Tab", "ctrl+Escape", "alt+Escape", "ctrl+shift+Escape", "super+e", "super+Return",
++                                        "ctrl+alt+Delete", "ctrl+alt+t", "ctrl", "alt", "shift", "super", "a", "shift+a", "5", "=" })
++                addressed(new ForegroundChordTests { windowsApp = true }, key, "not a key for the window alone");
++            foreach (var key in new[] { "Return", "Escape", "ctrl+c" })
++            {
++                addressed(new ForegroundChordTests { windowsApp = true, allowed = false }, key, "desktop input is not allowed");
++                addressed(new ForegroundChordTests { windowsApp = true, front = false }, key, "the host did not allow it for this call");
++                addressed(new ForegroundChordTests { windowsApp = true, browserInFront = false }, key, "behind another window");
++                addressed(new ForegroundChordTests(), key, "another kind of window");
++            }
++            var menu = new ForegroundChordTests { windowsApp = true, asked = false, menuCommand = true };
++            menu.Press("ctrl+c");
++            Check(menu.sent.Count == 0 && menu.commands == 1, "a menu command of the window stays one");
++        }
++
++        // Once real keys are chosen, nothing else is tried.
++        static void WindowsAppLosesTheFront()
++        {
++            foreach (int times in new[] { 0, 1 })
++            {
++                var window = new ForegroundChordTests { windowsApp = true, asked = false, looksInFront = times };
++                window.Expect(window.Press("Return"), "notDispatched", "input_unavailable", 0, "unavailable");
++                Check(window.sent.Count == 0 && window.messages.Count == 0 && !window.op.Dispatched, "nothing sent");
++            }
++            var taken = new ForegroundChordTests { windowsApp = true, asked = false, owned = false };
++            taken.Expect(taken.Press("Return"), "notDispatched", "input_unavailable", 0, "userTakeover");
++            var conflict = new ForegroundChordTests { windowsApp = true, asked = false };
++            conflict.held.Add(16);
++            conflict.Expect(conflict.Press("Return"), "notDispatched", "input_unavailable", 0, "unavailable");
++            Check(new[] { taken, conflict }.All(w => w.sent.Count == 0 && w.messages.Count == 0), "the person's keys come first");
++        }
++
+         void Expect(Dictionary<string, object> result, string dispatch, string error, int accepted, string reason)
+         {
+             var progress = Wire.Object(result["inputProgress"]);
+@@ -148,7 +215,8 @@ namespace ComputerUse.Windows
+             var target = Wire.Obj("node", element ? "edit" : null, "surface", "window", "capture", null);
+             op = Operation(target, key);
+             op.Contracts.Add("key", new NativeInputContract { Id = "key", Unit = "key_sequence", Supported = true, Target = target,
+-                                                              Within = new string[0], WindowKeyboard = this });
++                                                              Within = new string[0], WindowKeyboard = this,
++                                                              WindowCommand = menuCommand ? r => () => { commands++; } : (Func<Request, Action>)null });
+             var command = Wire.Obj("kind", "key_sequence", "primitiveId", "key", "target", target, "foreground", false);
+             return Wire.Object(new NativeKeyboard(null).Execute(op, command, new Request(CancellationToken.None, 5000, allowed)));
+         }
+@@ -157,6 +225,7 @@ namespace ComputerUse.Windows
+         {
+             var parameters = Wire.Obj("key", key);
+             if (asked) parameters["realKeys"] = true;
++            if (front) parameters["frontKeys"] = true;
+             var intent = Wire.Obj("kind", "key", "parameters", parameters);
+             return new NativeWriteOperation(target, intent, intentEvidence: true, sameOwner: () => owned) { DispatchEvidence = true };
+         }
+@@ -167,7 +236,9 @@ namespace ComputerUse.Windows
+             return new ForegroundChordInput(this, () => { }, () => looks++ < looksInFront);
+         }
+ 
+-        int lookups;
++        public bool OnlyRealKeys { get { return windowsApp && browserInFront; } }
++
++        int lookups, commands;
+         public INativeWindowKeyboardReceiver ResolveKeyboard(Dictionary<string, object> target, string[] within, string kind,
+                                                              KeyboardSession session, Request request) { return this; }
+         public Func<Request, Action> Command(Dictionary<string, object> target, string[] within, string chord, Request request)
+diff --git a/tests/unit_tests/test_real_keys.py b/tests/unit_tests/test_real_keys.py
+index 317d015..556b7b9 100644
+--- a/tests/unit_tests/test_real_keys.py
++++ b/tests/unit_tests/test_real_keys.py
+@@ -1,6 +1,7 @@
+ # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+-"""One call may press one chord on the person's keyboard, when its host says so. Code cannot ask for it."""
++"""One call may press one chord on the person's keyboard, or the keys of an app in front, when its host says so. Code
++cannot ask for it."""
+ 
+ import asyncio
+ from types import SimpleNamespace
+@@ -8,6 +9,8 @@ from types import SimpleNamespace
+ import pytest
+ from computer_use.client.computer import computer_for_controller
+ from computer_use.interaction.agent.requests import UIKeyboard
++from computer_use.native.contracts import GlobalTarget
++from computer_use.native.transport import ConnectionPort
+ from computer_use.session import operations, real_keys
+ from computer_use_agent.connection import McpConnection
+ from computer_use_mcp.runtime import Runtime
+@@ -17,6 +20,7 @@ from regression.compatibility.test_public_sync_sdk import Controller
+ 
+ NEXT_TAB = 'computer.app("Browser").press_key("ctrl+Tab", window=3)'
+ CHORD = "from computer_use.session import real_keys\nprint('chord', real_keys._chord)"
++FRONT = "from computer_use.session import real_keys\nprint('front', real_keys._front)"
+ 
+ 
+ class Recording(Controller):
+@@ -210,3 +214,57 @@ def test_only_text_names_a_chord():
+     assert real_keys.chord_of(None) is None and real_keys.message_fields() == {}
+     real_keys.run_started(True)
+     assert not real_keys.take("ctrl+Tab")
++
++
++def _payload(platform, kind="key", target=None):
++    transport = SimpleNamespace(platform=platform)
++    intent = SimpleNamespace(kind=kind, parameters={"key": "Return"}, global_input=True)
++    return ConnectionPort._intent_payload(transport, intent, target)["parameters"]
++
++
++def test_front_keys_are_for_key_presses_on_windows_in_the_call_that_allows_them():
++    real_keys.run_started("ctrl+w", True)
++    assert real_keys.take("ctrl+w") and _payload("windows") == {"key": "Return", "frontKeys": True}
++    others = [_payload("macos"), _payload("linux"), _payload("windows", "paste"), _payload("windows", target=GlobalTarget("s"))]
++    assert others == [{"key": "Return"}] * 4
++    for front in (None, False, 1, "true"):
++        real_keys.run_started(None, front)
++        assert _payload("windows") == {"key": "Return"}
++
++
++@pytest.mark.parametrize("ending", ("pass", "raise ValueError('later')", "this is no Python"))
++def test_front_keys_end_with_their_call(ending):
++    async def run():
++        runtime = Runtime(lambda _event: None)
++        try:
++            await runtime.execute({"code": ending, "executionId": 1, "frontKeys": True})
++            assert real_keys._front is False
++        finally:
++            await runtime.close()
++
++    asyncio.run(run())
++
++
++def test_front_keys_go_with_one_call_through_the_server():
++    """As the host's mark, which is no argument for the server. Any other way of saying it does nothing."""
++    async def run():
++        host = ComputerUseServer()
++        try:
++            async with create_connected_server_and_client_session(host.server) as client:
++                connection = _connection(client)
++
++                async def said(**more):
++                    result = await connection._invoke("computer_use", {"code": FRONT, **more})
++                    return "".join(part.text for part in result.content if part.type == "text")
++
++                assert "front True" in await said(_front_keys=True)
++                assert "front False" in await said()
++                assert "front False" in await said(_front_keys="true")
++                for name in ("front_keys", "frontKeys", real_keys.FRONT_META_KEY):
++                    assert "front True" not in await said(**{name: True})
++                for name in ("_meta", "meta"):
++                    assert "front True" not in await said(**{name: {real_keys.FRONT_META_KEY: True}})
++        finally:
++            await host.close()
++
++    asyncio.run(run())

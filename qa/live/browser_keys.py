@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -129,19 +130,21 @@ def nothing_sent(answer: str) -> bool:
 
 def lost(clipboard: Clipboard, wanted: dict[str, bytes]) -> list[str]:
     """Windows may give back more bytes than were put there."""
+    if not wanted:
+        return ["the clipboard is not empty"] if clipboard.take((TEXT, NOT_KEPT)) else []
     there = clipboard.take(tuple(wanted))
     return [] if all(there.get(name, b"").startswith(data) for name, data in wanted.items()) else [f"the clipboard has {there}"]
 
 
-def try_act(desk: Desk, place: Place, name: str) -> list[str]:
+def try_act(desk: Desk, place: Place, name: str, initial: dict[str, bytes]) -> list[str]:
     """What is wrong after one act for A: it arrives there, or it is refused and changes nothing."""
     arrives = place.arrives or place.held and name in PLAIN
-    desk.clipboard.put(THEIRS)
+    desk.clipboard.put(initial)
     with desk.at(place):
         before = desk.fields()
         answer = desk.ask(ACTS[name])
     desk.clock.sleep(SETTLES_IN_S)
-    now, found = desk.fields(), lost(desk.clipboard, THEIRS)
+    now, found = desk.fields(), lost(desk.clipboard, initial)
     if changed(before, now) != (["A"] if arrives else []):
         found.append(f"before {before}, after {now}")
     if name == "paste" and arrives and not now["A"].partition("|")[0].endswith("zz"):
@@ -197,10 +200,12 @@ def trials(browser: str) -> Iterator[tuple[str, int, Callable[[Desk], list[str]]
     """(what it is, how often, the trial)"""
     for place in places(browser):
         for name in ACTS:
-            yield f"{name} for A, {place.name}", place.pastes if name == "paste" else 1, lambda desk, place=place, name=name: try_act(desk, place, name)
+            trial = partial(try_act, place=place, name=name, initial=THEIRS)
+            yield f"{name} for A, {place.name}", place.pastes if name == "paste" else 1, trial
         if not place.arrives:
             yield f"replacing A's text, {place.name}", 1, lambda desk, place=place: try_replace(desk, place)
     front = places(browser)[0]
+    yield "paste with an empty clipboard", FEW, partial(try_act, place=front, name="paste", initial={})
     yield "a copy of the person's during a paste", MANY, lambda desk: try_copy_meanwhile(desk, front)
     yield "the mark that keeps the driver's text out of the history", FEW, lambda desk: try_mark(desk, front)
 
