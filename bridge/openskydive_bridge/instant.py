@@ -841,7 +841,7 @@ def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
 
 def _linux_names(target: Target, chord: str | None) -> tuple[str, str] | None:
     program = target.program
-    if not program or not program.strip():
+    if not program or program != program.strip() or "\x00" in program or len(program) > 4000:
         return None
     # Several browser channels can share a process name and window title.
     if chord is not None and program.casefold().startswith(target.app.strip().casefold() + "-"):

@@ -655,3 +655,16 @@ def test_unexpanded_directory_current_is_not_the_input_report(words: str, focus:
     run(words, app)
     allow = focus == "unknown" and flag == "current" and words in {"zoom in", "next tab"}
     assert [ref for _, ref in app.sent] == ([1] if allow else [])
+
+
+@pytest.mark.parametrize("program", ["Brave-browser ", " Brave-browser", "\tBrave-BROWSER ", "Brave-\x00browser", "Brave-" + "x" * 3995])
+@pytest.mark.parametrize("patched", [True, False])
+def test_linux_declines_padded_or_invalid_classes(program: str, patched: bool, monkeypatch) -> None:
+    monkeypatch.setattr(driver_patches, "checks_linux_classes", lambda: patched)
+    target = replace(CHROME, app="brave", program=program)
+    assert plan("next tab", target=target, scope=EveryApp(), platform="linux") is None
+
+
+def test_linux_allows_an_unpadded_class_at_the_driver_limit(class_aware_driver) -> None:
+    target = replace(CHROME, app="brave", program="Brave-" + "x" * 3994)
+    assert plan("next tab", target=target, scope=EveryApp(), platform="linux") is not None
