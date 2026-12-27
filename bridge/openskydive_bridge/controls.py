@@ -50,7 +50,7 @@ _WHOLE = re.compile(r"(?m)^Tree: full$")
 _PARTLY = re.compile(r"\b(?:partial|incomplete|unavailable)\b")
 _MEMORY = re.compile(r" - [^-]+ - [\d.,]+ [KMG]B$")  # what a browser adds to the title of a tab now and then
 _JUMPS = re.compile(r", Secondary Actions: (?:.*, )?jump\b")
-_NOWHERE = re.compile(r"(?m)^(?:Window|Viewport) bounds of element \d+ .*?\bunknown: ([\d–, ]+)")
+_NOWHERE = re.compile(r'(?m)^(?:Window|Viewport) bounds of element \d+ .*\bunknown: (?=[^"\n]*$)([\d–, ]+)')
 _SPAN = re.compile(r"(\d+)(?:–(\d+))?")
 
 

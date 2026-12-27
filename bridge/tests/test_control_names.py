@@ -107,11 +107,13 @@ def test_linux_collectors_can_omit_children_at_any_size():
 
 
 @pytest.mark.parametrize("bounds", ["Window", "Viewport"])
-def test_a_button_with_unknown_geometry_is_unavailable(bounds):
+@pytest.mark.parametrize("page", [": ", '. Page text in viewport: page element 19, text 20 "unknown: 2". '])
+def test_a_button_with_unknown_geometry_is_unavailable(bounds, page):
     shown = tree("1 button Home", "2 button Save", "9 button More")
-    placed = f"{bounds} bounds of element 0 (reported geometry): outside: 2; unknown: 1, 5–12, …\n"
+    placed = f"{bounds} bounds of element 0 (reported geometry){page}outside: 2; unknown: 1, 5–12, …\n"
     assert [named(shown + placed, name, None) for name in ("home", "more")] == [None, None]
     assert named(shown + placed, "save", None).number == 2
+    assert named(shown + placed.split("; unknown:")[0], "save", None).number == 2
     assert named(shown, "home", None).number == 1
 
 
