@@ -77,15 +77,20 @@ def _control(number: int, words: str) -> Control | None:
     if line is None:
         return None
     states = {state.strip() for state in (line["states"] or "").split(",")}
-    flags = states & {"on", "off"}
-    if line["mark"] in ("x", " "):
-        flags.add("on" if line["mark"] == "x" else "off")
+    flags = _check_marks(states, line["mark"])
     if len(flags) > 1:
         return None
     on = "on" in flags if flags else None
     kind, name = KINDS.get(line["role"].casefold(), "other"), _name(line["name"] or "")
     return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not states & _OFF, on, "selected" in states,
                    kind == "link" and _JUMPS.search(words) is not None)
+
+
+def _check_marks(states: set[str], mark: str | None) -> set[str]:
+    flags = states & {"on", "off"}
+    if mark in ("x", " "):
+        flags.add("on" if mark == "x" else "off")
+    return flags
 
 
 def _name(rest: str) -> str:
@@ -95,9 +100,10 @@ def _name(rest: str) -> str:
             return rest
         try:
             return json.loads(quoted[0])
-        except ValueError:  # the app's own quotes, not the driver's
-            return quoted[0]
-    return _ATTRIBUTES.split(rest, maxsplit=1)[0].strip()
+        except json.JSONDecodeError:
+            return ""
+    field = _ATTRIBUTES.search(rest)
+    return (rest[:field.start()] if field else rest).strip()
 
 
 def controls(tree: str) -> Iterator[Control]:

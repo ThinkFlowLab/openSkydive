@@ -126,3 +126,18 @@ def test_shorter_names_and_contradictory_states_do_not_select_a_control(line: st
 ])
 def test_only_driver_fields_can_follow_the_name(line: str) -> None:
     assert named(tree(line), "save", "button").number == 1
+
+
+def test_only_tabs_drop_the_browser_memory_reading() -> None:
+    shown = tree("1 tab Books - example.com - 25 MB", "2 button Books - example.com - 25 MB")
+    assert named(shown, "books", None).number == 1
+    assert named(shown, "Books - example.com - 25 MB", None).number == 2
+
+
+def test_only_links_with_a_jump_action_use_it() -> None:
+    shown = tree("1 button Save, Secondary Actions: jump", "2 link Open, Secondary Actions: jump", "3 link Close")
+    assert [control.number for control in controls(shown) if control.jumps] == [2]
+
+
+def test_malformed_quoted_labels_are_never_shortened() -> None:
+    assert named(tree('1 button "C:\\q", Actions: AXPress'), r"C:\q", None) is None
