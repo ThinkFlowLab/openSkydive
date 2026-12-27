@@ -780,6 +780,12 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "    active = {ref for ref, text in flags.items() if 'current' in text or 'reports input' in text}",
         # Current identifies the expanded accessibility tree. Only a separate report identifies input focus.
         *([] if _is_risky(chord) else ["    active.discard(expanded)"]),
+        *([] if _is_risky(chord) or command in commands.text.COMMANDS else [
+            "    if reports == ['unknown'] and 'Tree: unavailable' in lines and len(active) == 1:",
+            "        selected = next(iter(active))",
+            "        if flags[selected] == ' (current, not expanded); window=' + str(selected):",
+            "            active.discard(selected)",
+        ]),
         "    active.update(int(ref) for ref in reports if ref.isdecimal())",
         "    return matched, active",
         "t0 = time.perf_counter()",

@@ -584,3 +584,17 @@ async def test_typed_close_after_approval(monkeypatch, prompt, window, pid, titl
         assert len(desktop.calls) == sends and not planner.queries
     finally:
         await session.close()
+
+
+@pytest.mark.parametrize("words", ["zoom in", "next tab", "paste", "close this tab"])
+@pytest.mark.parametrize("focus,flag", [("unknown", "current"), ("0", "current"), ("unknown", "current, reports input")])
+def test_unexpanded_directory_current_is_not_the_input_report(words: str, focus: str, flag: str) -> None:
+    class Selected(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            sibling = f'Window 0: "{OTHER}" ({flag}, not expanded); window=0'
+            return SimpleNamespace(text=f'Reported input window: {focus}\n{sibling}\nWindow 1: {json.dumps(HI)} (not expanded); window=1\nTree: unavailable\n{sibling}')
+
+    app = Selected([OTHER, HI], [OTHER, HI], 0)
+    run(words, app)
+    allow = focus == "unknown" and flag == "current" and words in {"zoom in", "next tab"}
+    assert [ref for _, ref in app.sent] == ([1] if allow else [])
