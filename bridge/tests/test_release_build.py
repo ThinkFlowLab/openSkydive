@@ -50,3 +50,16 @@ def test_reject_a_tag_outside_main(build: dict[str, object], tmp_path: Path) -> 
     subprocess.run(["git", "tag", "v2"], cwd=tmp_path, check=True)
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
     assert verify(build | {"head_branch": "v2", "head_sha": sha}, tmp_path).returncode != 0
+
+
+@pytest.mark.parametrize(("conclusion", "expected"), [(None, True), ("failure", False), ("success", False)])
+def test_requested_event_must_be_unfinished(build: dict[str, object], tmp_path: Path,
+                                          conclusion: str | None, expected: bool) -> None:
+    result = subprocess.run(["bash", str(QA / "release/verify-build.sh"), "--requested"], cwd=tmp_path,
+                            text=True, capture_output=True, input=json.dumps(build | {"conclusion": conclusion}), timeout=5)
+    assert (result.returncode == 0) == expected
+    assert result.stdout.strip() == (build["head_sha"] if expected else "")
+
+
+def test_installed_job_refuses_an_unfinished_build(build: dict[str, object], tmp_path: Path) -> None:
+    assert verify(build | {"conclusion": None}, tmp_path).returncode != 0

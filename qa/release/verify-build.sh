@@ -2,8 +2,10 @@
 # Read one GitHub Actions run from stdin before downloading any installer.
 set -euo pipefail
 
-build=$(jq -er '
-  select(.path == ".github/workflows/build.yml" and .event == "push" and .conclusion == "success"
+expected='"success"'
+if [[ "${1:-}" = --requested ]]; then expected=null; fi
+build=$(jq -er --argjson expected "$expected" '
+  select(.path == ".github/workflows/build.yml" and .event == "push" and .conclusion == $expected
     and .head_repository.full_name == "ThinkFlowLab/openSkydive"
     and (.head_branch | test("^v[0-9A-Za-z._-]+\\z")))
   | [.head_branch, .head_sha] | @tsv')

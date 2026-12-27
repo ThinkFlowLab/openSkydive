@@ -1,9 +1,13 @@
 # Compares a commit with the last release before it is published: speed, results and model calls of six demo tasks with the
-# real model (qa/release/release_compare.py). Started by hand from main. It costs money: the key is the secret
+# real model (qa/release/release_compare.py). Runs from main for a tag or a manual request. It costs money: the key is the secret
 # OPENROUTER_API_KEY of the environment release-check, which only main may use.
 name: release-check
 
 on:
+  workflow_run:
+    workflows: [Build installers]
+    branches: ['v*']
+    types: [requested]
   workflow_dispatch:
     inputs:
       commit:
@@ -22,20 +26,54 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-check
+  group: release-check-${{ github.event.workflow_run.id || 'manual' }}
 
 jobs:
+  versions:
+    if: >-
+      github.repository == 'ThinkFlowLab/openSkydive' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      last: ${{ steps.versions.outputs.last }}
+      new: ${{ steps.versions.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: versions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            new=$(jq '.workflow_run' "$GITHUB_EVENT_PATH" | bash qa/release/verify-build.sh --requested)
+          else
+            new="$(git rev-parse --verify --end-of-options "${COMMIT:-HEAD}^{commit}")"
+            git merge-base --is-ancestor "$new" origin/main || { echo "::error::$new is not on main"; exit 1; }
+          fi
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          last="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
+          git merge-base --is-ancestor "$last" origin/main || { echo "::error::Release outside main"; exit 1; }
+          echo "Last release $tag ($last), new version $new"
+          printf 'last=%s\nnew=%s\n' "$last" "$new" >>"$GITHUB_OUTPUT"
+
   compare:
-    if: github.ref == 'refs/heads/main'
+    needs: versions
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(inputs.system == 'all' && '["linux","macos","windows"]' || inputs.system == 'macos' && '["macos"]' || inputs.system == 'windows' && '["windows"]' || '["linux"]') }}
+        system: ${{ fromJSON((github.event_name == 'workflow_run' || inputs.system == 'all') && '["linux","macos","windows"]' || inputs.system == 'macos' && '["macos"]' || inputs.system == 'windows' && '["windows"]' || '["linux"]') }}
     runs-on: ${{ matrix.system == 'linux' && 'ubuntu-latest' || format('{0}-latest', matrix.system) }}
     defaults:
       run:
         shell: bash
     env:
+      LAST: ${{ needs.versions.outputs.last }}
+      NEW: ${{ needs.versions.outputs.new }}
       PYTHONUTF8: "1"
       BRIDGE_PYTHON: ${{ matrix.system == 'windows' && 'bridge/.venv/Scripts/python.exe' || 'bridge/.venv/bin/python' }}
     environment: release-check
@@ -45,19 +83,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Find the two versions
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ inputs.commit }}
-        run: |
-          new="$(git rev-parse --verify --end-of-options "${COMMIT:-HEAD}^{commit}")"
-          # The commit's own code runs beside the key.
-          git merge-base --is-ancestor "$new" origin/main || { echo "::error::$new is not on main"; exit 1; }
-          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-          last="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
-          git merge-base --is-ancestor "$last" origin/main || { echo "::error::Release outside main"; exit 1; }
-          echo "Last release $tag ($last), new version $new"
-          printf 'LAST=%s\nNEW=%s\n' "$last" "$new" >>"$GITHUB_ENV"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install Linux packages
         if: runner.os == 'Linux'
