@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import code_check, commands, driver_patches, session as session_mod
-from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
+from openskydive_bridge.commands.shortcut import Shortcut, chord_of, ctrl_or_cmd, everywhere, sentence
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
@@ -47,7 +47,7 @@ def test_no_two_commands_have_the_same_name():
 
 def test_it_has_keys_that_can_be_read_on_every_system(command):
     assert set(command.keys) >= VERIFIED_PLATFORMS
-    assert not [keys for keys in command.keys.values() if unreadable_chord(keys)]
+    assert not [chord for way in command.keys.values() if (chord := chord_of(way)) is not None and unreadable_chord(chord)]
 
 
 def test_its_texts_are_in_the_catalogue(command):
@@ -131,18 +131,15 @@ CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible
 
 @pytest.mark.parametrize("cached", (None, (3, 4)))
 @pytest.mark.parametrize("platform", sorted(VERIFIED_PLATFORMS))
-def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, platform, cached):
+def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, platform, cached, monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.instant._mac_layout", lambda: "com.apple.keylayout.US")
     step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
     assert step is not None
     sent = [line.strip() for line in step.code.splitlines() if ".press_key(" in line]
-    assert len(sent) == command.times and len(set(sent)) == 1  # the first of them may be tried twice (_presses)
-    assert json.dumps(command.keys[platform]) in sent[0] and "window=" in sent[0]
+    chord = chord_of(command.keys[platform])
+    assert len(sent) == (chord is not None)  # a wheel presses nothing (test_scroll_commands.py)
+    assert all(json.dumps(chord) in line and "window=" in line for line in sent)
     assert not takes_over_input(step.code) and not keys_to_front(step.code) and code_check.check(step.code) is None
-
-
-def test_private_mode_sends_the_keys_as_often():
-    step = plan("scroll down a little", target=CHROME, scope=OneApp("Google Chrome"), platform="darwin")
-    assert step is not None and step.code.count('app.press_key("down")') == 4
 
 
 def test_only_closing_a_tab_asks_first():
@@ -176,7 +173,8 @@ def pressed(words: str, *errors: str) -> tuple[Refusing, str, str]:
     """(the window, what the script printed, its error)"""
     step = build_step(match(words), target=CHROME, scope=EveryApp(), platform="darwin", cached_binding=(3, 4))
     window, said, error = Refusing(*errors), io.StringIO(), ""
-    computer = SimpleNamespace(app=lambda ref: window, list_windows=lambda app_name: SimpleNamespace(windows=(), stop_reasons=()))
+    assert step.bound_app == 3
+    computer = SimpleNamespace(app={3: window}.__getitem__, list_windows=lambda app_name: SimpleNamespace(windows=(), stop_reasons=()))
     with contextlib.redirect_stdout(said):
         try:
             exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
@@ -198,7 +196,6 @@ def test_a_first_press_that_sent_nothing_is_tried_once_more():
 @pytest.mark.parametrize("words, errors, tried", (
     ("zoom in", (UNSENT, UNSENT), 2),
     ("zoom in", (PERHAPS,), 1),
-    ("scroll down a little", ("", UNSENT), 2),
 ))
 def test_a_press_that_may_have_been_sent_is_never_sent_again(words, errors, tried):
     window, _, error = pressed(words, *errors)
@@ -231,6 +228,11 @@ def listed(*titles: str | None, front: bool = True) -> SimpleNamespace:
     (listed(None, "One", "Other"), 4, None),
     (listed(None, "One", "Other"), None, None),
     (listed(None, "One", "Other", front=False), 3, None),
+    (listed("Window", "One", "Other"), 2, None),
+    (listed("Window", "Popup", front=False), 1, None),
+    (listed("Window", "One"), 1, None),
+    (listed("Window", "One"), 2, 1),  # a page with that title
+    (listed("Window", "One"), 3, None),
 ))
 def test_a_mac_window_whose_title_is_not_known_is_the_first_one_with_a_title(catalogue, count, sent_to):
     step = plan("tab 2", target=Target("Google Chrome", 7, title=None, visible_count=count), scope=EveryApp(), platform="darwin")
@@ -274,7 +276,7 @@ def test_which_commands_are_proven_by_a_new_window_title():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("before, words, at_once", (
     ("write the summary", "copy that", False), ("write the summary", "undo that", False), ("write the summary", "undo", False),
-    ("write the summary", "bookmark it", False), ("write the summary", "scroll down", True),
+    ("write the summary", "bookmark it", False), ("write the summary", "zoom in", True),
     ("select all", "copy that", True), ("zoom in", "undo", True),
 ))
 async def test_words_that_can_mean_the_models_answer_go_to_it_right_after_its_turn(before, words, at_once):
@@ -309,10 +311,13 @@ async def test_after_the_model_took_over_a_command_the_turn_is_the_models():
     assert len(desktop.calls) == 1 and len(planner.queries) == 2
 
 
-@pytest.mark.parametrize("titles", ((None, "One", "Other"), (None, "One")))
-def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one(titles):
+@pytest.mark.parametrize("titles,count", [
+    ((None, "One", "Other"), 3), ((None, "One"), 2), (("Window", "One", None), 3),
+    (("Window", "Popup"), 1), (("Window", "One", "Other"), 2),
+])
+def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one(titles, count):
     windows = listed(*titles)
-    step = plan("close this tab", target=Target("Google Chrome", 7, title=None, visible_count=len(titles)), scope=EveryApp(), platform="darwin")
+    step = plan("close this tab", target=Target("Google Chrome", 7, title=None, visible_count=count), scope=EveryApp(), platform="darwin")
     said, computer = io.StringIO(), SimpleNamespace(list_windows=lambda app_name: windows)
     with contextlib.redirect_stdout(said):
         exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
@@ -395,3 +400,129 @@ def test_window_order_controls_reuse(platform, words, order, reuse) -> None:
 def test_window_order_filters_named_accessories(words, titles, name, wanted):
     target = Target("Google Chrome", 7, title=name, visible_count=2, mac_rows=(False, True, True))
     assert sent_windows(words, target, titles) == wanted
+
+
+@pytest.mark.parametrize("title,expected,window", [
+    ("Docs", "Docs - Google Chrome", 3), ("Other", "Docs - Google Chrome", None),
+    ("Notes", "Notes", 3), ("文档", "文档", 3), ("Docs", None, 3),
+    ("Docs and more", "Docs", None), ("Notes", "Note", None),
+])
+@pytest.mark.parametrize("word,keys", [("next tab", "ctrl+tab"), ("zoom in", "cmd+=")])
+def test_private_shortcut_reads_the_single_window_root(title, expected, window, word, keys):
+    tree = ('Window 3, App: "Google Chrome"; computer.app(\'instance:id\').read(window=3).\n'
+            'Reported input window: unknown\nTree: full\nAX: collected; Image: not requested.\n'
+            f'69 standard window {title}, Document: https://example.com/, Actions: "AXRaise"\n70 text Docs')
+    target = Target("Google Chrome", 7, title=expected, visible_count=1)
+    assert private_keys(tree, target, word) == ([(keys, window)] if window is not None else [])
+
+
+def private_keys(tree: str, target: Target, words: str) -> list[tuple[str, int]]:
+    sent = []
+    app = SimpleNamespace(read=lambda view: SimpleNamespace(text=tree),
+                          press_key=lambda keys, **target: sent.append((keys, target.get("window"))))
+    step = plan(words, target=target, scope=OneApp(target.app), platform="darwin")
+    assert step is not None
+    exec(step.code, {"computer": SimpleNamespace(app={target.app: app}.__getitem__)})
+    return sent
+
+
+@pytest.mark.parametrize("header,window", [
+    ('Window 2: "Docs"; window=2', 2),
+    ('Window 2: "Mail"; window=2\nWindow 3: "Docs"; window=3', 3),
+    ('Window 2: "Docs"; window=2\nWindow 3: "Docs"; window=3', None),
+    ('Window 2: "Docs"; window=2\nWindow 2: "Other"; window=2', None),
+    ('Window 2: "Docs"; window=2\nReported input window: 4', None),
+    ('Window 2: "Docs"; window=2\nDirectory partial: timeout', None),
+    ('Window 2: "Docs"; window=2\nWindow 0: (current); window=0', None),
+    ('Window 2: "Docs"; window=2\nWindow 0: "Other" (current); window=0', None),
+    ('Window 2: "Docs"; window=2\nWindow 0: "Other" (reports input); window=0', None),
+    ('Window 2: "Doc"; window=2', None),
+    ('Window 2, App: "Chrome"\nTree: full\n0 button Docs', None),
+    ('Window 2, App: "Chrome"\nTree: full\n0 standard window Other\n1 standard window Docs', None),
+    ('Window 2, App: "Chrome"\nTree: full\n0 standard window Docs\nReported input window: 1', None),
+    ("", None),
+])
+def test_private_close_checks_all_window_headers(header, window):
+    assert private_keys(header, CHROME, "close this tab") == ([("cmd+w", window)] if window is not None else [])
+
+
+def test_private_shortcut_without_title_needs_one_visible_window():
+    tree = 'Window 2: "Docs"; window=2'
+    for count in (None, 0, 2):
+        assert private_keys(tree, Target("Google Chrome", 7, visible_count=count), "zoom in") == []
+    target = Target("Google Chrome", 7, visible_count=1)
+    assert private_keys(tree, target, "zoom in") == [("cmd+=", 2)]
+    assert private_keys(tree + '\nWindow 3: "Other"; window=3', target, "zoom in") == []
+
+
+def test_private_shortcut_matches_the_driver_unicode_heading():
+    target = Target("Google Chrome", 7, title="文档 - Google Chrome", visible_count=1)
+    assert private_keys('Window 4: "文档"; window=4', target, "zoom in") == [("cmd+=", 4)]
+
+
+def test_private_shortcut_reads_the_window_around_the_focused_field():
+    fixture = Path(__file__).with_name("fixtures") / "driver-8f79c0b" / "chrome_form.txt"
+    tree = fixture.read_text(encoding="utf-8")
+    target = Target("Google Chrome", 7, title="Planner test page", visible_count=1)
+    direct = 'Window 0, App: "Google Chrome"\nTree: full\n' + tree[tree.index("AX: collected;"):]
+    quoted = direct.replace('Window 0, App:', 'Window 0: "Planner test page", App:')
+    indexed = tree.replace("0 standard window", "Index is 0-based.\n0 standard window")
+    table = direct.replace("0 standard window", "Index is 0-based. Row/Column are 1-based.\n0 standard window")
+    for observed in (tree, direct, quoted, indexed, table):
+        assert private_keys(observed, target, "zoom in") == [("cmd+=", 0)]
+        wrong = observed.replace("focus in window 0", "focus in window 1")
+        assert private_keys(wrong, target, "zoom in") == []
+
+
+@pytest.mark.parametrize("extra", ['Window 3: "Directory partial: Test"; window=3', "1 text Directory partial: test"])
+@pytest.mark.parametrize("words,keys", [("zoom in", "cmd+="), ("close this tab", "cmd+w")])
+def test_private_window_diagnostics_are_separate_from_page_content(extra, words, keys):
+    tree = 'Window 2: "Docs"; window=2\n' + extra
+    assert private_keys(tree, CHROME, words) == [(keys, 2)]
+    assert private_keys(tree + "\nDirectory partial: timeout", CHROME, words) == []
+
+
+@pytest.mark.parametrize("heading", ["Menu source 3", "Popup source 3", "Application content source 3", "Interface source 3",
+                                     "Menu for window=2", "Popup for window=2", "Content for window=2"])
+@pytest.mark.parametrize("flag", ["current", "reports input"])
+def test_private_shortcut_rejects_an_active_supplement(heading, flag):
+    tree = f'Window 2: "Docs" (main, not expanded); window=2\n{heading}: "Other" ({flag}, not expanded)'
+    assert private_keys(tree, CHROME, "close this tab") == []
+    passive = tree.replace(f'"Other" ({flag},', f'"{flag}" (parent=2,')
+    assert private_keys(passive, CHROME, "zoom in") == [("cmd+=", 2)]
+
+
+@pytest.mark.parametrize("title", ["News | Wiki", "First, Last", "Work: Open", "Topic, Document: notes", 'He said "yes"', "A, Actions: B"])
+def test_private_window_root_compares_the_rendered_title(title):
+    encoded = json.dumps(title, ensure_ascii=False)
+    tree = f'Window 3, App: "Google Chrome"\nTree: full\n0 standard window {encoded}, Document: https://example.com/'
+    expected = Target("Google Chrome", 7, title=title, visible_count=1)
+    other = Target("Google Chrome", 7, title=encoded, visible_count=1)
+    assert private_keys(tree, other, "close this tab") == []
+    assert private_keys(tree, expected, "zoom in") == [("cmd+=", 3)]
+    assert private_keys(tree.replace(encoded, encoded + " and more"), expected, "zoom in") == []
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"])
+def test_private_window_heading_uses_newlines_only(separator):
+    title = "Release" + separator + "Notes"
+    tree = f'Window 3: "{title}"; window=3'
+    target = Target("Google Chrome", 7, title=title, visible_count=1)
+    assert private_keys(tree, target, "zoom in") == [("cmd+=", 3)]
+
+
+@pytest.mark.parametrize("extra", [", Document: https://example.com/", ', Actions: "AXRaise"', ", Description: ABC"])
+def test_private_shortcut_never_reads_driver_attributes_as_part_of_a_title(extra):
+    tree = f'Window 3, App: "Google Chrome"\nTree: full\n0 standard window Docs{extra}, Actions: "AXRaise"'
+    target = Target("Google Chrome", 7, title="Docs" + extra, visible_count=1)
+    assert private_keys(tree, target, "close this tab") == []
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x7f", "\x85", "\x9f"])
+def test_private_shortcut_recognizes_escaped_accessibility_titles(separator):
+    title = "Release" + separator + "Notes"
+    tree = f'Window 3, App: "Google Chrome"\nTree: full\n0 standard window {json.dumps(title)}, Actions: "AXRaise"'
+    target = Target("Google Chrome", 7, title=title, visible_count=1)
+    assert private_keys(tree, target, "zoom in") == [("cmd+=", 3)]
+    literal = Target("Google Chrome", 7, title=json.dumps(title)[1:-1], visible_count=1)
+    assert private_keys(tree, literal, "close this tab") == []

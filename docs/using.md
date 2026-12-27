@@ -304,8 +304,13 @@ that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark th
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
 
-Scrolling presses the page's own keys (Page Down, the arrows, Home and End). In a text field, a list or a slider that has the
-keyboard, they move there or change its value, and the page does not scroll. On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
+For scrolling, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. If the page stays still, openSkydive tries the middle once. It skips that turn when it detects a focused number field. A wheel turn could change its value.
+openSkydive compares pictures of the window on your computer to check for movement. A playing video can look like scrolling.
+
+On Windows, `scroll to the top` and `scroll to the bottom` use Home and End when the page, a button, a link, a check box or a radio button has focus. In lists, sliders and text fields, openSkydive leaves these commands to the model.
+Home and End can move playback in a media player or the cursor in a full-page editor.
+
+On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
 go to the model.
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.
@@ -318,4 +323,4 @@ On Windows the shortcut goes through the real keyboard, because a browser in fro
 
 A Windows app such as Calculator does not take Enter, Esc, the arrow keys or shortcuts that are sent to its window either. When a step of the agent presses one there while the app is in front, it goes through the real keyboard in the same way, in Private mode too: it is pressed once, after a last look that the app is still in front. Letters and digits are still sent to the window. In Background mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` every key is, so such an app still does nothing with Enter or Esc there.
 
-Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. In Guide it presses nothing and tells you which keys to press. Set `OPENSKYDIVE_INSTANT=0` to turn it off.
+Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. In Guide it presses and scrolls nothing and tells you what to do yourself. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

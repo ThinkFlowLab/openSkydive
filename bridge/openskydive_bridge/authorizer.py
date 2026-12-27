@@ -503,6 +503,7 @@ class Authorizer:
         self._aimed = False  # a global click or drag of the agent's has said where keys go
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
+        self.under_way = False  # a call was let through and its end has not come (closing a window waits for it)
         self._real_keys = False  # the step that runs may press one chord on the person's keyboard (``real_keys_next``)
         self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
@@ -621,6 +622,7 @@ class Authorizer:
             # Only openSkydive's own calls may say observe= or settle=: the repeated clicking's clicks
             # (``agreed_click``), Instant's steps, and run_plan's quick clicks.
             return bridge_only
+        self.under_way = False  # a call that asks comes after the end of the one before it
         withdrawn = self._confirmations.withdrawals  # a new instruction from here on: this call was planned before it
         await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()
@@ -719,6 +721,7 @@ class Authorizer:
         if note := self.before_dispatch():
             return note
         self._step = code if taking_over or continuing else None
+        self.under_way = True
         self._real_keys = False
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
@@ -1249,6 +1252,7 @@ class Authorizer:
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""
         code, self._step = self._step, None
+        self.under_way = False
         if code is not None:
             self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
         if kind == "tool_result":
