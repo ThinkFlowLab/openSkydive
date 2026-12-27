@@ -83,6 +83,29 @@ def test_only_the_one_window_of_the_app_named_is_found(windows, meant, what):
         assert (found.app, found.app_id, found.window) == ("计算器", 7, 3)
 
 
+@pytest.mark.parametrize("said, windows, meant, what", [
+    ("Close the calculator", {"计算器": [3], "Excel": [4]}, "calculator / 计算器", "one"),
+    ("关闭记事本", {"Notepad": [3]}, "记事本 / Notepad", "one"), ("关闭微信窗口", {"WeChat": [3]}, "微信/WeChat", "one"),
+    ("Close the calculator", {"计算器": [3, 5]}, "Calculator / 计算器", "several"),  # two windows
+    ("Close the calculator", {"计算器": [3], "Calculator": [4]}, "Calculator / 计算器", "one_of_that_name"),
+    ("Close the calculator", {"计算器": [3]}, "计算器", "meant"),  # not the user's own word beside it
+    ("关闭淘宝", {"Chrome": [3]}, "Chrome / 谷歌浏览器", "meant"), ("关闭预算窗口", {"Excel": [3]}, "Excel", "meant"),
+    ("关闭计算器", {"计算本": [3]}, "计算器 / 计算本", "meant"),  # no other language: a word misheard
+    ("Close QQ", {"QQ音乐": [3]}, "QQ / QQ音乐", "meant"),  # nor is this
+    ("Close the calculator", {"记事本": [3]}, "Calculator / 计算器", "none"),
+    ("Close Notes", {"便笺": [3], "备忘录": [4]}, "Notes / 便笺 / 备忘录", "several")])
+def test_an_app_named_in_the_other_language_is_closed_too(said, windows, meant, what):
+    """The ear gives both names. The user's own word must be one of them, the app's name here the other."""
+    computer = Computer(windows)
+    found = close_app.found_in(ran(close_app.find_code(close_app.asked(said), meant), computer))
+    assert not computer.closed
+    if what == "one_of_that_name":
+        assert (found.what, found.app) == ("one", "Calculator")  # the user's own word goes first
+    else:
+        assert found.what == what
+        assert what != "one" or (found.app in windows and found.window == 3)
+
+
 @pytest.mark.parametrize("stays, came", [(False, "closed"), (True, "still_open")])
 def test_the_window_is_asked_to_close_once(stays, came, monkeypatch):
     monkeypatch.setattr("time.sleep", lambda _: None)
@@ -138,6 +161,15 @@ def test_a_folder_is_found_by_the_title_of_its_window(said, title):
 def test_a_window_that_may_be_an_apps_is_not_taken_for_a_folder(said, title, app, meant, what):
     """An app that runs under another name than the user's goes before a folder that happens to have the user's name."""
     assert folder(said, Explorer({3: title}, others=(app,)), meant).what == what
+
+
+@pytest.mark.parametrize("said, titles, meant, what", [
+    ("关闭微信窗口", {3: "微信"}, "微信 / WeChat", "several"),  # the folder has the user's word, the app the other name
+    ("关闭微信窗口", {3: "图片"}, "微信 / WeChat", "one"), ("关闭微信文件夹", {}, "微信 / WeChat", "meant"),
+    ("close the Downloads window", {3: "图片"}, "Downloads / 文件资源管理器", "meant")])  # not whatever folder is open
+def test_the_other_name_closes_no_app_when_a_folder_may_be_meant(said, titles, meant, what):
+    found = folder(said, Explorer(titles, others=("WeChat",)), meant)
+    assert found.what == what and found.window != 3 and (what != "one" or found.app == "WeChat")
 
 
 @pytest.mark.parametrize("said", ["close the program manager window", "关闭文件资源管理器"])

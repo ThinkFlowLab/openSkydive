@@ -5,6 +5,9 @@ that closing an app is all of the sentence (``only_close``), the whole sentence 
 computer shows exactly one window of that name (``find_code``): the only window of one app, or of a folder. With any of
 them missing nothing is closed here, and the sentence goes the way it always went.
 
+The name is the user's own word. Only when no app here has it, the ear's translation of it counts ("the calculator" where
+the app is called 计算器): see ``translated``.
+
 ``close_window`` is the window's own normal close. What the app asks then ("save?") is the user's to answer.
 """
 
@@ -19,8 +22,9 @@ from dataclasses import dataclass
 FIELDS = ("close_app", "only_close")
 CLOSE_APP = {"type": "string", "description":
              "Only when the user now orders one window closed, an app's (\"把计算器关掉\", \"close the calculator\", \"quit Notepad\") "
-             "or a folder's (\"把图片文件夹关了\", \"关掉图片窗口\"), with any kind: that app's or folder's name as this computer "
-             "shows it, in its language. Closing a window alone is no stop of the task: it is a "
+             "or a folder's (\"把图片文件夹关了\", \"关掉图片窗口\"), with any kind: the name as they said it. For an app add "
+             "\" / \" and the same app's own name in the other of English and Chinese (\"Calculator / 计算器\", \"微信 / WeChat\"): "
+             "only a name you are sure of, never another app's. Closing a window alone is no stop of the task: it is a "
              "change while a task runs, else a request. Leave this out when they say not to "
              "close it, ask or talk about closing it, take it back, quote it, or mean what an app does (\"停止播放\"). "
              "Leave it out too when they mean the task itself, even one named after an app (\"结束Excel那个任务\"): that is "
@@ -104,6 +108,20 @@ def asked(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(p for n in names if (p := plain(n)) and p not in _NO_APP))
 
 
+def _script(name: str) -> str:
+    """"zh" or "en" when every letter of the name is of that writing, else ""."""
+    letters = [c for c in name if c.isalpha()]
+    return "" if not letters else "zh" if all("\u4e00" <= c <= "\u9fff" for c in letters) else (
+        "en" if all(c.isascii() for c in letters) else "")
+
+
+def translated(names: tuple[str, ...], ear: tuple[str, ...]) -> str:
+    """The app's name in the other language, as the ear gave it beside the user's own word; "" when it cannot count. In
+    the same writing it never does: the ear then misheard ("计算本") or names something else ("QQ音乐" for QQ)."""
+    own, others = [n for n in ear if n in names], [n for n in ear if n not in names]
+    return others[0] if own and len(others) == 1 and {_script(own[0]), _script(others[0])} == {"zh", "en"} else ""
+
+
 def quits(text: str) -> bool:
     """Whether the order is to quit: on macOS an app whose window is closed still runs, so that is not the same."""
     return _QUITS.search(text) is not None
@@ -111,7 +129,8 @@ def quits(text: str) -> bool:
 
 @dataclass(frozen=True)
 class Found:
-    """What this computer runs by that name. ``MEANT``: by the name the ear gave only, not by the user's own word.
+    """What this computer runs by that name. ``MEANT``: by a name that only the ear gave and that is
+    no translation of the user's own word.
     ``NONE`` only when it was looked for and is not there."""
 
     what: str
@@ -126,7 +145,8 @@ class Found:
         return self.folder or self.app
 
 
-# Runs in the driver. ``names``: the user's words for one window; ``meant``: the name that a model gives it.
+# Runs in the driver. ``names``: the user's words for one window; ``ear``: the names that a model gives it; ``other``: the
+# one of these that is the user's word in the other language.
 _FIND = """import re, time
 def plain(name):
     return ''.join(str(name).casefold().split())
@@ -163,19 +183,13 @@ def folder_names(title, app):
         if ask(title, 0, ctypes.byref(info), ctypes.sizeof(info), 0x200):
             names.insert(0, info.name)
     return names
-def find():
-    said = shown(names)
-    if len(said) > 1:
-        return ('several', '', 0, 0)
-    if said:
-        rows, whole = windows_of(said[0])
-        if len(rows) != 1 or not whole:
-            return ('several', said[0], 0, 0)
-        # File Explorer never runs without the desktop: whether that one window is gone is what counts, as for a folder.
-        return ('one', said[0], rows[0].app_id, rows[0].window_ref, said[0] if said[0] in explorer else '')
-    also = [a for a in shown([meant]) if a not in explorer] if meant else []
-    if also and not any(re.search('文件夹|folder', n) for n in names):  # "微信窗口" is WeChat's, not that of a folder 微信
-        return ('several', '', 0, 0) if len(also) > 1 else ('meant', also[0], 0, 0)
+def only_window(app):
+    rows, whole = windows_of(app)
+    if len(rows) != 1 or not whole:
+        return ('several', app, 0, 0)
+    # File Explorer never runs without the desktop: whether that one window is gone is what counts, as for a folder.
+    return ('one', app, rows[0].app_id, rows[0].window_ref, app if app in explorer else '')
+def folder():
     # A folder's window is File Explorer's. Other apps' titles are not looked at: a web page chooses its own.
     exact, near, unsure = [], False, False
     for app in explorer if folders else ():
@@ -188,18 +202,31 @@ def find():
             near = near or any(f in plain(n) for f in folders for n in shows)  # with other tabs, or a longer name
     if len(exact) == 1 and not unsure:
         return exact[0]
-    if exact or near or unsure:
-        return ('several', '', 0, 0)
-    also = shown([meant]) if meant else []
+    return ('several', '', 0, 0) if exact or near or unsure else None
+def find():
+    said = shown(names)
+    if said:
+        return only_window(said[0]) if len(said) == 1 else ('several', '', 0, 0)
+    also = [a for a in shown(ear) if a not in explorer]
+    if also and not any(re.search('文件夹|folder', n) for n in names):  # "微信窗口" is WeChat's, not that of a folder 微信
+        if len(also) == 1 and also != shown([other] if other else []):
+            return ('meant', also[0], 0, 0)
+        return ('several', '', 0, 0) if len(also) > 1 or folder() else only_window(also[0])
+    if at := folder():
+        return at
+    also = shown(ear)
     return ('several', '', 0, 0) if len(also) > 1 else ('meant', also[0], 0, 0) if also else ('none', '', 0, 0)
 """
 
 
 def find_code(names: tuple[str, ...], meant: str = "") -> str:
-    """Which one window these words name: an app's only window or, when no app has the name, a folder's. Reads names and
+    """Which one window these words name: an app's only window or, when no app has the name, a folder's.
+    ``meant``: what the ear gave as ``close_app``, "Calculator / 计算器". Reads names and
     titles, prints no title but the folder's own, and does nothing to any window."""
     folders = tuple(dict.fromkeys(m[1] for n in names if (m := _FOLDER.fullmatch(n))))
-    return (f"names, folders, meant = {names!r}, {folders + names if folders else ()!r}, {plain(meant)!r}\n{_FIND}"
+    ear = tuple(dict.fromkeys(p for n in unicodedata.normalize("NFKC", meant).split("/") if (p := plain(n))))
+    return (f"names, folders, ear = {names!r}, {folders + names if folders else ()!r}, {ear!r}\n"
+            f"other = {translated(names, ear)!r}\n{_FIND}"
             f"print({MARK!r}, repr(find()))")
 
 
