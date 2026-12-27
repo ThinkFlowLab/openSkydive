@@ -307,6 +307,8 @@ class InstantAgent:
         return await found if inspect.isawaitable(found) else found
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        if self._mode != "act":
+            self._step = shown_step(self._step)
         try:
             return await self._run_steps(on_event, authorize)
         except WindowNotFound as error:
@@ -318,8 +320,6 @@ class InstantAgent:
     async def _run_steps(self, on_event: OnEvent, authorize: Authorize) -> str:
         """The one step, or a look at the window and then the turn of the wheel. A turn that the driver refused is made once more
         after a new look. Outside Act nothing is looked at, and the turn is only shown."""
-        if self._mode != "act":
-            self._step = shown_step(self._step)
         looked_again = False
         while True:
             try:
