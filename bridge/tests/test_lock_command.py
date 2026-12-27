@@ -82,7 +82,7 @@ def test_linux_targets_only_the_calling_session(monkeypatch, locked: bool) -> No
     assert calls == [["loginctl", "lock-session"], *[["loginctl", "show-session", "self", "--property=LockedHint", "--value"]] * 2]
 
 
-@pytest.mark.parametrize("flag,confirmed", [(0, True), (1, False), (-1, False)])
+@pytest.mark.parametrize("flag,confirmed", [(0, True), (1, False)])
 def test_windows_requires_a_reported_lock_after_the_request(monkeypatch, flag: int, confirmed: bool) -> None:
     record = ctypes.create_string_buffer(struct.pack("<I4xIIi", 1, 23, 0, flag))
 
@@ -140,17 +140,20 @@ def test_a_failed_windows_query_is_not_a_lock(monkeypatch) -> None:
         computer_lock._windows_locked()
 
 
-def test_windows_refuses_a_truncated_session_record(monkeypatch) -> None:
-    record = ctypes.create_string_buffer(20)
+@pytest.mark.parametrize("size_bytes,level,flag,reason", [
+    (19, 1, 0, "incomplete"), (20, 7, 0, "unknown"), (20, 1, -1, "unknown"), (20, 1, 2, "unknown"),
+])
+def test_windows_rejects_an_ambiguous_initial_status(monkeypatch, size_bytes: int, level: int, flag: int, reason: str) -> None:
+    record = ctypes.create_string_buffer(struct.pack("<I4xIIi", level, 23, 0, flag))
 
     def query(server, session, kind, output, size):
         ctypes.cast(output, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(record)
-        ctypes.cast(size, ctypes.POINTER(ctypes.c_uint32))[0] = 19
+        ctypes.cast(size, ctypes.POINTER(ctypes.c_uint32))[0] = size_bytes
         return True
 
     api = SimpleNamespace(WTSQuerySessionInformationW=query, WTSFreeMemory=Mock())
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(wtsapi32=api), raising=False)
-    with pytest.raises(OSError, match="incomplete session record"):
+    with pytest.raises(OSError, match=reason):
         computer_lock._windows_locked()
     api.WTSFreeMemory.assert_called_once()
 

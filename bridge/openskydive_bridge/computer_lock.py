@@ -25,7 +25,9 @@ def _windows_locked() -> bool:
         if not record.value or size.value < _INFO.size:
             raise OSError("incomplete session record")
         level, _, _, flags = _INFO.unpack(ctypes.string_at(record.value, _INFO.size))
-        return level == 1 and flags == 0
+        if level != 1 or flags not in {0, 1}:
+            raise OSError("unknown session lock status")
+        return flags == 0
     finally:
         api.WTSFreeMemory(record)
 
