@@ -160,6 +160,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 Windows uses the current system media session through Windows PowerShell. Linux lists media players on the local
 session bus and reads their playback status. The command can ask a player to start, pause or skip a track. The player
 may contact its streaming service. The command does not send song names to a model.
+## Opening folders
+
+On macOS and Linux, a local folder command checks the location of a standard directory under your home folder.
+In Act mode it sends the directory path to Finder or the Linux file manager. The file manager may record the folder in its history.
+The command does not list the files inside the folder.
 
 ## Websites and searches
 

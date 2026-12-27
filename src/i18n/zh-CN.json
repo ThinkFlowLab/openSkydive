@@ -1296,6 +1296,7 @@
       "musicPause": "暂停音乐",
       "musicNext": "下一首",
       "musicPrevious": "上一首",
+      "openFolder": "打开{folder}",
       "openSite": "打开网站",
       "searchSite": "搜索网站",
       "volumeKeys": "音量键",
@@ -1395,6 +1396,7 @@
       "musicPause": "音乐已暂停。",
       "musicNext": "已请求播放下一首。",
       "musicPrevious": "已请求播放上一首。",
+      "folderOpened": "正在打开{folder}。",
       "siteOpened": "正在浏览器中打开 {page}。",
       "siteSearched": "正在浏览器中搜索 {site}。"
     },

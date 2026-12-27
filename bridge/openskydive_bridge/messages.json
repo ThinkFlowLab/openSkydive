@@ -390,6 +390,7 @@
     "musicPause": "Pause the music",
     "musicNext": "Next song",
     "musicPrevious": "Previous song",
+    "openFolder": "Open {folder}",
     "openSite": "Open a website",
     "searchSite": "Search a website",
     "volumeKeys": "the volume keys",
@@ -489,6 +490,7 @@
     "musicPause": "The music is paused.",
     "musicNext": "Requested the next song.",
     "musicPrevious": "Requested the previous song.",
+    "folderOpened": "Opening {folder}.",
     "siteOpened": "Opening {page} in your browser.",
     "siteSearched": "Searching {site} in your browser."
   },

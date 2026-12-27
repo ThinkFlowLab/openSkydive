@@ -10,7 +10,11 @@ FAILS_WITHIN_S = 1.5  # xdg-open ends at once when nothing opens links; where it
 
 def _open_on_linux(address: str) -> bool:
     """xdg-open, watched: ``webbrowser`` says yes before it has failed."""
-    opening = subprocess.Popen(["xdg-open", address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return launch(["xdg-open", address])
+
+
+def launch(command: list[str]) -> bool:
+    opening = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         return opening.wait(FAILS_WITHIN_S) == 0
     except subprocess.TimeoutExpired:

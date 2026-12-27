@@ -19,7 +19,7 @@ from .agent_port import AgentPort, OnEvent
 from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
-from . import close_app
+from . import close_app, open_first
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
@@ -41,6 +41,8 @@ from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands.media import Media
 from .commands.sound import Level, NoSound, Sound
+from .commands.websites import Page
+from .computer_folders import FolderOpener
 from .local_agent import BrowserAgent, CommandPreview, LocalAgent, MediaAgent, SoundAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
@@ -293,6 +295,7 @@ class Session:
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
         self._player: Media | None = None
+        self._open_folder: FolderOpener | None = None
         self._open_page: Callable[[str], bool] | None = None
         self._weather: weather.Weather | None = None
         self._output: Callable[[], Sound] | None = None
@@ -432,7 +435,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._playback):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -526,6 +529,37 @@ class Session:
 
         self._last_without_model = self._last_answered = command.task
         await self._run_local(command, LocalAgent(deliver))
+        return True
+
+    def use_folders(self, opener: FolderOpener | None) -> None:
+        if self._answers:
+            self._open_folder = opener
+
+    async def _folder(self, command: Command) -> bool:
+        opener = self._open_folder
+        if opener is None or not self._remote_request_allowed(command):
+            return False
+        key = open_first.known_folder(command.text)
+        if key is None:
+            return False
+        place = open_first.PLACES[key]
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        title = Message("step.openFolder", folder=place.english)
+        result = Message("done.folderOpened", folder=place.english)
+        if chinese:
+            title, result = title.worded(f"打开{place.chinese}"), result.worded(f"正在打开{place.chinese}。")
+        destination = Page(key, title, result, chinese)
+
+        def allowed() -> bool:
+            return self._instant_agent is agent and self._running() and self._local_change_allowed() and self._arbiter.free
+
+        def dispatch(name: str) -> bool:
+            epoch = self._arbiter.epoch
+            return opener(name, lambda: allowed() and self._arbiter.epoch == epoch)
+
+        agent = BrowserAgent(destination, dispatch, allowed, self._preview())
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, agent)
         return True
 
     def use_output(self, output: Callable[[], Sound] | None) -> None:

@@ -286,6 +286,11 @@ It goes through the same safety gate, Private mode, Pause and **Esc Esc** as eve
 
 ## Instant commands (no model call)
 
+On macOS and Linux, say `open Downloads`, `open the Pictures folder` or `打开文档文件夹`.
+Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. On macOS, Videos opens Movies.
+Linux needs `xdg-user-dir` and `xdg-open`. The local command skips symbolic links and locations outside your home folder.
+Guide and Dry run preview the command without opening a folder.
+
 These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 
 - **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first), `reopen the closed tab`,
