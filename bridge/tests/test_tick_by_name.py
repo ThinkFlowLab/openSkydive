@@ -1,7 +1,7 @@
 """Ticking a box and going to a browser tab by name: only when it is not so already, and called done only once the app shows it."""
 
 import pytest
-from tests.test_press_by_name import TREES, Shop, _on_a_mac, said  # noqa: F401 - the fixture runs for each test here
+from tests.test_press_by_name import TREES, Shop, _on_a_mac, said, tree  # noqa: F401 - the fixture runs for each test here
 
 import openskydive_bridge.session as session_mod
 from openskydive_bridge.controls import checkbox, titled
@@ -357,3 +357,31 @@ async def test_real_group_captions_can_also_be_role_names(caption: str, extra: t
 async def test_an_overlapping_range_prevents_a_conflicting_click(span: str) -> None:
     desktop = Shop("Elements [button]:", "\t4 Bills", "\t5 Help", "\t6 Stuff", f"Elements [alert]: {span}")
     assert (await said("click Bills", desktop))[2] and not desktop.pressed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,off,on", [
+    ("Rush", ("4 [x] checkbox Rush", "4 [ ] checkbox Rush", "4 [ ] check box Rush", "4 checkbox (off) Rush", "4 check box (off) Rush"),
+     ("4 [ ] checkbox Rush", "4 [x] checkbox Rush", "4 [x] check box Rush", "4 checkbox (on) Rush", "4 check box (on) Rush")),
+    ("Delete all", ("4 [ ] checkbox Delete all", "4 [ ] checkbox Delete all, Help: text", "4 [x] checkbox Delete all"),
+     ("4 [x] checkbox Delete all", "4 [x] checkbox Delete all, Help: text", "4 [ ] checkbox Delete all")),
+])
+@pytest.mark.parametrize("stage", [1, 2, 4])
+async def test_a_label_limit_cannot_hide_a_contradictory_value(name: str, off: tuple[str, ...], on: tuple[str, ...], stage: int) -> None:
+    initial = (f"4 [ ] checkbox {name}",)
+    if stage == 1:
+        assert checkbox(tree(*off), name, None) is None
+        assert checkbox(tree(*on), name, None) is None
+        return
+    desktop = Shop(*initial, then={stage: ("\n".join(on),) if stage == 4 else off})
+    summary, _, _ = await said(f"tick {name}", desktop, allow=True if name == "Delete all" else None)
+    if stage == 2:
+        assert summary.startswith("Not run:") and not desktop.pressed
+    else:
+        assert desktop.pressed == [4] and "could not see a change" in summary
+
+
+@pytest.mark.parametrize("detail", [("7 text A", "7 text B"), ("7 text A", "7 text B", "7 text C", "7 text D")])
+def test_unrelated_descriptions_cannot_conceal_a_second_box(detail: tuple[str, ...]) -> None:
+    shown = tree("4 [ ] checkbox Rush", "7 [x] checkbox Rush", "7 icon Delete", *detail)
+    assert checkbox(shown, "Rush", None) is None

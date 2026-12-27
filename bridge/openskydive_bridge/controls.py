@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 
-from .element_labels import MAX_LABEL, own_words, tree_labels
+from .element_labels import MAX_LABEL, labels_at_capacity, own_words, tree_labels
 from .plan_steps import unusable, window_state
 from .tree_lines import alike_on, elements_on, starts_with_number
 
@@ -166,6 +166,8 @@ def controls(tree: str) -> Iterator[Control]:
         return
     result = []
     for number, lines in labels.items():
+        if number not in single and labels_at_capacity(lines):
+            return
         row = _reported(number, lines, number in single)
         if row is None:
             return
