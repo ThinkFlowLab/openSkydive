@@ -145,6 +145,7 @@ def test_every_way_to_scroll_is_tried_with_each_control_in_use():
         steps = scrolling(platform)
         tried = {(match(step.words).action, step.keyboard_in) for step in steps if step.keyboard_in}
         assert tried >= {(action, control) for action in ("scroll_down", "scroll_up_little", "scroll_top", "scroll_bottom") for control in HOLDERS}
+        assert ("scroll_down", "number at right") in tried
         assert {action for action, _ in tried} == {action for action in commands.ALL if action.startswith("scroll_")}
         assert (steps[0].words, steps[-1].words) == ("tab 2", "tab 1") and "page" in {step.keyboard_in for step in steps}
 

@@ -51,7 +51,8 @@ function give(title) {
   (area.hidden ? document.documentElement : area).scrollTop = 1500;
   document.activeElement.blur();
   const page = ['page', 'a very long page', 'the page beside a strip', 'a page to write in'].includes(title);
-  const holder = page ? document.body : named(title.replace(' beside a strip', ''));
+  named('number').style.left = title === 'number at right' ? 'calc(100% - 150px)' : '50%';
+  const holder = page ? document.body : named(title.replace(' beside a strip', '').replace(' at right', ''));
   holder?.focus({preventScroll: true});
   if (!page && !strip.hidden) held.append(holder);
   holder?.focus({preventScroll: true});
