@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from .element_labels import MAX_LABEL, own_words, tree_labels
 from .plan_steps import unusable, window_state
-from .tree_lines import elements_on, starts_with_number
+from .tree_lines import alike_on, elements_on, starts_with_number
 
 PRESSED = {
     "button": ("button", "push button", "pop up button", "pop-up button", "menu button", "toggle button", "split button", "按钮"),
@@ -125,15 +125,31 @@ def _name(rest: str) -> str:
     return (rest[:field.start()] if field else rest).strip()
 
 
-def _reported(number: int, labels: list[str]) -> Control | None:
+def _single_rows(tree: str, numbers: set[int]) -> set[int]:
+    """A heading can supply an extra role for one row. Separate rows must agree."""
+    seen: set[int] = set()
+    for line in tree.splitlines():
+        content = line.lstrip("+~ \t")
+        if alike_on(content):
+            return set()
+        for item in elements_on(content):
+            if item.number in seen:
+                numbers.discard(item.number)
+            elif item.number in numbers:
+                seen.add(item.number)
+    return numbers & seen
+
+
+def _reported(number: int, labels: list[str], single: bool) -> Control | None:
     rows = []
     for label in labels:
         row = _control(number, label)
         if row is None:
             return None
         rows.append(row)
-    if any(row.kind in LIKE["checkbox"] for row in rows) and len(set(rows)) > 1:
-        return None
+    if any(row.kind in PRESSED for row in rows):
+        reports = {row for row in rows if not single or row.kind != "other"}
+        return reports.pop() if len(reports) == 1 else None
     return min(rows, key=lambda row: row.kind == "other", default=None)
 
 
@@ -144,8 +160,11 @@ def controls(tree: str) -> Iterator[Control]:
         if " | " in line and any(" | " in token[0] for token in _QUOTED.finditer(line)):
             return
     result = []
-    for number, lines in tree_labels(tree).items():
-        row = _reported(number, lines)
+    labels = tree_labels(tree)
+    multiple = {number for number, lines in labels.items() if len(lines) > 1}
+    single = _single_rows(tree, multiple) if multiple else set()
+    for number, lines in labels.items():
+        row = _reported(number, lines, number in single)
         if row is None:
             return
         result.append(row)

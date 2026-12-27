@@ -304,3 +304,42 @@ async def test_an_uncertain_value_prevents_a_click(lines: tuple[str, ...]) -> No
 async def test_consistent_rows_can_identify_one_box() -> None:
     desktop = Shop("4 [ ] checkbox Rush", "4 check box (off) Rush", then={4: ("4 [x] checkbox Rush",)})
     assert not (await said("tick rush", desktop))[2] and desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second", ["(*) tab (selected) News", "button News", "(*) tab (selected) Bills", "link Bills"])
+async def test_an_inconsistent_tab_number_never_receives_a_click(second: str) -> None:
+    strip = ("Region: 3 tab group", "\t4 ( ) tab Bills")
+    desktop = Shop(*strip, f"\t4 {second}")
+    assert (await said("go to the bills tab", desktop, front=lambda: CHROME_FRONT))[2] and not desktop.pressed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second", ["( ) tab News", "button News", "( ) tab Bills", "(*) tab (selected) Bills"])
+async def test_repeated_tabs_must_agree_before_verification(second: str) -> None:
+    first = "4 (*) tab (selected) Bills"
+    desktop = Shop("Region: 3 tab group", "\t4 ( ) tab Bills", "\t4 ( ) tab Bills", then={4: (first + "\n4 " + second,)})
+    summary, _, model = await said("go to the bills tab", desktop, front=lambda: CHROME_FRONT)
+    assert not model and desktop.pressed == [4]
+    assert summary.startswith("Switched") == (second == "(*) tab (selected) Bills")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["button", "link", "radio button"])
+async def test_a_reused_control_number_cannot_hide_a_different_target(role: str) -> None:
+    desktop = Shop(f"4 {role} Bills", f"4 {role} News")
+    assert (await said("click Bills", desktop))[2] and not desktop.pressed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["secure text field", "text", "custom", "custom button", "menu item"])
+async def test_another_role_with_the_same_number_blocks_a_click(role: str) -> None:
+    desktop = Shop("4 button Bills", f"4 {role} Bills")
+    assert (await said("click Bills", desktop))[2] and not desktop.pressed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", ["Buttons [button]: 4 Bills", "Shelf [upper]: 4 button Bills"])
+async def test_a_heading_can_supply_a_second_description_for_one_row(line: str) -> None:
+    desktop = Shop(line)
+    assert not (await said("click Bills", desktop))[2] and desktop.pressed == [4]
