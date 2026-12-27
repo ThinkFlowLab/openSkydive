@@ -416,6 +416,8 @@ def test_missing_edge_stops_the_run_before_opening_a_different_browser(monkeypat
 
 
 @pytest.mark.parametrize("reply,visible", [("Three - Microsoft Edge\r\n", True), ("", False), ("Other - Microsoft Edge", False),
+                                              ("Three and 2 more pages - Profile 1 - Microsoft Edge", True), ("Other and 2 more pages - Edge", False),
+                                              ("Three and 1 more page - Edge", True), ("Three and more pages - Edge", False),
                                               ("Three more - Microsoft Edge", False), ("Three\nOther", False)])
 def test_edge_panel_probe_uses_the_test_browser_process(monkeypatch, reply: str, visible: bool) -> None:
     chrome = FakeChrome()
