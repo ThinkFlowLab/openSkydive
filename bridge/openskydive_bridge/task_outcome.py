@@ -627,10 +627,10 @@ class TaskOutcome:
         asked = Message("ask.named", action=actions, step=title)
         return asked.worded(f"{'和'.join(_NAMES[a] for a in self.asking)} （{title}）") if self.chinese else asked
 
-    def refusal(self, code: str, labels: str, title: str = "") -> str | None:
+    def refusal(self, code: str, labels: str, title: str = "", newest: str | None = None) -> str | None:
         self.asking = []
         if len(code) <= 16000 and is_input(code):
-            self._cancelled = _CANCELS.search(f"{labels}\n{code}") is not None
+            self._cancelled = _CANCELS.search(f"{labels if newest is None else newest}\n{code}") is not None
         if len(code) > 16000 or not (self.restricted or self.save_requested or self.boxes
                                      or self.digits or self.equals or self.operators or self.captions):
             return None

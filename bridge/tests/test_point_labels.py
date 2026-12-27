@@ -522,7 +522,8 @@ def steps_at(*titles, places=((100, 100), (618, 356))):
     (UNSAVED, "Click Saved items", ("ran", 1)), (UNSAVED, "Click Save as type", ("ran", 1)),
     (UNSAVED, act(20, "click", app=2, title="Right-click Save", at=[618, 356], right=True), ("ran", 1)),
     (UNSAVED, steps_at("Click the name field", "Click Save draft"), ("refused", 0)), (EDITED, steps_at("Click Save", "Click the name field"), ("asked", 0)),
-    (UNSAVED, steps_at("Click Save", "Click Verified", places=((618, 356), (618, 356))), ("refused", 0))])
+    (UNSAVED, steps_at("Click Save", "Click Verified", places=((618, 356), (618, 356))), ("refused", 0)),
+    (UNSAVED, steps_at("Click Verified", "Click Save", places=((618, 356), (618, 356))), ("refused", 0))])
 async def test_a_live_click_at_a_point_is_judged_as_the_listed_button_its_title_names(request_, step, found, tasks):
     assert await clicked_at_points(request_, step, tasks=tasks) == found
 
@@ -530,6 +531,13 @@ async def test_a_live_click_at_a_point_is_judged_as_the_listed_button_its_title_
 @pytest.mark.parametrize("title, found", [("勾选 Verified", ("refused", 0)), ("勾选 Urgent", ("ran", 1))])
 async def test_a_live_click_at_the_point_of_a_box_that_is_ticked_already_is_refused(title, found):
     assert await clicked_at_points("勾选“Verified”，勾选“Urgent”", title) == found
+
+
+@pytest.mark.parametrize("title, found", [("Click Save draft", ("refused", 0)), ("Click Save file", ("ran", 1))])
+async def test_a_new_task_judges_a_point_by_the_part_of_a_long_list_that_the_last_one_was_given(monkeypatch, title, found):
+    many = tuple(f"text Row number {n} with some more words in it to make it long" for n in range(1500))
+    monkeypatch.setattr(Listed, "rows", ("button Save draft", *many, "button Save draft", "button Save file"))
+    assert await clicked_at_points(UNSAVED, title, tasks=2) == found
 
 
 async def test_the_next_click_at_the_same_point_is_judged_by_its_own_title():
