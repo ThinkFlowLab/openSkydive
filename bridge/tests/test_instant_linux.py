@@ -421,6 +421,9 @@ def test_linux_checks_input_in_additional_headings(heading: str) -> None:
     ('Say "okay"', '"Say \\"okay\\""', True),
     ("New\u2028Page", '"New\\u2028Page"', True),
     ("First, Other", '"First, Other"', True),
+    ("新标签页 😀 - Google Chrome", "新标签页 😀 - Google Chrome", True),
+    ("𠮷, 新", '"𠮷, 新"', True),
+    ("Docs 🛠", "Docs 🧭", False),
     ("网页, 一", '"网页, 一"', True),
 ])
 def test_linux_root_name_is_separate_from_driver_fields(title: str, caption: str, send: bool) -> None:
@@ -431,3 +434,30 @@ def test_linux_root_name_is_separate_from_driver_fields(title: str, caption: str
     step = plan("close this tab", target=replace(CHROME, title=title), scope=EveryApp(), platform="linux")
     exec(step.code, {"computer": SimpleNamespace(app=lambda name: app)})
     assert app.sent == ([("ctrl+w", 3)] if send else [])
+
+
+def test_linux_keeps_the_program_name_during_the_accessible_lookup() -> None:
+    program = "Google-chrome-𠮷"
+    app = LinuxApp([HI], [OTHER], 0)
+    names = {program: LinuxApp(None, None, 0), "Google Chrome 𠮷": app}
+    step = plan("next tab", target=replace(CHROME, program=program), scope=EveryApp(), platform="linux")
+    assert step is not None
+    exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app=names.__getitem__)})
+    assert app.sent == [("ctrl+tab", 0)]
+
+
+@pytest.mark.parametrize("title", ["😀 – Mail - Google Chrome", "𠮷 Mail"])
+@pytest.mark.parametrize("words", ["paste", "next tab"])
+def test_linux_refuses_a_duplicate_unicode_window_title(title: str, words: str) -> None:
+    class Duplicates(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text=(
+                f'Reported input window: unknown\nWindow 1: "{title}" (not expanded); window=1\n'
+                f"Tree: full\nWindow 0: (current); window=0\n"
+                f"0 window {title}, Value: ￼, Secondary Actions: doDefault, showContextMenu"
+            ))
+    app = Duplicates([title, title], [title, title], 0)
+    step = plan(words, target=replace(CHROME, title=title), scope=EveryApp(), platform="linux")
+    assert step is not None
+    exec(step.code, {"computer": SimpleNamespace(app=lambda name: app)})
+    assert not app.sent

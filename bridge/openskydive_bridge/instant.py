@@ -723,7 +723,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "import re",
         "import time",
         f"wanted = {json.dumps(json.dumps(title, ensure_ascii=False), ensure_ascii=False)}",
-        f"app = computer.app({json.dumps(target.program)})",
+        f"app = computer.app({json.dumps(target.program, ensure_ascii=False)})",
         "def windows():",
         "    try:",
         "        lines = app.read(view='tree', full=True).text.split(chr(10))",
@@ -757,7 +757,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "        if body and body[0] in ('Index is 0-based.', 'Index is 0-based. Row/Column are 1-based.'):",
         "            body = body[1:]",
         "        first = next((line for line in body if line.strip()), '')",
-        f"        if re.match({json.dumps(root)}, first):",
+        f"        if re.match({json.dumps(root, ensure_ascii=False)}, first):",
         "            matched[int(hidden[0][1])] = True",
         "        elif (reports == ['unknown'] and hidden[0][2] == '(current); window=' + hidden[0][1]",
         "              and re.fullmatch(r'[0-9]+ window [^(),…\\s][^,…]*, Value: ￼, Secondary Actions: .+', first)):",
@@ -775,7 +775,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "    return matched, active",
         "t0 = time.perf_counter()",
         "before, active = windows()",
-        *(["if before == {}:", f"    app = computer.app({json.dumps(accessible)})", "    before, active = windows()"]
+        *(["if before == {}:", f"    app = computer.app({json.dumps(accessible, ensure_ascii=False)})", "    before, active = windows()"]
           if accessible != target.program else []),
         "def matching(rows):",
         "    return [ref for ref, same in (rows or {}).items() if same]",
