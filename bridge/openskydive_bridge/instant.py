@@ -615,6 +615,8 @@ def _private_directory(app_name: str, title: str | None, single: bool) -> list[s
         "flags = {i: text.rsplit('\"', 1)[-1] for i, text in headers.items()}",
         "active = {i for i, detail in flags.items() if 'current' in detail or 'reports input' in detail}",
         "reports = [line.partition(': ')[2] for line in lines if line.startswith('Reported input window:')]",
+        "focus = 'Reported AX focus in window '",
+        "reports.extend(line[len(focus):].partition(' ')[0] for line in lines if line.startswith(focus))",
         f"mine = [i for i, text in headers.items() if text.startswith(expected) or ({single} and not expected and len(rows) == 1)]",
         "if (len(mine) != 1 or len(headers) != len(rows) or active.difference(mine) or 'Directory partial:' in obs.text",
         "        or any(ref not in ('unknown', str(mine[0])) for ref in reports)):",

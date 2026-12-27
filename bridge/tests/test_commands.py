@@ -467,7 +467,8 @@ def test_private_shortcut_reads_the_window_around_the_focused_field():
     tree = fixture.read_text(encoding="utf-8")
     target = Target("Google Chrome", 7, title="Planner test page", visible_count=1)
     direct = 'Window 0, App: "Google Chrome"\nTree: full\n' + tree[tree.index("AX: collected;"):]
-    for observed in (tree, direct):
+    quoted = direct.replace('Window 0, App:', 'Window 0: "Planner test page", App:')
+    for observed in (tree, direct, quoted):
         assert private_keys(observed, target, "zoom in") == [("cmd+=", 0)]
         wrong = observed.replace("focus in window 0", "focus in window 1")
         assert private_keys(wrong, target, "zoom in") == []
