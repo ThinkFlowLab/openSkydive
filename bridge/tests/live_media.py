@@ -60,7 +60,7 @@ def check(browser: Browser, playing: bool, track: int) -> None:
 
 @pytest.mark.asyncio
 async def test_hosted_playback() -> None:
-    if os.getenv("OSD_OUTPUT_TEST_RUNNER") != "github-hosted" or os.getenv("GITHUB_ACTIONS") != "true":
+    if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_ACTIONS") != "true":
         raise RuntimeError("Requires a GitHub hosted runner")
     player = computer_media(sys.platform)
     assert player is not None

@@ -89,8 +89,6 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
-    env:
-      OSD_OUTPUT_TEST_RUNNER: ${{ runner.environment }}
     defaults:
       run:
         working-directory: bridge

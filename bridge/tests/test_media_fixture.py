@@ -8,7 +8,7 @@ from tests import live_media
 @pytest.mark.asyncio
 @pytest.mark.parametrize("runner,actions", [("self-hosted", "true"), ("github-hosted", ""), ("", "true")])
 async def test_media_test_refuses_other_computers(monkeypatch, runner: str, actions: str) -> None:
-    monkeypatch.setenv("OSD_OUTPUT_TEST_RUNNER", runner)
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", runner)
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     monkeypatch.setattr(live_media, "Browser", lambda *args: pytest.fail("opened a browser"))
     with pytest.raises(RuntimeError, match="hosted"):
