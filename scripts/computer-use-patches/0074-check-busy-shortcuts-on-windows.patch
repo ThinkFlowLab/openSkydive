@@ -1,47 +1,98 @@
-What: check Ctrl+F8 in a Windows app with a responsive or blocked message loop.
-Default behaviour changed: no. The test pauses only its own window.
+What: ask the target window to respond before posting a shortcut with temporary modifiers.
+Default behaviour changed: yes. Refuse an unresponsive window before posting. Report uncertainty if it stops answering after the post.
 Systems: Windows.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (this commit lacks DirectedInputClient and DirectedPair)
 Upstream: TODO
-Remove when: the driver tests shortcut delivery to a busy window.
-Test: tests/manual/windows_keyboard_handoff.py
+Remove when: the driver checks the window before posting shortcuts.
+Test: tests/manual/windows_keyboard_handoff.py OUTPUT --shortcuts
 
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 1cd31b4..03c946b 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -555,4 +555,6 @@ namespace ComputerUse.Windows
+         }
+
++        bool PostsShortcut { get { return accelerator && modifiers != 0 && !Pasting; } }
++
+         void Key(bool release, int timeout)
+         {
+@@ -562,5 +564,5 @@ namespace ComputerUse.Windows
+             {
+                 ModifierDelivery = "SetKeyboardState";
+-                AcceleratorPosted = accelerator && !Pasting;
++                AcceleratorPosted = PostsShortcut;
+             }
+             if (!queued && !AcceleratorPosted)
+@@ -574,10 +576,9 @@ namespace ComputerUse.Windows
+             else if (AcceleratorPosted)
+             {
+-                // TranslateAccelerator runs in the application's message
+-                // loop. Keep the projected modifiers across a pump turn.
+-                // A returned WM_NULL does not prove command consumption.
++                // A WM_NULL reply proves responsiveness, not consumption of the posted key.
+                 int wait = Math.Min(timeout, release ? 12 : 38);
+                 if (wait > 0) Thread.Sleep(wait);
+-                Responsive(original, Math.Min(30, timeout - wait));
++                if (!Responsive(original, Math.Min(30, timeout - wait)))
++                    throw new Failure("execution_unknown", "the window stopped answering after a shortcut was posted; do not replay");
+             }
+         }
+@@ -879,4 +880,10 @@ namespace ComputerUse.Windows
+             {
+                 if (Document && first) activation.Check();
++                if (first && PostsShortcut)
++                {
++                    if (!Responsive(original, limit.Remaining(NativeDragSession.Uptime, timeout)))
++                        throw new DirectedNotSent("input_unavailable", "the window did not answer; the shortcut was not sent");
++                    Validate();
++                }
+                 if (first && queued)
+                 {
 diff --git a/tests/manual/fixtures/KeyboardFocusHandoff.cs b/tests/manual/fixtures/KeyboardFocusHandoff.cs
-index e872336..29600c1 100644
+index e872336..6e1c353 100644
 --- a/tests/manual/fixtures/KeyboardFocusHandoff.cs
 +++ b/tests/manual/fixtures/KeyboardFocusHandoff.cs
-@@ -114,7 +114,66 @@ namespace ComputerUse.Windows
+@@ -114,7 +114,81 @@ namespace ComputerUse.Windows
          }
 
 +        static object Shortcuts(DirectedInputChannel pairs)
 +        {
 +            var target = new NativeReadStore().RetainWindow(handle, R(), false).Native;
-+            Shortcut(pairs, target, false);
-+            Shortcut(pairs, target, true);
++            foreach (var key in new[] { Key.F8, Key.F9 })
++            {
++                Shortcut(pairs, target, key, Stall.None);
++                Shortcut(pairs, target, key, Stall.Before);
++                Shortcut(pairs, target, key, Stall.During);
++            }
 +            return "checked";
 +        }
 +
-+        static void Shortcut(DirectedInputChannel pairs, Window target, bool busy)
++        enum Stall { None, Before, During }
++
++        static void Shortcut(DirectedInputChannel pairs, Window target, Key key, Stall stall)
 +        {
-+            Console.WriteLine("Ctrl+F8 busy={0}", busy);
++            Console.WriteLine("Ctrl+{0} stall={1}", key, stall);
 +            Focus(original);
++            var entered = new ManualResetEventSlim();
++            var resume = new ManualResetEventSlim();
++            bool refused = false, timedOut = false, uncertain = false;
 +            int whole = 0, plain = 0;
 +            KeyEventHandler record = (sender, e) => {
-+                if (e.Key != Key.F8) return;
++                if (e.Key != key) return;
 +                if (Keyboard.Modifiers == ModifierKeys.Control) whole++;
 +                else plain++;
 +                e.Handled = true;
++                if (stall == Stall.During) timedOut = !resume.Wait(5000);
 +            };
 +            window.Dispatcher.Invoke(new Action(() => window.PreviewKeyDown += record));
 +            var input = new DirectedInputClient(pairs.Call, null, target, target);
-+            var entered = new ManualResetEventSlim();
-+            var resume = new ManualResetEventSlim();
-+            bool refused = false, timedOut = false;
-+            input.Keyboard(new NativeWindowKey { Code = 0x77, Data = 0x420001, Modifiers = QueueModifiers.Control, Accelerator = true }, R());
++            input.Keyboard(new NativeWindowKey { Code = (ushort)KeyInterop.VirtualKeyFromKey(key),
++                Data = key == Key.F8 ? 0x420001 : 0x430001, Modifiers = QueueModifiers.Control, Accelerator = true }, R());
 +            try
 +            {
-+                if (busy)
++                if (stall == Stall.Before)
 +                {
 +                    window.Dispatcher.BeginInvoke(new Action(() => {
 +                        entered.Set();
@@ -55,7 +106,12 @@ index e872336..29600c1 100644
 +                    if (error.Code != "input_unavailable") throw;
 +                    refused = true;
 +                }
-+                if (!refused) input.Up(500, R());
++                catch (Failure error)
++                {
++                    if (error.Code != "execution_unknown") throw;
++                    uncertain = true;
++                }
++                if (!refused && !uncertain) input.Up(500, R());
 +            }
 +            finally
 +            {
@@ -67,8 +123,10 @@ index e872336..29600c1 100644
 +                resume.Dispose();
 +            }
 +            if (timedOut) throw new TimeoutException("The shortcut probe stalled");
-+            if (plain != 0 || refused != busy || whole != (busy ? 0 : 1))
-+                throw new Exception(String.Format("busy={0}, refused={1}, Ctrl+F8={2}, plain F8={3}", busy, refused, whole, plain));
++            Console.WriteLine("refused={0}, uncertain={1}, whole={2}, plain={3}", refused, uncertain, whole, plain);
++            if (plain != 0 || refused != (stall == Stall.Before) || uncertain != (stall == Stall.During) ||
++                whole != (stall == Stall.Before ? 0 : 1))
++                throw new Exception("Unexpected shortcut delivery");
 +        }
 +
          [STAThread]
@@ -78,14 +136,14 @@ index e872336..29600c1 100644
 +            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
              // The paired owner authenticates the executable as well as the
              // process. Run the same owner entry point from this test binary.
-@@ -123,6 +182,4 @@ namespace ComputerUse.Windows
+@@ -123,6 +197,4 @@ namespace ComputerUse.Windows
                  try
                  {
 -                    Console.InputEncoding = new System.Text.UTF8Encoding(false);
 -                    Console.OutputEncoding = new System.Text.UTF8Encoding(false);
                      Native.Initialize(false, true);
                      return new DirectedInputHost().Run(Int32.Parse(args[1]));
-@@ -134,7 +191,10 @@ namespace ComputerUse.Windows
+@@ -134,7 +206,10 @@ namespace ComputerUse.Windows
                  }
              }
 +            Console.WriteLine("Starting the keyboard test");
@@ -96,13 +154,13 @@ index e872336..29600c1 100644
 +            app.DispatcherUnhandledException += (sender, e) => Console.Error.WriteLine(e.Exception);
              original = new TextBox {Text = "A"};
              neighbor = new TextBox {Text = "B"};
-@@ -147,4 +207,5 @@ namespace ComputerUse.Windows
+@@ -147,4 +222,5 @@ namespace ComputerUse.Windows
                  Width = 450, Height = 120, Content = panel };
              window.ContentRendered += delegate {
 +                Console.WriteLine("The test window opened");
                  handle = new WindowInteropHelper(window).Handle;
                  window.Activate();
-@@ -154,7 +215,9 @@ namespace ComputerUse.Windows
+@@ -154,7 +230,9 @@ namespace ComputerUse.Windows
                              Native.Foreground(new NativeReadStore().RetainWindow(handle, R(), false).Native, true, R(), true);
                          object evidence;
 -                        using (var pairs = new DirectedInputChannel()) evidence = Run(pairs);

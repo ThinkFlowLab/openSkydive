@@ -192,6 +192,8 @@ Each patch's note says what it does in full. In short:
   the Linux driver commit.
 - `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows.patch` gives a browser time to read a Windows
   paste when the clipboard started empty. A newer copy ends the wait.
+- `0074-check-busy-shortcuts-on-windows.patch` checks the receiving window before posting a Windows shortcut.
+  If the window stops responding after the post, the driver reports that delivery is uncertain.
 
 ## Adding a patch
 
