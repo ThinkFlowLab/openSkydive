@@ -297,7 +297,12 @@ WIN_DISPLAY = re.compile(r'(?:Display is |Result, Value: ")((?:[^\n,"]|,(?=\d))*
 def calc_display(tree: str) -> str | None:
     if WINDOWS:
         found = WIN_DISPLAY.findall(tree)
-        return found[-1].strip().replace(",", "").replace("\u202d", "").replace("\u202c", "") if found else None
+        if not found:
+            return None
+        value = found[-1].strip().replace("\u202d", "").replace("\u202c", "")
+        if "," in value and not re.fullmatch(r"\d{1,3}(?:,\d{3})+", value):
+            return None
+        return value.replace(",", "")
     found = [quoted or bare.strip() for quoted, bare in ENTRY.findall(tree)]
     return found[-1] if found else None
 

@@ -73,6 +73,8 @@ def units() -> None:
             check(f"modern result {value}", dp.calc_display(f"3 text Display is {value}") == value)
         check("grouped classic display", dp.calc_display('6 text Result, Value: "3,964 "') == "3964")
         check("grouped modern display", dp.calc_display('Display is 3,964, Click: deferred') == "3964")
+        check("decimal comma", dp.calc_display("Display is 8,4") is None)
+        check("classic decimal comma", dp.calc_display('6 text Result, Value: "39,64 "') is None)
         check("latest display", dp.calc_display("Display is 0\nDisplay is 84") == "84")
         check("ignore history", dp.calc_display("4 text Running History\n7 text 84") is None)
         for name in ("Calculator", "win32calc"):
