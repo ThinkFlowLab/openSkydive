@@ -258,3 +258,10 @@ def test_a_child_flag_cannot_exclude_a_competing_control(caption: str, child: st
     candidate = f"1 link {caption} [{child}]"
     assert named(tree(candidate), caption.strip('"'), None) is None
     assert named(tree(candidate, f"2 link {caption}"), caption.strip('"'), None) is None
+
+
+@pytest.mark.parametrize("role, title", [("button", "Save"), ("link", '"Save"'), ("tab item (selectable)", "Save - Memory usage - 33.1 MB")])
+@pytest.mark.parametrize("child", ["static text: 3", "文本: 3", "3 static text U+200B"])
+def test_inline_references_cannot_hide_a_duplicate(role: str, title: str, child: str) -> None:
+    candidate = f"1 {role} {title} [{child}]"
+    assert named(tree(candidate, f"2 {role} Save"), "Save", None) is None

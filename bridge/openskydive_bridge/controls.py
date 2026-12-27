@@ -80,10 +80,10 @@ def _control(number: int, words: str) -> Control | None:
         return None
     on = "on" in flags if flags else None
     rest = line["name"] or ""
-    kind, name = KINDS.get(line["role"].casefold(), "other"), _name(rest)
+    kind = KINDS.get(line["role"].casefold(), "other")
     fields = _fields(rest)
     blocked = _UNAVAILABLE.search(fields)
-    return Control(number, kind, _MEMORY.sub("", name) if kind == "tab" else name, not (states & _OFF or blocked), on, "selected" in states,
+    return Control(number, kind, _caption(kind, rest), not (states & _OFF or blocked), on, "selected" in states,
                    kind == "link" and _JUMPS.search(fields) is not None)
 
 
@@ -99,6 +99,11 @@ def _fields(rest: str) -> str:
     if start := _ATTRIBUTES.search(fields):
         return fields[:start.start()] + own_words(fields[start.start():])
     return fields
+
+
+def _caption(kind: str, rest: str) -> str:
+    name = _name(rest)
+    return _MEMORY.sub("", name) if kind == "tab" else name
 
 
 def _name(rest: str) -> str:
@@ -144,15 +149,20 @@ def _nowhere(tree: str, number: int) -> bool:
     return any(int(first) <= number <= int(last or first) for group in _NOWHERE.findall(tree) for first, last in _SPAN.findall(group))
 
 
+def _parents(control: Control) -> Iterator[Control]:
+    # An unavailable click may belong to a child. The parent still competes.
+    for marker in re.finditer(r" \[", control.name):
+        yield replace(control, name=_caption(control.kind, control.name[:marker.start()]), enabled=True)
+
+
 def _the_one(tree: str, matches: Callable[[Control], bool]) -> Control | None:
     found = []
     for control in controls(tree):
-        prefix = own_words(control.name)
-        if prefix == control.name:
-            if matches(control):
-                found.append(control)
-        elif matches(control) or matches(replace(control, name=_name(prefix), enabled=True)):
-            return None  # An unavailable click may belong to the child. The parent still competes.
+        if " [" in control.name:
+            if matches(control) or any(matches(parent) for parent in _parents(control)):
+                return None
+        elif matches(control):
+            found.append(control)
     if len(found) != 1 or found[0].kind not in PRESSED:
         return None
     return found[0] if _located(tree, found[0]) else None
