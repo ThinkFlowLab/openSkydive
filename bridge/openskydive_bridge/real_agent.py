@@ -19,6 +19,7 @@ from .code_check import KNOWN, check
 from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Aim, Bindings, resolve
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
+from .driver_connection import FORGET, RESET_TOOL, kept
 from .driver_options import background_input
 from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ,
                         WINDOW_FOR_KEYS, IdLedger, names_a_window, one_app, plan_app, shows_window)
@@ -53,8 +54,6 @@ from .undo_recording import Recording
 GATED_TOOL = "computer_use"
 MAX_NUMBERS = 100_000  # element numbers of one driver session, about 20 MB (400,000 took 80 MB): the next task gets a new one
 DENIED = "permission denied"  # the macOS helper's error ends so: "screen recording permission denied"
-FORGET = "_forget"  # the argument of a computer_use call with no code that tells the driver what to forget (its patch 0057)
-RESET_TOOL = "computer_use_reset"  # the driver's own tool: kills the worker running code
 KEYLESS = "not-needed"
 NOT_INSTALLED = Message("failed.notInstalled")
 # With no outputs of its own, openJiuwen's records reach only the root logger and the scrubbed stderr.
@@ -434,7 +433,7 @@ class RealAgent:
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
         driver_patches.require()
-        return McpConnection(self._config().mcp_config())
+        return kept(McpConnection(self._config().mcp_config()))
 
     async def _start_early(self, early: concurrent.futures.Future) -> None:
         try:
@@ -621,6 +620,7 @@ class RealAgent:
         if toolkit is None or not hasattr(toolkit, "call") or not hasattr(toolkit, "connection"):
             return
         self._take_connection(toolkit)
+        toolkit.connection = kept(toolkit.connection)
         authorize = lambda: self._authorize  # noqa: E731 - read at each listing: the run's own
         # The connection is looked up at each call: it is the toolkit's, which may replace it.
         self._refresher = Refresher(toolkit.call, lambda name, inputs: toolkit.connection.call(name, inputs),
@@ -723,13 +723,14 @@ class RealAgent:
 
     def _driver_renewed(self) -> None:
         """Count a new driver session for what does not go through ``Worker.reset``: the toolkit's connection replaced,
-        or its MCP session restarted, or the connection about to reset the worker by itself before this call (it does
-        after a cancelled call: computer_use_agent/connection.py ``_needs_reset``). Each counted once."""
+        or its server ended (``DriverConnection.seen``), or the connection about to reset the worker by itself before
+        this call (it does after a cancelled call: computer_use_agent/connection.py ``_needs_reset``). Each counted
+        once."""
         connection = self._connection()
         read_answers_ahead(connection)
-        session = getattr(connection, "session", None)
-        if session is not None:
-            driver = hash((id(connection), id(session)))
+        seen, session = getattr(connection, "seen", None), getattr(connection, "session", None)
+        if seen is not None or session is not None:
+            driver = seen() if seen is not None else hash((id(connection), id(session)))
             if self._driver is not None and driver != self._driver:
                 self.session += 1
             self._driver = driver
