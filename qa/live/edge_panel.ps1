@@ -13,7 +13,7 @@ public static class EdgeWindow {
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $process = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $BrowserPid)
-$label = if ($Panel -eq 'History') { 'Search history' } else { 'When you download files with the web,' }
+$label = if ($Panel -eq 'History') { 'Search history' } else { 'When you download files' }
 $all = [System.Windows.Automation.Condition]::TrueCondition
 foreach ($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $process)) {
     foreach ($control in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $all)) {
