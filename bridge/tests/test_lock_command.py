@@ -69,7 +69,7 @@ def test_linux_targets_only_the_calling_session(monkeypatch, locked: bool) -> No
     calls = []
 
     def command(args, **kwargs):
-        assert kwargs["check"] is True and kwargs["timeout"] == 2
+        assert kwargs == {"check": True, "timeout": 2, "text": True, "capture_output": True}
         calls.append(args)
         return SimpleNamespace(stdout=next(answers) + "\n")
 
@@ -89,7 +89,7 @@ def test_windows_requires_a_reported_lock_after_the_request(monkeypatch, flag: i
     def query(server, session, kind, output, size):
         assert server is None and session == -1 and kind == 25
         ctypes.cast(output, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(record)
-        ctypes.cast(size, ctypes.POINTER(ctypes.c_uint32))[0] = ctypes.sizeof(record)
+        ctypes.cast(size, ctypes.POINTER(ctypes.c_uint32))[0] = ctypes.sizeof(record) - 1
         return True
 
     api = SimpleNamespace(WTSQuerySessionInformationW=query, WTSFreeMemory=Mock())
@@ -138,3 +138,41 @@ def test_a_failed_windows_query_is_not_a_lock(monkeypatch) -> None:
     api.WTSQuerySessionInformationW.return_value = 1
     with pytest.raises(OSError, match="incomplete session record"):
         computer_lock._windows_locked()
+
+
+def test_windows_refuses_a_truncated_session_record(monkeypatch) -> None:
+    record = ctypes.create_string_buffer(20)
+
+    def query(server, session, kind, output, size):
+        ctypes.cast(output, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(record)
+        ctypes.cast(size, ctypes.POINTER(ctypes.c_uint32))[0] = 19
+        return True
+
+    api = SimpleNamespace(WTSQuerySessionInformationW=query, WTSFreeMemory=Mock())
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(wtsapi32=api), raising=False)
+    with pytest.raises(OSError, match="incomplete session record"):
+        computer_lock._windows_locked()
+    api.WTSFreeMemory.assert_called_once()
+
+
+def test_a_non_linux_session_cannot_use_loginctl(monkeypatch) -> None:
+    monkeypatch.setattr(computer_lock.shutil, "which", lambda name: name)
+    assert lock_for("darwin", {"XDG_SESSION_TYPE": "x11"}) is None
+    assert lock_for("linux", {"XDG_SESSION_TYPE": "tty"}) is None
+    monkeypatch.setattr(computer_lock.shutil, "which", lambda name: None)
+    assert lock_for("linux", {"XDG_SESSION_TYPE": "x11"}) is None
+
+
+@pytest.mark.asyncio
+async def test_a_pause_before_the_system_call_prevents_locking() -> None:
+    told = Told()
+
+    def interrupted(allowed) -> bool:
+        assert allowed()
+        told.session._arbiter.epoch += 1
+        assert not allowed()
+        return False
+
+    told.session.use_lock(interrupted)
+    await told.says("lock the screen")
+    assert "failed" in told.kinds and not told.planner.queries

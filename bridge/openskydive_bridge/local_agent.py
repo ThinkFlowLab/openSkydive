@@ -272,6 +272,11 @@ class LockAgent(LocalAgent):
         if epoch is None:
             return Message("done.interrupted")
         on_event("acted", {})
+        await self._confirmed(epoch, title)
+        result = Message("done.lock")
+        return result.worded("屏幕已锁定。") if self._chinese else result
+
+    async def _confirmed(self, epoch: int, title: Message) -> None:
         expired = Event()
         unsure = Message("failed.instantUnsure", title=title)
         try:
@@ -281,5 +286,3 @@ class LockAgent(LocalAgent):
             raise AgentFailed(unsure) from error
         finally:
             expired.set()
-        result = Message("done.lock")
-        return result.worded("屏幕已锁定。") if self._chinese else result
