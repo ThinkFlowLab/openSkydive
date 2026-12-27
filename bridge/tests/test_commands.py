@@ -460,3 +460,14 @@ def test_private_shortcut_without_title_needs_one_visible_window():
 def test_private_shortcut_matches_the_driver_unicode_heading():
     target = Target("Google Chrome", 7, title="文档 - Google Chrome", visible_count=1)
     assert private_keys('Window 4: "文档"; window=4', target, "zoom in") == [("cmd+=", 4)]
+
+
+def test_private_shortcut_reads_the_window_around_the_focused_field():
+    fixture = Path(__file__).with_name("fixtures") / "driver-8f79c0b" / "chrome_form.txt"
+    tree = fixture.read_text(encoding="utf-8")
+    target = Target("Google Chrome", 7, title="Planner test page", visible_count=1)
+    direct = 'Window 0, App: "Google Chrome"\nTree: full\n' + tree[tree.index("AX: collected;"):]
+    for observed in (tree, direct):
+        assert private_keys(observed, target, "zoom in") == [("cmd+=", 0)]
+        wrong = observed.replace("focus in window 0", "focus in window 1")
+        assert private_keys(wrong, target, "zoom in") == []
