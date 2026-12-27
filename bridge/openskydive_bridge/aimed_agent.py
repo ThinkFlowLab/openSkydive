@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from dataclasses import replace
@@ -6,7 +7,7 @@ from .agent_port import OnEvent
 from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
 from .code_loop import Cut, limited
 from .commands.aimed import Aimed
-from .controls import Control, scoped_tree
+from .controls import Control, controls, scoped_tree
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text, tree_labels
@@ -14,6 +15,7 @@ from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, linux
 from .instant_agent import InstantAgent, WindowNotFound
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
+from .plan_steps import element_read_code
 
 # The driver assigns element numbers within one running app.
 _READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.$")
@@ -51,7 +53,8 @@ class AimedAgent(InstantAgent):
         authorize.outcome = None  # it checks what a model says it did; this looked at the control itself
         return said
 
-    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep:
+    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep | str:
+        command = step.aim[0]
         self._authorize, self._control = authorize, None
         if await authorize.is_command_line(step.target.app, step.target.program or step.target.app):
             raise WindowNotFound("unsure")
@@ -65,7 +68,10 @@ class AimedAgent(InstantAgent):
         self._window, self._words = (read_from[0], seen.partition("\n")[0]), words
         self._control = found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
-        return self._click(step, step.aim[0], found)
+        self._command = command
+        if command.satisfied is not None and command.satisfied(found):
+            return self._worded(f"done.{command.already}", command.already_zh, step.cjk)
+        return self._click(step, command, found)
 
     def _refused(self, step: InstantStep, why: str) -> str:
         message = super()._refused(step, why)
@@ -80,12 +86,13 @@ class AimedAgent(InstantAgent):
     def _click(self, step: InstantStep, command: Aimed, control: Control) -> InstantStep:
         title = self._worded(f"step.{command.step}", command.step_zh, step.cjk)
         done = self._worded(f"done.{command.done}", command.done_zh, step.cjk)
+        sent = done if command.satisfied is None else self._worded("done.notSeen", "已按下“{name}”，但 openSkydive 没能看到它发生变化。", step.cjk)
         dry, skipped = not_done(title, step.cjk)
         quick = "" if control.jumps else unseen_click()
         press = 'perform_action("jump")' if control.jumps else f"click({quick})"
         app = json.dumps(self._app)
         return replace(
-            step, title=title, guide_summary=title, verified_summary=done, sent_summary=done, dry_summary=dry, skipped_summary=skipped,
+            step, title=title, guide_summary=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,
             code=f"computer.app({app}).element({control.number}).{press}\nprint({json.dumps(MARKER_PRESSED)})\nprint({json.dumps(MARKER_SENT)})",
             skip_postwrite_observe=bool(quick))
 
@@ -110,6 +117,23 @@ class AimedAgent(InstantAgent):
         found = command.find(seen, heard["name"], command.kind(heard))
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words
+
+    async def _proved(self) -> bool:
+        expected = self._command.satisfied
+        if expected is None:
+            return False
+        for pause in (0.0, 0.1, 0.2, 0.3, 0.4):
+            await asyncio.sleep(pause)
+            now = await self._now()
+            if now is None or (now.kind, now.name) != (self._control.kind, self._control.name):
+                return False
+            if expected(now):
+                return True
+        return False
+
+    async def _now(self) -> Control | None:
+        seen = await self._look(element_read_code(self._app, self._control.number))
+        return next((one for one in controls(seen) if one.number == self._control.number), None)
 
     async def _look(self, code: str) -> str:
         while await self._authorize.may_look(code) is None:
