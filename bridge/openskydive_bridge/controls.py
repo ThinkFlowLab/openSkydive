@@ -43,6 +43,7 @@ _ATTRIBUTES = re.compile(
 _FIELD = re.compile(r", [A-Z][A-Za-z ()-]*: ")
 _UNAVAILABLE = re.compile(r"(?:^|, )Click: unavailable\b")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+_MARKS = {"x": "on", "X": "on", " ": "off", "-": "mixed"}
 _OFF = frozenset({"disabled", "reported disabled", "hidden"})
 _DROPPED = re.compile(r"""['"‘’“”«»「」『』.,:;!…·、。()\[\]{}\s]""")
 _HYPHEN = re.compile(r"(?<=\w)[-‐‑–—_](?=\w)")
@@ -84,25 +85,19 @@ def _control(number: int, words: str) -> Control | None:
     line = _WORDS.fullmatch(words)
     if line is None:
         return None
-    states, flags = _states(line)
+    states = {state.strip() for state in (line["states"] or "").split(",")}
+    flags = states & {"on", "off", "mixed"}
+    if mark := _MARKS.get(line["mark"]):
+        flags.add(mark)
     if len(flags) > 1:
         return None
-    on = "on" in flags if flags else None
+    on = "on" in flags if flags & {"on", "off"} else None
     rest = line["name"] or ""
     kind = KINDS.get(line["role"].casefold(), "other")
     fields = _fields(rest)
     blocked = _UNAVAILABLE.search(fields)
     return Control(number, kind, _caption(kind, rest), not (states & _OFF or blocked), on, "selected" in states,
                    kind == "link" and _JUMPS.search(fields) is not None)
-
-
-def _states(line: re.Match[str]) -> tuple[set[str], set[str]]:
-    states = {state.strip() for state in (line["states"] or "").split(",")}
-    mark = line["mark"]
-    flags = states & {"on", "off"}
-    if mark in ("x", " "):
-        flags.add("on" if mark == "x" else "off")
-    return states, flags
 
 
 def _fields(rest: str) -> str:
@@ -130,23 +125,37 @@ def _name(rest: str) -> str:
     return (rest[:field.start()] if field else rest).strip()
 
 
+def _reported(number: int, labels: list[str]) -> Control | None:
+    rows = []
+    for label in labels:
+        row = _control(number, label)
+        if row is None:
+            return None
+        rows.append(row)
+    if any(row.kind in LIKE["checkbox"] for row in rows) and len(set(rows)) > 1:
+        return None
+    return min(rows, key=lambda row: row.kind == "other", default=None)
+
+
 def controls(tree: str) -> Iterator[Control]:
     """Every element of the tree, by the first of its lines whose role is known."""
     # The shared row reader splits pipe separators even inside quoted fields.
     for line in tree.splitlines():
         if " | " in line and any(" | " in token[0] for token in _QUOTED.finditer(line)):
             return
+    result = []
     for number, lines in tree_labels(tree).items():
-        read = [control for words in lines if (control := _control(number, words))]
-        yield from sorted(read, key=lambda control: control.kind == "other")[:1]
+        row = _reported(number, lines)
+        if row is None:
+            return
+        result.append(row)
+    yield from result
 
 
 def _incomplete(words: str) -> bool:
     line = _WORDS.fullmatch(words)
     if line is None or KINDS.get(line["role"].casefold()) == "shown":
         return False
-    if len(_states(line)[1]) > 1:
-        return True
     label = line["name"] or ""
     rest = _fields(label)
     omitted = _QUOTED.sub('""', label)[len(rest):]

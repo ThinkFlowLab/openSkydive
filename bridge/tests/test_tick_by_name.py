@@ -156,6 +156,9 @@ def test_chinese_tab_substrings(name: str, found: str | None) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("request_text,line,after,outcome", [
     ("click Save", "4 button Save", "4 button Save", "sent"),
+    ("tick Rush", "4 [ ] checkbox Rush", "4 [x] checkbox (mixed) Rush", "sent"),
+    ("tick Rush", "4 [ ] checkbox Rush", "4 [x] checkbox Rush\n4 [ ] checkbox Rush", "sent"),
+    ("untick Rush", "4 [x] checkbox Rush", "4 checkbox (mixed, off) Rush", "sent"),
     ("tick Rush", "4 [ ] checkbox Rush", "4 [x] checkbox Rush", "verified"),
     ("tick Rush", "4 [ ] checkbox Rush", "4 [ ] checkbox Changed", "sent"),
 ])
@@ -276,3 +279,28 @@ async def test_literal_article_and_suffix_may_belong_to_different_boxes() -> Non
 async def test_a_status_conflict_on_a_switch_prevents_a_named_click() -> None:
     desktop = Shop("3 switch (on) Express", "4 switch (off, on) Express")
     assert (await said("uncheck Express", desktop))[2] and not desktop.pressed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lines", [
+    ("4 check box (off, mixed) Rush",),
+    ("4 checkbox (mixed) Rush",),
+    ("4 [X] checkbox (off) Rush",),
+    ("4 [-] checkbox (off) Rush",),
+    ("4 [ ] checkbox Rush", "4 [x] checkbox Rush"),
+    ("4 switch (off) Rush", "4 switch (mixed) Rush"),
+    ("4 switch (off) Rush", "4 switch (disabled, off) Rush"),
+    ("4 [ ] checkbox Rush", "4 [ ] checkbox Express"),
+])
+async def test_an_uncertain_value_prevents_a_click(lines: tuple[str, ...]) -> None:
+    desktop = Shop(*lines)
+    assert (await said("tick rush", desktop))[2] and not desktop.pressed
+    changed = Shop("4 [ ] checkbox Rush", then={2: lines})
+    summary, _, model = await said("tick rush", changed)
+    assert not model and not changed.pressed and summary.startswith("Not run:")
+
+
+@pytest.mark.asyncio
+async def test_consistent_rows_can_identify_one_box() -> None:
+    desktop = Shop("4 [ ] checkbox Rush", "4 check box (off) Rush", then={4: ("4 [x] checkbox Rush",)})
+    assert not (await said("tick rush", desktop))[2] and desktop.pressed == [4]
