@@ -286,6 +286,11 @@ It goes through the same safety gate, Private mode, Pause and **Esc Esc** as eve
 
 ## Instant commands (no model call)
 
+On macOS and Linux, say `open Downloads`, `open the Pictures folder` or `打开文档文件夹`.
+Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. On macOS, Videos opens Movies.
+Linux needs `xdg-user-dir` and `xdg-open`. The local command skips symbolic links and locations outside your home folder.
+Guide and Dry run preview the command without opening a folder.
+
 These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 
 - **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first), `reopen the closed tab`,
@@ -307,6 +312,21 @@ openSkydive answers these questions on your computer in all modes, including whe
 - Unit conversions include `5 miles in km`, `20 celsius in fahrenheit` and `5公里是多少英里`.
 
 The whole request must match a command. openSkydive sends ambiguous requests such as `next page`, `1,500 + 200`, `3 - 5`, `24/7` and `1920x1080` to the model. To ask for subtraction, say `what is 3 - 5` or `3 - 5 =`.
+
+On Windows or Linux with X11, say `take a screenshot` to save a PNG of all displays. The local command requires Pillow and a folder that allows hard links. On X11, Pillow needs XCB. A second capture with the same name fails. Guide and Dry run leave the screen unread. Private mode, sharing one app or requiring confirmation for every step blocks local capture.
+
+On Windows or GNOME, use `dark mode on` or `dark mode off` to change the desktop theme. Windows changes both the system and app settings. On GNOME, turning dark mode off restores the default preference. Apps can ignore that preference.
+
+To enable [weather forecasts](privacy.md#optional-weather-forecasts), launch the app with `OPENSKYDIVE_WEATHER=met.no`.
+Ask `weather in Tokyo` or `东京天气怎么样`. In Act mode, the app sends the city's approximate coordinates to MET Norway
+and shows the forecast for the displayed UTC hour. It reuses that forecast until it expires. Guide and Dry run preview the request locally.
+If MET Norway times out, the app reports that the forecast is unavailable.
+
+The normal model settings apply when the service is off or the city is outside the clock's list of 22 cities.
+They also apply in Background or Private mode, when sharing one app or when every step requires confirmation.
+
+On Windows and Linux, try `pause the music`, `play music`, `next song` or `previous song`. Windows uses the current media session. Linux checks up to four MPRIS players and gives priority to the one playing. A tie stops the command.
+Play and pause check playback status. Next and previous report that the player received the request. Use a separate task after a model reply.
 
 Use `open GitHub`, `open example.org` or `search YouTube for night trains` to open the default browser. The browser sends the search words to the named site. A request to search the web uses Google. Search words keep their capitalization. Say `search Google for trains` to search directly. The planner receives requests such as `Google trains` because Google also names apps and services.
 In Background or Private mode, with one shared app or with confirmation required for every step, the local command does not open the browser. Guide and Dry run leave the browser unchanged.

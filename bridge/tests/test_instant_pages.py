@@ -21,6 +21,7 @@ from tests import live_path  # noqa: E402, F401 - makes qa/live importable
 import instant_browser  # noqa: E402
 import instant_pages  # noqa: E402
 from openskydive_bridge import instant  # noqa: E402
+from openskydive_bridge.runs_commands import Apps  # noqa: E402
 from instant_commands import STEPS, Tab, Window, scrolling  # noqa: E402
 from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
@@ -287,6 +288,7 @@ class Parts:
 
     def __init__(self, kept: int = 1) -> None:
         self.done: list[str] = []
+        self.bridge_env: dict[str, str] = {}
         self.kept = kept  # bookmarks in Chrome's file once it quit
         self.env, self.requests = {"OPENSKYDIVE_TEST_MODEL": "stand-in", "OPENSKYDIVE_RUN_LOGS": "off"}, []
 
@@ -297,6 +299,8 @@ class Parts:
             env, requests = parts.env, parts.requests
 
             def __init__(self, *given: object, **named: object) -> None:
+                if name == "bridge":
+                    parts.bridge_env = dict(instant_browser.os.environ)
                 parts.done.append(f"{name} {given[0]!r}" if name == "browser" else f"{name} {named['closes_small_windows']}" if name == "session" else name)
 
             def start(self) -> None:
@@ -329,6 +333,7 @@ NO_BOOKMARK = "FAIL 'bookmark this page': The browser quit with 0 bookmark(s) in
 @pytest.mark.parametrize("platform, closes", (("win32", False), ("darwin", True), ("linux", True)))
 def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, kept, count, said, code, platform, closes):
     parts = Parts(kept)
+    monkeypatch.setattr(instant_browser, "report_selectors", lambda: pytest.fail("diagnosed a regular run"))
     monkeypatch.setattr(instant_browser.sys, "platform", platform)
     for name, part in (("Browser", "browser"), ("Bridge", "bridge"), ("ScriptedModel", "model"), ("Film", "film"), ("Session", "session")):
         monkeypatch.setattr(instant_browser, name, parts.part(part))
@@ -339,7 +344,8 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     assert instant_browser.main() == code
     assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", f"session {closes}", "said reset zoom",
                           "browser quits", "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
-    assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
+    assert parts.bridge_env == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs"), "OPENSKYDIVE_WEATHER": "met.no"}
+    assert instant_browser.os.environ == {} and (out / "events.jsonl").exists()
     total = len(STEPS) + 2 if platform == "linux" else COUNT
     assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{total - count} of {total} commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
@@ -354,9 +360,10 @@ def test_a_bridge_that_does_not_start_leaves_nothing_open(monkeypatch, tmp_path)
         raise OSError("no such program")
 
     monkeypatch.setattr(instant_browser, "Bridge", no_bridge)
-    monkeypatch.setattr(instant_browser.os, "environ", {})
+    monkeypatch.setattr(instant_browser.os, "environ", {"OPENSKYDIVE_WEATHER": "off"})
     with pytest.raises(OSError):
         instant_browser.run(tmp_path, ())
+    assert instant_browser.os.environ == {"OPENSKYDIVE_WEATHER": "off"}
     assert parts.done[-3:] == ["browser closed", "model closed", "film saved as film.gif"]
 
 
@@ -391,26 +398,32 @@ def test_mac_popup_closes_while_the_capture_indicator_remains(monkeypatch: pytes
         browser.close()
 
 
-def test_windows_edge_run_uses_the_same_isolated_profile_in_both_windows(monkeypatch, tmp_path):
+@pytest.mark.parametrize("name", ["edge", "brave"])
+def test_selected_browser_uses_the_same_isolated_profile_in_both_windows(monkeypatch, tmp_path, name):
     edge = tmp_path / "Microsoft" / "Edge" / "Application" / "msedge.exe"
-    edge.parent.mkdir(parents=True)
-    edge.touch()
+    brave = tmp_path / ("brave-browser.exe" if sys.platform == "win32" else "brave-browser")
+    program = edge if name == "edge" else brave
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
-    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", "edge")
+    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", name)
     chrome = FakeChrome()
     browser, _ = opened(monkeypatch, chrome)
     try:
-        assert [command[0] for command in chrome.starts] == [str(edge)] * 2
+        assert [command[0] for command in chrome.starts] == [str(program)] * 2
         assert all(f"--user-data-dir={chrome.profile}" in command for command in chrome.starts)
     finally:
         browser.close()
 
 
-def test_missing_edge_stops_the_run_before_opening_a_different_browser(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("name", "program"), [("edge", "msedge.exe"), ("brave", "brave-browser")])
+def test_missing_browser_stops_before_opening_a_different_browser(monkeypatch, tmp_path, name, program):
+    monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
-    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", "edge")
+    monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", name)
     chrome = FakeChrome()
-    with pytest.raises(FileNotFoundError, match="msedge.exe"):
+    with pytest.raises(FileNotFoundError, match=program):
         opened(monkeypatch, chrome)
     assert not chrome.starts
 
@@ -433,3 +446,19 @@ def test_edge_panel_probe_uses_the_test_browser_process(monkeypatch, reply: str,
         assert browser.panel_visible("Downloads", "Three") is visible
     finally:
         browser.close()
+
+
+def test_linux_browser_diagnosis_reports_only_name_matches(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(instant_browser, "_linux_target_reader", lambda: lambda: instant.Target(
+        "brave", 5, "Private title", program="Brave-browser"))
+    monkeypatch.setattr(instant_browser, "LinuxApps", lambda: lambda: Apps(
+        others=frozenset({"brave-browser", "brave", "private title"})))
+    instant_browser.report_selectors()
+    assert capsys.readouterr().out == "Browser match: process=True class=True spaced=False\n"
+
+
+@pytest.mark.parametrize("reader", [None, lambda: None, lambda: instant.Target("brave", 5, "Private title")])
+def test_browser_diagnosis_without_a_window_class(monkeypatch, capsys, reader) -> None:
+    monkeypatch.setattr(instant_browser, "_linux_target_reader", lambda: reader)
+    instant_browser.report_selectors()
+    assert capsys.readouterr().out == "Browser match: no window class\n"

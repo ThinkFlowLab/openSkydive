@@ -28,7 +28,9 @@ from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches, x11
 from .chords import RISKY_CHORDS, normalize_chord
-from .commands.shortcut import Shortcut, Way, Wheel, chord_of, shown_keys
+from .commands.aimed import Aimed
+from .commands.shortcut import Shortcut, Way, Wheel, chord_of, sentence, shown_keys
+from .commands.media import Request, request
 from .commands.websites import Page, destination
 from .commands.sound import Change
 from .driver_options import background_input
@@ -63,6 +65,7 @@ MARKER_VERIFIED = "INSTANT_VERIFIED"
 MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
+APP_PREFIX = "INSTANT_APP "  # the name by which the Linux driver found the app, and by which it knows the numbers of its elements
 WINDOW_CACHE_TTL_S = 15.0
 RETRY_AFTER_S = 0.3
 MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
@@ -181,8 +184,9 @@ TargetReader = Callable[[], Target | None]
 class Intent:
     """The command somebody asked for, and whether in Chinese characters."""
 
-    command: Shortcut
+    command: Shortcut | Aimed
     cjk: bool = False
+    heard: re.Match[str] | None = None  # the words, for an ``Aimed`` command, which has a name in them
 
     @property
     def action(self) -> str:
@@ -315,7 +319,9 @@ class InstantStep:
     turn: Turn | None = None  # this step only looks at the window, and the wheel turns next
     look: InstantStep | None = None  # this step turns the wheel; the look to go back to when the driver no longer knows the window
     seen: Seen | None = None  # the window as it was before that turn
+    aim: tuple[Aimed, re.Match[str]] | None = None
     real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
+    linux_lookup: bool = False
 
     @property
     def used_window_cache(self) -> bool:
@@ -379,8 +385,15 @@ def whole_command(text: str) -> str | None:
 def match(text: str) -> Intent | None:
     """The command that is the whole of ``text``, or ``None`` to fall back to the planner."""
     said = whole_command(text)
-    command = None if said is None else commands.asked(said.casefold())
-    return None if command is None else Intent(command, cjk=bool(_CJK.search(_normalize(text))))
+    if said is None:
+        return None
+    words = said.casefold()
+    cjk = bool(_CJK.search(_normalize(text)))
+    if (command := commands.asked(words)) is not None:
+        return Intent(command, cjk=cjk)
+    if (aimed := commands.asked_aimed(words)) is not None:
+        return Intent(aimed[0], cjk=cjk, heard=aimed[1])
+    return None
 
 
 def _speaks_chinese(language: str | None, cjk: bool) -> bool:
@@ -407,6 +420,10 @@ def answer(text: str, language: str | None, now: Callable[[], datetime], *, afte
     return None if reply is None else reply.spoken(_speaks_chinese(language, bool(_CJK.search(text))))
 
 
+def answer_in_chinese(text: str, language: str | None) -> bool:
+    return _speaks_chinese(language, bool(_CJK.search(text)))
+
+
 def unavailable_answer(first: Message, text: str, language: str | None) -> Message:
     """The clock or zone changed after the question was accepted."""
     if first.code in {"done.dayUntil", "done.daysUntil"}:
@@ -415,6 +432,47 @@ def unavailable_answer(first: Message, text: str, language: str | None) -> Messa
     else:
         message, chinese = Message("done.timeUnavailable"), "无法重新查询时间。"
     return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
+
+
+_SCREENSHOT = sentence(r"(?:(?:take|make|grab) a )?screen ?shot(?: of (?:the|my) (?:whole |entire )?screen)?",
+                       r"截(?:个|一?张)?(?:屏|图)|截取屏幕|屏幕截图")
+
+
+def wants_screenshot(text: str) -> bool:
+    said = whole_command(text)
+    return bool(said and _SCREENSHOT.fullmatch(said.casefold()))
+
+
+_DARK = r"(?:深色|暗黑|暗色|黑暗)模式"
+_ON = r"(?:打开|开启|切换到|切到|换成|使用)"
+
+
+_USE_DARK = sentence(r"(?:turn on|enable|switch to|use) (?:the )?dark mode|(?:turn |switch )?(?:the )?dark mode(?: on)?", rf"{_ON}?{_DARK}")
+_USE_LIGHT = sentence(r"(?:turn off|disable) (?:the )?dark mode|(?:turn |switch )?(?:the )?dark mode off|(?:turn on|enable|switch to|use) (?:the )?light mode|light mode(?: on)?",
+                            rf"(?:关闭|关掉|退出){_DARK}|{_ON}?(?:浅色|亮色|明亮)模式")
+
+
+def appearance(text: str) -> bool | None:
+    said = whole_command(text)
+    if not said:
+        return None
+    if _USE_DARK.fullmatch(said.casefold()):
+        return True
+    if _USE_LIGHT.fullmatch(said.casefold()):
+        return False
+    return None
+
+
+def theme_request(text: str, language: str | None) -> tuple[bool, bool] | None:
+    dark = appearance(text)
+    if dark is None:
+        return None
+    return dark, _speaks_chinese(language, bool(_CJK.search(text)))
+
+
+def media_request(text: str, language: str | None) -> Request | None:
+    said = whole_command(text)
+    return request(said, _speaks_chinese(language, bool(_CJK.search(text)))) if said else None
 
 
 def website(text: str, language: str | None) -> Page | None:
@@ -580,9 +638,9 @@ def _build_every_app_code(
     *,
     mac_rows: tuple[bool, ...],
     menu: str | None,
+    command: Shortcut | Aimed,
     visible_count: int | None = None,
-    verify_tab_change: bool,
-    retry: bool,
+    platform: str,
     surely: bool,
     skip_postwrite_observe: bool = False,
 ) -> str:
@@ -667,11 +725,12 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        *_indented(_does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, retry, menu, title), " " * 8),
+        *_indented(["computer.app(row.app_id).read(view='tree', window=row.window_ref, full=True)"] if isinstance(command, Aimed) else
+                   _does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, platform != "win32", menu, title), " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
-    if verify_tab_change:
+    if command.retitles:
         lines.extend([
             "        before = (row.title or '').strip()",
             "        if before:",
@@ -754,14 +813,30 @@ def _linux_title(title: str) -> str:
     return rf"(?:{quoted}|{re.escape(title)})"
 
 
-def _build_linux_code(target: Target, title: str | None, chord: str, command: Shortcut) -> str | None:
+def linux_window_root(title: str) -> str:
+    name = _linux_title(title)
+    return rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\(reports focus\) )?{name}(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
+
+
+def _requires_linux_focus(chord: str | None) -> bool:
+    return chord is None or _is_risky(chord)
+
+
+def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
+    if chord is None:
+        return [f'print({json.dumps(APP_PREFIX)} + called + " window=" + str(found[0]))',
+                "app.read(view='tree', window=found[0], full=True)", "found = []"]
+    return _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck)
+
+
+def _build_linux_code(target: Target, title: str | None, chord: str | None, command: Shortcut | Aimed) -> str | None:
     """For Linux, whose driver has no list of windows: a read of the app names them, and the keys go to the one with ``title``."""
     if not (target.program and target.program.strip()) or title is None:
         return None
+    strict = _requires_linux_focus(chord)
     sent = json.dumps(MARKER_SENT)
     accessible = target.program.replace("-", " ").title()
-    name = _linux_title(title)
-    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\(reports focus\) )?{name}(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
+    root = linux_window_root(title)
     # The input guard treats function parameters as possible app selectors.
     def matching(rows: str) -> str:
         return f"[ref for ref, same in ({rows} or {{}}).items() if same]"
@@ -777,7 +852,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "import re",
         "import time",
         f"wanted = {json.dumps(json.dumps(title, ensure_ascii=False), ensure_ascii=False)}",
-        f"app = computer.app({json.dumps(target.program, ensure_ascii=False)})",
+        f"called = {json.dumps(target.program, ensure_ascii=False)}", "app = computer.app(called)",
         "def windows():",
         "    try:",
         "        lines = app.read(view='tree', full=True).text.split(chr(10))",
@@ -824,8 +899,8 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "    flags = {int(name[1]): name[2].rsplit('\"', 1)[-1] for name in named}",
         "    active = {ref for ref, text in flags.items() if 'current' in text or 'reports input' in text}",
         # Current identifies the expanded accessibility tree. Only a separate report identifies input focus.
-        *([] if _is_risky(chord) else ["    active.discard(expanded)"]),
-        *([] if _is_risky(chord) or command in commands.text.COMMANDS else [
+        *([] if strict else ["    active.discard(expanded)"]),
+        *([] if strict or command in commands.text.COMMANDS else [
             "    if reports == ['unknown'] and 'Tree: unavailable' in lines and len(active) == 1:",
             "        selected = next(iter(active))",
             "        if flags[selected] == ' (current, not expanded); window=' + str(selected):",
@@ -835,7 +910,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "    return matched, active",
         "t0 = time.perf_counter()",
         "before, active = windows()",
-        *(["if before == {}:", f"    app = computer.app({json.dumps(accessible, ensure_ascii=False)})", "    before, active = windows()"]
+        *(["if before == {}:", f"    called = {json.dumps(accessible, ensure_ascii=False)}", "    app = computer.app(called)", "    before, active = windows()"]
           if accessible != target.program else []),
         f"found = {matching('before')}",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
@@ -844,7 +919,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         f"    print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
         "else:",
         "    t1 = time.perf_counter()",
-        *_indented(_retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck), "    "),
+        *_indented(_linux_action(chord, recheck), "    "),
         "    if found:",
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
@@ -945,9 +1020,9 @@ def _on_the_keyboard(chord: str | None, platform: str) -> str | None:
     return chord if platform == "win32" else None
 
 
-def target_of(command: Shortcut, target: Target | None) -> Target | None:
+def target_of(command: Shortcut | Aimed, target: Target | None) -> Target | None:
     """None where a small window with a text field of its own is in front, and copy, paste and the like may mean that one."""
-    if target is not None and target.small_window is not None and command in commands.text.COMMANDS:
+    if target is not None and target.small_window is not None and (isinstance(command, Aimed) or command in commands.text.COMMANDS):
         return None
     return target
 
@@ -986,9 +1061,9 @@ def _window_code(command: Shortcut, target: Target, title: str | None, platform:
         title,
         mac_rows=target.mac_rows,
         menu=menu,
+        command=command,
         visible_count=target.visible_count if platform == "darwin" else None,
-        verify_tab_change=command.retitles,
-        retry=retry,
+        platform=platform,
         surely=surely,
         skip_postwrite_observe=skip_observe,
     )
@@ -1031,6 +1106,43 @@ def _leaves_out_the_read(asked: bool | None) -> bool:
     return supports_press_key_observe_none() if asked is None else asked
 
 
+def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
+    dry, skipped = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    if zh:
+        return dry.worded(f"预览完成：{title}（未执行）。"), skipped.worded(f"已跳过：{title}。")
+    return dry, skipped
+
+
+def _excluded(target: Target) -> bool:
+    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None
+
+
+def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
+    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target):
+        return None
+    if platform == "linux":
+        code = _build_linux_code(target, target.clean_title, None, command)
+    else:
+        code = _build_every_app_code(target.listed_as, None, target.clean_title, mac_rows=target.mac_rows,
+                                     visible_count=target.visible_count if platform == "darwin" else None,
+                                     command=command, menu=None, platform=platform, surely=True)
+    if code is None or not _only_to_the_app(code, scope):
+        return None
+    zh = _speaks_chinese(language, intent.cjk)
+    name = intent.heard["name"]
+    title = Message(f"step.{command.step}", name=name)
+    if zh:
+        title = title.worded(command.step_zh.format(name=name))
+    dry, skipped = not_done(title, zh)
+    return InstantStep(action=command.action, title=title, code=code, verified_summary="", sent_summary="", dry_summary=dry,
+                       guide_summary=title, failed_summary=Message("failed.instantFailed", title=title),
+                       skipped_summary=skipped, target=target, cjk=zh, aim=(command, intent.heard), linux_lookup=platform == "linux")
+
+
+def _identified(target: Target) -> bool:
+    return bool(target.app.strip()) and target.window not in (None, "")
+
+
 def build_step(
     intent: Intent,
     *,
@@ -1045,7 +1157,7 @@ def build_step(
     plat = _platform_key(platform)
     if plat not in VERIFIED_PLATFORMS:
         return None
-    if target is None or not target.app.strip() or target.window in (None, ""):
+    if target is None or not _identified(target):
         return None
 
     app_name = target.app.strip()
@@ -1055,6 +1167,8 @@ def build_step(
         # Use the exact shared app name expected by OneApp._binds_app.
         app_name = scope.name
 
+    if isinstance(intent.command, Aimed):
+        return _look_step(intent.command, intent, target, scope, plat, language)
     if not _takes_shortcuts(app_name, intent.command, plat, scope):
         return None
 
@@ -1077,11 +1191,9 @@ def build_step(
     title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
     if zh:
         title, verified_summary = title.worded(command.step_zh), verified_summary.worded(command.done_zh)
-    dry_summary, skipped_summary = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    dry_summary, skipped_summary = not_done(title, zh)
     failed_summary = Message("failed.instantFailed", title=title)
     if zh:
-        dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
-        skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
         failed_summary = failed_summary.worded(f"openSkydive 未能完成此命令：{title}。")
     bound = Target(
         app=app_name,

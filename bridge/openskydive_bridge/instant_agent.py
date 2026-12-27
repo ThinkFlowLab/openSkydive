@@ -410,6 +410,16 @@ class InstantAgent:
             return "sent", turn_step(step.look, replace(seen, picture=picture, place=seen.place + 1), self._focus is None)
         return "sent", self._worker.told(step.sent_summary)
 
+    async def _ready(self, step: InstantStep, authorize: Authorize) -> InstantStep:
+        return step
+
+    def _refused(self, step: InstantStep, why: str) -> str:
+        if self._mode != "act":
+            return step.shown_summary(self._mode)
+        if self._on_invalidate_binding is not None:
+            self._on_invalidate_binding()
+        return _not_sent(step, why)
+
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
@@ -436,6 +446,7 @@ class InstantAgent:
         try:
             try:
                 async with self._desktop.turn():
+                    self._step = step = await self._ready(step, authorize)
                     execution = await run_step(
                         self._desktop_for_the_step(),
                         self._worker,
@@ -450,6 +461,9 @@ class InstantAgent:
                         bridge_owned=step.skip_postwrite_observe,
                         failed=step.failed_summary,
                     )
+            except WindowNotFound:
+                outcome = "abort"
+                raise
             except asyncio.CancelledError:
                 outcome = "stopped"
                 if self._on_invalidate_binding is not None:
@@ -469,11 +483,7 @@ class InstantAgent:
             # in EveryApp is read-only perf_counter timing), so clean completion keeps the desktop worker warm.
             if execution.outcome == "not_run":
                 outcome, failed_with = "not_run", _kind(execution.note)
-                if self._mode != "act":
-                    return step.shown_summary(self._mode)
-                if self._on_invalidate_binding is not None:
-                    self._on_invalidate_binding()
-                return _not_sent(step, execution.note)
+                return self._refused(step, execution.note)
 
             if execution.uncertain:
                 outcome = "uncertain"

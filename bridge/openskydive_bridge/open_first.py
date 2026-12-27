@@ -341,6 +341,17 @@ def _typed_places() -> dict[tuple[str, str], str]:
 _TYPED_PLACES = _typed_places()
 
 
+def known_folder(words: str) -> str | None:
+    said = _OPEN.fullmatch(whole_command(words) or "")
+    if not said:
+        return None
+    name = said[1] or said[2]
+    if name.casefold() == "downloads":
+        return "downloads"
+    label, kind = _name_and_kind(name)
+    return _TYPED_PLACES.get((label, kind)) if kind == _FOLDER else None
+
+
 def _typed_place(command: str, name: str, first: bool) -> str | None:
     from . import driver_patches
 

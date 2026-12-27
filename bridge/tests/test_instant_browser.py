@@ -9,10 +9,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    STEPS, edge_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
+    STEPS, brave_steps, edge_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
-from openskydive_bridge import commands  # noqa: E402
+from openskydive_bridge import commands, weather  # noqa: E402
 from openskydive_bridge.instant import match  # noqa: E402
 
 PAGE = Tab("One", width=1000, scroll=500, bottom=4000, loaded=1.0, text="abc", values="5,50", view=600)
@@ -189,7 +189,7 @@ def test_the_linux_run_checks_the_model_fallback_and_a_single_window(platform: s
     assert [step.words for step in steps if not step.alone] == [step.words for step in STEPS[:-1]]
     for step in steps:
         intent = match(step.words)
-        local_question = commands.question(step.words.casefold()) is not None
+        local_question = commands.question(step.words.casefold()) is not None or weather.asked(step.words) is not None
         assert step.asks_model == (not local_question if intent is None else intent.action.startswith("scroll_"))
         if intent and step.asks_model:
             assert not faults(step, START, START, seen(START, model_calls=1))
@@ -248,3 +248,33 @@ def test_calendar_trial_counts_the_next_december(day: int, reply: str) -> None:
     now = seen(START, moments=(datetime(2026, 12, day),), said=reply)
     assert not faults(step, START, START, now)
     assert faults(step, START, START, replace(now, said="1 day until 2028-12-24."))
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+@pytest.mark.parametrize("words,reply", [
+    ("weather in London", "Preview a weather request for London from MET Norway."),
+    ("伦敦天气如何", "预览：向挪威气象局查询伦敦的天气。"),
+])
+def test_weather_trial_previews_the_city_without_a_model(platform: str, words: str, reply: str) -> None:
+    step = next(s for s in steps_for(platform) if s.words == words)
+    assert step.mode == "dry"
+    assert not faults(step, START, START, seen(START, said=reply))
+    assert faults(step, START, START, seen(START, said=reply, model_calls=1))
+    assert faults(step, START, START, seen(START, said=reply + "oops"))
+    assert faults(step, START, START, seen(now(scroll=120), said=reply))
+
+
+def test_brave_opens_a_downloads_tab_and_keeps_all_other_checks() -> None:
+    chrome = steps_for("linux")
+    brave = brave_steps(chrome)
+    download = next(step for step in brave if step.words == "show the downloads page")
+    opened = replace(now(name="Downloads"), tabs=(*START.tabs, "d"))
+    assert not faults(download, START, START, seen(opened))
+    assert faults(download, START, START, seen(now(name="Downloads")))
+    assert faults(download, START, START, seen(opened, model_calls=1))
+    other = replace(opened, front=replace(PAGE, name="Download history"))
+    assert faults(download, START, START, seen(other))
+    original = next(step for step in chrome if step.words == download.words)
+    assert not faults(original, START, START, seen(other))
+    assert faults(original, START, START, seen(opened))
+    assert [s for s in brave if s != download] == [s for s in chrome if s != original]

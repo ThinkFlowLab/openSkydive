@@ -11,7 +11,7 @@ from typing import Any
 
 from .driver_options import background_input
 from .protocol import MODES
-from .scope import Scope
+from .scope import EveryApp, Scope
 
 # Methods of the computer-use SDK that send input or change an application.
 INPUT_METHODS = (
@@ -755,6 +755,10 @@ class Gate:
     @property
     def mode(self) -> str:
         return self._mode
+
+    @property
+    def allows_foreground_shortcut(self) -> bool:
+        return isinstance(self._scope, EveryApp) and not background_input()
 
     @property
     def checks_risk(self) -> bool:

@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -266,11 +267,16 @@ async def test_voice_pause_before_sound(words: str, decision: str, mode: str) ->
 
 @pytest.mark.parametrize("decision", ["stop", "resume"])
 @pytest.mark.parametrize("mode", ["act", "guide", "dry"])
-@pytest.mark.parametrize("words", ["open example.com"])
+@pytest.mark.parametrize("words", ["take a screenshot", "open example.com", "pause the music", "dark mode on"])
 async def test_pause_other_local_commands(words: str, decision: str, mode: str) -> None:
     app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
-    effect = Mock(return_value=True)
+    effect = Mock(return_value=Path("image.png") if words == "take a screenshot" else True)
+    player = Mock()
+    player.ask = effect
+    app.session.use_media(player)
     app.session.use_browser(effect)
+    app.session.use_appearance(effect)
+    app.session.use_capture(effect)
     try:
         await app.voice_on()
         await app.speak(words)
@@ -306,3 +312,27 @@ async def test_website_voice_only_reads_the_generic_preview(request_text: str, m
     else:
         assert not opened and len(words) == 1
         assert app.of("done")[0].fields["summary"] in words[0] and "SkyDive" not in words[0]
+
+@pytest.mark.parametrize("request_text", ["pause the music", "下一首", "dark mode on", "关闭深色模式", "take a screenshot", "截图"])
+@pytest.mark.parametrize("mode, success", [("guide", True), ("dry", True), ("act", True), ("act", False)])
+async def test_device_voice_previews_and_failures(request_text: str, mode: str, success: bool) -> None:
+    app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
+    picture = request_text in ("take a screenshot", "截图")
+    effect = Mock(return_value=Path("Screenshots/image.png") if picture and success else success)
+    if picture and not success:
+        effect.side_effect = OSError("no space")
+    player = Mock()
+    player.ask = effect
+    app.session.use_media(player)
+    app.session.use_appearance(effect)
+    app.session.use_capture(effect)
+    await app.voice_on()
+    await app.live._connect()
+    await app.send("start", task="t1", text=request_text, mode=mode)
+    words = await aloud(app, "done" if success else "failed")
+    assert effect.call_count == int(mode == "act")
+    if mode == "act" and success:
+        assert not words
+    else:
+        end = app.of("done")[0].fields["summary"] if success else app.of("failed")[0].fields["reason"]
+        assert len(words) == 1 and end in words[0]

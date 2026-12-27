@@ -369,7 +369,8 @@ async def test_one_yes_covers_a_text_and_the_lines_pasted_after_it(monkeypatch):
 
 
 @pytest.mark.parametrize("keys", ["cmd+v", "Ctrl+Shift+V", "shift+Insert"])
-async def test_a_paste_shortcut_is_asked_about_and_says_its_text_is_not_shown(keys):
+async def test_a_paste_shortcut_is_asked_about_and_says_its_text_is_not_shown(keys, monkeypatch):
+    monkeypatch.setattr(authorizer, "sys", SimpleNamespace(platform="darwin"))
     assert await asked(f'computer.app("Terminal").press_key("{keys}")', confirm=False) == [
         f"Press {keys} in Terminal and paste text that is not shown here?"]
 

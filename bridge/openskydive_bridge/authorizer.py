@@ -12,10 +12,10 @@ from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
-from . import driver_patches
+from . import driver_patches, foreground
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
-from .chords import RISKY_CHORDS, Pressed, read_keys
-from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
+from .chords import RISKY_CHORDS, Pressed, app_shortcut, normalize_chord, read_keys, shown_chord
+from .confirmation import PLAIN_ALLOW, STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
 from .foreground import Foreground, Shower, Wanted, while_wanted
 from .messages import Message
 from .gate import (
@@ -33,6 +33,7 @@ from .gate import (
     takes_over_input,
     used_global_input,
 )
+from .closed_last import ClosedLast
 from .code_apps import Reading
 from .element_labels import ElementLabels, did_nothing, result_text
 from .element_numbers import element_numbers
@@ -189,6 +190,7 @@ WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (
                     "element's number in this call, as in app.element(12).click().")
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
+SHORTCUT_REFUSED = "The approved window must be in front. No shortcut was sent. Use its menu or button."
 INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
 
 # Driver options openSkydive's own code passes, through the driver patches (scripts/computer-use-patches): a click
@@ -494,6 +496,15 @@ class _Undone:
     late: bool  # what its app is was not known in time
 
 
+@dataclass(frozen=True)
+class _Shortcut:
+    chord: str
+    window: tuple[str, str]
+
+    def question(self, step: str) -> Message:
+        return Message("ask.shortcut", keys=shown_chord(normalize_chord(self.chord), "win32"), app=self.window[0], step=step)
+
+
 class Authorizer:
     """Applies the gate for one run, asking the user and honouring pause.
 
@@ -590,6 +601,7 @@ class Authorizer:
         self._menu_before: set | None = None
         self._menu_closing = ""
         self._closed_at = -1
+        self._closed_last = ClosedLast()
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -620,6 +632,7 @@ class Authorizer:
         self._apps_read_at = 0.0  # when the last read of them began
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
         self._driver_blocks = None if driver_patches.driver_python() else driver_patches.offers_ask_first()
+        self._shortcut: tuple[str, tuple[int, int], dict[str, str]] | None = None
         self._asked_keys: tuple[str, tuple[int, int], tuple[str, ...]] | None = None  # see ``not_asked``
 
     async def __call__(
@@ -683,7 +696,7 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
-        self._agreed_paste = None
+        self._agreed_paste = self._shortcut = None
         if self.outcome and (why := self._refused(self.outcome, title, code)):
             return why
         if self.outcome and (question := self.outcome.question(title, self.save.sure_path if self.save else "")):
@@ -723,14 +736,17 @@ class Authorizer:
         decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, close.risky, pressed.known, pressed.unread)),
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
-        if command is not None and decision is Decision.ALLOW:
-            decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
         match decision:
             case OutOfScope(note=note):
                 return note
             case Decision.REFUSE:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
+        shortcut = await self._foreground_shortcut(code, bridge_owned)
+        if isinstance(shortcut, str):
+            return shortcut
+        if command is not None or shortcut:
+            decision = Decision.CONFIRM
         if untold is not None:
             return self._not_run(title, reading, untold)
         if decision is Decision.ALLOW and not numbers.known and self._gate.check(
@@ -753,10 +769,7 @@ class Authorizer:
         # A pause while the question is open invalidates the action, even if a
         # yes and a quick resume both arrive before the waiting task wakes.
         asked_at = self.holds
-        question = title if command is None else self._command_question(title, command, shown)
-        if command is not None:
-            shown = {**(shown or {}), "whole": True}  # the overlay allows it only once all of it was on screen
-        if asked and not await self._ask(close.question(question), taking_over, keys and not aimed_here, pressed, shown):
+        if asked and not await self._ask(title, command, close, shown, taking_over, keys and not aimed_here, pressed, shortcut):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
@@ -769,8 +782,9 @@ class Authorizer:
             return REPEAT_ENDED  # paused, stopped or revoked while it waited: the agreement does not outlast that
         # Handing back focus and Esc can both yield to the microphone. Even a quick
         # pause/resume invalidates the target we just checked.
-        self._admission = (self.holds, withdrawn)
-        await self._show_app(code)  # a pause or new instruction while it is brought forward: before_dispatch stops it
+        self._admission = (asked_at if shortcut else self.holds, withdrawn)
+        if shortcut is None:
+            await self._show_app(code)
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
         # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
@@ -790,15 +804,15 @@ class Authorizer:
                 return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat,
                                            preview=preview, screen_text=screen_text, target=target, quick=quick,
                                            names=names)
-        if not bridge_owned and self.front_keys(code):
-            # The driver presses them only while that app, not the bar, is in front.
-            await self._bar_let_go()
+        if not await self._keys_ready(code, bridge_owned, shortcut):
+            return SHORTCUT_REFUSED
         await self._make_way(code, taking_over or continuing, repeat)
         if note := self.before_dispatch():
             return note
         self._step = code if taking_over or continuing else None
         self.under_way = True
-        self._real_keys = False
+        self._real_keys = shortcut is not None
+        self._shortcut = self._permission(code, shortcut)
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         if is_input(code):
@@ -853,10 +867,36 @@ class Authorizer:
             return None
         return self._agreed_paste[1]
 
-    def front_keys(self, code: str) -> bool:
-        """Whether the driver may press this step's keys on the person's keyboard where a Windows app in front takes
-        them no other way (patch 0069). Never in Background mode: a step that needs the real keyboard asks first
-        there, and nobody is asked about these. The driver then sends them to the app's window, as before."""
+    async def _foreground_shortcut(self, code: str, bridge_owned: bool) -> _Shortcut | str | None:
+        if bridge_owned or not self._allows_front(code):
+            return None
+        chord = app_shortcut(code)
+        if not chord or not self._gate.allows_foreground_shortcut:
+            return None
+        moment = self._moment
+        if not await self._bar_let_go() or not (window := foreground.shortcut_window()):
+            return SHORTCUT_REFUSED
+        return _Shortcut(chord, window) if self._moment == moment else INTERRUPTED
+
+    async def _keys_ready(self, code: str, bridge_owned: bool, shortcut: _Shortcut | None) -> bool:
+        if bridge_owned or not self._allows_front(code):
+            return shortcut is None
+        released = await self._bar_let_go()
+        return shortcut is None or released and foreground.shortcut_window() == shortcut.window
+
+    def _permission(self, code: str, shortcut: _Shortcut | None) -> tuple[str, tuple[int, int], dict[str, str]] | None:
+        if shortcut is None:
+            return None
+        return code, self._moment, {"chord": shortcut.chord, "window": shortcut.window[1]}
+
+    def front_keys(self, code: str) -> bool | dict[str, str]:
+        """Consume this step's permission for one shortcut or allow ordinary foreground keys."""
+        permission, self._shortcut = self._shortcut, None
+        if permission and permission[:2] == (code, self._moment):
+            return permission[2]
+        return self._allows_front(code) and not app_shortcut(code)
+
+    def _allows_front(self, code: str) -> bool:
         return (sys.platform == "win32" and not self._hands_only_taking_over
                 and (presses_keys(code) or self._kept.used_by(code)))
 
@@ -1005,6 +1045,15 @@ class Authorizer:
             return None
         return reply.text if getattr(reply, "ok", False) else None
 
+    async def is_command_line(self, *called: str) -> bool:
+        """Whether the app in front, which has these names, is a terminal or the like. Yes too where that is not read in time."""
+        if self._commands is None:
+            return False
+        try:
+            return await self._unless_held(asyncio.to_thread(self._commands.is_command_line, *called), READ_APPS_S)
+        except TimeoutError:
+            return True
+
     async def _unless_held(self, work: Awaitable[Any], limit: float | None = None) -> Any:
         """What this work of the check gives, unless the run is paused or stopped meanwhile: then it is let go at once."""
         work, held = asyncio.ensure_future(work), asyncio.ensure_future(self._arbiter.held())
@@ -1073,6 +1122,7 @@ class Authorizer:
 
     def code_ran(self, code: str, whole: bool) -> None:
         """This code ended in the driver's worker; ``whole``: it ran to its end, with no failure and no cut."""
+        self._closed_last.ran(code)
         if self._commands is not None:
             self._commands.ran(code, whole)
 
@@ -1174,6 +1224,7 @@ class Authorizer:
     def saw(self, result, *, added: bool = False) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
         self._labels.saw(result)
+        self._closed_last.saw(result)
         if self.app_request:
             self.app_blocker = app_blocker(self.app_request, result)
         if self._commands is not None:
@@ -1182,6 +1233,11 @@ class Authorizer:
             self.outcome.saw(result, added=added)
         if self.save is not None:
             self.save.saw(result)
+
+    def closed_last(self) -> str | None:
+        """What to tell the brain that ends the task now, when its last action closed the window and nothing was looked at
+        since (closed_last.py). Nothing for a run that failed."""
+        return None if self._run.ended else self._closed_last.note(self.app_request or self.asked_for)
 
     def _list(self, result: Any, session: int) -> None:
         """Note the apps the app list in this result shows, by number, unless the driver began anew since ``session``. The first line for a number counts: text
@@ -1621,15 +1677,26 @@ class Authorizer:
         self._arbiter.signal(user_input(YOU_MOVED))
         await self._arbiter.admit()
 
-    async def _ask(self, title: str, taking_over: bool, keys: bool, pressed: Pressed, shown: dict | None = None) -> bool:
-        request_id, answer = self._confirmations.open()
-        outcome, withdrawn = self.outcome, self._confirmations.withdrawals
-        if taking_over:
+    def _key_question(self, title: str, taking_over: bool, keys: bool, pressed: Pressed, shortcut: _Shortcut | None) -> tuple[str, str]:
+        if shortcut:
+            question, allow = shortcut.question(instruction(title)), PLAIN_ALLOW
+        elif taking_over:
             into = self._name(self._keys_go_to) if keys else None
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
         else:
             question, allow = question_for(title), allow_for(title, pressed)
-        self._run.say("confirm", id=request_id, question=naming_keys(question, pressed), allow=allow, **(shown or {}))
+        return naming_keys(question, pressed), allow
+
+    async def _ask(self, title: str, command: Found | None, close: WindowClose, shown: dict | None,
+                            taking_over: bool, keys: bool, pressed: Pressed, shortcut: _Shortcut | None) -> bool:
+        if command is not None:
+            title = self._command_question(title, command, shown)
+            shown = {**(shown or {}), "whole": True}
+        title = close.question(title)
+        request_id, answer = self._confirmations.open()
+        outcome, withdrawn = self.outcome, self._confirmations.withdrawals
+        question, allow = self._key_question(title, taking_over, keys, pressed, shortcut)
+        self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
         try:
             yes = await answer
             if outcome and self._confirmations.withdrawals == withdrawn:  # a withdrawn question has no answer

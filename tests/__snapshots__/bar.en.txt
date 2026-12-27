@@ -3607,6 +3607,11 @@ data-chip: Collapse · K1
 - Could not verify the save location. Check the folder, filename and extension.
 + Could not verify the exact text. Check the content and capitalization.
 
+## failed.pressUnsure, panel
+(as before, but)
+- Could not verify the exact text. Check the content and capitalization.
++ openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
+
 ## failed.agentStopped, pill
 title: The agent stopped unexpectedly
 The agent stopped unexpectedly
@@ -4069,6 +4074,13 @@ data-chip: Expand · K1
 - Could not verify the save location. Check the folder, filename and extension.
 + title: Could not verify the exact text. Check the content and capitalization.
 + Could not verify the exact text. Check the content and capitalization.
+
+## failed.pressUnsure, pill
+(as before, but)
+- title: Could not verify the exact text. Check the content and capitalization.
+- Could not verify the exact text. Check the content and capitalization.
++ title: openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
++ openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
 
 ## nothing changed
 Failed
@@ -5026,9 +5038,14 @@ data-chip: Collapse · K1
 - Take over your mouse and keyboard?
 + E1 The keys go to E1, the app in front now.
 
-## ask.presses, panel
+## ask.shortcut, panel
 (as before, but)
 - E1 The keys go to E1, the app in front now.
++ Allow one press of E1 on your keyboard in E1 for “E1”?
+
+## ask.presses, panel
+(as before, but)
+- Allow one press of E1 on your keyboard in E1 for “E1”?
 + E1 E1 E1.
 
 ## ask.pressesAgain, panel
@@ -5407,10 +5424,17 @@ data-chip: Expand · K1
 + title: E1 The keys go to E1, the app in front now.
 + E1 The keys go to E1, the app in front now.
 
-## ask.presses, pill
+## ask.shortcut, pill
 (as before, but)
 - title: E1 The keys go to E1, the app in front now.
 - E1 The keys go to E1, the app in front now.
++ title: Allow one press of E1 on your keyboard in E1 for “E1”?
++ Allow one press of E1 on your keyboard in E1 for “E1”?
+
+## ask.presses, pill
+(as before, but)
+- title: Allow one press of E1 on your keyboard in E1 for “E1”?
+- Allow one press of E1 on your keyboard in E1 for “E1”?
 + title: E1 E1 E1.
 + E1 E1 E1.
 
@@ -6131,10 +6155,17 @@ data-chip: Expand · K1
 + title: Reset zoom
 + Reset zoom
 
-## step.goBack
+## step.press
 (as before, but)
 - title: Reset zoom
 - Reset zoom
++ title: Press “E1”
++ Press “E1”
+
+## step.goBack
+(as before, but)
+- title: Press “E1”
+- Press “E1”
 + title: Go back
 + Go back
 
@@ -6390,10 +6421,66 @@ data-chip: Expand · K1
 + title: Turn the sound on
 + Turn the sound on
 
-## step.openSite
+## step.screenshot
 (as before, but)
 - title: Turn the sound on
 - Turn the sound on
++ title: Take a screenshot of all displays
++ Take a screenshot of all displays
+
+## step.darkOn
+(as before, but)
+- title: Take a screenshot of all displays
+- Take a screenshot of all displays
++ title: Turn dark mode on
++ Turn dark mode on
+
+## step.darkOff
+(as before, but)
+- title: Turn dark mode on
+- Turn dark mode on
++ title: Turn dark mode off
++ Turn dark mode off
+
+## step.musicPlay
+(as before, but)
+- title: Turn dark mode off
+- Turn dark mode off
++ title: Play the music
++ Play the music
+
+## step.musicPause
+(as before, but)
+- title: Play the music
+- Play the music
++ title: Pause the music
++ Pause the music
+
+## step.musicNext
+(as before, but)
+- title: Pause the music
+- Pause the music
++ title: Next song
++ Next song
+
+## step.musicPrevious
+(as before, but)
+- title: Next song
+- Next song
++ title: Previous song
++ Previous song
+
+## step.openFolder
+(as before, but)
+- title: Previous song
+- Previous song
++ title: Open “E1”
++ Open “E1”
+
+## step.openSite
+(as before, but)
+- title: Open “E1”
+- Open “E1”
 + title: Open a website
 + Open a website
 
@@ -6511,9 +6598,19 @@ data-chip: Collapse · K1
 - Menu command sent.
 + Choose E1 from the History menu.
 
-## done.shortcutSent
+## done.pressed
 (as before, but)
 - Choose E1 from the History menu.
++ Pressed “E1”.
+
+## done.controlChanged
+(as before, but)
+- Pressed “E1”.
++ Not run: “E1” changed before it was pressed.
+
+## done.shortcutSent
+(as before, but)
+- Not run: “E1” changed before it was pressed.
 + Shortcut sent.
 
 ## done.notMoved
@@ -6815,9 +6912,24 @@ data-chip: Collapse · K1
 - The computer's sound is on. Your microphone did not change.
 + It is E1.
 
-## done.cityTime
+## done.forecast
 (as before, but)
 - It is E1.
++ E1 at E1 UTC, E1 °C. Hourly precipitation, E1 mm. MET Norway.
+
+## done.noForecast
+(as before, but)
+- E1 at E1 UTC, E1 °C. Hourly precipitation, E1 mm. MET Norway.
++ The MET Norway forecast is unavailable.
+
+## done.weatherPreview
+(as before, but)
+- The MET Norway forecast is unavailable.
++ Preview a weather request for E1 from MET Norway.
+
+## done.cityTime
+(as before, but)
+- Preview a weather request for E1 from MET Norway.
 + E1, E1.
 
 ## done.timeUnavailable
@@ -6880,9 +6992,49 @@ data-chip: Collapse · K1
 - Today is Sunday, E1.
 + E1.
 
-## done.siteOpened
+## done.screenshot
 (as before, but)
 - E1.
++ Saved E1 in E1.
+
+## done.darkOn
+(as before, but)
+- Saved E1 in E1.
++ Dark mode is on.
+
+## done.darkOff
+(as before, but)
+- Dark mode is on.
++ Dark mode is off.
+
+## done.musicPlay
+(as before, but)
+- Dark mode is off.
++ The music is playing.
+
+## done.musicPause
+(as before, but)
+- The music is playing.
++ The music is paused.
+
+## done.musicNext
+(as before, but)
+- The music is paused.
++ Requested the next song.
+
+## done.musicPrevious
+(as before, but)
+- Requested the next song.
++ Requested the previous song.
+
+## done.folderOpened
+(as before, but)
+- Requested the previous song.
++ Opening “E1”.
+
+## done.siteOpened
+(as before, but)
+- Opening “E1”.
 + Opening E1 in your browser.
 
 ## done.siteSearched
@@ -6890,9 +7042,44 @@ data-chip: Collapse · K1
 - Opening E1 in your browser.
 + Searching E1 in your browser.
 
-## undo.putBack
+## folder.home-folder
 (as before, but)
 - Searching E1 in your browser.
++ Opening “Home”.
+
+## folder.desktop-folder
+(as before, but)
+- Opening “Home”.
++ Opening “Desktop”.
+
+## folder.downloads
+(as before, but)
+- Opening “Desktop”.
++ Opening “Downloads”.
+
+## folder.documents
+(as before, but)
+- Opening “Downloads”.
++ Opening “Documents”.
+
+## folder.pictures
+(as before, but)
+- Opening “Documents”.
++ Opening “Pictures”.
+
+## folder.music
+(as before, but)
+- Opening “Pictures”.
++ Opening “Music”.
+
+## folder.videos
+(as before, but)
+- Opening “Music”.
++ Opening “Videos”.
+
+## undo.putBack
+(as before, but)
+- Opening “Videos”.
 + Put back the text in E1.
 
 ## undo.already
