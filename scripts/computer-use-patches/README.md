@@ -225,6 +225,9 @@ Each patch's note says what it does in full. In short:
   number.
 - `0086-aim-again-when-a-control-moves-before-the-click.patch`: on Linux a click by number reaches a control whose bounds
   the program corrects only when the pointer moves in its window, as LibreOffice Calc does after its start.
+- `0087-leave-empty-store-app-frames-out-of-the-windows.patch`: on Windows a Store app such as Calculator can show an empty
+  frame before its real window. That frame is no window of the app when the app also has another one, and opening an app
+  waits up to a second for the content. Not for the Linux driver commit.
 
 ## Adding a patch
 

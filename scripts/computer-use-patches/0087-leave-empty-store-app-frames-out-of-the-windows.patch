@@ -1,0 +1,302 @@
+What: on Windows an empty frame of a Store app is no window of that app when the app also has another one.
+  Windows shows a Store app in a frame (class ApplicationFrameWindow) of a process of its own, ApplicationFrameHost. The
+  app's content is a window of the app's process inside that frame. When Calculator was opened, Windows sometimes showed a
+  second, visible frame without any content first. It read as a Calculator window with 9 elements, and the real one with
+  133 elements was in the list 0.3 to 0.4 s later. The open step ended with the empty frame, so a model read that one,
+  and a request to close Calculator closed that one and left the real window open.
+  A frame counts as empty when it is not minimized, not hidden by Windows (cloaked: another virtual desktop, a suspended
+  app), and no window inside it belongs to another process than the frame's. No name or title of an app is looked at.
+  An empty frame that is the app's only window stays in the list: the app is starting. The open step then looks again
+  for up to 1 s, ends as soon as there is content, and takes the frame when there is none. It never fails because of it,
+  and it sends no second request to open the app.
+  A window that is minimized or on another virtual desktop has its content outside the frame too, so it is never taken
+  for an empty one. When a window is brought back, an empty frame is the last choice, as an owned or a tool window is.
+Default behaviour changed: yes, on Windows and for Store apps only, as above. Other windows are told apart by their class
+  name alone.
+Systems: Windows. The macOS and Linux drivers are unchanged.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0086)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
+Upstream: TODO
+Remove when: the pinned commit leaves such frames out of an app's windows.
+Test: tests/native/windows/EmptyFrameTests.cs
+
+diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
+index 1f28def0a6454aa6eb852948d2841322d6e55c2b..77c3b020940cb7311899834fb42f52ed13538895 100644
+--- a/os_adapter/windows/Sources/Objects/NativeStore.cs
++++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
+@@ -26,7 +26,7 @@ namespace ComputerUse.Windows
+ 
+     internal sealed class NativeWindowCatalogue
+     {
+-        internal readonly List<NativeWindowRecord> Windows = new List<NativeWindowRecord>();
++        internal List<NativeWindowRecord> Windows = new List<NativeWindowRecord>();
+         // Complete Win32 name coverage may include unretained processes.
+         // A name alone cannot establish a window or rule out a launch match.
+         internal Dictionary<string, object>[] NativeProcessNames;
+@@ -439,10 +439,17 @@ namespace ComputerUse.Windows
+                 result.NativeProcessNames = primaryApplications.Select(item =>
+                     Wire.Obj("application", item.Key, "name", Text(item.Value)))
+                     .Concat(unresolved.Select(name => Wire.Obj("application", null, "name", name))).ToArray();
++            result.Windows = WithoutEmptyFrames(result.Windows);
+             applicationNames.Enrich(result.Windows, r, captureDeadline);
+             return result;
+         }
+ 
++        internal static List<NativeWindowRecord> WithoutEmptyFrames(List<NativeWindowRecord> found)
++        {
++            return NativeEmptyFrame.Listed(found, x => x.ApplicationIdentifier == null ? null : x.Application,
++                                           x => NativeWindowDiscovery.EmptyFrame(x.Native.Handle));
++        }
++
+         internal void CloseApplicationNames()
+         {
+             applicationNames.Dispose();
+@@ -531,7 +538,8 @@ namespace ComputerUse.Windows
+                 // Taskbar style and ownership indicate a preference for the
+                 // ordinary document. A tool may itself be the working window.
+                 bool other = Native.GetWindow(window.Handle, 4) != IntPtr.Zero ||
+-                             (Native.GetWindowLongPtr(window.Handle, -20).ToInt64() & 0x80) != 0;
++                             (Native.GetWindowLongPtr(window.Handle, -20).ToInt64() & 0x80) != 0 ||
++                             NativeWindowDiscovery.EmptyFrame(window.Handle);
+                 if (!Native.IsWindowVisible(window.Handle))
+                 {
+                     if (other) otherHidden = otherHidden ?? window;
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 331c98aa5b4664d3300834452e6affaf122a68d5..35d7975e07209f0da55ec313b13ed2a5fcd155b7 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -1580,6 +1580,7 @@ namespace ComputerUse.Windows
+                     }
+                     window.Native.Validate();
+                     matched.Add(window);
++                    matched = NativeReadStore.WithoutEmptyFrames(matched);
+                 }
+                 catch (Failure error)
+                 {
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+index aecbc90eeaeb7c36de0dc2c35fc00c75186cf90b..094922811978375f1ed936f76bc275c56dd20150 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+@@ -12,7 +12,7 @@ namespace ComputerUse.Windows
+     // window appears, the existing read store owns its running identity.
+     internal sealed class NativeApplicationLaunch
+     {
+-        const int ConfirmationMs = 7500, FolderMs = 2000, PublicationMs = 250, MaxEntries = 4096;
++        const int ConfirmationMs = 7500, FolderMs = 2000, PublicationMs = 250, StartingMs = 100, MaxEntries = 4096;
+         const string Unanswered = "The Windows desktop Shell has not answered the request, so whether it opens is not known.";
+         readonly string session;
+         readonly NativeReadStore store;
+@@ -190,6 +190,16 @@ namespace ComputerUse.Windows
+                 bool wasOpen = page && MayBeOpen(entry, request);
+                 NativeWindowRecord window = null;
+                 var running = page ? null : FindWindow(entry, request, out window, verifyAbsence: entry.Place == null);
++                // A Store app can show an empty frame first, which another window replaces. The last
++                // look before the deadline may not finish, so a frame seen shortly before it counts.
++                var wait = new NativeEmptyFrame.Wait(until - PublicationMs);
++                Func<bool> ready = () => wait.Over(running != null, running != null && window != null &&
++                    NativeWindowDiscovery.EmptyFrame(window.Native.Handle), Wire.Now);
++                while (running != null && !ready())
++                {
++                    request.Wait(StartingMs);
++                    running = FindWindow(entry, request, out window, verifyAbsence: entry.Place == null);
++                }
+                 if (running != null)
+                 {
+                     receipt["detail"] = "A matching Windows application window was already open.";
+@@ -211,7 +221,7 @@ namespace ComputerUse.Windows
+                     {
+                         confirmed = opening.Confirm(request, until, wasOpen, () => {
+                             running = FindWindow(entry, request, out window);
+-                            return running != null;
++                            return ready();
+                         });
+                     }
+                     finally
+diff --git a/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs b/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7622160fb380ebbdc4942ad08b86977ed9a60c89
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs
+@@ -0,0 +1,62 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    // Windows shows a Store app in a frame of its own process. The content is
++    // a window of the app's process inside that frame. A frame without it can
++    // appear beside the app's window, and shows nothing. The rules only;
++    // NativeWindowDiscovery supplies the facts.
++    internal static class NativeEmptyFrame
++    {
++        // How long a started app may show an empty frame only.
++        internal const double WaitMs = 1000;
++
++        // inside: the processes of the windows in the frame, null when that is
++        // not known. Windows takes the content out of a frame that is minimized
++        // or on another virtual desktop, so nothing is said about those.
++        internal static bool Is(string name, bool cloaked, bool minimized, uint frame, IEnumerable<uint> inside)
++        {
++            return name == "ApplicationFrameWindow" && !cloaked && !minimized && inside != null &&
++                   inside.All(process => process == frame);
++        }
++
++        // The windows without the empty frames of an application that also has
++        // another window. The only window of one that is starting stays, and so
++        // does a frame whose application is not known (null).
++        internal static List<T> Listed<T>(List<T> windows, Func<T, string> application, Func<T, bool> empty)
++        {
++            var frames = new HashSet<T>(windows.Where(empty));
++            if (frames.Count == 0) return windows;
++            var shown = new HashSet<string>(windows.Where(x => !frames.Contains(x)).Select(application));
++            return windows.Where(x => !frames.Contains(x) || application(x) == null || !shown.Contains(application(x))).ToList();
++        }
++
++        // Whether the window of a started app is there. A frame that stays
++        // empty counts after a while: the app did start.
++        internal sealed class Wait
++        {
++            readonly double until;
++            double? since;
++
++            // until: when the start must be confirmed. A frame that came just
++            // before that must not turn into a failed start.
++            internal Wait(double until) { this.until = until; }
++
++            internal bool Over(bool found, bool empty, double now)
++            {
++                if (!found)
++                {
++                    since = null;
++                    return false;
++                }
++                if (!empty) return true;
++                since = since ?? now;
++                return now - since.Value >= WaitMs || now >= until;
++            }
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
+index cafc6c83d6b94fdf6ab98bdc7e1cb11dc85f2977..0a105b69776d037a843a34389fb116365e573c65 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
+@@ -37,6 +37,25 @@ namespace ComputerUse.Windows
+             return Native.DwmGetWindowAttribute(handle, 14, out cloaked, 4) != 0 || cloaked == 0;
+         }
+ 
++        [DllImport("user32.dll")]
++        static extern bool EnumChildWindows(IntPtr parent, Native.EnumProc visit, IntPtr arg);
++
++        // See NativeEmptyFrame. Only a Store app's frame is looked into.
++        internal static bool EmptyFrame(IntPtr handle)
++        {
++            string name = Native.Class(handle);
++            uint frame = Native.PID(handle);
++            int cloaked;
++            if (!NativeEmptyFrame.Is(name, false, false, frame, new uint[0]) || !Native.IsWindowVisible(handle) ||
++                Native.DwmGetWindowAttribute(handle, 14, out cloaked, 4) != 0)
++                return false;
++            var inside = new List<uint>();
++            EnumChildWindows(handle, (child, unused) => { inside.Add(Native.PID(child)); return true; }, IntPtr.Zero);
++            // Minimizing takes the content out. Look at that last, or a frame
++            // that is just being minimized would pass for an empty one.
++            return Native.IsWindow(handle) && NativeEmptyFrame.Is(name, cloaked != 0, Native.IsIconic(handle), frame, inside);
++        }
++
+         // The visible windows that EnumWindows leaves out. UIA's desktop list has
+         // them as well, but some computers need more than a second to end it.
+         static List<IntPtr> Supplement(List<string> notes)
+diff --git a/tests/native/windows/EmptyFrameTests.cs b/tests/native/windows/EmptyFrameTests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5538bc8fa6164ca6ade8a829b372008067fc301
+--- /dev/null
++++ b/tests/native/windows/EmptyFrameTests.cs
+@@ -0,0 +1,60 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    internal static class EmptyFrameTests
++    {
++        const uint Host = 1, App = 2;
++
++        internal static void Run()
++        {
++            Empty(true, "ApplicationFrameWindow", false, false, new[] { Host, Host }, "a frame with only its own title bar");
++            Empty(true, "ApplicationFrameWindow", false, false, new uint[0], "a frame that has nothing at all yet");
++            Empty(false, "ApplicationFrameWindow", false, false, new[] { Host, App }, "a frame with the app's content");
++            Empty(false, "ApplicationFrameWindow", false, true, new[] { Host }, "a minimized app keeps its content elsewhere");
++            Empty(false, "ApplicationFrameWindow", true, false, new[] { Host }, "so does an app on another virtual desktop");
++            Empty(false, "Notepad", false, false, new[] { Host }, "a window that is no Store frame");
++            Empty(false, "ApplicationFrameWindow", false, false, null, "Windows did not tell what is inside");
++
++            // app:window, with "-" for an empty frame.
++            Listed("calc:real", "calc:-,calc:real", "the empty frame beside the app's window is no window");
++            Listed("calc:real", "calc:real,calc:-,calc:-", "in any order, however many");
++            Listed("calc:-", "calc:-", "an app that is starting keeps its only window");
++            Listed("calc:-,mail:real", "calc:-,mail:real", "the window of another Store app says nothing about it");
++            Listed("calc:one,calc:two", "calc:one,calc:two", "two windows with content are both listed");
++
++            Listed("?:-,?:real", "?:-,?:real", "nor does a frame whose app is not known");
++
++            var wait = new NativeEmptyFrame.Wait(5000);
++            Require(!wait.Over(false, true, 0), "without any window a start is not confirmed");
++            Require(wait.Over(true, false, 10), "a window with content confirms a start at once");
++            wait = new NativeEmptyFrame.Wait(5000);
++            Require(!wait.Over(true, true, 100), "an empty frame alone is not yet the app's window");
++            Require(!wait.Over(true, true, 99 + NativeEmptyFrame.WaitMs), "it has some time to get its content");
++            Require(wait.Over(true, true, 100 + NativeEmptyFrame.WaitMs), "a frame that stays empty is a window, not an error");
++            wait = new NativeEmptyFrame.Wait(5000);
++            Require(!wait.Over(true, true, 100) && wait.Over(true, false, 140), "content ends the wait");
++            wait = new NativeEmptyFrame.Wait(5000);
++            Require(!wait.Over(true, true, 4900) && wait.Over(true, true, 5000), "a late frame does not fail the start");
++        }
++
++        static void Empty(bool expected, string name, bool cloaked, bool minimized, uint[] inside, string message)
++        {
++            Require(NativeEmptyFrame.Is(name, cloaked, minimized, Host, inside) == expected, message);
++        }
++
++        static void Listed(string expected, string windows, string message)
++        {
++            var left = NativeEmptyFrame.Listed(windows.Split(',').ToList(), x => x[0] == '?' ? null : x.Split(':')[0], x => x.EndsWith("-"));
++            Require(String.Join(",", left) == expected, message);
++        }
++
++        static void Require(bool condition, string message)
++        {
++            if (!condition) throw new Exception(message);
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index 2e516ffe75c90d4cf8572dbbdd1092f7a50ec5ee..d1194c9a00123d1cf09dd9c5c7475f3c1eb108a3 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1639,6 +1639,7 @@ namespace ComputerUse.Windows
+             GeometryRecoveryTests.Run();
+             WindowLifetimeTests.Run();
+             ApplicationEndTests.Run();
++            EmptyFrameTests.Run();
+             PreviewHandoff.Check(false);
+             PreviewHandoff.Check(true);
+             PreviewHandoff.Check(false, false);
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index e9a6afe9799f17dcc108a6009912d045aa6aaf73..186ab04fd37e4cd479cff6bb7cdbd1ed62761087 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -12,6 +12,7 @@
+     <Compile Include="$(NativeSources)/Windowing/NativeProcessLifetime.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeApplicationEnd.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeEndedWindows.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativeEmptyFrame.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs;$(NativeSources)/Windowing/NativeRegisteredNames.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativePlaces.cs" />
