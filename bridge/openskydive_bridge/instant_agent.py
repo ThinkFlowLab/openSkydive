@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import math
 import time
+from dataclasses import replace
 from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from .agent_port import Authorize, OnEvent
@@ -25,10 +26,13 @@ from .instant import (
     InstantStep,
     InstantTiming,
     abort_message,
+    shown_step,
+    turn_step,
 )
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 from .page_focus import PageFocus
+from .page_wheel import PLACES, Seen, page_moved, picture_in
 from .run_log import RunLog
 
 
@@ -118,28 +122,42 @@ def _name_app(authorize: Authorize, step: InstantStep) -> None:
 
 
 class WindowNotFound(Exception):
-    """The driver lists no such window or refused the key, so nothing was sent and the request can go to the agent."""
+    """The driver lists no such window or refused the key, or a control would take it: nothing was sent and the agent can have it."""
+
+
+def _after_driver_error(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> str:
+    if step.seen is not None and MARKER_PRESSED in _joined_text(content).splitlines():
+        return step.sent_summary
+    raise _failure(step, content)
 
 
 def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
     """``WindowNotFound`` only when the driver says that it sent nothing and the script never came past its key press."""
     lines = [line.strip() for line in _joined_text(content).splitlines()]
     log_words("An instant command failed", " ".join(lines))
+    if step.turn is not None:
+        return WindowNotFound("unseen")  # a look sends nothing
     if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
     return AgentFailed(step.failed_summary)
 
 
+def _turned_once(step: InstantStep) -> bool:
+    return step.seen is not None and step.seen.place > 0
+
+
 def _not_sent(step: InstantStep, note: str) -> str:
     """What the person is told of a step that was not run. A note without a code is written for a model."""
+    if _turned_once(step):
+        return step.sent_summary
     if isinstance(note, Message):
         return note
     if note == NOT_RUN["act"]:
         return step.skipped_summary
     if note in (INTERRUPTED, STEERED_NOTE):
-        return _worded(step, Message("done.interrupted"), "未执行：快捷键发送前任务被中断。")
+        return _worded(step, Message("done.interrupted"), "未执行：任务在发送前被中断。")
     log_words("An instant command was not run", note)
-    return _worded(step, Message("done.notSent", title=step.title), f"未执行：{step.title}。快捷键没有发送。")
+    return _worded(step, Message("done.notSent", title=step.command_title), f"未执行：{step.command_title}。没有发送任何操作。")
 
 
 def _worded(step: InstantStep, message: Message, chinese: str) -> Message:
@@ -147,7 +165,7 @@ def _worded(step: InstantStep, message: Message, chinese: str) -> Message:
 
 
 def _unsure(step: InstantStep) -> Message:
-    return _worded(step, Message("failed.instantUnsure", title=step.title), f"此命令可能已执行，也可能没有：{step.title}。")
+    return _worded(step, Message("failed.instantUnsure", title=step.command_title), f"此命令可能已执行，也可能没有：{step.command_title}。")
 
 
 def _kind(said: str) -> str | None:
@@ -158,6 +176,13 @@ def _kind(said: str) -> str | None:
 
 def _chain(error: Exception) -> str:
     return "\n".join(f"{type(cause).__name__}\n{cause}" for cause in causes(error))
+
+
+class Reobserve(Message):
+    def __new__(cls, look: InstantStep) -> "Reobserve":
+        note = super().__new__(cls, "done.windowsChanged")
+        note.look = look
+        return note
 
 
 class LeftToTheAgent(Message):
@@ -277,11 +302,17 @@ class InstantAgent:
         if self._on_timing is not None:
             self._on_timing(timing)
 
+    @property
+    def current_step(self) -> InstantStep:
+        return self._step
+
     def _desktop_for_the_step(self) -> Desktop | _WithRealKeys:
         return self._desktop if self._step.real_keys is None else _WithRealKeys(self._desktop, self._step.real_keys)
 
     def _recheck(self, authorize: Authorize) -> Callable[[], Awaitable[str | None] | str | None] | None:
         """The last look at the target before the step is sent; for real keys, once the bar gave the keyboard back."""
+        if _turned_once(self._step) and self._focus is not None:
+            return self._before_middle
         if self._step.real_keys is None:
             return self._recheck_target
 
@@ -296,24 +327,90 @@ class InstantAgent:
 
         return look
 
+    async def _before_middle(self) -> str | None:
+        if await self._focus.on_a_number():
+            return self._step.sent_summary
+        return await self._target_refused()
+
     async def _target_refused(self) -> str | None:
         found = self._recheck_target() if self._recheck_target is not None else None
         return await found if inspect.isawaitable(found) else found
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        if self._mode != "act":
+            self._step = shown_step(self._step)
         try:
-            said = await self._run_step(on_event, authorize)
-            if not isinstance(said, LeftToTheAgent):
-                return said
-            reason = "not_foreground"
+            return await self._run_steps(on_event, authorize)
         except WindowNotFound as error:
-            reason = str(error)
-        if self._hand_over is None:
-            return self._worker.told(abort_message(reason, cjk=self._step.cjk))
+            if self._hand_over is None:
+                return self._worker.told(abort_message(str(error), cjk=self._step.cjk))
         self._handed_over = True
         return await self._hand_over(conversation_id, on_event, authorize)
 
-    async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str:
+    async def _run_steps(self, on_event: OnEvent, authorize: Authorize) -> str:
+        looked_again = False
+        while True:
+            try:
+                ended = await self._run_step(on_event, authorize)
+                if isinstance(ended, Reobserve):
+                    ended = await self._observe_again(ended, on_event, authorize, looked_again)
+                    looked_again = True
+                if isinstance(ended, LeftToTheAgent):
+                    raise WindowNotFound("not_foreground")
+            except WindowNotFound:
+                if _turned_once(self._step):
+                    return self._worker.told(self._step.sent_summary)  # the turn before this one was sent
+                if self._step.look is None or looked_again:
+                    raise
+                self._step, looked_again = self._step.look, True
+                continue
+            if isinstance(ended, str):
+                return ended
+            self._step = ended
+
+    async def _observe_again(self, note: Reobserve, on_event: OnEvent, authorize: Authorize, looked_again: bool) -> str | InstantStep:
+        if looked_again:
+            return note
+        before = self._step.seen
+        assert before is not None
+        self._step = note.look
+        try:
+            fresh = await self._run_step(on_event, authorize)
+        except WindowNotFound:
+            return note
+        if isinstance(fresh, str):
+            return fresh
+        after = fresh.seen
+        if after is None or (after.app_id, after.window_ref) != (before.app_id, before.window_ref):
+            return note
+        return fresh
+
+    async def _ended(self, kind: str, content: tuple[Mapping[str, Any], ...],
+                     binding: tuple[int, int] | None) -> tuple[str, str | InstantStep]:
+        step = self._step
+        if step.turn is not None:
+            picture = picture_in(content)
+            if binding is None or picture is None:
+                raise WindowNotFound("unseen")
+            return "looked", turn_step(step, Seen(*binding, picture, 0), False)
+        if step.seen is not None:
+            return await self._turned(step, step.seen, content)
+        outcome, self._seen = ("verified", step.verified_summary) if kind == "verified" else ("sent", step.sent_summary)
+        return outcome, self._worker.told(self._seen)
+
+    async def _turned(self, step: InstantStep, seen: Seen, content: tuple[Mapping[str, Any], ...]) -> tuple[str, str | InstantStep]:
+        picture = picture_in(content)
+        moved = await asyncio.to_thread(page_moved, seen.picture, picture) if picture else None
+        if moved is None:
+            raise AgentFailed(_unsure(step))
+        if moved:
+            self._seen = step.verified_summary
+            return "verified", self._worker.told(step.verified_summary)
+        if seen.place + 1 < len(PLACES) and step.look is not None:
+            return "sent", turn_step(step.look, replace(seen, picture=picture, place=seen.place + 1), self._focus is None)
+        return "sent", self._worker.told(step.sent_summary)
+
+    async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
         start_holds = self._holds_epoch() if self._holds_epoch is not None else None
@@ -388,7 +485,7 @@ class InstantAgent:
                 outcome, failed_with = "error", _kind(_joined_text(execution.content))
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                raise _failure(step, execution.content)
+                return self._worker.told(_after_driver_error(step, execution.content))
 
             script_timings = _parse_script_timings(execution.content)
             kind, code = _parse_outcome(execution.content)
@@ -406,8 +503,8 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 elif self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-            outcome, self._seen = ("verified", step.verified_summary) if kind == "verified" else ("sent", step.sent_summary)
-            return self._worker.told(self._seen)
+            outcome, ended = await self._ended(kind, execution.content, binding)
+            return ended
         finally:
             self._finish_timing(
                 started_at=started_at,

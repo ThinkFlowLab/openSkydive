@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator, Mapping
 from . import driver_patches
 from .driver_connection import kept
 from .driver_options import background_input
+from .driver_warm import CONNECT_ONLY, CONNECT_TITLE
 from .openjiuwen_shapes import AgentFailed
 from .real_agent import ASK_FIRST, FRONT_KEYS, GATED_TOOL, NOT_INSTALLED, RESET_TOOL
 
@@ -21,6 +22,12 @@ def _library():
     except ModuleNotFoundError as error:
         raise AgentFailed(NOT_INSTALLED) from error
     return AgentConfig, McpConnection
+
+
+def _imported() -> None:
+    from . import jiuwen_agent  # noqa: F401 - ``_connected`` needs it
+
+    _library()
 
 
 class ComputerUseDesktop:
@@ -58,6 +65,13 @@ class ComputerUseDesktop:
         result = await (self._turn.run(calling) if self._turn is not None else calling)
         return result.model_dump(mode="json", by_alias=True, exclude_none=True)
 
+    async def prepare(self) -> Mapping[str, Any]:
+        """Start the helper and connect it to the native driver, ahead of the first call (driver_warm.py's
+        ``CONNECT_ONLY``: it reads nothing on screen and acts on nothing). What is slow to import is so in a thread."""
+        if self._connection is None:
+            await asyncio.to_thread(_imported)
+        return await self.call(CONNECT_TITLE, CONNECT_ONLY)
+
     async def reset(self) -> Any:
         """Kill the worker running the code of a call that was cancelled (code_loop.py): the driver is not told."""
         if self._connection is None and driver_patches.driver_python() is not None:
@@ -86,6 +100,7 @@ class ComputerUseDesktop:
             config = driver_patches.with_driver_python(agent_config(allow_global_input=not background_input()))
             # Which mode the caller is in is not known here, so no other application is named (0, whatever the
             # environment says).
-            env = {**driver_patches.NO_SAVED_METHODS_ENV, **driver_patches.opened_apps_env(False)}
+            env = {**driver_patches.NO_SAVED_METHODS_ENV, **driver_patches.opened_apps_env(False),
+                   driver_patches.UNREAD_PARENT: "1"}
             self._connection = kept(mcp_connection(with_driver_env(config, env).mcp_config()))
         return self._connection

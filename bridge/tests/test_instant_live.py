@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from tests import live_path  # noqa: F401 - makes qa/live importable
-from instant_commands import STEPS, Step, Tab, Window, nothing, shows
+from instant_commands import STEPS, Step, Tab, Window, nothing, scrolls_a_page, shows
 from instant_live import Clock, Film, Session, ending_in, lines_for, reply_to, say_all, told, warm_up
 
 ONE, TWO = Window(("a", "b"), Tab("One", width=900)), Window(("a", "b"), Tab("Two", width=900))
@@ -53,8 +53,20 @@ class FakeBrowser:
     def window(self) -> Window:
         return self._windows.pop(0) if len(self._windows) > 1 else self._windows[0]
 
-    def back_to_the_page(self) -> None:
+    closed = 0
+
+    def close_others(self) -> None:
+        self.closed, self._others = self.closed + 1, [()]
+
+    def extra_rows(self) -> tuple[bool, ...]:
+        return (False, True, True)
+
+    def back_to_the_page(self, before: tuple[bool, ...]) -> None:
+        assert before == (False, True, True)
         self.returned = getattr(self, "returned", 0) + 1
+
+    def give_the_keyboard(self, control: str) -> None:
+        self.given = (control, len(self._windows))
 
     def others(self) -> list[tuple]:
         return list(self._others.pop(0) if len(self._others) > 1 else self._others[0])
@@ -101,7 +113,7 @@ def test_a_command_that_worked():
     bridge = FakeBridge(time, [{"type": "keys", "active": True}, DONE], [DONE])
     said = session(time, bridge, FakeBrowser(ONE, ONE, TWO), log.append)
     row = said.say(Step("next tab", shows("Two")))
-    assert row == {"words": "next tab", "mode": "act", "faults": [], "seconds": 3.0, "said": "Switched.", "model_calls": 0,
+    assert row == {"words": "next tab", "keyboard_in": "", "mode": "act", "faults": [], "seconds": 3.0, "said": "Switched.", "model_calls": 0,
                    "front": {**vars(TWO.front)}}
     assert [json.loads(line)["type"] for line in log] == ["keys", "done"] and all(line.endswith("\n") for line in log)
     said.say(Step("next tab", shows("Two")))
@@ -146,6 +158,16 @@ def test_a_small_window_stays_where_openskydive_goes_past_it():
     time, browser = Time(), FakeBrowser(ONE)
     session(time, FakeBridge(time, [DONE]), browser, closes=False).say(Step("b", nothing, opens_a_bubble=True))
     assert not hasattr(browser, "returned")
+
+
+def test_the_control_gets_the_keyboard_before_the_command_and_is_named():
+    time, browser = Time(), FakeBrowser(ONE, ONE, TWO)
+    said = session(time, FakeBridge(time, [DONE], [DONE]), browser)
+    row = said.say(Step("next tab", shows("Two"), keyboard_in="slider"))
+    assert browser.given == ("slider", 2)  # only the window as the run began was looked at
+    assert told(3, row) == "PASS  3 'next tab' (act, keyboard in: slider) 1.50 s: Switched."
+    browser.given = None
+    assert told(4, said.say(Step("a", nothing))).startswith("PASS  4 'a' (act) 1.50 s") and browser.given is None
 
 
 def test_a_bridge_that_says_nothing_ends_after_forty_seconds():
@@ -219,7 +241,7 @@ def test_every_command_leaves_a_line_and_a_picture(tmp_path, capsys):
 
 
 def test_two_faults_are_both_told():
-    row = {"faults": ["a", "b"], "words": "x", "mode": "act", "seconds": 1, "said": "Done."}
+    row = {"faults": ["a", "b"], "words": "x", "keyboard_in": "", "mode": "act", "seconds": 1, "said": "Done."}
     assert told(12, row) == "FAIL 12 'x' (act) 1.00 s: a; b"
 
 
@@ -261,3 +283,52 @@ def test_the_driver_is_warmed_up_until_a_command_works_or_three_times(capsys, an
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == tries and lines[-1].startswith(last)
     assert [line["type"] for line in bridge.sent].count("follow_up") == tries - 1
+
+@pytest.mark.parametrize(("final", "valid"), [(900, False), (510, True)])
+def test_scroll_distance_after_animation(final: int, valid: bool) -> None:
+    def at(offset: int) -> Window:
+        return Window(("a", "b"), Tab("Two", scroll=offset, view=600))
+
+    time = Time()
+    browser = FakeBrowser(at(0), at(0), *([at(400)] * 14), at(final))
+    said = session(time, FakeBridge(time, [DONE]), browser)
+    row = said.say(Step("scroll down", scrolls_a_page("down"), keyboard_in="slider"))
+    assert (not row["faults"]) == valid
+    assert row["front"]["scroll"] == final
+    assert time.at == 103.375
+
+def test_continuous_scrolling_has_a_deadline() -> None:
+    time = Time()
+    windows = [Window(("a", "b"), Tab("Two", scroll=i, view=600)) for i in range(400, 600)]
+    before = Window(("a", "b"), Tab("Two", view=600))
+    browser = FakeBrowser(before, before, *windows)
+    said = session(time, FakeBridge(time, [DONE]), browser)
+    with pytest.raises(RuntimeError, match="kept scrolling"):
+        said.say(Step("scroll down", scrolls_a_page("down"), keyboard_in="slider"))
+    assert time.at == 109.5
+
+
+@pytest.mark.parametrize("changed", ["value", "text", "other", "none"])
+def test_scroll_records_the_graded_frame_and_any_observed_side_effect(changed: str) -> None:
+    def at(offset: int, value: str) -> Window:
+        return Window(("a", "b"), Tab("Two", scroll=offset, view=600, values=value))
+
+    before, after = at(0, "50"), at(450, "50")
+    middle = at(450, "40") if changed == "value" else after
+    if changed == "text":
+        middle = Window(("a", "b"), Tab("Two", scroll=450, view=600, values="50", text="changed"))
+    others = ((), (), (("Other", 100),), ()) if changed == "other" else ((),)
+    browser = FakeBrowser(before, before, after, middle, *([after] * 15), at(900, "50"), others=others)
+    time = Time()
+    row = session(time, FakeBridge(time, [DONE]), browser).say(Step("scroll down", scrolls_a_page("down"), keyboard_in="number"))
+    assert bool(row["faults"]) == (changed != "none")
+    assert row["front"]["scroll"] == 450
+
+
+def test_a_command_that_is_alone_is_said_after_the_other_window_closed():
+    time = Time()
+    browser = FakeBrowser(ONE, others=(("Other",),))
+    said = session(time, FakeBridge(time, [DONE], [DONE]), browser)
+    said.say(Step("a", nothing))
+    assert browser.closed == 0
+    assert said.say(Step("b", nothing, alone=True))["faults"] == [] and browser.closed == 1

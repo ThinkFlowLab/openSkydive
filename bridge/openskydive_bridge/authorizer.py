@@ -16,7 +16,7 @@ from . import driver_patches
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .chords import RISKY_CHORDS, Pressed, read_keys
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
-from .foreground import Foreground, Shower
+from .foreground import Foreground, Shower, Wanted, while_wanted
 from .messages import Message
 from .gate import (
     Decision,
@@ -507,6 +507,7 @@ class Authorizer:
         self._aimed = False  # a global click or drag of the agent's has said where keys go
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
+        self.under_way = False  # a call was let through and its end has not come (closing a window waits for it)
         self._real_keys = False  # the step that runs may press one chord on the person's keyboard (``real_keys_next``)
         self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
@@ -518,6 +519,7 @@ class Authorizer:
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
+        self.first_task = False  # whether no task came before this one in its conversation; set by the session
         self.app_request = self.app_blocker = ""
         self._menu_in: set = set()
         self._closed_at = -1
@@ -626,6 +628,7 @@ class Authorizer:
             # Only openSkydive's own calls may say observe= or settle=: the repeated clicking's clicks
             # (``agreed_click``), Instant's steps, and run_plan's quick clicks.
             return bridge_only
+        self.under_way = False  # a call that asks comes after the end of the one before it
         withdrawn = self._confirmations.withdrawals  # a new instruction from here on: this call was planned before it
         await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()
@@ -726,6 +729,7 @@ class Authorizer:
         if note := self.before_dispatch():
             return note
         self._step = code if taking_over or continuing else None
+        self.under_way = True
         self._real_keys = False
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
@@ -1142,8 +1146,8 @@ class Authorizer:
     async def _show_app(self, code: str) -> None:
         """Bring the app this step binds forward, unless it is the one last brought forward (see the class).
 
-        Paused or stopped while it is brought forward, your app is brought back at once: the step itself is then
-        stopped by ``before_dispatch``."""
+        Paused, stopped or told something new while it is brought forward, nothing more is asked for, and your app is
+        brought back at once where it can be: the step itself is then stopped by ``before_dispatch``."""
         if self._show is None:
             return
         app = self._app_of(code)
@@ -1151,20 +1155,22 @@ class Authorizer:
             return
         held, user_unread = self.holds, self._user_app is None
 
-        def bring() -> tuple[int | None, bool, int | None]:
+        def wanted() -> bool:
+            return self.holds == held and self._arbiter.free and self._confirmations.withdrawals == self._admission[1]
+
+        def bring(wanted: Wanted) -> tuple[int | None, bool, int | None]:
             user = self._front() if user_unread else None  # your app, before the agent brought any forward
-            shown = self._show(*app)
+            shown = self._show(*app, wanted)
             return user, shown, self._front() if shown else None
 
         try:
-            user, shown, left = await asyncio.to_thread(bring)
+            user, shown, left = await while_wanted(bring, wanted)
         except Exception:  # noqa: BLE001 - showing is a courtesy: a failure never stops the step
             log.warning("Bringing the task's app forward failed", exc_info=True)
             user, shown, left = None, False, None
         if user_unread and self._user_app is None:
             self._user_app = user
-        steered = self._confirmations.withdrawals != self._admission[1]
-        if self.holds != held or not self._arbiter.free or steered:
+        if not wanted():
             # The step will not run. Your app comes back as at a Pause: not when your hands paused it (you are at
             # the desk, in the app you chose), and only if the app in front is still the one just brought there.
             if shown and self._arbiter.holder != "user_input":
@@ -1259,6 +1265,7 @@ class Authorizer:
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""
         code, self._step = self._step, None
+        self.under_way = False
         if code is not None:
             self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
         if kind == "tool_result":
