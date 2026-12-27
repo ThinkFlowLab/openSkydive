@@ -21,7 +21,7 @@ from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
-from .foreground import Foreground, Shower
+from .foreground import BringsWindows, Foreground, Shower
 from .gate import Gate
 from .languages import language as picked_language
 from .messages import Message
@@ -29,10 +29,11 @@ from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .openjiuwen_shapes import AgentFailed
+from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
-from . import instant as instant_mod, live_openai, voice_screen
-from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetReader
-from .instant_agent import InstantAgent
+from . import commands, instant as instant_mod, live_openai, voice_screen
+from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
+from .instant_agent import InstantAgent, LeftToTheAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -62,6 +63,7 @@ UNHEARD_MOST = 10  # turns of a task that the model gets a recap of at once: the
 PAUSED_BY_USER = Message("paused.byButton")
 DRIVING_OFF = Message("failed.notDriven")
 NO_LIVE_VOICE = Message("voiceOff.notSetUp")
+WAITS_FOR_SIGN_IN = Message("chatgpt.waitingMac" if sys.platform == "darwin" else "chatgpt.waiting")
 RUNNING_REFUSAL = Message("voiceOff.taskRuns")
 # The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
 # is the conversation preview and is none of them.
@@ -121,6 +123,12 @@ DEVICE_FAILED_WINDOWS = Message("voiceOff.noMicrophoneWindows")
 PLATFORM = sys.platform
 
 
+def _aloud(agent: AgentPort, answer: str, failure: str) -> str:
+    """What cloud voice says of a run that is over: the answer, unless the agent has its own rule."""
+    choose = getattr(agent, "aloud", None)
+    return answer if choose is None else choose(answer, failure)
+
+
 def device_failure(reason: object, denied: object) -> str:
     """What the panel says when the core's microphone or speaker stopped: the permission text only for a denial
     (or a core too old to say why), else the core's reason (echo cancellation that would not start, a device that
@@ -138,6 +146,10 @@ class _Ahead:
 
     command: Command
     holds: int = 0  # how many holds it made (``Arbiter.epoch``)
+
+
+def _nothing(_: Command) -> None:
+    pass
 
 
 class Session:
@@ -169,8 +181,13 @@ class Session:
         instant_target: TargetReader | None = None,
         run_log_folder: Path | None = None,
         on_instant_timing: Callable[[InstantTiming], None] | None = None,
+        plan_access: PlanAccess | None = None,
     ):
         self._agent = agent
+        # What is done as a command is read, whatever is still at work: a model call waits for its token.
+        self._as_read = {} if plan_access is None else {"model_access": plan_access.given}
+        if plan_access is not None:
+            plan_access.on_wait = self._sign_in_waits
         self._task_model = task_model
         self._brain_stopped = False  # Private mode came on while this bridge's agent is a realtime brain
         self._scope = scope
@@ -221,6 +238,7 @@ class Session:
             "answer": self._answer,
             "set_mode": self._set_mode,
             "keys_ready": self._keys_ready,
+            "model_access": self._model_access,
             "pointer_ready": self._pointer_ready,
             "hands_ready": self._hands_ready,
             "drive": self._drive_task,
@@ -256,6 +274,7 @@ class Session:
         self._undo_until: asyncio.TimerHandle | None = None  # when that is forgotten, once the request has ended
         # The recaps of the turns that the planner has not seen, for each task whose last turn is one of them.
         self._unheard: dict[str, deque[str]] = {}
+        self._last_without_model: str | None = None  # the task whose last turn was an instant command
         self._came_with = ("", "")  # the last follow-up's task and the recap that came with it
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
@@ -267,6 +286,7 @@ class Session:
 
         Only the task that runs now and that the command names is halted. The commands before this one do not undo it:
         a yes given before a pause is void as ever (Authorizer), and see ``_resume``, ``_step`` and ``_private_mode``."""
+        self._as_read.get(command.type, _nothing)(command)
         halts = command.type in ("stop", "pause") or (command.type == "private_mode" and command.on)
         if not halts:
             return
@@ -381,6 +401,17 @@ class Session:
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
         return True
 
+    def _instant_intent(self, command: Command) -> instant_mod.Intent | None:
+        """The instant command that is asked for, unless its words can mean what the model just did or said."""
+        intent = instant_mod.match(command.text)
+        if intent is not None and intent.command.may_mean_the_answer and self._follows_the_model(command):
+            return None
+        return intent
+
+    def _follows_the_model(self, command: Command) -> bool:
+        """Whether the turn before this one was the model's, or cannot be told, as after a new start of the bridge."""
+        return command.type == "follow_up" and self._last_without_model != command.task
+
     async def _undone(self, command: Command) -> bool:
         """Whether the request asks to undo what the last one typed, which then runs here."""
         if self._driving is None or self._private or command.fields.get("early") is True:
@@ -423,14 +454,14 @@ class Session:
 
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
         """Match a finalized request and bind its concrete target window; None falls back to the planner."""
-        intent = instant_mod.match(command.text)
-        if intent is None:
+        if (intent := self._instant_intent(command)) is None:
             return None
         t_lookup = time.perf_counter()
         try:
             target = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
         except (TimeoutError, Exception):
             target = None
+        target = instant_mod.target_of(intent.command, target)
         lookup_ms = (time.perf_counter() - t_lookup) * 1000.0
         t_build = time.perf_counter()
         cached_binding: tuple[int, int] | None = None
@@ -465,6 +496,15 @@ class Session:
             return None
         return (step, lookup_ms, build_ms)
 
+    async def _ready_for(self, step: InstantStep, current: Target | None) -> str | None:
+        """Why the step may not go to the window found just before it, or None once that window is in front of its small one."""
+        changed = instant_mod.target_matches(step.target, current, self._scope)
+        if changed is not None or current.small_window is None:
+            return changed
+        meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(self._show, BringsWindows)
+        in_front = meant and await asyncio.to_thread(self._show.bring, current.window)
+        return None if in_front else LeftToTheAgent("done.notInFront")
+
     async def _run_instant(
         self,
         command: Command,
@@ -475,22 +515,23 @@ class Session:
         build_step_ms: float = 0.0,
     ) -> None:
         self._asked_for = command.text
+        self._last_without_model = command.task
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
 
         async def recheck() -> str | None:
             if self._private:
                 return Message("done.privateNow")
             if self._instant_target is None:
-                return "Not run: the target window could not be verified before sending the shortcut."
+                return Message("done.windowUnread")
             try:
                 current = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
             except TimeoutError:
                 return Message("done.lateCheck")
             except Exception:  # noqa: BLE001 - target lookup errors fail closed
-                return "Not run: the target window could not be verified before sending the shortcut."
+                return Message("done.windowUnread")
             if self._private:
                 return Message("done.privateNow")
-            return instant_mod.target_matches(step.target, current, self._scope)
+            return await self._ready_for(step, current)
 
         def save_binding(app_id: int, window_ref: int) -> None:
             if (
@@ -504,7 +545,7 @@ class Session:
             # Tab switches intentionally change the active tab title inside the same OS window,
             # so allow the next command on the same (app, os_window, visible_count) to reuse the binding
             # while still rechecking exact title during the command itself.
-            tab_switch = step.action in ("next_tab", "prev_tab")
+            tab_switch = commands.ALL[step.action].retitles
             self._instant_cache = CachedWindowBinding(
                 app=step.target.app.strip().casefold(),
                 os_window=step.target.window,
@@ -616,6 +657,7 @@ class Session:
     def _with_recaps(self, command: Command) -> str:
         """The request, after a recap of the turns that the agent, which gets it now, has not seen."""
         recaps = self._unheard.pop(command.task, ())
+        self._last_without_model = None
         return "\n".join(recaps) + CARRY_ON + command.text if recaps else command.text
 
     def _go_on_after_typing(self) -> None:
@@ -1025,6 +1067,13 @@ class Session:
         self._clear_instant_cache()
         self._take_mode(command)
 
+    async def _model_access(self, command: Command) -> None:
+        """Taken as it was read (``arrived``)."""
+
+    def _sign_in_waits(self, waits: bool) -> None:
+        if self._running():
+            self._run.waits(WAITS_FOR_SIGN_IN) if waits else self._run.say("thinking")
+
     async def _keys_ready(self, command: Command) -> None:
         if self._running() and self._run.task == command.task:
             self._run.keys.ready()
@@ -1248,6 +1297,11 @@ class Session:
         ended. An agent whose call was cut may end by itself before it, which is neither done nor failed."""
         return self._run is run and self._arbiter.stopped and not run.ended
 
+    def _say_end(self, agent: AgentPort, run: Run, answer: str) -> None:
+        """Nothing after a stop, which can come with a reason (the microphone failed) that the page shows."""
+        if not self._arbiter.stopped:
+            self.live.say(SAY_RESULT, _aloud(agent, answer, run.failure), run.asked_for)
+
     async def _drive(
         self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer
     ) -> None:
@@ -1311,4 +1365,4 @@ class Session:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
                 self.live.hold_next(self._arbiter.holder in (VOICE, "pause_button"))  # paused, and ended all the same
                 self.live.task_ended(finished)  # a request said while it ran starts now, or goes
-                self.live.say(SAY_RESULT, result, run.asked_for)
+                self._say_end(agent, run, result)

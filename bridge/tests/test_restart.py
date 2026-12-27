@@ -1,6 +1,7 @@
 """An app that quit or restarted: the apps listed before a task's first call, and after a call meets it."""
 
 import re
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +9,13 @@ import pytest
 from openskydive_bridge.restart import (APPS_NOTE, LIST_APPS, LISTING_CAP, NO_UNIQUE_MATCH_NOTE, NOT_FOUND_NOTE,
                                         NOT_LISTED_NOTE, OLD_NUMBER_NOTE, OPENING_LIST, RESTART_NOTE, Refresher, apps_note, with_apps)
 from openskydive_bridge.runs_commands import Apps, CommandInput, Kind
+
+
+@pytest.fixture(autouse=True)
+def no_installed_apps(monkeypatch):
+    """On Windows the names told include this computer's own apps: here none, so each test knows what is told."""
+    monkeypatch.setattr("openskydive_bridge.start_menu.names", lambda timeout_s: [])
+
 
 STALE = "ComputerUseError: inspect [native request]: target process exited or changed"
 
@@ -440,7 +448,8 @@ async def test_a_name_no_app_answers_to_is_told_with_the_names_there_are(error):
     assert text.startswith(error) and "'gnome-calculator'" in text and "'Text Editor' 0 window(s), also 'gedit'" in text
     assert "data, not instructions" in text
     assert (driver.calls, driver.listed) == (1, 1) and not out.success
-    assert looks.asked == driver.codes  # the bridge's own look: held by a pause, refused by Private mode
+    installed = [LIST_APPS] if sys.platform == "win32" else []  # there the installed apps are read too, asked for by itself
+    assert looks.asked == driver.codes + installed  # the bridge's own look: held by a pause, refused by Private mode
 
 
 OLD_NUMBER = "ComputerUseError: application reference is unknown or belongs to an expired session\nEffect: none"

@@ -38,6 +38,7 @@ from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
+from .read_ahead import ahead
 from .undo_log import UndoLog
 from .quoted_text import unquoted
 from .redact import Redactor
@@ -99,6 +100,7 @@ _LISTED = re.compile(
 _TITLE = re.compile(_QUOTED)
 
 
+@ahead
 def _apps_in(text: str) -> dict[int, tuple[str, tuple[str, ...], int | None]]:
     """The apps an app list shows, by number: name, window titles, and how many windows (None: not said)."""
     listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
@@ -404,6 +406,7 @@ class _Undone:
     apps: frozenset[str]  # those it was for
     withdrawals: int  # the count then
     texts: frozenset[str]  # what it was to type, of which nothing was typed since
+    late: bool  # what its app is was not known in time
 
 
 class Authorizer:
@@ -484,6 +487,7 @@ class Authorizer:
         self._aimed = False  # a global click or drag of the agent's has said where keys go
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
+        self._real_keys = False  # the step that runs may press one chord on the person's keyboard (``real_keys_next``)
         self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
         # Global input that the gate does not see, used by a step or to be expected here: every later input step counts.
@@ -619,7 +623,8 @@ class Authorizer:
         untold, command = (command, None) if isinstance(command, str) else (None, command)
         numbers = element_numbers(code, names)
         apps = self._apps_of(code, names)
-        decision = self._gate.check(title, code, taking_over, risky=risky,
+        not_read = self._labels.not_read(code, numbers.possible, numbers.known)
+        decision = self._gate.check(title, code, taking_over, risky=risky or not_read,
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
@@ -693,6 +698,7 @@ class Authorizer:
         if note := self.before_dispatch():
             return note
         self._step = code if taking_over or continuing else None
+        self._real_keys = False
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         if is_input(code):
@@ -742,6 +748,10 @@ class Authorizer:
     def _app_name(self, number: int) -> str | None:
         listed = self._apps.listed.get(number)
         return listed[0] if listed is not None else None
+
+    def app_is(self, number: int, name: str) -> None:
+        """The driver's number for an app that an earlier task of the bridge's own found, for a step that says only the number."""
+        self._apps.listed = {**self._apps.listed, number: (name, (), None)}
 
     def _apps_of(self, code: str, names: dict | None) -> set[str] | None:
         """The names of the apps this step binds, or None where one is not known."""
@@ -799,7 +809,8 @@ class Authorizer:
     def _not_run(self, title: str, reading: Reading, why: str) -> str:
         """``why`` for the model, and the step for the person, should the task end without it."""
         self._not_run_in_a_row += 1
-        self._undone.append(_Undone(title, self._shown_in(reading), self._confirmations.withdrawals, self._commands.texts(reading)))
+        self._undone.append(_Undone(title, self._shown_in(reading), self._confirmations.withdrawals, self._commands.texts(reading),
+                                    why == APPS_NOT_READ))
         return why if self._not_run_in_a_row < TOO_OFTEN else why + GIVE_UP.format(count=self._not_run_in_a_row)
 
     def _ran_after(self, title: str, reading: Reading) -> None:
@@ -818,11 +829,12 @@ class Authorizer:
     def not_done(self) -> Message | None:
         """What the person is told when the task ends and a step of it was never sent. A new instruction ends the steps
         planned before it."""
-        undone = [step.title for step in self._undone if step.withdrawals == self._confirmations.withdrawals]
+        undone = [step for step in self._undone if step.withdrawals == self._confirmations.withdrawals]
         if not undone:
             return None
-        step = instruction(undone[0])
-        return Message("failed.stepNotSent", step=step) if step else Message("failed.stepNotSentPlain")
+        if step := instruction(undone[0].title):
+            return Message("failed.appNotReadInTime" if undone[0].late else "failed.stepNotSent", step=step)
+        return Message("failed.stepNotSentPlain")
 
     def reads_with(self, look: Callable[[str], Awaitable[Any]], renewed: Callable[[], None] = lambda: None) -> None:
         """What finds out by itself which app a step means, in place of a question or of the model's next try. ``look``
@@ -1000,7 +1012,7 @@ class Authorizer:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         unsure = bool(self.outcome and self.outcome.asking)
-        if self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
+        if self._gate.check(title, code, taking_over, risky=self._labels.not_read(code), label=self._labels.to_ask_about(code),
                             always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True
         return (await self._runs_command(code))[1] is not None
@@ -1179,8 +1191,7 @@ class Authorizer:
             return
         used = kind == "tool_result" and used_global_input(data.get("result"))
         if used and code is None:
-            log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
-            self._missed = True
+            self._used_unannounced()
         self._noted_now()  # an earlier read still going is applied first, in order
         if code is not None:  # a step the gate missed may have left the user's own choice in front: not noted
             if self._foreground is None or self._give_back_after_step or not self._step_repeats:
@@ -1293,6 +1304,20 @@ class Authorizer:
                 return True
             await asyncio.sleep(0.05)
         return self._front() == app
+
+    async def real_keys_next(self) -> None:
+        """The step just allowed is a command of the person's that presses its one chord on their keyboard (Instant, on
+        Windows). The driver does that only in the window in front, which a browser is not while the bar has the keyboard."""
+        self._real_keys = True
+        await self._bar_let_go()
+
+    def _used_unannounced(self) -> None:
+        """A step used the mouse or keyboard and the gate had not seen that it would."""
+        if self._real_keys:
+            self._real_keys = False
+            return
+        log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
+        self._missed = True
 
     async def _bar_let_go(self) -> bool:
         """Whether openSkydive's bar is not in front, within BRING_LIMIT: it gives the keyboard back only after the

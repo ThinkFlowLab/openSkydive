@@ -73,6 +73,22 @@ def test_a_users_folder_becomes_home_whatever_its_spaces_and_slashes() -> None:
     assert without_paths("in /srv/me/x", "/srv/me") == "in ~/x"
 
 
+@pytest.mark.parametrize(("home", "said", "left"), [
+    ("/Users/ann", "in /Users/ann smith/hub now", "in ~/hub now"),
+    ("/Users/ann", "in /Users/ann-marie/hub now", "in ~/hub now"),
+    (r"C:\Users\Ann", r"in C:\Users\Ann Smith\hub now", r"in ~\hub now"),
+    ("/Users/ann", "in /Users/ann or /opt/a/b", "in ~ or …/b"),  # this home, and then another path
+    ("/Users/ann", "in '/Users/ann' and '/opt/a/b'", "in '~' and '…/b'"),
+    ("/home/CORP/ann", "Saved to /home/CORP/ann. Checked src/main.py", "Saved to ~. Checked src/main.py"),
+    (r"C:\Users\CORP\Ann", r"C:\Users\CORP\Ann, see a/b", "~, see a/b"),
+    ("/srv/ann", "file:///srv/ann-old/hub", "file://~/hub"),
+    ("/Users/ann", "Saved in /Users/ann. The CPU and GPU/driver look fine; CPU is idle and ready",
+     "Saved in ~. The CPU and GPU/driver look fine; CPU is idle and ready"),
+])
+def test_another_users_folder_whose_name_starts_with_this_users_is_left_out_whole(home, said, left) -> None:
+    assert without_paths(said, home) == left
+
+
 def test_a_users_folder_with_a_comma_an_apostrophe_or_brackets_in_its_name_is_left_out_whole() -> None:
     nowhere = "/nobody"
     assert without_paths("/Users/o'brien/x/model.bin missing", nowhere) == "~/x/model.bin missing"

@@ -9,13 +9,15 @@ import re
 import time
 import tracemalloc
 from collections import OrderedDict
+from pathlib import Path
 
 import pytest
 
 from openskydive_bridge import element_labels
 from openskydive_bridge.element_labels import (
-    MAX_ELEMENTS, MAX_RISKY, PER_ELEMENT, RISKY_PER_ELEMENT, ElementLabels, tree_labels,
+    MAX_ELEMENTS, MAX_RISKY, MAX_WORK, PER_ELEMENT, RISKY_PER_ELEMENT, ElementLabels, tree_labels,
 )
+from openskydive_bridge.element_sets import Work
 from openskydive_bridge.gate import needs_confirmation, risky_element
 
 # Three like buttons in a dialog: a heading on a line of its own, its members one tab deeper, without a role.
@@ -349,3 +351,121 @@ def test_the_latest_words_of_a_number_are_those_of_its_last_read_and_none_once_t
     labels.saw("Tree: full\n4 button Send")
     labels.saw('Tree: full\n4 text field Name, Value: ""')
     assert labels.latest(4) == ""
+
+
+def test_a_number_has_no_latest_words_while_a_tree_too_much_to_read_may_have_changed_them():
+    labels, empty = ElementLabels(), 'Tree: full\n4 text field Name, Value: ""'
+    labels.saw(empty)
+    labels.saw(TOO_MUCH)
+    assert labels.latest(4) == ""
+    labels.saw(empty)
+    assert labels.latest(4) == 'text field Name, Value: ""'
+
+
+def _a_page(pick: random.Random) -> str:
+    """Lines that name some numbers one by one and some in ranges, by a heading's role, their own words, or a menu."""
+    roles = ["button", "button Delete", "cell", "row 1", "text"]
+    lines = ['Window 0, App: "Mail"', "Tree: full"]
+    for _ in range(pick.randint(3, 30)):
+        first = pick.randint(1, 40)
+        numbers = ", ".join(f"{n}–{n + pick.randint(0, 30)}" for n in range(first, first + pick.randint(1, 60), 25))
+        lines.append("\t" * pick.randint(0, 3) + pick.choice([
+            f"Elements [{pick.choice(roles)}]: {numbers}", f"Elements {numbers} [{pick.choice(roles)}]",
+            f"{first} {pick.choice(roles)} Name {first}", f"{first} Delete", "Menu for window=0:", "Toolbar [button]:", "Pay now"]))
+    return "\n".join(lines)
+
+
+def _all_kept(labels: ElementLabels) -> tuple:
+    """Everything the answers for a step are made from, in the order it is let go."""
+    return ([list(table.items()) for table in (labels._task.words, labels._task.risky)], list(labels._menu),
+            sorted(labels._app.items()), labels._apps, labels.highest)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_ranges_kept_as_ranges_give_the_labels_that_writing_out_every_number_gives(monkeypatch, seed):
+    pick = random.Random(seed)
+    for turn in range(100):
+        pages, kept = [_a_page(pick) for _ in range(3)], []
+        table = pick.randint(1, 40) if turn % 2 else 5_000  # a small one lets numbers go
+        monkeypatch.setattr(element_labels, "MAX_ELEMENTS", table)
+        monkeypatch.setattr(element_labels, "MAX_RISKY", 2 * table)
+        for many in (10**9, 0):
+            monkeypatch.setattr(element_labels, "MANY_IN_SETS", many)
+            labels = ElementLabels()
+            for page in pages:
+                labels.saw(page)
+            shown = tree_labels(pages[0])
+            kept.append((_all_kept(labels), {n: list(shown[n]) for n in sorted(shown)}))
+        assert kept[0] == kept[1]
+
+
+def test_a_row_of_digits_too_long_to_be_a_number_names_no_element():
+    """int() refuses more than 4300 of them: the page's row made the whole result unread."""
+    assert asks("Tree: full\n\t5 button Delete\n\t" + "1" * 5000 + " button a\n", 5)
+
+
+# A page whose short lines each name many elements again, one role after another: too much to read to the end.
+TOO_MUCH = 'Window 0, App: "Mail"\nTree: full\n' + "".join(
+    f"Elements {i * 2 % 5000} [r{i}]\n" if i % 50 else f"Elements [x{i}]: 1–5000\n" for i in range(5000))
+TREE_OF_3 = "Tree: full\n\t3 button Export\n"
+PRESS_3 = "app.element(3).click()"
+
+
+def test_a_tree_too_much_to_read_is_not_taken_for_one_without_a_risky_button():
+    labels = ElementLabels()
+    labels.saw(TREE_OF_3)
+    assert not labels.not_read(PRESS_3)
+    labels.saw(TOO_MUCH)
+    assert labels.not_read(PRESS_3) and labels.not_read('app.element("OK").click()')
+    assert tree_labels(TOO_MUCH) is element_labels.NOT_READ
+
+
+def test_a_result_longer_than_max_text_counts_as_not_read(monkeypatch):
+    monkeypatch.setattr(element_labels, "MAX_TEXT", len(TREE_OF_3) - 1)
+    labels = ElementLabels()
+    labels.saw(TREE_OF_3)
+    assert labels.not_read(PRESS_3)
+
+
+def test_after_a_whole_read_only_the_elements_it_shows_are_known_again():
+    labels = ElementLabels()
+    labels.saw(TOO_MUCH)
+    labels.saw("3 button Export", element=True)  # it may have changed since the step was planned
+    assert labels.not_read(PRESS_3)
+    labels.saw(TREE_OF_3)
+    assert not labels.not_read(PRESS_3) and labels.not_read("app.element(4).click()")
+    labels.renumbered(working=True)
+    assert labels.not_read(PRESS_3)
+
+
+@pytest.mark.parametrize("code", [PRESS_3, 'app.element("OK").click()', "app.element(pick()).click()"])
+def test_a_tree_too_much_to_read_after_a_reset_still_counts_in_the_next_task(code):
+    labels = ElementLabels()
+    labels.saw(TREE_OF_3)
+    labels.renumbered(working=True)
+    labels.saw(TOO_MUCH)
+    labels.task_ended()
+    labels.new_task()
+    known = "pick" not in code
+    assert labels.not_read(code, known=known)
+    labels.renumbered()
+    assert not labels.not_read(code, known=known)
+
+
+@pytest.mark.parametrize("resets", [1, 2])
+def test_a_tree_too_much_to_read_before_a_reset_counts_only_until_the_task_ends(resets):
+    labels = ElementLabels()
+    labels.saw(TOO_MUCH)
+    for _ in range(resets):
+        labels.renumbered(working=True)
+        labels.saw(TREE_OF_3)
+        assert labels.not_read("app.element(4).click()")
+    labels.task_ended()
+    assert not labels.not_read("app.element(4).click()")
+
+
+@pytest.mark.parametrize("path", sorted((Path(__file__).parent / "fixtures").glob("driver*/*.txt")), ids=lambda p: p.stem)
+def test_a_real_window_stays_far_below_the_limit_at_any_length_that_is_read(path):
+    text, work = path.read_text(encoding="utf-8"), Work(MAX_WORK)
+    element_labels._tree_of(text, frozenset(), work)
+    assert (MAX_WORK - work._left) * element_labels.MAX_TEXT / len(text) < MAX_WORK / 4

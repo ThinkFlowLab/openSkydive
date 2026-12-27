@@ -17,7 +17,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from openskydive_bridge import driver_patches
 from openskydive_bridge.failure import reason_for
 from openskydive_bridge.messages import Message, sentence_of, with_says
-from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env, for_provider
+from openskydive_bridge.model_config import (ANTHROPIC_CLIENT, CHATGPT_CLIENT, CHATGPT_TOKEN_VARIABLE, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE,
+                                              ConfigError, MissingKey, ModelSettings, from_env, for_provider)
 from openskydive_bridge.model_proxy import direct, socks_of
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
@@ -60,11 +61,12 @@ JIUWEN_BUILD = (
     ("openjiuwen.harness.factory", "apply_deep_agent_parts"),
     ("openjiuwen.harness.factory", "resolve_deep_agent_parts"),
 )
-# The class gemini_client.GeminiOpenAIClient extends and the methods it overrides. A release that renamed one would
-# leave Google's thought signatures unsent, and Google would refuse every Gemini task after its first tool call.
-# tests/test_doctor.py keeps this list in step with the client.
-GEMINI_BASE = ("openjiuwen.core.foundation.llm", "OpenAIModelClient")
-GEMINI_OVERRIDES = ("_parse_response", "_parse_stream_chunk", "_build_request_params")
+# The class that gemini_client.GeminiOpenAIClient and chatgpt_client.ChatGPTClient extend, and the methods they override. A
+# release that renamed one would leave Google's thought signatures unsent, and Google would refuse every Gemini task after its
+# first tool call; a ChatGPT plan's pictures and token would be missing. tests/test_doctor.py keeps these in step with the clients.
+OPENAI_BASE = ("openjiuwen.core.foundation.llm", "OpenAIModelClient")
+OVERRIDES = {"Gemini": ("_parse_response", "_parse_stream_chunk", "_build_request_params"),
+             "ChatGPT": ("invoke", "stream", "_resolved_api_key", "_build_responses_request_body", "_make_responses_transport")}
 PING_TIMEOUT = 20.0
 PING_MAX_TOKENS = 16
 
@@ -73,6 +75,7 @@ class PingError(RuntimeError):
     """The model's endpoint answered with an error."""
 
     body: object = None  # the answer's JSON, where failure.reason_for looks for the provider's explanation
+    status = 0
 
 
 @dataclass(frozen=True)
@@ -104,7 +107,7 @@ def runtime_problem(load: Importer) -> str | None:
         module = _load(module_name, load, failures)
         if module is not None and not hasattr(module, name):
             failures[f"{module_name}.{name}"] = f"ImportError: cannot import name '{name}' from '{module_name}'"
-    _check_gemini_base(load, failures)
+    _check_openai_base(load, failures)
     if failures:
         return _describe(failures)
     if (python := driver_patches.driver_python()) is not None:
@@ -118,8 +121,8 @@ def runtime_problem(load: Importer) -> str | None:
     return Message("setup.helperUnusable", why=reason) if reason else None
 
 
-def _check_gemini_base(load: Importer, failures: dict[str, str]) -> None:
-    module_name, class_name = GEMINI_BASE
+def _check_openai_base(load: Importer, failures: dict[str, str]) -> None:
+    module_name, class_name = OPENAI_BASE
     module = _load(module_name, load, failures)
     if module is None:
         return
@@ -127,10 +130,10 @@ def _check_gemini_base(load: Importer, failures: dict[str, str]) -> None:
     if base is None:
         failures[f"{module_name}.{class_name}"] = f"ImportError: cannot import name '{class_name}' from '{module_name}'"
         return
-    for method in GEMINI_OVERRIDES:
+    for client, method in ((client, method) for client, methods in OVERRIDES.items() for method in methods):
         if not callable(getattr(base, method, None)):
             failures[f"{module_name}.{class_name}.{method}"] = (
-                f"ImportError: openJiuwen's {class_name} has no {method}, which the Gemini client overrides")
+                f"ImportError: openJiuwen's {class_name} has no {method}, which the {client} client overrides")
 
 
 def import_failures(packages: tuple[str, ...], load: Importer) -> dict[str, str]:
@@ -182,8 +185,16 @@ def _describe(failures: dict[str, str]) -> str:
 ANTHROPIC_VERSION = "2023-06-01"
 
 
+def _plan_token(env: Mapping[str, str]) -> str:
+    return (env.get(CHATGPT_TOKEN_VARIABLE) or "").strip()
+
+
 def _request(settings: ModelSettings, env: Mapping[str, str]) -> Request:
     headers = {"Content-Type": "application/json"}
+    if settings.client_provider == CHATGPT_CLIENT:
+        asked = {"model": settings.model, "instructions": "Reply with OK.", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Reply with OK."}]}],
+                 "store": False, "stream": True}
+        return Request(f"{settings.api_base}/responses", json.dumps(asked).encode(), {**headers, "Authorization": f"Bearer {_plan_token(env)}"})
     key = env[settings.api_key_env].strip() if settings.api_key_env is not None else None
     body = {"model": settings.model, "messages": [{"role": "user", "content": "Reply with OK."}],
             "max_tokens": PING_MAX_TOKENS}
@@ -199,22 +210,55 @@ def _request(settings: ModelSettings, env: Mapping[str, str]) -> Request:
     return Request(f"{base}/chat/completions", json.dumps(for_provider(settings, body)).encode(), headers)
 
 
-def _ping(settings: ModelSettings, env: Mapping[str, str], send: Sender) -> Ping:
+def _ping(settings: ModelSettings, env: Mapping[str, str], send: Sender) -> Ping | None:
+    if settings.client_provider == CHATGPT_CLIENT:
+        return _ping_plan(settings, env, send) if _plan_token(env) else None  # the app's own check says why there is none
     request = _request(settings, env)
     request.through_gateway = settings.through_gateway
     try:
         answer = send(request, PING_TIMEOUT)
     except OSError as error:
-        return Ping(ok=False, reason=Message("setup.unreached", address=settings.api_base, why=reason_for(error)))
+        return _unreached(settings, error)
     except PingError as error:
         return Ping(ok=False, reason=reason_for(error))
-    if not _is_chat_answer(answer, settings.client_provider == ANTHROPIC_CLIENT):
-        said = answer[:200].decode(errors="replace")
-        unexpected = Message("setup.noChatAnswer", address=settings.api_base, answer=said)
-        reason = reason_for(PingError(str(unexpected)))
-        # An answer that names no known failure is told in its first line.
-        return Ping(ok=False, reason=reason if isinstance(reason, Message) else Message(unexpected.code, address=settings.api_base, answer=said.split("\n")[0].strip()).worded(reason))
-    return Ping(ok=True, reason="")
+    return Ping(ok=True, reason="") if _is_chat_answer(answer, settings.client_provider == ANTHROPIC_CLIENT) else _no_answer(settings, answer)
+
+
+def _unreached(settings: ModelSettings, error: OSError) -> Ping:
+    return Ping(ok=False, reason=Message("setup.unreached", address=settings.api_base, why=reason_for(error)))
+
+
+def _no_answer(settings: ModelSettings, answer: bytes) -> Ping:
+    said = answer[:200].decode(errors="replace")
+    unexpected = Message("setup.noChatAnswer", address=settings.api_base, answer=said)
+    reason = reason_for(PingError(str(unexpected)))
+    # An answer that names no known failure is told in its first line.
+    return Ping(ok=False, reason=reason if isinstance(reason, Message) else Message(unexpected.code, address=settings.api_base, answer=said.split("\n")[0].strip()).worded(reason))
+
+
+def _ping_plan(settings: ModelSettings, env: Mapping[str, str], send: Sender) -> Ping | None:
+    try:
+        from openskydive_bridge.chatgpt_client import refusal, refusal_in  # openJiuwen: the build's checks import this module without it
+    except ImportError:
+        return None  # the line about the agent's runtime says what is missing
+    try:
+        answer = send(_request(settings, env), PING_TIMEOUT)
+    except OSError as error:
+        return _unreached(settings, error)
+    except PingError as error:
+        return Ping(ok=False, reason=reason_for(refusal(error.status, error.body, settings.model)))
+    for event in _events(answer):
+        if (why := refusal_in(event, settings.model)) is not None:
+            return Ping(ok=False, reason=reason_for(why))
+        if event.get("type") == "response.completed":
+            return Ping(ok=True, reason="")
+    return _no_answer(settings, answer)
+
+
+def _events(answer: bytes) -> list[dict]:
+    """The events of a streamed answer."""
+    found = [_json(line.removeprefix(b"data:").decode(errors="replace")) for line in answer.split(b"\n") if line.startswith(b"data:")]
+    return [event for event in found if isinstance(event, dict)]
 
 
 def _is_chat_answer(answer: bytes, messages_api: bool = False) -> bool:
@@ -279,7 +323,7 @@ def _post_through(proxy: str, request: Request, timeout: float) -> bytes:
 
 def _refused(status: int, text: str) -> PingError:
     refused = PingError(f"HTTP {status}: {text[:500]}")
-    refused.body = _json(text)
+    refused.status, refused.body = status, _json(text)
     return refused
 
 

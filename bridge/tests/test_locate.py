@@ -321,6 +321,7 @@ async def test_a_low_score_is_a_candidate_above_the_floor_with_a_region_suggeste
 async def test_a_model_that_does_not_answer_in_time_is_not_available_and_later_calls_wait_for_it(monkeypatch):
     from openskydive_bridge import locate as module
 
+    limit = module.MODEL_TIMEOUT
     monkeypatch.setattr(module, "MODEL_TIMEOUT", 0.01)
     release = asyncio.Event()
 
@@ -337,6 +338,7 @@ async def test_a_model_that_does_not_answer_in_time_is_not_available_and_later_c
     release.set()
     await asyncio.sleep(0)
     await asyncio.sleep(0)
+    monkeypatch.setattr(module, "MODEL_TIMEOUT", limit)  # this one is answered, however slow the clock's steps
     third = await locate({"app": "A", "target": "x"})
     assert third.point is not None and third.record["result"] == "found"
 

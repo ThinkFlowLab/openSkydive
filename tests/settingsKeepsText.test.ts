@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { FakeChatGPT } from "./fakeChatGPT";
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings, NO_KEY_TROUBLE } from "../src/core/shortcuts";
 import type { HistoryItem, KeyStatus, Settings, SettingsApi } from "../src/settings/api";
@@ -51,6 +52,7 @@ const api: SettingsApi = {
   onInstall: () => {},
   openUpdate: async () => {}, openReleaseNotes: async () => {},
   openRepository: async () => {},
+  chatgpt: new FakeChatGPT(),
   appNotes: async () => {
     if (notesRefused !== null) throw new Error(notesRefused);
     return { neverSend: false, apps: [] };
@@ -69,7 +71,7 @@ const api: SettingsApi = {
 const flush = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 const find = <T extends HTMLElement>(selector: string): T => root.querySelector(selector) as T;
 const provider = (): HTMLSelectElement => find(".model-picker select");
-const model = (): HTMLInputElement => find(".model-picker .field-row:nth-of-type(3) input");
+const model = (): HTMLInputElement => find(".model-picker [data-part=model-choice] + label input");
 const key = (): HTMLInputElement => find(".model-picker input[type=password]");
 const form = (): string[] => [provider().value, model().value, key().value];
 const heading = (): string => find("h1").textContent ?? "";

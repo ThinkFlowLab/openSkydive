@@ -158,6 +158,22 @@ Each patch's note says what it does in full. In short:
 - `0062-say-when-a-key-changed-nothing-in-a-uwp-window.patch`: a UWP window accepts the messages of a key it does nothing with,
   such as Enter in the Windows Calculator. The driver compares the window before and after the key and says when nothing
   changed, or that it cannot tell. The key is sent once, and what is read is not logged.
+- `0063-let-a-host-allow-one-shortcut-on-the-real-keyboard-on-windows.patch`: on Windows a browser in front takes the driver's
+  messages for ctrl+tab as a plain Tab. A host can name one chord with a call, as request metadata: the first press of it in
+  that call goes through the real keyboard, only while that window is in front; otherwise nothing is sent. Code cannot ask for
+  it. openSkydive names it for its instant commands only.
+- `0065-press-a-shortcut-in-the-app-in-front-on-windows.patch`: a shortcut such as Ctrl+S reaches a Windows app that is in
+  front, such as Notepad. The key is posted to that window only, and the driver marks its modifier as held in that window's
+  own input queue, as it already did for an app behind another.
+- `0066-refuse-a-shortcut-that-would-arrive-as-its-plain-key-on-windows.patch`: on Windows the driver cannot mark Ctrl in a
+  window's queue while a key is held, a menu is open or another window of the same program is in front. A window would then
+  take ctrl+tab as a plain Tab. The driver refuses such a shortcut before anything is sent, and its own Ctrl+A and Ctrl+V too.
+- `0067-send-a-browser-window-no-keys-that-another-takes-on-windows.patch`: on Windows Chrome and Edge drop keys for a window
+  of theirs while another one is in front, and Firefox gives them to its window that was used last. Keys, text and pastes for
+  such a window are refused before anything is sent.
+- `0068-keep-the-text-of-a-paste-out-of-the-clipboard-history-on-windows.patch`: on Windows the driver's own text is on the
+  clipboard for the moment of a paste. It is marked, so that Windows keeps it out of the clipboard history and of the person's
+  other devices.
 
 ## Adding a patch
 

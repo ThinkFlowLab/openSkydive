@@ -8,7 +8,8 @@ Scope of the first milestone (#417):
   dispatch instead of sending the shortcut to the newly focused window.
 - Uses directed ``computer.app(...).press_key(...)`` input only; never falls back to global
   ``computer.press_key(...)`` (which ``Authorizer`` rejects on an unaimed run) and never runs
-  untargeted scrolling.
+  untargeted scrolling. On Windows the bridge allows the step's one chord on the person's keyboard (driver patch
+  0063), which reaches the bound window only while it is in front; the person gave the command, so it is not asked about.
 - Prefers false negatives (fall back to the planner before committing) over false positives.
 """
 
@@ -26,13 +27,16 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from . import code_check
+from . import code_check, commands, driver_patches
+from .commands.shortcut import Shortcut, shown_keys
+from .driver_options import background_input
 from .foreground import (
-    instant_window, is_cloaked,
+    browser_window, instant_window, is_cloaked,
     Foreground,
     MacForeground,
     OWN_BUNDLE_ID,
     OWN_PROGRAM,
+    Window,
     WindowsShow,
     _BUNDLE_ID,
     _PID,
@@ -58,6 +62,9 @@ MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
 WINDOW_CACHE_TTL_S = 15.0
+RETRY_AFTER_S = 0.3
+MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
+NOTHING_SENT = "Effect: none"  # a line of its own in the driver's errors
 
 _KEY_OBSERVE_NONE_SUPPORTED: bool | None = None
 
@@ -120,31 +127,11 @@ _BROWSER_NAMES = frozenset({
 
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 
-# Guardrails: any negation, question, or compound-task cue forces fallback to the planner.
-_NEGATION_EN = re.compile(
-    r"\b(?:don't|dont|do\s+not|not|never|no|cancel|stop|avoid|why|how|what|when|where)\b|\?",
-    re.IGNORECASE,
-)
-_NEGATION_ZH = re.compile(r"[不别別勿没沒吗嗎呢吧么麼？?]|怎么|为什么|为何|禁止|取消|停止")
-_TASKY_EN = re.compile(
-    r"\b(?:and|then|into|onto|with|for|from|about|after|before|until|so|that|which|if|to)\b|[,;:!]",
-    re.IGNORECASE,
-)
-_TASKY_ZH = re.compile(
-    r"然后|接着|并且|而且|顺便|查一下|搜一下|搜索|发送|发给|删除|购买|付款|支付|提交|点击|[，,；;：:！!、]"
-)
-
 _POLITE_PREFIX = re.compile(
     r"^(?:(?:please|can\s+you|could\s+you|hey\s+openskydive|openskydive)\s+|(?:请|麻烦|帮我)\s*)+",
     re.IGNORECASE,
 )
 _POLITE_SUFFIX = re.compile(r"(?:\s+please|\s*一下)?[.。]*$", re.IGNORECASE)
-
-# First-PR grammar: exact English and Chinese browser tab switching & zoom only.
-_EN_TAB = re.compile(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$", re.IGNORECASE)
-_EN_ZOOM = re.compile(r"^zoom\s+(in|out|reset)$|^reset\s+zoom$", re.IGNORECASE)
-_ZH_TAB = re.compile(r"^(?:切换?到?|切到?)?(下|上)一个?(?:标签页?|tab)$", re.IGNORECASE)
-_ZH_ZOOM = re.compile(r"^(放大|缩小)(?:页面|视图)?$|^(恢复默认大小|重置缩放|恢复缩放)$")
 
 
 @dataclass(frozen=True)
@@ -158,6 +145,9 @@ class Target:
     ``visible_count`` is the number of on-screen normal windows of ``app`` observed in WindowServer
     Z-order when ``window`` was frontmost (macOS), allowing safe front-window binding when the
     bridge process itself lacks Screen Recording permission for window titles.
+    ``program`` is the program's file name without its ending (Windows). The driver finds every window by it, while the name
+    it shows for a window is the app's ID when a browser runs with a profile of its own.
+    ``small_window`` is one of the browser's own in front of ``window``, such as the one of a new bookmark (Windows).
     ``driver_window`` is an optional pre-resolved driver window ref (for callers/tests).
     """
 
@@ -166,6 +156,13 @@ class Target:
     title: str | None = None
     driver_window: int | None = None
     visible_count: int | None = None
+    program: str | None = None
+    small_window: int | None = None
+
+    @property
+    def listed_as(self) -> str:
+        """What the driver finds the app's windows by."""
+        return self.program or self.app.strip()
 
 
 TargetReader = Callable[[], Target | None]
@@ -173,10 +170,14 @@ TargetReader = Callable[[], Target | None]
 
 @dataclass(frozen=True)
 class Intent:
-    """A parsed zero-model browser intent before target/platform code generation."""
+    """The command somebody asked for, and whether in Chinese characters."""
 
-    action: str  # "next_tab" | "prev_tab" | "zoom_in" | "zoom_out" | "zoom_reset"
+    command: Shortcut
     cjk: bool = False
+
+    @property
+    def action(self) -> str:
+        return self.command.action
 
 
 @dataclass(frozen=True)
@@ -186,7 +187,7 @@ class InstantTiming:
     Never carries command text, window titles, app names, screenshots, audio or typed values.
     """
 
-    action: str  # "next_tab" | "prev_tab" | "zoom_in" | "zoom_out" | "zoom_reset"
+    action: str  # Shortcut.action
     mode: str  # "act" | "dry" | "guide"
     scope: str  # "every_app" | "one_app"
     outcome: str  # "verified" | "sent" | "abort" | "not_run" | "uncertain" | "error" | "stopped"
@@ -208,6 +209,7 @@ class InstantTiming:
     input_includes_postwrite_observation: bool = False
     # True when a verified warm-worker (app_id, window_ref) binding was reused without pre-dispatch list_windows.
     window_cache_hit: bool = False
+    error_kind: str | None = None  # one of the fixed words of error_kind.py
 
     def as_log_fields(self) -> dict[str, str | float | bool | None]:
         """Return privacy-safe fields suitable for ``RunLog.mark``."""
@@ -223,23 +225,18 @@ class InstantTiming:
             "input_includes_postwrite_observation": self.input_includes_postwrite_observation,
             "window_cache_hit": self.window_cache_hit,
         }
-        if self.authorize_ms is not None:
-            fields["authorize_ms"] = self.authorize_ms
-        if self.recheck_ms is not None:
-            fields["recheck_ms"] = self.recheck_ms
-        if self.driver_call_ms is not None:
-            fields["driver_call_ms"] = self.driver_call_ms
-        if self.cua_window_lookup_ms is not None:
-            fields["cua_window_lookup_ms"] = self.cua_window_lookup_ms
-        if self.cua_input_ms is not None:
-            fields["cua_input_ms"] = self.cua_input_ms
-        if self.cua_verify_ms is not None:
-            fields["cua_verify_ms"] = self.cua_verify_ms
-        if self.driver_overhead_ms is not None:
-            fields["driver_overhead_ms"] = self.driver_overhead_ms
-        if self.abort_code is not None:
-            fields["abort_code"] = self.abort_code
-        return fields
+        optional: dict[str, str | float | None] = {
+            "authorize_ms": self.authorize_ms,
+            "recheck_ms": self.recheck_ms,
+            "driver_call_ms": self.driver_call_ms,
+            "cua_window_lookup_ms": self.cua_window_lookup_ms,
+            "cua_input_ms": self.cua_input_ms,
+            "cua_verify_ms": self.cua_verify_ms,
+            "driver_overhead_ms": self.driver_overhead_ms,
+            "abort_code": self.abort_code,
+            "error_kind": self.error_kind,
+        }
+        return fields | {name: value for name, value in optional.items() if value is not None}
 
 
 @dataclass(frozen=True)
@@ -291,12 +288,23 @@ class InstantStep:
     verified_summary: str
     sent_summary: str
     dry_summary: str
+    guide_summary: str
+    failed_summary: Message
     skipped_summary: str
     target: Target
     cjk: bool = False
     risky: bool = False
     skip_postwrite_observe: bool = False
-    used_window_cache: bool = False
+    bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
+    real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
+
+    @property
+    def used_window_cache(self) -> bool:
+        return self.bound_app is not None
+
+    def shown_summary(self, mode: str) -> str:
+        """What a step says that was only shown."""
+        return self.guide_summary if mode == "guide" else self.dry_summary
 
     @property
     def summary(self) -> str:
@@ -335,75 +343,16 @@ def _strip_polite(text: str) -> str:
     return stripped or s
 
 
-def _is_excluded(text: str) -> bool:
-    if not text or "\n" in text or "\r" in text or len(text) > MAX_CHARS:
-        return True
-    if _NEGATION_EN.search(text) or _NEGATION_ZH.search(text):
-        return True
-    if _TASKY_ZH.search(text):
-        return True
-    if _TASKY_EN.search(text):
-        # Allow exact "go/switch to (the) next/previous tab" while keeping "to" blocked everywhere else.
-        cleaned = _strip_polite(text).casefold()
-        if not _EN_TAB.match(cleaned):
-            return True
-    return False
-
-
 def match(text: str) -> Intent | None:
-    """Return a strictly matched browser tab/zoom ``Intent``, or ``None`` to fall back to the planner."""
+    """The command that is the whole of ``text``, or ``None`` to fall back to the planner."""
     if not isinstance(text, str):
         return None
     raw = text.strip()
     if not raw or "\n" in raw or "\r" in raw or len(raw) > MAX_CHARS:
         return None
     norm = _normalize(raw)
-    if _is_excluded(norm):
-        return None
-    cleaned = _strip_polite(norm)
-    if not cleaned:
-        return None
-
-    cjk = bool(_CJK.search(norm))
-    low = cleaned.casefold()
-
-    if m := _EN_TAB.match(low):
-        action = "next_tab" if m.group(1) == "next" else "prev_tab"
-        return Intent(action, cjk=cjk)
-    if m := _ZH_TAB.match(cleaned):
-        action = "next_tab" if m.group(1) == "下" else "prev_tab"
-        return Intent(action, cjk=cjk)
-
-    if m := _EN_ZOOM.match(low):
-        sub = m.group(1)
-        action = "zoom_reset" if (sub is None or sub == "reset") else f"zoom_{sub}"
-        return Intent(action, cjk=cjk)
-    if m := _ZH_ZOOM.match(cleaned):
-        action = "zoom_reset" if m.group(2) else ("zoom_in" if m.group(1) == "放大" else "zoom_out")
-        return Intent(action, cjk=cjk)
-
-    return None
-
-
-def _chord(action: str, platform: str) -> str:
-    mod = "cmd" if platform == "darwin" else "ctrl"
-    return {
-        "next_tab": "ctrl+tab",
-        "prev_tab": "ctrl+shift+tab",
-        "zoom_in": f"{mod}+=",
-        "zoom_out": f"{mod}+-",
-        "zoom_reset": f"{mod}+0",
-    }[action]
-
-
-# Each action's title and what is said once it was seen to work: the code in ``step`` and ``done``, and the words in Chinese.
-_LABELS: dict[str, tuple[str, str, str]] = {
-    "next_tab": ("nextTab", "切换到下一个标签页", "已切换到下一个标签页。"),
-    "prev_tab": ("previousTab", "切换到上一个标签页", "已切换到上一个标签页。"),
-    "zoom_in": ("zoomIn", "放大页面", "已放大。"),
-    "zoom_out": ("zoomOut", "缩小页面", "已缩小。"),
-    "zoom_reset": ("zoomReset", "恢复默认大小", "已恢复默认大小。"),
-}
+    command = commands.asked(_strip_polite(norm).casefold())
+    return None if command is None else Intent(command, cjk=bool(_CJK.search(norm)))
 
 
 def _use_zh(intent: Intent, language: str | None) -> bool:
@@ -427,6 +376,26 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     return None
 
 
+def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: str = "") -> list[str]:
+    """The lines that press the keys, each to the app and never to whatever is in front.
+
+    With ``retry`` the first press is tried once more when the driver says that it sent nothing: its first call can come before
+    it is ready. Not on Windows, where the permission for the real keyboard ends with the first try."""
+    press = f"{app}.press_key({json.dumps(chord)}{rest})"
+    first = [
+        "for last in (False, True):",
+        "    try:",
+        f"        {press}",
+        "        break",
+        "    except Exception as error:",
+        f"        if last or {json.dumps(NOTHING_SENT)} not in map(str.strip, str(error).splitlines()):",
+        "            raise",
+        f"        time.sleep({RETRY_AFTER_S})",
+    ] if retry else [press]
+    lines = [*first, f"print({json.dumps(MARKER_PRESSED)})", *[press] * (times - 1)]
+    return [indent + line for line in lines]
+
+
 def _build_every_app_code(
     app_name: str,
     chord: str,
@@ -434,6 +403,9 @@ def _build_every_app_code(
     *,
     visible_count: int | None = None,
     verify_tab_change: bool,
+    times: int,
+    retry: bool,
+    surely: bool,
     skip_postwrite_observe: bool = False,
 ) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
@@ -443,14 +415,18 @@ def _build_every_app_code(
     optionally checks for a title change after tab switching.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     lines = [
         "import time",
         "t0 = time.perf_counter()",
-        f"cat = computer.list_windows(app_name={app_lit})",
+        # A window whose page changes at this moment can be missing from the list: nothing is sent yet, so it is looked at again.
+        "for last in (False, True):",
+        f"    cat = computer.list_windows(app_name={app_lit})",
+        "    if last or (cat.windows and not cat.stop_reasons):",
+        "        break",
+        f"    time.sleep({RETRY_AFTER_S})",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "if cat.stop_reasons:",
         f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
@@ -483,9 +459,11 @@ def _build_every_app_code(
         "        row = cat.windows[0]",
         "    else:",
         "        candidates = [r for r in cat.windows if r.title] or list(cat.windows)",
-        "        if len(candidates) == 1:",
+        f"        if len(candidates) == 1{' == len(cat.windows)' if surely else ''}:",
         "            row = candidates[0]",
-        "        elif expected_count is not None and len(candidates) == expected_count:",
+        # On screen, a browser's window without a title counts too: Chrome has one while its address bar is in use.
+        # What asks first can lose something, and does not go to a window that is only the likely one.
+        f"        elif expected_count in (len(candidates){'' if surely else ', len(cat.windows)'},):",
         "            if candidates[0].app_is_foreground is True:",
         "                row = candidates[0]",
         "            else:",
@@ -497,7 +475,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{obs_arg})",
+        *_presses("computer.app(row.app_id)", chord, f", window=row.window_ref{obs_arg}", times, retry, " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -534,6 +512,8 @@ def _build_cached_every_app_code(
     app_id: int,
     window_ref: int,
     verify_tab_change: bool,
+    times: int,
+    retry: bool,
     before_title: str | None = None,
     skip_postwrite_observe: bool = False,
 ) -> str:
@@ -544,7 +524,6 @@ def _build_cached_every_app_code(
     When no trustworthy pre-action title is available, emits ``MARKER_SENT`` only.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    chord_lit = json.dumps(chord, ensure_ascii=False)
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     aid = int(app_id)
     wref = int(window_ref)
@@ -552,7 +531,7 @@ def _build_cached_every_app_code(
         return "\n".join([
             "import time",
             "t1 = time.perf_counter()",
-            f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+            *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times, retry),
             "input_ms = (time.perf_counter() - t1) * 1000.0",
             f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
             f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
@@ -563,7 +542,7 @@ def _build_cached_every_app_code(
         "import time",
         f"before = {before_lit}",
         "t1 = time.perf_counter()",
-        f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+        *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times, retry),
         "input_ms = (time.perf_counter() - t1) * 1000.0",
         "t2 = time.perf_counter()",
         f"after = computer.list_windows(app_name={app_lit})",
@@ -577,14 +556,13 @@ def _build_cached_every_app_code(
     ])
 
 
-def _build_one_app_code(app_name: str, chord: str, title: str | None) -> str:
+def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int) -> str:
     """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
 
     Calls ``app.read(view="tree")`` first so a fresh worker has a delivered input context,
     refuses ambiguous multi-window states, and dispatches ``app.press_key(chord)`` only.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     lines = [
         f"app = computer.app({app_lit})",
@@ -595,7 +573,7 @@ def _build_one_app_code(app_name: str, chord: str, title: str | None) -> str:
         "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        f"    app.press_key({chord_lit})",
+        *[f"    app.press_key({json.dumps(chord)})"] * times,
         f"    print({json.dumps(MARKER_SENT)})",
     ]
     return "\n".join(lines)
@@ -611,6 +589,27 @@ def abort_message(code: str, *, cjk: bool = False) -> Message:
     }.get(code, ("unsure", "未执行：未能确认目标浏览器窗口。"))
     message = Message(f"done.{name}")
     return message.worded(chinese) if cjk else message
+
+
+def _on_the_keyboard(chord: str, platform: str) -> str | None:
+    return chord if platform == "win32" else None
+
+
+def target_of(command: Shortcut, target: Target | None) -> Target | None:
+    """None where a small window with a text field of its own is in front, and copy, paste and the like may mean that one."""
+    if target is not None and target.small_window is not None and command in commands.text.COMMANDS:
+        return None
+    return target
+
+
+def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Scope) -> bool:
+    """False where the browser has other keys for the command, and where the driver's messages would press a plain Tab in a
+    browser that is in front: on Windows without real keys, which Private mode does not use."""
+    if not is_browser(app_name) or not command.runs_in(app_name):
+        return False
+    if platform != "win32":
+        return True
+    return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
 
 
 def build_step(
@@ -637,40 +636,45 @@ def build_step(
         # Use the exact shared app name expected by OneApp._binds_app.
         app_name = scope.name
 
-    if not is_browser(app_name):
+    if not _takes_shortcuts(app_name, intent.command, plat, scope):
         return None
 
-    chord = _chord(intent.action, plat)
+    chord = intent.command.keys[plat]
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
-    used_cache = False
+    bound_app: int | None = None
     skip_observe = False
     if isinstance(scope, OneApp):
-        code = _build_one_app_code(app_name, chord, clean_title)
+        code = _build_one_app_code(app_name, chord, clean_title, intent.command.times)
     else:
-        verify_tab = intent.action in ("next_tab", "prev_tab")
+        verify_tab = intent.command.retitles
         skip_observe = (
             supports_press_key_observe_none()
             if skip_postwrite_observe is None
             else bool(skip_postwrite_observe)
         )
         if cached_binding is not None:
-            used_cache = True
+            bound_app = cached_binding[0]
             code = _build_cached_every_app_code(
-                app_name,
+                target.listed_as,
                 chord,
                 app_id=cached_binding[0],
                 window_ref=cached_binding[1],
                 verify_tab_change=verify_tab,
+                times=intent.command.times,
+                retry=plat != "win32",
                 before_title=clean_title,
                 skip_postwrite_observe=skip_observe,
             )
         else:
             code = _build_every_app_code(
-                app_name,
+                target.listed_as,
                 chord,
                 clean_title,
                 visible_count=target.visible_count if plat == "darwin" else None,
                 verify_tab_change=verify_tab,
+                times=intent.command.times,
+                retry=plat != "win32",
+                surely=normalize_chord(chord) in _RISKY_CHORDS,
                 skip_postwrite_observe=skip_observe,
             )
 
@@ -684,16 +688,18 @@ def build_step(
         return None
 
     zh = _use_zh(intent, language)
-    name, title_zh, verified_zh = _LABELS[intent.action]
-    title, verified_summary = Message(f"step.{name}"), Message(f"done.{name}")
+    command = intent.command
+    title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
     if zh:
-        title, verified_summary = title.worded(title_zh), verified_summary.worded(verified_zh)
+        title, verified_summary = title.worded(command.step_zh), verified_summary.worded(command.done_zh)
     sent_summary = Message("done.shortcutSent")
     dry_summary, skipped_summary = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    failed_summary = Message("failed.instantFailed", title=title)
     if zh:
         sent_summary = sent_summary.worded("已发送快捷键。")
         dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
         skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
+        failed_summary = failed_summary.worded(f"openSkydive 未能完成此命令：{title}。")
     risky = normalize_chord(chord) in _RISKY_CHORDS
 
     bound = Target(
@@ -702,6 +708,7 @@ def build_step(
         title=clean_title,
         driver_window=target.driver_window,
         visible_count=target.visible_count,
+        program=target.program,
     )
     return InstantStep(
         action=intent.action,
@@ -710,13 +717,25 @@ def build_step(
         verified_summary=verified_summary,
         sent_summary=sent_summary,
         dry_summary=dry_summary,
+        guide_summary=_guide_summary(title, shown_keys(chord, plat), command.times, zh),
+        failed_summary=failed_summary,
         skipped_summary=skipped_summary,
         target=bound,
         cjk=zh,
         risky=risky,
         skip_postwrite_observe=skip_observe,
-        used_window_cache=used_cache,
+        bound_app=bound_app,
+        real_keys=_on_the_keyboard(chord, plat),
     )
+
+
+def _guide_summary(title: Message, keys: str, times: int, zh: bool) -> Message:
+    """What the person presses to do it themselves."""
+    if times == 1:
+        message, chinese = Message("done.guide", keys=keys, title=title), f"按 {keys} 可{title}。"
+    else:
+        message, chinese = Message("done.guideTimes", keys=keys, times=times, title=title), f"按 {times} 次 {keys} 可{title}。"
+    return message.worded(chinese) if zh else message
 
 
 def plan(
@@ -1005,6 +1024,22 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
     return read
 
 
+def _window_for_keys(user32, front: int) -> tuple[int, int | None] | None:
+    """The window a command is for, and the small one of the browser's own that is in front of it."""
+    window = browser_window(user32, front)
+    if window is None or not instant_window(user32, window, is_cloaked):
+        return None
+    return int(window), None if window == front else int(front)
+
+
+def _under_the_bar(user32, listed: list[Window]) -> Window | None:
+    """The first window behind openSkydive's own. None when its program is not known, or a dialog of its own waits for an answer."""
+    for window, title, program in listed:
+        if program.casefold() != OWN_PROGRAM and instant_window(user32, window, is_cloaked):
+            return (window, title, program) if program and user32.IsWindowEnabled(window) else None
+    return None
+
+
 def _win_target_reader() -> TargetReader | None:
     user32, kernel32 = _user32(), _kernel32()
     if user32 is None or kernel32 is None:
@@ -1029,16 +1064,15 @@ def _win_target_reader() -> TargetReader | None:
             if hwnd:
                 name = show._program(hwnd)
                 if name and name.casefold() != OWN_PROGRAM:
-                    if not instant_window(user32, hwnd, is_cloaked):
+                    if (found := _window_for_keys(user32, hwnd)) is None:
                         return None
-                    return Target(app=_canonical(name), window=int(hwnd), title=_window_title(hwnd))
+                    window, small = found
+                    return Target(app=_canonical(name), window=window, title=_window_title(window), program=name, small_window=small)
                 if name and name.casefold() == OWN_PROGRAM:
-                    for win, title, prog in show._listed():
-                        if prog.casefold() == OWN_PROGRAM or not instant_window(user32, win, is_cloaked):
-                            continue
-                        if not prog:
-                            return None
-                        return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None))
+                    if (found := _under_the_bar(user32, show._listed())) is None:
+                        return None
+                    win, title, prog = found
+                    return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None), program=prog)
             return None
         except (OSError, AttributeError, ValueError, TypeError):
             return None

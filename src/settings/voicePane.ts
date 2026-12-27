@@ -185,12 +185,19 @@ export class VoicePane {
     this.checklist.show(this.source);
     this.redraw();
     await this.keep(async () => {
-      if (picked !== "dictation" && (await this.deps.setup.key(picked)).state !== "ready") return; // the checklist asks first
+      if (picked !== "dictation" && !(await this.mayUse(picked))) return; // the checklist asks first
       if (this.picked !== picked) return;
       await this.deps.setup.choose(picked);
       this.saved = picked;
       this.redraw();
     });
+  }
+
+  /** Whether voice may use the key of the voice just picked. macOS may ask about it now, after the checklist has looked. */
+  private async mayUse(picked: VoiceSource): Promise<boolean> {
+    const { state } = await this.deps.setup.key(picked, true);
+    if (this.picked === picked && state !== "missing" && this.checklist.keyMissing) this.checklist.show(this.source);
+    return state === "ready";
   }
 
   private keepListening(): void {

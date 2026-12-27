@@ -374,6 +374,7 @@ impl Settings {
     pub fn address_env(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
         let (variable, address) = match providers::required_variable(&self.model.provider) {
             Some(ADDRESS_VARIABLE) => (ADDRESS_VARIABLE, self.custom_address.clone().or_else(|| shell(ADDRESS_VARIABLE))?),
+            None if self.model.provider == crate::chatgpt::PROVIDER => return None,
             None => (SERVER_VARIABLE, self.server_addresses.get(&self.model.provider).cloned().unwrap_or_default()),
             Some(_) => return None,
         };
@@ -1096,6 +1097,7 @@ mod tests {
         let studio = Settings { model: ModelRef::parse("lmstudio/m").unwrap(), ..moved.clone() };
         assert_eq!(studio.address_env(&shell), listed);
         assert_eq!(Settings { model: Settings::default().model, ..moved.clone() }.address_env(&shell), None);
+        assert_eq!(Settings { model: ModelRef { provider: "chatgpt".into(), model: "m".into() }, ..moved.clone() }.address_env(&shell), None, "a plan has one address");
         assert!(ollama(None).restarts_bridge(&moved));
         store.save(&moved).unwrap();
         assert_eq!(store.load(), moved);

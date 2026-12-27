@@ -33,7 +33,7 @@ def test_the_voice_and_the_brain_get_the_same_session(monkeypatch):
     _set(monkeypatch, OPENSKYDIVE_BRAIN="gemini-live", GEMINI_API_KEY=KEY)
     session = bridge_main._one_session(_args())
     assert isinstance(_voice(_args(), session), SessionVoice)
-    brain = bridge_main._agent(_args(), session)._shared_wire()
+    brain = bridge_main._agent(_args(), session, None)._shared_wire()
     assert isinstance(brain, SessionBrain) and brain._session is session is _voice(_args(), session)._session
 
 

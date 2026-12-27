@@ -31,13 +31,14 @@ from typing import Any, Awaitable, Callable
 
 from .element_numbers import element_numbers
 from .gate import is_input
-from .element_labels import same_element, text_inside, tree_labels
+from .element_labels import NOT_READ, same_element, text_inside, tree_labels
 from .id_ledger import STALE_IDS
 from .code_loop import INPUT_CALL_LIMIT
 from .plan_runner import Reply
 from .point_labels import PointLabels
 from .app_bindings import Element, resolve
 from .plan_steps import app_handle, read_code
+from .read_ahead import aside
 
 RECHECK_AFTER = 0.2  # seconds: a yes slower than this (a question, a pause) is followed by a second read
 LOOK_TITLE = "Check the app"
@@ -181,7 +182,7 @@ class ElementCheck:
         if isinstance(reply, str):
             return reply
         if reply is not None and reply.ok and "Tree: full" in reply.text:
-            words = tree_labels(reply.text).get(target.number)
+            words = (await aside(tree_labels, reply.text)).get(target.number)
             if words:
                 self._saw_element(reply.text)
                 return words
@@ -198,7 +199,11 @@ class ElementCheck:
             return (f"Not run: what element {target.number} shows now could not be read ({said}), so this call was "
                     "not checked against it. Read the app again and decide.")
         self._saw(whole.text)
-        return tree_labels(whole.text).get(target.number, [])
+        shown = await aside(tree_labels, whole.text)
+        if shown is NOT_READ:
+            return (f"Not run: what element {target.number} shows now could not be read (the app shows more than can be "
+                    "read), so this call was not checked against it. Read the app again and decide.")
+        return shown.get(target.number, [])
 
     async def _read(self, code: str, deadline: float, look: Look | None = None) -> "Reply | str | None":
         left = deadline - time.monotonic()

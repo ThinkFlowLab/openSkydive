@@ -12,7 +12,7 @@ use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, Window,
+    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -20,6 +20,7 @@ use crate::agent::{bridge_dir, Agent};
 use crate::backend::{Invocation, PRIVATE_APP};
 use crate::bar_spot::SpotFile;
 use crate::callers::{self, Callers};
+use crate::chatgpt::{self, Entries, Plan};
 use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
@@ -41,6 +42,7 @@ use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::overlay_window;
 use crate::permissions::{self, Permissions};
 use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
+use crate::remembered::KEYCHAIN;
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
@@ -87,6 +89,8 @@ struct Core {
     key_trouble: Mutex<KeyTrouble>,
     /// Present while other agents may connect (Settings → Privacy and safety).
     remote: Mutex<Option<RemoteHub>>,
+    /// The ChatGPT sign-in, whose tokens the bridge asks for.
+    plan: Arc<Plan>,
     /// The client whose run_task or begin is waiting for the overlay to start it.
     /// Another agent's request to start a task, while the overlay has yet to take it up, and how long that agent waits
     /// for the task.
@@ -203,6 +207,8 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     let preview = std::env::var("OPENSKYDIVE_GPT_LIVE").as_deref() == Ok("1")
         && !invocation.args.iter().any(|arg| arg == "--fake")
         && task_key != Some("OPENAI_API_KEY");
+    // A task needs them now.
+    task_key.into_iter().chain(settings.brain().into_iter().flat_map(|brain| brain.needs()).copied()).for_each(|name| KEYCHAIN.ask_again(name));
     for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
         invocation.env.extend(server_vault(&settings, None).given(name));
     }
@@ -329,7 +335,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     };
     let taken = callers::from_webview(line, move || reply, &core.callers, &core.live, clock_ms(), &hands_on_main(&app));
     let Some(command) = taken else {
-        eprintln!("openSkydive: dropped a hands_ready, or a stop already sent, from the overlay's page");
+        eprintln!("openSkydive: dropped a line that the overlay's page may not send, or a stop already sent, from the overlay's page");
         return;
     };
     // A task another agent started is followed in full by remote clients; one the person started or continued
@@ -861,6 +867,20 @@ fn handle_key_line(app: &AppHandle, line: &str) -> bool {
     }
 }
 
+/// `folder`: the system's own settings folder, also where `OPENSKYDIVE_HOME` names another. Every copy of the app shares the
+/// keychain, so all of them need the same lock.
+fn chatgpt_plan(bridge: PathBuf, folder: &std::path::Path) -> Plan {
+    let helper = chatgpt::Helper::new(move || Invocation::chatgpt_account(&bridge, cfg!(windows)));
+    Plan::new(KEYCHAIN.clone(), Arc::new(helper), folder.join("chatgpt.lock"), chatgpt::clock)
+}
+
+/// Answers the bridge's question for a ChatGPT token. True when the line was one.
+fn hand_over_token(app: &AppHandle, line: &str) -> bool {
+    let core = app.state::<Core>();
+    let agent = core.agent.clone();
+    core.plan.hand_over(line, move |answer| agent.tell_if_running(answer))
+}
+
 fn register_escape(app: &AppHandle) {
     let Ok(shortcut) = ESCAPE.parse::<Shortcut>() else {
         return;
@@ -1201,6 +1221,112 @@ fn open_key_page(provider: String) -> Result<(), Said> {
     update::open_link(&url).map_err(|e| said!("core.open.failed", url = url.as_str(), error = e.to_string()))
 }
 
+fn may_sign_in(window: &str) -> Result<(), Said> {
+    if may_check_model_setup_window(window) { Ok(()) } else { Err(said!("core.checks.reopenSetup")) }
+}
+
+/// For the windows with a sign-in button alone. On a thread of its own: a sign-in waits for the person.
+async fn with_plan<T: Send + 'static>(window: WebviewWindow, run: impl FnOnce(&AppHandle, &Plan) -> Result<T, Said> + Send + 'static) -> Result<T, Said> {
+    may_sign_in(window.label())?;
+    let app = window.app_handle().clone();
+    let work = move || run(&app, &app.state::<Core>().plan);
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|_| said!("core.chatgpt.noAnswer"))?
+}
+
+/// The windows read the status again.
+fn plan_changed(app: &AppHandle) {
+    let _ = app.emit("chatgpt-changed", ());
+}
+
+#[tauri::command]
+async fn chatgpt_status(window: WebviewWindow, again: bool) -> Result<chatgpt::Status, Said> {
+    with_plan(window, move |_, plan| plan.status(again)).await
+}
+
+/// False when it was cancelled.
+#[tauri::command]
+async fn chatgpt_sign_in(window: WebviewWindow, another: bool) -> Result<bool, Said> {
+    with_plan(window, move |app, plan| {
+        let kept = plan.sign_in(another, &|page| {
+            plan_changed(app);
+            update::open_link(page)
+        });
+        plan_changed(app);
+        kept
+    })
+    .await
+}
+
+#[tauri::command]
+async fn chatgpt_cancel(window: WebviewWindow) -> Result<(), Said> {
+    with_plan(window, |app, plan| {
+        plan.cancel();
+        plan_changed(app);
+        Ok(())
+    })
+    .await
+}
+
+/// Whether the bridge can have a token of the plan in its memory.
+fn has_plan_token(settings: &Settings) -> bool {
+    settings.model.provider == chatgpt::PROVIDER
+}
+
+/// After a sign-in or a sign-out that the bridge has not heard of: it gets a new token when it needs one.
+fn sign_in_changed(app: &AppHandle) {
+    let core = app.state::<Core>();
+    if has_plan_token(&core.in_force.get()) {
+        core.agent.restart();
+        start_bridge(app);
+    }
+    plan_changed(app);
+}
+
+/// Before a line goes to the bridge. True when it starts a task and another copy of the app has signed in or out.
+fn starts_after_a_change(plan: &Plan, line: &str) -> bool {
+    remote::task_taken_up(line).is_some_and(|_| plan.task_begins())
+}
+
+fn send_line(app: &AppHandle, agent: &Agent, line: &str) {
+    if starts_after_a_change(&app.state::<Core>().plan, line) {
+        sign_in_changed(app);
+    }
+    agent.send(line);
+}
+
+/// Whether a window that shows the sign-in came to the front.
+fn sign_in_in_front(label: &str, event: &WindowEvent) -> bool {
+    matches!(event, WindowEvent::Focused(true)) && may_sign_in(label).is_ok()
+}
+
+/// Another copy of the app may have changed the sign-in while its window was not in front.
+fn heed_other_copies(app: &AppHandle, event: &RunEvent) {
+    let RunEvent::WindowEvent { label, event, .. } = event else { return };
+    if sign_in_in_front(label, event) {
+        let app = app.clone();
+        std::thread::spawn(move || app.state::<Core>().plan.changed_elsewhere().then(|| sign_in_changed(&app)));
+    }
+}
+
+/// Whether OpenAI confirmed it.
+#[tauri::command]
+async fn chatgpt_sign_out(window: WebviewWindow) -> Result<bool, Said> {
+    with_plan(window, |app, plan| {
+        plan.sign_out(&|| sign_in_changed(app))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn chatgpt_models(window: WebviewWindow) -> Result<serde_json::Value, Said> {
+    with_plan(window, |_, plan| plan.models()).await
+}
+
+#[tauri::command]
+fn open_chatgpt_usage() -> Result<(), Said> {
+    update::open_link(chatgpt::USAGE_PAGE).map_err(|e| said!("core.open.failed", url = chatgpt::USAGE_PAGE, error = e.to_string()))
+}
+
 #[tauri::command]
 fn open_repository() -> Result<(), Said> {
     update::open_link(update::LINK_PREFIX).map_err(|e| said!("core.open.gitHub", error = e.to_string()))
@@ -1315,7 +1441,7 @@ fn key_status_of(provider: &str, shell: &dyn Fn(&str) -> Option<String>, vault: 
     let source = variable.and_then(|name| keys::locate_key(name, shell, vault)).map(|(_, source)| source);
     KeyStatus {
         variable,
-        found: variable.is_none() || source.is_some(),
+        found: source.is_some() || variable.is_none() && (provider != chatgpt::PROVIDER || chatgpt::is_ready(vault)),
         source,
         address_found: required_variable(provider) == Some(ADDRESS_VARIABLE) && shell(ADDRESS_VARIABLE).is_some(),
     }
@@ -1325,6 +1451,7 @@ fn key_status_of(provider: &str, shell: &dyn Fn(&str) -> Option<String>, vault: 
 /// the login shell, so it runs off the async threads.
 #[tauri::command]
 async fn recheck_keys(app: AppHandle) -> Result<(), String> {
+    KEYCHAIN.look_for_keys_again();
     let changed = tauri::async_runtime::spawn_blocking(|| {
         let mut names: Vec<&str> = PROVIDERS.iter().filter_map(|provider| provider.key_variable.as_deref()).collect();
         names.push(ADDRESS_VARIABLE);
@@ -1361,7 +1488,10 @@ fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key
 
 /// Whether cloud voice can use this provider's key. Async, so a slow login shell never holds up the main thread.
 #[tauri::command]
-async fn voice_key(app: AppHandle, source: VoiceSource) -> voice_setup::VoiceKey {
+async fn voice_key(app: AppHandle, source: VoiceSource, again: bool) -> voice_setup::VoiceKey {
+    if again {
+        ask_for_voice_keys(source);
+    }
     let settings = app.state::<Core>().store.load();
     voice_setup::key(source, &settings, &login_env::lookup, &SystemVault)
 }
@@ -1426,7 +1556,7 @@ async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Res
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
         // A previous probe can take several seconds. Recheck before each new connection.
-        setup_lines(&dir, &settings, || {
+        setup_lines(&dir, &settings, &app.state::<Core>().plan, || {
             let core = app.state::<Core>();
             online && !core.in_force.is_behind(&settings) && !core.voice_busy.load(Ordering::SeqCst)
         })
@@ -1448,7 +1578,7 @@ async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) 
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
-        model_setup_lines(&dir, &settings, || {
+        model_setup_lines(&dir, &settings, &app.state::<Core>().plan, || {
             let core = app.state::<Core>();
             online && !core.in_force.is_behind(&settings) && !core.voice_busy.load(Ordering::SeqCst)
         })
@@ -1457,10 +1587,10 @@ async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) 
     .map_err(|_| said!("core.checks.modelFailed"))
 }
 
-fn model_setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
+fn model_setup_lines(dir: &std::path::Path, settings: &Settings, plan: &Plan, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
     let demo = settings.model.is_demo() || demo_from_env();
     model_setup_lines_with(settings, demo, &login_env::lookup, online, |model, address, ping, bg| {
-        crate::doctor::inspect(dir, model, address, &server_vault(settings, None), Options { ping, ..Options::default() }, bg)
+        crate::doctor::inspect(dir, model, address, &server_vault(settings, None), plan, Options { ping, ..Options::default() }, bg)
     })
 }
 
@@ -1479,7 +1609,7 @@ fn model_setup_lines_with(
     rows
 }
 
-fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
+fn setup_lines(dir: &std::path::Path, settings: &Settings, plan: &Plan, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
     use crate::doctor::{line, untested, Status};
     let lookup = key_lookup(&login_env::lookup, &SystemVault);
     let demo = settings.model.is_demo() || demo_from_env();
@@ -1491,6 +1621,7 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
         if brain.is_some() || demo { &runtime_only } else { &settings.model },
         if brain.is_some() || demo { None } else { settings.address_env(&login_env::lookup) },
         &server_vault(settings, None),
+        plan,
         Options { ping: brain.is_none() && online(), json: false },
         background_input(settings, demo),
     );
@@ -1560,9 +1691,15 @@ fn session_line(name: &'static str, about: impl Fn(Said) -> Said, opened: Option
     }
 }
 
+/// The person wants to talk with this voice now, so macOS may ask once more about a key that they refused.
+fn ask_for_voice_keys(source: VoiceSource) {
+    voice_setup::needs(source).iter().for_each(|name| KEYCHAIN.ask_again(name));
+}
+
 /// Opens one session with the voice in use and closes it. Rejects with why none opened.
 #[tauri::command]
 async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), Said> {
+    ask_for_voice_keys(source);
     let settings = app.state::<Core>().store.load();
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1594,6 +1731,7 @@ fn voice_busy(core: tauri::State<'_, Core>) -> bool {
 /// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
 #[tauri::command]
 fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), Said> {
+    source.into_iter().for_each(ask_for_voice_keys);
     let settings = core.store.load().with_voice_on(source)?;
     keep_settings(app, core, settings)
 }
@@ -1781,7 +1919,7 @@ fn model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, v
 /// The same for the model the person set, whether or not a realtime model runs the tasks.
 fn own_model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> bool {
     match required_variable(&settings.model.provider) {
-        None => true,
+        None => settings.model.provider != chatgpt::PROVIDER || chatgpt::is_ready(vault),
         Some(ADDRESS_VARIABLE) => settings.address_env(shell).is_some(),
         Some(key) => keys::find_key(key, shell, vault).is_some(),
     }
@@ -2590,11 +2728,13 @@ fn check_setup_if_asked(context: &tauri::Context) {
     }
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());
     let background = background_input(&settings, demo_from_env());
+    let dir = bridge_dir(resources.ok());
     std::process::exit(crate::doctor::check(
-        &bridge_dir(resources.ok()),
+        &dir,
         &settings.model,
         settings.address_env(&login_env::lookup),
         &server_vault(&settings, None),
+        &chatgpt_plan(dir.clone(), &system_folder(context)),
         asked,
         background,
     ));
@@ -2602,10 +2742,15 @@ fn check_setup_if_asked(context: &tauri::Context) {
 
 /// The folder the app's path resolver gives as its config folder, which needs a running app.
 fn config_folder(context: &tauri::Context) -> PathBuf {
-    let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
+    let platform = system_folder(context);
     let home = std::env::var(crate::dev_home::VARIABLE).ok();
     let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
     config
+}
+
+/// The same, whatever `OPENSKYDIVE_HOME` says.
+fn system_folder(context: &tauri::Context) -> PathBuf {
+    dirs::config_dir().unwrap_or_default().join(&context.config().identifier)
 }
 
 /// How long a copy that does not answer gets to end, such as one that an installer has just closed.
@@ -2642,14 +2787,49 @@ fn open_bar_when_asked(app: AppHandle, asks: Option<Asks>) {
     std::thread::spawn(move || asks.each(take_up));
 }
 
-/// Gives up the settings folder as the app ends. A restart starts the next copy right after this event, while this
-/// process still runs.
-fn give_up_folder(running: Option<&Running>, event: &RunEvent) {
-    if let (RunEvent::Exit, Some(running)) = (event, running) {
-        if let Err(error) = running.end() {
+/// The bridge gives itself 3 s (server.CLOSE_SECONDS).
+const BRIDGE_ENDS_WITHIN: Duration = Duration::from_secs(4);
+
+/// The end of the app. A restart starts the next copy right after it, while this process still runs.
+fn end_app(app: &AppHandle, running: Option<&Running>) {
+    let close = || {
+        close_windows(app);
+        if let Some(Err(error)) = running.map(Running::end) {
             eprintln!("openSkydive: could not give up its settings folder: {error}");
         }
+    };
+    match app.try_state::<Core>() {
+        Some(core) => wind_down(&core.plan, &core.agent, close),
+        None => close(),
     }
+}
+
+/// In this order: once the windows are gone nobody can stop a task or cloud voice, so the bridge ends before them. The wait for
+/// a renewal of the sign-in comes last: a second or two, and up to two minutes when OpenAI is slow.
+fn wind_down(plan: &Plan, agent: &Arc<Agent>, close: impl FnOnce()) {
+    plan.cancel(); // its helper would wait for the browser for minutes
+    plan.end_renewals();
+    agent.end(BRIDGE_ENDS_WITHIN);
+    close();
+    if let Err(why) = plan.settle(chatgpt::OTHERS_END_WITHIN) {
+        eprintln!("openSkydive: {why}");
+    }
+}
+
+/// At once, although the event loop has ended.
+fn close_windows(app: &AppHandle) {
+    for window in app.windows().values() {
+        let _ = window.hide();
+        #[cfg(target_os = "linux")] // where `hide` waits for the event loop
+        if let Ok(window) = window.gtk_window() {
+            gtk::prelude::WidgetExt::hide(&window);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(display) = gtk::gdk::Display::default() {
+        display.flush();
+    }
+    drop(app.remove_tray_by_id(TRAY));
 }
 
 pub fn run() {
@@ -2676,9 +2856,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let home = std::env::var(crate::dev_home::VARIABLE).ok();
+            let system_config = app.path().app_config_dir()?;
             let (config, data) = crate::dev_home::folders(
                 home.as_deref(),
-                app.path().app_config_dir()?,
+                system_config.clone(),
                 app.path().app_data_dir()?,
             );
             let handle = app.handle().clone();
@@ -2687,7 +2868,7 @@ pub fn run() {
                 if sink_handle.state::<Core>().agent.duplex.takes_over(&line) {
                     sink_handle.state::<crate::voice::Voice>().stop();
                 }
-                if handle_key_line(&sink_handle, &line) {
+                if [handle_key_line, hand_over_token].iter().any(|answers| answers(&sink_handle, &line)) {
                     return;
                 }
                 // A step's answer may carry screenshots: it goes to its sender only, never to the overlay.
@@ -2727,7 +2908,8 @@ pub fn run() {
             let agent = Arc::new(hands::new_agent(invocation, sink, hands_on_main(&handle)));
             let (commands, queue) = mpsc::channel::<String>();
             let worker = agent.clone();
-            std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
+            let tasks = handle.clone();
+            std::thread::spawn(move || queue.iter().for_each(|line| send_line(&tasks, &worker, &line)));
             let spot_file = SpotFile::new(config.join("bar-spot.json"));
             let mascot_spot_file = SpotFile::new(config.join("mascot-spot.json"));
             let (nudge, nudges) = mpsc::channel();
@@ -2757,6 +2939,7 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 key_trouble: Mutex::default(),
                 remote: Mutex::new(None),
+                plan: Arc::new(chatgpt_plan(bridge_dir(app.path().resource_dir().ok()), &system_config)),
                 pending_remote: remote::Waiting::default(),
                 pending_mode: remote::Waiting::default(),
                 callers: Mutex::default(),
@@ -2871,6 +3054,12 @@ pub fn run() {
             open_update,
             is_forced_demo,
             open_key_page,
+            chatgpt_status,
+            chatgpt_sign_in,
+            chatgpt_cancel,
+            chatgpt_sign_out,
+            chatgpt_models,
+            open_chatgpt_usage,
             open_repository,
             open_release_notes,
             crate::voice::voice_status,
@@ -2879,13 +3068,11 @@ pub fn run() {
         ])
         .build(context)
         .expect("openSkydive failed to start")
-        .run(move |_app, event| {
-            #[cfg(windows)]
+        .run(move |app, event| {
+            heed_other_copies(app, &event);
             if let RunEvent::Exit = event {
-                // The bridge gives itself 3 s (server.CLOSE_SECONDS).
-                _app.state::<Core>().agent.finish(Duration::from_secs(4));
+                end_app(app, running.as_ref());
             }
-            give_up_folder(running.as_ref(), &event);
         });
 }
 
@@ -3157,6 +3344,137 @@ mod tests {
         assert_eq!(status("custom", &|_| None), expected(Some("OPENSKYDIVE_API_KEY"), false, false));
     }
 
+    /// The keychain of somebody who signed in to ChatGPT and, or not, allowed the use of the plan.
+    struct SignedIn(bool);
+
+    impl KeyVault for SignedIn {
+        fn get(&self, variable: &str) -> Option<String> {
+            match variable {
+                chatgpt::ENTRY => Some(serde_json::json!({ "plan": self.0, "refresh": "refresh-1" }).to_string()),
+                _ => None,
+            }
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), Said> {
+            Err("not in this test".into())
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_bridge_has_ended_before_the_windows_close_and_the_app_waits_for_the_sign_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let ended = folder.path().join("ended");
+        let script = format!("echo up; while read -r line; do :; done; sleep 0.2; echo x > '{}'", ended.display());
+        let bridge = move || Invocation { program: "/bin/sh".into(), args: vec!["-c".into(), script.clone()], cwd: "/".into(), env: vec![] };
+        let (tell, told) = mpsc::channel();
+        let tell = Mutex::new(tell);
+        let agent = Arc::new(Agent::new(bridge, Arc::new(move |line| tell.lock().unwrap().send(line).unwrap())));
+        agent.start(|_| true);
+        assert_eq!(told.recv_timeout(Duration::from_secs(10)).unwrap(), "up");
+        let lock = folder.path().join("chatgpt.lock");
+        let renewal = std::fs::File::create(&lock).unwrap();
+        renewal.lock().unwrap(); // another program renews, which the end waits for
+        let plan = Plan::new(Arc::new(chatgpt::Keychain), Arc::new(chatgpt::Helper::new(|| unreachable!())), lock, chatgpt::clock);
+        let mut closed = false;
+        wind_down(&plan, &agent, || {
+            closed = ended.is_file();
+            renewal.unlock().unwrap();
+        });
+        assert!(closed, "a task could go on with nobody to stop it");
+    }
+
+    #[test]
+    fn another_copys_sign_out_is_noticed_as_a_task_starts_or_the_sign_in_comes_to_the_front() {
+        let folder = tempfile::tempdir().unwrap();
+        let plan = Plan::new(Arc::new(chatgpt::Keychain), Arc::new(chatgpt::Helper::new(|| unreachable!())), folder.path().join("chatgpt.lock"), chatgpt::clock);
+        let start = r#"{"dir":"command","type":"start","task":"t1","text":"x"}"#;
+        assert!(!starts_after_a_change(&plan, start));
+        std::fs::write(folder.path().join("chatgpt.mark"), "another").unwrap();
+        assert!(!starts_after_a_change(&plan, r#"{"dir":"command","type":"stop","task":"t1"}"#));
+        assert_eq!([start, start].map(|line| starts_after_a_change(&plan, line)), [true, false]);
+        assert!(sign_in_in_front("settings", &WindowEvent::Focused(true)));
+        assert!(!sign_in_in_front("settings", &WindowEvent::Focused(false)) && !sign_in_in_front("bar", &WindowEvent::Focused(true)));
+    }
+
+    #[test]
+    fn a_chatgpt_plan_is_ready_once_the_person_signed_in_and_allowed_it() {
+        let settings: Settings = serde_json::from_str(r#"{"model":{"provider":"chatgpt","model":"m"}}"#).unwrap();
+        let in_shell = |_: &str| Some("sk-billed-by-the-call".to_string());
+        let vaults: [(&dyn KeyVault, bool); 3] = [(&SignedIn(true), true), (&SignedIn(false), false), (&OneKey("OPENAI_API_KEY"), false)];
+        for (vault, ready) in vaults {
+            assert_eq!(model_is_ready(&settings, &in_shell, vault), ready);
+            let status = key_status_of("chatgpt", &in_shell, vault);
+            assert_eq!((status.found, status.variable, status.source.is_some()), (ready, None, false));
+        }
+        assert!(key_status_of("ollama", &in_shell, &SignedIn(false)).found);
+        assert!(has_plan_token(&settings) && !has_plan_token(&Settings::default()), "a sign-out leaves another provider's bridge alone");
+        assert_eq!(settings.address_env(&in_shell), None);
+    }
+
+    /// A keychain that counts what is read, with a sign-in and other keys.
+    struct Counting(Mutex<Vec<String>>);
+
+    impl chatgpt::Entries for Counting {
+        fn read(&self, name: &str) -> Result<Option<String>, Said> {
+            self.0.lock().unwrap().push(name.into());
+            let sign_in = serde_json::json!({ "client_id": "c", "plan": true, "refresh": "r", "access": "a", "expires_at": u64::MAX });
+            Ok(match name {
+                chatgpt::ENTRY => Some(sign_in.to_string()),
+                "OPENAI_API_KEY" | "OPENROUTER_API_KEY" => Some("sk-billed-by-the-call".into()),
+                _ => None,
+            })
+        }
+        fn write(&self, _: &str, _: &str) -> Result<(), Said> {
+            unreachable!("nothing changes")
+        }
+        fn delete(&self, _: &str) -> Result<(), Said> {
+            unreachable!("nothing changes")
+        }
+        fn splits(&self) -> bool {
+            false
+        }
+        fn ask_again(&self, _: &str) {}
+        fn forget(&self) {}
+    }
+
+    struct Known(Arc<crate::remembered::Remembered>);
+
+    impl KeyVault for Known {
+        fn get(&self, variable: &str) -> Option<String> {
+            self.0.look_up(variable)
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), Said> {
+            Err("not in this test".into())
+        }
+    }
+
+    #[test]
+    fn a_start_settings_three_tasks_and_a_check_read_the_sign_in_once_and_no_other_key() {
+        let counting = Arc::new(Counting(Mutex::default()));
+        let vault = Known(Arc::new(crate::remembered::Remembered::new(counting.clone())));
+        let folder = tempfile::tempdir().unwrap();
+        let nobody = chatgpt::Helper::new(|| unreachable!("OpenAI is not asked"));
+        let plan = Plan::new(vault.0.clone(), Arc::new(nobody), folder.path().join("chatgpt.lock"), chatgpt::clock);
+        let settings: Settings = serde_json::from_str(r#"{"model":{"provider":"chatgpt","model":"m"},"savedModels":[{"model":{"provider":"openai","model":"m"}}]}"#).unwrap();
+        let none = |_: &str| None;
+        let granted = || Permissions { accessibility: true, screen: true };
+
+        assert!(!setup_is_needed(&settings, true, &none, &vault, || true));
+        assert_eq!(compute_setup_gaps(&settings, true, false, &none, &vault, granted), SetupGaps::default());
+        assert!(key_status_of("chatgpt", &none, &vault).found && plan.status(false).unwrap().signed_in);
+        for _ in 0..3 {
+            assert!(crate::brain::credentials(&settings, &key_lookup(&none, &vault)).is_empty());
+            assert!(voice_setup::credentials(&settings, &none, &vault).is_empty());
+            assert_eq!(plan.access(0).unwrap().token, "a");
+        }
+        assert!(plan.check().is_ok() && plan.token().is_ok());
+
+        let mut read = counting.0.lock().unwrap().clone();
+        assert_eq!(read.iter().filter(|name| *name == chatgpt::ENTRY).count(), 1);
+        read.retain(|name| name != chatgpt::ENTRY && name != "GEMINI_API_KEY"); // Gemini's key, once given, turns its voice on
+        assert_eq!(read, Vec::<String>::new());
+    }
+
     #[test]
     fn a_model_is_ready_with_its_key_or_the_address_of_a_persons_own_server() {
         let settings = |json: &str| serde_json::from_str::<Settings>(json).unwrap();
@@ -3235,6 +3553,7 @@ mod tests {
         assert!(may_check_model_setup_window(WELCOME));
         assert!(!may_check_model_setup_window(BAR));
         assert!(!may_check_model_setup_window(INK));
+        assert!(may_sign_in(SETTINGS).is_ok() && may_sign_in(WELCOME).is_ok() && may_sign_in(BAR).is_err() && may_sign_in(CHIP).is_err());
     }
 
     #[test]

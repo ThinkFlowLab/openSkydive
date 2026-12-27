@@ -7,6 +7,7 @@ import importlib.util
 import json
 import re
 import struct
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,7 @@ from openskydive_bridge.preamble import _PREAMBLES
 from openskydive_bridge.scope import OneApp
 
 from .driver_fixtures import CALCULATOR
+from .test_element_labels import TOO_MUCH
 
 SYSTEM = {"role": "system", "content": "You are the jiuwen agent (a long prompt the brain does not send)."}
 TOOLS = [{"type": "function", "function": {"name": n, "description": "", "parameters": {"type": "object"}}}
@@ -588,7 +590,7 @@ def test_the_log_has_no_text(tmp_path):
     log = tmp_path / "brain.jsonl"
     b = brain([[act(1, "type", app=1, title="secret title", text="secret")]], OPENSKYDIVE_BRAIN_LOG=str(log))
     ask(b, [SYSTEM, {"role": "user", "content": "secret task"}])
-    assert "secret" not in log.read_text()
+    assert "secret" not in log.read_text(encoding="utf-8")
 
 
 def test_choice_and_relay_address_are_checked():
@@ -701,7 +703,7 @@ def test_a_new_connection_gets_the_part_the_model_read_last():
     ask(b, history)
     history += result("c1", long_page(), png(10, 10))
     ask(b, history)
-    assert "400 button Send feedback" in b._stored_tree(1, "Tree: changes")
+    assert "400 button Send feedback" in asyncio.run(b._stored_tree(1, "Tree: changes"))
     assert "400 button Send feedback" in live_brain.recap(history, b._names, b._args)[0]
 
 
@@ -747,7 +749,7 @@ def test_an_error_after_a_long_list_of_marked_changes_is_told(mark):
 def test_a_new_connection_is_given_an_element_at_the_edge_that_comes_last(rows, last):
     b = brain([])
     b._keep_tree(1, f"{long_page(rows)}\n{last}\n\n{LATE_ERROR}", 9)
-    stored = b._stored_tree(1, "Tree: changes")
+    stored = asyncio.run(b._stored_tree(1, "Tree: changes"))
     assert stored.count(last.split("\n")[-1]) == 1 and "The window did not answer." not in stored
 
 
@@ -755,7 +757,7 @@ def test_a_new_connection_is_not_given_the_error_that_followed_an_older_tree():
     for tree in (long_page(), long_page(5), "Tree: full\n0 window Story number 1 of"):
         b = brain([])
         b._keep_tree(1, f"{tree}\n\n{LATE_ERROR}")
-        stored = b._stored_tree(1, "Tree: changes")
+        stored = asyncio.run(b._stored_tree(1, "Tree: changes"))
         assert "Story number 1 of" in stored and "The window did not answer." not in stored
 
 
@@ -2573,6 +2575,17 @@ def test_what_the_look_showed_is_known_for_the_question_before_a_risky_step_and_
     assert b._look_args(1, {"app": 1, "window": 3})["window"] == 3
 
 
+def test_after_a_page_too_much_to_read_a_click_may_be_asked_about_until_a_whole_read():
+    b, history = _grows_after(NEW_PAGE.format("unchanged"), WAIT)
+    page, click = WHOLE_PAGE.replace("Buy", "Next"), {"name": "click", "args": {"app": 1, "title": "Go on", "element": 90}}
+    ask(b, history + result(ask(b, history).calls[0]["id"], page, png(10, 12)))
+    assert not b._asks(click)
+    b._labels.saw(TOO_MUCH)
+    assert b._asks(click)
+    b._labels.saw(page)
+    assert not b._asks(click)
+
+
 @pytest.mark.parametrize("said", ["", "Not run: the user said no.", "Stopped: the user paused the task while this call ran.", "Error: no such tool"])
 def test_after_an_action_that_showed_nothing_there_is_no_look(said):
     b, history = _grows_after(said, WAIT)
@@ -3792,3 +3805,44 @@ def test_a_group_that_did_nothing_or_an_honest_answer_is_sent_back_only_once():
 def test_an_action_after_the_group_that_stopped_lets_the_task_end():
     after = [f"{DONE_IN_2}\n{ENDED}", f"{DONE_IN_2}\n{WHOLE}"]
     assert _ends_after(after, OK, THEN, more=[[act(20, "click", app=1, element=9, title="Next")]]) == []
+
+
+@pytest.mark.parametrize("right", [None, True])
+def test_a_stop_while_a_long_list_is_searched_for_a_click_takes_effect_at_once_and_leaves_no_click(monkeypatch, right):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click Save", right=right), act(3, "key", app=1, key="Tab", title="Next")], [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", "Window 0\nTree: full\n" + "\n".join(f"\t{n} text Row {n} of the list" for n in range(100, 3000)) + "\n\t7 button Save", png(100, 100))
+    searching, stopped = threading.Event(), threading.Event()
+
+    def slow(args, tree):
+        searching.set()
+        stopped.wait(10)
+        return args
+
+    async def stop():
+        asked = asyncio.create_task(b.ask(history, TOOLS))
+        while not searching.is_set() and not asked.done():
+            await asyncio.sleep(0.001)
+        asked.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asked
+        assert not stopped.is_set()
+        stopped.set()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(live_brain, "_as_titled", slow)
+        asyncio.run(stop())
+    b.run_over()
+    history.append({"role": "user", "content": live_brain.STEERING + "And now?"})
+    assert [c["id"] for c in ask(b, history).calls] == ["c4"] and not b._queue and "c2" not in b._acting
+
+
+@pytest.mark.parametrize("right", [None, True])
+def test_a_click_named_by_its_title_is_found_in_a_long_list_on_another_thread(monkeypatch, right):
+    b = brain([])
+    b._keep_tree(1, "Window 0\nTree: full\n" + "\n".join(f"\t{n} text Row {n} of the list" for n in range(100, 3000)) + "\n\t7 button Save")
+    here, real = [], live_brain._as_titled
+    monkeypatch.setattr(live_brain, "_as_titled", lambda args, tree: here.append(threading.current_thread() is threading.main_thread()) or real(args, tree))
+    found = asyncio.run(b._click_args(1, {"app": 1, "title": "Click Save", "right": right}))
+    assert found["element"] == 7 and here[-1] is False

@@ -10,10 +10,12 @@ cd "$ROOT"
 npx tsc --noEmit
 npx vitest run
 cd "$ROOT/src-tauri"
-cargo test --lib --test mcp_mode --test update --test install --test doctor --test one_copy --quiet
+cargo test --lib --test mcp_mode --test update --test install --test doctor --test one_copy --test chatgpt --quiet
 cargo clippy --quiet -- -D warnings
 cd "$ROOT/bridge"
-.venv/bin/python -m pytest -q
+PYTHON="$ROOT/bridge/.venv/bin/python"
+[ -x "$PYTHON" ] || PYTHON="$ROOT/bridge/.venv/Scripts/python.exe"  # where Windows has it
+"$PYTHON" -m pytest -q
 # The bridge's Python: the system's may be too old for the bridge code these tests import.
 cd "$ROOT"
-bridge/.venv/bin/python -m unittest discover -s scripts/tests
+"$PYTHON" -m unittest discover -s scripts/tests
