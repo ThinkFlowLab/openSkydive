@@ -383,6 +383,8 @@
     "volume": "Set the volume",
     "mute": "Mute the sound",
     "unmute": "Turn the sound on",
+    "openSite": "Open a website",
+    "searchSite": "Search a website",
     "volumeKeys": "the volume keys",
     "muteKey": "the mute key",
     "tab8": "Switch to tab 8"
@@ -470,7 +472,9 @@
     "today5": "Today is Friday, {date}.",
     "today6": "Today is Saturday, {date}.",
     "today7": "Today is Sunday, {date}.",
-    "result": "{result}."
+    "result": "{result}.",
+    "siteOpened": "Opening {page} in your browser.",
+    "siteSearched": "Searching {site} in your browser."
   },
   "undo": {
     "putBack": "Put back the text in {fields}.",

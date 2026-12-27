@@ -39,7 +39,7 @@ from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands.sound import Level, NoSound, Sound
-from .local_agent import LocalAgent, SoundAgent
+from .local_agent import BrowserAgent, LocalAgent, SoundAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -290,6 +290,7 @@ class Session:
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
+        self._open_page: Callable[[str], bool] | None = None
         self._output: Callable[[], Sound] | None = None
         self._instant_target = instant_target
         self._instant_focus = instant_focus
@@ -427,7 +428,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        if await self._answered(command) or await self._sound_changed(command):
+        if await self._answered(command) or await self._sound_changed(command) or await self._website(command):
             return True
         if not self._instant:
             return False
@@ -460,28 +461,42 @@ class Session:
         await self._run_local(command, LocalAgent(deliver))
         return True
 
+    def use_browser(self, opener: Callable[[str], bool]) -> None:
+        if self._answers:
+            self._open_page = opener
+
+    async def _website(self, command: Command) -> bool:
+        if self._open_page is None or not self._local_change_allowed() or self._follows_the_model(command):
+            return False
+        page = instant_mod.website(command.text, _language_name(command))
+        if page is None:
+            return False
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, BrowserAgent(page, self._open_page, self._local_change_allowed, self._mode))
+        return True
+
     def use_output(self, output: Callable[[], Sound] | None) -> None:
         if self._answers:
             self._output = output
 
-    def _output_allowed(self) -> bool:
+    def _local_change_allowed(self) -> bool:
         return not (self._private or isinstance(self._scope, OneApp) or self._confirm_all)
 
     def _output_epoch(self) -> int:
-        if not self._output_allowed():
+        if not self._local_change_allowed():
             raise NoSound("output access withdrawn")
         return self._arbiter.epoch
 
     async def _sound_changed(self, command: Command) -> bool:
         asked = instant_mod.sound_change(command.text, _language_name(command))
-        if asked is None or self._output is None or not self._output_allowed():
+        if asked is None or self._output is None or not self._local_change_allowed():
             return False
         change, heard, chinese = asked
         if change.may_mean_the_answer and self._follows_the_model(command):
             return False
         sound = self._output()
         level = await self._sound_level(sound)
-        if level is None or not self._output_allowed() or change.wants(heard, level) is None:
+        if level is None or not self._local_change_allowed() or change.wants(heard, level) is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
         agent = SoundAgent(change, heard, sound, self._output_epoch, self._arbiter.admit, mode=self._mode, chinese=chinese)

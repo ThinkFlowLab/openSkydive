@@ -6390,10 +6390,24 @@ data-chip: Expand · K1
 + title: Turn the sound on
 + Turn the sound on
 
-## step.volumeKeys
+## step.openSite
 (as before, but)
 - title: Turn the sound on
 - Turn the sound on
++ title: Open a website
++ Open a website
+
+## step.searchSite
+(as before, but)
+- title: Open a website
+- Open a website
++ title: Search a website
++ Search a website
+
+## step.volumeKeys
+(as before, but)
+- title: Search a website
+- Search a website
 + title: the volume keys
 + the volume keys
 
@@ -6866,9 +6880,19 @@ data-chip: Collapse · K1
 - Today is Sunday, E1.
 + E1.
 
-## undo.putBack
+## done.siteOpened
 (as before, but)
 - E1.
++ Opening E1 in your browser.
+
+## done.siteSearched
+(as before, but)
+- Opening E1 in your browser.
++ Searching E1 in your browser.
+
+## undo.putBack
+(as before, but)
+- Searching E1 in your browser.
 + Put back the text in E1.
 
 ## undo.already

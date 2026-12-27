@@ -1289,6 +1289,8 @@
       "volume": "调整音量",
       "mute": "静音",
       "unmute": "取消静音",
+      "openSite": "打开网站",
+      "searchSite": "搜索网站",
       "volumeKeys": "音量键",
       "muteKey": "静音键",
       "tab8": "切换到第 8 个标签页"
@@ -1376,7 +1378,9 @@
       "today5": "今天是星期五，{date}。",
       "today6": "今天是星期六，{date}。",
       "today7": "今天是星期日，{date}。",
-      "result": "{result}。"
+      "result": "{result}。",
+      "siteOpened": "正在浏览器中打开 {page}。",
+      "siteSearched": "正在浏览器中搜索 {site}。"
     },
     "undo": {
       "putBack": "已恢复 {fields} 中原来的文字。",

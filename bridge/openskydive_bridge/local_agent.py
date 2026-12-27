@@ -1,4 +1,4 @@
-"""Run local answers and volume changes through the agent interface."""
+"""Run local answers, volume changes and browser requests through the agent interface."""
 
 import asyncio
 import re
@@ -7,6 +7,7 @@ from typing import ParamSpec, TypeVar
 
 from .agent_port import Authorize, OnEvent
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
+from .commands.websites import Page
 from .driver import plain_failure
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -103,3 +104,29 @@ class SoundAgent(LocalAgent):
         if epoch != self._epoch() or abs(actual.percent - wanted.percent) > NEAR:
             raise NoSound("output changed before unmuting")
         return None
+
+
+class BrowserAgent(LocalAgent):
+    def __init__(self, page: Page, opener: Callable[[str], bool], allowed: Callable[[], bool], mode: str) -> None:
+        self._page, self._open, self._allowed, self._mode = page, opener, allowed, mode
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        page = self._page
+        if self._mode == "guide":
+            return page.title
+        if self._mode == "dry":
+            dry = Message("done.dryRun", title=page.title)
+            return dry.worded(f"预览完成：{page.title}（未执行）。") if page.chinese else dry
+        if (note := await authorize(str(page.title), "")) is not None:
+            return note
+        if not self._allowed():
+            return Message("done.interrupted")
+        on_event("acted", {})
+        try:
+            if await _in_time(self._open, page.address):
+                return page.result
+        except TimeoutError as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=page.title)) from error
+        except OSError as error:
+            raise AgentFailed(Message("failed.instantFailed", title=page.title)) from error
+        raise AgentFailed(Message("failed.instantFailed", title=page.title))
