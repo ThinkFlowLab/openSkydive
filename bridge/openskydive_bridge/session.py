@@ -428,8 +428,9 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        if await self._answered(command) or await self._sound_changed(command) or await self._website(command):
-            return True
+        for attempt in (self._answered, self._sound_changed, self._website):
+            if await attempt(command):
+                return True
         if not self._instant:
             return False
         started_at = time.perf_counter()
