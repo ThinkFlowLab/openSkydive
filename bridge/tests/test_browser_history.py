@@ -137,3 +137,15 @@ def test_driver_menu_warnings_are_not_page_names(message: str) -> None:
     assert not performed("go back", MENU + "\n" + message + " timeout", False, False)
     shown = MENU.replace("Other", "Service unavailable").replace("8 menu item Back", "8 menu item A partial guide")
     assert performed("go back", shown, False, False) == [(2, 1)]
+
+
+@pytest.mark.parametrize("private", [False, True])
+@pytest.mark.parametrize("key", ['"⌘;"', '"⌘,"', '⌘´'])
+def test_history_accepts_driver_quoted_and_plain_shortcuts(key: str, private: bool) -> None:
+    menu = MENU.replace("⌘Ä", key).replace("Back, Shortcut: ⌘Ö", "(disabled) Back, Shortcut: ⌘Ñ")
+    assert performed("前进", menu, private, False) == [(3, 1)]
+
+
+@pytest.mark.parametrize("key", ['"⌘;" trailing', '"⌘;', '⌘;"', '"⌘;A"', '"⌘;" and delete', '"⇧⌘;"'])
+def test_unrecognized_menu_shortcuts_refuse_input(key: str) -> None:
+    assert not performed("前进", MENU.replace("⌘Ä", key), False, False)
