@@ -82,6 +82,12 @@ class Control:
     jumps: bool  # a link that Linux opens by an action of its own: a click there needs the pointer on the link's text
 
 
+def _conflicting(kind: str, mark: str | None, states: set[str], flags: set[str]) -> bool:
+    if len(flags) > 1:
+        return True
+    return kind == "tab" and mark is not None and mark != ("*" if "selected" in states else " ")
+
+
 def _control(number: int, words: str) -> Control | None:
     """One element from the words that the tree shows after its number."""
     line = _WORDS.fullmatch(words)
@@ -91,11 +97,11 @@ def _control(number: int, words: str) -> Control | None:
     flags = states & {"on", "off", "mixed"}
     if mark := _MARKS.get(line["mark"]):
         flags.add(mark)
-    if len(flags) > 1:
-        return None
     on = "on" in flags if flags & {"on", "off"} else None
     rest = line["name"] or ""
     kind = KINDS.get(line["role"].casefold(), "other")
+    if _conflicting(kind, line["mark"], states, flags):
+        return None
     fields = _fields(rest)
     blocked = _UNAVAILABLE.search(fields)
     return Control(number, kind, _caption(kind, rest), not (states & _OFF or blocked), on, "selected" in states,

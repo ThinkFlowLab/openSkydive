@@ -415,3 +415,29 @@ async def test_mac_checkbox_action_requires_approval_for_expedited_shipping(monk
     assert len(asked) == 1 and not model
     assert desktop.pressed == ([4] if allowed else [])
     assert ("已勾选" in summary) == allowed
+
+
+@pytest.mark.parametrize("position", [" 2 ", " 下一个 ", " 当前 ", "第九个", "第 12 个", " 第十 ", "最后一个 ", "十一", " 当前 的 ", "第 2 个 的 ", "倒数第二个", "倒数 3 个"])
+def test_tab_positions_do_not_match_words_inside_chinese_titles(position: str) -> None:
+    intent = match(f"切换到{position}标签页")
+    assert intent is None or intent.action != "tab_by_title"
+
+
+@pytest.mark.parametrize("position", [
+    "ninth", "11th", "sixth", "22nd", "23rd", "21st", "thirteenth", "second to last", "third from the end",
+    "thirty-first", "twenty fifth", "twentieth", "2nd to last", "penultimate", "second-to-last",
+])
+def test_unsupported_ordinal_is_not_a_tab_title(position: str) -> None:
+    intent = match(f"go to the {position} tab")
+    assert intent is None or intent.action != "tab_by_title"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("report", ["( ) tab (selected) Bills", "(*) tab Bills"])
+async def test_contradictory_tab_marks_prevent_selection_and_verification(report: str) -> None:
+    strip = "Region: 3 tab group"
+    before = Shop(strip, "\t4 " + report)
+    assert (await said("go to the bills tab", before, front=lambda: CHROME_FRONT))[2] and not before.pressed
+    after = Shop(strip, "\t4 ( ) tab Bills", then={4: ("4 " + report,)})
+    summary, _, model = await said("go to the bills tab", after, front=lambda: CHROME_FRONT)
+    assert not model and after.pressed == [4] and not summary.startswith("Switched")

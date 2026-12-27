@@ -3,16 +3,22 @@
 import re
 
 from ..controls import titled
+from ..voice_numbers import is_ordinal
 from .aimed import NAME, Aimed
 
 # These say where a tab is, which its title does not.
 _PLACES = frozenset((
-    "next previous prev current active open new right left middle rightmost leftmost 下一个 上一个 当前 其他 另一个 右边 左边 旁边"
+    "next previous prev current active open new right left middle rightmost leftmost "
+    "penultimate last second-last "
+    "下一个 上一个 当前 其他 另一个 右边 左边 旁边 上一 下一 最后 最后一个"
 ).split())
 
 
 def _says_where(heard: re.Match[str]) -> bool:
-    return heard["name"] in _PLACES or heard["name"].isdigit()
+    name = heard["name"].strip().removesuffix("的").rstrip()
+    position = re.sub(r"[ -](?:to|from)[ -](?:the[ -])?(?:last|end)$", "", name)
+    return (name in _PLACES or is_ordinal(position)
+            or re.fullmatch(r"(?:倒数\s*)?第?\s*[\d零〇一二两三四五六七八九十百千]+\s*个?", name) is not None)
 
 
 COMMANDS = (
