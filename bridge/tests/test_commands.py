@@ -317,3 +317,20 @@ def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one(title
     with contextlib.redirect_stdout(said):
         exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
     assert ABORT_PREFIX + "ambiguous" in said.getvalue().splitlines()
+
+
+@pytest.mark.parametrize("words, titles, order, wanted", [
+    ("tab 2", (None, "Window", "One", "Other"), (True, False, True, True), [3]),
+    ("find on this page", (None, "Panel", "Window", "Other"), (True, False, True, True), [3]),
+    ("tab 1", ("Window", "Panel", "One"), (True, False, True), [1]),
+    ("tab 2", (None, "Window", "Other"), (True, False, True, True), []),
+    ("close this tab", (None, "Window", "One", "Other"), (True, False, True, True), []),
+])
+def test_mac_browser_navigation_observes_the_system_window_order(words, titles, order, wanted):
+    target = Target("Google Chrome", 7, visible_count=sum(order), mac_rows=order)
+    step = plan(words, target=target, scope=EveryApp(), platform="darwin")
+    sent = []
+    app = SimpleNamespace(press_key=lambda keys, *, window, **_: sent.append(window))
+    computer = SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: listed(*titles))
+    exec(step.code, {"computer": computer})  # noqa: S102
+    assert sent == wanted
