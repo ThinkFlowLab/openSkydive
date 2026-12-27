@@ -486,7 +486,7 @@ class Session:
         if chinese is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, LockAgent(self._lock_screen, self._desktop_epoch, self._mode, chinese))
+        await self._run_local(command, LockAgent(self._lock_screen, self._desktop_epoch, self._preview(), chinese))
         return True
 
     def use_capture(self, capture: Capture | None) -> None:

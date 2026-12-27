@@ -254,18 +254,15 @@ class CaptureAgent(PreviewAgent):
 
 
 class LockAgent(LocalAgent):
-    def __init__(self, lock: LockScreen, epoch: Callable[[], int | None], mode: str, chinese: bool) -> None:
-        self._lock, self._epoch, self._mode, self._chinese = lock, epoch, mode, chinese
+    def __init__(self, lock: LockScreen, epoch: Callable[[], int | None], preview: CommandPreview, chinese: bool) -> None:
+        self._lock, self._epoch, self._preview, self._chinese = lock, epoch, preview, chinese
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         title = Message("step.lock")
         if self._chinese:
             title = title.worded("锁定屏幕")
-        if self._mode == "guide":
-            return title
-        if self._mode == "dry":
-            dry = Message("done.dryRun", title=title)
-            return dry.worded(f"预览完成：{title}（未执行）。") if self._chinese else dry
+        if (preview := await self._preview.before(title, self._chinese)) is not None:
+            return preview
         if (note := await authorize(str(title), "")) is not None:
             return note
         epoch = self._epoch()
