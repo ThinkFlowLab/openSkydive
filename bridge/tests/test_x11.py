@@ -205,3 +205,14 @@ def test_active_window_notifications(monkeypatch, changed: str) -> None:
         assert display.wait_for_switch(WINDOW, 0.2) == (changed != "timeout")
     assert len(calls) == {"before": 0, "unrelated": 2}.get(changed, 1)
     assert lib.masks == [1 << 22, 0]
+
+
+@pytest.mark.parametrize("times", [(0.0, 0.2, 0.3), (0.0, 0.1, 0.2)])
+def test_focus_change_expires_at_the_deadline(monkeypatch: pytest.MonkeyPatch, times: tuple[float, ...]) -> None:
+    lib = Switch()
+    timestamps = iter(times)
+    display = x11.Display(lib)
+    monkeypatch.setattr(x11.time, "monotonic", lambda: next(timestamps))
+    monkeypatch.setattr(x11.select, "select", lambda *args: pytest.fail("wait began after the deadline"))
+    assert not display.wait_for_switch(WINDOW, 0.2)
+    assert bool(lib.freed) == (times[1] < 0.2)

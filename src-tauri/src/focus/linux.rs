@@ -15,6 +15,13 @@ type Owner = (Window, u32);
 static LAST: Mutex<Option<Owner>> = Mutex::new(None);
 const ASKED_BY_THE_PERSON: u32 = 2;
 
+fn previous(last: Option<Owner>, active: Option<Owner>) -> Option<Owner> {
+    match active {
+        Some((_, pid)) if pid == std::process::id() => last,
+        other => other,
+    }
+}
+
 fn can_return(saved: Owner, pid: Option<u32>, hidden: bool, on: Option<u32>, shown: Option<u32>) -> bool {
     pid == Some(saved.1) && !hidden && (on.is_none() || on == Some(u32::MAX) || on == shown)
 }
@@ -79,11 +86,15 @@ impl Screen {
                 eprintln!("openSkydive: cannot read the active window: {error}");
                 None
             });
-            if !matches!(active, Some((_, pid)) if pid == std::process::id()) {
-                *LAST.lock().unwrap() = active;
-            }
-            while !matches!(self.connection.wait_for_event()?, Event::PropertyNotify(change) if change.atom == self.atoms._NET_ACTIVE_WINDOW)
             {
+                let mut last = LAST.lock().unwrap();
+                *last = previous(*last, active);
+            }
+            loop {
+                match self.connection.wait_for_event()? {
+                    Event::PropertyNotify(change) if change.atom == self.atoms._NET_ACTIVE_WINDOW => break,
+                    _ => continue,
+                }
             }
         }
     }
@@ -110,6 +121,11 @@ impl Screen {
         if !from_bar(*LAST.lock().unwrap(), saved, current.map(|(_, pid)| pid)) {
             return Ok(false);
         }
+        self.request_focus(window)?;
+        Ok(true)
+    }
+
+    fn request_focus(&self, window: Window) -> Result<(), ReplyError> {
         let request = ClientMessageEvent::new(
             32,
             window,
@@ -119,8 +135,7 @@ impl Screen {
         let to_the_manager = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
         self.connection
             .send_event(false, self.root, to_the_manager, request)?
-            .check()?;
-        Ok(true)
+            .check()
     }
 }
 
@@ -160,10 +175,8 @@ impl super::FrontApp for System {
     fn activate(&self, saved: Owner) -> bool {
         Screen::open()
             .and_then(|screen| Ok(screen.activate(saved)?))
-            .unwrap_or_else(|error| {
-                eprintln!("openSkydive: cannot return focus on X11: {error}");
-                false
-            })
+            .inspect_err(|error| eprintln!("openSkydive: cannot return focus on X11: {error}"))
+            .unwrap_or_default()
     }
 
     fn name(&self, _: Owner) -> Option<String> {
@@ -174,6 +187,14 @@ impl super::FrontApp for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_external_window_replaces_the_previous_one() {
+        let saved = Some((43, 21));
+        assert_eq!(previous(saved, Some((15, std::process::id()))), saved);
+        assert_eq!(previous(saved, Some((15, 123))), Some((15, 123)));
+        assert_eq!(previous(saved, None), None);
+    }
 
     #[test]
     fn only_a_visible_window_of_the_remembered_process_can_return() {
@@ -206,3 +227,7 @@ mod tests {
         assert!(!from_bar(Some(saved), saved, None));
     }
 }
+
+#[cfg(test)]
+#[path = "linux/tests/wire.rs"]
+mod wire;

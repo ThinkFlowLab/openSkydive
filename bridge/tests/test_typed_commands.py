@@ -190,3 +190,9 @@ def test_the_script_says_how_many_went_right_and_ends_what_it_started(monkeypatc
     out = capsys.readouterr().out
     assert f"\n{told} of 8 went where they should\n" in out and out.count("FAIL  ") == 2 * (8 - told)
     assert pictures == [f"{number}.png" for number in range(1, 9)] * 2 and closed == ["app", "browser", "terminal", "model"] * 2
+
+
+def test_a_late_observation_cannot_verify_a_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    moments = iter([0.0, 1.0, 2.0])
+    monkeypatch.setattr(typed_commands.time, "monotonic", lambda: next(moments))
+    assert not typed_commands.until(lambda: True, 1)
