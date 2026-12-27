@@ -701,8 +701,8 @@ class Authorizer:
                 return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat,
                                            preview=preview, screen_text=screen_text, target=target, quick=quick,
                                            names=names)
-        if sys.platform == "win32" and not bridge_owned and presses_keys(code):
-            # The driver presses a Windows app's keys on the real keyboard only while that app, not the bar, is in front.
+        if not bridge_owned and self.front_keys(code):
+            # The driver presses them only while that app, not the bar, is in front.
             await self._bar_let_go()
         await self._make_way(code, taking_over or continuing, repeat)
         if note := self.before_dispatch():
@@ -739,6 +739,13 @@ class Authorizer:
         if self._agreed_paste is None or self._agreed_paste[0] != code or self._agreed_paste[2] != self._moment:
             return None
         return self._agreed_paste[1]
+
+    def front_keys(self, code: str) -> bool:
+        """Whether the driver may press this step's keys on the person's keyboard where a Windows app in front takes
+        them no other way (patch 0069). Never in Background mode: a step that needs the real keyboard asks first
+        there, and nobody is asked about these. The driver then sends them to the app's window, as before."""
+        return (sys.platform == "win32" and not self._hands_only_taking_over
+                and (presses_keys(code) or self._kept.used_by(code)))
 
     def _shown_paste(self, code: str, reading: Reading, command: Found) -> str | None:
         """The step's one paste, if the question showed exactly that text and the app, and the step does it once and
@@ -1198,8 +1205,11 @@ class Authorizer:
             self._may_still_send = True
             return
         used = kind == "tool_result" and used_global_input(data.get("result"))
-        if used and code is None and used_global_input(_without_checked_keys(data.get("result"))):
-            self._used_unannounced()
+        if used and code is None:
+            # Background mode allows no key on the person's keyboard without asking, so there the driver's check is no excuse.
+            result = data.get("result") if self._hands_only_taking_over else _without_checked_keys(data.get("result"))
+            if used_global_input(result):
+                self._used_unannounced()
         self._noted_now()  # an earlier read still going is applied first, in order
         if code is not None:  # a step the gate missed may have left the user's own choice in front: not noted
             if self._foreground is None or self._give_back_after_step or not self._step_repeats:

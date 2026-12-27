@@ -48,7 +48,7 @@ class _SimulatedBrowserDesktop:
     async def turn(self):
         yield
 
-    async def call(self, title: str, code: str) -> Mapping[str, Any]:
+    async def call(self, title: str, code: str, *, front_keys: bool = False) -> Mapping[str, Any]:
         self.calls.append((title, code))
         now = time.perf_counter()
         tabs = bench.W2_TABS
@@ -211,7 +211,7 @@ async def test_p1_reusing_out_dir_preserves_existing_files_across_multiple_runs(
             def __init__(self):
                 super().__init__(None)
 
-            async def call(self, title: str, code: str) -> Mapping[str, Any]:
+            async def call(self, title: str, code: str, *, front_keys: bool = False) -> Mapping[str, Any]:
                 self.server = holder[0]
                 return await super().call(title, code)
 
@@ -320,7 +320,7 @@ async def test_p2_zoom_reset_flags_setup_failure_when_setup_zoom_does_not_apply(
         def __init__(self):
             super().__init__(None, fail_setup_zoom=True)
 
-        async def call(self, title: str, code: str) -> Mapping[str, Any]:
+        async def call(self, title: str, code: str, *, front_keys: bool = False) -> Mapping[str, Any]:
             self.server = holder[0]
             return await super().call(title, code)
 

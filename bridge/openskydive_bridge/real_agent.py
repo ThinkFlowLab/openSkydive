@@ -66,6 +66,8 @@ CHECK_FAILED = "Not run: openSkydive could not check this step. Write it another
 BASELINE = "_baseline"
 # The argument that gives the driver the lines the person agreed to have pasted into a terminal (patch 0047).
 AGREED_PASTE = "_agreed_paste"
+# The argument that lets the driver press keys on the person's keyboard for a Windows app in front (patch 0069).
+FRONT_KEYS = "_front_keys"
 # Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
 # readback, an open that is the whole request): the call is not marked (patch 0009).
 _FOR_THE_BRIDGE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_the_bridge", default=False)
@@ -141,6 +143,7 @@ class RealAgent:
         self._bindings = Bindings()  # the app handles earlier calls left in the worker (app_bindings.py)
         self._denied = False  # macOS denied the driver a permission in this task
         self._takes_agreed: bool | None = None  # whether the driver has patch 0047
+        self._takes_front: bool | None = None  # whether the driver has patch 0069
         self._baseline: bool | None = None  # whether the driver keeps what the model saw of each element (patch 0009)
         self._toolkit = None
         self._driver: int | None = None  # the identity of the driver connection's session, as last seen
@@ -463,6 +466,16 @@ class RealAgent:
             self._takes_agreed = driver_patches.offers_agreed_paste()
         return {**inputs, AGREED_PASTE: text} if self._takes_agreed else inputs
 
+    def _with_front_keys(self, inputs: Any, code: object) -> Any:
+        """The call, saying that the driver may press an app's keys on the person's keyboard, where the task's mode
+        allows that (patch 0069). Without the word it sends them to the app's window."""
+        allowed = getattr(self._authorize, "front_keys", None)
+        if allowed is None or not isinstance(code, str) or not allowed(code):
+            return inputs
+        if self._takes_front is None:
+            self._takes_front = driver_patches.offers_front_keys()
+        return {**inputs, FRONT_KEYS: True} if self._takes_front else inputs
+
     def _model_sees(self, code: str) -> bool:
         """Whether what this call of the model's returns goes to the model, as the driver returns it, when the call
         ends: only such a call is marked "model" (patch 0009)."""
@@ -636,9 +649,9 @@ class RealAgent:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
         if isinstance(inputs, dict):
-            # Only the bridge marks a call (patches 0009 and 0047): one of the model's own is dropped. A step of
+            # Only the bridge marks a call (patches 0009, 0047 and 0069): one of the model's own is dropped. A step of
             # run_plan's is not marked: its result goes to the plan, not to the model.
-            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE, FORGET)}
+            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE, FRONT_KEYS, FORGET)}
             if (not plan_step and not _FOR_THE_BRIDGE.get() and self._marks() and isinstance(code, str)
                     and self._model_sees(code)):
                 inputs[BASELINE] = "model"
@@ -661,7 +674,7 @@ class RealAgent:
         outcome = None
         try:
             outcome = await self._recorded(inputs, code, lambda: limited(
-                lambda: call(name, self._with_agreed_paste(inputs, code)),
+                lambda: call(name, self._with_front_keys(self._with_agreed_paste(inputs, code), code)),
                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                 offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
                 prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))

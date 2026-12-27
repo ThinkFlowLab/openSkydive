@@ -40,7 +40,7 @@ class DeadDriver(FakeDesktop):
         super().__init__()
         self.error = error
 
-    async def call(self, title, code, *, real_keys=None):
+    async def call(self, title, code, *, real_keys=None, front_keys=False):
         raise self.error
 
 
