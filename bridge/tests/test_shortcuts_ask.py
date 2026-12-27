@@ -392,7 +392,8 @@ async def test_demo_accepts_driver_restrictions(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_unparsed_keys_are_unknown() -> None:
-    assert chords.read_keys("app.press_key(").unread
+    parsed = chords.read_keys("app.press_key(")
+    assert parsed.unread and not parsed.stored
 
 
 @pytest.mark.driver_patches
