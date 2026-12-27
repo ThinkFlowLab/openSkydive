@@ -141,8 +141,7 @@ def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, plat
 
 
 def test_private_mode_sends_the_keys_as_often():
-    step = plan("scroll down a little", target=CHROME, scope=OneApp("Google Chrome"), platform="darwin")
-    assert step is not None and step.code.count('app.press_key("down")') == 4
+    assert private_keys('Window 2: "Docs"; window=2', CHROME, "scroll down a little") == [("down", 2)] * 4
 
 
 def test_only_closing_a_tab_asks_first():
@@ -404,3 +403,55 @@ def test_window_order_controls_reuse(platform, words, order, reuse) -> None:
 def test_window_order_filters_named_accessories(words, titles, name, wanted):
     target = Target("Google Chrome", 7, title=name, visible_count=2, mac_rows=(False, True, True))
     assert sent_windows(words, target, titles) == wanted
+
+
+@pytest.mark.parametrize("title,expected,window", [
+    ("Docs", "Docs - Google Chrome", 3), ("Other", "Docs - Google Chrome", None),
+    ("Notes", "Notes", 3), ("文档", "文档", 3), ("Docs", None, 3),
+    ("Docs and more", "Docs", None), ("Notes", "Note", None),
+])
+@pytest.mark.parametrize("word,keys", [("next tab", "ctrl+tab"), ("zoom in", "cmd+=")])
+def test_private_shortcut_reads_the_single_window_root(title, expected, window, word, keys):
+    tree = ('Window 3, App: "Google Chrome"; computer.app(\'instance:id\').read(window=3).\n'
+            'Reported input window: unknown\nTree: full\nAX: collected; Image: not requested.\n'
+            f'69 standard window {title}, Document: https://example.com/, Actions: "AXRaise"\n70 text Docs')
+    target = Target("Google Chrome", 7, title=expected, visible_count=1)
+    assert private_keys(tree, target, word) == ([(keys, window)] if window is not None else [])
+
+
+def private_keys(tree: str, target: Target, words: str) -> list[tuple[str, int]]:
+    sent = []
+    app = SimpleNamespace(read=lambda view: SimpleNamespace(text=tree),
+                          press_key=lambda keys, **target: sent.append((keys, target.get("window"))))
+    step = plan(words, target=target, scope=OneApp(target.app), platform="darwin")
+    assert step is not None
+    exec(step.code, {"computer": SimpleNamespace(app={target.app: app}.__getitem__)})
+    return sent
+
+
+@pytest.mark.parametrize("header,window", [
+    ('Window 2: "Docs"; window=2', 2),
+    ('Window 2: "Mail"; window=2\nWindow 3: "Docs"; window=3', 3),
+    ('Window 2: "Docs"; window=2\nWindow 3: "Docs"; window=3', None),
+    ('Window 2: "Docs"; window=2\nWindow 2: "Other"; window=2', None),
+    ('Window 2: "Docs"; window=2\nReported input window: 4', None),
+    ('Window 2: "Docs"; window=2\nDirectory partial: timeout', None),
+    ('Window 2: "Docs"; window=2\nWindow 0: (current); window=0', None),
+    ('Window 2: "Docs"; window=2\nWindow 0: "Other" (current); window=0', None),
+    ('Window 2: "Docs"; window=2\nWindow 0: "Other" (reports input); window=0', None),
+    ('Window 2: "Doc"; window=2', None),
+    ('Window 2, App: "Chrome"\nTree: full\n0 button Docs', None),
+    ('Window 2, App: "Chrome"\nTree: full\n0 standard window Other\n1 standard window Docs', None),
+    ('Window 2, App: "Chrome"\nTree: full\n0 standard window Docs\nReported input window: 1', None),
+    ("", None),
+])
+def test_private_close_checks_all_window_headers(header, window):
+    assert private_keys(header, CHROME, "close this tab") == ([("cmd+w", window)] if window is not None else [])
+
+
+def test_private_shortcut_without_title_needs_one_visible_window():
+    tree = 'Window 2: "Docs"; window=2'
+    for count in (None, 0, 2):
+        assert private_keys(tree, Target("Google Chrome", 7, visible_count=count), "zoom in") == []
+    target = Target("Google Chrome", 7, visible_count=1)
+    assert private_keys(tree + '\nWindow 3: "Other"; window=3', target, "zoom in") == []
