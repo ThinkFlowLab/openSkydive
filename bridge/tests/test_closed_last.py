@@ -32,6 +32,17 @@ NO_WINDOW = ('App: "notepad".\nCurrent catalogue: no observable windows.\nOrigin
              "After action: no newly observed window entries; catalogue complete.")
 FAMILY = ("After action: no newly observed window entries; catalogue complete. Original window: closed. "
           "Other windows are listed without expansion.")
+# An app that hides its window when it is closed (Calculator, Windows): nothing says it ended, the complete list is empty.
+HIDDEN = ('App: "计算器".\nCurrent window: unknown\nReported input window: unknown\n'
+          "Tree: not expanded; no unique observation window was selected.\nObservable working window: unavailable.\n"
+          "After action: no newly observed window entries; catalogue complete.\n\n"
+          "Action [dispatched]: #1 Window 1 / Element 41 / click. Native object operation returned.\ndispatched unknown")
+# The same close, the hiding not as far: the driver is refused the look after the action.
+REFUSED = ("Action [dispatched]: #1 Window 3 / Element 148 / click. Native object operation returned.\nRelated observation "
+           "[unavailable] for action #1: the observed running application no longer has an available window\ndispatched unknown")
+CALCULATOR = OPENED.replace('"notepad"', '"计算器"').replace("Untitled - Notepad", "计算器")
+EMPTY = NO_WINDOW.replace("closed", "unconfirmed")
+ABSENT = FAMILY.replace("closed", "absent from this catalogue; lifetime unconfirmed")
 WRITE = "Open Notepad and write three lines. Do not save"
 
 READ = ("computer_use", {"title": "Look", "code": 'print(computer.app("notepad").read())'})
@@ -190,6 +201,27 @@ def _raw(text, error=False):
     ([_raw(OPENED), _raw(FAMILY)], True),
     ([_raw(OPENED), _raw(NO_WINDOW)], True),
     ([_raw(OPENED), _raw(DIALOG)], False),  # the app's other window is shown
+    ([_raw(CALCULATOR), _raw(HIDDEN)], True),
+    ([_raw(OPENED), _raw(EMPTY)], True),
+    ([_raw(OPENED), _raw(ABSENT)], True),
+    ([_raw(CALCULATOR + "\n" + HIDDEN)], True),
+    ([_raw(CALCULATOR), _raw(REFUSED)], True),
+    ([_raw(CALCULATOR + "\n" + REFUSED)], True),
+    ([_raw(CALCULATOR), _raw(REFUSED + "\n" + OPEN)], False),
+    ([_raw(CALCULATOR), _raw(REFUSED), _raw(OPEN)], False),
+    # Another reason for no look: the window may be there.
+    ([_raw(CALCULATOR), _raw(REFUSED.replace("the observed running application no longer has an available window",
+                                             "observation deadline exceeded"))], False),
+    ([_raw(CALCULATOR), _raw(HIDDEN + "\n" + OPEN)], False),
+    ([_raw(CALCULATOR), _raw(HIDDEN), _raw(OPEN)], False),
+    # The list is not complete, so the window may be there; and a read, no action, that finds none has looked.
+    *[([_raw(OPENED), _raw(text.replace("catalogue complete", f"catalogue {coverage}"))], False)
+      for text in (HIDDEN, EMPTY, ABSENT) for coverage in ("partial", "unconfirmed")],
+    ([_raw(CALCULATOR), _raw(HIDDEN.partition("After action")[0])], False),
+    # One app's read finds no window; the action after it is in another app, which shows its own.
+    ([_raw(OPENED), _raw(HIDDEN.partition("After action")[0] + OPEN + "\nAfter action: no newly observed window entries; "
+                         "catalogue complete.")], False),
+    ([_raw(OPEN), _raw(HIDDEN)], False),  # only closed
     ([_raw(OPENED), _raw(CLOSED), _raw("ComputerUseError: no window", error=True)], True),  # nothing was seen
     ([_raw(OPENED), _raw(CLOSED), _raw("")], True),
     ([_raw(OPENED + "\n" + CLOSED)], True),  # read, then closed, in one step
@@ -219,11 +251,13 @@ CHINESE = OPENED.replace("Untitled - Notepad", '无标题 - 记事本, Secondary
     ("Close Notepad", OPENED, False),
     ("关掉记事本", CHINESE, False),
     ("把记事本关掉吧", CHINESE, False),
+    ("关掉计算器", CALCULATOR, False),
+    ("打开计算器算 135 乘以 565 再关掉", CALCULATOR, True),
 ])
 def test_an_order_to_close_names_an_app_of_the_task(words, opened, told):
     last = ClosedLast()
     last.saw(_raw(opened))
-    last.saw(_raw(CLOSED))
+    last.saw(_raw(REFUSED if opened is CALCULATOR else CLOSED))
     assert (last.note(words) is not None) is told
 
 
