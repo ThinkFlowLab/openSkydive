@@ -6,6 +6,7 @@ from tests.test_press_by_name import TREES, Shop, _on_a_mac, said  # noqa: F401 
 import openskydive_bridge.session as session_mod
 from openskydive_bridge.controls import titled
 from openskydive_bridge.instant import Target, match
+from openskydive_bridge.run_log import RunLog
 
 
 @pytest.fixture(params=sorted(TREES))
@@ -150,3 +151,21 @@ async def test_missing_full_name_does_not_select_a_shorter_label(description: st
 def test_chinese_tab_substrings(name: str, found: str | None) -> None:
     result = titled("Tree: full\n4 ( ) tab 今日账单\n5 ( ) tab 明细", name, None)
     assert (result and result.name) == found
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_text,line,after,outcome", [
+    ("click Save", "4 button Save", "4 button Save", "sent"),
+    ("tick Rush", "4 [ ] checkbox Rush", "4 [x] checkbox Rush", "verified"),
+    ("tick Rush", "4 [ ] checkbox Rush", "4 [ ] checkbox Changed", "sent"),
+])
+async def test_only_a_confirmed_change_is_logged_as_verified(monkeypatch, request_text: str, line: str, after: str, outcome: str) -> None:
+    outcomes = []
+
+    def record(self, event: str, **fields: object) -> None:
+        if event == "instant_finished":
+            outcomes.append(fields["outcome"])
+
+    monkeypatch.setattr(RunLog, "mark", record)
+    await said(request_text, Shop(line, then={4: (after,)}))
+    assert outcomes == [outcome]

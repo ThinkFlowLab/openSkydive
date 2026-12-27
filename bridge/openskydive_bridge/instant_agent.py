@@ -13,7 +13,7 @@ from .agent_port import Authorize, OnEvent
 from .authorizer import INTERRUPTED, NOT_RUN
 from .code_loop import Worker, begin_run, reset_when_held
 from .confirmation import STEERED_NOTE
-from .driver import Desktop, log_words, plain_failure, run_step
+from .driver import Desktop, StepExecution, log_words, plain_failure, run_step
 from .error_kind import error_kind
 from .failure import causes
 from .instant import (
@@ -419,6 +419,29 @@ class InstantAgent:
             self._on_invalidate_binding()
         return _not_sent(step, why)
 
+    async def _dispatch(self, step: InstantStep, on_event: OnEvent, authorize: Authorize,
+                        step_timings: dict[str, float]) -> tuple[StepExecution, bool]:
+        ready = await self._ready(step, authorize)
+        if isinstance(ready, str):
+            return StepExecution("not_run", note=ready), False
+        self._step = step = ready
+        execution = await run_step(
+            self._desktop_for_the_step(),
+            self._worker,
+            step.title,
+            step.code,
+            on_event,
+            authorize,
+            known=None,
+            risky=step.risky,
+            recheck_target=self._recheck(authorize),
+            timings=step_timings,
+            bridge_owned=step.skip_postwrite_observe,
+            failed=step.failed_summary,
+        )
+        proved = execution.outcome == "ran" and not execution.is_error and not execution.uncertain and await self._proved()
+        return execution, proved
+
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
@@ -445,26 +468,8 @@ class InstantAgent:
         try:
             try:
                 async with self._desktop.turn():
-                    ready = await self._ready(step, authorize)
-                    if isinstance(ready, str):
-                        outcome = "verified"
-                        return self._worker.told(ready)
-                    self._step = step = ready
-                    execution = await run_step(
-                        self._desktop_for_the_step(),
-                        self._worker,
-                        step.title,
-                        step.code,
-                        on_event,
-                        authorize,
-                        known=None,
-                        risky=step.risky,
-                        recheck_target=self._recheck(authorize),
-                        timings=step_timings,
-                        bridge_owned=step.skip_postwrite_observe,
-                        failed=step.failed_summary,
-                    )
-                    proved = execution.outcome == "ran" and not execution.is_error and not execution.uncertain and await self._proved()
+                    execution, proved = await self._dispatch(step, on_event, authorize, step_timings)
+                    step = self._step
             except WindowNotFound:
                 outcome = "abort"
                 raise
