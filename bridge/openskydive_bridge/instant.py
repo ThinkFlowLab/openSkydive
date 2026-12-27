@@ -607,7 +607,7 @@ def _build_cached_every_app_code(
 
 def _build_linux_code(target: Target, title: str | None, chord: str, command: Shortcut) -> str | None:
     """For Linux, whose driver has no list of windows: a read of the app names them, and the keys go to the one with ``title``."""
-    if target.program is None or title is None:
+    if not (target.program and target.program.strip()) or title is None:
         return None
     sent = json.dumps(MARKER_SENT)
     return "\n".join([
@@ -787,7 +787,7 @@ def build_step(
     plat = _platform_key(platform)
     if plat not in VERIFIED_PLATFORMS:
         return None
-    if target is None or not target.app.strip() or target.window is None or target.window == "":
+    if target is None or not target.app.strip() or target.window in (None, ""):
         return None
 
     app_name = target.app.strip()
