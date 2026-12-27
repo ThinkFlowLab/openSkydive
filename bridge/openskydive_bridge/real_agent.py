@@ -69,6 +69,8 @@ BASELINE = "_baseline"
 AGREED_PASTE = "_agreed_paste"
 # The argument that lets the driver press keys on the person's keyboard for a Windows app in front (patch 0069).
 FRONT_KEYS = "_front_keys"
+# Patch 0071 refuses the shortcuts listed by the bridge at dispatch.
+ASK_FIRST = "_ask_first"
 # Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
 # readback, an open that is the whole request): the call is not marked (patch 0009).
 _FOR_THE_BRIDGE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_the_bridge", default=False)
@@ -563,6 +565,12 @@ class RealAgent:
             self._takes_front = driver_patches.offers_front_keys()
         return {**inputs, FRONT_KEYS: True} if self._takes_front else inputs
 
+    def _driver_inputs(self, inputs: object, code: object) -> object:
+        inputs = self._with_front_keys(self._with_agreed_paste(inputs, code), code)
+        not_asked = getattr(self._authorize, "not_asked", None)
+        chords = not_asked(code) if not_asked is not None and isinstance(code, str) else None
+        return {**inputs, ASK_FIRST: chords} if chords is not None and isinstance(inputs, dict) else inputs
+
     def _model_sees(self, code: str) -> bool:
         """Whether what this call of the model's returns goes to the model, as the driver returns it, when the call
         ends: only such a call is marked "model" (patch 0009)."""
@@ -747,9 +755,9 @@ class RealAgent:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
         if isinstance(inputs, dict):
-            # Only the bridge marks a call (patches 0009, 0047 and 0069): one of the model's own is dropped. A step of
+            # Only the bridge marks a call (patches 0009, 0047, 0069 and 0071): one of the model's own is dropped. A step of
             # run_plan's is not marked: its result goes to the plan, not to the model.
-            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE, FRONT_KEYS, FORGET)}
+            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE, FRONT_KEYS, ASK_FIRST, FORGET)}
             if (not plan_step and not _FOR_THE_BRIDGE.get() and self._marks() and isinstance(code, str)
                     and self._model_sees(code)):
                 inputs[BASELINE] = "model"
@@ -772,7 +780,7 @@ class RealAgent:
         outcome = None
         try:
             outcome = await self._recorded(inputs, code, lambda: limited(
-                lambda: call(name, self._with_front_keys(self._with_agreed_paste(inputs, code), code)),
+                lambda: call(name, self._driver_inputs(inputs, code)),
                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                 offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
                 prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))
