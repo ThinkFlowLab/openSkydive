@@ -5,6 +5,7 @@ import re
 import subprocess
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from threading import Event
 from typing import ParamSpec, TypeVar
 
 from .agent_port import Authorize, OnEvent
@@ -210,9 +211,12 @@ class ThemeAgent(LocalAgent):
         if epoch is None:
             return Message("done.interrupted")
         on_event("acted", {})
+        expired = Event()
         try:
-            if await _in_time(self._change, self._dark, lambda: self._epoch() == epoch):
+            if await _in_time(self._change, self._dark, lambda: self._epoch() == epoch and not expired.is_set()):
                 return self._label("done", "深色模式已打开。", "深色模式已关闭。")
         except (OSError, subprocess.SubprocessError) as error:
             raise AgentFailed(Message("failed.instantUnsure", title=title)) from error
+        finally:
+            expired.set()
         raise AgentFailed(Message("failed.instantFailed", title=title))

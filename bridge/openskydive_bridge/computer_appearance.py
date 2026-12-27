@@ -45,6 +45,8 @@ def _windows(dark: bool, allowed: Callable[[], bool]) -> bool:
             return False
         winreg.SetValueEx(key, first, 0, winreg.REG_DWORD, desired)
         try:
+            if not allowed():
+                raise InterruptedError("theme change interrupted")
             winreg.SetValueEx(key, second, 0, winreg.REG_DWORD, desired)
         except OSError:
             if winreg.QueryValueEx(key, first) == (desired, winreg.REG_DWORD):

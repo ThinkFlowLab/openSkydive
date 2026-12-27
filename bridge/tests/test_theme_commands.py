@@ -1,12 +1,14 @@
 """Appearance requests select a desktop setting only on a matching system."""
 
+import asyncio
 import subprocess
+from threading import Event
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from tests.test_local_answers import Told
+from tests.test_local_answers import Command, Told, _wait_for
 
-from openskydive_bridge import computer_appearance
+from openskydive_bridge import computer_appearance, local_agent
 from openskydive_bridge.computer_appearance import appearance_control
 from openskydive_bridge.instant import appearance
 from openskydive_bridge.scope import OneApp
@@ -162,3 +164,39 @@ def test_windows_can_start_from_the_default_theme(monkeypatch, fail: bool) -> No
     else:
         assert control(True, lambda: True)
         assert values == {"AppsUseLightTheme": 0, "SystemUsesLightTheme": 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stalled", ["read", "write"])
+async def test_theme_timeout_revokes_pending_writes(monkeypatch, stalled: str) -> None:
+    release, finished = Event(), Event()
+    registry = MagicMock()
+    changes: list[tuple[str, int]] = []
+
+    def read(key: object, part: str) -> tuple[int, int]:
+        if stalled == "read":
+            assert release.wait(5)
+        return (changes[-1][1] if changes else 1), registry.REG_DWORD
+
+    def write(key: object, part: str, reserved: int, kind: int, value: int) -> None:
+        changes.append((part, value))
+        if stalled == "write":
+            assert release.wait(5)
+
+    registry.QueryValueEx.side_effect = read
+    registry.SetValueEx.side_effect = write
+    registry.CreateKeyEx.return_value.__exit__.side_effect = lambda *args: finished.set()
+    monkeypatch.setattr(computer_appearance, "winreg", registry, raising=False)
+    monkeypatch.setattr(computer_appearance, "notify_windows", Mock())
+    monkeypatch.setattr(local_agent, "ANSWERS_WITHIN_S", 0.1)
+    told = Told()
+    told.session.use_appearance(appearance_control("win32", {}))
+    try:
+        await told.session.handle(Command("start", {"task": "t", "text": "dark mode on", "mode": "act"}))
+        await _wait_for(told._events, "failed")
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 2)
+        assert changes == ([] if stalled == "read" else [("AppsUseLightTheme", 0), ("AppsUseLightTheme", 1)])
+    finally:
+        release.set()
+        await told.session.close()
