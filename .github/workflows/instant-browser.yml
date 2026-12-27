@@ -122,6 +122,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+      - name: Check shortcut refusal during typing and delayed delivery
+        run: bridge\.venv\Scripts\python.exe "$env:RUNNER_TEMP\computer-use\tests\manual\windows_keyboard_handoff.py" "$env:RUNNER_TEMP\key-handoff" --shortcuts
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:

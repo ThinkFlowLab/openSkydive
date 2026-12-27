@@ -227,6 +227,8 @@ Each patch's note says what it does in full. In short:
   the program corrects only when the pointer moves in its window, as LibreOffice Calc does after its start.
 - `0087-bind-a-windows-shortcut-to-its-approved-window.patch`: a host can authorize one shortcut for one foreground
   window. A different process ID or window handle stops the press.
+- `0088-refuse-unsafe-windows-shortcuts.patch`: Windows refuses shortcuts that would post a key with temporary
+  modifiers. Ctrl and Alt shortcuts require a separate permission to use the keyboard. Needs 0087.
 
 ## Adding a patch
 
