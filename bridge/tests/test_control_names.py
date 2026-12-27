@@ -197,3 +197,22 @@ def test_tab_name_can_start_with_item(mark: str) -> None:
     shown = tree(f"1 {mark} tab Item Three")
     assert named(shown, "Three", "tab") is None
     assert named(shown, "Item Three", "tab").number == 1
+
+
+@pytest.mark.parametrize("role", ["button", "checkbox", "link", "radio button", "tab", "switch"])
+@pytest.mark.parametrize("caption", ['Buy [5 seats] for $40', '"Buy [5 seats] for $40"', 'Buy [2 invoices]'])
+def test_numeric_brackets_never_shorten_a_control(role: str, caption: str) -> None:
+    line = f"1 {role} {caption}"
+    assert named(tree(line), "Buy", None) is None
+    blocked = tree(line + ", Click: unavailable")
+    assert named(blocked, "Buy", None) is None
+    assert named(blocked, caption.strip('"'), None) is None
+    assert not list(controls(blocked))[-1].enabled
+    assert named(tree("2 button Buy", line), "Buy", None) is None
+    assert named(TREES["windows"], "New tab", None) is None
+
+
+def test_a_numbered_child_cannot_be_chosen_as_part_of_a_button_name() -> None:
+    shown = tree("1 button Open [4 region]", "2 button Cancel")
+    assert named(shown, "Open [4 region]", None) is None
+    assert named(shown, "Cancel", None).number == 2

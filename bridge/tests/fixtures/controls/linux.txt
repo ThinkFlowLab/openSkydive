@@ -59,36 +59,6 @@ AX: collected; Image: not requested.
 									46 unknown (disabled, hidden) Value: ""
 								47 button (disabled, hidden) Value: ￼
 									48 unknown (disabled, hidden) Value: ""
-								49 button (disabled, hidden) Value: ￼
-									50 unknown (disabled, hidden) Value: ""
-								51 button (disabled, hidden) Value: ￼
-									52 unknown (disabled, hidden) Value: ""
-								53 button (disabled, hidden) Value: ￼
-									54 unknown (disabled, hidden) Value: ""
-								55 button (disabled, hidden) Value: ￼
-									56 unknown (disabled, hidden) Value: ""
-								57 button (disabled, hidden) Value: ￼
-									58 unknown (disabled, hidden) Value: ""
-								59 button (disabled, hidden) Value: ￼
-									60 unknown (disabled, hidden) Value: ""
-								61 button (disabled, hidden) Value: ￼
-									62 unknown (disabled, hidden) Value: ""
-								63 button (disabled, hidden) Value: ￼
-									64 unknown (disabled, hidden) Value: ""
-								65 button (disabled, hidden) Value: ￼
-									66 unknown (disabled, hidden) Value: ""
-								67 button (disabled, hidden) Value: ￼
-									68 unknown (disabled, hidden) Value: ""
-								69 button (disabled, hidden) Value: ￼
-									70 unknown (disabled, hidden) Value: ""
-								71 button (disabled, hidden) Value: ￼
-									72 unknown (disabled, hidden) Value: ""
-								73 button (disabled, hidden) Value: ￼
-									74 unknown (disabled, hidden) Value: ""
-								75 button (disabled, hidden) Value: ￼
-									76 unknown (disabled, hidden) Value: ""
-								77 button (disabled, hidden) Value: ￼
-									78 unknown (disabled, hidden) Value: ""
 								79 button (disabled, hidden) Value: ￼
 									80 unknown (disabled, hidden) Value: ""
 								81 button (disabled, hidden) Value: ￼

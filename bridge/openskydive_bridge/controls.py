@@ -71,7 +71,7 @@ class Control:
 
 def _control(number: int, words: str) -> Control | None:
     """One element from the words that the tree shows after its number."""
-    line = _WORDS.fullmatch(own_words(words))
+    line = _WORDS.fullmatch(words)
     if line is None:
         return None
     states = {state.strip() for state in (line["states"] or "").split(",")}
@@ -119,7 +119,7 @@ def controls(tree: str) -> Iterator[Control]:
 
 
 def _incomplete(words: str) -> bool:
-    line = _WORDS.fullmatch(own_words(words))
+    line = _WORDS.fullmatch(words)
     if line is None or KINDS.get(line["role"].casefold()) == "shown":
         return False
     rest = _fields(line["name"] or "")
@@ -144,6 +144,11 @@ def _nowhere(tree: str, number: int) -> bool:
 def _the_one(tree: str, found: list[Control]) -> Control | None:
     match found:
         case [Control(kind=kind) as control] if kind in PRESSED and is_whole(tree) and not _nowhere(tree, control.number):
+            # A bracketed number may introduce a child or be part of the caption.
+            for other in controls(tree):
+                prefix = own_words(other.name)
+                if prefix != other.name and (other.number == control.number or plain(prefix) == plain(control.name)):
+                    return None
             return control
     return None
 
