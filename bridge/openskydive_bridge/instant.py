@@ -483,6 +483,7 @@ def _history(app: str, window: str, title: str | None, item: str) -> list[str]:
         "    group.append(key)",
         "same = len(focused) == 1 and focused[0] in sources and all(r in ('unknown', str(ref)) for r in reports)",
         "complete = len(group) < len(entries) and not any('partial' in row or 'unavailable' in row for row in rows)",
+        "print('FIXTURE', repr(rows[:12]), names, ref, same, complete, items, [r[:100] for r in rows if 'partial' in r or 'unavailable' in r])",
         "if same and complete and len(items) == 1 and str(items[0]) in group:",
         "    browser.element(items[0], window=ref).click()",
         f"    print({json.dumps(MARKER_PRESSED)})",
