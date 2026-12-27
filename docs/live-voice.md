@@ -453,6 +453,7 @@ desktop agent still uses its own model and sharing settings.
   or "yes" to a number read back. A reply may take 20 s.
 - Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
   your OK, and when a task ends with a result. After an [instant command](using.md) whose shortcut was sent it says nothing, also when it could not check what the shortcut did: you see that. It says so when the command failed or did not run. GPT Realtime speaks only to answer a question and to ask which one you meant.
+  Local time, date, arithmetic and conversion results appear in the panel. The bridge sends no speech request for those results. Cloud voice still receives your spoken input when enabled.
   If the model ends its reply without saying "which one?", the bar shows the question. To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
   comes from what the model knows: it does not look at your screen, and it can start nothing. Whether you asked it or somebody else in
   the room is the model's judgement. A question said while a task runs pauses the task, as before, and is not answered.

@@ -218,6 +218,8 @@ READ_WITHIN = ("session/read_within.py", 1)
 # Patch 0075: on Windows the driver's own program brings a window forward for the bridge too, without a key.
 BRING_FORWARD = ("native/bring_forward.py", 1)
 
+UNREAD_PARENT = "COMPUTER_USE_UNREAD_PARENT"
+
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
 # off, whatever the environment the bridge starts in says.
 NO_SAVED_METHODS_ENV = {"COMPUTER_USE_EXPERIENCE_DISABLED": "1"}
