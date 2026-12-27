@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import ParamSpec, TypeVar
 
 from .agent_port import Authorize, OnEvent
@@ -20,11 +20,11 @@ async def _in_time(does: Callable[_Given, _Got], *given: _Given.args) -> _Got:
 
 
 class LocalAgent:
-    def __init__(self, answer: Callable[[], Message]) -> None:
+    def __init__(self, answer: Callable[[], Awaitable[Message]]) -> None:
         self._answer = answer
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
-        return self._answer()
+        return await self._answer()
 
     def aloud(self, answer: str, failure: str) -> str:
         return failure
@@ -36,9 +36,11 @@ class LocalAgent:
 class SoundAgent(LocalAgent):
     """Read the output again after a pause because the user may have changed it."""
 
-    def __init__(self, change: Change, heard: re.Match[str], sound: Sound, epoch: Callable[[], int], *, mode: str, chinese: bool) -> None:
+    def __init__(self, change: Change, heard: re.Match[str], sound: Sound, epoch: Callable[[], int],
+                 admit: Callable[[], Awaitable[None]], *, mode: str, chinese: bool) -> None:
         self._change, self._heard, self._sound = change, heard, sound
         self._mode, self._chinese, self._epoch = mode, chinese, epoch
+        self._admit = admit
         self._heard_anyway = ""  # the answer that cloud voice does not say
 
     def aloud(self, answer: str, failure: str) -> str:
@@ -51,6 +53,7 @@ class SoundAgent(LocalAgent):
         return said.worded(chinese.format(title=title, keys=keys)) if self._chinese else said
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        await self._admit()
         match self._mode:
             case "dry":
                 return self._said("done.dryRun", "预览完成：{title}（未执行）。")

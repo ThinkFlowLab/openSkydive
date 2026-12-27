@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import commands, computer_sound, local_agent
+from openskydive_bridge.arbiter import Arbiter
 from openskydive_bridge.commands.sound import Level, NoSound, number, stayed
 from openskydive_bridge.computer_sound import LinuxSound
 from openskydive_bridge.instant import answer, match, sound_change
@@ -100,7 +101,7 @@ async def goes_on(title: str, code: str) -> None:
 
 def agent_for(words: str, sound: FakeSound) -> SoundAgent:
     change, heard, _ = sound_change(words, None)
-    return SoundAgent(change, heard, sound, lambda: 0, mode="act", chinese=False)
+    return SoundAgent(change, heard, sound, lambda: 0, Arbiter().admit, mode="act", chinese=False)
 
 
 @pytest.mark.asyncio
@@ -133,7 +134,7 @@ async def test_after_a_pause_the_level_of_now_counts():
     ("louder", "dry", True), ("mute", "guide", True)))
 async def test_what_cloud_voice_says_of_it(words, mode, said):
     change, heard, _ = sound_change(words, None)
-    agent = SoundAgent(change, heard, FakeSound(50, words in ("unmute", "取消静音")), lambda: 0, mode=mode, chinese=False)
+    agent = SoundAgent(change, heard, FakeSound(50, words in ("unmute", "取消静音")), lambda: 0, Arbiter().admit, mode=mode, chinese=False)
     answer = await agent.run("", "", lambda kind, data: None, goes_on)
     assert agent.aloud(answer, "") == (answer if said else "") and agent.aloud("", "It failed.") == "It failed."
 
@@ -244,7 +245,7 @@ async def test_nothing_is_set_when_the_task_may_not_go_on():
 
     change, heard, _ = sound_change("静音", None)
     sound = FakeSound()
-    agent = SoundAgent(change, heard, sound, lambda: 0, mode="act", chinese=True)
+    agent = SoundAgent(change, heard, sound, lambda: 0, Arbiter().admit, mode="act", chinese=True)
     assert await agent.run("静音", "c", lambda kind, data: None, refuses) == "Not run: Mute the sound" and sound.set == []
     await agent.close()
 

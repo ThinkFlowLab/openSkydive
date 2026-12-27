@@ -442,18 +442,18 @@ class Session:
             return False
         after_model = self._follows_the_model(command)
         language = _language_name(command)
-        answer = instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
-        if answer is None:
+
+        def answer() -> Message | None:
+            return instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
+
+        if answer() is None:
             return False
 
-        epoch = self._arbiter.epoch
-
-        def deliver() -> Message:
-            if self._arbiter.epoch == epoch:
-                return answer
-            refreshed = instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
-            assert refreshed is not None
-            return refreshed
+        async def deliver() -> Message:
+            await self._arbiter.admit()
+            result = answer()
+            assert result is not None
+            return result
 
         self._last_without_model = self._last_answered = command.task
         await self._run_local(command, LocalAgent(deliver))
@@ -483,7 +483,8 @@ class Session:
         if level is None or not self._output_allowed() or change.wants(heard, level) is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, SoundAgent(change, heard, sound, self._output_epoch, mode=self._mode, chinese=chinese))
+        agent = SoundAgent(change, heard, sound, self._output_epoch, self._arbiter.admit, mode=self._mode, chinese=chinese)
+        await self._run_local(command, agent)
         return True
 
     async def _sound_level(self, sound: Sound) -> Level | None:
@@ -1611,8 +1612,6 @@ class Session:
         stopped = finished = False
         result = ""  # of a task that ended by itself, for the voice to say
         try:
-            if isinstance(agent, LocalAgent):
-                await authorize.admitted()
             summary = await agent.run(query, conversation_id, heard, authorize)
         except asyncio.CancelledError:
             stopped = True
