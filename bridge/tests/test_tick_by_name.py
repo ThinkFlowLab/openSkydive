@@ -190,12 +190,13 @@ async def test_tick_does_not_press_a_different_role(role: str) -> None:
     assert (await said("tick rush", desktop))[2] and not desktop.pressed
 
 
-@pytest.mark.parametrize("role", ["document", "HTML content", "web area"])
+@pytest.mark.parametrize("role", ["document", "HTML content", "web area", "HTML 内容", "WEB AREA", "网页"])
 def test_a_tab_inside_a_page_cannot_be_a_browser_tab(role: str) -> None:
     tree = TREES["windows"].replace("Region: 142 document", f"Region: 142 {role}").splitlines()
     pos = next(i for i, line in enumerate(tree) if "Region: 142 " in line)
+    tree[pos] = tree[pos].partition(", Text read-only:")[0]
     indent = tree[pos].partition("Region:")[0] + "\t"
-    tree[pos+1:pos+1] = [indent + "400 tab", indent + "\t401 tab item (selectable) Dashboard"]
+    tree[pos+1:pos+1] = [indent + "Region: 400 tab group (focusable)", indent + "\t401 tab item (selectable) Dashboard"]
     assert titled("\n".join(tree), "dashboard", None) is None
     assert titled("\n".join(tree), "Two", None).number == 279
 
@@ -208,3 +209,8 @@ def test_a_document_and_a_strip_can_be_siblings() -> None:
 def test_a_sibling_group_ends_the_browser_tab_strip() -> None:
     tree = "Tree: full\nRegion: 3 tab group\n\t4 ( ) tab Inbox\nRegion: 5 container\n\t6 ( ) tab Search"
     assert titled(tree, "search", None) is None
+
+
+def test_a_strip_with_a_missing_parent_cannot_identify_a_browser_tab() -> None:
+    tree = "Tree: full\n1 window\n\t\t2 container\n\t\tRegion: 3 tab group\n\t\t\t4 ( ) tab Inbox"
+    assert titled(tree, "inbox", None) is None
