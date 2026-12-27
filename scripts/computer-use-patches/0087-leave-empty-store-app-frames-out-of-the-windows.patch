@@ -11,6 +11,8 @@ What: on Windows an empty frame of a Store app is no window of that app when the
   and it sends no second request to open the app.
   A window that is minimized or on another virtual desktop has its content outside the frame too, so it is never taken
   for an empty one. When a window is brought back, an empty frame is the last choice, as an owned or a tool window is.
+  Its content is in the frame again about 20 ms after the window is back. A read that restores a window waits for that
+  too, within the second it already had for the restore.
 Default behaviour changed: yes, on Windows and for Store apps only, as above. Other windows are told apart by their class
   name alone.
 Systems: Windows. The macOS and Linux drivers are unchanged.
@@ -62,10 +64,28 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..77c3b020940cb7311899834fb42f52ed
                  {
                      if (other) otherHidden = otherHidden ?? window;
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 331c98aa5b4664d3300834452e6affaf122a68d5..35d7975e07209f0da55ec313b13ed2a5fcd155b7 100644
+index 331c98aa5b4664d3300834452e6affaf122a68d5..e2fc658b599761ea9cd73498df775f2aa58d7ed3 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -1580,6 +1580,7 @@ namespace ComputerUse.Windows
+@@ -121,6 +121,7 @@ namespace ComputerUse.Windows
+                 throw new Failure("observation_unavailable",
+                                   "the selected window is hidden; it was not replaced with another window",
+                                   "show the intended window and read it again");
++            bool minimized = Native.IsIconic(handle);
+             string activation = "notRequested", raise = "notRequested";
+             if (Native.NoActivate(handle))
+             {
+@@ -160,7 +161,8 @@ namespace ComputerUse.Windows
+             }
+ 
+             double until = Math.Min(r.Deadline, Wire.Now + 1000);
+-            while (Native.IsIconic(handle) && Wire.Now < until)
++            while (NativeEmptyFrame.Restoring(minimized, Native.IsIconic(handle), () => NativeWindowDiscovery.EmptyFrame(handle)) &&
++                   Wire.Now < until)
+             {
+                 r.Wait(20);
+                 window.Validate();
+@@ -1580,6 +1582,7 @@ namespace ComputerUse.Windows
                      }
                      window.Native.Validate();
                      matched.Add(window);
@@ -114,10 +134,10 @@ index aecbc90eeaeb7c36de0dc2c35fc00c75186cf90b..094922811978375f1ed936f76bc275c5
                      finally
 diff --git a/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs b/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7622160fb380ebbdc4942ad08b86977ed9a60c89
+index 0000000000000000000000000000000000000000..39518180a58edc1aae6efbd823bddce09fabc8d9
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,69 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -153,6 +173,13 @@ index 0000000000000000000000000000000000000000..7622160fb380ebbdc4942ad08b86977e
 +            if (frames.Count == 0) return windows;
 +            var shown = new HashSet<string>(windows.Where(x => !frames.Contains(x)).Select(application));
 +            return windows.Where(x => !frames.Contains(x) || application(x) == null || !shown.Contains(application(x))).ToList();
++        }
++
++        // Whether a window that is read is still coming back from minimized. Its
++        // content is in the frame again only after the window itself is back.
++        internal static bool Restoring(bool before, bool minimized, Func<bool> empty)
++        {
++            return minimized || before && empty();
 +        }
 +
 +        // Whether the window of a started app is there. A frame that stays
@@ -212,10 +239,10 @@ index cafc6c83d6b94fdf6ab98bdc7e1cb11dc85f2977..0a105b69776d037a843a34389fb11636
          static List<IntPtr> Supplement(List<string> notes)
 diff --git a/tests/native/windows/EmptyFrameTests.cs b/tests/native/windows/EmptyFrameTests.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c5538bc8fa6164ca6ade8a829b372008067fc301
+index 0000000000000000000000000000000000000000..391c8200f209053809db8275676efc58ae3cfcc8
 --- /dev/null
 +++ b/tests/native/windows/EmptyFrameTests.cs
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,65 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -245,6 +272,11 @@ index 0000000000000000000000000000000000000000..c5538bc8fa6164ca6ade8a829b372008
 +            Listed("calc:one,calc:two", "calc:one,calc:two", "two windows with content are both listed");
 +
 +            Listed("?:-,?:real", "?:-,?:real", "nor does a frame whose app is not known");
++
++            Require(NativeEmptyFrame.Restoring(true, true, () => false), "a window still minimized is not back");
++            Require(NativeEmptyFrame.Restoring(true, false, () => true), "nor is one whose content is not in it yet");
++            Require(!NativeEmptyFrame.Restoring(true, false, () => false), "a window with its content is back");
++            Require(!NativeEmptyFrame.Restoring(false, false, () => true), "a window that was not minimized is not waited for");
 +
 +            var wait = new NativeEmptyFrame.Wait(5000);
 +            Require(!wait.Over(false, true, 0), "without any window a start is not confirmed");
