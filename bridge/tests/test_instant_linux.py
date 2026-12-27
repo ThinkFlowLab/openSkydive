@@ -270,6 +270,11 @@ def test_linux_observes_each_press_even_when_a_cached_window_is_supplied() -> No
     "Window 3: (current, reports input); window=3",
 ])
 @pytest.mark.parametrize("root, sent", [
+    (f"0 window (2) {HI}, Value: ￼, Secondary Actions: doDefault, showContextMenu", False),
+    (f"0 window (new) {HI}", False),
+    (f'0 window "{HI}', False),
+    (f'0 window {HI}"', False),
+    (f'0 window "{HI}"', True),
     (f"0 window (reports focus) {HI}, Actions: x", True),
     (f"0 window {HI}, Value: ￼, Secondary Actions: doDefault, showContextMenu", True),
     (f"0 window {HI}, Value: unrelated", False),
@@ -367,3 +372,18 @@ def test_one_window_directory_and_observation_must_agree(heading: str, current: 
     app = Only([HI], [HI], 0)
     run("zoom in", app)
     assert app.sent == ([("ctrl+=", 1)] if sent else [])
+
+@pytest.mark.parametrize("changed", [
+    tree_of([OTHER]), tree_of([OTHER, HI]), tree_of([HI, HI]),
+    tree_of([HI, OTHER]) + "\nReported input window: 1", "Directory partial: unread",
+])
+def test_retry_requires_the_same_unambiguous_window(changed: str) -> None:
+    class Moved(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            return SimpleNamespace(text=tree_of([HI]) if self._refusals else changed)
+
+    app = Moved([HI], [OTHER], 1)
+    result = run("close this tab", app)
+    assert app.sent == []
+    assert ABORT_PREFIX + "ambiguous" in result
+    assert not {MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED}.intersection(result)
