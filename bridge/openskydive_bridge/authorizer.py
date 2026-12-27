@@ -769,6 +769,8 @@ class Authorizer:
         return text if command.question and not command.unsure else None
 
     async def _window_close(self, code: str) -> WindowClose:
+        if not self._gate.checks_risk:
+            return NO_CLOSE
         target = close_target(code, self._kept)
         if target is Close.ABSENT:
             return NO_CLOSE

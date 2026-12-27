@@ -1,6 +1,8 @@
 import pytest
 
 from openskydive_bridge.authorizer import Authorizer
+from openskydive_bridge.gate import Gate
+from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.plan_runner import Reply
 
 from .test_harmless_asks import LIST, LISTED, Run
@@ -168,3 +170,27 @@ async def test_driver_restart_invalidates_the_lookup() -> None:
     run.step.app_request = "Close Notepad"
     run.step.reads_with(restart)
     assert await run.asked("computer.app(3).close_window(0)") == 1
+
+
+@pytest.mark.parametrize(("mode", "confirm", "every", "lookup"), [
+    ("act", False, False, False), ("act", False, True, True),
+    ("dry", True, False, False), ("guide", True, False, False),
+])
+async def test_lookup_only_for_a_possible_close_question(mode: str, confirm: bool, every: bool, lookup: bool) -> None:
+    run = Run()
+    run.step._gate = Gate(mode, EveryApp(), confirm=confirm, confirm_all=every)
+    reads: list[str] = []
+
+    async def record(code: str) -> Reply:
+        reads.append(code)
+        return await app_list(code)
+
+    run.step.reads_with(record)
+    code = "computer.app(3).close_window(0)"
+    assert await run.step.asks("Continue", code) == lookup
+    assert reads == ([LIST] if lookup else [])
+    reads.clear()
+    assert await run.asked(code) == int(lookup)
+    assert reads == ([LIST] if lookup else [])
+    if lookup:
+        assert "Notepad" in run.questions[0]
