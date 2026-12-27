@@ -301,9 +301,9 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-# The driver methods that take a BRIDGE_ONLY option (Computer.click, App.read), and the ways to call one with
+# The driver methods that take a BRIDGE_ONLY option (click, read, press_key), and the ways to call one with
 # arguments the code does not write at the call: a partial, a methodcaller, __call__, a partial's keywords.
-_TAKES_BRIDGE_ONLY = frozenset({"click", "read"})
+_TAKES_BRIDGE_ONLY = frozenset({"click", "read", "press_key"})
 _INDIRECT = frozenset({"partial", "partialmethod", "methodcaller", "__call__", "keywords"})
 SPELL_OUT_NOTE = ("Not run: in code that clicks or reads, write each argument of a call out by name, as "
                   "computer.click(target=...) or app.read(view=...): not through **, partial, methodcaller or "
@@ -400,6 +400,25 @@ def agreed_click(code: str) -> tuple[str | int, float, float, int] | None:
                     and isinstance(window, int) and not isinstance(window, bool)):
                 return app, float(x), float(y), window
     return None
+
+
+def quick_window_key(code: str) -> bool:
+    """Only the bridge-generated, window-addressed form may omit a post-key picture."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return False
+    match tree.body:
+        case [ast.Expr(value=ast.Call(
+                func=ast.Attribute(value=ast.Call(
+                    func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
+                    args=[ast.Constant(value=app)], keywords=[]), attr="press_key"),
+                args=[ast.Constant(value=key)],
+                keywords=[ast.keyword(arg="window", value=ast.Constant(value=window)),
+                          ast.keyword(arg="observe", value=ast.Constant(value="none"))]))]:
+            return (type(app) in (str, int) and type(window) is int and window >= 0
+                    and isinstance(key, str) and key.lower() in ("ctrl+s", "return", "enter"))
+    return False
 
 
 def quick_element_click(code: str) -> bool:
@@ -619,9 +638,9 @@ class Authorizer:
         instruction (``revoke_all``), the caller's ``revoke``, and the task. ``probe`` only asks the gate whether the code could run at all
         (mode and scope), without asking you, waiting, or noting anything.
 
-        ``quick`` is run_plan's word that it wrote this click itself, whose picture nobody looks at: only
-        ``quick_element_click`` may then say observe= or settle=. It changes nothing else: the step is judged, asked about
-        and noted as any other.
+        ``quick`` is run_plan's word that it wrote this click or key itself, whose picture nobody looks at: only
+        ``quick_element_click`` or ``quick_window_key`` may then use the corresponding bridge-only option.
+        The step is judged, asked about and noted as any other.
 
         ``preview`` (with ``screen_text``, the text read from the window, and ``target``, the
         assistant's own words for what it clicks) is shown with the question, apart from it. A question
@@ -656,11 +675,11 @@ class Authorizer:
             always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
-        own = repeat is not None or bridge_owned or (quick and quick_element_click(code))
+        own = repeat is not None or bridge_owned or (quick and (quick_element_click(code) or quick_window_key(code)))
         bridge_only = None if own else bridge_only_note(code)
         if bridge_only is not None:
             # Only openSkydive's own calls may say observe= or settle=: the repeated clicking's clicks
-            # (``agreed_click``), Instant's steps, and run_plan's quick clicks.
+            # (``agreed_click``), Instant's steps, and run_plan's quick clicks and keys.
             return bridge_only
         self.under_way = False  # a call that asks comes after the end of the one before it
         withdrawn = self._confirmations.withdrawals  # a new instruction from here on: this call was planned before it

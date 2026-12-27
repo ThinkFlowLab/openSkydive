@@ -1673,8 +1673,8 @@ def _at(step: Step) -> str:
 def step_code(app: Selector, step: Step, *, quick: str = "") -> str | None:
     """The SDK code that carries out this step through the app's object input; None for a wait.
 
-    ``quick``: what a click of an element says so that the driver cuts short what it does after it
-    (``driver_options.plan_quick_clicks``; ``PlanRun._unseen`` and ``_quick`` say when)."""
+    ``quick`` supplies a bridge-only observation option for a click or a checked final key.
+    PlanRun decides when the plan itself checks the result."""
     target = _place(app, step)
     window = "" if step.window is None else f", window={step.window}"
     match step.kind:
@@ -1688,7 +1688,8 @@ def step_code(app: Selector, step: Step, *, quick: str = "") -> str | None:
         case "type":
             return f"{target}.type_text({json.dumps(step.text, ensure_ascii=False)}{window})"
         case "key":
-            return f"{target}.press_key({json.dumps(step.text, ensure_ascii=False)}{window})"
+            observation = f", {quick}" if quick else ""
+            return f"{target}.press_key({json.dumps(step.text, ensure_ascii=False)}{window}{observation})"
         case "scroll":
             where = "" if step.element is not None else f", {_at(step)}"
             return f"{target}.scroll({json.dumps(step.direction)}{where}, pages={step.pages:g})"

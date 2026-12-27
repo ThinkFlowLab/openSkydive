@@ -163,7 +163,7 @@ class Desktop(Protocol):
     # Optional, off without it: ``quick_clicks``, what a click says so that the driver does less after it
     # (driver_options.plan_quick_clicks; PlanRun._unseen and _quick say which clicks).
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
-    # quick: the code is such a click, written by the plan (passed only then).
+    # quick marks a plan-generated click or final checked window key.
     async def act(self, title: str, code: str, *, risky: bool = False,
                   ready: Callable[[], Awaitable[None]] | None = None, quick: bool = False) -> Reply | str | Held:
         """Ask the bridge, then (only on a yes, not paused or steered meanwhile) await ``ready`` and run it."""
@@ -581,6 +581,15 @@ class PlanRun:
                 option = getattr(self._desktop, "quick_clicks", "")
                 if option == driver_options.REPORTED:
                     unseen = quick  # it answers early but does not wait: a click that is waited for keeps the whole read
+                # The last key has no following action. Its screen-change check reads the window
+                # itself, so the driver's additional picture would be discarded by ToolkitDesktop.
+                fast_key = (getattr(self._desktop, "fast_keys", False) and len(self._rest) == 1
+                            and step.kind == "key" and step.window is not None
+                            and step.expect.kind == "screen_change"
+                            and (step.text or "").lower() in ("ctrl+s", "return", "enter"))
+                if fast_key:
+                    option = driver_options.UNSEEN
+                    unseen = True
                 record.pop("quick", None)  # from an attempt that a pause held back
                 if quick:
                     record["quick"] = True

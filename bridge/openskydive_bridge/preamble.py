@@ -55,7 +55,9 @@ _BATCH = (
 _TYPE_WHOLE = (
     "When a window takes keyboard input, never click its on-screen keys one by one: type the whole entry at once, in one "
     "run_plan type step or one app.type_text, with every character of it, also the one that completes it, such as = "
-    "after a sum. Check the result it then shows. If an earlier entry must go first, clear it in the step before, with "
+    "after a sum. Check the result it then shows: beside it an app may show only the last part of a long sum, such as "
+    "30 + 5 = after 10+20+5=, which alone is no sign of a wrong entry. "
+    "If an earlier entry must go first, clear it in the step before, with "
     "expect screen_change. Click on-screen keys only for what no character types, or after a read showed that typed "
     "characters did not arrive. "
 )
@@ -68,6 +70,17 @@ _TEXT_FILE = (
 )
 _WINDOWS_BATCH = _TYPE_WHOLE + _BATCH + _TEXT_FILE + (
     "Include predictable type and key steps for the same target in that plan. "
+    "When the target field already has focus, skip extra clicks. For predictable text and a shortcut, "
+    "use the same window number for both steps. Avoid fixed sleeps. Inspect the result immediately, "
+    "then wait for a specific visible change only if necessary. "
+    "To check one field efficiently, use field = app.element(number) and field.read() in the same call. "
+    "For an empty focused address bar, in one call use field = app.element(number), then field.type_text(query), "
+    "then app.press_key('Return', window=w), then field.read(), substituting current IDs and text. "
+    "Verify the resulting search URL. A receipt or typed query alone does not prove a search. "
+    "When asked only to search, the results URL containing the submitted query is sufficient. "
+    "If the URL is still changing, repeat the field read before inspecting a whole page. "
+    "In Save As use the File name edit in that dialog. Check the full path with field.read() after typing "
+    "and before pressing Save. For a missing or stale field, or unclear evidence, read the window tree. "
     "Stop the plan at a focus change, dialog or page load. "
 )
 _VERIFY = (
