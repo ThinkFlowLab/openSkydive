@@ -188,3 +188,16 @@ def test_mac_refuses_missing_device_and_rejected_writes(mac_audio: MacAudio) -> 
     mac_audio.active, mac_audio.failed = 11, "mute"
     with pytest.raises(NoSound):
         output.set_muted(True)
+
+
+@pytest.mark.parametrize("status", [-2147024882, -2147418113])
+def test_windows_refuses_uninitialized_threads(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    audio = CoreAudio(monkeypatch, started=status)
+    with pytest.raises(NoSound, match=f"0x{status & 0xFFFFFFFF:08x}"):
+        WindowsSound().set_muted(False)
+    assert audio.muted and not audio.events and not audio.freed
+
+
+def test_windows_balances_an_existing_compatible_apartment(monkeypatch: pytest.MonkeyPatch) -> None:
+    audio = CoreAudio(monkeypatch, started=1)
+    assert WindowsSound().level() == Level(42, True) and audio.events == CLOSED

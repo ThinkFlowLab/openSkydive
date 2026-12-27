@@ -64,6 +64,7 @@ _I_ENDPOINT_VOLUME = "5CDF2C82-841E-4546-9722-0CF74078229A"
 # The places of the methods in the tables of IUnknown, IMMDeviceEnumerator, IMMDevice and IAudioEndpointVolume.
 _RELEASE, _DEFAULT_ENDPOINT, _ACTIVATE, _SET_LEVEL, _GET_LEVEL, _SET_MUTE, _GET_MUTE = 2, 4, 3, 7, 9, 14, 15
 _IN_PROCESS, _PLAYS, _MULTIMEDIA = 1, 0, 1
+_RPC_E_CHANGED_MODE = -2147417850
 
 
 def _method(thing: c_void_p, place: int, types: tuple, *values: object) -> int:
@@ -80,7 +81,9 @@ def _worked(result: int) -> None:
 def _endpoint() -> Iterator[tuple[c_void_p, str]]:
     """The volume of the output that is the default now."""
     ole32 = ctypes.windll.ole32
-    started = ole32.CoInitializeEx(None, 0) >= 0
+    status = ole32.CoInitializeEx(None, 0)
+    if status != _RPC_E_CHANGED_MODE:
+        _worked(status)
     enumerator, device, volume = opened = c_void_p(), c_void_p(), c_void_p()
     try:
         _worked(ole32.CoCreateInstance(byref(_Guid.of(_ENUMERATOR)), None, _IN_PROCESS, byref(_Guid.of(_I_ENUMERATOR)), byref(enumerator)))
@@ -99,7 +102,7 @@ def _endpoint() -> Iterator[tuple[c_void_p, str]]:
         for thing in reversed(opened):
             if thing:
                 _method(thing, _RELEASE, ())
-        if started:
+        if status >= 0:
             ole32.CoUninitialize()
 
 
