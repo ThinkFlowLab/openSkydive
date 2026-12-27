@@ -40,10 +40,7 @@ IN_THE_PAGE, IN_A_NUMBER = FOCUSED.format("HTML content", "x", '"AXShowMenu"'), 
 
 
 class Browser:
-    """The driver with browser windows whose picture is 1064 by 638, rulers included. ``errors``: what its next scrolls fail with, "" for none.
-
-    As the real one, it takes a place in a window only once a picture of it was given out, which is when a call has ended.
-    ``moves_at``: the places where the wheel moves the page. ``tree``: what it reads after a turn, on macOS; on Windows it takes a picture."""
+    """A wheel turn needs the image coordinates from a completed read."""
 
     def __init__(self, *errors: str, moves_at: tuple = (EDGE, MIDDLE), tree: str | None = IN_THE_PAGE) -> None:
         self._errors = list(errors)
@@ -469,7 +466,7 @@ def test_only_a_change_over_enough_of_the_page_counts_as_moving(before, after, m
 
 
 def test_a_window_of_another_size_cannot_be_compared():
-    assert page_moved(window_with(LINE), window_with(LINE, size=(900, 638)))
+    assert page_moved(window_with(LINE), window_with(LINE, size=(900, 638))) is None
 
 
 def test_the_picture_of_the_window_is_not_the_one_of_a_small_window_over_it():
@@ -488,3 +485,26 @@ def test_a_scroll_reads_its_window_even_when_a_binding_is_cached() -> None:
     step = build_step(match("scroll down"), target=CHROME, scope=EveryApp(), platform="darwin",
                       cached_binding=(5, 9), skip_postwrite_observe=True)
     assert step is not None and not step.used_window_cache and not step.skip_postwrite_observe
+
+
+async def test_resizing_cannot_verify_movement_or_trigger_a_second_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Resized(Browser):
+        def picture(self) -> bytes:
+            return base64.b64decode(window_with(LINE, size=(900 if self.scrolled else 1064, 638)))
+
+    browser = Resized(moves_at=())
+    said = Conversation(monkeypatch, "darwin", Desktop(browser))
+    result = await said.say("scroll down")
+    assert result.type == "failed" and result.fields["reason"].code == "failed.instantUnsure"
+    assert len(browser.scrolled) == 1 and not said.planner.queries
+    await said.session.close()
+
+
+async def test_target_change_after_a_wheel_turn_reports_that_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    targets = iter([CHROME] * 3)
+    browser = Browser(moves_at=())
+    said = Conversation(monkeypatch, "darwin", Desktop(browser), instant_target=lambda: next(targets, replace(CHROME, window=8)))
+    result = await said.say("scroll down")
+    assert len(browser.scrolled) == 1 and not said.planner.queries
+    assert result.fields["summary"].code == "done.notMoved"
+    await said.session.close()

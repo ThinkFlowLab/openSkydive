@@ -138,6 +138,8 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
 
 def _not_sent(step: InstantStep, note: str) -> str:
     """What the person is told of a step that was not run. A note without a code is written for a model."""
+    if step.seen is not None and step.seen.place > 0:
+        return step.sent_summary
     if isinstance(note, Message):
         return note
     if note == NOT_RUN["act"]:
@@ -318,8 +320,6 @@ class InstantAgent:
         return await self._hand_over(conversation_id, on_event, authorize)
 
     async def _run_steps(self, on_event: OnEvent, authorize: Authorize) -> str:
-        """The one step, or a look at the window and then the turn of the wheel. A turn that the driver refused is made once more
-        after a new look. Outside Act nothing is looked at, and the turn is only shown."""
         looked_again = False
         while True:
             try:
@@ -339,7 +339,6 @@ class InstantAgent:
 
     async def _ended(self, kind: str, content: tuple[Mapping[str, Any], ...],
                      binding: tuple[int, int] | None) -> tuple[str, str | InstantStep]:
-        """How the step ended, and what the person is told or which step comes next."""
         step = self._step
         if step.turn is not None:
             picture = picture_in(content)
@@ -352,11 +351,11 @@ class InstantAgent:
         return outcome, self._worker.told(self._seen)
 
     async def _turned(self, step: InstantStep, seen: Seen, content: tuple[Mapping[str, Any], ...]) -> tuple[str, str | InstantStep]:
-        """After a turn of the wheel: the page moved, or the wheel turns at the next place, unless a number field would take it there."""
         picture = picture_in(content)
-        if picture is None:
+        moved = await asyncio.to_thread(page_moved, seen.picture, picture) if picture else None
+        if moved is None:
             raise AgentFailed(_unsure(step))
-        if await asyncio.to_thread(page_moved, seen.picture, picture):
+        if moved:
             self._seen = step.verified_summary
             return "verified", self._worker.told(step.verified_summary)
         if seen.place + 1 < len(PLACES) and step.look is not None and not await self._on_a_number(content):
@@ -367,7 +366,6 @@ class InstantAgent:
         return ON_A_NUMBER in _joined_text(content).splitlines() if self._focus is None else await self._focus.on_a_number()
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
-        """Runs ``self._step``: what the person is told, or the step that comes after it."""
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
         start_holds = self._holds_epoch() if self._holds_epoch is not None else None

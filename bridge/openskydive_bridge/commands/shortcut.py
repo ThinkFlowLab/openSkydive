@@ -13,8 +13,6 @@ def sentence(*ways: str) -> re.Pattern[str]:
 
 @dataclass(frozen=True)
 class Wheel:
-    """A turn of the mouse wheel over the page, which moves it whatever has the keyboard. ``pages``: how far, in the driver's pages."""
-
     direction: Literal["up", "down"]
     pages: float
 
