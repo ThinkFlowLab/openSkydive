@@ -1201,3 +1201,31 @@ async def test_private_mode_opens_no_place(places):
     authorize.asked_for = "打开下载"
     await agent.run(act("打开下载"), "c", lambda kind, data: None, authorize)
     assert toolkit.calls == [] and len(sent) == 1
+
+
+@pytest.mark.parametrize("words, first, rest, app, place", [
+    ("打开计算器，算 12*7", "打开计算器", "算 12*7", "计算器", ""),
+    ("打开下载文件夹，把最新的那个文件删掉", "打开下载文件夹", "把最新的那个文件删掉", "", "downloads"),
+    ("Open the settings and turn on dark mode", "Open the settings", "turn on dark mode", "", "settings"),
+])
+async def test_a_request_the_ear_splits_in_two_calls_is_not_over_once_it_is_open(
+        monkeypatch, places, words, first, rest, app, place):
+    """The ear's first call quotes only the opening and says only_open; its second is dropped (one call per sentence).
+    The task has all the words, so opening is not all of it (live, 2026-12-27)."""
+    from openskydive_bridge import open_first
+    from openskydive_bridge.live_port import LiveEvent
+
+    from .test_live_voice import App, call
+
+    hints = Hints()
+    monkeypatch.setattr(open_first, "HINTS", hints)
+    monkeypatch.setattr(open_first, "offered", lambda env: True)
+    voice = App(backend=ToolsBackend)
+    await voice.voice_on()
+    await voice.speak(words)
+    await voice.backend.says(call("intent", kind="request", evidence=first, open_app=app, open_place=place,
+                                  only_open=True),
+                             call("intent", kind="request", evidence=rest), LiveEvent("turn_done"))
+    hint = hints.take(words)
+    assert hint is not None and hint.only is False
+    await voice.session.close()
