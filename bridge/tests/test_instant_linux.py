@@ -108,9 +108,12 @@ def test_a_first_press_that_sent_nothing_is_tried_once_more():
 @pytest.mark.parametrize("target, scope", (
     (Target("chrome", 9, HI), EveryApp()),
     (Target("chrome", 9, None, program="Google-chrome"), EveryApp()),
+    (Target("chrome", 9, HI, program="  "), EveryApp()),
+    (Target("Notes", 9, HI, program="Notes"), EveryApp()),
+    (Target("chrome", "", HI, program="Google-chrome"), EveryApp()),
     (CHROME, OneApp("chrome")),
 ))
-def test_without_the_class_or_the_title_and_in_private_mode_it_is_for_the_model(target, scope):
+def test_without_an_identified_browser_or_in_private_mode_it_is_for_the_model(target, scope):
     assert plan("next tab", target=target, scope=scope, platform="linux") is None
 
 
