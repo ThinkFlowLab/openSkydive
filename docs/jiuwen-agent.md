@@ -14,8 +14,9 @@ It has two tools:
   type, press keys;
 - `run_plan`, which carries out several steps in one app in one model call: clicks, typing, keys,
   scrolls and waits, each by an element of the app's tree. Each step can carry a check, such as a text that
-  must be in the tree afterwards. The plan stops at the first check that fails, at a dialog or sheet that
-  opens, or when you pause, stop or change the instruction. A step on the way
+  must be in the tree afterwards. A step without one is reported to the model as "sent, not verified". The plan
+  stops at the first check that fails, at a dialog or sheet that opens, or when you pause, stop or change the
+  instruction. A step on the way
   that enters input (typing, a click into a text field, Tab to a field) does not stop it because its check used other
   words than the app: it goes on when the text field the check names holds what was typed, apart from case and spaces,
   or has the focus, and when a window without a text field shows the input on the element with the focus, as a

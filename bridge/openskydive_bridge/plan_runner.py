@@ -269,6 +269,11 @@ TEXT_INTERPRETED = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. The or
                               r"the characters\.", re.M)
 
 
+# A step that nothing looked at after it: its input went out, and whether it did anything is not known. Not "ok",
+# which a model reads as done (a field was called filled in that had stayed empty).
+NOT_VERIFIED = "sent, not verified"
+
+
 class _Stop(Exception):
     """The plan ends here; the message says why."""
 
@@ -447,6 +452,7 @@ class PlanRun:
 
     async def _ran_all(self, plan: Plan, lines: list[str], records: list[dict]) -> Outcome:
         last = plan.steps[-1]
+        unchecked = any(_unverified(step) for step in plan.steps)
         if plan.cut:
             return Outcome(await self._report(plan.app, lines, plan.cut), records=records)
         proven = plan.done and last.expect.kind == "tree_text" and not self._input_only and not self._unproven
@@ -454,7 +460,7 @@ class PlanRun:
         # that tree, and the task does not end on what may have been a press of something else.
         if proven and await self._pressed_changed(plan.app, self._tree) is None:
             text = "\n".join(lines) + (
-                "\nAll steps ran and the last check held. The task is done." if self._other_words else
+                "\nAll steps ran and the last check held. The task is done." if self._other_words or unchecked else
                 "\nAll steps ran and their checks held. The task is done.")
             return Outcome(text, finished=True, summary=plan.summary, complete=True, records=records)
         note = "" if not plan.done else " `done` was not used: only a tree_text check on the last step proves it."
@@ -466,8 +472,11 @@ class PlanRun:
         elif plan.done and last.expect.kind == "tree_text":
             note = (f" `done` was not used: {last.expect.text!r} may be what this plan typed or pressed itself, "
                     "shown back, not the result. Look at the app below and decide whether the task is done.")
-        held = "All steps ran and their checks held." if not self._other_words else (
-            "All steps ran. Where a line says so, the input arrived but the step's check did not hold.")
+        held = "All steps ran and their checks held." if not self._other_words and not unchecked else "All steps ran."
+        if self._other_words:
+            held += " Where a line says so, the input arrived but the step's check did not hold."
+        if unchecked:
+            held += " The ones not verified had no check: see what they did in the app below."
         text = await self._report(plan.app, lines, held + note)
         return Outcome(text, complete=not self._found, records=records)
 
@@ -666,7 +675,8 @@ class PlanRun:
                     and before and self._tree and await aside(_changed, before, self._tree)):
                 self._state.failed_click = (hash((app, step.element, await aside(_body, self._tree))), hash(step.expect))
             raise _Stop(f"ran, but the check failed: {detail}{step.corrected}")
-        return f"ok: {detail}{step.corrected} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
+        said = detail if _unverified(step) else f"ok: {detail}"
+        return f"{said}{step.corrected} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
 
     async def _within_budget(self, call: Awaitable):
         """The call, unless the plan's time runs out first (TimeoutError); a call that times out on its
@@ -1108,7 +1118,7 @@ class PlanRun:
     async def _check(self, app: Selector, step: Step, reply: Reply) -> tuple[bool, str]:
         expect = step.expect
         if expect.kind == "none":
-            return True, "nothing to check"
+            return True, "waited" if step.kind == "wait" else NOT_VERIFIED
         before = self._tree
         deadline = self._clock() + self._timeouts[expect.kind]
         other, since = None, 0.0  # what the step's field holds instead of the input, and since when
@@ -1392,6 +1402,11 @@ def _held_text(step: Step, before: str | None, after: str) -> str | None:
     if rest is None or without_own_number(text, step.element, element_label(before, step.element)) is not None:
         return None
     return rest if _shows_new(rest, before, after) else None
+
+
+def _unverified(step: Step) -> bool:
+    """Whether the step sends input and nothing looks at what it did. A wait sends nothing."""
+    return step.expect.kind == "none" and step.kind != "wait"
 
 
 def _declared(step: Step, now: list[str], risky: bool) -> bool:

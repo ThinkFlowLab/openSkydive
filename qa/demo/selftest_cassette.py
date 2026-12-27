@@ -126,11 +126,12 @@ class Tests(unittest.TestCase):
                 self.assertNotEqual(drag("user"), drag("user", **{name: value}), name)
 
     def test_only_the_times_of_a_plan_step_may_differ(self):
-        def plan(run=1212, check=0, role="tool", step="1. Press AC", said="nothing to check", unit="ms"):
-            text = f"{step} -> ok: {said} (run {run} ms, check {check} {unit})\nstep 2 was not run"
+        def plan(run=1212, check=0, role="tool", step="1. Press AC", said="ok: the app changed", unit="ms"):
+            text = f"{step} -> {said} (run {run} ms, check {check} {unit})\nstep 2 was not run"
             return fingerprint(dict(REQ, messages=[dict(role=role, content=text)]))
-        self.assertEqual(plan(), plan(run=1341, check=27))
-        for changed in (dict(step="1. Press 1"), dict(step="2. Press AC"), dict(said="checked"),
+        for said in ("ok: the app changed", "sent, not verified"):
+            self.assertEqual(plan(said=said), plan(said=said, run=1341, check=27))
+        for changed in (dict(step="1. Press 1"), dict(step="2. Press AC"), dict(said="ok: checked"), dict(said="sent, not verified"),
                         dict(run="no"), dict(unit="s")):
             self.assertNotEqual(plan(), plan(**changed), changed)
         self.assertNotEqual(plan(role="user"), plan(role="user", run=1341))  # only in the tool's words

@@ -31,7 +31,7 @@ _SHOWN = re.compile(r"(?:\btext\b|\bValue:)([^|\n]*)")
 _NUMBER = r"\d+(?:[.,]\d+)*"
 _OPEN = re.compile(rf"[a-zA-Z]?{_NUMBER}\s*[^\w\s.,=][^=\n]*?({_NUMBER})\s*")  # also after a C; no =
 # A plan's line for a step: it ran, it did not run, or (neither group) that is not sure.
-_STEP = re.compile(r"^(\d+)\. .*? -> (?:(ok\b|ran, (?:and|but the check failed|but its check)\b)"
+_STEP = re.compile(r"^(\d+)\. .*? -> (?:(ok\b|sent\b|ran, (?:and|but the check failed|but its check)\b)"
                    r"|((?i:not run\b)|shown to )|)", re.M)
 _LINE = ('on-screen keys, typed all at once with app.type_text("...", window={window}) as the characters of a keyboard, '
          'such as + - * / =, not as these button names: {keys} (read again to click one)')

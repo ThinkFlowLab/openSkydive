@@ -187,7 +187,8 @@ def _plan(*steps):
     return "run_plan", {"app": "Calculator", "steps": list(steps)}
 
 
-OK = "ok: nothing to check (run 1 ms, check 0 ms)"
+OK = "ok: the app shows '3' (run 1 ms, check 1 ms)"
+SENT = "sent, not verified (run 1 ms, check 0 ms)"
 NO = "Not run: the user chose Skip. Do something else, or finish."
 
 
@@ -197,17 +198,18 @@ def _ran(steps, *results, screen):
     return "\n".join(lines) + f"\n\nThe app now:\n\n{screen}"
 
 
+@pytest.mark.parametrize("ran", [OK, SENT])
 @pytest.mark.parametrize("typed_by", ["code", "plan"])
 @pytest.mark.parametrize("works_it_out", [_step("key", "return"), _step("click", element=36, label="Equals")])
-def test_a_later_plan_that_works_the_sum_out_ends_it(typed_by, works_it_out):
+def test_a_later_plan_that_works_the_sum_out_ends_it(typed_by, works_it_out, ran):
     keys = ScreenKeys()
     _show(keys, CALC)
     types = _step("type", "6-3")
     call, reply = (_code("6-3"), TYPED) if typed_by == "code" else (
-        _plan(types), _ran([types], OK, screen=_calc("6 - ", "3")))
+        _plan(types), _ran([types], ran, screen=_calc("6 - ", "3")))
     _show(keys, reply, call)
     assert "typed last" in _show(keys, _calc("6 - ", "3"))
-    assert "typed last" not in _show(keys, _ran([works_it_out], OK, screen=_calc("", "3")), _plan(works_it_out))
+    assert "typed last" not in _show(keys, _ran([works_it_out], ran, screen=_calc("", "3")), _plan(works_it_out))
     assert "typed last" not in _show(keys, _calc("", "3"))
 
 

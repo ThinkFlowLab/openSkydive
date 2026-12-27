@@ -116,6 +116,33 @@ def runner(desktop, **kwargs) -> PlanRun:
     return PlanRun(desktop, sleep=instant, **kwargs)
 
 
+async def test_a_step_without_a_check_is_said_to_be_sent_and_not_verified():
+    # The presses do nothing on the screen, and no step looks: the report must not read as if they had worked.
+    desktop = Calculator(stuck=True)
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8")))
+    assert outcome.complete
+    lines = outcome.text.splitlines()
+    assert lines[0].startswith("1. Press 7 -> sent, not verified (run ")
+    assert lines[1].startswith("2. Press 8 -> sent, not verified (run ")
+    assert "-> ok" not in outcome.text and "nothing to check" not in outcome.text
+    assert "their checks held" not in outcome.text
+    assert "All steps ran. The ones not verified had no check: see what they did in the app below." in outcome.text
+
+
+async def test_only_the_steps_without_a_check_are_not_verified():
+    outcome = await runner(Calculator())(plan(press(9, "7"), press(10, "8", "78")))
+    assert "1. Press 7 -> sent, not verified (run " in outcome.text
+    assert "2. Press 8 -> ok: the app shows 'text 78'" in outcome.text
+    assert "their checks held" not in outcome.text
+
+
+async def test_a_wait_sent_nothing_and_says_only_that_it_waited():
+    wait = {"kind": "wait", "title": "Wait", "seconds": 1, "expect": {"kind": "none"}}
+    outcome = await runner(Calculator())(plan(press(9, "7", "7"), wait))
+    assert "2. Wait -> ok: waited (run " in outcome.text
+    assert "All steps ran and their checks held." in outcome.text
+
+
 async def test_the_steps_run_in_order_and_each_check_holds():
     desktop = Calculator()
     outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
@@ -870,7 +897,7 @@ async def test_a_step_that_raises_ends_the_plan_and_says_how_far_it_got():
     desktop.act = broken
     outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
     assert not outcome.complete
-    assert "1. Press 7 -> ok" in outcome.text
+    assert "1. Press 7 -> sent, not verified" in outcome.text
     assert "2. Press 8 -> failed: ConnectionError: the driver went away; it may or may not have run" in outcome.text
     assert "Steps after 2 were not run." in outcome.text and outcome.records[-1]["result"] == "error"
 
@@ -935,7 +962,7 @@ async def test_a_plan_that_waits_past_its_budget_stops_and_says_how_far_it_got()
     desktop.act = never_answered
     outcome = await runner(desktop, budget=0.2)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
     assert not outcome.complete
-    assert "1. Press 7 -> ok" in outcome.text
+    assert "1. Press 7 -> sent, not verified" in outcome.text
     assert "2. Press 8 -> stopped: the plan ran out of its time" in outcome.text
     assert "Steps after 2 were not run." in outcome.text
 

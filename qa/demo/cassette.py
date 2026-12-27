@@ -31,7 +31,7 @@ SELECTOR = re.compile(r"""computer\.app\((['"])(application:[a-f0-9]{32})\1\)"""
 DRAG_ID = re.compile(r"""((['"])gestureId\2: )(['"])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\3""")
 DRAG_CLOCK = re.compile(r"""((['"])(?:remainingMs|sampledAtUptimeMs)\2: )\d+(?:\.\d+)?""")
 # run_plan reports how long each step and its check took. The rest of the step's line is compared.
-PLAN_TIMES = re.compile(r"(-> ok: .*\(run )\d+( ms, check )\d+(?= ms\))")
+PLAN_TIMES = re.compile(r"(-> (?:ok: |sent, not verified).*\(run )\d+( ms, check )\d+(?= ms\))")
 
 
 def browser_id(req):
