@@ -121,6 +121,13 @@ class Page:
     chinese: bool
 
 
+def _search_words(heard: re.Match[str]) -> str | None:
+    query = re.sub(r" for me$", "", _group(heard, "query").rstrip("?!"), flags=re.IGNORECASE)
+    if not query.strip() or _BROWSER.search(query) or query.casefold() in {"it", "that", "those", "them", "him", "her"}:
+        return None
+    return query
+
+
 def destination(sentence: str, original: str, chinese: bool) -> Page | None:
     if heard := _OPEN.fullmatch(sentence):
         host = _group(heard, "host").casefold()
@@ -131,8 +138,8 @@ def destination(sentence: str, original: str, chinese: bool) -> Page | None:
         result = Reply(Message("done.siteOpened", page=name), f"正在浏览器中打开 {name}。")
     elif heard := _SEARCH.fullmatch(sentence):
         site = _site(heard)
-        query = re.sub(r" for me$", "", _group(heard, "query").rstrip("?!"), flags=re.IGNORECASE)
-        if not query.strip() or _BROWSER.search(query) or query.casefold() in {"it", "that", "those", "them", "him", "her"}:
+        query = _search_words(heard)
+        if query is None:
             return None
         address = site.search + quote_plus(query)
         title = Reply(Message("step.searchSite"), "搜索网站")
