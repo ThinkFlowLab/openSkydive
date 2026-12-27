@@ -4,16 +4,19 @@ What: on Windows the driver brings a window to the front without sending a key.
   get the right to change the window in front. A host that pauses when the person presses a key sees it and cannot
   tell it from the person's own: opening the Wi-Fi page of Settings paused the task in 4 of 5 runs, although nobody had
   touched the keyboard. When there was no refusal, no key was sent and nothing paused.
-  The driver now joins the input queue of the window in front for one more SetForegroundWindow and leaves it again
-  (NativeForegroundLease.cs). A thread of its own that owns no windows does this. After 0.3 s, or when the task is
-  stopped, the calling thread takes that thread out of the queue, so a window that hangs in the middle holds neither the
-  driver nor the person's input. Nothing is joined when either window has stopped responding, or when another window
-  came forward in the meantime.
+  Windows grants the same call to a process that has just started. The driver now starts itself once more for that one
+  call (--bring-window-forward, NativeForegroundActivation.cs), through the class that it already uses for its other
+  short processes. The process gets the numbers of the two windows, does nothing if another window came forward in the
+  meantime, and is ended after 1 s or when the task is stopped, so a call that does not return holds nothing.
+  Joining the input queue of the window in front (AttachThreadInput) was tried first. Windows denies that when the
+  window in front belongs to a Store app such as Calculator (error 5), and there is then no thread left to join.
   Every place that brings a window forward goes through this one function (Native.Foreground): the read of a window,
   the opening of a place, and the preparation of a pointer action.
-Limits: when Windows refuses this too, the call fails as before (input_unavailable, no requested input sent; a read goes
-  on with the window behind). A window that runs as administrator can refuse it. Giving the focus to one control before
-  typing (NativeKeyboardUia.cs) still uses UI Automation; that is a part of the typing step, with the window in front.
+Limits: that a new process may do this is what Windows 10 (19045) does; Microsoft's list of the cases does not name it
+  this broadly. When Windows refuses it, the call fails as before (input_unavailable, no requested input sent; a read
+  goes on with the window behind). A window that runs as administrator can refuse it. Giving the focus to one control
+  before typing (NativeKeyboardUia.cs) still uses UI Automation; that is a part of the typing step, with the window in
+  front.
 Default behaviour changed: yes, on Windows. The fallback that opened the system menu of a hidden window in front and
   closed it with Escape is gone (NativeForegroundRecovery.cs), because it sent keys too. Only pointer actions used it.
   In that rare state such an action can now fail where it went through before.
@@ -22,7 +25,7 @@ Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0001 to 0
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Windows driver there lacks the files that patch 0072 needs)
 Upstream: TODO (not yet sent to openJiuwen/computer-use).
 Remove when: the pinned driver commit brings windows forward without key events.
-Test: tests/native/windows/ForegroundLeaseTests.cs (run by IntentTests).
+Test: tests/native/windows/ForegroundActivationTests.cs (run by IntentTests).
 
 diff --git a/os_adapter/windows/Sources/Contracts/Wire.cs b/os_adapter/windows/Sources/Contracts/Wire.cs
 index 04f2f01..aba426a 100644
@@ -534,8 +537,21 @@ index 8ef2adc..94bb689 100644
                      Native.Foreground(window, true, r);
                  }
                  catch (Failure error)
+diff --git a/os_adapter/windows/Sources/Runtime/Program.cs b/os_adapter/windows/Sources/Runtime/Program.cs
+index a103668..cc3a573 100644
+--- a/os_adapter/windows/Sources/Runtime/Program.cs
++++ b/os_adapter/windows/Sources/Runtime/Program.cs
+@@ -48,6 +48,8 @@ namespace ComputerUse.Windows
+             Console.OutputEncoding = new UTF8Encoding(false);
+             if (args.Length == 1 && args[0] == "--application-name-worker")
+                 return NativeApplicationNames.RunWorker();
++            if (args.Length == 3 && args[0] == NativeForegroundActivation.Argument)
++                return Native.BringForward(args[1], args[2]);
+             try
+             {
+                 bool owner = args.Length == 2 && args[0] == "--directed-input-owner";
 diff --git a/os_adapter/windows/Sources/System/Native.cs b/os_adapter/windows/Sources/System/Native.cs
-index a5cd6e0..0277a45 100644
+index a5cd6e0..6bdd814 100644
 --- a/os_adapter/windows/Sources/System/Native.cs
 +++ b/os_adapter/windows/Sources/System/Native.cs
 @@ -497,8 +497,7 @@ namespace ComputerUse.Windows
@@ -548,13 +564,13 @@ index a5cd6e0..0277a45 100644
          {
              window.Validate();
              var h = window.Handle;
-@@ -546,49 +545,16 @@ namespace ComputerUse.Windows
+@@ -546,49 +545,17 @@ namespace ComputerUse.Windows
                  window.Validate();
              }
  
 -            string focusFailure = null;
 -            double focusMs = 0;
-+            string joined = null;
++            string process = null;
              if (GetForegroundWindow() != h)
              {
 -                // Some modern providers own the activation path. This prepares
@@ -600,11 +616,12 @@ index a5cd6e0..0277a45 100644
 -
 -                focusMs = Wire.Now - focusStarted;
 +                Released();
-+                joined = NativeForegroundLease.Try(h, r, new NativeForegroundLease.Live());
++                process = NativeForegroundActivation.Try(h, GetForegroundWindow(), r,
++                                                         argument => new NativeChildProcess(argument));
                  for (int i = 0; i < 15 && GetForegroundWindow() != h; i++)
                  {
                      r.Wait(20);
-@@ -597,22 +563,6 @@ namespace ComputerUse.Windows
+@@ -597,22 +564,6 @@ namespace ComputerUse.Windows
              }
  
              window.Validate();
@@ -627,374 +644,183 @@ index a5cd6e0..0277a45 100644
              if (GetForegroundWindow() != h)
              {
                  var foreground = GetForegroundWindow();
-@@ -622,7 +572,7 @@ namespace ComputerUse.Windows
+@@ -622,7 +573,7 @@ namespace ComputerUse.Windows
                  {
                      Console.Error.WriteLine(Wire.Json(Wire.Obj(
                          "kind", "foreground_preparation_denied", "target", h.ToInt64(), "targetPid", window.Pid,
 -                        "activationAccepted", granted, "focusFailure", focusFailure, "foreground", foreground.ToInt64(),
-+                        "activationAccepted", granted, "joinedQueue", joined, "foreground", foreground.ToInt64(),
++                        "activationAccepted", granted, "process", process, "foreground", foreground.ToInt64(),
                          "foregroundPid", PID(foreground), "foregroundClass", Class(foreground), "foregroundVisible",
                          IsWindowVisible(foreground), "queueKnown", known, "queueFlags", queue.Flags,
                          "sessionAvailability", NativeDesktopState.Facts(), "active", queue.Active.ToInt64(), "focus",
-diff --git a/os_adapter/windows/Sources/System/NativeForegroundLease.cs b/os_adapter/windows/Sources/System/NativeForegroundLease.cs
+@@ -641,6 +592,17 @@ namespace ComputerUse.Windows
+             NoteVisualInput();
+         }
+ 
++        // The whole work of the process that NativeForegroundActivation starts.
++        internal static int BringForward(string target, string front)
++        {
++            // Another window came forward on its own, or by the person.
++            if (GetForegroundWindow() != new IntPtr(Int64.Parse(front)))
++                Console.WriteLine("foreground changed");
++            else
++                Console.WriteLine(SetForegroundWindow(new IntPtr(Int64.Parse(target))) ? "accepted" : "denied");
++            return 0;
++        }
++
+         internal static INPUT Key(ushort key, bool up, bool unicode = false, bool extended = false)
+         {
+             return new INPUT { Type = 1, Data = new UNION { Keyboard = new KEY {
+diff --git a/os_adapter/windows/Sources/System/NativeForegroundActivation.cs b/os_adapter/windows/Sources/System/NativeForegroundActivation.cs
 new file mode 100644
-index 0000000..0c49d3e
+index 0000000..ef73bad
 --- /dev/null
-+++ b/os_adapter/windows/Sources/System/NativeForegroundLease.cs
-@@ -0,0 +1,144 @@
++++ b/os_adapter/windows/Sources/System/NativeForegroundActivation.cs
+@@ -0,0 +1,50 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
-+using System.Threading;
 +
 +namespace ComputerUse.Windows
 +{
-+    // Windows lets the thread that shares the input queue of the window in
-+    // front choose the next one. Join that queue only for this one call, from a
-+    // thread that owns no windows, and leave it again on every path. No key or
-+    // mouse event is sent: a host pauses when somebody presses a key, and could
-+    // not tell such a key from the person's own.
-+    internal static partial class NativeForegroundLease
++    // Windows refuses SetForegroundWindow to a program that has been running
++    // for a while without the last input. It grants the call to a process that
++    // has just started. So one short process of this driver makes the call.
++    // No key is sent, and no window or input queue of another program is
++    // changed. A call that does not return ends with its process.
++    internal static class NativeForegroundActivation
 +    {
-+        internal const int BudgetMs = 300;
-+
-+        internal abstract class Host
-+        {
-+            internal abstract IntPtr Foreground();
-+            // The identity of the calling thread, once it has an input queue.
-+            internal abstract uint Queue();
-+            internal abstract uint ThreadOf(IntPtr window);
-+            internal abstract bool Hung(IntPtr window);
-+            internal abstract bool Join(uint thread, uint front, bool join);
-+            internal abstract bool Activate(IntPtr window);
-+        }
-+
-+        sealed class Attempt
-+        {
-+            readonly Host host;
-+            readonly IntPtr target, front;
-+            readonly uint frontThread;
-+            readonly object gate = new object();
-+            uint thread;
-+            bool given;
-+            internal readonly ManualResetEvent Done = new ManualResetEvent(false);
-+            internal volatile string Outcome = "timed out";
-+
-+            internal Attempt(Host host, IntPtr target, IntPtr front, uint frontThread)
-+            {
-+                this.host = host;
-+                this.target = target;
-+                this.front = front;
-+                this.frontThread = frontThread;
-+            }
-+
-+            bool Over
-+            {
-+                get { lock (gate) return given; }
-+            }
-+
-+            internal void Run()
-+            {
-+                uint me = 0;
-+                bool joined = false;
-+                string outcome = "failed";
-+                try
-+                {
-+                    me = host.Queue();
-+                    lock (gate)
-+                    {
-+                        if (given)
-+                            return;
-+                        thread = me;
-+                    }
-+                    // Another window came forward on its own, or by the person.
-+                    if (host.Foreground() != front)
-+                        outcome = "foreground changed";
-+                    else if (!(joined = host.Join(me, frontThread, true)))
-+                        outcome = "refused";
-+                    else if (!Over)
-+                        outcome = host.Activate(target) ? "accepted" : "denied";
-+                }
-+                catch (Exception error)
-+                {
-+                    // An unhandled exception on this thread would end the driver.
-+                    outcome = error.GetType().Name;
-+                }
-+                finally
-+                {
-+                    try
-+                    {
-+                        // The caller may have left the queue for a blocked call.
-+                        // Its thread then ends here, which leaves it as well.
-+                        if (joined && !host.Join(me, frontThread, false) && !Over)
-+                            outcome += ", not left";
-+                    }
-+                    catch (Exception)
-+                    {
-+                    }
-+                    Outcome = outcome;
-+                    Done.Set();
-+                }
-+            }
-+
-+            // The activation can wait for a window that has stopped answering.
-+            // Leave the queue from here, so that the person's input is not held.
-+            internal void GiveUp()
-+            {
-+                uint blocked;
-+                lock (gate)
-+                {
-+                    given = true;
-+                    blocked = thread;
-+                }
-+                if (blocked != 0)
-+                    host.Join(blocked, frontThread, false);
-+            }
-+        }
++        internal const string Argument = "--bring-window-forward";
++        const int BudgetMs = 1000;
 +
 +        // What happened, for the log. Only the window in front says whether it worked.
-+        internal static string Try(IntPtr target, Request r, Host host)
++        internal static string Try(IntPtr target, IntPtr front, Request r, Func<string, INativeWorkerProcess> start)
 +        {
 +            r.Check();
-+            var front = host.Foreground();
-+            if (front == target)
-+                return "in front";
-+            uint frontThread = front == IntPtr.Zero ? 0 : host.ThreadOf(front);
-+            if (frontThread == 0)
-+                return "no window in front";
-+            if (host.Hung(front) || host.Hung(target))
-+                return "not responding";
 +            double until = Math.Min(Wire.Now + BudgetMs, Math.Min(r.Deadline, r.ObservationDeadline));
 +            if (Wire.Now >= until)
 +                return "no time left";
-+            var attempt = new Attempt(host, target, front, frontThread);
-+            new Thread(attempt.Run) { IsBackground = true, Name = "Foreground activation" }.Start();
-+            bool done = false;
++            INativeWorkerProcess process = null;
 +            try
 +            {
-+                var signals = new[] { attempt.Done, r.Token.WaitHandle };
-+                int signal = WaitHandle.WaitAny(signals, (int)Math.Max(1, until - Wire.Now));
-+                done = signal == 0;
++                process = start(Argument + " " + target.ToInt64() + " " + front.ToInt64());
++                while (Wire.Now < until)
++                {
++                    r.Check();
++                    string line = process.Poll((int)Math.Ceiling(Math.Max(1, Math.Min(15, until - Wire.Now))));
++                    if (line != null)
++                        return line;
++                }
++                return "timed out";
++            }
++            catch (Exception error)
++            {
 +                r.Check();
-+                return done ? attempt.Outcome : "timed out";
++                return error.GetType().Name;
 +            }
 +            finally
 +            {
-+                if (!done)
-+                    attempt.GiveUp();
++                // A stopped or late process must not bring the window forward afterwards.
++                if (process != null)
++                    process.Dispose();
 +            }
 +        }
 +    }
 +}
-diff --git a/os_adapter/windows/Sources/System/NativeForegroundLeaseWin32.cs b/os_adapter/windows/Sources/System/NativeForegroundLeaseWin32.cs
+diff --git a/tests/native/windows/ForegroundActivationTests.cs b/tests/native/windows/ForegroundActivationTests.cs
 new file mode 100644
-index 0000000..ddb4a07
+index 0000000..1500e43
 --- /dev/null
-+++ b/os_adapter/windows/Sources/System/NativeForegroundLeaseWin32.cs
-@@ -0,0 +1,64 @@
++++ b/tests/native/windows/ForegroundActivationTests.cs
+@@ -0,0 +1,86 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
-+using System.Runtime.InteropServices;
-+
-+namespace ComputerUse.Windows
-+{
-+    internal static partial class NativeForegroundLease
-+    {
-+        internal sealed class Live : Host
-+        {
-+            [StructLayout(LayoutKind.Sequential)]
-+            struct Message
-+            {
-+                internal IntPtr Window;
-+                internal uint Id;
-+                internal UIntPtr WParam;
-+                internal IntPtr LParam;
-+                internal uint Time;
-+                internal int X, Y;
-+                internal uint Private;
-+            }
-+            [DllImport("user32.dll", EntryPoint = "PeekMessageW")]
-+            static extern bool PeekMessage(out Message message, IntPtr window, uint min, uint max, uint remove);
-+            [DllImport("user32.dll")]
-+            static extern bool AttachThreadInput(uint thread, uint other, bool attach);
-+            [DllImport("user32.dll")]
-+            static extern bool IsHungAppWindow(IntPtr window);
-+
-+            internal override IntPtr Foreground()
-+            {
-+                return Native.GetForegroundWindow();
-+            }
-+
-+            internal override uint Queue()
-+            {
-+                Message ignored;
-+                PeekMessage(out ignored, IntPtr.Zero, 0, 0, 0);
-+                return Native.GetCurrentThreadId();
-+            }
-+
-+            internal override uint ThreadOf(IntPtr window)
-+            {
-+                uint pid;
-+                return Native.GetWindowThreadProcessId(window, out pid);
-+            }
-+
-+            internal override bool Hung(IntPtr window)
-+            {
-+                return IsHungAppWindow(window);
-+            }
-+
-+            internal override bool Join(uint thread, uint front, bool join)
-+            {
-+                return AttachThreadInput(thread, front, join);
-+            }
-+
-+            internal override bool Activate(IntPtr window)
-+            {
-+                return Native.SetForegroundWindow(window);
-+            }
-+        }
-+    }
-+}
-diff --git a/tests/native/windows/ForegroundLeaseTests.cs b/tests/native/windows/ForegroundLeaseTests.cs
-new file mode 100644
-index 0000000..6b2ac44
---- /dev/null
-+++ b/tests/native/windows/ForegroundLeaseTests.cs
-@@ -0,0 +1,131 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+
-+using System;
-+using System.Collections.Generic;
-+using System.Linq;
++using System.IO;
 +using System.Threading;
 +
 +namespace ComputerUse.Windows
 +{
-+    // Thread 7 owns the window in front (1). The target is window 2.
-+    internal sealed class ForegroundLeaseTests : NativeForegroundLease.Host
++    internal sealed class ForegroundActivationTests : INativeWorkerProcess
 +    {
-+        static readonly IntPtr Front = (IntPtr)1, Target = (IntPtr)2;
-+        readonly List<string> calls = new List<string>();
-+        readonly ManualResetEvent blocked = new ManualResetEvent(false), entered = new ManualResetEvent(false),
-+                                  ended = new ManualResetEvent(false);
-+        IntPtr front = Front, hung, frontAtJoin = Front;
-+        bool joins = true, activates = true, throws, blocksQueue, blocksActivation;
-+        int joined;
++        string line = "accepted", argument;
++        bool breaks, disposed;
++        Action polled = () => { };
 +
-+        static void Check(bool ok, string what) { if (!ok) throw new Exception("Foreground lease: " + what); }
++        static void Check(bool ok, string what) { if (!ok) throw new Exception("Foreground activation: " + what); }
 +
-+        internal override IntPtr Foreground()
++        public bool ExitConfirmed { get { return disposed; } }
++        public void Send(object value) { throw new Exception("nothing is sent to the process"); }
++        public bool Stop(int grace = 0) { return true; }
++        public void Dispose() { disposed = true; }
++
++        public string Poll(int milliseconds)
 +        {
-+            return Thread.CurrentThread.Name == "Foreground activation" ? frontAtJoin : front;
++            polled();
++            if (breaks) throw new IOException("test");
++            if (line == null) Thread.Sleep(milliseconds);
++            return line;
 +        }
 +
-+        internal override uint Queue()
++        string Try(CancellationToken token = default(CancellationToken), int timeout = 5000)
 +        {
-+            if (blocksQueue) blocked.WaitOne(5000);
-+            return 9;
-+        }
-+
-+        internal override uint ThreadOf(IntPtr window) { return window == Front ? 7u : 0u; }
-+        internal override bool Hung(IntPtr window) { return window == hung; }
-+
-+        internal override bool Join(uint thread, uint other, bool join)
-+        {
-+            lock (calls)
++            return NativeForegroundActivation.Try((IntPtr)2, (IntPtr)1, new Request(token, timeout), text =>
 +            {
-+                calls.Add((join ? "join " : "leave ") + thread + " " + other);
-+                if (join && !joins || !join && joined == 0) return false;
-+                joined += join ? 1 : -1;
-+                if (joined == 0) ended.Set();
-+                return true;
-+            }
++                argument = text;
++                return this;
++            });
 +        }
 +
-+        internal override bool Activate(IntPtr window)
-+        {
-+            lock (calls) calls.Add("activate " + window);
-+            entered.Set();
-+            if (blocksActivation) blocked.WaitOne(5000);
-+            if (throws) throw new InvalidOperationException("test");
-+            if (activates) front = window;
-+            return activates;
-+        }
-+
-+        string Try(CancellationToken token = default(CancellationToken))
-+        {
-+            return NativeForegroundLease.Try(Target, new Request(token, 5000), this);
-+        }
-+
-+        void Expect(string outcome, string sequence, string what)
++        void Expect(string outcome, string what)
 +        {
 +            string found = Try();
 +            Check(found == outcome, what + ": " + found);
-+            lock (calls) Check(String.Join(", ", calls) == sequence && joined == 0, what + ": " + String.Join(", ", calls));
++            Check(argument == "--bring-window-forward 2 1", what + ": " + argument);
++            Check(disposed, what + ": the process is ended");
 +        }
 +
 +        internal static void Run()
 +        {
-+            const string whole = "join 9 7, activate 2, leave 9 7";
-+            new ForegroundLeaseTests().Expect("accepted", whole, "joined for one call");
-+            new ForegroundLeaseTests { activates = false }.Expect("denied", whole, "a denied call leaves the queue");
-+            new ForegroundLeaseTests { throws = true }.Expect("InvalidOperationException", whole, "an error leaves the queue");
-+            new ForegroundLeaseTests { joins = false }.Expect("refused", "join 9 7", "nothing without the queue");
-+            new ForegroundLeaseTests { front = Target }.Expect("in front", "", "already in front");
-+            new ForegroundLeaseTests { front = IntPtr.Zero }.Expect("no window in front", "", "no window in front");
-+            new ForegroundLeaseTests { frontAtJoin = (IntPtr)3 }.Expect("foreground changed", "", "another window came forward");
-+            new ForegroundLeaseTests { hung = Front }.Expect("not responding", "", "a front window that does not answer");
-+            new ForegroundLeaseTests { hung = Target }.Expect("not responding", "", "a target that does not answer");
-+            BlockedActivation();
-+            BlockedBeforeJoining();
-+            Cancelled();
-+        }
++            new ForegroundActivationTests().Expect("accepted", "one call");
++            new ForegroundActivationTests { line = "denied" }.Expect("denied", "a refusal is told");
++            new ForegroundActivationTests { breaks = true }.Expect("IOException", "a process that breaks");
 +
-+        // The queue is left while the call is still blocked, not when it returns.
-+        static void BlockedActivation()
-+        {
-+            var host = new ForegroundLeaseTests { blocksActivation = true };
 +            double started = Wire.Now;
-+            Check(host.Try() == "timed out", "a blocked activation ends the attempt");
-+            Check(Wire.Now - started < 2000, "a blocked activation does not hold the caller");
-+            lock (host.calls)
-+                Check(host.joined == 0 && host.calls.Last() == "leave 9 7", "the caller leaves for the blocked thread");
-+            host.blocked.Set();
++            new ForegroundActivationTests { line = null }.Expect("timed out", "a call that does not return");
++            Check(Wire.Now - started < 2000, "a call that does not return does not hold the caller");
++
++            string failed = NativeForegroundActivation.Try((IntPtr)2, (IntPtr)1, new Request(default(CancellationToken), 5000),
++                                                           text => { throw new IOException("test"); });
++            Check(failed == "IOException", "a process that does not start: " + failed);
++
++            var read = new Request(default(CancellationToken), 5000) { ObservationDeadline = Wire.Now - 1 };
++            Check(NativeForegroundActivation.Try((IntPtr)2, (IntPtr)1, read, text => { throw new Exception("started"); }) ==
++                      "no time left", "nothing is started without time");
++            Stopped();
 +        }
 +
-+        static void BlockedBeforeJoining()
++        static void Stopped()
 +        {
-+            var host = new ForegroundLeaseTests { blocksQueue = true };
-+            Check(host.Try() == "timed out", "a late thread ends the attempt");
-+            host.blocked.Set();
-+            Thread.Sleep(100);
-+            lock (host.calls)
-+                Check(!host.calls.Any(call => call.StartsWith("join") || call.StartsWith("activate")),
-+                      "a late thread neither joins nor activates");
-+        }
-+
-+        static void Cancelled()
-+        {
-+            var host = new ForegroundLeaseTests { blocksActivation = true };
 +            using (var stop = new CancellationTokenSource())
 +            {
-+                new Thread(() => { host.entered.WaitOne(5000); stop.Cancel(); }) { IsBackground = true }.Start();
++                var process = new ForegroundActivationTests { line = null };
++                process.polled = stop.Cancel;
 +                try
 +                {
-+                    host.Try(stop.Token);
++                    process.Try(stop.Token);
 +                    Check(false, "a stop ends the request");
 +                }
 +                catch (Failure error)
 +                {
 +                    Check(error.Code == "cancelled", "a stop is reported: " + error.Code);
 +                }
-+                Check(host.ended.WaitOne(0), "a stop leaves the queue");
++                Check(process.disposed, "a stop ends the process");
 +            }
-+            host.blocked.Set();
 +        }
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index adcf84f..2bdd343 100644
+index adcf84f..d12cef0 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
 @@ -1662,17 +1662,10 @@ namespace ComputerUse.Windows
@@ -1012,19 +838,19 @@ index adcf84f..2bdd343 100644
              CheckPasteEvidence();
              WindowKeyboardTests.Run();
              ForegroundChordTests.Run();
-+            ForegroundLeaseTests.Run();
++            ForegroundActivationTests.Run();
              DirectedInputTests.Run();
              VirtualKeyboardTests.Run();
              WindowPasteTests.Run();
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index cb3221a..cda01da 100644
+index cb3221a..01252a8 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -17,6 +17,7 @@
      <Compile Include="$(NativeSources)/Windowing/NativePlaces.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativeShellOpening.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
-+    <Compile Include="$(NativeSources)/System/NativeForegroundLease.cs" />
++    <Compile Include="$(NativeSources)/System/NativeForegroundActivation.cs" />
      <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
      <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
      <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />

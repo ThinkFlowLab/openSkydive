@@ -193,8 +193,8 @@ Each patch's note says what it does in full. In short:
 - `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows.patch` gives a browser time to read a Windows
   paste when the clipboard started empty. A newer copy ends the wait.
 - `0075-bring-a-window-forward-without-a-key-on-windows.patch`: brings a window to the front without a key event, which
-  a host took for the person's own and paused. It joins the input queue of the window in front for one call and leaves
-  it again. The fallback that pressed Escape on a hidden window in front is gone. Not for the
+  a host took for the person's own and paused. When Windows refuses, a short process of the driver makes
+  the call. The fallback that pressed Escape on a hidden window in front is gone. Not for the
   Linux driver commit.
 
 ## Adding a patch
