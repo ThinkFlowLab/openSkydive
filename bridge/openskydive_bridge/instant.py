@@ -453,9 +453,13 @@ def _menu_item(name: str, chord: str | None) -> str | None:
     return _HISTORY[chord] if _mac_layout() in {"com.apple.keylayout." + layout for layout in layouts} else None
 
 
+def _history_titles(title: str | None) -> tuple[str, ...]:
+    return (title, title + " - Google Chrome") if title else ()
+
+
 def _history(app: str, window: str, title: str | None, item: str) -> list[str]:
     """History belongs to the active window. A visited page can have the same name as a command."""
-    names = (title, title + " - Google Chrome") if title else ()
+    names = _history_titles(title)
     quoted = tuple(json.dumps(name, ensure_ascii=False) for name in names)
     return [
         f"browser = {app}",
@@ -478,7 +482,8 @@ def _history(app: str, window: str, title: str | None, item: str) -> list[str]:
         "        break",
         "    group.append(key)",
         "same = len(focused) == 1 and focused[0] in sources and all(r in ('unknown', str(ref)) for r in reports)",
-        "if same and len(items) == 1 and str(items[0]) in group:",
+        "complete = len(group) < len(entries) and not any('partial' in row or 'unavailable' in row for row in rows)",
+        "if same and complete and len(items) == 1 and str(items[0]) in group:",
         "    browser.element(items[0], window=ref).click()",
         f"    print({json.dumps(MARKER_PRESSED)})",
         "else:",
@@ -682,9 +687,9 @@ def _build_cached_every_app_code(
     ])
 
 
-def _private_directory(app_name: str, title: str | None, single: bool) -> list[str]:
+def _private_directory(app_name: str, title: str | None, single: bool, history: bool) -> list[str]:
     """The driver can put a window name on its accessibility root or in its heading."""
-    names = (title, title.removesuffix(" - " + app_name)) if title else ()
+    names = _history_titles(title) if history else (title, title.removesuffix(" - " + app_name)) if title else ()
     quoted = tuple(json.dumps(name, ensure_ascii=False) for name in names)
     return [
         f"app = computer.app({json.dumps(app_name)})",
@@ -737,7 +742,7 @@ def _build_one_app_code(app_name: str, chord: str | None, title: str | None, sin
     if menu is not None:
         sends = _history("app", "window", title, menu)
     return "\n".join([
-        *_private_directory(app_name, title, single),
+        *_private_directory(app_name, title, single, menu is not None),
         *_indented(sends, "    "),
         f"    print({json.dumps(MARKER_SENT)})",
     ])
