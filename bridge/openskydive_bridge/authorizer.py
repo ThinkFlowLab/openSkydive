@@ -16,7 +16,7 @@ from . import driver_patches
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .chords import RISKY_CHORDS, Pressed, read_keys
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
-from .foreground import Foreground, Shower
+from .foreground import Foreground, Shower, Wanted, while_wanted
 from .messages import Message
 from .gate import (
     Decision,
@@ -523,6 +523,7 @@ class Authorizer:
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
+        self.first_task = False  # whether no task came before this one in its conversation; set by the session
         self.app_request = self.app_blocker = ""
         self._closed_at = -1
         self._labels = ElementLabels()  # what the trees this run read show on each element
@@ -1146,8 +1147,8 @@ class Authorizer:
     async def _show_app(self, code: str) -> None:
         """Bring the app this step binds forward, unless it is the one last brought forward (see the class).
 
-        Paused or stopped while it is brought forward, your app is brought back at once: the step itself is then
-        stopped by ``before_dispatch``."""
+        Paused, stopped or told something new while it is brought forward, nothing more is asked for, and your app is
+        brought back at once where it can be: the step itself is then stopped by ``before_dispatch``."""
         if self._show is None:
             return
         bound, held = _bound_app(code), self.holds
@@ -1181,13 +1182,13 @@ class Authorizer:
         """Whether this app, by its name and window titles, is in front now and the step still runs."""
         user_unread = self._user_app is None
 
-        def bring() -> tuple[int | None, bool, int | None]:
+        def bring(wanted: Wanted) -> tuple[int | None, bool, int | None]:
             user = self._front() if user_unread else None  # your app, before the agent brought any forward
-            shown = self._show(*app)
+            shown = self._show(*app, wanted)
             return user, shown, self._front() if shown else None
 
         try:
-            user, shown, left = await asyncio.to_thread(bring)
+            user, shown, left = await while_wanted(bring, lambda: not self._will_not_run(held))
         except Exception:  # noqa: BLE001 - showing is a courtesy: a failure never stops the step
             log.warning("Bringing the task's app forward failed", exc_info=True)
             user, shown, left = None, False, None

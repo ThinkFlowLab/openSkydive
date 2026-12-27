@@ -10,6 +10,7 @@ import sys
 import time
 from collections import deque
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 from uuid import uuid4
@@ -23,7 +24,7 @@ from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
 from .driver_warm import CONNECT_S
-from .foreground import BringsWindows, Foreground, Shower
+from .foreground import BringsWindows, Foreground, Shower, while_wanted
 from .gate import Decision, Gate
 from .languages import language as picked_language
 from .messages import Message
@@ -37,6 +38,7 @@ from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
+from .local_agent import LocalAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -231,7 +233,7 @@ class Session:
         self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
-        self._instant_agent: InstantAgent | UndoAgent | None = None  # the newest run, if it asks no model
+        self._instant_agent: InstantAgent | UndoAgent | LocalAgent | None = None  # the newest run, if it asks no model
         self._mode = DEFAULT_MODE
         # The overlay's Background mode: Act in every way (gate, questions), except that the app a task acts on is not
         # brought forward and your mouse and keyboard never pause it: you go on using the computer while it works. Steps
@@ -283,7 +285,9 @@ class Session:
         self._last_request = ""
         self._requests: list[str] = [""]  # the words of the newest task and of every change it took, typed or said
         self._asked_for = ""  # the words of the task being begun
+        self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
+        self._answers = instant
         self._instant_target = instant_target
         self._instant_focus = instant_focus
         self._run_log_folder = run_log_folder
@@ -293,7 +297,8 @@ class Session:
         self._undo_until: asyncio.TimerHandle | None = None  # when that is forgotten, once the request has ended
         # The recaps of the turns that the planner has not seen, for each task whose last turn is one of them.
         self._unheard: dict[str, deque[str]] = {}
-        self._last_without_model: str | None = None  # the task whose last turn was an instant command
+        self._last_without_model: str | None = None  # the task whose last turn ran without the model
+        self._last_answered: str | None = None  # the task whose last turn was an answer of the bridge's own
         self._came_with = ("", "")  # the last follow-up's task and the recap that came with it
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
@@ -410,14 +415,18 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
+        self._first_task = command.task
         if not await self._without_model(command):
             await self._ask(command, command.text)
 
     async def _without_model(self, command: Command) -> bool:
-        """Whether the request is an instant command or asks to undo the typing, which then runs here."""
         if await self._undone(command):
             return True
-        if not self._instant or self._brain_stopped or self._private or command.fields.get("early") is True:
+        if self._brain_stopped or self._private or command.fields.get("early") is True:
+            return False
+        if await self._answered(command):
+            return True
+        if not self._instant:
             return False
         started_at = time.perf_counter()
         planned = await self._instant_step(command)
@@ -427,19 +436,45 @@ class Session:
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
         return True
 
+    async def _answered(self, command: Command) -> bool:
+        if not self._answers:
+            return False
+        after_model = self._follows_the_model(command)
+        language = _language_name(command)
+
+        def answer() -> Message | None:
+            return instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
+
+        if answer() is None:
+            return False
+
+        async def deliver() -> Message:
+            await self._arbiter.admit()
+            result = answer()
+            assert result is not None
+            return result
+
+        self._asked_for = command.text
+        self._last_without_model = self._last_answered = command.task
+        self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
+        await self._begin(command.task, command.text, LocalAgent(deliver), pictures=_shows_pictures(command))
+        return True
+
     def _instant_intent(self, command: Command) -> instant_mod.Intent | None:
-        """The instant command that is asked for, unless its words can mean what the model just did or said."""
+        """The instant command that is asked for, unless its words can mean what was just done or answered."""
         intent = instant_mod.match(command.text)
-        if intent is not None and intent.command.may_mean_the_answer and self._follows_the_model(command):
+        if intent is not None and intent.command.may_mean_the_answer and self._follows_an_answer(command):
             return None
         return intent
+
+    def _follows_an_answer(self, command: Command) -> bool:
+        return self._last_answered == command.task or self._follows_the_model(command)
 
     def _follows_the_model(self, command: Command) -> bool:
         """Whether the turn before this one was the model's, or cannot be told, as after a new start of the bridge."""
         return command.type == "follow_up" and self._last_without_model != command.task
 
     async def _undone(self, command: Command) -> bool:
-        """Whether the request asks to undo what the last one typed, which then runs here."""
         if self._driving is None or self._private or command.fields.get("early") is True:
             return False
         if self._mode != "act" or not self._undo.typed or not asks_undo(command.text):
@@ -529,8 +564,10 @@ class Session:
             return self._changed_window(step, current, changed)
         if changed is not None or current.small_window is None:
             return changed
-        meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(self._show, BringsWindows)
-        in_front = meant and await asyncio.to_thread(self._show.bring, current.window)
+        show, held = self._show, self._arbiter.epoch
+        meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(show, BringsWindows)
+        in_front = meant and await while_wanted(lambda wanted: show.bring(current.window, wanted),
+                                                lambda: self._arbiter.free and self._arbiter.epoch == held)
         return None if in_front else LeftToTheAgent("done.notInFront")
 
     def _changed_window(self, step: InstantStep, current: Target, changed: Message) -> Message:
@@ -553,7 +590,7 @@ class Session:
         build_step_ms: float = 0.0,
     ) -> None:
         self._asked_for = command.text
-        self._last_without_model = command.task
+        self._last_without_model, self._last_answered = command.task, None
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
 
         async def recheck() -> str | None:
@@ -1362,6 +1399,7 @@ class Session:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
+        first_task, self._first_task = self._first_task == task, None
         if self.live is not None:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
         if self._nobody_sees_it:
@@ -1370,7 +1408,7 @@ class Session:
             self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": NOTHING_CHANGED}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
-        self._instant_agent = agent if isinstance(agent, (InstantAgent, UndoAgent)) else None
+        self._instant_agent = agent if isinstance(agent, (InstantAgent, UndoAgent, LocalAgent)) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout,
                   desktop=self._desktop_bounds)
         self._task_hands_off = self._hands_off
@@ -1407,6 +1445,7 @@ class Session:
         self._authorize = authorize
         authorize.undo = self._undo_for(agent)
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
+        authorize.first_task = first_task
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
         if said_before == "stop":  # the user cancelled it before it began: it ends as it begins
             await self._end_at_start()
@@ -1442,7 +1481,7 @@ class Session:
             return None
         if isinstance(agent, UndoAgent):
             return None
-        if not isinstance(agent, InstantAgent):
+        if not isinstance(agent, (InstantAgent, LocalAgent)):
             self._forget_typing()
         return None if isinstance(agent, Driver) else self._undo
 
