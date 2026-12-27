@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
@@ -20,13 +21,14 @@ from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
     model = ScriptedModel([])
-    os.environ.update(model.env | {"OPENSKYDIVE_WEATHER": "met.no", VARIABLE: str(out / "logs")})
+    settings = model.env | {"OPENSKYDIVE_WEATHER": "met.no", VARIABLE: str(out / "logs")}
     clock = Clock(time.monotonic, time.sleep)
     film, opened = Film(ImageGrab.grab, FILM_EVERY_S), [model]
     film.start()
     try:
         opened.append(browser := Browser(chrome_flags, clock))
-        opened.append(bridge := Bridge(out, TASK))
+        with patch.dict(os.environ, settings):
+            opened.append(bridge := Bridge(out, TASK))
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:
             session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
             warm_up(session)
