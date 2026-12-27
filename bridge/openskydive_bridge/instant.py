@@ -829,10 +829,10 @@ def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
     return _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck)
 
 
-def _linux_alternate(process: str, program: str) -> str:
-    # The input guard checks every possible selector, even when the class lookup succeeds.
-    if program.casefold().startswith(process.casefold() + "-"):
-        return process
+def _linux_alternate(process: str, program: str, chord: str | None) -> str:
+    # Several browser channels can share a process name and window title.
+    if chord is not None and program.casefold().startswith(process.casefold() + "-"):
+        return program
     return program.replace("-", " ").title()
 
 
@@ -842,7 +842,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str | None, comm
         return None
     strict = _requires_linux_focus(chord)
     sent = json.dumps(MARKER_SENT)
-    accessible = _linux_alternate(target.app.strip(), target.program)
+    accessible = _linux_alternate(target.app.strip(), target.program, chord)
     root = linux_window_root(title)
     # The input guard treats function parameters as possible app selectors.
     def matching(rows: str) -> str:
