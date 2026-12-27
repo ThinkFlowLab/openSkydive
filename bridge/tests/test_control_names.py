@@ -250,3 +250,11 @@ def test_a_windows_child_cannot_hide_a_quoted_duplicate(caption: str, suffix: st
 def test_an_inline_region_cannot_hide_a_role_suffix(first: str, second: str) -> None:
     page = tree(f"1 button {first}", f"2 button {second} [3 region]")
     assert named(page, "Save", "button") is None
+
+
+@pytest.mark.parametrize("caption", ["Pay", '"Pay"', '"Pay $1,200"'])
+@pytest.mark.parametrize("child", ["3 button Now, Click: unavailable", "3 region [6 button, Click: unavailable]"])
+def test_a_child_flag_cannot_exclude_a_competing_control(caption: str, child: str) -> None:
+    candidate = f"1 link {caption} [{child}]"
+    assert named(tree(candidate), caption.strip('"'), None) is None
+    assert named(tree(candidate, f"2 link {caption}"), caption.strip('"'), None) is None

@@ -151,8 +151,8 @@ def _the_one(tree: str, matches: Callable[[Control], bool]) -> Control | None:
         if prefix == control.name:
             if matches(control):
                 found.append(control)
-        elif matches(control) or matches(replace(control, name=_name(prefix))):
-            return None  # The bracketed number could start a child or be part of the caption.
+        elif matches(control) or matches(replace(control, name=_name(prefix), enabled=True)):
+            return None  # An unavailable click may belong to the child. The parent still competes.
     if len(found) != 1 or found[0].kind not in PRESSED:
         return None
     return found[0] if _located(tree, found[0]) else None
