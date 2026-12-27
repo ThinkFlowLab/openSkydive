@@ -969,7 +969,7 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int, tuple
                 continue
             owner = _cf_str(entry, k_owner)
             win_id = _cf_int(entry, k_num)
-            if not win_id or win_id <= 0 or not record(entry, owner or ""):
+            if win_id is None or win_id <= 0 or not record(entry, owner or ""):
                 continue
             if found is not None:
                 continue
@@ -1008,16 +1008,17 @@ def _mac_front_state() -> tuple[str, int | None]:
     return ("app", int(pid)) if pid else ("unknown", None)
 
 
+def _mac_window_fields(hit: tuple) -> tuple[str, int, str | None, int | None, tuple[bool, ...]]:
+    if len(hit) == 2:
+        return hit[0], hit[1], None, None, ()
+    if len(hit) == 3:
+        return hit[0], hit[1], hit[2], None, ()
+    return hit[0], hit[1], hit[2], hit[3], hit[4] if len(hit) == 5 else ()
+
+
 def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
     use_default = foreground is None or isinstance(foreground, MacForeground)
     fg = foreground if foreground is not None else MacForeground()
-
-    def _unpack(hit: tuple) -> tuple[str, int, str | None, int | None]:
-        if len(hit) == 2:
-            return hit[0], hit[1], None, None
-        if len(hit) == 3:
-            return hit[0], hit[1], hit[2], None
-        return hit[0], hit[1], hit[2], hit[3]
 
     def read() -> Target | None:
         if use_default:
@@ -1027,11 +1028,11 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
             hit = _mac_front_window(None if state == "own" else pid)
             if hit is None:
                 return None
-            owner, win_id, title, vis = _unpack(hit)
+            owner, win_id, title, vis, rows = _mac_window_fields(hit)
             name = owner or (fg.name(pid) if pid is not None else None)
             if not name or name.casefold() == OWN_PROGRAM:
                 return None
-            return Target(app=name, window=win_id, title=title, visible_count=vis, mac_rows=hit[4] if len(hit) > 4 else ())
+            return Target(app=name, window=win_id, title=title, visible_count=vis, mac_rows=rows)
 
         pid = fg.front()
         if pid is None:
@@ -1039,11 +1040,11 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
         hit = _mac_front_window(pid)
         if hit is None:
             return None
-        owner, win_id, title, vis = _unpack(hit)
+        owner, win_id, title, vis, rows = _mac_window_fields(hit)
         name = fg.name(pid) or owner
         if not name:
             return None
-        return Target(app=name, window=win_id, title=title, visible_count=vis, mac_rows=hit[4] if len(hit) > 4 else ())
+        return Target(app=name, window=win_id, title=title, visible_count=vis, mac_rows=rows)
 
     return read
 

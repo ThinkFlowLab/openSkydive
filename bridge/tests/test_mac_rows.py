@@ -42,17 +42,26 @@ class WindowServer:
 def test_window_order_from_native_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     base = dict(owner="Google Chrome", pid=9, layer=0, alpha=1, bounds=dict(width=200, height=140))
     server = WindowServer([
-        dict(base, num=1, alpha=0), dict(base, num=2, bounds=dict(width=1, height=500)),
+        dict(base, num=0), dict(base, num=-5), dict(base, num=15, bounds=dict(width=251)),
+        dict(base, num=16, bounds=dict(height=251)), dict(base, num=17, alpha=0), dict(base, num=2, bounds=dict(width=1, height=500)),
         dict(base, num=3, bounds=dict(width=199, height=140)),
         dict(base, num=4, bounds=dict(width=200, height=139)),
-        dict(base, num=5), dict(base, num=6, layer=2), dict(base, num=7, name="Other"),
+        dict(base, num=1), dict(base, num=6, layer=2), dict(base, num=7, name="Other"),
     ])
     monkeypatch.setattr(instant, "_mac_cg_handles", server.handles)
     monkeypatch.setattr(instant, "_mac_front_state", lambda: ("app", 9))
     read = instant._mac_target_reader(None)
     target = read()
-    assert server.released and target == instant.Target("Google Chrome", 5, visible_count=2, mac_rows=(False, False, True, False, True))
-    server.windows.pop(5)
+    assert server.released and target == instant.Target("Google Chrome", 1, visible_count=2, mac_rows=(False, False, True, False, True))
+    assert instant.target_matches(target, read(), EveryApp()) is None
+    server.windows.pop(-2)
     assert instant.target_matches(target, read(), EveryApp()) is not None
-    server.windows = [dict(base, num=5)]
-    assert read() == instant.Target("Google Chrome", 5, visible_count=1)
+    server.windows = [dict(base, num=1)]
+    assert read() == instant.Target("Google Chrome", 1, visible_count=1)
+
+
+@pytest.mark.parametrize("row, count", [(("Browser", 7), None), (("Browser", 7, None, 1), 1)])
+def test_window_order_without_popup_details(row, count, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(instant, "_mac_front_window", lambda pid: row)
+    foreground = SimpleNamespace(front=lambda: 11, name=lambda pid: "Browser")
+    assert instant._mac_target_reader(foreground)() == instant.Target("Browser", 7, visible_count=count)
