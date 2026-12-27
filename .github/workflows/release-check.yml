@@ -3,97 +3,146 @@ name: release-check
 on:
   workflow_dispatch:
     inputs:
-      commit:
-        description: The commit to check. It must be on main. Empty is the newest one.
+      build_run:
+        description: Run ID of a successful Build installers tag push
         type: string
-      system:
-        description: Desktop to compare
-        type: choice
-        options: [linux, macos, windows, all]
-        default: linux
-      items:
-        description: Tasks, separated by commas. Empty is all six.
-        type: string
+        required: true
 
 permissions:
+  actions: read
   contents: read
 
-concurrency:
-  group: release-reset-trial
-
 jobs:
-  compare:
-    if: github.ref == 'refs/heads/codex/release-desktop-trial'
-    strategy:
-      fail-fast: false
-      matrix:
-        system: ${{ fromJSON(inputs.system == 'all' && '["linux","macos","windows"]' || inputs.system == 'macos' && '["macos"]' || inputs.system == 'windows' && '["windows"]' || '["linux"]') }}
-    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-latest' || format('{0}-latest', matrix.system) }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      PYTHONUTF8: "1"
-      BRIDGE_PYTHON: ${{ matrix.system == 'windows' && 'bridge/.venv/Scripts/python.exe' || 'bridge/.venv/bin/python' }}
-    timeout-minutes: 210
+  verify:
+    if: github.repository == 'ThinkFlowLab/openSkydive' && github.ref == 'refs/heads/codex/release-desktop-trial'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.build.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: a6a655379a53b2346846a76190dca09e08733017
           fetch-depth: 0
           persist-credentials: false
-      - name: Find the two versions
+          ref: 5afeb4e441ce4faa7db6ed832e3505a14b52374b
+      - id: build
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ inputs.commit }}
+          BUILD_RUN: ${{ inputs.build_run }}
+        shell: bash
         run: |
-          new="$(git rev-parse --verify --end-of-options "${COMMIT:-HEAD}^{commit}")"
-          git merge-base --is-ancestor "$new" origin/main || { echo "::error::$new is not on main"; exit 1; }
-          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-          last="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
-          git merge-base --is-ancestor "$last" origin/main || { echo "::error::Release outside main"; exit 1; }
-          echo "Last release $tag ($last), new version $new"
-          printf 'LAST=%s\nNEW=%s\n' "$last" "$new" >>"$GITHUB_ENV"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install Linux packages
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" | bash qa/release/verify-build.sh
+          echo "run=$BUILD_RUN" >>"$GITHUB_OUTPUT"
+
+  installed:
+    needs: verify
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            artifact: linux-deb
+          - os: windows-latest
+            artifact: windows-exe
+          - os: macos-latest
+            artifact: macos-signed
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 5afeb4e441ce4faa7db6ed832e3505a14b52374b
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ needs.verify.outputs.run }}
+          github-token: ${{ github.token }}
+          path: installer
+      - name: Install the release on Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth xdotool libxtst6 at-spi2-core x11-utils \
-            gnome-calculator fonts-noto-cjk python3-tk
-      - name: Install both versions, each with its own driver
+          sudo apt-get install -y -qq ./installer/*.deb xvfb openbox xauth dbus-x11 xdotool gnome-calculator x11-utils
+          package=$(dpkg-deb -f installer/*.deb Package)
+          dpkg -L "$package" | awk '/^\/usr\/bin\/[^/]+$/ {print "APP=" $0} /^\/usr\/lib\/[^/]+\/bridge$/ {print "BRIDGE=" $0}' >>"$GITHUB_ENV"
+      - name: Install the signed Mac app and check helper permissions
+        if: runner.os == 'macOS'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          for version in last new; do
-            commit="$LAST"; [ "$version" = last ] || commit="$NEW"
-            git worktree add -q --detach "$RUNNER_TEMP/$version" "$commit"
-            if [ "$RUNNER_OS" = Windows ]; then
-              pwsh -NoProfile -File "$RUNNER_TEMP/$version/scripts/setup-agent.ps1" -CuDir "$RUNNER_TEMP/$version-driver"
-            else
-              bash qa/release/desktop.sh "$RUNNER_TEMP/$version/scripts/setup-agent.sh" "$RUNNER_TEMP/$version-driver"
-            fi
-            if [ "$RUNNER_OS" = macOS ]; then
-              test -x "$RUNNER_TEMP/$version-driver/os_adapter/macos/.build/parent/computer-use-driver"
-            fi
-          done
-      - name: Check Background mode on the candidate
-        timeout-minutes: 15
+          qa/update/macos.sh --install-only installer
+          echo 'APP=/Applications/openSkydive.app/Contents/MacOS/openskydive' >>"$GITHUB_ENV"
+          echo 'BRIDGE=/Applications/openSkydive.app/Contents/Resources/bridge' >>"$GITHUB_ENV"
+      - name: Install the Windows release
+        if: runner.os == 'Windows'
+        shell: bash
         run: |
-          cd "$RUNNER_TEMP/new"
-          bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$RUNNER_TEMP/new/$BRIDGE_PYTHON" -u qa/live/background.py --out "$RUNNER_TEMP/background"
-      - name: Verify the calculator reset with each driver
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
+          MSYS_NO_PATHCONV=1 installer/*-setup.exe /S
+          echo "APP=$LOCALAPPDATA/openSkydive/openskydive.exe" >>"$GITHUB_ENV"
+          echo "BRIDGE=$LOCALAPPDATA/openSkydive/bridge" >>"$GITHUB_ENV"
+      - name: Check Calculator reset, installed app connection and double Escape without a model
+        timeout-minutes: 10
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          for version in last new; do
-            bash qa/release/desktop.sh "$RUNNER_TEMP/$version/$BRIDGE_PYTHON" -c '
+          cd "$BRIDGE"
+          python=runtime/bin/python3
+          if [ "$RUNNER_OS" = Windows ]; then python=runtime/python.exe; fi
+          bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$python" -B -s -E -u - "$GITHUB_WORKSPACE" "$APP" <<'PY'
+          import asyncio
+          import os
+          import subprocess
           import sys
+          import tempfile
           from pathlib import Path
-          sys.path[:0] = ["qa/demo", "qa/live"]
-          import bridge_task
-          import run_demo
-          record, _, _ = bridge_task.prepare("calc", Path.cwd())
-          print(record)
-          assert record["reset_ok"]
-          '
-          done
+          sys.path.insert(0, str(Path(sys.argv[1]) / "qa/release"))
+          import installed as check
+
+          async def trial(home: Path) -> None:
+              link = home / "mcp.json"
+              async with asyncio.timeout(60):
+                  while not link.exists():
+                      await asyncio.sleep(.2)
+              remote = check.RemoteControl(lambda: check.AppLink.open(check.read_endpoint(link)), accept_timeout=30)
+              try:
+                  print(await remote.begin("Release test", "act"))
+                  class Probe(check.StopPage):
+                      def document(self) -> bytes:
+                          return super().document() + b"""<script>
+                          setTimeout(() => document.querySelector('[data-fruit=Banana]').click(), 1200);
+                          </script>"""
+                  check.StopPage = Probe
+                  page, browser = check.open_form(home)
+                  try:
+                      await check.observed_until(page, 1)
+                      await check.stop(remote, page)
+                      assert page.last_input and page.ops and page.ops[0]["op"] == "fruit"
+                      print("Observed the scripted Banana click and the full quiet interval.")
+                  finally:
+                      page.close()
+                      browser.terminate()
+                      browser.wait(10)
+              finally:
+                  await remote.close()
+
+          with tempfile.TemporaryDirectory() as folder:
+              home = Path(folder)
+              os.environ.pop("COMPUTER_USE_MACOS_DRIVER", None)
+              if sys.platform != "darwin":
+                  check.demo_platform.install_calc(check.bridge_task)
+              before, _, _ = check.bridge_task.prepare("calc", home)
+              print("Calculator reset:", before["reset_ok"])
+              assert before["reset_ok"]
+              env = check.settings(home, "")
+              env.pop("OPENROUTER_API_KEY")
+              env["OPENSKYDIVE_FAKE"] = "1"
+              app = subprocess.Popen([sys.argv[2]], env=env)
+              try:
+                  asyncio.run(trial(home))
+              finally:
+                  app.terminate()
+                  app.wait(10)
+          PY
