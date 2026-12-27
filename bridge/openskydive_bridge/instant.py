@@ -1071,14 +1071,12 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
     return dry, skipped
 
 
-def _excluded(target: Target) -> bool:
-    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None
+def _excluded(target: Target, command: Aimed) -> bool:
+    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None or command.only_browsers and not is_browser(target.app)
 
 
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
-    if command.only_browsers and not is_browser(target.app):
-        return None
-    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target):
+    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command):
         return None
     if platform == "linux":
         code = _build_linux_code(target, target.clean_title, None, command)
