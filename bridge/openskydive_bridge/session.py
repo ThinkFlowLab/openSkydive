@@ -267,6 +267,7 @@ class Session:
         self._last_request = ""
         self._requests: list[str] = [""]  # the words of the newest task and of every change it took, typed or said
         self._asked_for = ""  # the words of the task being begun
+        self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
         self._instant_target = instant_target
         self._instant_focus = instant_focus
@@ -387,6 +388,7 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
+        self._first_task = command.task
         if not await self._without_model(command):
             await self._ask(command, command.text)
 
@@ -1153,6 +1155,7 @@ class Session:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
+        first_task, self._first_task = self._first_task == task, None
         if self.live is not None:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
         if self._nobody_sees_it:
@@ -1198,6 +1201,7 @@ class Session:
         self._authorize = authorize
         authorize.undo = self._undo_for(agent)
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
+        authorize.first_task = first_task
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
         if said_before == "stop":  # the user cancelled it before it began: it ends as it begins
             await self._end_at_start()

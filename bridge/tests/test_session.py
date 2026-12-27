@@ -269,6 +269,34 @@ async def test_a_follow_up_continues_the_same_conversation_under_the_same_task()
     ]
 
 
+class SeesFirst(Scripted):
+    """Keeps, for each run, whether the session called it the first task of its conversation."""
+
+    def __init__(self, *runs):
+        super().__init__(*runs)
+        self.first = []
+
+    async def run(self, query, conversation_id, on_event, authorize):
+        self.first.append(authorize.first_task)
+        return await super().run(query, conversation_id, on_event, authorize)
+
+
+async def test_only_the_task_that_starts_a_conversation_is_its_first():
+    agent = SeesFirst(plays(READ), plays(READ), plays(READ), plays(READ))
+    overlay = Overlay(agent)
+    await overlay.start(task="t1")
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="Now email it")
+    await overlay.until("done", 2)
+    await overlay.start(task="t2")
+    await overlay.until("done", 3)
+    # The bridge started anew: it knows nothing of the task, which is still not the first.
+    await overlay.send("follow_up", task="t9", text="Now email it",
+                       previous_request="Export this report", previous_summary="Saved")
+    await overlay.until("done", 4)
+    assert agent.first == [True, False, True, False]
+
+
 async def test_separate_tasks_are_separate_conversations():
     agent = Scripted(plays(READ), plays(READ))
     overlay = Overlay(agent)

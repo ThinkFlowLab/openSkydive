@@ -512,6 +512,7 @@ class Authorizer:
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
+        self.first_task = False  # whether no task came before this one in its conversation; set by the session
         self.app_request = self.app_blocker = ""
         self._closed_at = -1
         self._labels = ElementLabels()  # what the trees this run read show on each element

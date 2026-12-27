@@ -216,7 +216,10 @@ Every change to cloud voice is checked against this rule.
   listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.
   A task that you type, that another program hands over with `run_task`, or for which the voice model names no app,
   opens an app this way only when the whole of it is the command to open that app ("打开计算器", "open Calculator"). With
-  any more words the agent is asked first.
+  any more words the agent is asked first. On Windows such a command opens the same 36 places by their English or Chinese
+  name, with the word for what they are: "打开下载文件夹", "打开 Wi-Fi 设置". "打开蓝牙" goes to the agent, as it may ask to turn
+  it on. A Settings page that other apps have too (accounts, privacy, notifications and others) opens this way only as the
+  first task of a conversation; later "打开账户设置" may mean the app you work in.
   The classic agent and the live brains never open. How an app is known to
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
   the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an

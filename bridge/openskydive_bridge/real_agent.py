@@ -196,7 +196,8 @@ class RealAgent:
                     words = self._asked_for()
                     hint = self._hints.take(words) if open_first.enabled(self._env) else None
                     named = "none" if hint is None else "given"
-                    if hint is None and open_first.enabled(self._env) and (hint := open_first.typed(words)):
+                    if hint is None and open_first.enabled(self._env) and (
+                            hint := open_first.typed(words, getattr(authorize, "first_task", False) is True)):
                         named = "typed"
                     if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
                         # Opens only in a run that acts on apps (Act mode), as the session says.
