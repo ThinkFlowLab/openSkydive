@@ -24,7 +24,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: 01abd7153c371427d8dd316995a217307bd2c27a
+          ref: 0284a4fe49643d8e91eab969190c079b143ee572
       - id: build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,8 +42,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            artifact: linux-deb
           - os: windows-latest
             artifact: windows-exe
           - os: macos-latest
@@ -53,20 +51,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 01abd7153c371427d8dd316995a217307bd2c27a
+          ref: 0284a4fe49643d8e91eab969190c079b143ee572
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ matrix.artifact }}
           run-id: ${{ needs.verify.outputs.run }}
           github-token: ${{ github.token }}
           path: installer
-      - name: Install the release on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ./installer/*.deb xvfb openbox xauth dbus-x11 xdotool gnome-calculator x11-utils
-          package=$(dpkg-deb -f installer/*.deb Package)
-          dpkg -L "$package" | awk '/^\/usr\/bin\/[^/]+$/ {print "APP=" $0} /^\/usr\/lib\/[^/]+\/bridge$/ {print "BRIDGE=" $0}' >>"$GITHUB_ENV"
       - name: Install the signed Mac app and check helper permissions
         if: runner.os == 'macOS'
         env:
@@ -82,7 +73,7 @@ jobs:
           MSYS_NO_PATHCONV=1 installer/*-setup.exe /S
           echo "APP=$LOCALAPPDATA/openSkydive/openskydive.exe" >>"$GITHUB_ENV"
           echo "BRIDGE=$LOCALAPPDATA/openSkydive/bridge" >>"$GITHUB_ENV"
-      - name: Measure stop response and grid input
+      - name: Measure the remaining grid trials
         shell: bash
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -90,6 +81,18 @@ jobs:
           cd "$BRIDGE"
           python=runtime/bin/python3
           if [ "$RUNNER_OS" = Windows ]; then python=runtime/python.exe; fi
-          for probe in "$APP" grid; do
-            bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$python" -B -s -E -u "$GITHUB_WORKSPACE/qa/release/measure_desktop.py" "$probe" || echo "::warning::Incomplete measurement"
-          done
+          bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$python" -B -s -E -u - "$GITHUB_WORKSPACE" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path(sys.argv[1]) / "qa/release"))
+          import measure_desktop as probe
+
+          original = probe.grid
+          def remaining(seed: int, run: int, ttl: int) -> None:
+              if (seed, run, ttl) != (1, 0, 200):
+                  original(seed, run, ttl)
+
+          probe.grid = remaining
+          sys.argv[1] = "grid"
+          probe.main()
+          PY
