@@ -6,15 +6,14 @@ from .agent_port import OnEvent
 from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
 from .code_loop import Cut, limited
 from .commands.aimed import Aimed
-from .controls import Control, controls
+from .controls import Control
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
-from .element_labels import result_text
+from .element_labels import result_text, tree_labels
 from .instant import MARKER_PRESSED, MARKER_SENT, InstantStep, not_done
 from .instant_agent import InstantAgent, WindowNotFound
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
-from .plan_steps import element_read_code
 
 # The driver assigns element numbers within one running app.
 _READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.$")
@@ -33,21 +32,19 @@ class AimedAgent(InstantAgent):
         return said
 
     async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep:
-        command, heard = step.aim
         self._authorize, self._control = authorize, None
         if await authorize.is_command_line(step.target.app, step.target.program or step.target.app):
             raise WindowNotFound("unsure")
-        seen = await self._look(step.code)
-        read_from = _READ_FROM.search(seen)
-        found = command.find(seen, heard["name"], command.kind(heard))
+        self._lookup = step
+        seen, found, read_from, words = await self._match()
         self._run_log.mark("instant_looked", found=found is not None)
-        if found is None or read_from is None:
+        if found is None or read_from is None or not words:
             raise WindowNotFound("unsure")
-        authorize.saw(seen)  # the words by which the gate judges the click
-        self._app = read_from[1]
+        authorize.saw(seen)
+        self._app, self._window, self._words = read_from[1], read_from[0], words
         self._control = found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
-        return self._click(step, command, found)
+        return self._click(step, step.aim[0], found)
 
     def _refused(self, step: InstantStep, why: str) -> str:
         message = super()._refused(step, why)
@@ -74,15 +71,21 @@ class AimedAgent(InstantAgent):
     async def _still_there(self) -> str | None:
         if (why := await self._still_in_front()) is not None:
             return why
-        now = await self._now()
+        _, now, read_from, words = await self._match()
+        if read_from is None or read_from[0] != self._window or words != self._words:
+            return Message("done.controlChanged", name=self._control.name)
         target = self._step.target
         if now != self._control or await self._authorize.is_command_line(target.app, target.program or target.app):
             return Message("done.controlChanged", name=self._control.name)
         return await self._still_in_front()
 
-    async def _now(self) -> Control | None:
-        seen = await self._look(element_read_code(self._app, self._control.number))
-        return next((one for one in controls(seen) if one.number == self._control.number), None)
+    async def _match(self) -> tuple[str, Control | None, re.Match[str] | None, list[str]]:
+        command, heard = self._lookup.aim
+        seen = await self._look(self._lookup.code)
+        read_from = _READ_FROM.search(seen)
+        found = command.find(seen, heard["name"], command.kind(heard))
+        words = tree_labels(seen).get(found.number, []) if found else []
+        return seen, found, read_from, words
 
     async def _look(self, code: str) -> str:
         while await self._authorize.may_look(code) is None:

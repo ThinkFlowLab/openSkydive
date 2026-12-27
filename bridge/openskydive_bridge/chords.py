@@ -49,6 +49,7 @@ RISKY_CHORDS = {chord: Message(f"shortcut.{does}") for chord, does in {
 _ORDER = ("super", "ctrl", "alt", "shift")
 # Terminal shortcuts such as Ctrl+C have separate checks in runs_commands.py.
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
+KEY_ALIASES = frozenset((*_MODIFIERS, *_NAVIGATION, *_KEY_NAMES, *_KEY_NAMES.values()))
 # Not asked about, but what follows needs a check first.
 MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s", "ctrl+l"})
 SAFE_CHORDS = frozenset(

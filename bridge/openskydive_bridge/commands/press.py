@@ -1,19 +1,20 @@
 import re
 
+from ..chords import KEY_ALIASES
 from ..controls import named
 from .aimed import KIND, NAME, Aimed
 
-_KEYS = frozenset((
-    "enter return escape esc tab space bar spacebar backspace delete del insert home end page up down left right arrow caps lock "
-    "print screen shift ctrl control alt option cmd command win windows fn key 回车 空格 退格 删除 上 下 左 右"
+_KEYS = KEY_ALIASES | frozenset((
+    "tab space bar spacebar insert page arrow caps lock "
+    "print screen fn key 回车 空格 退格 删除 上 下 左 右"
 ).split())
 _CLICKED = ("click", "点")  # what no key can be
 
 
 def _means_a_key(heard: re.Match[str]) -> bool:
-    keys = re.split(r"[\s+]+", heard["name"].removesuffix("键"))
+    keys = re.split(r"[\s+-]+", heard["name"].removesuffix("键"))
     return not heard.string.startswith(_CLICKED) and heard["kind"] is None and all(
-        key in _KEYS or len(key) == 1 or re.fullmatch(r"f\d+", key) for key in keys)
+        key in _KEYS or len(key) <= 1 or re.fullmatch(r"f\d+", key) for key in keys)
 
 
 COMMANDS = (

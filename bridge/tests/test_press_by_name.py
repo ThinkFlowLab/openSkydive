@@ -52,6 +52,7 @@ def test_what_is_heard_as_a_control_to_press(words, name, kind):
 
 
 @pytest.mark.parametrize("words", (
+    "press Meta+q", "press Opt+F4", "press Super+W", "press PageDown", "press PageUp", "press Ctrl-S", "press Ctrl++",
     "click", "click here", "click it", "click this", "点击这里", "press enter", "press escape", "press the enter key", "press ctrl+s",
     "press command k", "press delete", "press page up", "按回车", "按回车键", "按下空格键", "press a", "click save?", "点击保存？",
     "don't click save", "do not press ok", "click the second button", "click the last link", "别点击保存", "where do I click save",
@@ -212,6 +213,27 @@ async def test_a_button_that_changed_while_the_question_was_open_is_not_pressed(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name, before, after", (
+    ("Delete draft", ("5 button Delete draft", "6 button (disabled) Delete draft"), ("5 button Delete draft", "6 button Delete draft")),
+    ("Gift", ("4 button Gift",), ("4 button Gift, Control value: $30",)),
+    ("Book", ("4 button Book, Control value: $20",), ("4 button Book, Control value: $50",)),
+))
+async def test_approval_requires_the_same_unique_control_and_words(name, before, after):
+    desktop = Shop(*before, then={2: after})
+    summary, _, model = await said(f"click {name}", desktop, allow=True if name != "Gift" else None)
+    assert summary == f"Not run: “{name}” changed before it was pressed." and desktop.pressed == [] and model == []
+
+
+@pytest.mark.asyncio
+async def test_a_replacement_app_with_the_same_button_gets_no_click():
+    desktop = Shop(*SAVE)
+    answer = desktop._answer
+    desktop._answer = lambda code: answer(code).replace("instance:A:1", "instance:B:2") if len(desktop.codes) == 2 else answer(code)
+    assert (await said("click save", desktop))[0] == "Not run: “Save” changed before it was pressed."
+    assert desktop.pressed == []
+
+
+@pytest.mark.asyncio
 async def test_a_window_that_is_no_longer_in_front_gets_no_press():
     desktop, looks = Shop(*SAVE), iter([FRONT, Target("Shop", 8, "Shop", visible_count=1)])
     summary, _, _ = await said("click save", desktop, front=lambda: next(looks))
@@ -313,7 +335,7 @@ async def test_the_click_goes_to_the_program_that_was_read_and_is_quick_where_th
     monkeypatch.setattr(aimed_agent, "unseen_click", lambda: 'observe="none"')
     desktop = Shop(*SAVE)
     assert (await said("click save", desktop))[0] == "Pressed “Save”."
-    assert desktop.codes[1:] == ['computer.app("instance:A:1").element(4).read()',
+    assert desktop.codes[1:] == [desktop.codes[0],
                                  'computer.app("instance:A:1").element(4).click(observe="none")\n'
                                  'print("INSTANT_PRESSED")\nprint("INSTANT_SENT")']
 
@@ -516,7 +538,7 @@ async def test_private_mode_during_control_read_stops_the_click():
     call = desktop.call
 
     async def turn_private(title: str, code: str) -> Mapping[str, object]:
-        if ".element(4).read()" in code:
+        if len(desktop.codes) == 1 and code == desktop.codes[0]:
             await session.handle(Command("private_mode", {"on": True}))
         return await call(title, code)
 
