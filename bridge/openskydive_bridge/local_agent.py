@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import ParamSpec, TypeVar
 
 from .agent_port import Authorize, OnEvent
+from .commands.media import Media, MediaError, Request
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
 from .commands.websites import Page
 from .driver import plain_failure
@@ -150,3 +151,27 @@ class BrowserAgent(LocalAgent):
         except OSError as error:
             raise AgentFailed(Message("failed.instantFailed", title=page.title)) from error
         raise AgentFailed(Message("failed.instantFailed", title=page.title))
+
+
+class MediaAgent(LocalAgent):
+    def __init__(self, request: Request, player: Media, allowed: Callable[[], bool], mode: str) -> None:
+        self._request, self._player, self._allowed, self._mode = request, player, allowed, mode
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        request = self._request
+        if self._mode == "guide":
+            return request.title
+        if self._mode == "dry":
+            dry = Message("done.dryRun", title=request.title)
+            return dry.worded(f"预览完成：{request.title}（未执行）。") if request.chinese else dry
+        if (note := await authorize(str(request.title), "")) is not None:
+            return note
+        if not self._allowed():
+            return Message("done.interrupted")
+        on_event("acted", {})
+        try:
+            if await asyncio.to_thread(self._player.ask, request.wish, self._allowed):
+                return request.result
+        except MediaError as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=request.title)) from error
+        raise AgentFailed(Message("failed.instantFailed", title=request.title))

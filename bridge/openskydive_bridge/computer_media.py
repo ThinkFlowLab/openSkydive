@@ -1,0 +1,123 @@
+"""Address the current media player on Windows or an unambiguous MPRIS player on Linux."""
+
+import re
+import shutil
+import subprocess
+import time
+from collections.abc import Callable
+from os import environ
+from pathlib import Path
+
+from .commands.media import Media, MediaError, Wish
+
+TAKES_WITHIN_S = 2.0
+MAX_PLAYERS = 4
+
+
+def asked(*command: str) -> str:
+    try:
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=10 if command[0].endswith("powershell.exe") else 2, check=True,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as error:
+        raise MediaError(f"{command[0]}: {type(error).__name__}") from error
+    return done.stdout.strip()
+
+
+def settled(look: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + TAKES_WITHIN_S
+    while not look():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.0625)
+    return True
+
+
+_PLAYER = "org.mpris.MediaPlayer2"
+_STATE = {"play": "Playing", "pause": "Paused"}
+_METHOD = {"play": "Play", "pause": "Pause", "next": "Next", "previous": "Previous"}
+
+
+def _those(states: dict[str, str], wanted: str) -> list[str]:
+    return [name for name, state in states.items() if state == wanted]
+
+
+class LinuxMedia:
+    """dbus-send, which is part of D-Bus itself."""
+
+    def ask(self, wish: Wish, allowed: Callable[[], bool]) -> bool:
+        players = self._players()
+        if len(players) > MAX_PLAYERS:
+            return False
+        states = {name: self._read(name, "PlaybackStatus") for name in players}
+        if set(states.values()) - {"Playing", "Paused", "Stopped"}:
+            return False
+        playing = _those(states, "Playing")
+        likely = playing or _those(states, "Paused") or list(states)
+        if len(likely) != 1:
+            return False
+        return self._request(likely[0], states[likely[0]], wish, allowed)
+
+    def _request(self, name: str, state: str, wish: Wish, allowed: Callable[[], bool]) -> bool:
+        if wish in ("next", "previous") and self._read(name, f"CanGo{_METHOD[wish]}") != "true":
+            return False
+        if not allowed():
+            return False
+        if state == _STATE.get(wish) or (wish == "pause" and state == "Stopped"):
+            return True
+        self._send(name, "/org/mpris/MediaPlayer2", f"{_PLAYER}.Player.{_METHOD[wish]}")
+        return wish not in _STATE or settled(lambda: self._read(name, "PlaybackStatus") == _STATE[wish])
+
+    def _players(self) -> list[str]:
+        listed = self._send("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames")
+        return re.findall(rf"(?<!\S){re.escape(_PLAYER)}\.[\w.-]+(?=\s|$)", listed)
+
+    def _read(self, name: str, what: str) -> str:
+        said = self._send(name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties.Get", f"string:{_PLAYER}.Player", f"string:{what}")
+        return said.split()[-1] if said else ""
+
+    @staticmethod
+    def _send(name: str, path: str, *words: str) -> str:
+        return asked("dbus-send", "--session", "--print-reply=literal", "--reply-timeout=2000", f"--dest={name}", path, *words)
+
+
+_ASK_WINDOWS = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$managers = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+function Wait-Answer($operation, $type) {
+  $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation))
+  if (-not $task.Wait(3000)) { throw 'no answer' }
+  $task.Result
+}
+$player = (Wait-Answer ($managers::RequestAsync()) $managers).GetCurrentSession()
+if ($null -eq $player) { 'none'; exit }
+if ($wanted -and [string]$player.GetPlaybackInfo().PlaybackStatus -eq $wanted) { 'yes'; exit }
+if (-not (Wait-Answer ($player.$method()) ([bool]))) { 'no'; exit }
+$tries = 0
+while ($wanted -and [string]$player.GetPlaybackInfo().PlaybackStatus -ne $wanted) {
+  if (++$tries -gt 40) { 'no'; exit }
+  Start-Sleep -Milliseconds 50
+}
+'yes'
+"""
+_WINDOWS_METHOD = {"play": "TryPlayAsync", "pause": "TryPauseAsync", "next": "TrySkipNextAsync", "previous": "TrySkipPreviousAsync"}
+
+
+class WindowsMedia:
+    def ask(self, wish: Wish, allowed: Callable[[], bool]) -> bool:
+        powershell = Path(environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        script = f"$method = '{_WINDOWS_METHOD[wish]}'; $wanted = '{_STATE.get(wish, '')}'\n{_ASK_WINDOWS}"
+        return allowed() and asked(str(powershell), "-NoProfile", "-NonInteractive", "-Command", script) == "yes"
+
+
+def computer_media(platform: str) -> Media | None:
+    match platform:
+        case "win32":
+            return WindowsMedia()
+        case "linux" if shutil.which("dbus-send"):
+            return LinuxMedia()
+        case _:
+            return None

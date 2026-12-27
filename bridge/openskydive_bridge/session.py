@@ -39,8 +39,9 @@ from . import commands, instant as instant_mod, live_openai, voice_screen, weath
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
+from .commands.media import Media
 from .commands.sound import Level, NoSound, Sound
-from .local_agent import BrowserAgent, CommandPreview, LocalAgent, SoundAgent
+from .local_agent import BrowserAgent, CommandPreview, LocalAgent, MediaAgent, SoundAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -291,6 +292,7 @@ class Session:
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
         self._answers = instant
+        self._player: Media | None = None
         self._open_page: Callable[[str], bool] | None = None
         self._weather: weather.Weather | None = None
         self._output: Callable[[], Sound] | None = None
@@ -430,7 +432,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website):
+        for attempt in (self._answered, self._sound_changed, self._website, self._playback):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -463,6 +465,23 @@ class Session:
         self._last_without_model = self._last_answered = command.task
         await self._run_local(command, LocalAgent(deliver))
         return True
+
+    def use_media(self, player: Media | None) -> None:
+        if self._answers:
+            self._player = player
+
+    async def _playback(self, command: Command) -> bool:
+        if self._player is None or not self._local_change_allowed() or self._follows_the_model(command):
+            return False
+        request = instant_mod.media_request(command.text, _language_name(command))
+        if request is None:
+            return False
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, MediaAgent(request, self._player, self._media_allowed, self._mode))
+        return True
+
+    def _media_allowed(self) -> bool:
+        return self._local_change_allowed() and self._arbiter.free
 
     def use_browser(self, opener: Callable[[str], bool]) -> None:
         if self._answers:

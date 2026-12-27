@@ -6421,10 +6421,38 @@ data-chip: Expand · K1
 + title: Turn the sound on
 + Turn the sound on
 
-## step.openSite
+## step.musicPlay
 (as before, but)
 - title: Turn the sound on
 - Turn the sound on
++ title: Play the music
++ Play the music
+
+## step.musicPause
+(as before, but)
+- title: Play the music
+- Play the music
++ title: Pause the music
++ Pause the music
+
+## step.musicNext
+(as before, but)
+- title: Pause the music
+- Pause the music
++ title: Next song
++ Next song
+
+## step.musicPrevious
+(as before, but)
+- title: Next song
+- Next song
++ title: Previous song
++ Previous song
+
+## step.openSite
+(as before, but)
+- title: Previous song
+- Previous song
 + title: Open a website
 + Open a website
 
@@ -6936,9 +6964,29 @@ data-chip: Collapse · K1
 - Today is Sunday, E1.
 + E1.
 
-## done.siteOpened
+## done.musicPlay
 (as before, but)
 - E1.
++ The music is playing.
+
+## done.musicPause
+(as before, but)
+- The music is playing.
++ The music is paused.
+
+## done.musicNext
+(as before, but)
+- The music is paused.
++ Requested the next song.
+
+## done.musicPrevious
+(as before, but)
+- Requested the next song.
++ Requested the previous song.
+
+## done.siteOpened
+(as before, but)
+- Requested the previous song.
 + Opening E1 in your browser.
 
 ## done.siteSearched

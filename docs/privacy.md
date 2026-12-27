@@ -155,6 +155,12 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Media players
+
+Windows uses the current system media session through Windows PowerShell. Linux lists media players on the local
+session bus and reads their playback status. The command can ask a player to start, pause or skip a track. The player
+may contact its streaming service. The command does not send song names to a model.
+
 ## Websites and searches
 
 In Act mode, a local website command sends the address to your default browser. The browser contacts the requested site.

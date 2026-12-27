@@ -316,6 +316,9 @@ If MET Norway times out, the app reports that the forecast is unavailable.
 The normal model settings apply when the service is off or the city is outside the clock's list of 22 cities.
 They also apply in Background or Private mode, when sharing one app or when every step requires confirmation.
 
+On Windows and Linux, try `pause the music`, `play music`, `next song` or `previous song`. Windows uses the current media session. Linux checks up to four MPRIS players and gives priority to the one playing. A tie stops the command.
+Play and pause check playback status. Next and previous report that the player received the request. Use a separate task after a model reply.
+
 Use `open GitHub`, `open example.org` or `search YouTube for night trains` to open the default browser. The browser sends the search words to the named site. A request to search the web uses Google. Search words keep their capitalization. Say `search Google for trains` to search directly. The planner receives requests such as `Google trains` because Google also names apps and services.
 In Background or Private mode, with one shared app or with confirmation required for every step, the local command does not open the browser. Guide and Dry run leave the browser unchanged.
 

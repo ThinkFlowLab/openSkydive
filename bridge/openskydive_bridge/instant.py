@@ -30,6 +30,7 @@ from . import code_check, commands, driver_patches, x11
 from .chords import RISKY_CHORDS, normalize_chord
 from .commands.aimed import Aimed
 from .commands.shortcut import Shortcut, Way, Wheel, chord_of, shown_keys
+from .commands.media import Request, request
 from .commands.websites import Page, destination
 from .commands.sound import Change
 from .driver_options import background_input
@@ -429,6 +430,11 @@ def unavailable_answer(first: Message, text: str, language: str | None) -> Messa
     else:
         message, chinese = Message("done.timeUnavailable"), "无法重新查询时间。"
     return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
+
+
+def media_request(text: str, language: str | None) -> Request | None:
+    said = whole_command(text)
+    return request(said, _speaks_chinese(language, bool(_CJK.search(text)))) if said else None
 
 
 def website(text: str, language: str | None) -> Page | None:
