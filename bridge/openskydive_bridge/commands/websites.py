@@ -68,15 +68,13 @@ _MORE = "|".join((
     r"\b(?:first|top) (?:one|result|video|link|hit|item)\b", r"\b(?:this|these|selected|selection|clipboard|copied|on (?:the|my) screen)\b",
     "然后|接着|随后|并且|第[一二三1-3][个条]|这|那[个首些]|选中|剪贴板|屏幕", "(?:并|再|[,;。、])\\s*(?:打开|播放|点|发|复制|下载|保存|告诉|总结|翻译|买|放|看|把)",
 ))
-_BROWSER = re.compile(
-    r"\b(?:incognito|inprivate|private(?:ly)?|guest mode|without (?:saving|recording)|no history|new (?:tab|window)|browser|"
-    r"chrome|chromium|safari|firefox|edge|brave|opera|vivaldi|arc|tor)\b|隐身|无痕|私密|隐私|浏览器|新窗口|新标签|历史|访客|不.{0,3}记录",
-    re.IGNORECASE | re.ASCII,
-)
 _DIRECTION = re.compile(
-    r"[,;。、]|[.!?]\s|\b(?:my|our|me|no|hide|keep|remove|redact|mask|protect|strip|filter|anonym\w*|tracking|"
-    r"history|privacy|confidential\w*|tab|window|engine|using|via|duck ?duck ?go|startpage|ecosia|yandex|perplexity)\b|"
-    r"不|勿|匿名|隐藏|删|去除|屏蔽|过滤|脱敏|保密|我的|跟踪|追踪|窗口|改用|换用",
+    r"[,;。、]|[.!?]\s|\b(?:my|our|me|no|hide|keep|remove|redact|mask|protect|strip|filter|tracking|history|privacy|"
+    r"incognito|inprivate|private(?:ly)?|guest|anonym\w*|confidential\w*|discreet\w*|secret\w*|stealth\w*|"
+    r"off[ -]the[ -]record|under the radar|tab|window|engine|mode|profile|session|using|via|browser|"
+    r"chrome|chromium|safari|firefox|edge|brave|opera|vivaldi|arc|tor|duck ?duck ?go|startpage|ecosia|yandex|perplexity)\b|"
+    r"不|勿|匿名|隐藏|删|去除|屏蔽|过滤|脱敏|保密|我的|跟踪|追踪|窗口|改用|换用|模式|会话|游客|悄悄|秘密|"
+    r"隐身|无痕|记录|日志|缓存|私密|隐私|浏览器|新标签|历史|访客",
     re.IGNORECASE | re.ASCII,
 )
 _PRODUCTS = r"(?!(?:maps?|mail|docs|sheets|slides|drive|calendar|translate|photos|chrome|meet|earth|play|keep|forms|classroom|home|地图|日历)\b)"
@@ -131,7 +129,7 @@ class Page:
 
 def _search_words(heard: re.Match[str]) -> str | None:
     query = re.sub(r" for me$", "", _group(heard, "query").rstrip("?!"), flags=re.IGNORECASE)
-    if not query.strip() or _BROWSER.search(query) or _DIRECTION.search(query) or query.casefold() in {"it", "that", "those", "them", "him", "her"}:
+    if not query.strip() or _DIRECTION.search(query) or query.casefold() in {"it", "that", "those", "them", "him", "her"}:
         return None
     return query
 
