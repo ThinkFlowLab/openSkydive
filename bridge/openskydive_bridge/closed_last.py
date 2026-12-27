@@ -6,7 +6,8 @@ it is told so, once, and answers again: it does what is missing or says what is 
 
 Gone is one rule for every app: the driver saw the window end, or after the action finds it no longer among the app's
 windows. The second is all there is for an app that hides its window when it is closed, as Windows' Store apps do
-(Calculator); how far the hiding is by then decides which of two ways the driver says it.
+(Calculator); how far the hiding is by then decides which of two ways the driver says it. It may say
+so too when Windows failed to list the windows, so the note claims no more than that the window cannot be found.
 
 A task that only closes a window ends the same way and is done. Those are left alone: the user's words are an order to close
 (``close_app.asked``) an app that this task met, or in the whole task no window was opened and nothing was typed. By the words
@@ -21,9 +22,9 @@ from .element_labels import result_text
 
 # For the model that runs the task, in English as its other notes. It names no app: nothing new leaves the computer.
 CLOSED_LAST = (
-    "Before you finish: the window of your last action has closed or is no longer shown, and you have looked at nothing "
-    "since. Your answer cannot rest on what that window showed before. Compare what the user asked for with what your actions "
-    "really did. If something is missing, do it now, or say plainly that it is not done. If the user only wanted a window "
+    "Before you finish: the window of your last action has closed or can no longer be found, and you have looked at "
+    "nothing since. Your answer cannot rest on what that window showed before. Compare what the user asked for with what "
+    "your actions really did. If something is missing, do it now, or say plainly that it is not done. If the user only wanted a window "
     "closed or hidden, or everything was done before that, open nothing again: just give your answer.")
 
 # Whole lines of the driver's: an element's text stands behind its number and in quotes.
