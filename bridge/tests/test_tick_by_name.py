@@ -343,3 +343,17 @@ async def test_another_role_with_the_same_number_blocks_a_click(role: str) -> No
 async def test_a_heading_can_supply_a_second_description_for_one_row(line: str) -> None:
     desktop = Shop(line)
     assert not (await said("click Bills", desktop))[2] and desktop.pressed == [4]
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caption", ["Bills", "Link", "Text", "Button", "Text only"])
+@pytest.mark.parametrize("extra", [(), ("Elements [alert]: 27–33",)])
+async def test_real_group_captions_can_also_be_role_names(caption: str, extra: tuple[str, ...]) -> None:
+    desktop = Shop("Elements [button]:", f"\t4 {caption}", "\t5 Help", "\t6 Stuff", *extra)
+    assert not (await said("click Help", desktop))[2] and desktop.pressed == [5]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("span", ["4–9", "2–4", "3–5", "1–2, 4–5"])
+async def test_an_overlapping_range_prevents_a_conflicting_click(span: str) -> None:
+    desktop = Shop("Elements [button]:", "\t4 Bills", "\t5 Help", "\t6 Stuff", f"Elements [alert]: {span}")
+    assert (await said("click Bills", desktop))[2] and not desktop.pressed

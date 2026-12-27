@@ -3,6 +3,8 @@
 import json
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 
@@ -127,17 +129,18 @@ def _name(rest: str) -> str:
 
 def _single_rows(tree: str, numbers: set[int]) -> set[int]:
     """A heading can supply an extra role for one row. Separate rows must agree."""
-    seen: set[int] = set()
+    counts: Counter[int] = Counter()
+    spans = []
     for line in tree.splitlines():
         content = line.lstrip("+~ \t")
-        if alike_on(content):
-            return set()
-        for item in elements_on(content):
-            if item.number in seen:
-                numbers.discard(item.number)
-            elif item.number in numbers:
-                seen.add(item.number)
-    return numbers & seen
+        if group := alike_on(content):
+            spans.extend(group.spans)
+        else:
+            counts.update(item.number for item in elements_on(content) if item.number in numbers)
+    # Count overlapping ranges without expanding thousands of element numbers per line.
+    starts = sorted(first for first, _ in spans)
+    ends = sorted(last for _, last in spans)
+    return {n for n, count in counts.items() if count == 1 and bisect_right(starts, n) == bisect_left(ends, n)}
 
 
 def _reported(number: int, labels: list[str], single: bool) -> Control | None:
@@ -147,9 +150,8 @@ def _reported(number: int, labels: list[str], single: bool) -> Control | None:
         if row is None:
             return None
         rows.append(row)
-    if any(row.kind in PRESSED for row in rows):
-        reports = {row for row in rows if not single or row.kind != "other"}
-        return reports.pop() if len(reports) == 1 else None
+    if not single and len(set(rows)) > 1 and any(row.kind in PRESSED for row in rows):
+        return None
     return min(rows, key=lambda row: row.kind == "other", default=None)
 
 
@@ -161,7 +163,7 @@ def controls(tree: str) -> Iterator[Control]:
             return
     result = []
     labels = tree_labels(tree)
-    multiple = {number for number, lines in labels.items() if len(lines) > 1}
+    multiple = {number for number, lines in labels.items() if lines[1:]}
     single = _single_rows(tree, multiple) if multiple else set()
     for number, lines in labels.items():
         row = _reported(number, lines, number in single)
