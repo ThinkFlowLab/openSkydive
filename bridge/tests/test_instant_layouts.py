@@ -38,7 +38,7 @@ def test_layout_probe_restores_the_original_even_if_chrome_switches_layout(monke
     monkeypatch.setattr(instant_layouts.sys, "platform", "darwin")
     monkeypatch.setattr(instant_layouts.os, "environ", {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"})
     app = Mock(env={})
-    row = {"words": "go back", "mode": "act", "seconds": 0.1, "faults": [], "said": "Done"}
+    row = {"words": "go back", "keyboard_in": "", "mode": "act", "seconds": 0.1, "faults": [], "said": "Done"}
     app.say.side_effect = [row] * 20 + [{**row, "faults": ["wrong tab"] if failed else []}]
     session = Mock(return_value=app)
     monkeypatch.setattr(instant_layouts, "Session", session)
