@@ -451,6 +451,7 @@ def test_private_shortcut_without_title_needs_one_visible_window():
     for count in (None, 0, 2):
         assert private_keys(tree, Target("Google Chrome", 7, visible_count=count), "zoom in") == []
     target = Target("Google Chrome", 7, visible_count=1)
+    assert private_keys(tree, target, "zoom in") == [("cmd+=", 2)]
     assert private_keys(tree + '\nWindow 3: "Other"; window=3', target, "zoom in") == []
 
 
