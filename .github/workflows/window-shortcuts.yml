@@ -13,6 +13,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: Copy-Item qa\live\shortcut_guard.patch scripts\computer-use-patches\0087-window-shortcut-trial.patch
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
       - run: git -C "$env:RUNNER_TEMP\computer-use" apply "$env:GITHUB_WORKSPACE\qa\live\window_shortcuts.patch"
       - run: bridge\.venv\Scripts\python.exe "$env:RUNNER_TEMP\computer-use\tests\manual\windows_keyboard_handoff.py" "$env:RUNNER_TEMP\key-handoff" --shortcuts
+      - name: Check existing Chrome shortcut and paste behavior
+        if: always() && !cancelled()
+        run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome

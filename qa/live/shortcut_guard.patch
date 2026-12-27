@@ -1,0 +1,68 @@
+What: With projected Ctrl, a test window received Ctrl+X in three overlapping typing cases and a plain
+  key in three delayed delivery cases. Refuse asynchronous shortcuts before changing the keyboard state.
+Default behaviour changed: the driver refuses a shortcut that would require posting a key with temporary
+  modifiers. Commands with a direct menu binding and approved foreground input retain their existing paths.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (no Windows directed keyboard)
+Upstream: TODO
+Remove when: the driver delivers modifiers and their key together or refuses the shortcut.
+Test: windows_keyboard_handoff.py --shortcuts
+
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 1cd31b4..62f237e 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -29,5 +29,4 @@ namespace ComputerUse.Windows
+         bool localEntry, skipBorrow;
+         readonly bool accelerator;
+-        internal bool AcceleratorPosted { get; private set; }
+         internal string ModifierDelivery { get; private set; }
+         Native.POINT start;
+@@ -559,10 +558,6 @@ namespace ComputerUse.Windows
+             uint message = release ? up : down;
+             int bits = release ? data | unchecked((int)0xc0000000) : data;
+-            if (!release && modifiers != 0)
+-            {
+-                ModifierDelivery = "SetKeyboardState";
+-                AcceleratorPosted = accelerator && !Pasting;
+-            }
+-            if (!queued && !AcceleratorPosted)
++            if (!release && modifiers != 0) ModifierDelivery = "SetKeyboardState";
++            if (!queued)
+                 Emit(original, message, value, new IntPtr(bits), timeout);
+             else if (!PostMessage(original.Handle, message, new IntPtr(value), new IntPtr(bits)))
+@@ -572,13 +567,4 @@ namespace ComputerUse.Windows
+                 throw new DirectedNotSent("input_unavailable", "the original key queue rejected the message (Win32 " + error + ")");
+             }
+-            else if (AcceleratorPosted)
+-            {
+-                // TranslateAccelerator runs in the application's message
+-                // loop. Keep the projected modifiers across a pump turn.
+-                // A returned WM_NULL does not prove command consumption.
+-                int wait = Math.Min(timeout, release ? 12 : 38);
+-                if (wait > 0) Thread.Sleep(wait);
+-                Responsive(original, Math.Min(30, timeout - wait));
+-            }
+         }
+
+@@ -878,4 +864,8 @@ namespace ComputerUse.Windows
+             if (key)
+             {
++                // A posted key can outlive its modifiers, and concurrent typing can inherit them.
++                if (first && accelerator && modifiers != 0 && !Pasting)
++                    throw new DirectedNotSent("input_unavailable",
++                        "this window cannot receive the shortcut as one unit. The shortcut was not sent. Use its menu or button.");
+                 if (Document && first) activation.Check();
+                 if (first && queued)
+diff --git a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
+index 26f0b2e..399da74 100644
+--- a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
++++ b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
+@@ -212,5 +212,5 @@ namespace ComputerUse.Windows
+                 if (cleanup != null && id == lastId) throw cleanup;
+                 if (op == "press" && pair.ModifierDelivery != null)
+-                    return Wire.Obj("modifierDelivery", pair.ModifierDelivery, "posted", pair.AcceleratorPosted);
++                    return Wire.Obj("modifierDelivery", pair.ModifierDelivery, "posted", false);
+                 if (pair.PostedPoint) return Wire.Obj("point", true);
+                 return true;
