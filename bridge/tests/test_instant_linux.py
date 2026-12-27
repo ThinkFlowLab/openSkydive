@@ -39,7 +39,8 @@ class LinuxApp:
     def __init__(self, titles: list[str] | None, after: list[str] | None, refusals: int):
         self._titles, self._after, self._refusals, self.sent = titles, after, refusals, []
 
-    def read(self, *, view: str) -> SimpleNamespace:
+    def read(self, *, view: str, full: bool) -> SimpleNamespace:
+        assert view == "tree" and full
         if self._titles is None:
             raise RuntimeError("Application selector has no unique match")
         return SimpleNamespace(text=tree_of(self._titles) + "\nTree: not expanded.")
@@ -218,7 +219,8 @@ def test_linux_scroll_never_sends_form_control_keys(words: str) -> None:
                                  "Reported input window: 2", "Reported input window: outside this observation (observed focus)"])
 def test_linux_refuses_incomplete_or_contradictory_window_lists(gap: str) -> None:
     class Incomplete(LinuxApp):
-        def read(self, *, view: str) -> SimpleNamespace:
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            assert view == "tree" and full
             return SimpleNamespace(text=tree_of([HI, OTHER]) + "\n" + gap)
     app = Incomplete([HI, OTHER], [OTHER], 0)
     assert ABORT_PREFIX + "incomplete" in run("close this tab", app)
@@ -239,7 +241,8 @@ def test_linux_checks_the_class_again_after_approval(program: str | None) -> Non
 ])
 def test_another_window_cannot_receive_a_close(heading: str, outcome: str) -> None:
     class Headings(LinuxApp):
-        def read(self, *, view: str) -> SimpleNamespace:
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            assert view == "tree" and full
             title = json.dumps(HI)
             return SimpleNamespace(text=f"Window 0: {heading}; window=0\nWindow 1: {title} (not expanded); window=1")
     app = Headings([HI, HI], [], 0)
