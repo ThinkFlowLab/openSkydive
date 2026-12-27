@@ -102,3 +102,9 @@ def test_guide_uses_the_same_menu_as_the_command(words: str, item: str) -> None:
     step = build_step(match(words), target=target, scope=EveryApp(), platform="darwin")
     assert "History" in str(step.guide_summary) and item in str(step.guide_summary)
     assert str(step.sent_summary) in ("Menu command sent.", "已发送菜单命令。")
+
+
+def test_safari_keeps_its_own_shortcut() -> None:
+    target = Target("Safari", 7, "Docs", visible_count=1)
+    step = build_step(match("go back"), target=target, scope=EveryApp(), platform="darwin")
+    assert step is not None and "Cmd+[" in str(step.guide_summary)
