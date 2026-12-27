@@ -1,0 +1,18 @@
+name: window-shortcuts
+on:
+  push:
+    branches: [codex/window-shortcuts]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+      - run: git -C "$env:RUNNER_TEMP\computer-use" apply "$env:GITHUB_WORKSPACE\qa\live\window_shortcuts.patch"
+      - run: bridge\.venv\Scripts\python.exe "$env:RUNNER_TEMP\computer-use\tests\manual\windows_keyboard_handoff.py" "$env:RUNNER_TEMP\key-handoff" --shortcuts
