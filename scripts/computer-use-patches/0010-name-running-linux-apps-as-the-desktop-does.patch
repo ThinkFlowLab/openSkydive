@@ -3,18 +3,19 @@ What: Linux users can select a running app by the name in its desktop entry. The
   and window correspond to the entry. The driver retains the translated and original names.
   An accessibility service can report a different name from X11 for the same running process. For example, the
   accessible name Brave can hide the class Brave-browser. Retain the exact class shared by all windows of a
-  process with a known start time. A shared class across two running apps leaves the selector ambiguous.
+  process with a known start time. Refuse a name if another running app reports the same X11 key.
+  This includes processes with several window classes and can also block a matching X11 instance name.
   The MCP server receives the desktop locale variables. On a Chinese Ubuntu 24.04 desktop, the language pack
   supplied translations for 98 of 158 entries.
 Default behaviour changed: Linux running apps can match these additional names in computer.app and list_apps.
   The driver keeps the existing process identity. It assigns no installed path or identifier based on a class.
   Applications launched through the server inherit the locale. Explicit McpConfig.env settings take precedence.
-Systems: Linux. Applied on all three.
+Systems: Linux. The shared SDK checks for Linux before comparing X11 keys. Applied on all three.
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 0002-0009)
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned driver preserves both Linux names and passes the desktop locale.
-Test: tests/unit_tests/test_linux_running_app_names.py passed 24 cases. Three failed without the class check.
+Test: tests/unit_tests/test_linux_running_app_names.py passed 31 cases. Seven reproduced the mixed-class collision.
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
 index 9313b2c..4ee8536 100644
@@ -39,6 +40,31 @@ index 9313b2c..4ee8536 100644
          # Runtime knobs such as COMPUTER_USE_EXEC_TIMEOUT_MS configure the server
          # process itself, but stdio's default environment only carries OS basics,
          # so an exported knob would never reach the server. Explicit config.env
+diff --git a/computer_use_engine/native/query/directory.py b/computer_use_engine/native/query/directory.py
+index 31a80f6..54330ab 100644
+--- a/computer_use_engine/native/query/directory.py
++++ b/computer_use_engine/native/query/directory.py
+@@ -12,6 +12,7 @@ from enum import Enum
+ from computer_use.errors import ComputerUseError
+ from computer_use.native.contracts import Binding
+
++REVISION = 1  # Linux app names must agree with the X11 keys of other running apps.
+ WINDOWS_APPLICATION_LOOKUP = "nativeWindowsApplicationLookup"
+
+
+@@ -125,6 +126,12 @@ def select_application(directory, selector, *, allow_catalogue_lookup=False):
+             if any(value.casefold() == name for value in [item["displayName"], *item.get("aliases", [])]):
+                 matches.append(item)
+     active = [item for item in matches if item["isRunning"]]
++    if directory.get("platform") == "linux" and len(active) == 1:
++        # A browser with web apps can report a class that is not an alias of the whole process.
++        key = "x11.wm-class:" + name
++        if any(item["isRunning"] and item["id"] != active[0]["id"]
++               and any(value.casefold() == key for value in item.get("matchKeys", ())) for item in entries):
++            _refuse("ambiguous_target", "Another running application reports this X11 class.", "application")
+     matches = active or matches
+     if directory["stopReasons"]:
+         if allow_catalogue_lookup and not matches:
 diff --git a/os_adapter/linux/src/computer_use_linux/__main__.py b/os_adapter/linux/src/computer_use_linux/__main__.py
 index adeabbd..8ec0239 100644
 --- a/os_adapter/linux/src/computer_use_linux/__main__.py
@@ -243,10 +269,10 @@ index 268e4f6..6eba6dd 100644
      def validate(self, ctx=None):
 diff --git a/tests/unit_tests/test_linux_running_app_names.py b/tests/unit_tests/test_linux_running_app_names.py
 new file mode 100644
-index 0000000..780ebe5
+index 0000000..68ae1c1
 --- /dev/null
 +++ b/tests/unit_tests/test_linux_running_app_names.py
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,268 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""On Linux a running application also has the names of the installed entry whose program it runs."""
@@ -494,3 +520,24 @@ index 0000000..780ebe5
 +def test_a_class_matching_the_app_name_adds_no_alias(monkeypatch):
 +    directory = accessible_directory(monkeypatch, {7: "Editor"}, [window(7, "Editor", "Editor")])
 +    assert "aliases" not in select_application(directory, "Editor")
++
++
++@pytest.mark.parametrize("second", ["Editor", "Editor-dev", "EDITOR-dev"])
++@pytest.mark.parametrize("first", ["Editor-dev", "editor-DEV"])
++def test_a_mixed_process_can_make_another_apps_window_class_ambiguous(monkeypatch, second, first):
++    windows = [
++        window(7, first, first), window(7, "Web App", "Web App"), window(8, "Editor-dev", "Editor-dev"),
++    ]
++    directory = accessible_directory(monkeypatch, {7: "Work", 8: second}, windows)
++    with pytest.raises(ComputerUseError) as raised:
++        select_application(directory, "Editor-dev")
++    assert raised.value.code == "ambiguous_target"
++    assert select_application(directory, "Work")["displayName"] == "Work"
++
++
++def test_another_apps_name_must_not_steal_a_class_from_a_mixed_process(monkeypatch):
++    windows = [window(7, "Editor-dev", "Editor-dev"), window(7, "Web App", "Web App"), window(8, "Other", "Other")]
++    directory = accessible_directory(monkeypatch, {7: "Work", 8: "Editor-dev"}, windows)
++    with pytest.raises(ComputerUseError) as raised:
++        select_application(directory, "Editor-dev")
++    assert raised.value.code == "ambiguous_target"
