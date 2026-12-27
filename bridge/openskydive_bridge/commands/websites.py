@@ -59,14 +59,14 @@ _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _ADDRESS = rf"(?!{_APPS}/?$)(?:{_LABEL}\.)+(?:{'|'.join(ENDINGS)})"
 
 # A second wish, something on the screen or a browser by name: the agent hears the whole sentence.
-_VERB = ("open|play|click|press|tap|send|copy|paste|download|save|email|write|type|tell|show|give|read|find|make|create|add|buy|order|book|post|share|print|"
+_VERB = ("open|play|click|press|tap|send|call|text|forward|notify|copy|paste|download|save|email|write|type|tell|show|give|read|find|make|create|add|buy|order|book|post|share|print|"
          "summari[sz]e|list|compare|pick|select|choose|check|look|search|google|go|watch|message|reply|draft|translate|delete|start|turn|take|scroll|close|put|use")
 _MORE = "|".join((
     r"\b(?:but|do not|don't|never|not|without|except|exclud(?:e|ing)|omit|leave out|avoid|skip)\b",
     "不要|别|不含|不能|除外|除了|排除|去掉|禁止|省略",
     r"\bthen\b", rf"(?:[,;.!?&]|\band\b)\s*(?:(?:also|please|just)\s+)*(?:{_VERB})\b",
     r"\b(?:first|top) (?:one|result|video|link|hit|item)\b", r"\b(?:this|these|selected|selection|clipboard|copied|on (?:the|my) screen)\b",
-    "然后|接着|随后|并且|第[一二三1-3][个条]|这|那[个首些]|选中|剪贴板|屏幕", "(?:并|再|[,;。、])\\s*(?:打开|播放|点|发|复制|下载|保存|告诉|总结|翻译|买|放|看|把)",
+    "然后|接着|随后|并|再|第[一二三1-3][个条]|这|那[个首些]|选中|剪贴板|屏幕",
 ))
 _DIRECTION = re.compile(
     r"[,;。、]|[.!?]\s|\b(?:my|our|me|no|hide|keep|remove|redact|mask|protect|strip|filter|tracking|history|privacy|"
@@ -77,7 +77,6 @@ _DIRECTION = re.compile(
     r"隐身|无痕|记录|日志|缓存|私密|隐私|浏览器|新标签|历史|访客",
     re.IGNORECASE | re.ASCII,
 )
-_PRODUCTS = r"(?!(?:maps?|mail|docs|sheets|slides|drive|calendar|translate|photos|chrome|meet|earth|play|keep|forms|classroom|home|地图|日历)\b)"
 
 
 def _named(names: list[str]) -> str:
@@ -86,6 +85,9 @@ def _named(names: list[str]) -> str:
 
 _SITE = _named([name for site in SITES for name in site.names])
 _SEARCHED = _named([name for site in SITES if site.search for name in site.names] + WEB)
+_ANOTHER_SITE = re.compile(rf"\b(?:on|in|at) +{_SEARCHED}\b|(?:在|用|去|上)\s*{_SEARCHED}", re.IGNORECASE)
+_JOIN = re.compile(r"\b(?:and|or)\b|\s&|&\s", re.IGNORECASE)
+_PAIR = re.compile(r"[\w'-]+ (?:and|&) [\w'-]+", re.IGNORECASE)
 _FIND = "(?:搜索|搜(?!索)|查找|查(?!找))(?:一下)?"
 
 
@@ -115,7 +117,6 @@ _OPEN = _wish(rf"(?:open(?: up)?|go to|visit) (?:(?:the )?(?P<site1>{_SITE})(?: 
               rf"(?:打开|访问|进入|去|上)(?:一下)?\s*(?:(?P<site2>{_SITE})\s*(?:网站?|官网|首页|主页)?|{_host(2)})")
 _SEARCH = _wish(rf"(?:search|look) (?:on )?(?P<site1>{_SEARCHED}) for {_query(1)}",
               rf"(?:search for|look up) {_query(2)} (?:on (?P<site2>{_SEARCHED})|(?P<site6>online))",
-              rf"(?P<site3>google) {_PRODUCTS}{_query(3)}",
               rf"(?:在|用|去|上|打开)\s*(?P<site4>{_SEARCHED})\s*(?:上|里|中)?\s*{_FIND}\s*{_query(4)}",
               rf"(?P<site5>百度|谷歌)(?:一下|搜索|搜一下)\s*(?!引擎|框|栏|结果|记录|历史){_query(5)}")
 
@@ -130,6 +131,8 @@ class Page:
 def _search_words(heard: re.Match[str]) -> str | None:
     query = re.sub(r" for me$", "", _group(heard, "query").rstrip("?!"), flags=re.IGNORECASE)
     if not query.strip() or _DIRECTION.search(query) or query.casefold() in {"it", "that", "those", "them", "him", "her"}:
+        return None
+    if _ANOTHER_SITE.search(query) or (_JOIN.search(query) and not _PAIR.fullmatch(query)):
         return None
     return query
 

@@ -49,11 +49,11 @@ def test_files_apps_and_longer_wishes_are_for_the_agent(words):
 
 
 @pytest.mark.parametrize("words, host, query", (
-    ("google best pizza in Rome", "www.google.com", "best pizza in Rome"), ("Can you google cats?", "www.google.com", "cats"),
-    ("google cats for me", "www.google.com", "cats"), ("google cats!", "www.google.com", "cats"),
+    ("search Google for best pizza in Rome", "www.google.com", "best pizza in Rome"), ("Can you search Google for cats?", "www.google.com", "cats"),
+    ("search Google for cats for me", "www.google.com", "cats"), ("search Google for cats!", "www.google.com", "cats"),
     ("search the web for flights to Oslo", "www.google.com", "flights to Oslo"), ("search for flights on the internet", "www.google.com", "flights"),
     ("search for flights online", "www.google.com", "flights"), ("search online for flights", "www.google.com", "flights"),
-    ("search Google for salt & pepper", "www.google.com", "salt & pepper"), ("google rock and roll", "www.google.com", "rock and roll"),
+    ("search Google for salt & pepper", "www.google.com", "salt & pepper"), ("search Google for rock and roll", "www.google.com", "rock and roll"),
     ("search YouTube for lofi beats", "www.youtube.com", "lofi beats"), ("search for lofi beats on YouTube", "www.youtube.com", "lofi beats"),
     ("look up Ada Lovelace on Wikipedia", "en.wikipedia.org", "Ada Lovelace"), ("search GitHub for c++ parser", "github.com", "c++ parser"),
     ("search Amazon for usb-c cable 100% cotton", "www.amazon.com", "usb-c cable 100% cotton"), ("search on Google Maps for cafés", "www.google.com", "cafés"),
@@ -72,13 +72,13 @@ def test_a_search_goes_to_the_site_named_with_its_words_encoded(words, host, que
 
 @pytest.mark.parametrize("words", (
     "search for cats", "搜索猫", "search", "search YouTube", "search YouTube for", "google", "百度", "百度一下", "在 B 站搜索", "百度搜索引擎", "search my files for cats", "search for a cheap amazon",
-    "search the web for how to cook, and send it to Ann", "google cats on the screen", "google this",
-    "google cats and open the first link", "google cats, then click images", "search YouTube for lofi and then play it", "google cats. Send me one",
-    "search YouTube for lofi, play it", "search Amazon for a lamp and please buy it", "google the first result for cats", "open the first video on YouTube",
+    "search the web for how to cook, and send it to Ann", "search Google for cats on the screen", "search Google for this",
+    "search Google for cats and open the first link", "search Google for cats, then click images", "search YouTube for lofi and then play it", "search Google for cats. Send me one",
+    "search YouTube for lofi, play it", "search Amazon for a lamp and please buy it", "search Google for the first result for cats", "open the first video on YouTube",
     "在B站搜索周杰伦然后播放", "在B站搜索周杰伦，播放第一个", "在B站搜索周杰伦并播放", "百度一下天气再发给妈妈",
-    "google this error", "google it", "search the web for the selected text", "百度一下这个", "百度一下选中的文字",
-    "google maps", "google docs", "google chrome", "google translate hello", "google cats in Safari", "google cats in a new tab",
-    "don't google cats", "how do I google cats", "不要百度一下天气", "google\ncats", "google " + "x" * 90,
+    "search Google for this error", "search Google for it", "search the web for the selected text", "百度一下这个", "百度一下选中的文字",
+    "google maps", "google docs", "google chrome", "google translate hello", "search Google for cats in Safari", "search Google for cats in a new tab",
+    "don't google cats", "how do I google cats", "不要百度一下天气", "google\ncats", "search Google for " + "x" * 90,
 ))
 def test_a_plain_search_a_second_wish_or_something_on_the_screen_is_for_the_agent(words):
     assert opened(words) is None
@@ -127,7 +127,7 @@ async def test_no_browser_accepts_the_url() -> None:
 
 @pytest.mark.parametrize("words", [
     "open https://good.com@other.net", "open bad.com/path", "open file://example.org", "open foo.exe", "open 127.0.0.1",
-    "open gitℍub.com", "google cats and then download it", "Google my clipboard", "search Google for ???",
+    "open gitℍub.com", "search Google for cats and then download it", "search Google for my clipboard", "search Google for ???",
 ])
 def test_ambiguous_destinations_or_queries_are_not_opened(words: str) -> None:
     assert opened(words) is None
@@ -158,7 +158,7 @@ def test_other_systems_and_a_linux_without_the_tool_use_the_standard_library(mon
 
 @pytest.mark.parametrize("words", [
     "open gİthub", "open gıthub", "search bİng for kittens", "open sıte.com", "open Ｇithub.com",
-    "Google it for me", "google that?", "google them!", "Google it please", "google my selected text",
+    "search Google for it for me", "search Google for that?", "search Google for them!", "search Google for it please", "search Google for my selected text",
 ])
 def test_an_unclear_site_or_placeholder_does_not_send_a_query(words: str) -> None:
     assert opened(words) is None
@@ -209,10 +209,10 @@ async def test_a_failed_or_uncertain_launch_is_not_replayed(error: type[OSError]
 
 
 @pytest.mark.parametrize("words", [
-    "google cats in a private window?", "google cats in incognito mode", "search Bing for dogs in Firefox?",
-    "google cats in Safari for me", "search Google for dogs using Chrome please", "google privately for tacos",
-    "Google cats with no history", "google in a new tab cats", "look up planets in Arc on Wikipedia",
-    "search Reddit for cats in Tor Browser", "Google cats in InPrivate!", "google in guest mode kittens",
+    "search Google for cats in a private window?", "search Google for cats in incognito mode", "search Bing for dogs in Firefox?",
+    "search Google for cats in Safari for me", "search Google for dogs using Chrome please", "search Google for privately for tacos",
+    "search Google for cats with no history", "search Google for in a new tab cats", "look up planets in Arc on Wikipedia",
+    "search Reddit for cats in Tor Browser", "search Google for cats in InPrivate!", "search Google for in guest mode kittens",
     "在谷歌搜索天气，用隐身模式", "在谷歌搜索天气，使用 Firefox", "百度一下天气，用无痕窗口", "百度一下天气，用Safari", "在谷歌搜索天气，改用Chrome浏览器", "在谷歌搜索天气，不要记录历史",
 ])
 def test_browser_and_privacy_directions_do_not_go_to_the_default_browser(words: str) -> None:
@@ -232,21 +232,21 @@ async def test_a_background_task_cannot_raise_the_default_browser() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("words", [
-    "Google cats in secret mode", "Google cats in stealth mode", "Google cats off the record",
-    "Google cats off-the-record", "search Google for cats in a clean profile", "search for cats discreetly on Reddit",
-    "search Bing for dogs in safe mode", "Google dogs under the radar", "look up dogs in a temporary session on Wikipedia",
+    "search Google for cats in secret mode", "search Google for cats in stealth mode", "search Google for cats off the record",
+    "search Google for cats off-the-record", "search Google for cats in a clean profile", "search for cats discreetly on Reddit",
+    "search Bing for dogs in safe mode", "search Google for dogs under the radar", "look up dogs in a temporary session on Wikipedia",
     "在百度搜索猫用无记录模式", "谷歌搜索天气无记录", "百度搜索猫无日志", "百度搜索猫无追踪", "百度搜索猫无缓存",
     "谷歌搜索天气用秘密模式", "在百度搜索猫用游客模式", "谷歌搜索天气悄悄地查", "百度搜索猫用临时会话", "在百度搜索猫秘密搜索",
-    "google cats; keep my name Jane Doe out", "Google cats and hide my name Jane Doe", "Google cats in an anonymous window",
-    "Google cats with no tracking", "Google cats in DuckDuckGo", "search Google for cats via Duck Duck Go",
-    "search for red pandas anonymously on Reddit", "look up cats and redact Jane Doe on Wikipedia", "google cats keep Jane out",
-    "google cats mask my email address", "search YouTube for cats and remove John", "google dogs, skip sharing the results",
-    "Google cats, protect Jane", "Google cats using a different engine", "google cats without tracking",
+    "search Google for cats; keep my name Jane Doe out", "search Google for cats and hide my name Jane Doe", "search Google for cats in an anonymous window",
+    "search Google for cats with no tracking", "search Google for cats in DuckDuckGo", "search Google for cats via Duck Duck Go",
+    "search for red pandas anonymously on Reddit", "look up cats and redact Jane Doe on Wikipedia", "search Google for cats keep Jane out",
+    "search Google for cats mask my email address", "search YouTube for cats and remove John", "search Google for dogs, skip sharing the results",
+    "search Google for cats, protect Jane", "search Google for cats using a different engine", "search Google for cats without tracking",
     "谷歌搜索天气，不包括我的名字张三", "在百度搜索猫，请勿包含张三", "在百度搜索猫，匿名搜索", "谷歌搜索天气不包括我的名字张三",
     "百度一下天气请勿包含张三", "在百度搜索猫匿名搜索", "在谷歌搜索天气隐藏我的姓名", "在百度搜索猫删掉张三", "百度搜索猫不带张三",
-    "search the web for public papers but do not include my name Jane Doe", "Google cats and don't save my history",
-    "Google dogs without my name", "search GitHub for every repo except mine", "Google cats excluding my name",
-    "search Bing for dogs, exclude the rescue", "Google recipes but omit my address", "Google cats, leave out my name",
+    "search the web for public papers but do not include my name Jane Doe", "search Google for cats and don't save my history",
+    "search Google for dogs without my name", "search GitHub for every repo except mine", "search Google for cats excluding my name",
+    "search Bing for dogs, exclude the rescue", "search Google for recipes but omit my address", "search Google for cats, leave out my name",
     "在谷歌搜索天气，不要保存搜索词", "在谷歌搜索猫，别加我的名字", "百度一下天气，不含位置", "在谷歌搜索文件，排除我的姓名",
 ])
 async def test_exclusions_are_not_transmitted_as_search_terms(words: str) -> None:
@@ -255,3 +255,33 @@ async def test_exclusions_are_not_transmitted_as_search_terms(words: str) -> Non
     told.session.use_browser(lambda url: pages.append(url) is None)
     await told.says(words)
     assert not pages and told.planner.queries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", [
+    "Google cats", "Google another product with Jane Doe", "Google shopping orders",
+    "Google Pay Jane Doe $5", "Google Wallet pay Pat", "Google Voice call Jake", "Google Chat Bob", "Google Messages text Kai",
+    "Google Assistant wake up", "Google Tasks add taxes", "Google Authenticator codes", "Google Password Manager accounts",
+    "Search Google for trains and text Bob", "search Google for trains & notify Clare", "search Google for cats and ping Mia",
+    "search Google for dogs and call", "search Bing for books and forward to Jo", "search Google for trains &text Bob",
+    "在百度搜索猫并分享给张三", "谷歌搜索天气再转交给王五", "百度搜索猫并通知李四", "百度搜索猫再打给李四",
+    "search for apples on Bing and bananas on Reddit", "search for maps on Bing on Reddit",
+    "search Google for cats on YouTube", "search Google for trains in GitHub", "百度一下天气在谷歌搜索",
+])
+async def test_compound_search_never_opens_a_page(words: str) -> None:
+    pages: list[str] = []
+    app = Told()
+    app.session.use_browser(lambda url: pages.append(url) is None)
+    await app.says(words)
+    assert app.planner.queries and not pages
+
+
+@pytest.mark.asyncio
+async def test_short_pairs_remain_searchable() -> None:
+    pages: list[str] = []
+    app = Told()
+    app.session.use_browser(lambda url: pages.append(url) is None)
+    await app.says("search Google for rock and roll", "search Bing for salt & pepper", "search Google for Pride and Prejudice")
+    assert not app.planner.queries
+    assert pages == ["https://www.google.com/search?q=rock+and+roll", "https://www.bing.com/search?q=salt+%26+pepper",
+                     "https://www.google.com/search?q=Pride+and+Prejudice"]
