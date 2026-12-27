@@ -1319,14 +1319,14 @@ def _action_key(call: dict) -> str:
     return json.dumps([call.get("name"), args], sort_keys=True, default=str)
 
 
-def _unchanged_probe(new: list[dict], probe: str, before: str) -> bool:
+def _probe_image(new: list[dict], probe: str) -> str:
     if len(new) != 3 or new[1].get("tool_call_id") != probe or not _picture_message(new[-1]):
-        return False
+        return ""
     text = text_of(parts_of(new[1].get("content")))
-    if RENUMBERED_SAID in text or text.startswith(("ComputerUseError", "Stopped", "Not run", "Error")):
-        return False
+    if RENUMBERED_SAID in text or text.lstrip().startswith(("ComputerUseError", "Stopped", "Not run", "Error")):
+        return ""
     images = pictures_of(parts_of(new[-1].get("content")))
-    return len(images) == 1 and hashlib.sha256(images[0].encode()).hexdigest() == before
+    return hashlib.sha256(images[0].encode()).hexdigest() if len(images) == 1 else ""
 
 
 def _closed(error: BaseException) -> bool:
@@ -1877,17 +1877,26 @@ class LiveBrain:
         await self._send_new(users, opening=True)
         self._sent, self._clean = prints, True
 
-    async def _turn(self, new: list[dict], fresh: bool, prints: list[str]) -> Reply:
+    async def _checked_click(self, new: list[dict], fresh: bool) -> Reply | None:
         pending, self._repeat = self._repeat, None
-        if pending and not fresh:
-            probe, click, before = pending
-            if _unchanged_probe(new, probe, before):
-                self._pending.pop(probe)
-                self._own_given.add(probe)
-                self._sent = prints
-                return await self._actions(False, Reply(calls=[click]))
+        if not pending or fresh:
+            return None
+        probe, click, before = pending
+        seen = "" if probe in self._kept_ids else _probe_image(new, probe)
+        if seen == before:
+            self._pending.pop(probe)
+            self._own_given.add(probe)
+            return Reply(calls=[click])
+        if seen:
             self._missed = False
-            await self._wire.output(click["id"], "Not run. Check the latest window before repeating the click.")
+        await self._wire.output(click["id"], "Not run. Check the latest window before repeating the click.")
+        return None
+
+    async def _turn(self, new: list[dict], fresh: bool, prints: list[str]) -> Reply:
+        checked = await self._checked_click(new, fresh)
+        if checked:
+            self._sent = prints
+            return await self._actions(False, checked)
         await self._send_new(new, opening=fresh)
         self._sent = prints
         asked = await self._ask_to_compare(self._rest)
@@ -1904,7 +1913,7 @@ class LiveBrain:
         return await self._actions(asked, reply)
 
     def _repeats_click(self, call: dict, new: list[dict]) -> bool:
-        if call["name"] != "click" or not new or not _picture_message(new[-1]):
+        if not new or not _picture_message(new[-1]):
             return False
         previous = self._prior_result(new, new[-1])
         if self._unlisted or self._names.get(previous) != "click" or previous != self._handed:

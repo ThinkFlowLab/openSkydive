@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.request
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -414,3 +415,32 @@ def test_retry_limit_is_per_trial(extra: int, passed: bool) -> None:
 def test_immediate_tasks_compare_warm_medians(seconds: float, passed: bool) -> None:
     rows = [{"trial": i, "aim": "point", "kind": "now", "seconds": t} for i, t in [(1, 30), (3, 4), (9, 4)]]
     assert slow_click.within_budget(rows, [dict(r, seconds=seconds) for r in rows]) is passed
+
+
+def test_replay_rejects_mismatched_trials() -> None:
+    with pytest.raises(ValueError, match="Mismatched trials"):
+        slow_click.within_budget([{"trial": 7, "kind": "lost", "aim": "point"}],
+                                 [{"trial": 7, "kind": "lost", "aim": "element"}])
+
+
+@pytest.mark.parametrize("seconds,expected", [(1.0, 0), (1.01, 3)])
+def test_comparison_exit_status(seconds: float, expected: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base = tmp_path / "baseline.json"
+    baseline = [{"trial": 2, "aim": "point", "kind": "now", "seconds": 0.1},
+                {"trial": 3, "aim": "point", "kind": "now", "seconds": 1.0},
+                {"trial": 5, "aim": "element", "kind": "slow", "late_s": 1.77}]
+    base.write_text(json.dumps(baseline))
+
+    def replay(out: Path, repeats: int, schedule: dict[int, float]) -> list[dict]:
+        assert repeats == 2 and schedule == {5: 1.77}
+        return [dict(row, seconds=seconds, result="right") for row in baseline]
+
+    monkeypatch.setattr(slow_click, "run", replay)
+    monkeypatch.setattr(sys, "argv", ["slow_click.py", "--out", str(tmp_path), "--baseline", str(base)])
+    assert slow_click.main() == expected
+    assert (tmp_path / "trials.json").exists()
+
+
+def test_comparison_requires_every_baseline_trial() -> None:
+    with pytest.raises(ValueError):
+        slow_click.within_budget([{"trial": 7, "kind": "lost", "aim": "point"}], [])

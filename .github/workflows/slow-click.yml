@@ -38,6 +38,7 @@ jobs:
           persist-credentials: false
           ref: 8e775f81e2bd31f0c9810bff420fe607f7a0c523
           path: comparison
+          fetch-depth: 40
           sparse-checkout: bridge/openskydive_bridge
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - if: runner.os == 'Windows'
@@ -71,7 +72,17 @@ jobs:
           test -s "$base"
           git show 139c710c6066a5319f260fa2415cb1f3bc967980:$pkg/live_brain.py > "$pkg/live_brain.py"
           run_trials parser --baseline "$base" || test -s "$root/parser/trials.json"
-          cp comparison/$pkg/{live_brain,jiuwen_agent,late_answer}.py "$pkg/"
+          # Apply the wait changes to the same driver and read-ahead code as the other trials.
+          for part in live_brain jiuwen_agent; do
+            git show 139c710c:$pkg/$part.py > "$root/main"
+            git -C comparison show 89c516d2:$pkg/$part.py > "$root/base"
+            git -C comparison show HEAD:$pkg/$part.py > "$root/waits-code"
+            git merge-file --union -p "$root/main" "$root/base" "$root/waits-code" |
+              sed '/^        handed = self\._hand_out(rest, prints, signature)$/d' > "$pkg/$part.py"
+          done
+          test "$(git hash-object --no-filters "$pkg/live_brain.py")" = b4f29644c146759ac920c54af60e76176294e52a
+          test "$(git hash-object --no-filters "$pkg/jiuwen_agent.py")" = 30d0c56ccdb642bad8dbcd5e58c1d72c5623ee6c
+          cp comparison/$pkg/late_answer.py "$pkg/"
           run_trials waits --baseline "$base" || test -s "$root/waits/trials.json"
           git restore --source HEAD -- "$pkg/live_brain.py" "$pkg/jiuwen_agent.py"
           run_trials repeat --baseline "$base"

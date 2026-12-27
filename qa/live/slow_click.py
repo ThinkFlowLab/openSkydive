@@ -1,17 +1,10 @@
-"""Does the agent click twice when an app answers its first click late? Real browser, real clicks, no paid model.
+"""Measure immediate, delayed and lost clicks in Chrome with a local scripted model.
 
-A page of its own adds a mug on each click and turns green once it shows one. The first click shows at once (``now``), late
-(``slow``) or gets lost (``lost``). Late is 0.7 s after the agent's first look at the page would have ended, as measured in the
-trial before on this computer. The task is to add exactly one mug. The realtime brain runs as in the app, against a
-stand-in for its model on this computer, which goes by the latest picture, as the brain's instructions say: it clicks
-while that shows no mug. So a second mug means that it was given a look that was too early. The page counts, not the agent.
-The button looks different under the pointer when it is clicked by its number. A place that is clicked by a point does not: there
-a change under the pointer counts as the answer, as on a canvas. Only the macOS driver moves the pointer for a click by number.
-
-  bridge/.venv/bin/python qa/live/slow_click.py --out DIR
-
-It sends real clicks: hands off while it runs, about two minutes. On Linux run it in Xvfb, as the slow-click workflow does.
-Exit code: 0 every trial ended with one mug; 1 one did not; 2 the page or a trial did not work, so the run says nothing.
+The page counts accepted clicks. The model clicks until it sees a green page.
+The first run sets the delay 0.7 seconds past the first read for each target.
+Pass --baseline DIR/trials.json to repeat those delays and compare timing.
+Use an idle desktop or Xvfb on Linux. Run bridge/.venv/bin/python qa/live/slow_click.py --out DIR.
+Exit codes are 0 for success, 1 for a wrong count, 2 for a broken trial and 3 for a timing regression.
 """
 
 import argparse

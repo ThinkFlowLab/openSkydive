@@ -301,6 +301,7 @@ def test_an_action_that_was_skipped_or_never_runs_is_not_compared(mode, said):
     history += result("c1", SENT if mode == "act" else said, png(100, 50))
     follow = ask(b, history)
     if mode == "act":
+        assert 'app.read(view="image", window=0)' in follow.calls[0]["args"]["code"]
         history += result(follow.calls[0]["id"], "Image: window 100x50 px", png(100, 50))
         follow = ask(b, history)
     assert follow.calls[0]["id"] == "c2"
@@ -3036,7 +3037,7 @@ def test_mac_checkbox_uses_accessibility_action_and_rereads(monkeypatch, platfor
 
 
 @pytest.mark.parametrize("target", [{"element": 9}, {"at": [123, 456]}])
-@pytest.mark.parametrize("outcome", ["same", "late", "missing", "paused", "steered", "reset"])
+@pytest.mark.parametrize("outcome", ["same", "late", "missing", "paused", "steered", "reset", "ended", "unrelated", "new task"])
 def test_check_the_window_before_a_repeat(target: dict, outcome: str) -> None:
     click = {"app": 1, "title": "Add", **target}
     b = brain([[act(1, "look", app=1)], [act(2, "click", **click)], [act(3, "click", **click)], [act(4, "apps")]])
@@ -3051,6 +3052,12 @@ def test_check_the_window_before_a_repeat(target: dict, outcome: str) -> None:
     seen = earlier(picture) if outcome == "late" else picture
     note = {"paused": "Stopped: paused", "reset": RENUMBERED_SAID}.get(outcome, "Image: window 120x80 px")
     history += result(call["id"], note, None if outcome == "missing" else seen)
+    if outcome == "unrelated":
+        history[-2]["tool_call_id"] = "unrelated"
+    if outcome == "new task":
+        history[-1] = {"role": "user", "content": "Open the other tab"}
+    if outcome == "ended":
+        b.run_over()
     if outcome == "steered":
         history.append({"role": "user", "content": "[STEERING] Stop adding mugs"})
     follow = ask(b, history)
@@ -3064,3 +3071,35 @@ def test_check_the_window_before_a_repeat(target: dict, outcome: str) -> None:
         assert any(row[:2] == ("output", "c3") and "Not run" in row[2] for row in sent())
         if outcome == "late":
             assert ("picture", seen) in sent()
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_finish_after_a_repeat_check(changed: bool) -> None:
+    click = {"app": 1, "title": "Add", "at": [123, 456]}
+    b = brain([[act(1, "look", app=1)], [act(2, "click", **click)], [act(3, "click", **click)],
+               [act(4, "finish", answer="Added")], [act(5, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Add one"}]
+    for name in ("Window 3: shop", DONE + "\nWindow 3: shop\nTree: unchanged"):
+        history += result(ask(b, history).calls[0]["id"], name, png(120, 80))
+    probe = ask(b, history).calls[0]
+    if changed:
+        history += result(probe["id"], "Image: window 120x80 px", earlier(png(120, 80)))
+        assert ask(b, history).text == "Added"
+    else:
+        history += result(probe["id"], "ComputerUseError: missing window")
+        assert ask(b, history).calls[0]["id"] == "c5"
+        assert ("output", "c4", live_brain.MISSED) in sent()
+
+
+def test_a_repeat_after_two_frames_checks_the_temporary_result() -> None:
+    click = {"app": 1, "title": "Add", "element": 9}
+    b = brain([[act(1, "look", app=1)], [act(2, "click", **click)], [act(3, "click", **click)], [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Add one"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 3: shop", png(120, 80))
+    history += result(ask(b, history).calls[0]["id"], DONE)
+    images = [png(120, height) for height in (89, 85, 80)]
+    parts = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + p}} for p in images]
+    history.append({"role": "user", "content": [{"type": "text", "text": "Images loaded by tool results:"}, *parts]})
+    assert ask(b, history).calls[0]["id"] == "c4"
+    assert sent()[-2:] == [("picture", images[-2]), ("reply",)]
+    assert sent()[-3][:2] == ("output", "c3")
