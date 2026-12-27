@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip("websockets")  # not in every environment that runs these tests
 from websockets.datastructures import Headers  # noqa: E402
-from websockets.exceptions import ConnectionClosedOK  # noqa: E402
+from websockets.exceptions import ConnectionClosedOK, WebSocketException  # noqa: E402
 from websockets.http11 import Response  # noqa: E402
 from websockets.sync.server import serve  # noqa: E402
 
@@ -138,6 +138,9 @@ class FakeChrome:
         self.asked.append((target["id"], method, params))
         if method == "Runtime.evaluate":
             return {"result": {"value": True}}
+        if method == "Page.close":
+            self.pages.remove(target)
+            raise WebSocketException("the page is gone")
         if method == "Page.navigate":
             target["title"] = params["url"].rsplit("/", 1)[1]
         if method == "Browser.close" and self._never != "quit":
@@ -194,6 +197,8 @@ def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
                                 ("Before", "Input.dispatchMouseEvent", {"type": "mouseReleased", **click})]
     browser.give_the_keyboard("check box")
     assert chrome.asked[5:] == [("Before", "Runtime.evaluate", {"expression": 'give("check box")'})]
+    browser.close_others()
+    assert browser.others() == [] and browser.window().tabs == ("Before", "Three", "Two")
     with urllib.request.urlopen(second[-1]) as answer:
         assert "<title>Three</title>" in answer.read().decode() and answer.headers["Cache-Control"] == "no-store"
     with pytest.raises(urllib.error.HTTPError, match="404"):
@@ -272,7 +277,7 @@ NO_BOOKMARK = "FAIL 'bookmark this page': Chrome quit with 0 bookmark(s) in its 
     ([], 1, 0, "", 0), (["next tab"], 1, 1, "", 1), (["next tab", "next tab", "paste"], 1, 3, "", 1),
     ([], 0, 1, NO_BOOKMARK, 1), (["paste"], 0, 2, NO_BOOKMARK, 1), (["bookmark this page"], 0, 1, NO_BOOKMARK, 1),
 ))
-@pytest.mark.parametrize("platform, closes", (("win32", False), ("darwin", True)))
+@pytest.mark.parametrize("platform, closes", (("win32", False), ("darwin", True), ("linux", True)))
 def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, capsys, failed, kept, count, said, code, platform, closes):
     parts = Parts(kept)
     monkeypatch.setattr(instant_browser.sys, "platform", platform)
@@ -286,7 +291,8 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     assert parts.done == ["model", "film", "film starts", "browser ('--no-sandbox',)", "bridge", f"session {closes}", "said reset zoom",
                           "browser quits", "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
     assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
-    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{COUNT - count} of {COUNT} commands did what they say\n"
+    total = len(STEPS) + 2 if platform == "linux" else COUNT
+    assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{total - count} of {total} commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
 
 
