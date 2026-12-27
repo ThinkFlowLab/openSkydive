@@ -19,6 +19,8 @@ with closing(Browser(tuple(sys.argv[1:]), Clock(time.monotonic, time.sleep))) as
     for single in (False, True):
         if single:
             browser.close_others()
+        browser._until(lambda: browser.window().front.focused, "No focused test page")
+        pressed = False
         target = read()
         if target is None or not target.title.startswith("One"):
             raise SystemExit("The test page is not in front")
@@ -32,4 +34,9 @@ with closing(Browser(tuple(sys.argv[1:]), Clock(time.monotonic, time.sleep))) as
                     break
                 print("Read", n, tree[:1100])
                 print("Headers", [line[:180] for line in tree.splitlines() if line.startswith(("Window ", "Reported input window:", "Directory partial:"))][:8])
+                if not pressed and browser.window().front.name == "One" and read() == target:
+                    number = next((int(line.split()[1].rstrip(":")) for line in tree.splitlines() if line.startswith("Window ") and ": \"One - Google Chrome\"" in line), None)
+                    if number is not None:
+                        app.press_key("ctrl+0", window=number)
+                        pressed = True
     browser.quit()
