@@ -1468,6 +1468,10 @@ def _linux_target_reader() -> TargetReader | None:
     return X11Reader(display, _short_host(socket.gethostname()))
 
 
+def _leaving_bar(active: list[int], target: Target | None) -> bool:
+    return active == [0] or target is not None and target.app.casefold() == OWN_PROGRAM
+
+
 @dataclass(frozen=True)
 class X11Reader:
     display: x11.Display
@@ -1488,7 +1492,7 @@ class X11Reader:
         try:
             active = self.display.cardinals(self.display.root, "_NET_ACTIVE_WINDOW")
             target = _active_x11_window(self.display, self.local_host, active)
-            if wait and active and (active == [0] or target and target.app.casefold() == OWN_PROGRAM):
+            if wait and active and _leaving_bar(active, target):
                 if not self.display.wait_for_switch(active[0], 0.2):
                     return None
                 active = self.display.cardinals(self.display.root, "_NET_ACTIVE_WINDOW")
