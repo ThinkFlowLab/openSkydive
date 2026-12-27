@@ -130,6 +130,9 @@ class BrowserAgent(LocalAgent):
     def __init__(self, page: Page, opener: Callable[[str], bool], allowed: Callable[[], bool], preview: CommandPreview) -> None:
         self._page, self._open, self._allowed, self._preview = page, opener, allowed, preview
 
+    def aloud(self, answer: str, failure: str) -> str:
+        return failure or ("" if answer == self._page.result else answer)
+
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         page = self._page
         if (preview := await self._preview.before(page.title, page.chinese)) is not None:

@@ -289,3 +289,20 @@ async def test_pause_other_local_commands(words: str, decision: str, mode: str) 
         assert not app.of("task_model")
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("request_text", ["search GitHub for SkyDive", "用谷歌搜索 SkyDive"])
+@pytest.mark.parametrize("mode", ["dry", "guide", "act"])
+async def test_website_voice_only_reads_the_generic_preview(request_text: str, mode: str) -> None:
+    app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
+    opened: list[str] = []
+    app.session.use_browser(lambda url: opened.append(url) is None)
+    await app.voice_on()
+    await app.live._connect()
+    await app.send("start", task="t1", text=request_text, mode=mode)
+    words = await aloud(app, "done")
+    if mode == "act":
+        assert opened and not words
+    else:
+        assert not opened and len(words) == 1
+        assert app.of("done")[0].fields["summary"] in words[0] and "SkyDive" not in words[0]

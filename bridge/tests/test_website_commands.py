@@ -232,6 +232,13 @@ async def test_a_background_task_cannot_raise_the_default_browser() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("words", [
+    "google cats; keep my name Jane Doe out", "Google cats and hide my name Jane Doe", "Google cats in an anonymous window",
+    "Google cats with no tracking", "Google cats in DuckDuckGo", "search Google for cats via Duck Duck Go",
+    "search for red pandas anonymously on Reddit", "look up cats and redact Jane Doe on Wikipedia", "google cats keep Jane out",
+    "google cats mask my email address", "search YouTube for cats and remove John", "google dogs, skip sharing the results",
+    "Google cats, protect Jane", "Google cats using a different engine", "google cats without tracking",
+    "谷歌搜索天气，不包括我的名字张三", "在百度搜索猫，请勿包含张三", "在百度搜索猫，匿名搜索", "谷歌搜索天气不包括我的名字张三",
+    "百度一下天气请勿包含张三", "在百度搜索猫匿名搜索", "在谷歌搜索天气隐藏我的姓名", "在百度搜索猫删掉张三", "百度搜索猫不带张三",
     "search the web for public papers but do not include my name Jane Doe", "Google cats and don't save my history",
     "Google dogs without my name", "search GitHub for every repo except mine", "Google cats excluding my name",
     "search Bing for dogs, exclude the rescue", "Google recipes but omit my address", "Google cats, leave out my name",
