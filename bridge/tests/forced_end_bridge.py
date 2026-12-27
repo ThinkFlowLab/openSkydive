@@ -41,7 +41,7 @@ class KeepsGoing:
         return None
 
 
-bridge._agent = lambda args, session: KeepsGoing()
+bridge._agent = lambda args, session, plan_access: KeepsGoing()
 
 if __name__ == "__main__":
     sys.exit(bridge.main(["--fake", "--step-delay", "0"]))

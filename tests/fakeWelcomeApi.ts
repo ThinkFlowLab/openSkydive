@@ -1,3 +1,4 @@
+import { FakeChatGPT } from "./fakeChatGPT";
 import type { Permissions } from "../src/welcome/permissionsPage";
 import type { WelcomeApi } from "../src/welcome/welcomeView";
 import type { ModelRef } from "../src/core/modelRef";
@@ -63,16 +64,19 @@ export class FakeWelcomeApi implements WelcomeApi {
     confirmAll: this.confirmAll,
     uiLanguage: this.uiLanguage,
   });
+  openRepository = async (): Promise<void> => {};
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
     const source = variable === null ? null : this.inEnvironment.has(variable) ? "environment" : this.keyFound ? "keychain" : null;
-    return { variable, found: variable === null || source !== null, source, addressFound: false };
+    const signedIn = this.chatgpt.now.signedIn && this.chatgpt.now.plan === true;
+    return { variable, found: provider === "chatgpt" ? signedIn : variable === null || source !== null, source, addressFound: false };
   };
   storeKey = async (variable: string, key: string): Promise<void> => {
     this.stored.push([variable, key]);
     this.keyFound = true;
   };
   failSave = false;
+  chatgpt = new FakeChatGPT();
   saveModel = async ({ model, customAddress }: ModelChange): Promise<void> => {
     if (this.failSave) throw new Error("The disk is full");
     this.inUse = model;

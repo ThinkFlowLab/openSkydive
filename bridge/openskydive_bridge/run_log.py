@@ -70,8 +70,7 @@ class RunLog:
             directory.mkdir(parents=True, exist_ok=True)
             _prune(directory, keep - 1, now() - MAX_AGE)
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now()))
-            path = directory / f"{stamp}-{os.getpid()}-{time.monotonic_ns() % 1_000_000:06d}{SUFFIX}"
-            path.touch()
+            path = _new_file(directory, f"{stamp}-{os.getpid()}-", time.monotonic_ns() % 1_000_000)
         except OSError as error:
             _LOG.info("Run log not written: %s", type(error).__name__)
             return cls.off()
@@ -93,6 +92,17 @@ class RunLog:
         except OSError as error:
             _LOG.info("Run log given up: %s", type(error).__name__)
             self.path = None
+
+
+def _new_file(directory: Path, name: str, number: int) -> Path:
+    """A file of this run's own: on Windows the clock moves in steps, so another run may have the same number."""
+    while True:
+        path = directory / f"{name}{number:06d}{SUFFIX}"
+        try:
+            path.touch(exist_ok=False)
+            return path
+        except FileExistsError:
+            number = (number + 1) % 1_000_000
 
 
 def _prune(directory: Path, keep: int, oldest: float) -> None:

@@ -25,7 +25,7 @@ async def test_a_model_call_logs_its_model_tokens_and_generation_but_no_words(tm
     await rail.before_invoke(ctx)
     await rail.before_model_call(ctx)
     await rail.after_model_call(ctx)
-    text = log.path.read_text()
+    text = log.path.read_text(encoding="utf-8")
     ended = [json.loads(line) for line in text.splitlines()][-1]
     assert ended["event"] == "model_call_ended" and ended["n"] == 1 and "ms" in ended
     assert ended["model"] == "qwen/qwen4-35b-a3b" and ended["generation"] == "gen-123"
@@ -41,7 +41,7 @@ async def test_a_model_call_with_no_usage_logs_its_time_only(tmp_path):
     ctx = SimpleNamespace(inputs=SimpleNamespace(response=None))
     await rail.before_model_call(ctx)
     await rail.after_model_call(ctx)
-    ended = json.loads(log.path.read_text().splitlines()[-1])
+    ended = json.loads(log.path.read_text(encoding="utf-8").splitlines()[-1])
     assert set(ended) == {"event", "t_ms", "n", "ms"}
 
 
@@ -63,7 +63,7 @@ async def test_a_failed_tool_call_logs_the_kind_of_its_error_and_none_of_its_wor
     ctx = SimpleNamespace(inputs=SimpleNamespace(tool_name="computer_use", tool_result=result, tool_msg=None), extra={})
     await rail.before_tool_call(ctx)
     await rail.after_tool_call(ctx)
-    text = log.path.read_text()
+    text = log.path.read_text(encoding="utf-8")
     assert json.loads(text.splitlines()[-1])["error"] == kind
     assert "secret" not in text and "秘密" not in text
 
@@ -75,4 +75,4 @@ async def test_a_tool_call_that_went_well_logs_no_error(tmp_path):
     ctx = SimpleNamespace(inputs=SimpleNamespace(tool_name="computer_use", tool_result=result, tool_msg=None), extra={})
     await rail.before_tool_call(ctx)
     await rail.after_tool_call(ctx)
-    assert "error" not in json.loads(log.path.read_text().splitlines()[-1])
+    assert "error" not in json.loads(log.path.read_text(encoding="utf-8").splitlines()[-1])

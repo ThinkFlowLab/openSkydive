@@ -55,10 +55,11 @@ pub fn exit_hook(on_main: OnMain) -> ExitHook {
     Arc::new(move || on_main(Box::new(|hands, host| hands.bridge_gone(host))))
 }
 
-/// False for a command line the overlay's web page must not send to the bridge: only the core answers for the bar.
+/// False for a command line the overlay's web page must not send to the bridge: only the core answers for the bar. So is
+/// text that is no JSON: with a second line in it, the bridge would read a command that nobody checked.
 pub fn webview_may_send(line: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(line) else { return true };
-    !matches!(field(&value, "type"), Some("hands_ready" | "pointer_ready"))
+    let Ok(value) = serde_json::from_str::<Value>(line) else { return false };
+    !line.contains(['\n', '\r']) && !matches!(field(&value, "type"), Some("hands_ready" | "pointer_ready" | "model_access"))
 }
 
 /// The agent, set up to put the bar back each time its bridge exits or closes its output.
@@ -941,8 +942,12 @@ mod tests {
     fn the_overlays_page_cannot_send_hands_ready() {
         assert!(!webview_may_send(&ready_command("t1", "a1", true)));
         assert!(!webview_may_send(r#"{"type":"hands_ready","task":"t1","agreement":"a1","ok":false}"#));
-        for line in [START, r#"{"dir":"command","type":"stop","task":"t1"}"#, r#"{"dir":"command","type":"keys_ready","task":"t1"}"#, "not json"] {
+        for line in [START, r#"{"dir":"command","type":"stop","task":"t1"}"#, r#"{"dir":"command","type":"keys_ready","task":"t1"}"#] {
             assert!(webview_may_send(line), "{line}");
+        }
+        let hidden = ready_command("t1", "a1", true);
+        for line in ["not json".into(), format!("{{}}\n{hidden}"), format!("{START}\n"), format!("[\n{hidden}]"), format!("[\r{hidden}\r]")] {
+            assert!(!webview_may_send(&line), "{line}");
         }
     }
 
@@ -1197,6 +1202,7 @@ mod tests {
     #[test]
     fn the_page_cannot_answer_for_the_bar_and_the_core_hears_a_step_ask() {
         assert!(!webview_may_send(&pointer_ready_command("t1")));
+        assert!(!webview_may_send(r#"{"dir":"command","type":"model_access","id":"a1","token":"x","expires_at":1,"problem":""}"#));
         assert!(concerns(&pointer("t1", true)) && concerns(&pointer("t1", false)));
     }
 }

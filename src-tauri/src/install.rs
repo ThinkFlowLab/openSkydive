@@ -308,9 +308,10 @@ async fn fetch<R: Runtime>(
 }
 
 /// Quits, and opens the Mac app `bundle` once this process has ended, as a person opens it: started by this process, the
-/// new app would count as part of the old one for macOS's permissions.
+/// new app would count as part of the old one for macOS's permissions. The shell waits 140 s, longer than a renewal of the
+/// ChatGPT sign-in can keep this process (`Plan::settle`): while it runs, `open` would only bring it to the front.
 pub fn reopen_after_exit(bundle: &Path, quit: impl FnOnce(i32)) -> std::io::Result<()> {
-    const WAIT: &str = r#"for _ in $(/usr/bin/seq 150); do /bin/kill -0 "$0" 2>/dev/null || break; /bin/sleep 0.2; done
+    const WAIT: &str = r#"for _ in $(/usr/bin/seq 700); do /bin/kill -0 "$0" 2>/dev/null || break; /bin/sleep 0.2; done
         exec /usr/bin/open "$1""#;
     let mut command = std::process::Command::new("/bin/sh");
     command.args(["-c", WAIT]).arg(std::process::id().to_string()).arg(bundle);
