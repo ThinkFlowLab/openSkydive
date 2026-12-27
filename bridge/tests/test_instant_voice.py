@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -266,15 +267,16 @@ async def test_voice_pause_before_sound(words: str, decision: str, mode: str) ->
 
 @pytest.mark.parametrize("decision", ["stop", "resume"])
 @pytest.mark.parametrize("mode", ["act", "guide", "dry"])
-@pytest.mark.parametrize("words", ["open example.com", "pause the music", "dark mode on"])
+@pytest.mark.parametrize("words", ["take a screenshot", "open example.com", "pause the music", "dark mode on"])
 async def test_pause_other_local_commands(words: str, decision: str, mode: str) -> None:
     app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
-    effect = Mock(return_value=True)
+    effect = Mock(return_value=Path("image.png") if words == "take a screenshot" else True)
     player = Mock()
     player.ask = effect
     app.session.use_media(player)
     app.session.use_browser(effect)
     app.session.use_appearance(effect)
+    app.session.use_capture(effect)
     try:
         await app.voice_on()
         await app.speak(words)

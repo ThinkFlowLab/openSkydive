@@ -221,23 +221,16 @@ class ThemeAgent(PreviewAgent):
 
 
 class CaptureAgent(LocalAgent):
-    def __init__(self, save: Capture, epoch: Callable[[], int | None], mode: str, chinese: bool) -> None:
-        self._save, self._epoch, self._mode, self._chinese = save, epoch, mode, chinese
+    def __init__(self, save: Capture, epoch: Callable[[], int | None], preview: CommandPreview, chinese: bool) -> None:
+        self._save, self._epoch, self._preview, self._chinese = save, epoch, preview, chinese
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         title = Message("step.screenshot")
         if self._chinese:
             title = title.worded("截取所有屏幕")
-        match self._mode:
-            case "guide":
-                return title
-            case "dry":
-                dry = Message("done.dryRun", title=title)
-                return dry.worded(f"预览完成：{title}（未执行）。") if self._chinese else dry
-            case "act":
-                return await self._save_picture(title, on_event, authorize)
-            case _:
-                return Message("done.interrupted")
+        if (preview := await self._preview.before(title, self._chinese)) is not None:
+            return preview
+        return await self._save_picture(title, on_event, authorize)
 
     async def _save_picture(self, title: Message, on_event: OnEvent, authorize: Authorize) -> str:
         if (note := await authorize(str(title), "")) is not None:
