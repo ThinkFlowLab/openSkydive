@@ -808,7 +808,8 @@ async def test_chat_answers_are_for_display_only(enabled: bool) -> None:
     backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr([words]),
                           transport=_mock_transport([_chat_response(answer)], []))
     live = _voice(backend, events)
-    live.shows_reply = enabled
+    if enabled:
+        live.shows_reply = True
     try:
         await _say(live)
         await _until(lambda: any(e.type == "voice_intent" for e in events))

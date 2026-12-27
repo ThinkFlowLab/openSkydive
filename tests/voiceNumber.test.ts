@@ -158,16 +158,27 @@ describe("Local ASR + Chat replies", () => {
     const state = run([...start, local]);
     show(state);
     expect(words("voice-reply")).toBe(text);
+    expect(root.querySelector("[data-part=voice-reply]")?.closest("[hidden]")).toBeNull();
     expect(root.querySelector("[data-part=voice-reply] a")).toBeNull();
     expect(state.draft).toBe("");
     expect(intents).toEqual([]);
     for (const view of ["panel", "pill"] as const) {
       const task = view === "panel" ? state : run([...started, paused, local, reply]);
       show({ ...reduce(task, number()), view });
+      if (view === "panel") expect(root.querySelector("[data-part=voice-reply]")?.closest("[hidden]")).toBeTruthy();
       expect(words(view === "panel" ? "number" : "title")).toContain("I heard 1500. Is that right?");
       expect(button("Yes, that is right")).toBeDefined();
       expect(button("No, that is wrong")).toBeDefined();
     }
+  });
+
+  it("keeps a reply out of approvals and clears listening when sharing one app", () => {
+    const ask: OverlayInput = { type: "confirm", task: "t1", id: "c1", question: "Send the reply?", allow: "Send" };
+    show({ ...run([...started, local, reply, ask]), view: "panel" });
+    expect(root.querySelector("[data-part=voice-reply]")?.closest("[hidden]")).toBeTruthy();
+    expect(intents).toEqual([]);
+    const restricted = run([...start, { type: "voice_listening" }, { type: "ui/setPreferences", chosen: { sharing: { kind: "app", app: "Mail" } } }]);
+    expect(restricted.liveVoice.listening).toBe(false);
   });
 
   it("clears the answer on a new sentence, close, private sharing, voice off or another provider", () => {
@@ -178,10 +189,12 @@ describe("Local ASR + Chat replies", () => {
     ];
     for (const change of changes) {
       show(run([...start, change, open]));
+      expect(root.querySelector("[data-part=voice-reply]")?.closest("[hidden]")).toBeTruthy();
       expect(words("voice-reply")).toBe("");
     }
     for (const change of changes.slice(2)) {
       show(run([...start, change, reply, open]));
+      expect(root.querySelector("[data-part=voice-reply]")?.closest("[hidden]")).toBeTruthy();
       expect(words("voice-reply")).toBe("");
     }
   });

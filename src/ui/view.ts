@@ -1920,10 +1920,7 @@ class Panel {
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
     setShown(this.cloudStatus, line !== "");
     this.updateNumber(state);
-    const reply = state.liveVoice.reply ?? "";
-    setShown(this.reply, reply !== "" && !state.voiceNumber && !state.confirm);
-    setText(this.replyLabel, cloudText(state).localVoice);
-    setText(this.replyText, reply);
+    this.updateReply(state);
     const next = state.liveVoice.on ? state.voiceNext : null;
     const paused = state.phase === "paused";
     const more = next !== null && next.count > 1 ? ` (+${next.count - 1})` : "";
@@ -1931,6 +1928,13 @@ class Panel {
     setShown(this.replaceNext, replaceableVoiceRequest(state));
     setText(this.replaceNext, queue.replace);
     setShown(this.cloudNext, next !== null);
+  }
+
+  private updateReply(state: OverlayState): void {
+    const { reply = "" } = state.liveVoice;
+    setShown(this.reply, reply !== "" && !state.voiceNumber && !state.confirm);
+    setText(this.replyLabel, cloudText(state).localVoice);
+    setText(this.replyText, reply);
   }
 
   private updateNumber(state: OverlayState): void {
