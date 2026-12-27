@@ -699,7 +699,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         return None
     sent = json.dumps(MARKER_SENT)
     accessible = target.program.replace("-", " ").title()
-    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\([^()]*\) )?"?{re.escape(title)}"?(?:, Actions: |$)'
+    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\([^()]*\) )?"?{re.escape(title)}"?(?:, (?:Document|Actions): |$)'
     return "\n".join([
         "import re",
         "import time",
@@ -708,22 +708,25 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "def windows():",
         "    try:",
         "        lines = app.read(view='tree', full=True).text.splitlines()",
-        "    except RuntimeError as error:",
-        "        if 'Application selector has no unique match' not in str(error):",
+        "    except ComputerUseError as error:",
+        "        if (error.code, error.target, error.effect) != ('element_not_found', 'application', 'none'):",
         "            raise",
         "        return {}, set()",
         "    named = [re.match('Window ([0-9]+)[:,] (.*)', line) for line in lines if line.startswith('Window ') and line[7:8].isdecimal()]",
         "    matched = {int(name[1]): name[2].startswith(wanted) for name in named if name and name[2].startswith('\"')}",
         "    hidden = [name for name in named if name and name[2].startswith(('App: ', '('))]",
         "    if len(hidden) == 1 and 'Tree: full' in lines:",
-        "        body = lines[lines.index('Tree: full') + 1:]",
+        "        start = max(lines.index('Tree: full'), lines.index(hidden[0][0])) + 1",
+        "        body = lines[start:]",
+        "        if body and body[0] == 'AX: collected; Image: not requested.':",
+        "            body = body[1:]",
         "        first = next((line for line in body if line.strip()), '')",
         f"        if re.match({json.dumps(root)}, first):",
         "            matched[int(hidden[0][1])] = True",
         "    reports = [line.partition(': ')[2] for line in lines if line.startswith('Reported input window:')]",
         "    if any(ref != 'unknown' and not (ref.isdecimal() and int(ref) in matched) for ref in reports):",
         "        return None, set()",
-        "    if len(matched) != len(named) or any(line.startswith('Directory partial:') for line in lines):",
+        "    if not named or len(matched) != len(named) or any(line.startswith('Directory partial:') for line in lines):",
         "        return None, set()",
         "    flags = {int(name[1]): name[2].rsplit('\"', 1)[-1] for name in named}",
         "    active = {ref for ref, text in flags.items() if 'current' in text or 'reports input' in text}",
