@@ -93,7 +93,11 @@ async def test_weather_preview_names_the_service_without_contacting_it(mode: str
     app = Told(mode=mode)
     app.session.use_weather(weather.configured(ENABLED, lambda: NOW))
     await app.says("weather in London")
-    assert not app.planner.queries and not requests and "MET Norway" in app.said[0]
+    assert not app.planner.queries and not requests and "MET Norway" in app.said[0] and "London" in app.said[0]
+    other = Told(mode=mode)
+    other.session.use_weather(weather.configured(ENABLED, lambda: NOW))
+    await other.says("伦敦天气如何")
+    assert not requests and "伦敦" in other.said[0]
 
 
 @pytest.mark.asyncio
@@ -110,7 +114,7 @@ async def test_cached_forecast_uses_current_hour_and_expires(requests: list[http
 @pytest.mark.asyncio
 @pytest.mark.parametrize("response", [
     httpx.Response(500), httpx.Response(302, headers={"Location": "https://example.com/"}),
-    httpx.Response(200, content=b"{" * 524289, headers=sample().headers),
+    httpx.Response(200, content=sample().content.ljust(524289), headers=sample().headers),
     httpx.Response(200, content=b"invalid", headers=sample().headers),
     httpx.Response(200, content=sample().content.replace(b"celsius", b"fahrenheit"), headers=sample().headers),
     httpx.Response(200, content=sample().content.replace(b'"mm"', b'"cm"'), headers=sample().headers),
@@ -118,6 +122,7 @@ async def test_cached_forecast_uses_current_hour_and_expires(requests: list[http
     httpx.Response(200, content=sample().content.replace(b"-1.5", b"NaN"), headers=sample().headers),
     httpx.Response(200, content=sample().content.replace(b"-1.5", b"1000"), headers=sample().headers),
     httpx.Response(200, content=sample().content.replace(b'"precipitation_amount":0', b'"precipitation_amount":-1'), headers=sample().headers),
+    httpx.Response(200, content=sample().content, headers={"Expires": format_datetime(NOW)}),
     httpx.Response(200, content=sample().content, headers={"Expires": "invalid"}),
     httpx.Response(200, content=sample().content, headers={"Expires": "Fri, 25 Dec 2026 10:00:00 GMT"}),
     httpx.Response(200, content=sample().content, headers={"Expires": "Fri, 25 Dec 2026 10:00:00"}),
@@ -138,7 +143,7 @@ async def test_bad_forecast_never_retries_or_redirects(monkeypatch: pytest.Monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("decision", ["resume", "stop"])
+@pytest.mark.parametrize("decision", ["resume", "stop", "withdraw"])
 async def test_paused_weather_waits_for_permission(requests: list[httpx.Request], decision: str) -> None:
     app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
     app.session.use_weather(weather.configured(ENABLED, lambda: NOW))
@@ -152,6 +157,12 @@ async def test_paused_weather_waits_for_permission(requests: list[httpx.Request]
         await app.send("start", task="t1", text=words, mode="act")
         await asyncio.sleep(0)
         assert app.of("paused") and not requests
+        if decision == "withdraw":
+            app.session.use_weather(None)
+            await app.send("resume", task="t1")
+            await until(lambda: app.of("done"))
+            assert not requests
+            return
         await app.send(decision, task="t1")
         if decision == "resume":
             await until(lambda: app.of("done"))
@@ -206,3 +217,16 @@ async def test_weather_follows_the_reply_language(language: str, expected: str, 
     await app.session.close()
     assert expected in result.fields["summary"]
     assert str(requests[0].url).endswith("?lat=40.71&lon=-74.01")
+
+
+@pytest.mark.asyncio
+async def test_weather_accepts_the_exact_size_and_reading_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def send(transport: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        body = sample().content.replace(b"-1.5", b"-100").replace(b'"precipitation_amount":0', b'"precipitation_amount":1000', 1)
+        return httpx.Response(200, content=body.ljust(524288), headers=sample().headers)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    app = Told()
+    app.session.use_weather(weather.configured(ENABLED, lambda: NOW))
+    await app.says("weather in Paris")
+    assert "−100 °C" in app.said[0] and "1000 mm" in app.said[0]

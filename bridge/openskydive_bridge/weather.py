@@ -42,6 +42,11 @@ class Forecast:
     hours: dict[datetime, tuple[str, str]]
 
 
+def preview(city: tuple[str, str], chinese: bool) -> Message:
+    english, local = city
+    return Reply(Message("done.weatherPreview", city=english), f"预览：向挪威气象局查询{local}的天气。").spoken(chinese)
+
+
 def _reading(value: object, low: int, high: int) -> str:
     if type(value) not in (int, float) or not low <= value <= high:
         raise ValueError("invalid weather reading")

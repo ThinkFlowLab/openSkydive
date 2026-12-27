@@ -483,9 +483,12 @@ class Session:
     def use_weather(self, service: weather.Weather | None) -> None:
         self._weather = service
 
+    def _weather_allowed(self, command: Command) -> bool:
+        return not self._background and self._output_allowed() and not self._follows_the_model(command)
+
     async def _forecast(self, command: Command, language: str | None) -> bool:
         service = self._weather
-        if service is None or self._background or not self._output_allowed() or self._follows_the_model(command):
+        if service is None or not self._weather_allowed(command):
             return False
         city = weather.asked(instant_mod.whole_command(command.text) or "")
         if city is None:
@@ -497,8 +500,7 @@ class Session:
             if not self._output_allowed() or service is not self._weather:
                 return Message("done.interrupted")
             if self._mode != "act":
-                preview = Message("done.weatherPreview", city=city[0])
-                return preview.worded(f"预览：向挪威气象局查询{city[1]}的天气。") if chinese else preview
+                return weather.preview(city, chinese)
             return await service.report(city, chinese)
 
         self._last_without_model = self._last_answered = command.task
