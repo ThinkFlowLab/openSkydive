@@ -71,6 +71,8 @@ def units() -> None:
             tree = f'6 text (read-only, reports focus) Result, Value: "{value} "\n7 text 84'
             check(f"classic result {value}", dp.calc_display(tree) == value)
             check(f"modern result {value}", dp.calc_display(f"3 text Display is {value}") == value)
+        check("grouped classic display", dp.calc_display('6 text Result, Value: "3,964 "') == "3964")
+        check("grouped modern display", dp.calc_display('Display is 3,964, Click: deferred') == "3964")
         check("ignore history", dp.calc_display("4 text Running History\n7 text 84") is None)
         for name in ("Calculator", "win32calc"):
             computer = Mock()
@@ -79,7 +81,9 @@ def units() -> None:
         with patch.object(dp.subprocess, "run") as stop, patch.object(dp.time, "sleep"):
             dp.quit_calc()
             command = stop.call_args.args[0][-1]
-            check("close both calculators", "win32calc" in command and "CalculatorApp" in command)
+            check("close classic calculator", "win32calc" in command)
+            check("close modern calculator", "CalculatorApp" in command)
+            check("fail if closing Calculator fails", stop.call_args.kwargs.get("check"))
 
 
 def form_launch(bridge_task) -> dict:

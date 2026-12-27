@@ -291,13 +291,13 @@ def driver_tree(title: str) -> dict:
 LINUX_CALC = "gnome-calculator"
 # The editable entry's value; the driver quotes text ("" when cleared) but not a number (Value: 84).
 ENTRY = re.compile(r'^\s*\d+ text field \((?![^)]*read-only)[^)]*\).*?Value: (?:"([^"]*)"|([^,\n]*))', re.M)
-WIN_DISPLAY = re.compile(r'(?:Display is |Result, Value: ")([^\n,"]*)')
+WIN_DISPLAY = re.compile(r'(?:Display is |Result, Value: ")((?:[^\n,"]|,(?=\d))*)')
 
 
 def calc_display(tree: str) -> str | None:
     if WINDOWS:
         found = WIN_DISPLAY.findall(tree)
-        return found[-1].strip().replace("\u202d", "").replace("\u202c", "") if found else None
+        return found[-1].strip().replace(",", "").replace("\u202d", "").replace("\u202c", "") if found else None
     found = [quoted or bare.strip() for quoted, bare in ENTRY.findall(tree)]
     return found[-1] if found else None
 
@@ -357,7 +357,7 @@ def _move_calc_to_origin(every: bool = False) -> None:
 def quit_calc() -> None:
     if WINDOWS:
         subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                        "Get-Process CalculatorApp,win32calc -EA SilentlyContinue | Stop-Process"], capture_output=True)
+                        "Get-Process | Where-Object { $_.ProcessName -in 'CalculatorApp','win32calc' } | Stop-Process -EA Stop"], check=True)
     else:
         subprocess.run(["pkill", "-u", str(os.getuid()), "-x", LINUX_CALC[:15]], capture_output=True)
     time.sleep(1.0)
