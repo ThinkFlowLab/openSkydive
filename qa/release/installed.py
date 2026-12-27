@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 QA = Path(__file__).resolve().parents[1]
@@ -42,18 +43,68 @@ async def calculator(remote: RemoteControl) -> None:
     print("Calculator displayed 84 and the installed agent reported done.")
 
 
-def escape_pair() -> None:
+class StopPage(DryPage):
+    last_input = 0
+    heartbeat = 0
+
+    def document(self) -> bytes:
+        return super().document() + b"""<script>
+        let lastInput = 0;
+        for (const kind of ["pointerdown", "click", "keydown", "input", "wheel"]) {
+          document.addEventListener(kind, e => {
+            if (e.key !== "Escape") lastInput = Date.now();
+          }, true);
+        }
+        setInterval(() => fetch("/observe", {method: "POST",
+          body: JSON.stringify({op: "observe", at: Date.now(), lastInput})}), 100);
+        </script>"""
+
+    def apply(self, op: dict[str, int | str]) -> None:
+        if op.get("op") != "observe":
+            super().apply(op)
+            return
+        with self._lock:
+            self.last_input = max(self.last_input, int(op["lastInput"]))
+            self.heartbeat = max(self.heartbeat, int(op["at"]))
+
+
+def open_form(home: Path) -> tuple[StopPage, subprocess.Popen[bytes]]:
+    page = StopPage()
+    page.start()
+    try:
+        browser = subprocess.Popen([
+            bridge_task.CHROME, f"--user-data-dir={home / 'form'}", f"--app={page.url}",
+            "--window-size=900,900", "--no-first-run", "--no-default-browser-check", *bridge_task.FORM_FLAGS,
+        ], env=bridge_task.FORM_ENV)
+    except OSError:
+        page.close()
+        raise
+    return page, browser
+
+
+def escape_pair() -> int:
+    # The app can consume both shortcuts before the form sees them.
     command = {
-        "linux": ["xdotool", "key", "--repeat", "2", "--delay", "100", "Escape"],
-        "darwin": ["osascript", "-e", 'tell application "System Events" to key code 53',
-                   "-e", "delay 0.1", "-e", 'tell application "System Events" to key code 53'],
+        "linux": ["bash", "-ec", "xdotool key Escape; sleep .1; date +%s%3N; exec xdotool key Escape"],
+        "darwin": ["osascript", "-l", "JavaScript", "-e",
+                   "const events = Application('System Events'); events.keyCode(53); delay(.1); "
+                   "const stamp = Date.now(); events.keyCode(53); String(stamp)"],
         "win32": ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                  "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}')"],
+                  "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; "
+                  "[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 100; "
+                  "$stamp=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); "
+                  "[Windows.Forms.SendKeys]::SendWait('{ESC}'); $stamp"],
     }
-    subprocess.run(command[sys.platform], check=True, timeout=10)
+    return int(subprocess.run(command[sys.platform], check=True, timeout=10, stdout=subprocess.PIPE).stdout)
 
 
-async def stop(remote: RemoteControl, page: DryPage) -> None:
+async def observed_until(page: StopPage, stamp: float) -> None:
+    async with asyncio.timeout(5):
+        while page.heartbeat < stamp:
+            await asyncio.sleep(.05)
+
+
+async def stop(remote: RemoteControl, page: StopPage) -> None:
     async with asyncio.timeout(90):
         while True:
             if (await remote.task_status())["phase"] != "working":
@@ -61,13 +112,15 @@ async def stop(remote: RemoteControl, page: DryPage) -> None:
             if page.ops:
                 break
             await asyncio.sleep(.05)
-    count = len(page.ops)
-    escape_pair()
-    async with asyncio.timeout(STOP_LIMIT):
+    sent = escape_pair()
+    remaining = STOP_LIMIT - (time.time() - sent / 1000)
+    if remaining <= 0:
+        raise TimeoutError("Escape sender exceeded the stop deadline")
+    async with asyncio.timeout(remaining):
         while (await remote.task_status())["phase"] != "stopped":
             await asyncio.sleep(.05)
-    await asyncio.sleep(QUIET)
-    if len(page.ops) != count or (await remote.task_status())["phase"] != "stopped":
+    await observed_until(page, (time.time() + QUIET) * 1000)
+    if page.last_input >= sent or (await remote.task_status())["phase"] != "stopped":
         raise RuntimeError("Late form input or task restart after double Escape")
     print(f"Double Escape stopped the task. No form input followed for {QUIET} seconds.")
 
@@ -76,8 +129,9 @@ async def exercise(link: Path, home: Path) -> None:
     remote = RemoteControl(lambda: AppLink.open(read_endpoint(link)), accept_timeout=30, wait_timeout=180)
     try:
         await calculator(remote)
-        _, page, chrome = bridge_task.prepare("form", home)
+        page, chrome = open_form(home)
         try:
+            await observed_until(page, 1)
             await remote.run_task(bridge_task.TASKS["form"], wait=False)
             await stop(remote, page)
         finally:
