@@ -22,6 +22,7 @@ _READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\
 class AimedAgent(InstantAgent):
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorizer) -> str:
+        self._control: Control | None = None
         try:
             said = await super()._run_step(on_event, authorize)
         except AgentFailed as error:  # in the driver's words, which are for a model
@@ -32,7 +33,7 @@ class AimedAgent(InstantAgent):
         return said
 
     async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep:
-        self._authorize, self._control = authorize, None
+        self._authorize = authorize
         if await authorize.is_command_line(step.target.app, step.target.program or step.target.app):
             raise WindowNotFound("unsure")
         self._lookup = step

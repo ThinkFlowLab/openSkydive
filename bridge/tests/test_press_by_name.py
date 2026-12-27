@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 import threading
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from pathlib import Path
@@ -19,7 +19,9 @@ from openskydive_bridge.controls import Control, controls
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import MARKER_SENT, Intent, Target, build_step, match, plan
+from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.protocol import Command, Event
+from openskydive_bridge.real_agent import NOT_INSTALLED
 from openskydive_bridge.runs_commands import UNREAD, Apps, CommandInput, Kind, Reader
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
@@ -595,3 +597,35 @@ async def test_explicit_control_names_still_click(words: str, row: str) -> None:
     desktop = Shop(row)
     await said(words, desktop)
     assert desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["press", "tap"])
+@pytest.mark.parametrize("chord", [
+    "Ctrl+ArrowLeft", "Ctrl+ArrowRight", "Shift+ArrowUp", "Shift+ArrowDown",
+    "Shift+PgUp", "Ctrl+PgDn", "Ctrl+PgDown", "Ctrl+Page_Up", "Ctrl+Page_Down",
+    "Ctrl+Ins", "Apps", "ContextMenu", "Ctrl+Minus", "Ctrl+Plus", "Ctrl+Equal", "Ctrl+Equals",
+])
+async def test_key_alias_never_clicks_a_matching_button(monkeypatch, verb: str, chord: str) -> None:
+    monkeypatch.setattr(session_mod, "PLATFORM", "win32")
+    desktop = Shop(f"4 button {chord}")
+    _, _, model = await said(f"{verb} {chord}", desktop)
+    assert not desktop.pressed and len(model) == 1
+    await said(f"click {chord}", desktop)
+    assert desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+async def test_startup_error_reaches_the_person_before_control_lookup(caplog: pytest.LogCaptureFixture) -> None:
+    class Offline(Shop):
+        @asynccontextmanager
+        async def turn(self) -> AsyncIterator[None]:
+            if not self.codes:
+                raise AgentFailed(NOT_INSTALLED)
+            yield
+
+    desktop = Offline(*SAVE)
+    reason, questions, model = await said("click Save", desktop)
+    assert reason == NOT_INSTALLED
+    assert "Agent failed: AgentFailed" in caplog.messages
+    assert not questions and not model and not desktop.codes

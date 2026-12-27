@@ -5,6 +5,8 @@ from ..controls import named
 from .aimed import KIND, NAME, Aimed
 
 _KEYS = KEY_ALIASES | frozenset((
+    "apps contextmenu ins arrowdown arrowleft arrowright arrowup pgup pgdn pgdown "
+    "page_down page_up plus minus equal equals "
     "tab space bar spacebar insert page arrow caps lock "
     "print screen fn key 回车 空格 退格 删除 上 下 左 右"
 ).split())
