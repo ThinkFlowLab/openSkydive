@@ -198,7 +198,7 @@ def test_linux_checks_permission_after_observing_the_player(monkeypatch, wish: W
 
 
 def test_windows_refuses_before_launch_after_a_stop(monkeypatch) -> None:
-    monkeypatch.setattr(computer_media, "asked", lambda *args: pytest.fail("started media command"))
+    monkeypatch.setattr(computer_media, "windows_reply", lambda *args: pytest.fail("started media command"))
     assert not WindowsMedia().ask("play", lambda: False)
 
 
