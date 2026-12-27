@@ -439,17 +439,18 @@ class Session:
             return False
         after_model = self._follows_the_model(command)
         language = _language_name(command)
-        answer = instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
-        if answer is None:
+
+        def answer() -> Message | None:
+            return instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
+
+        if answer() is None:
             return False
 
         async def deliver() -> Message:
-            if self._arbiter.free:
-                return answer
             await self._arbiter.admit()
-            refreshed = instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
-            assert refreshed is not None
-            return refreshed
+            result = answer()
+            assert result is not None
+            return result
 
         self._asked_for = command.text
         self._last_without_model = self._last_answered = command.task
