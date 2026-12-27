@@ -13,8 +13,8 @@ import pytest
 from openskydive_bridge import code_loop, live_port
 from openskydive_bridge.first_look import look_code
 from openskydive_bridge.open_first import (CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
-                                           UNFINISHED_NOTE, Hints, choose_open, enabled, only_answer, open_or_why,
-                                           running_named, split_listing, with_open_fields)
+                                           UNFINISHED_NOTE, Hints, choose_open, enabled, noted, only_answer,
+                                           open_or_why, running_named, split_listing, with_open_fields)
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
@@ -38,7 +38,20 @@ def test_the_switch_is_on_unless_set_to_0():
     assert enabled(ON) and enabled({SWITCH: " 1 "})
 
 
-def test_only_start_task_gets_the_two_fields_and_today_s_tools_are_unchanged():
+@pytest.fixture
+def places(monkeypatch):
+    """A driver that opens the folders and Settings pages (patch 0070), or not."""
+    from openskydive_bridge import driver_patches
+
+    def given(offered=True):
+        monkeypatch.setattr(driver_patches, "offers_places", lambda: offered)
+
+    given()
+    return given
+
+
+def test_only_start_task_gets_the_two_fields_and_today_s_tools_are_unchanged(places):
+    places(False)
     before = json.dumps(live_port.TOOLS)
     tools = with_open_fields(live_port.TOOLS)
     assert json.dumps(live_port.TOOLS) == before
@@ -178,7 +191,7 @@ async def test_open_and_work_the_brain_starts_with_the_app_open_and_read_and_is_
     assert sent == [with_apps(act("打开计算器，算 12*7"), RUNNING)]  # the model's listing is today's: no closed apps
     call, reply = agent.given
     assert json.loads(call["arguments"]) == {"title": "Open 计算器", "code": code}
-    assert reply["content"] == toolkit.read + OPENED_NOTE.format(app="计算器")
+    assert reply["content"] == toolkit.read + noted(OPENED_NOTE, "计算器")
     assert answer.startswith("done")  # (the fake toolkit has no worker for the reset note)
 
 
@@ -207,7 +220,7 @@ async def test_on_windows_an_open_that_shows_no_window_is_not_called_opened(monk
     answer = await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
     assert len(sent) == 1 and not answer.startswith("已打开")  # the brain goes on: nothing is claimed
     content = agent.given[1]["content"]
-    assert content == NO_WINDOW + NO_WINDOW_NOTE.format(app="计算器") and "opened it" not in content
+    assert content == NO_WINDOW + noted(NO_WINDOW_NOTE, "计算器") and "opened it" not in content
     assert len(toolkit.calls) == 1  # and it is not opened a second time
 
 
@@ -233,10 +246,11 @@ async def test_open_only_that_failed_goes_to_the_brain_with_the_failure():
 async def test_nothing_is_opened_with_the_switch_off_with_no_hint_or_when_refused():
     for env, hinted, refuse in (((OFF), True, None), (ON, False, None), (ON, True, "Not run: Private mode")):
         toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+        words = "用计算器算 12*7"
         if hinted:
-            hints.remember("打开计算器", "计算器", True)
+            hints.remember(words, "计算器", True)
         agent = agent_with(toolkit, sent, env=env, hints=hints)
-        await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing(asked, refuse, words="打开计算器"))
+        await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, refuse, words=words))
         assert toolkit.calls == [] and sent and agent.given is None
         # The closed apps are listed only when a hint may open one.
         assert any(CLOSED_MARK in code for code in toolkit.listed) == (env is ON and hinted)
@@ -576,7 +590,7 @@ async def test_a_stop_or_a_pause_that_comes_while_the_apps_are_listed_opens_noth
 
 
 async def test_with_the_default_on_today_s_path_runs_when_the_ear_names_no_app_two_apps_or_a_running_one():
-    for ear, words in ((None, "打开计算器"), ("Chrome", "打开Chrome"), ("Notes", "In Notes, add a line")):
+    for ear, words in ((None, "打开计算器，算 12*7"), ("Chrome", "打开Chrome"), ("Notes", "In Notes, add a line")):
         toolkit, sent, asked, hints = Toolkit(read="Tree: full\n0 text area"), [], [], Hints()
         if ear is not None:
             hints.remember(words, ear, True)
@@ -989,7 +1003,7 @@ async def test_an_open_past_the_limit_is_cut_and_the_brain_is_told_the_app_may_s
     await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words)), 3)
     assert len(sent) == 1 and len(toolkit.calls) == 1 and toolkit.resets == 1  # opened once, by nobody again
     content = agent.given[1]["content"]
-    assert UNFINISHED_NOTE.format(app="计算器") in content and OPENED_NOTE.format(app="计算器") not in content
+    assert noted(UNFINISHED_NOTE, "计算器") in content and noted(OPENED_NOTE, "计算器") not in content
     assert "15 s" not in content  # not the limit of the model's own calls
     (mark,) = [fields for event, fields in marks if event == "first_look"]
     assert mark["cut"] is True and mark["ok"] is False
@@ -1022,7 +1036,7 @@ async def test_the_listing_counts_toward_the_limit_and_a_pause_does_not(monkeypa
     assert toolkit.calls == [] and not task.done()
     arbiter.signal(resume_button())
     await asyncio.wait_for(task, 5)
-    assert len(toolkit.calls) == 1 and OPENED_NOTE.format(app="计算器") in agent.given[1]["content"]
+    assert len(toolkit.calls) == 1 and noted(OPENED_NOTE, "计算器") in agent.given[1]["content"]
 
 
 async def test_a_stop_after_the_limit_ends_the_run_with_no_second_open_and_no_brain(monkeypatch):
@@ -1080,3 +1094,110 @@ async def test_element_numbers_from_before_the_limit_are_refused_after_it(monkey
     assert agent.session == session + 1 and len(toolkit.calls) == sent_before + 1
     out = await toolkit.call("computer_use", {"title": "AC", "code": click})
     assert out.error == STALE_IDS and len(toolkit.calls) == sent_before + 1  # refused here, not sent
+
+
+# Folders and Settings pages (patch 0070).
+
+
+def test_the_driver_opens_every_place_the_ear_is_offered():
+    """The two lists are written in two repositories: the driver's is in the patch."""
+    from pathlib import Path
+
+    from openskydive_bridge.open_first import PLACES
+
+    (patch,) = (Path(__file__).parents[2] / "scripts" / "computer-use-patches").glob("0070-*.patch")
+    known = re.findall(r'^\+.*new NativePlace\("place:([a-z-]+)"', patch.read_text(encoding="utf-8"), re.MULTILINE)
+    assert sorted(known) == sorted(PLACES) and len(set(known)) == len(known)
+
+
+def test_the_ear_is_offered_the_places_only_where_the_driver_opens_them(places):
+    from openskydive_bridge.open_first import FIELDS, PLACES
+
+    for offered in (True, False):
+        places(offered)
+        for tool, props in ((t, t["parameters"]["properties"]) for t in with_open_fields(
+                (live_port.INTENT_TOOL, *live_port.TOOLS)) if t["name"] in ("intent", live_port.START_TASK)):
+            assert ("open_place" in props) == offered and "open_app" in props
+            assert "open_place" not in tool["parameters"].get("required", [])
+            if offered:
+                assert props["open_place"]["enum"] == list(PLACES)
+            # Beside the English names of the places the ear translated a spoken "计算器", which no app here is called.
+            assert ("never translate" in props["open_app"]["description"]) == offered
+    assert "open_place" in FIELDS
+
+
+def test_only_a_place_of_the_list_is_kept_and_only_where_the_driver_opens_it(places):
+    def kept(app, place, offered=True):
+        places(offered)
+        hints = Hints()
+        hints.remember("words", app, True, place)
+        hint = hints.take("words")
+        return hint and hint.app
+
+    assert kept("", "downloads") == kept("下载", "downloads") == "place:downloads"
+    assert kept("", "C:/secret") is None and kept("", ["downloads"]) is None and kept("", None) is None
+    assert kept("place:downloads", None) is None  # not a name the ear may write itself
+    assert kept("", "downloads", offered=False) is None and kept("计算器", "downloads", offered=False) == "计算器"
+
+
+async def test_the_place_the_ear_picks_reaches_the_task(monkeypatch, places):
+    from openskydive_bridge import open_first
+    from openskydive_bridge.live_port import LiveEvent
+
+    from .test_live_voice import App, call
+
+    hints = Hints()
+    monkeypatch.setattr(open_first, "HINTS", hints)
+    monkeypatch.setattr(open_first, "offered", lambda env: True)
+    app = App(backend=ToolsBackend)
+    await app.voice_on()
+    await app.speak("看看我下载的东西")
+    await app.backend.says(call("intent", kind="request", evidence="看看我下载的东西", open_place="downloads",
+                                only_open=True), LiveEvent("turn_done"))
+    hint = hints.take("看看我下载的东西")
+    assert (hint.app, hint.only) == ("place:downloads", True)
+    await app.session.close()
+
+
+FOLDER = 'App: "文件资源管理器".\nWindow 0: "下载".\nTree: full\n0 list item report.pdf'
+
+
+@pytest.mark.parametrize("words", ["看看我下载的东西，找到报告", "Find the report in my downloads"])
+async def test_a_place_is_opened_in_any_words_and_its_window_is_the_brain_s_first_step(monkeypatch, places, words):
+    monkeypatch.setattr(sys, "platform", "win32")
+    toolkit, sent, asked, hints = Toolkit(read=FOLDER), [], [], Hints()
+    hints.remember(words, "", False, "downloads")
+    agent = agent_with(toolkit, sent, hints=hints)
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert asked == [("Open Downloads", look_code("place:downloads"))]  # asked as the model's own call would be
+    assert len(sent) == 1 and len(toolkit.listed) == 1 and "closed=" not in toolkit.listed[0]  # no name to look up
+    content = agent.given[1]["content"]
+    assert content == FOLDER + noted(OPENED_NOTE, "place:downloads")
+    assert "place:" not in content and "was not running" not in content
+
+
+async def test_opening_a_place_alone_ends_without_the_brain_and_a_failed_one_goes_to_it(monkeypatch, places):
+    monkeypatch.setattr(sys, "platform", "win32")
+    for ok, read in ((True, FOLDER), (True, NO_WINDOW), (False, "failed")):
+        toolkit, sent, hints = Toolkit(read=read, ok=ok), [], Hints()
+        hints.remember("打开下载", "", True, "downloads")
+        agent = agent_with(toolkit, sent, hints=hints)
+        answer = await agent.run(act("打开下载"), "c", lambda kind, data: None, authorizing([], words="打开下载"))
+        assert len(toolkit.calls) == 1
+        if read == FOLDER:
+            assert sent == [] and answer.startswith("已打开“下载”文件夹。")
+        else:
+            assert len(sent) == 1 and not answer.startswith("已打开") and agent.given is not None
+    assert only_answer("place:settings-wifi", "wifi settings please") == "Opened Wi-Fi settings."
+
+
+async def test_private_mode_opens_no_place(places):
+    from openskydive_bridge.scope import OneApp
+
+    toolkit, sent, asked, hints = Toolkit(read=FOLDER), [], [], Hints()
+    hints.remember("打开下载", "", True, "downloads")
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    authorize = gated(OneApp("Notes"), asked)
+    authorize.asked_for = "打开下载"
+    await agent.run(act("打开下载"), "c", lambda kind, data: None, authorize)
+    assert toolkit.calls == [] and len(sent) == 1

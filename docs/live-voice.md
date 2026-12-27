@@ -206,6 +206,11 @@ Every change to cloud voice is checked against this rule.
   Listing the apps, opening and the first read may take 8 s together, without the time you take for a pause or a
   question. After that the bridge cuts the read, resets the driver's session and asks the agent, which is told that the
   app may still be opening; the bridge does not open it again.
+  On Windows the ear can also pick one of 36 places from a fixed list: This PC, the Recycle Bin, your own folders (Downloads,
+  Documents and others) and pages of Windows Settings (Wi-Fi, Bluetooth, display and others). "打开下载文件夹" or "open the
+  Wi-Fi settings" alone then ends with no model call. A place is opened also when a window already shows it: Windows brings
+  that window forward. A page this computer does not have opens the first page of Settings. It needs the driver patch
+  0070.
   When looking up the closed app fails, the running apps are listed once more without it, and nothing is opened or
   read before the agent is asked. Each
   listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.

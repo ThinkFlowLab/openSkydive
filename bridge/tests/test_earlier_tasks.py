@@ -16,7 +16,7 @@ from openskydive_bridge import earlier_tasks  # noqa: E402
 from openskydive_bridge.earlier_tasks import EARLIER_NOTE, LEFT_OUT, leave_out  # noqa: E402
 from openskydive_bridge.code_loop import CLEARED_SAID, NAMES_GONE, NAMES_GONE_SAID  # noqa: E402
 from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS  # noqa: E402
-from openskydive_bridge.open_first import UNFINISHED_NOTE  # noqa: E402
+from openskydive_bridge.open_first import UNFINISHED_NOTE, noted  # noqa: E402
 from openskydive_bridge.plan_runner import APP_NOW  # noqa: E402
 from openskydive_bridge.preamble import with_preamble  # noqa: E402
 from openskydive_bridge.restart import with_apps  # noqa: E402
@@ -143,7 +143,7 @@ def history(*results, images=0) -> list:
 
 def test_errors_and_outcomes_that_are_not_confirmed_stay():
     error = "ComputerUseError: the window did not take the text\nEffect: possible"
-    messages = history(MARKER + error + "\n\n" + tree("Mail"), tree("Mail") + UNFINISHED_NOTE.format(app="Mail"))
+    messages = history(MARKER + error + "\n\n" + tree("Mail"), tree("Mail") + noted(UNFINISHED_NOTE, "Mail"))
     assert leave_out(messages, "run_plan")
     first, second = (m.content for m in messages if m.role == "tool")
     assert MARKER.strip() in first and error in first and "line 9" not in first
