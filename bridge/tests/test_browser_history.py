@@ -37,7 +37,7 @@ def performed(words: str, menu: str, private: bool, cached: bool) -> list[tuple[
     def read(**args: object) -> SimpleNamespace:
         if args == {"view": "tree"}:
             return SimpleNamespace(text=ROW)
-        assert args == {"view": "tree", "menu_path": ["History"], "window": 1}
+        assert args == {"view": "tree", "menu_path": ["History"], "window": 1, "full": True}
         return SimpleNamespace(text=menu)
 
     def element(ref: int, *, window: int) -> SimpleNamespace:
@@ -122,7 +122,7 @@ def test_window_order_and_risky_commands_require_fresh_selection(monkeypatch: py
 @pytest.mark.parametrize("private", [False, True])
 @pytest.mark.parametrize("bad", [
     "Directory partial: timeout", "Menu discovery partial: budget exhausted",
-    "Tree: partial", "Menu tree partial: depth limit", "Tree: unavailable",
+    "Tree: diff", "Tree: partial", "Menu tree partial: depth limit", "Tree: unavailable",
 ])
 def test_incomplete_history_is_never_clicked(bad: str, private: bool) -> None:
     assert not performed("go back", MENU + "\n" + bad, private, True)
