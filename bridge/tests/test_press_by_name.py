@@ -549,3 +549,19 @@ async def test_terminal_opened_while_confirming_stops_the_click():
 
     summary, _, model = await said("click delete draft", desktop, allow=True, reader=read)
     assert not desktop.pressed and not model and summary.startswith("Not run")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target, pressed", [("Save", [4]), ("Publish", []), ("Other", [])])
+async def test_linux_names_come_from_the_scoped_read(monkeypatch: pytest.MonkeyPatch, target: str, pressed: list[int]) -> None:
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    note = "Window 1 tree partial: Only the parent of the requested node was not read."
+    intro = f"INSTANT_APP Google Chrome\nTree: full\nWindow 1: (current); window=1\n3 button Other\n{note}\n"
+    header = """Window 1, App: "Google Chrome" (window scope); computer.app('application:1').read(window=1)."""
+    desktop = Shop("3 button Other", "4 button Save", before="")
+    original = desktop._answer
+    reply = f"{intro}{header}\nTree: full\n0 window Shop\n4 button Save\n{note}"
+    desktop._answer = lambda code: reply if len(desktop.codes) == 1 else original(code)
+    front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
+    await said("click " + target, desktop, front=lambda: front)
+    assert desktop.pressed == pressed

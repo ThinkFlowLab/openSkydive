@@ -133,6 +133,16 @@ def _incomplete(words: str) -> bool:
     return len(words) >= MAX_LABEL or field is not None and not _ATTRIBUTES.match(rest, field.start())
 
 
+def scoped_tree(tree: str) -> str:
+    """The driver can include an application lookup before the requested window."""
+    scopes = [line for line in tree.splitlines() if _WINDOW_SCOPE.fullmatch(line)]
+    if not scopes:
+        return tree
+    if len(scopes) != 1:
+        return ""
+    return tree[tree.index(scopes[0]):]
+
+
 def is_whole(tree: str) -> bool:
     """Whether the tree has the whole window, with no dialog in front of it. Only then is one match the only one."""
     for labels in tree_labels(tree).values():
