@@ -417,13 +417,14 @@ def _retry_press(press: str, recheck: list[str]) -> list[str]:
         "for last in (False, True):",
         "    try:",
         f"        {press}",
-        "        break",
         "    except Exception as error:",
         f"        if last or {json.dumps(NOTHING_SENT)} not in map(str.strip, str(error).splitlines()):",
         "            raise",
         f"        time.sleep({RETRY_AFTER_S})",
         *_indented(recheck, "        "),
-        f"print({json.dumps(MARKER_PRESSED)})",
+        "    else:",
+        f"        print({json.dumps(MARKER_PRESSED)})",
+        "        break",
     ]
 
 
@@ -724,7 +725,8 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "current, reported = windows()",
         f"if {matching('current')} != found or reported.difference(found):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
-        "    return",
+        "    found = []",
+        "    break",
     ]
     return "\n".join([
         "import re",
@@ -786,17 +788,16 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
           if accessible != target.program else []),
         f"found = {matching('before')}",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
-        "def try_shortcut():",
-        "    if len(found) != 1 or active.difference(found):",
-        f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
-        f"        print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
-        "        return",
+        "if len(found) != 1 or active.difference(found):",
+        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
+        f"    print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
+        "else:",
         "    t1 = time.perf_counter()",
         *_indented(_retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck), "    "),
-        "    input_ms = (time.perf_counter() - t1) * 1000.0",
-        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
-        f"    print({json.dumps(MARKER_VERIFIED)} if (windows()[0] or {{}}).get(found[0]) is False else {sent})" if command.retitles else f"    print({sent})",
-        "try_shortcut()",
+        "    if found:",
+        "        input_ms = (time.perf_counter() - t1) * 1000.0",
+        f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
+        f"        print({json.dumps(MARKER_VERIFIED)} if (windows()[0] or {{}}).get(found[0]) is False else {sent})" if command.retitles else f"        print({sent})",
     ])
 
 

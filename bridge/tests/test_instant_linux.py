@@ -11,6 +11,7 @@ import pytest
 from openskydive_bridge import instant, session as session_mod, x11
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED, NOTHING_SENT, Target, plan
+from openskydive_bridge.kept_names import KeptNames
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.runs_commands import Apps, CommandInput, names
 from openskydive_bridge.scope import EveryApp, OneApp
@@ -530,6 +531,9 @@ def test_linux_shortcut_names_its_browser_when_a_terminal_is_open(words: str, pr
     browsers = names([program, program.replace("-", " ").title()])
     apps = Apps(commands=names(["xterm"]), others=browsers, open=True)
     guard = CommandInput(lambda: apps, str, lambda _: [])
+    earlier = KeptNames()
+    earlier.note(step.code)
+    guard.left_before(earlier.may_send)
     reading = guard.reading(step.code, lambda _: None)
     assert guard.found(reading, apps, None) is None
     terminal = replace(apps, commands=apps.commands | browsers, others=frozenset())

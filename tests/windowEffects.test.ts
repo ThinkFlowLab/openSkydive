@@ -166,6 +166,8 @@ describe("windowEffects", () => {
 
 it("only binds the previous app on a local submission from the focused bar", () => {
   expect(submittedFromBar(prompt, thinking)).toBe(true);
+  const resumed = reduce(prompt, { type: "ui/pickUp", task: "t2", text: "Open", at: 1, fromAgent: false });
+  expect(submittedFromBar(prompt, resumed)).toBe(false);
   expect(submittedFromBar({ ...prompt, focused: false }, thinking)).toBe(false);
   expect(submittedFromBar({ ...working, focused: true }, thinking)).toBe(false);
   expect(submittedFromBar(prompt, done)).toBe(false);
