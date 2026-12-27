@@ -406,6 +406,12 @@ class InstantAgent:
     async def _on_a_number(self, content: tuple[Mapping[str, Any], ...]) -> bool:
         return ON_A_NUMBER in _joined_text(content).splitlines() if self._focus is None else await self._focus.on_a_number()
 
+    async def _ready(self, step: InstantStep, authorize: Authorize) -> InstantStep:
+        return step
+
+    def _is_for_the_agent(self, why: str) -> bool:
+        return False
+
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str | InstantStep:
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
@@ -432,6 +438,7 @@ class InstantAgent:
         try:
             try:
                 async with self._desktop.turn():
+                    self._step = step = await self._ready(step, authorize)
                     execution = await run_step(
                         self._desktop_for_the_step(),
                         self._worker,
@@ -446,6 +453,9 @@ class InstantAgent:
                         bridge_owned=step.skip_postwrite_observe,
                         failed=step.failed_summary,
                     )
+            except WindowNotFound:
+                outcome = "abort"
+                raise
             except asyncio.CancelledError:
                 outcome = "stopped"
                 if self._on_invalidate_binding is not None:
@@ -469,6 +479,8 @@ class InstantAgent:
                     return step.shown_summary(self._mode)
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
+                if self._is_for_the_agent(execution.note):
+                    raise WindowNotFound("unsure")
                 return _not_sent(step, execution.note)
 
             if execution.uncertain:

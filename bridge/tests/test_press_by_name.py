@@ -1,0 +1,427 @@
+"""Pressing a control by the name that was said: which words ask for it, which control it is, and that nothing else is pressed."""
+
+import asyncio
+import json
+import re
+import threading
+from collections.abc import Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from tests.test_instant import RecordingPlanner, _auto_ack_keys, _wait_for
+
+import openskydive_bridge.session as session_mod
+from openskydive_bridge import aimed_agent, authorizer, code_check, commands, driver_options
+from openskydive_bridge.controls import Control, controls
+from openskydive_bridge.driver import Driving
+from openskydive_bridge.gate import keys_to_front, takes_over_input
+from openskydive_bridge.instant import MARKER_SENT, VERIFIED_PLATFORMS, Target, match, plan
+from openskydive_bridge.protocol import Command, Event
+from openskydive_bridge.runs_commands import UNREAD, Apps, CommandInput, Kind, Reader
+from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.session import Session
+
+TREES = {path.stem: path.read_text(encoding="utf-8") for path in (Path(__file__).parent / "fixtures" / "controls").glob("*.txt")}
+MESSAGES = json.loads(Path(commands.__file__).parents[1].joinpath("messages.json").read_text(encoding="utf-8"))
+HEAD = 'Window 0: "Shop", App: "Shop"; computer.app(\'instance:A:1\').read(window=0).\nTree: full\n0 standard window Shop\n'
+
+
+def tree(*lines: str) -> str:
+    return HEAD + "".join(f"\t{line}\n" for line in lines)
+
+
+@pytest.fixture(params=sorted(TREES))
+def recorded(request) -> str:
+    return TREES[request.param]
+
+
+@pytest.mark.parametrize("words, name, kind", (
+    ("click Save", "save", None), ("Press the Save button", "save", "button"), ("tap on sign up", "sign up", None),
+    ("please click on “Save as…”.", "“save as...”", None), ("click the More news link", "more news", "link"),
+    ("press the rush order checkbox", "rush order", "checkbox"), ("click the settings tab", "settings", "tab"),
+    ("点击保存", "保存", None), ("点击“保存”按钮", "“保存”", "button"), ("请点一下登录", "登录", None), ("按确定", "确定", None),
+    ("press the delete button", "delete", "button"), ("click delete", "delete", None), ("click page up", "page up", None),
+))
+def test_what_is_heard_as_a_control_to_press(words, name, kind):
+    intent = match(words)
+    assert intent is not None and intent.action == "press"
+    assert (intent.heard["name"], intent.command.kind(intent.heard)) == (name, kind)
+
+
+@pytest.mark.parametrize("words", (
+    "click", "click here", "click it", "click this", "点击这里", "press enter", "press escape", "press the enter key", "press ctrl+s",
+    "press command k", "press delete", "press page up", "按回车", "按回车键", "按下空格键", "press a", "click save?", "点击保存？",
+    "don't click save", "do not press ok", "click the second button", "click the last link", "别点击保存", "where do I click save",
+    "double click save", "right click save", "clicking save", "click save\nand quit", "press space",
+))
+def test_what_names_no_control_is_for_the_model(words):
+    assert match(words) is None
+
+
+@pytest.mark.parametrize("words, action", (("click the next tab", "press"), ("next tab", "next_tab"), ("press reload", "press"), ("reload", "reload")))
+def test_a_command_with_words_of_its_own_comes_first(words, action):
+    assert match(words).action == action
+
+
+@pytest.mark.parametrize("command", commands.AIMED.values(), ids=lambda command: command.action)
+def test_its_texts_are_in_the_catalogue(command):
+    assert "{name}" in MESSAGES["step"][command.step] and "{name}" in command.step_zh
+    assert "{name}" in MESSAGES["done"][command.done] and "{name}" in command.done_zh
+
+
+CHROME = Target("Google Chrome", window=7, title="Shop - Google Chrome", visible_count=1, program="chrome")
+
+
+@pytest.mark.parametrize("platform", sorted(VERIFIED_PLATFORMS))
+def test_it_begins_with_a_look_at_that_window(platform):
+    step = plan("click save", target=CHROME, scope=EveryApp(), platform=platform)
+    assert step is not None and "window=" in step.code and ".click(" not in step.code and "press_key" not in step.code
+    assert not takes_over_input(step.code) and not keys_to_front(step.code) and code_check.check(step.code) is None
+
+
+@pytest.mark.parametrize("target, scope, starts", (
+    (Target("Notes", 7, "Shopping"), EveryApp(), True),
+    (Target("Notes", 7, "Shopping"), OneApp("Notes"), False),
+    (Target("openSkydive", 7, "Settings"), EveryApp(), False),
+    (None, EveryApp(), False),
+))
+def test_it_is_for_any_app_but_openskydive_and_not_in_private_mode(target, scope, starts):
+    assert (plan("click save", target=target, scope=scope, platform="darwin") is not None) is starts
+
+
+class Shop:
+    """A desktop with one window, as the driver shows it. ``then`` changes its lines after so many calls."""
+
+    def __init__(self, *lines: str, then: Mapping[int, tuple[str, ...]] | None = None, found: bool = True,
+                 before: str = "INSTANT_BINDING app_id=3 window_ref=0\n") -> None:
+        self._lines, self._then, self._found, self._before = lines, then or {}, found, before
+        self.codes: list[str] = []
+        self.pressed: list[int] = []
+        self.resets = 0
+
+    @asynccontextmanager
+    async def turn(self):
+        yield
+
+    async def call(self, title: str, code: str) -> Mapping[str, object]:
+        self.codes.append(code)
+        self._lines = self._then.get(len(self.codes), self._lines)
+        return {"content": [{"type": "text", "text": self._answer(code)}], "isError": False}
+
+    def _answer(self, code: str) -> str:
+        if code == "computer.list_apps()" or "list_apps" in code:
+            return "app=3 'Shop' (running)"
+        if click := re.search(r"\.element\((\d+)\)\.(?:click|perform_action)\(", code):
+            self.pressed.append(int(click[1]))
+            return MARKER_SENT
+        if read := re.search(r"\.element\((\d+)\)\.read\(\)", code):
+            line = next((line for line in self._lines if line.startswith(f"{read[1]} ")), None)
+            return f"Element {read[1]}:\nTree: full\n{line}" if line else "ComputerUseError: stale_target"
+        return self._before + tree(*self._lines) if self._found else "INSTANT_ABORT:missing"
+
+    async def reset(self) -> None:
+        self.resets += 1
+
+    async def close(self) -> None:
+        pass
+
+
+FRONT = Target("Shop", 7, "Shop", visible_count=1)
+
+
+async def said(words: str, desktop: Shop, *, allow: bool | None = None, mode: str = "act", front=lambda: FRONT, apps: Apps | None = None,
+               confirm_all: bool = False, reader: Reader | None = None) -> tuple[str, list[str], list[str]]:
+    """What the bar says at the end, the questions the person was asked, and what reached the model."""
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = Session(planner, lambda _: None, confirm=True, confirm_all=confirm_all, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=front, runs_commands=reader if apps is None else lambda: apps)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": words, "mode": mode}))
+    if allow is not None:
+        question = await _wait_for(events, "confirm")
+        assert desktop.pressed == []
+        await session.handle(Command("answer", {"id": question.fields["id"], "allow": allow}))
+    end = await _wait_for(events, "done", "failed")
+    await session.close()
+    return (end.fields.get("summary") or end.fields.get("reason"),
+            [event.fields["question"] for event in events if event.type == "confirm"], planner.queries)
+
+
+@pytest.fixture(autouse=True)
+def _on_a_mac(monkeypatch):
+    monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+
+
+SAVE = ("4 button Save", "5 button Delete draft", "6 button Twin", "7 button Twin")
+
+
+@pytest.mark.asyncio
+async def test_the_button_is_pressed_without_a_model_or_a_question():
+    desktop = Shop(*SAVE)
+    assert await said("click save", desktop) == ("Pressed “Save”.", [], [])
+    assert desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+async def test_a_request_in_chinese_is_answered_in_chinese():
+    assert (await said("点击“保存”", Shop("4 button 保存")))[0] == "已按下“保存”。"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allow, summary, pressed", ((True, "Pressed “Delete draft”.", [5]), (False, "Skipped: Press “Delete draft”.", [])))
+async def test_the_person_is_asked_about_a_risky_button_by_its_name(allow, summary, pressed):
+    desktop = Shop(*SAVE)
+    assert await said("click delete draft", desktop, allow=allow) == (summary, ["Press “Delete draft”?"], [])
+    assert desktop.pressed == pressed
+
+
+@pytest.mark.asyncio
+async def test_what_the_app_writes_is_judged_and_not_only_what_was_said():
+    desktop = Shop("4 link Go", "5 button Gift ¥30")  # a price, which is no word of a risky step
+    assert await said("click gift ¥30", desktop, allow=False) == ("Skipped: Press “Gift ¥30”.", ["Press “Gift ¥30”?"], [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, desktop", (
+    ("click twin", Shop(*SAVE)), ("click sav", Shop(*SAVE)), ("click the save link", Shop(*SAVE)), ("click save", Shop(found=False)),
+))
+async def test_none_or_several_go_to_the_agent_and_nothing_is_pressed(words, desktop):
+    summary, asked, model = await said(words, desktop)
+    assert (summary, asked, desktop.pressed) == ("Planner handled it.", [], []) and len(model) == 1 and words in model[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ("dry", "guide"))
+async def test_only_act_mode_presses(mode):
+    desktop = Shop(*SAVE)
+    expected = "Press “Save”" if mode == "guide" else "Dry run: Press “Save” (nothing clicked or pressed)."
+    assert await said("click save", desktop, mode=mode) == (expected, [], [])
+    assert desktop.pressed == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("now", (("5 button Pay now",), ("5 button (disabled) Delete draft",), ("4 button Save",)))
+async def test_a_button_that_changed_while_the_question_was_open_is_not_pressed(now):
+    desktop = Shop(*SAVE, then={2: now})
+    summary, _, model = await said("click delete draft", desktop, allow=True)
+    assert summary == "Not run: “Delete draft” changed before it was pressed." and desktop.pressed == [] and model == []
+
+
+@pytest.mark.asyncio
+async def test_a_window_that_is_no_longer_in_front_gets_no_press():
+    desktop, looks = Shop(*SAVE), iter([FRONT, Target("Shop", 8, "Shop", visible_count=1)])
+    summary, _, _ = await said("click save", desktop, front=lambda: next(looks))
+    assert summary.startswith("Not run: the target window changed") and desktop.pressed == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("apps", (Apps(commands=frozenset({"shop"}), open=True),))
+async def test_a_terminal_is_for_the_agent(apps):
+    desktop = Shop(*SAVE)
+    assert (await said("click save", desktop, apps=apps))[0] == "Planner handled it."
+    assert desktop.codes == []
+
+
+@pytest.mark.asyncio
+async def test_a_terminal_that_is_open_beside_it_does_not_matter():
+    desktop = Shop(*SAVE)
+    apps = Apps(commands=frozenset({"terminal"}), others=frozenset({"shop"}), open=True)
+    assert (await said("click save", desktop, apps=apps))[0] == "Pressed “Save”." and desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+async def test_every_press_is_asked_about_where_the_person_wants_that():
+    assert (await said("click save", Shop(*SAVE), confirm_all=True, allow=True))[1] == ["Press “Save”?"]
+
+
+def test_control_is_what_the_tree_says():
+    assert list(controls(tree("3 [x] checkbox (collapsed) A, Actions: B"))) [-1] == Control(3, "checkbox", "A", True, True, False, False)
+
+
+@pytest.mark.asyncio
+async def test_a_step_that_only_an_agent_can_put_another_way_goes_to_it(monkeypatch):
+    async def unread(self, code):
+        return None, authorizer.APPS_NOT_READ
+
+    monkeypatch.setattr(authorizer.Authorizer, "_runs_command", unread)
+    monkeypatch.setattr(authorizer.Authorizer, "_not_run", lambda self, title, reading, why: self._undone.append(
+        authorizer._Undone(title, frozenset(), 0, frozenset(), False)) or why)
+    desktop = Shop(*SAVE)
+    _, asked, model = await said("click save", desktop)
+    assert len(model) == 1 and desktop.pressed == [] and asked == []
+
+
+class ReadsSome:
+    """A reader that tells of the apps one step names, as those of macOS and Windows do."""
+
+    def __init__(self, apps: Apps) -> None:
+        self._apps, self.asked = apps, []
+
+    def __call__(self) -> Apps:
+        raise AssertionError("it was asked for every app")
+
+    def of(self, called: frozenset[str], front: bool) -> Apps:
+        self.asked.append((called, front))
+        return self._apps
+
+
+def broken() -> Apps:
+    raise OSError("no such device")
+
+
+@pytest.mark.parametrize("read, terminal", (
+    (lambda: Apps(commands=frozenset({"shop"})), True), (lambda: Apps(commands=frozenset({"terminal"}), others=frozenset({"shop"})), False),
+    (lambda: Apps(front=Kind.COMMANDS), True), (lambda: Apps(front=Kind.HOST), False), (lambda: UNREAD, True), (broken, True),
+    (ReadsSome(Apps(commands=frozenset({"shop"}))), True), (ReadsSome(Apps(others=frozenset({"shop"}))), False),
+))
+def test_an_app_is_a_terminal_by_its_name_or_by_what_is_in_front(read, terminal):
+    commands_ = CommandInput(read, str, lambda number: [])
+    assert commands_.is_command_line("Shop.app", "Shop") is terminal
+    assert getattr(read, "asked", [(frozenset({"shop"}), True)]) == [(frozenset({"shop"}), True)]
+
+
+@pytest.mark.asyncio
+async def test_an_app_that_cannot_be_told_in_time_is_for_the_agent(monkeypatch):
+    monkeypatch.setattr(authorizer, "READ_APPS_S", 0.02)
+    desktop, held = Shop(*SAVE), threading.Event()
+
+    def slow() -> Apps:
+        held.wait(2)
+        return Apps()
+
+    try:
+        assert (await said("click save", desktop, reader=slow))[0] == "Planner handled it." and desktop.codes == []
+    finally:
+        held.set()
+
+
+@pytest.mark.parametrize("system, takes, option", (
+    ("darwin", True, 'observe="none"'), ("darwin", False, ""), ("win32", True, 'observe="none"'), ("linux", True, 'settle="reported"'),
+))
+def test_a_click_the_bridge_looks_at_itself_waits_for_no_read(monkeypatch, system, takes, option):
+    monkeypatch.setattr(driver_options.sys, "platform", system)
+    monkeypatch.setattr(driver_options, "element_click_supported", lambda option: takes)
+    assert driver_options.unseen_click() == option
+
+
+@pytest.mark.asyncio
+async def test_the_click_goes_to_the_program_that_was_read_and_is_quick_where_the_driver_can(monkeypatch):
+    monkeypatch.setattr(aimed_agent, "unseen_click", lambda: 'observe="none"')
+    desktop = Shop(*SAVE)
+    assert (await said("click save", desktop))[0] == "Pressed “Save”."
+    assert desktop.codes[1:] == ['computer.app("instance:A:1").element(4).read()',
+                                 'computer.app("instance:A:1").element(4).click(observe="none")\n'
+                                 'print("INSTANT_PRESSED")\nprint("INSTANT_SENT")']
+
+
+@pytest.mark.asyncio
+async def test_a_look_that_a_pause_cut_is_made_again_after_it():
+    events: list[Event] = []
+    desktop, slow = Shop(*SAVE), asyncio.Event()
+    call = desktop.call
+
+    async def first_is_slow(title: str, code: str) -> Mapping[str, object]:
+        if not slow.is_set():
+            slow.set()
+            await asyncio.sleep(5)
+        return await call(title, code)
+
+    desktop.call = first_is_slow
+    session = Session(RecordingPlanner(), lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=lambda: FRONT)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": "click save", "mode": "act"}))
+    await asyncio.wait_for(slow.wait(), 2)
+    await session.handle(Command("pause", {"task": "t"}))
+    await asyncio.sleep(0.05)
+    assert desktop.codes == [] and not [event for event in events if event.type in ("done", "failed")]
+    await session.handle(Command("resume", {"task": "t"}))
+    assert (await _wait_for(events, "done", "failed")).fields.get("summary") == "Pressed “Save”."
+    await session.close()
+    assert desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+async def test_on_linux_the_click_goes_to_the_app_by_the_name_it_was_found_with(monkeypatch):
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    desktop = Shop(*SAVE, before="INSTANT_APP Google chrome\n")
+    front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
+    assert (await said("click save", desktop, front=lambda: front))[0] == "Pressed “Save”."
+    assert "print(\"INSTANT_APP \" + called)" in desktop.codes[0]
+    assert all(code.startswith('computer.app("Google chrome").element(4).') for code in desktop.codes[1:]) and desktop.pressed == [4]
+
+
+@pytest.mark.asyncio
+async def test_a_look_that_does_not_say_its_app_presses_nothing():
+    desktop = Shop(*SAVE)
+    desktop._answer = lambda code: tree(*SAVE).split("\n", 1)[1]
+    assert (await said("click save", desktop))[0] == "Planner handled it." and len(desktop.codes) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line, press", (
+    ("4 link News, Secondary Actions: jump, showContextMenu", 'perform_action("jump")'),
+    ("4 link News, Secondary Actions: showContextMenu, jump", 'perform_action("jump")'),
+    ("4 link News, Secondary Actions: showContextMenu", "click("), ("4 button News, Secondary Actions: jump", "click("),
+))
+async def test_a_link_that_has_an_action_of_its_own_is_opened_by_it(line, press):
+    desktop = Shop(line)
+    assert (await said("click news", desktop))[0] == "Pressed “News”." and f".element(4).{press}" in desktop.codes[-1]
+
+
+UNSURE = "openSkydive cannot tell whether it pressed “Save”. Look at the app before you try again."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, summary", (
+    ("ComputerUseError: click: hit_mismatch.\nEffect: none", "Planner handled it."),
+    ("ComputerUseError: click: lost.\nEffect: possible", UNSURE), ("ComputerUseError: lost.\n4 text Effect: none", UNSURE),
+    ("INSTANT_PRESSED\nNameError: x\nEffect: none", UNSURE),
+))
+async def test_a_click_that_the_driver_did_not_send_is_for_the_agent_and_one_it_may_have_sent_is_not(error, summary):
+    desktop = Shop(*SAVE)
+    call = desktop.call
+
+    async def fails(title: str, code: str) -> Mapping[str, object]:
+        if ".click(" in code:
+            return {"content": [{"type": "text", "text": error}], "isError": True}
+        return await call(title, code)
+
+    desktop.call = fails
+    said_, _, model = await said("click save", desktop)
+    assert (said_, len(model)) == (summary, 0 if summary == UNSURE else 1)
+
+
+@pytest.mark.parametrize("platform, target, asked, count", (
+    ("darwin", Target("Notes", 7, "A", visible_count=2), "Notes", "2"), ("win32", Target("Notes", 7, "A", visible_count=2, program="notepad"), "notepad", "None"),
+))
+def test_the_window_is_looked_for_as_each_system_lists_it(platform, target, asked, count):
+    code = plan("click save", target=target, scope=EveryApp(), platform=platform).code
+    assert f'computer.list_windows(app_name="{asked}")' in code and f"expected_count = {count}\n" in code
+
+
+@pytest.mark.parametrize("target", (Target("chrome", 9, None, program="Google-chrome"), Target("chrome", 9, "A"), Target("chrome", 9, " ", program="Google-chrome")))
+def test_linux_needs_the_class_and_the_title_of_the_window_to_look_at(target):
+    assert plan("click save", target=target, scope=EveryApp(), platform="linux") is None
+
+
+@pytest.mark.asyncio
+async def test_failed_window_read_does_not_claim_a_possible_click():
+    desktop = Shop(*SAVE)
+
+    async def broken_read(title: str, code: str) -> Mapping[str, object]:
+        raise ConnectionError("desktop disconnected")
+
+    desktop.call = broken_read
+    summary, _, model = await said("click save", desktop)
+    assert not desktop.pressed and not model and "could not finish" in summary
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", ["4 link Save, Secondary Actions: open", "4 link (selected) Save, Secondary Actions: jump"])
+async def test_changed_link_action_or_selection_stops_the_click(line: str):
+    desktop = Shop("4 link Save, Secondary Actions: jump", then={2: (line,)})
+    summary, _, model = await said("click save", desktop)
+    assert not desktop.pressed and not model and "changed" in summary

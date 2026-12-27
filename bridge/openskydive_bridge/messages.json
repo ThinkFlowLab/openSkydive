@@ -73,7 +73,8 @@
     "formUnchecked": "Could not verify that every field and option is set as you asked.",
     "saveDenied": "TextEdit denied permission to save here. Please choose a writable folder.",
     "savePlace": "Could not verify the save location. Check the folder, filename and extension.",
-    "saveText": "Could not verify the exact text. Check the content and capitalization."
+    "saveText": "Could not verify the exact text. Check the content and capitalization.",
+    "pressUnsure": "openSkydive cannot tell whether it pressed “{name}”. Look at the app before you try again."
   },
   "after": {
     "nothingChanged": "nothing changed",
@@ -335,6 +336,7 @@
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
     "zoomReset": "Reset zoom",
+    "press": "Press “{name}”",
     "goBack": "Go back",
     "goForward": "Go forward",
     "reload": "Reload the page",
@@ -378,6 +380,8 @@
     "zoomIn": "Zoomed in.",
     "zoomOut": "Zoomed out.",
     "zoomReset": "Reset zoom.",
+    "pressed": "Pressed “{name}”.",
+    "controlChanged": "Not run: “{name}” changed before it was pressed.",
     "shortcutSent": "Shortcut sent.",
     "notMoved": "Scroll sent. Movement unconfirmed.",
     "dryRun": "Dry run: {title} (nothing clicked or pressed).",
