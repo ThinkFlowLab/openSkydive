@@ -302,12 +302,19 @@ openSkydive answers these questions on your computer in all modes, including whe
 
 - Time and date examples include `what time is it?`, `what day is it?`, `现在几点了` and `今天星期几`.
 - Ask for a city’s local date and time with `what time is it in Tokyo?` or `伦敦现在几点`. The app uses a built-in list of 22 cities and the computer’s time zone database. Unknown cities go to the model.
-- To enable [weather forecasts](privacy.md#optional-weather-forecasts), launch the app with `OPENSKYDIVE_WEATHER=met.no`. Ask `weather in Tokyo` or `东京天气怎么样`. The app uses the same 22 cities as the clock. It shows the forecast for the hour starting at the displayed UTC time. If MET Norway times out, the app reports that the forecast is unavailable.
 - Ask `how many days until 24 December?` or `到12月24日还有几天`. The app counts calendar days from today in your time zone. Without a year, it uses the next occurrence. Today counts as zero.
 - Arithmetic examples include `what is 12 times 7?`, `15% of 80` and `12乘以7等于多少`. Results below one in absolute value can show extra decimal places to preserve six significant digits.
 - Unit conversions include `5 miles in km`, `20 celsius in fahrenheit` and `5公里是多少英里`.
 
 The whole request must match a command. openSkydive sends ambiguous requests such as `next page`, `1,500 + 200`, `3 - 5`, `24/7` and `1920x1080` to the model. To ask for subtraction, say `what is 3 - 5` or `3 - 5 =`.
+
+To enable [weather forecasts](privacy.md#optional-weather-forecasts), launch the app with `OPENSKYDIVE_WEATHER=met.no`.
+Ask `weather in Tokyo` or `东京天气怎么样`. In Act mode, the app sends the city's approximate coordinates to MET Norway
+and shows the forecast for the displayed UTC hour. It reuses that forecast until it expires. Guide and Dry run preview the request locally.
+If MET Norway times out, the app reports that the forecast is unavailable.
+
+The normal model settings apply when the service is off or the city is outside the clock's list of 22 cities.
+They also apply in Background or Private mode, when sharing one app or when every step requires confirmation.
 
 Use `open GitHub`, `open example.org` or `search YouTube for night trains` to open the default browser. The browser sends the search words to the named site. A request to search the web uses Google. Search words keep their capitalization. Say `search Google for trains` to search directly. The planner receives requests such as `Google trains` because Google also names apps and services.
 In Background or Private mode, with one shared app or with confirmation required for every step, the local command does not open the browser. Guide and Dry run leave the browser unchanged.
