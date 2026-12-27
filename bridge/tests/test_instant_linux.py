@@ -339,6 +339,17 @@ def test_linux_uses_the_accessible_browser_name_only_when_the_class_is_missing()
     assert app.sent == [("ctrl+=", 0)]
 
 
+@pytest.mark.parametrize("process,program", [("brave", "Brave-browser"), ("vivaldi", "vivaldi-stable")])
+def test_linux_looks_up_the_process_when_the_suffixed_class_is_missing(process: str, program: str) -> None:
+    title = f"Local page - {process.title()}"
+    app = LinuxApp([title], [title], 0)
+    apps = {program: LinuxApp(None, None, 0), process: app}
+    step = plan("zoom in", target=replace(CHROME, title=title, app=process, program=program), scope=EveryApp(), platform="linux")
+    assert step is not None
+    exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app=apps.__getitem__)})
+    assert app.sent == [("ctrl+=", 0)]
+
+
 def test_a_window_relation_note_does_not_add_a_second_window() -> None:
     class Related(LinuxApp):
         def read(self, *, view: str, full: bool) -> SimpleNamespace:
@@ -524,12 +535,15 @@ def test_reused_window_number_of_a_different_process(monkeypatch):
 
 
 @pytest.mark.parametrize("words", ["next tab", "paste", "close this tab", "zoom in"])
-@pytest.mark.parametrize("program", ["Google-chrome", "Chromium", "firefox"])
-def test_linux_shortcut_names_its_browser_when_a_terminal_is_open(words: str, program: str) -> None:
-    target = replace(CHROME, program=program)
+@pytest.mark.parametrize("process,program,alternate", [
+    ("chrome", "Google-chrome", "Google Chrome"), ("chromium", "Chromium", "Chromium"),
+    ("firefox", "firefox", "Firefox"), ("brave", "Brave-browser", "brave"), ("vivaldi", "vivaldi-stable", "vivaldi"),
+])
+def test_linux_shortcut_names_its_browser_when_a_terminal_is_open(words: str, process: str, program: str, alternate: str) -> None:
+    target = replace(CHROME, app=process, program=program)
     step = plan(words, target=target, scope=EveryApp(), platform="linux")
     assert step is not None
-    browsers = names([program, program.replace("-", " ").title()])
+    browsers = names([program, alternate])
     apps = Apps(commands=names(["xterm"]), others=browsers, open=True)
     guard = CommandInput(lambda: apps, str, lambda _: [])
     earlier = KeptNames()

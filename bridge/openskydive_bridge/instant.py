@@ -799,7 +799,10 @@ def _build_linux_code(target: Target, title: str | None, chord: str | None, comm
         return None
     strict = _requires_linux_focus(chord)
     sent = json.dumps(MARKER_SENT)
-    accessible = target.program.replace("-", " ").title()
+    # The input guard checks every possible selector, even when the class lookup succeeds.
+    process = target.app.strip()
+    suffixed = target.program.casefold().startswith(process.casefold() + "-")
+    accessible = process if suffixed else target.program.replace("-", " ").title()
     root = linux_window_root(title)
     # The input guard treats function parameters as possible app selectors.
     def matching(rows: str) -> str:
