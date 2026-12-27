@@ -1,0 +1,60 @@
+"""A task that ends on a window just closed, with nothing looked at since: its answer rests on nothing seen.
+
+Seen in Notepad, asked to write three lines: the model closed the window it had just opened, and said it had written them.
+The driver says that the window of a step closed and that it shows no other. When that is the last thing the brain was given,
+it is told so, once, and answers again: it does what is missing or says what is not done. No question to the user.
+
+A task that only closes a window ends the same way and is done. Those are left alone: the user's words are an order to close
+(``close_app.asked``), or in the whole task no window was opened and nothing was typed.
+"""
+
+import re
+from typing import Any
+
+from . import close_app
+from .element_labels import result_text
+
+# For the model that runs the task, in English as its other notes. It names no app: nothing new leaves the computer.
+CLOSED_LAST = (
+    "Before you finish: the window of your last action has closed, and you have looked at nothing since. Your answer cannot "
+    "rest on what that window showed before. Compare what the user asked for with what your actions really did. If something "
+    "is missing, do it now, or say plainly that it is not done. If the user only wanted a window closed, or everything was "
+    "done before it closed, open nothing again: just give your answer.")
+
+# Whole lines of the driver's: an element's text stands behind its number and in quotes.
+_CLOSED = re.compile(r"^(?:After action: .* )?Original window: closed\.(?:$| Other windows are listed without expansion\.$)", re.M)
+_LAUNCHED = re.compile(r"^Launch: ", re.M)
+_SHOWN = re.compile(r"^Tree: (?!not expanded)", re.M)
+_TYPES = re.compile(r"\.(?:type_text|paste)\s*\(")
+
+
+class ClosedLast:
+    """What one task's results say of it, in their order."""
+
+    def __init__(self) -> None:
+        self._closed = False  # the last result left its window closed and showed no other
+        self._worked = False  # a window was opened for the task, or something typed
+        self._told = False
+
+    def ran(self, code: str) -> None:
+        """This code ended in the driver, whether or not it went through."""
+        self._worked = self._worked or _TYPES.search(code) is not None
+
+    def saw(self, result: Any) -> None:
+        """A result the brain is given: a step's as the driver gave it, or the text of a read of run_plan's."""
+        text = result_text(result)
+        self._worked = self._worked or _LAUNCHED.search(text) is not None
+        closed = None
+        for closed in _CLOSED.finditer(text):
+            pass
+        if closed is not None:
+            self._closed = _SHOWN.search(text, closed.end()) is None
+        elif text and not (isinstance(result, dict) and result.get("isError")):
+            self._closed = False
+
+    def note(self, words: str) -> str | None:
+        """What to tell the brain that gave its answer now; once in a task. ``words``: the user's last."""
+        if self._told or not (self._closed and self._worked) or close_app.asked(words):
+            return None
+        self._told = True
+        return CLOSED_LAST

@@ -68,7 +68,7 @@ Check the context of ambiguous matches. For omitted content, follow the driver's
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "saw_element",
-                    "may_look", "asks", "admitted", "before_dispatch", "pressed_unasked")
+                    "may_look", "asks", "admitted", "before_dispatch", "pressed_unasked", "closed_last")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -193,7 +193,7 @@ class JiuwenAgent(RealAgent):
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             self._following = True
-            while left := self._steering.take():
+            while left := self._left(authorize):
                 update = "\n\n".join(left)
                 if live_brain.chosen(self._env):
                     # Match the marker openJiuwen adds when it reads the queue inside a turn.
@@ -222,6 +222,15 @@ class JiuwenAgent(RealAgent):
                 await self._worker.clear()
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
+
+    def _left(self, authorize) -> list[str]:
+        """What the run's next turn is about: instructions of the user's not read yet; without any, that the task ends on
+        a window just closed (``Authorizer.closed_last``, once in a task)."""
+        closed_last = getattr(authorize, "closed_last", None)  # between turns ``_part`` reads no run's authorize
+        if closed_last is not None and not self._steering.pending() and (note := closed_last()) is not None:
+            self._mark("closed_last")
+            return [note]
+        return self._steering.take()
 
     def _look_authorize(self):
         """The first look is asked about as this agent's computer_use calls are (its authorize rail): ``_gated``."""

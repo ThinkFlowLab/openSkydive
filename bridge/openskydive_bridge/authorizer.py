@@ -33,6 +33,7 @@ from .gate import (
     takes_over_input,
     used_global_input,
 )
+from .closed_last import ClosedLast
 from .code_apps import Reading
 from .element_labels import ElementLabels, result_text
 from .element_numbers import element_numbers
@@ -517,6 +518,7 @@ class Authorizer:
         self.asked_for = ""
         self.app_request = self.app_blocker = ""
         self._closed_at = -1
+        self._closed_last = ClosedLast()
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -992,6 +994,7 @@ class Authorizer:
 
     def code_ran(self, code: str, whole: bool) -> None:
         """This code ended in the driver's worker; ``whole``: it ran to its end, with no failure and no cut."""
+        self._closed_last.ran(code)
         if self._commands is not None:
             self._commands.ran(code, whole)
 
@@ -1092,6 +1095,7 @@ class Authorizer:
     def saw(self, result, *, added: bool = False) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
         self._labels.saw(result)
+        self._closed_last.saw(result)
         if self.app_request:
             self.app_blocker = app_blocker(self.app_request, result)
         if self._commands is not None:
@@ -1100,6 +1104,11 @@ class Authorizer:
             self.outcome.saw(result, added=added)
         if self.save is not None:
             self.save.saw(result)
+
+    def closed_last(self) -> str | None:
+        """What to tell the brain that ends the task now, when its last action closed the window and nothing was looked at
+        since (closed_last.py). Nothing for a run that failed."""
+        return None if self._run.ended else self._closed_last.note(self.app_request or self.asked_for)
 
     def _list(self, result: Any, session: int) -> None:
         """Note the apps the app list in this result shows, by number, unless the driver began anew since ``session``. The first line for a number counts: text
