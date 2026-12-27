@@ -320,6 +320,7 @@ class InstantStep:
     seen: Seen | None = None  # the window as it was before that turn
     aim: tuple[Aimed, re.Match[str]] | None = None
     real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
+    linux_lookup: bool = False
 
     @property
     def used_window_cache(self) -> bool:
@@ -766,13 +767,19 @@ def _linux_title(title: str) -> str:
     return rf"(?:{quoted}|{re.escape(title)})"
 
 
+def linux_window_root(title: str) -> str:
+    name = _linux_title(title)
+    return rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\(reports focus\) )?{name}(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
+
+
 def _requires_linux_focus(chord: str | None) -> bool:
     return chord is None or _is_risky(chord)
 
 
 def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
     if chord is None:
-        return [f"print({json.dumps(APP_PREFIX)} + called)", "app.read(view='tree', window=found[0], full=True)", "found = []"]
+        return [f'print({json.dumps(APP_PREFIX)} + called + " window=" + str(found[0]))',
+                "app.read(view='tree', window=found[0], full=True)", "found = []"]
     return _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck)
 
 
@@ -783,8 +790,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str | None, comm
     strict = _requires_linux_focus(chord)
     sent = json.dumps(MARKER_SENT)
     accessible = target.program.replace("-", " ").title()
-    name = _linux_title(title)
-    root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\(reports focus\) )?{name}(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
+    root = linux_window_root(title)
     # The input guard treats function parameters as possible app selectors.
     def matching(rows: str) -> str:
         return f"[ref for ref, same in ({rows} or {{}}).items() if same]"
@@ -1084,7 +1090,7 @@ def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, pla
     dry, skipped = not_done(title, zh)
     return InstantStep(action=command.action, title=title, code=code, verified_summary="", sent_summary="", dry_summary=dry,
                        guide_summary=title, failed_summary=Message("failed.instantFailed", title=title),
-                       skipped_summary=skipped, target=target, cjk=zh, aim=(command, intent.heard))
+                       skipped_summary=skipped, target=target, cjk=zh, aim=(command, intent.heard), linux_lookup=platform == "linux")
 
 
 def _identified(target: Target) -> bool:

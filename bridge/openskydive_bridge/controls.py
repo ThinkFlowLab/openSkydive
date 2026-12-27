@@ -155,8 +155,6 @@ def scoped_tree(tree: str) -> str:
     """The driver can include an application lookup before the requested window."""
     lines = tree.splitlines(keepends=True)
     scopes = [i for i, line in enumerate(lines) if _WINDOW_SCOPE.fullmatch(line.rstrip("\r\n"))]
-    if not scopes:
-        return tree
     return "".join(lines[scopes[0]:]) if len(scopes) == 1 else ""
 
 
