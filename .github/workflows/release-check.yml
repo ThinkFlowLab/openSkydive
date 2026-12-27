@@ -13,7 +13,7 @@ on:
         description: The commit to check. It must be on main. Empty is the newest one.
         type: string
       system:
-        description: Desktop to compare
+        description: Desktop for the six-task comparison. Instant always checks Windows and macOS.
         type: choice
         options: [linux, macos, windows, all]
         default: linux
@@ -59,6 +59,12 @@ jobs:
           git merge-base --is-ancestor "$last" origin/main || { echo "::error::Release outside main"; exit 1; }
           echo "Last release $tag ($last), new version $new"
           printf 'last=%s\nnew=%s\n' "$last" "$new" >>"$GITHUB_OUTPUT"
+
+  instant:
+    needs: versions
+    uses: ./.github/workflows/instant-browser.yml
+    with:
+      candidate: ${{ needs.versions.outputs.new }}
 
   compare:
     needs: versions
