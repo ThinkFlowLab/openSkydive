@@ -32,6 +32,7 @@ async def test_hosted_sites() -> None:
     with closing(Browser(flags, Clock(time.monotonic, time.sleep))) as browser:
         for words, expected in CASES:
             before = browser.addresses()
+            print("Requested", expected, "with tabs", before)
             trial = Told()
             trial.session.use_browser(browser.open_address)
             await trial.says(words)

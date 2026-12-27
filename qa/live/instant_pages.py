@@ -232,7 +232,11 @@ class Browser:
         return True
 
     def wait_for_site(self, correct: Callable[[], bool]) -> None:
-        self._until(correct, "Chrome did not show the requested address in a new tab")
+        try:
+            self._until(correct, "Chrome did not show the requested address in a new tab")
+        except SystemExit as error:
+            pages = self.addresses()
+            raise SystemExit(f"{error}. Chrome has {len(pages)} pages: {pages}") from error
 
     def window(self) -> Window:
         return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")

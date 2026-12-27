@@ -49,7 +49,7 @@ def test_addresses_come_from_the_disposable_profile(monkeypatch: pytest.MonkeyPa
         assert chrome.starts[-1][-1] == EXPECTED
         chrome.pages[:] = [{"id": "test", "url": EXPECTED}, {"id": "tab", "url": "about:blank"}]
         browser.wait_for_site(lambda: browser.addresses() == {"test": EXPECTED, "tab": "about:blank"})
-        with pytest.raises(SystemExit, match="Chrome did not show"):
+        with pytest.raises(SystemExit, match="Chrome did not show.*2 pages"):
             browser.wait_for_site(lambda: False)
     finally:
         browser.close()
