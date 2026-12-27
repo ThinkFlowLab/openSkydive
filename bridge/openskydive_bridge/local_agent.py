@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
 from .agent_port import Authorize, OnEvent
@@ -20,11 +20,11 @@ async def _in_time(does: Callable[_Given, _Got], *given: _Given.args) -> _Got:
 
 
 class LocalAgent:
-    def __init__(self, answer: Callable[[], Awaitable[Message]]) -> None:
+    def __init__(self, answer: Callable[[], Message]) -> None:
         self._answer = answer
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
-        return await self._answer()
+        return self._answer()
 
     def aloud(self, answer: str, failure: str) -> str:
         return failure

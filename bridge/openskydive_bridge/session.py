@@ -442,18 +442,18 @@ class Session:
             return False
         after_model = self._follows_the_model(command)
         language = _language_name(command)
-
-        def answer() -> Message | None:
-            return instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
-
-        if answer() is None:
+        answer = instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
+        if answer is None:
             return False
 
-        async def deliver() -> Message:
-            await self._arbiter.admit()
-            result = answer()
-            assert result is not None
-            return result
+        epoch = self._arbiter.epoch
+
+        def deliver() -> Message:
+            if self._arbiter.epoch == epoch:
+                return answer
+            refreshed = instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
+            assert refreshed is not None
+            return refreshed
 
         self._last_without_model = self._last_answered = command.task
         await self._run_local(command, LocalAgent(deliver))
@@ -1611,6 +1611,8 @@ class Session:
         stopped = finished = False
         result = ""  # of a task that ended by itself, for the voice to say
         try:
+            if isinstance(agent, LocalAgent):
+                await authorize.admitted()
             summary = await agent.run(query, conversation_id, heard, authorize)
         except asyncio.CancelledError:
             stopped = True

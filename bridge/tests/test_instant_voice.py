@@ -20,6 +20,7 @@ from .test_instant import FailIfCalledPlanner, FakeDesktop, RecordingPlanner
 from .test_live_voice import App, call
 from .test_live_voice_sound import Says, said, until
 from .test_scroll_commands import Browser, Desktop
+from .test_sound import FakeSound
 
 NOT_SENT = "the key was not sent\nEffect: none"
 CHROME = Target("Google Chrome", window=101, title="Docs")
@@ -224,5 +225,36 @@ async def test_voice_pause_before_a_local_answer(monkeypatch, words: str, expect
         else:
             assert app.of("stopped") and not app.of("done")
         assert not app.of("task_model") and not said(app)
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("decision", ["resume", "stop"])
+@pytest.mark.parametrize("words", ["unmute", "取消静音"])
+@pytest.mark.parametrize("mode", ["act", "guide", "dry"])
+async def test_voice_pause_before_sound(words: str, decision: str, mode: str) -> None:
+    app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
+    output = FakeSound(50, True)
+    app.session.use_output(lambda: output)
+    try:
+        await app.voice_on()
+        await app.speak(words)
+        await app.backend.says(call("start_task", text=words), LiveEvent("turn_done"))
+        await app.speak("停")
+        await app.backend.says(call("pause"), LiveEvent("turn_done"))
+        await app.send("start", task="t1", text=words, mode=mode)
+        await asyncio.sleep(0)
+        assert app.of("paused") and not app.of("done") and not output.set and not said(app)
+        await app.send(decision, task="t1")
+        if decision == "resume":
+            await until(lambda: app.of("done"))
+            assert bool(output.set) == (mode == "act")
+            if mode != "act":
+                await until(lambda: said(app))
+            else:
+                assert not said(app)
+        else:
+            assert app.of("stopped") and not app.of("done") and not output.set and not said(app)
+        assert not app.of("task_model")
     finally:
         await app.session.close()
