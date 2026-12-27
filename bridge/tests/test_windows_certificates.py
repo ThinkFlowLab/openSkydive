@@ -1,5 +1,6 @@
 """Run the Windows dependency patch against an isolated copy of the installed aiohttp."""
 
+import asyncio
 import importlib
 import importlib.util
 import json
@@ -18,6 +19,7 @@ import pytest
 
 from openskydive_bridge import doctor
 from openskydive_bridge.jiuwen_agent import JiuwenAgent
+from openskydive_bridge.model_config import ModelSettings
 from openskydive_bridge.real_agent import RealAgent
 from openskydive_bridge.redact import Redactor
 
@@ -28,17 +30,20 @@ ENV = {"OPENSKYDIVE_PROVIDER": "ollama", "OPENSKYDIVE_MODEL": "qwen3.5:4b-4k"}
 @pytest.fixture(scope="module")
 def windows_runtime() -> Iterator[Path]:
     pytest.importorskip("computer_use_agent")
-    aiohttp = importlib.util.find_spec("aiohttp")
-    assert aiohttp and aiohttp.origin
     with tempfile.TemporaryDirectory(dir=ROOT) as folder:
         runtime = Path(folder)
-        shutil.copytree(Path(aiohttp.origin).parent, runtime / "aiohttp", ignore=shutil.ignore_patterns("__pycache__"))
+        for package in ("aiohttp", "openjiuwen"):
+            spec = importlib.util.find_spec(package)
+            assert spec and spec.origin
+            shutil.copytree(Path(spec.origin).parent, runtime / package, ignore=shutil.ignore_patterns("__pycache__"))
         if sys.platform == "win32":
             setup = ["powershell.exe", "-NoProfile", "-File", str(ROOT / "scripts/patch-windows-runtime.ps1"), runtime.name]
             for _ in range(2):
                 subprocess.run(setup, cwd=ROOT, check=True)
         else:
-            for change in sorted((ROOT / "scripts/windows-runtime-patches").glob("*.patch")):
+            patches = ROOT / "scripts/windows-runtime-patches"
+            shutil.copy(patches / "openskydive_tls.py", runtime)
+            for change in sorted(patches.glob("*.patch")):
                 subprocess.run(["git", "apply", f"--directory={runtime.name}", str(change)], cwd=ROOT, check=True)
         yield runtime
 
@@ -83,10 +88,13 @@ def exercise(case: str) -> None:
             assert exc.value is error
             return
         start(case)
-        context = sys.modules["aiohttp.connector"]._SSL_CONTEXT_VERIFIED
-        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
-        bundled = ssl.create_default_context(cafile=certifi.where())
-        assert context.get_ca_certs() and context.get_ca_certs() == bundled.get_ca_certs()
+        check_trust(sys.modules["aiohttp.connector"]._SSL_CONTEXT_VERIFIED)
+
+
+def check_trust(context: ssl.SSLContext) -> None:
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    roots = context.get_ca_certs()
+    assert roots and roots == ssl.create_default_context(cafile=certifi.where()).get_ca_certs()
 
 
 def start(case: str) -> None:
@@ -94,11 +102,24 @@ def start(case: str) -> None:
         result = doctor.probe(False, ENV, importlib.import_module, doctor.send_request)
         assert result.runtime is None, result.runtime
         doctor.report(result, Redactor.from_env(ENV))
-    else:
-        agent = (JiuwenAgent if case == "jiuwen" else RealAgent)(ENV)
-        with patch.object(agent, "_model", side_effect=StopIteration) as build, pytest.raises(StopIteration):
-            agent._build()
-        build.assert_called_once()
+        return
+    agent = (JiuwenAgent if case == "jiuwen" else RealAgent)(ENV)
+    build = agent._model
+
+    def connect(settings: ModelSettings) -> None:
+        client = build(settings)._client._build_async_openai_client()
+        try:
+            context = client._client._transport._pool._ssl_context
+            check_trust(context)
+            assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
+            assert context.options & ssl.OP_NO_RENEGOTIATION
+        finally:
+            asyncio.run(client.close())
+        raise StopIteration
+
+    with patch.object(agent, "_model", side_effect=connect) as called, pytest.raises(StopIteration):
+        agent._build()
+    called.assert_called_once()
 
 
 if __name__ == "__main__":

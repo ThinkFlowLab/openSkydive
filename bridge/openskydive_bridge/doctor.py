@@ -348,7 +348,8 @@ def _json(text: str) -> object:
 
 def report(result: Probe, redactor: Redactor) -> None:
     fields = {name: with_says(field, redactor.scrub) if isinstance(field, dict) else field for name, field in asdict(result).items()}
-    if getattr(sys.modules.get("aiohttp.connector"), "OPENSKYDIVE_BUNDLED_CERTIFICATES", False):
+    context = getattr(sys.modules.get("aiohttp.connector"), "_SSL_CONTEXT_VERIFIED", None)
+    if getattr(context, "openskydive_bundled_certificates", False):
         fields["bundled_certificates"] = True
     print(json.dumps(scrub_tree(with_says(fields, redactor.scrub), redactor.scrub)))
 
