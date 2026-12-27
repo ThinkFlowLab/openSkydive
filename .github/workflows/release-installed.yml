@@ -1,0 +1,94 @@
+name: release-installed
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Run ID of a successful Build installers tag push
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'ThinkFlowLab/openSkydive' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.build.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+        shell: bash
+        run: |
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" | bash qa/release/verify-build.sh
+          echo "run=$BUILD_RUN" >>"$GITHUB_OUTPUT"
+
+  installed:
+    needs: verify
+    environment: release-check
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            artifact: linux-deb
+          - os: windows-latest
+            artifact: windows-exe
+          - os: macos-latest
+            artifact: macos-signed
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ needs.verify.outputs.run }}
+          github-token: ${{ github.token }}
+          path: installer
+      - name: Install the release on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./installer/*.deb xvfb openbox xauth dbus-x11 xdotool gnome-calculator x11-utils
+          package=$(dpkg-deb -f installer/*.deb Package)
+          dpkg -L "$package" | awk '/^\/usr\/bin\/[^/]+$/ {print "APP=" $0} /^\/usr\/lib\/[^/]+\/bridge$/ {print "BRIDGE=" $0}' >>"$GITHUB_ENV"
+      - name: Install the signed Mac app and check helper permissions
+        if: runner.os == 'macOS'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          qa/update/macos.sh --install-only installer
+          echo 'APP=/Applications/openSkydive.app/Contents/MacOS/openskydive' >>"$GITHUB_ENV"
+          echo 'BRIDGE=/Applications/openSkydive.app/Contents/Resources/bridge' >>"$GITHUB_ENV"
+      - name: Install the Windows release
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          MSYS_NO_PATHCONV=1 installer/*-setup.exe /S
+          echo "APP=$LOCALAPPDATA/openSkydive/openskydive.exe" >>"$GITHUB_ENV"
+          echo "BRIDGE=$LOCALAPPDATA/openSkydive/bridge" >>"$GITHUB_ENV"
+      - name: Check Calculator and double Escape through the installed app
+        timeout-minutes: 10
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          cd "$BRIDGE"
+          python=runtime/bin/python3
+          if [ "$RUNNER_OS" = Windows ]; then python=runtime/python.exe; fi
+          bash "$GITHUB_WORKSPACE/qa/release/desktop.sh" "$python" -B -s -E -u "$GITHUB_WORKSPACE/qa/release/installed.py" "$APP"
