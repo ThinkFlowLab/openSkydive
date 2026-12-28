@@ -27,38 +27,15 @@ permissions:
 jobs:
   probe:
     if: github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    env:
-      COMPUTER_USE_MACOS_DRIVER: parent
-      PYTHONUTF8: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
-      - run: bridge\.venv\Scripts\python.exe -m pytest -q -s --log-level=INFO bridge/tests/live_windows_switch.py
-      - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_window_size.py
-      - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_tile.py
-      - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_windows_places.py
-
-  mac-windows:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    timeout-minutes: 20
-    env:
-      # The driver as a child of this job's shell, which GitHub's Macs already let control apps.
-      COMPUTER_USE_MACOS_DRIVER: parent
-      PYTHONUTF8: "1"
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
-      - run: bridge/.venv/bin/python -m pytest -q -s bridge/tests/live_mac_window.py
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet -e "bridge[dev,live]"
+      - run: PYTHONPATH=bridge python -u qa/probe/front.py early
+      - run: PYTHONPATH=bridge python -u qa/probe/front.py late
