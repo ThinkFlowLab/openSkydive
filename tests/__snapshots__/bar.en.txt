@@ -7225,11 +7225,15 @@ data-chip: Collapse · K1
 ## done.scheduleDetails
 (as before, but)
 - Alarm set.
-+ Timers E1. Alarms E1. Reminders E1.
++ Timers E1.
++ Alarms E1.
++ Reminders E1.
 
 ## done.scheduleList
 (as before, but)
-- Timers E1. Alarms E1. Reminders E1.
+- Timers E1.
+- Alarms E1.
+- Reminders E1.
 + You have E1 scheduled items.
 
 ## done.scheduleRemaining

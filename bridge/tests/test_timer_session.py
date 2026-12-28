@@ -302,8 +302,9 @@ async def test_list_shows_each_local_deadline_without_reminder_text(tmp_path: Pa
     trial.session.use_timers(path)
     await trial.says(words)
     answer = trial.said[0]
-    for label in labels:
-        assert label in answer
+    assert len(answer.splitlines()) == 3
+    for line, label in zip(answer.splitlines(), labels, strict=True):
+        assert line.startswith(label)
     for stamp in (1798304400, 1798305600):
         assert datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S") in answer
     assert "2026-12-27 06:30" in answer
@@ -320,7 +321,7 @@ async def test_list_keeps_multiple_timers_in_one_group(tmp_path: Path) -> None:
     entries = timer_file.load(path).timers
     times = [datetime.fromtimestamp(row.due).strftime("%Y-%m-%d %H:%M:%S") for row in entries if row.due is not None]
     assert len(times) == 2
-    assert trial.said[-1] == f"Timers {times[0]}, {times[1]}. Alarms 0. Reminders 0."
+    assert trial.said[-1] == f"Timers {times[0]}, {times[1]}.\nAlarms 0.\nReminders 0."
     assert not trial.planner.queries
 
 

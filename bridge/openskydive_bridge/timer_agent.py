@@ -23,7 +23,7 @@ _CHINESE = {
     "done.scheduleTimer": "已设置计时器。",
     "done.scheduleReminder": "已设置提醒。",
     "done.scheduleAlarm": "已设置闹钟。",
-    "done.scheduleDetails": "计时器 {timers}。闹钟 {alarms}。提醒 {reminders}。",
+    "done.scheduleDetails": "计时器 {timers}。\n闹钟 {alarms}。\n提醒 {reminders}。",
     "done.scheduleList": "共有 {count} 项计时、闹钟或提醒。",
     "done.scheduleRemaining": "还剩 {seconds} 秒。",
     "done.scheduleStop": "计时器已停止。",
