@@ -1,6 +1,9 @@
 """Wi-Fi and Bluetooth: who may switch them, how, and what the radio says afterwards."""
 
 import json
+import time
+from collections.abc import Callable
+from threading import Event, current_thread
 from unittest.mock import Mock
 
 import pytest
@@ -8,6 +11,8 @@ import pytest
 from openskydive_bridge import computer_radios
 from openskydive_bridge.computer_media import MediaError
 from openskydive_bridge.computer_radios import for_platform
+from openskydive_bridge.openjiuwen_shapes import NothingSent
+from tests.test_local_answers import Told
 
 WIFI, BLUETOOTH = ("wifi_on", "wifi_off"), ("bluetooth_on", "bluetooth_off")
 
@@ -146,6 +151,75 @@ def test_windows_switches_the_one_radio_of_the_kind(windows, key, kind, wanted, 
 @pytest.mark.parametrize("says", ("", "Disabled", "Unknown", MediaError("powershell")))
 def test_windows_without_the_one_radio_or_its_permission_is_for_the_model(windows, says):
     assert windows(says)[2]["wifi_off"]("wifi_off") is None
+
+
+@pytest.fixture
+def prompt(windows, monkeypatch):
+    """Windows' own question: ``answer`` ends it, and the script goes on or ends."""
+    answer, gives, sent = Event(), {"access": True}, []
+
+    def asks(command: list[str], allowed: Callable[[], bool]) -> bool:
+        answer.wait(2)
+        sent.append(gives["access"] and allowed())
+        return sent[-1]
+
+    _, reply, ways = windows()
+    reply.side_effect = asks
+    monkeypatch.setattr(computer_radios, "ACCESS_WITHIN_S", 0.05)
+    return answer, gives, sent, ways["wifi_off"]("wifi_off")
+
+
+NOT_YET = "Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again."
+
+
+def test_a_yes_to_windows_that_comes_too_late_switches_nothing(prompt):
+    answer, _, sent, change = prompt
+    asked = Mock(return_value=True)
+    with pytest.raises(NothingSent, match=NOT_YET):
+        change(asked)
+    answer.set()
+    deadline = time.monotonic() + 2
+    while not sent and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert sent == [False] and not asked.called
+
+
+def test_a_no_to_windows_is_told_as_nothing_sent(prompt, monkeypatch):
+    answer, gives, _, change = prompt
+    monkeypatch.setattr(computer_radios, "ACCESS_WITHIN_S", 2)
+    gives["access"] = False
+    answer.set()
+    with pytest.raises(NothingSent, match=NOT_YET):
+        change(lambda: True)
+
+
+def test_a_powershell_that_does_not_start_sent_nothing(windows):
+    _, reply, ways = windows()
+    reply.side_effect = MediaError("no such program")
+    with pytest.raises(NothingSent):
+        ways["wifi_off"]("wifi_off")(lambda: True)
+
+
+def test_an_error_after_the_change_was_sent_is_unsure(windows):
+    _, reply, ways = windows()
+
+    def breaks(command: list[str], allowed: Callable[[], bool]) -> bool:
+        assert allowed() and current_thread().daemon
+        raise MediaError("gone")
+
+    reply.side_effect = breaks
+    with pytest.raises(TimeoutError):
+        ways["wifi_off"]("wifi_off")(lambda: True)
+
+
+@pytest.mark.asyncio
+async def test_the_person_reads_that_nothing_changed(prompt):
+    answer, *_ = prompt
+    told = Told()
+    told.session.use_settings(for_platform("win32"))
+    await told.says("turn wifi on")
+    answer.set()
+    assert told.kinds[-1] == "failed" and told.said == [NOT_YET] and told.detail == "nothing changed" and not told.planner.queries
 
 
 def test_windows_is_unsure_of_a_change_that_nothing_confirms(windows):

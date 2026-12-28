@@ -64,6 +64,7 @@
     "scheduleUnavailable": "I could not access the local schedule.",
     "scheduleInvalid": "Use one duration of up to seven days for a reminder.",
     "instantFailed": "openSkydive could not finish this command: {title}.",
+    "radioAccess": "Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.",
     "undoFailed": "openSkydive could not finish putting back the old text. Please look at the field.",
     "wechatEmpty": "The WeChat message box is empty. Check the recipient and draft.",
     "wechatNotSent": "WeChat reported a failed send. Check the conversation.",

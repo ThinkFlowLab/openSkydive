@@ -14,6 +14,10 @@ class AgentFailed(RuntimeError):
     """The agent returned an error instead of an answer."""
 
 
+class NothingSent(AgentFailed):
+    """The one change that the agent was to make was not sent."""
+
+
 @dataclass(frozen=True)
 class Call:
     """A computer_use call read from its arguments, which are what runs if it is allowed."""

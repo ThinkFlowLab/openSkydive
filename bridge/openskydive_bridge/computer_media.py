@@ -116,9 +116,9 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
   $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
-function Wait-Answer($operation, $type) {
+function Wait-Answer($operation, $type, $limit = 3000) {
   $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation))
-  if (-not $task.Wait(3000)) { throw 'no answer' }
+  if (-not $task.Wait($limit)) { throw 'no answer' }
   $task.Result
 }
 """

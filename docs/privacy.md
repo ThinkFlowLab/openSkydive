@@ -187,7 +187,7 @@ The local lock command asks Windows or Linux to lock the current session. It rea
 
 ## Wi-Fi and Bluetooth
 
-The local commands for Wi-Fi and Bluetooth read whether the radio is on and send nothing. On Windows, openSkydive asks for access to the radios directly before it switches one, after your yes when it turns one off. Windows can show its own question the first time.
+The local commands for Wi-Fi and Bluetooth read whether the radio is on and send nothing. On Windows, openSkydive asks for access to the radios directly before it switches one, after your yes when it turns one off. Windows can show its own question the first time. An answer that takes longer than about a second switches nothing: answer it, then say the command again.
 
 ## Screenshots by request
 

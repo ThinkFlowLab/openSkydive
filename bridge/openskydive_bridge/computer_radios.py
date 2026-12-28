@@ -5,15 +5,20 @@ import os
 import re
 import shutil
 from collections.abc import Callable
+from concurrent.futures import Future
 from functools import partial
+from threading import Event, Lock, Thread
 
 from .app_switch import Resolver, Switch
 from .computer_media import WAIT_ANSWER, MediaError, asked, confirmed, powershell, settled, windows_reply, windows_says
+from .messages import Message
+from .openjiuwen_shapes import NothingSent
 
 Read = Callable[[], bool | None]  # None: there is not exactly one that this person may switch
 Turn = Callable[[bool], None]
 _KEYS = {f"{radio}_{state}": (radio, state == "on") for radio in ("wifi", "bluetooth") for state in ("on", "off")}
 _MAC_ADMINISTRATORS = 80  # the number of the group "admin"
+ACCESS_WITHIN_S = 1.5  # of the three seconds that a local change may take
 _STATES = {"On": True, "Off": False}
 
 
@@ -97,7 +102,7 @@ $radio = $found[0]
 """
 _TURN = r"""
 if (@('On', 'Off') -notcontains [string]$radio.State) { exit }
-if ([string](Wait-Answer ($radios::RequestAccessAsync()) $access) -ne 'Allowed') { exit }
+if ([string](Wait-Answer ($radios::RequestAccessAsync()) $access 10000) -ne 'Allowed') { exit }
 [Console]::WriteLine('ready')
 if ([Console]::ReadLine() -ne 'send') { exit }
 if ([string](Wait-Answer ($radio.SetStateAsync([Enum]::Parse($states, $wanted))) $access) -ne 'Allowed') { 'no'; exit }
@@ -111,6 +116,37 @@ while ([string]$radio.State -ne $wanted) {
 _WINDOWS_KINDS = {"wifi": "WiFi", "bluetooth": "Bluetooth"}
 
 
+def _after_access(command: list[str], allowed: Callable[[], bool]) -> bool:
+    """The script waits for Windows' own question before it asks for permission. A yes that comes too late switches nothing."""
+    turn, known = Lock(), Event()
+    reply: Future[bool] = Future()
+    ready = late = False
+
+    def may_send() -> bool:
+        nonlocal ready
+        with turn:
+            if late:
+                return False
+            ready = True
+        known.set()
+        return allowed()
+
+    def run() -> None:
+        try:
+            reply.set_result(windows_reply(command, may_send))
+        except Exception as error:  # told where the reply is awaited
+            reply.set_exception(error)
+
+    reply.add_done_callback(lambda _: known.set())
+    Thread(target=run, daemon=True).start()
+    known.wait(ACCESS_WITHIN_S)
+    with turn:
+        late = not ready
+    if late:
+        raise NothingSent(Message("failed.radioAccess"))
+    return reply.result()
+
+
 def _windows(key: str) -> Switch | None:
     radio, on = _KEYS[key]
     named = f"$kind = '{_WINDOWS_KINDS[radio]}'; $wanted = '{'On' if on else 'Off'}'\n{_RADIO}"
@@ -118,7 +154,7 @@ def _windows(key: str) -> Switch | None:
         said = windows_says(named + "[string]$radio.State")
     except MediaError:
         return None
-    return partial(confirmed, partial(windows_reply, powershell(named + _TURN))) if said in _STATES else None
+    return partial(confirmed, partial(_after_access, powershell(named + _TURN))) if said in _STATES else None
 
 
 def for_platform(platform: str) -> dict[str, Resolver]:

@@ -991,6 +991,7 @@
       "scheduleUnavailable": "无法访问本机的计时安排。",
       "scheduleInvalid": "请用一个不超过七天的时长设置提醒。",
       "instantFailed": "openSkydive 未能完成此命令：{title}。",
+      "radioAccess": "Windows 尚未允许 openSkydive 切换此无线设备。如果 Windows 询问，请先回答，然后重试。",
       "undoFailed": "openSkydive 未能完成恢复原来的文字。请看一下输入框。",
       "wechatEmpty": "微信消息框仍为空，请检查联系人和草稿。",
       "wechatNotSent": "微信提示发送失败，请先核对会话。",

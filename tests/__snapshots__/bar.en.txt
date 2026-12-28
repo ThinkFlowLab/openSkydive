@@ -3557,9 +3557,14 @@ data-chip: Collapse · K1
 - Use one duration of up to seven days for a reminder.
 + openSkydive could not finish this command: E1.
 
-## failed.undoFailed, panel
+## failed.radioAccess, panel
 (as before, but)
 - openSkydive could not finish this command: E1.
++ Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
+
+## failed.undoFailed, panel
+(as before, but)
+- Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
 + openSkydive could not finish putting back the old text. Please look at the field.
 
 ## failed.wechatEmpty, panel
@@ -4035,10 +4040,17 @@ data-chip: Expand · K1
 + title: openSkydive could not finish this command: E1.
 + openSkydive could not finish this command: E1.
 
-## failed.undoFailed, pill
+## failed.radioAccess, pill
 (as before, but)
 - title: openSkydive could not finish this command: E1.
 - openSkydive could not finish this command: E1.
++ title: Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
++ Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
+
+## failed.undoFailed, pill
+(as before, but)
+- title: Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
+- Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
 + title: openSkydive could not finish putting back the old text. Please look at the field.
 + openSkydive could not finish putting back the old text. Please look at the field.
 
