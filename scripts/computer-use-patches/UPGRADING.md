@@ -24,14 +24,16 @@ Right after a release, so that the new driver has the longest time on `main` bef
 4. Write each patch out again with its note. Set its `Driver commit:` line to the new commit.
 5. Change `ref` in `scripts/computer-use.ref` and raise `SETUP_VERSION` in `scripts/start.sh`.
 6. Update the table below, and the commit above it.
-7. Check what openSkydive reads from the driver's output: the bridge parses read results and captions as text
+7. Read what upstream added for keys, clicks and menus, and check that nothing acts without the bridge's question. On
+   2026-12-28 `develop` had a route that ran a shortcut's command from a closed menu; patch 0088 switches it off.
+8. Check what openSkydive reads from the driver's output: the bridge parses read results and captions as text
    (`point_check.parse`, `window_frames`, `app_selector`, `tree_lines`).
-8. Replay the [desktop demos](../../qa/demo/README.md). They compare the model's input word for word, so a new tool
+9. Replay the [desktop demos](../../qa/demo/README.md). They compare the model's input word for word, so a new tool
    description stops them. First replay them on `main` in the same environment, then compare the first request that
    differs, then record all five again.
-9. The pull request runs `driver-patches`, `bridge-jiuwen`, `demo-replay`, `instant-browser`, `background-mode` and
+10. The pull request runs `driver-patches`, `bridge-jiuwen`, `demo-replay`, `instant-browser`, `background-mode` and
    `slow-click`. Also start `instant-browser` and `Build installers` by hand on the branch, for all three systems.
-10. After the merge and before a tag, run `release-check` on `main` for all systems and compare it with step 1. If it is
+11. After the merge and before a tag, run `release-check` on `main` for all systems and compare it with step 1. If it is
     worse, revert the pull request.
 
 ## Is each patch still needed?
@@ -96,7 +98,7 @@ Issue: the upstream issue that reports the problem.
 | `0066-refuse-a-shortcut-that-would-arrive-as-its-plain-key-on-windows` | Windows | `WindowKeyboardTests.cs` | Keep: develop now runs some shortcuts through the app's menu, but still sends the others without checking | TODO |
 | `0067-send-a-browser-window-no-keys-that-another-takes-on-windows` | Windows | `IntentTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
 | `0068-keep-the-text-of-a-paste-out-of-the-clipboard-history-on-windows` | Windows | `qa/live/browser_keys.py` | Keep: develop does not mark its temporary clipboard text | TODO |
-| `0069-press-keys-in-a-windows-app-in-front-on-windows` | Windows | `test_real_keys.py` | Keep: it runs before develop's menu route, only when the host allows it | TODO |
+| `0069-press-keys-in-a-windows-app-in-front-on-windows` | Windows | `test_real_keys.py` | Keep: develop sends such a window only messages, which it ignores | TODO |
 | `0070-find-an-app-at-once-on-windows` | Windows | `LaunchNameTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
 | `0071-check-shortcuts-before-dispatch` | all | `test_ask_first.py` | Keep: its tests fail without it | TODO |
 | `0072-open-a-folder-or-settings-page-by-a-fixed-name-on-windows` | Windows | `test_opening_reads_a_window_once.py` | Keep: its tests fail without it | TODO |
@@ -115,5 +117,5 @@ Issue: the upstream issue that reports the problem.
 | `0085-act-on-controls-under-a-windows-second-root` | Linux | `test_linux_split_window_scope.py` | Keep: its tests fail without it | TODO |
 | `0086-aim-again-when-a-control-moves-before-the-click` | Linux | `test_linux_click_hit_geometry.py` | Keep: its tests fail without it | TODO |
 | `0087-bind-a-windows-shortcut-to-its-approved-window` | Windows | `test_real_keys.py` | Keep: its tests fail without it | TODO |
-| `0088-refuse-unsafe-windows-shortcuts` | Windows | `test_real_keys.py` | Keep: develop's menu route covers only shortcuts that a menu shows; the rest are still unsafe | TODO |
+| `0088-refuse-unsafe-windows-shortcuts` | Windows | `test_real_keys.py` | Keep: it also switches off develop's menu route (`1545db3`), which runs a shortcut's command without asking the host | TODO |
 | `0089-leave-empty-store-app-frames-out-of-the-windows` | Windows | `EmptyFrameTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
