@@ -810,9 +810,14 @@ func grantTarget() -> String {
 }
 
 func permissionFailure(_ what: String, _ error: Error, _ options: Options) -> Never {
-    // Adds this app to System Settings > Privacy & Security > Screen Recording (and shows the
-    // system prompt the first time). The user grants it there; nothing here can.
-    if !options.requireAccess { _ = CGRequestScreenCaptureAccess() }
+    switch captureFailure(requireAccess: options.requireAccess, permitted: CGPreflightScreenCaptureAccess) {
+    case .stream:
+        fail(4, "stream", "\(what) (\(error.localizedDescription))")
+    case .permission:
+        fail(3, "permission", "The screen helper needs Screen Recording access.")
+    case .prompt:
+        _ = CGRequestScreenCaptureAccess()
+    }
     fail(3, "permission",
          "\(what) (\(error.localizedDescription)). Grant Screen Recording to \(grantTarget()) in System Settings > Privacy & Security > Screen & System Audio Recording, then retry.")
 }
@@ -851,6 +856,9 @@ func runCapture(_ o: Options) async {
             fail(2, "usage", "display \(displayID) not offered by ScreenCaptureKit")
         }
         let bounds = CGDisplayBounds(displayID)  // global points, top-left origin
+        if o.requireAccess && (displayID != CGMainDisplayID() || o.rect != bounds) {
+            fail(4, "stream", "Main display changed")
+        }
         region = bounds
         if let r = o.rect {
             region = r.intersection(bounds)

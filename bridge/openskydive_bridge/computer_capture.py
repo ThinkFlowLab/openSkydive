@@ -36,18 +36,31 @@ def save_screen(folder: Path, now: datetime, allowed: Callable[[], bool], displa
         return _save(picture, folder, now, allowed)
 
 
+def _main_display() -> tuple[int, screen.Rect] | None:
+    for display in screen.list_displays():
+        if display["main"]:
+            return display["id"], (display["x"], display["y"], display["width"], display["height"])
+    return None
+
+
 def save_mac_screen(allowed: Callable[[], bool]) -> Path:
     _check(allowed)
-    main = next((display for display in screen.list_displays() if display["main"]), None)
+    main = _main_display()
     if main is None:
         raise screen.ScreenStreamUnavailable("No main display")
-    region = (main["x"], main["y"], main["width"], main["height"])
+    display, region = main
     _check(allowed)
-    with screen.ScreenStream(region=region, extra_args=["--require-access"], start_timeout=1.5) as stream:
+    args = ["--require-access", "--display", str(display)]
+    with screen.ScreenStream(region=region, extra_args=args, start_timeout=1.5) as stream:
         _check(allowed)
+        if (stream.display_id, stream.region) != main:
+            raise screen.ScreenStreamError("Unexpected display")
         frame = stream.wait_newer(0, 0.6)
         if frame is None:
             raise TimeoutError("No screen frame")
+    _check(allowed)
+    if _main_display() != main:
+        raise screen.ScreenStreamError("Main display changed")
     with frame.image() as picture:
         return _save(picture, Path.home() / "Desktop", datetime.now(), allowed)
 

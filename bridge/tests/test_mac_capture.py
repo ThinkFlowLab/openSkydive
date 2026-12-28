@@ -1,6 +1,8 @@
 """One local frame from the Mac helper with simulated displays and permissions."""
 
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, Mock
@@ -22,10 +24,12 @@ def desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     (tmp_path / "Desktop").mkdir()
     monkeypatch.setattr(screen, "list_displays", lambda: [
         {"main": False, "x": -40, "y": 2, "width": 40, "height": 80},
-        {"main": True, "x": 0, "y": 0, "width": 30, "height": 20},
+        {"main": True, "id": 42, "x": 0, "y": 0, "width": 30, "height": 20},
     ])
     helper = MagicMock()
-    frame = helper.return_value.__enter__.return_value.wait_newer.return_value
+    stream = helper.return_value.__enter__.return_value
+    stream.display_id, stream.region = 42, (0, 0, 30, 20)
+    frame = stream.wait_newer.return_value
     helper.return_value.__enter__.return_value.wait_newer.side_effect = lambda seq, timeout: frame if seq < 1 else None
     frame.image.side_effect = lambda: Image.new("RGB", (60, 40), "red")
     monkeypatch.setattr(screen, "ScreenStream", helper)
@@ -42,7 +46,7 @@ def test_save_one_main_display_frame_only_with_existing_access(desktop: MagicMoc
     with Image.open(saved) as picture:
         assert picture.size == (60, 40) and picture.getpixel((0, 0)) == (255, 0, 0)
     assert desktop.call_args.kwargs["region"] == (0, 0, 30, 20)
-    assert desktop.call_args.kwargs["extra_args"] == ["--require-access"]
+    assert desktop.call_args.kwargs["extra_args"] == ["--require-access", "--display", "42"]
     desktop.return_value.__exit__.assert_called_once()
 
 
@@ -62,7 +66,7 @@ def test_no_frame_cannot_create_a_file(desktop: MagicMock, tmp_path: Path) -> No
     desktop.return_value.__exit__.assert_called_once()
 
 
-@pytest.mark.parametrize("at", range(6))
+@pytest.mark.parametrize("at", range(7))
 def test_interrupted_capture_discards_the_picture(desktop: MagicMock, tmp_path: Path, at: int) -> None:
     with pytest.raises(PermissionError):
         capture.save_mac_screen(Mock(side_effect=[True] * at + [False]))
@@ -138,3 +142,33 @@ async def test_queued_capture_expires_on_interruption(desktop: MagicMock, interr
         assert not told.planner.queries
     finally:
         await told.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["other", "bounds", "reassigned", "disconnected", "resized"])
+async def test_display_changes_never_save_or_retry(desktop: MagicMock, change: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stream = desktop.return_value.__enter__.return_value
+    before = screen.list_displays()
+    main = before[-1]
+    if change == "other":
+        stream.display_id = 55
+    elif change == "bounds":
+        stream.region = (0, 0, 25, 20)
+    else:
+        after = [{"reassigned": dict(main, id=43), "resized": dict(main, width=40), "disconnected": dict(main, main=False)}[change]]
+        monkeypatch.setattr(screen, "list_displays", Mock(side_effect=[before, after]))
+    told = Told()
+    told.session.use_capture(capture.save_mac_screen)
+    await told.says("take a screenshot")
+    assert not list((tmp_path / "Desktop").iterdir())
+    assert not told.planner.queries and "failed" in told.kinds
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("swiftc"), reason="Needs the Mac Swift compiler")
+def test_native_startup_failure_distinguishes_denial(tmp_path: Path) -> None:
+    package = Path(__file__).parents[1] / "native" / "screen-stream"
+    logic = package / "Sources" / "openskydive-screen-stream" / "CaptureFailure.swift"
+    checks = package / "Tests" / "ScreenTests" / "main.swift"
+    binary = tmp_path / "capture-failure"
+    subprocess.run(["swiftc", logic, checks, "-o", binary], check=True, timeout=60)
+    subprocess.run([binary], check=True, timeout=5)
