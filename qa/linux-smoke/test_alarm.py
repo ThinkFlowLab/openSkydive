@@ -54,7 +54,8 @@ def test_click_only_inside_the_visible_alarm(snooze: bool, left: int) -> None:
         run.assert_not_called()
 
 
-def test_trial_checks_the_snoozed_deadline_and_deletion(tmp_path: Path) -> None:
+@pytest.mark.parametrize("due", [1540, 1541])
+def test_trial_checks_the_snoozed_deadline_and_deletion(tmp_path: Path, due: int) -> None:
     path = tmp_path / "timers.json"
 
     def press(x: Mock, snooze: bool) -> None:
@@ -62,7 +63,7 @@ def test_trial_checks_the_snoozed_deadline_and_deletion(tmp_path: Path) -> None:
         row, = schedule.timers
         assert row.due == 880
         if snooze:
-            schedule.timers[0] = row.model_copy(update={"due": 1540})
+            schedule.timers[0] = row.model_copy(update={"due": due})
             path.write_text(schedule.model_dump_json(exclude_none=True))
         else:
             path.unlink()
@@ -80,9 +81,10 @@ def test_trial_rejects_a_wrong_snooze(tmp_path: Path, due: int, text: str) -> No
         schedule.timers[0] = schedule.timers[0].model_copy(update={"due": due, "text": text})
         path.write_text(schedule.model_dump_json(exclude_none=True))
 
-    with patch.object(alarm, "press", side_effect=change), patch.object(alarm.time, "time", return_value=1000):
+    with patch.object(alarm, "press", side_effect=change) as press, patch.object(alarm.time, "time", return_value=1000):
         with pytest.raises(AssertionError):
             alarm.check(Mock(), tmp_path)
+        assert press.call_count == 1
         assert load(path).timers[0].due == due
 
 
