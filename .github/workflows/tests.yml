@@ -124,6 +124,16 @@ jobs:
         working-directory: src-tauri
       - run: cargo clippy --quiet -- -D warnings
         working-directory: src-tauri
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: timer-python
+        with:
+          python-version: "3.12"
+      - name: Check that the desktop and bridge lock the same schedule
+        env:
+          OPENSKYDIVE_TEST_PYTHON: ${{ steps.timer-python.outputs.python-path }}
+        run: |
+          python -m pip install --quiet -e "./bridge[dev]"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --test timer_bridge -- --ignored
       # The licence generator's tests build tiny fake crates with cargo, so they run in this job.
       - run: python3 -m unittest discover -s scripts/tests
 
@@ -151,8 +161,15 @@ jobs:
       - run: cargo clippy --quiet -- -D warnings
         working-directory: src-tauri
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: timer-python
         with:
           python-version: "3.12"
+      - name: Check that the desktop and bridge lock the same schedule
+        env:
+          OPENSKYDIVE_TEST_PYTHON: ${{ steps.timer-python.outputs.python-path }}
+        run: |
+          python -m pip install --quiet -e "./bridge[dev]"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --test timer_bridge -- --ignored
       - run: python -m unittest discover -s scripts/tests
 
   # The bridge's test files in four parts, each on a machine of its own: every fourth file of the list, so a new file
