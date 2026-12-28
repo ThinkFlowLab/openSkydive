@@ -6673,10 +6673,17 @@ data-chip: Expand · K1
 + title: Previous song
 + Previous song
 
-## step.minimizeWindow
+## step.nextWindow
 (as before, but)
 - title: Previous song
 - Previous song
++ title: Switch to the next window
++ Switch to the next window
+
+## step.minimizeWindow
+(as before, but)
+- title: Switch to the next window
+- Switch to the next window
 + title: Minimize the front window
 + Minimize the front window
 
@@ -7461,9 +7468,14 @@ data-chip: Collapse · K1
 - Requested the next song.
 + Requested the previous song.
 
-## done.minimizeWindow
+## done.nextWindow
 (as before, but)
 - Requested the previous song.
++ Switched to the next window.
+
+## done.minimizeWindow
+(as before, but)
+- Switched to the next window.
 + Minimized the window.
 
 ## done.maximizeWindow

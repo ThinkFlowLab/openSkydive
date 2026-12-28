@@ -237,13 +237,23 @@ def _windows(name: str) -> Switch | None:
     if target is None:
         return None
 
-    return _windows_switch(view, name, original, target)
+    return _windows_switch(view, lambda: view.named_window(name) == target, original, target)
 
 
-def _windows_switch(view: foreground.WindowsShow, name: str, original: tuple[int, int] | None, target: tuple[int, int]) -> Switch:
+def next_window() -> Switch | None:
+    view = foreground.app_shower("win32")
+    if not isinstance(view, foreground.WindowsShow):
+        return None
+    original, target = view.active(), view.next_window()
+    if target is None:
+        return None
+    return _windows_switch(view, lambda: view.active() == target or view.next_window() == target, original, target)
+
+
+def _windows_switch(view: foreground.WindowsShow, found: Callable[[], bool], original: tuple[int, int] | None, target: tuple[int, int]) -> Switch:
     def show(allowed: Callable[[], bool]) -> bool:
         def current() -> bool:
-            return (allowed() and view.named_window(name) == target and original is not None
+            return (allowed() and found() and original is not None
                     and view.active() in (original, target) and allowed())
 
         if view.active() != target and not view.bring(target[1], current):
