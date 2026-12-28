@@ -63,6 +63,8 @@ def selected(platform: str, expected: Path) -> bool:
     try:
         encoding = "utf-16-le" if platform == "win32" else "utf-8"
         reply = subprocess.check_output(command, encoding=encoding, timeout=2).splitlines()
+        print([row for row in reply if row.startswith(("Windows: ", "Explorer: ", "Selected: "))])
+        reply = [row for row in reply if not row.startswith(("Windows: ", "Explorer: ", "Selected: "))]
         print("Rows", len(reply), "same path", [Path(path) == expected for path in reply], "BOM", any(path.startswith("\ufeff") for path in reply))
         return reply == [wanted]
     except subprocess.CalledProcessError:
