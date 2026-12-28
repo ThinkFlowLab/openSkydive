@@ -210,6 +210,8 @@ def test_a_cancelled_restore_reports_failure(desktop: Desktop) -> None:
     (["Progman"], None),
     (["CabinetWClass", "CabinetWClass", "Progman"], None),
     (["", "WorkerW"], None),
+    (["CabinetWClass", ""], None),
+    (["", "ExploreWClass"], None),
 ])
 def test_explorer_selects_one_folder_without_the_desktop_or_taskbar(
     desktop: Desktop, monkeypatch: pytest.MonkeyPatch, classes: list[str], expected: int | None
