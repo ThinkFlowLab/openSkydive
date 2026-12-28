@@ -99,10 +99,10 @@ impl Ringing {
 }
 
 fn snooze_deadline(epoch: i64, fractional: bool) -> io::Result<i64> {
-    if epoch > 253402300799 - SNOOZE_S - 1 {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    Ok(epoch + SNOOZE_S + i64::from(fractional))
+    epoch
+        .checked_add(SNOOZE_S + i64::from(fractional))
+        .filter(|deadline| *deadline <= 253402300799)
+        .ok_or_else(|| io::ErrorKind::InvalidInput.into())
 }
 
 fn local_minute(epoch: i64) -> io::Result<String> {
@@ -223,7 +223,9 @@ mod tests {
     #[test]
     fn rejects_clocks_that_cannot_produce_a_valid_snooze() {
         assert!(Now::at(Duration::MAX).is_err());
-        assert!(Now::at(Duration::from_secs(253402300799 - 540)).is_err());
+        assert!(snooze_deadline(i64::MAX, false).is_err());
+        assert!(snooze_deadline(253402300799 - 540, true).is_err());
+        assert_eq!(snooze_deadline(253402300799 - 540, false).unwrap(), 253402300799);
         let last = snooze_deadline(253402300799 - 541, true).unwrap();
         assert_eq!(last, 253402300799);
     }
