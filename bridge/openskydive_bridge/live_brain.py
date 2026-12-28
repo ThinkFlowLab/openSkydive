@@ -911,7 +911,7 @@ def _windows_in_view(text: str) -> list[int]:
     _, parts = _by_window(text[tree:])
     shown = map(int, images[-1][1].split(", ")) if images else parts
     free = [n for n in shown if not any(map(_BLOCKED.match, parts.get(n, [])))]
-    return [n for n in free if _FRONT_UNLISTED.search("\n".join(parts.get(n, [])))] or free
+    return [n for n in free if _FRONT_UNLISTED.match("\n".join(parts.get(n, [])))] or free
 
 
 def _shown_window(text: str) -> int | None:
@@ -938,7 +938,7 @@ _APP_CLOSED = re.compile(r"^ComputerUseError: (?:inspect|read) \[[^\]\n]*\]: [^\
 APP_CLOSED = ("Sent. The app has closed or restarted since, so this window is gone. If the task needed that, go on or finish. If not, "
               "call apps to see what is open.")
 _ENDS_HERE = re.compile("^Not run: (?:the user |this is a dry run|the task was interrupted|the requested expression and result are already|the checkbox already)"
-                        "|end here|not try it again|leave this step to the user|Stop and ask the user")
+                        r"|\bend here|not try it again|leave this step to the user|Stop and ask the user")
 
 
 def _look(window: int | None) -> str:

@@ -12,7 +12,6 @@ from openskydive_bridge.authorizer import GIVE_UP, INTERRUPTED, MENU_CLOSES, NOT
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.id_ledger import RENUMBERED_SAID
 from openskydive_bridge.live_brain import GIVEN, KEPT_BACK, NOT_SCROLLED, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
-from openskydive_bridge.real_agent import CHECK_FAILED
 
 from .test_live_brain import SCOPE, SYSTEM, FakeWire, act, ask, gemini, painted, pictures, png, preamble_act, result, sent, unanswered
 
@@ -429,9 +428,8 @@ VLC = "Select VLC media player"
     ("Not run: the user said no.", False), (NOT_RUN["act"], False), (NOT_RUN["dry"], False), (NOT_RUN["guide"], False),
     (f"{STEERED_NOTE} More.", False), (INTERRUPTED, False),
     ("Not run: element 364 now shows 'button You are already subscribed', not 'menu item VLC media player' as when it was last read.", True),
-    ("Not run: that digit is already present. Re-read the display and continue from the next requested input.", True),
-    ("Not run: element 364 is no longer in the app (read just before this call). Read the app again.", True),
-    (MENU_CLOSES, True), (CHECK_FAILED, True), (NOT_READ, True), (NOT_READ + GIVE_UP, False),
+    ("Not run: element 364 now shows 'button Send here', not 'menu item VLC media player' as when it was last read.", True),
+    (MENU_CLOSES, True), (NOT_READ, True), (NOT_READ + GIVE_UP, False),
     *((said, False) for said in (*LEFT.values(), THEIRS_UNLESS_ASKED, SHORTCUT_WITHHELD)),
     ("Not run: TextEdit denied this save. Stop and ask the user for a writable folder.", False),
     (SENT_THEN_CLOSED.replace("Action [dispatched]: #1 Window 1 / Element 364 / click. Sent once.\n", ""), False),

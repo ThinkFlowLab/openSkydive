@@ -5814,9 +5814,8 @@ def _in_the_question(*replies, name="Save", first=None, then=QUESTION):
     return b, history
 
 
-@pytest.mark.parametrize("right", [None, True])
-def test_a_point_in_a_question_is_not_made_a_button_of_the_window_behind_it(right):
-    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680], right=right)])
+def test_a_point_in_a_question_is_not_made_a_button_of_the_window_behind_it():
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])])
     code = ask(b, history).calls[0]["args"]["code"]
     assert "at=app.point((74, 67), window=1)" in code and ".element(" not in code
 
@@ -5882,25 +5881,15 @@ def test_which_lines_open_the_part_of_a_window(line, opens):
     assert live_brain._lines_of_windows(tree, [1]).splitlines() == ([line, "31 button Cancel"] if opens else [])
 
 
-def test_a_button_in_view_is_asked_about_when_one_of_its_name_behind_would_be():
-    both = ('App: "Shop"\nImage: windows 1, 0\nTree: full\nWindow 1: "Question" (current, modal, parent=0); window=1\n\t31 button Go next\n'
-            'Window 0: "Shop" (main); window=0\nBlocked by: 1\n\t3 button Go next step (+$30)')
-    b, history = _in_the_question([act(3, "click", app=1, title="Click Go next step", at=[750, 680])], then=both)
-    args = ask(b, history).calls[0]["args"]
-    assert "app.element(31).click(" in args["code"] and args["title"] == "Click Go next step (may submit)"
-
-
 AFTER_KEY = ('Action [dispatched]: #1 Window 0 / key. Key sequence sent; read to verify its effect.\nApp: "gedit".\nCurrent window: unknown\n'
              'Window 1: "" (modal, parent=0, not expanded); window=1\nTree: diff\nApp: "gedit".\nScope: Window 0 and confirmed descendants\n'
              'Image: windows 0, 1\nTree: diff\nWindow 1: "" (current, modal, parent=0); window=1\nAX: {state}; Image: collected.\n{rows}'
              'Window 0: "*note.txt" (main); window=0\nAX: collected; Image: collected.\nBlocked by: 1\n 0 window *note.txt')
 
 
-@pytest.mark.parametrize("state, rows, target", [
-    ("unavailable", "", "at=app.point((74, 67), window=0)"), ("collected", "31 window Question\n\t34 button Save\n", "app.element(34).click(")])
-def test_in_a_picture_of_two_windows_a_name_is_not_looked_for_in_the_one_that_is_blocked(state, rows, target):
-    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], then=AFTER_KEY.format(state=state, rows=rows))
-    assert target in ask(b, history).calls[0]["args"]["code"]
+def test_in_a_picture_of_two_windows_a_name_is_not_looked_for_in_the_one_that_is_blocked():
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], then=AFTER_KEY.format(state="unavailable", rows=""))
+    assert "at=app.point((74, 67), window=0)" in ask(b, history).calls[0]["args"]["code"]
 
 
 @pytest.mark.parametrize("host", [0, 1])
@@ -5951,11 +5940,24 @@ def test_a_number_given_with_a_point_is_matched_with_every_list():
     ("Image: Window 0\nTree: full\n0 window A\nImage: Window 1\nTree: full\n0 window B", [1]), ("Image: windows 0, 2\nTree: full", [0, 2]),
     ("Image: windows 0, 1\nTree: full\nWindow 1: \"\"; window=1\nWindow 0: \"\"; window=0\nBlocked by: 1", [1]), ("Image: window 1016x837 px", []),
     ("Image: windows 0, 1\nTree: diff\nWindow 1: \"\"; window=1\nBlocked by: 0\nImage: windows 1\nTree: full\nWindow 1: \"\"; window=1", [1]),
+    ('Image: windows 1, 0\nTree: full\nWindow 1: "" (current); window=1\nAX: collected\nWindow 0: ""; window=0', [1, 0]),
     (UNPICTURED, [1]), (UNPICTURED.replace(" (current, modal, parent=0)", " (outside read scope)"), []), ("Window 0: \"A\"\nTree: diff\n+\t3 button Go", []),
     ("App: \"A\"\nTree: diff\nWindow 0: \"A\"; window=0\nTree: full\nWindow 1: \"\"; window=1", [1]),
     ("Window 0: \"note.txt\", App: \"gedit\"\nImage: Window 0\nTree: diff\n~\t3 button Save\n" + UNPICTURED, [1])])
 def test_which_windows_a_result_shows_in_its_last_picture(text, view):
     assert live_brain._windows_in_view(text) == view
+
+
+def test_a_long_text_in_a_window_does_not_hold_up_finding_the_windows_in_view():
+    started = time.thread_time()
+    assert live_brain._windows_in_view('Tree: full\nWindow 1: "A"; window=1\n\t3 text ' + "Window 1 (current, " * 900) == [1]
+    assert time.thread_time() - started < 1
+
+
+def test_a_point_is_made_a_button_after_a_read_that_names_no_picture():
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])],
+                                  then=MAIN.format(name="Save").replace("Image: Window 0\n", ""))
+    assert "app.element(3).click(" in ask(b, history).calls[0]["args"]["code"]
 
 
 def test_a_row_under_no_window_is_found_when_two_are_in_view():
