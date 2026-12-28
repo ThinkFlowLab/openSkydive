@@ -25,6 +25,7 @@ class Mac:
         self.windows, self.script_error = windows, script_error
         self.in_front, self.reopened, self.refuses, self.waited = False, 0, False, 0.0
         self.brought: Callable[[], None] = lambda: None
+        self.activates = True
 
     def run(self, command: list[str], **options: object) -> subprocess.CompletedProcess:
         assert options["capture_output"] and options["timeout"]  # nothing reaches the bridge's stdout or waits for ever
@@ -36,6 +37,8 @@ class Mac:
                     return self._ended(command, self.script_error.returncode, "", options)
                 if self.script_error is not None:
                     raise self.script_error
+                if not self.activates:
+                    return self._ended(command, 0, "not activated\n", options)
                 self.in_front = True
                 self.brought()
                 if not self.windows:
@@ -123,6 +126,15 @@ def test_an_app_is_still_brought_forward_when_the_script_fails(mac, way, error, 
     desk = mac(["osd-demo export"], error)
     assert way(lambda: True) and desk.in_front
     assert type(error).__name__ in caplog.text  # the failure is told, as the fallback can open a window
+
+
+@WAYS
+def test_an_app_macos_does_not_activate_is_opened_and_the_log_says_so(mac, way, caplog) -> None:
+    caplog.set_level("INFO")
+    desk = mac(["osd-demo export"], None)
+    desk.activates = False
+    assert way(lambda: True) and desk.reopened == 1
+    assert "not activated" in caplog.text
 
 
 @pytest.mark.parametrize("way", [show, bring_back])

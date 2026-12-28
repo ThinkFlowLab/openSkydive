@@ -43,7 +43,6 @@ def bring_forward(path: str, wanted: Callable[[], bool]) -> None:
     yet: call it in a thread. Not ``wanted`` any longer, it opens nothing more, but the app may be in front by then."""
     if _activated(path, _WINDOW_WITHIN_S) or not wanted():
         return
-    log.info("The app showed no window, so it is opened as from the Dock and may open a new one")
     _open(path)
 
 
@@ -66,4 +65,6 @@ def _activated(path: str, seconds: float) -> bool:
     except (OSError, subprocess.SubprocessError) as error:
         log.warning("Could not activate the app, so it is opened as from the Dock: %s", type(error).__name__)
         return False
-    return said.stdout.strip() == "shown"
+    if (answer := said.stdout.strip()) != "shown":
+        log.info("The app did not come forward by itself (%s): opened as from the Dock, it may open a new window", answer)
+    return answer == "shown"
