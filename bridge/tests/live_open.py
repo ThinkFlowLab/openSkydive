@@ -35,7 +35,7 @@ def in_front(app: str) -> bool:
 def category(given: tuple[dict, dict] | None) -> str:
     if given is None:
         return "no reply"
-    reply = given[1]["content"].casefold()
+    reply = given[1]["content"].partition("\n(openSkydive made this call")[0].casefold()
     reasons = ("no foreground", "timeout", "accessibility", "no window", "not running", "not found",
                "unavailable", "stale", "permission", "could not", "behind", "did not finish")
     return next((reason for reason in reasons if reason in reply), "unknown")
