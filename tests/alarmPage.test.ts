@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 const shell = vi.hoisted(() => ({
@@ -70,6 +72,17 @@ it("listens before fetching reminders, ignores event payloads and answers the vi
   document.querySelector<HTMLButtonElement>('[data-answer="stop"]')?.click();
   expect(document.querySelector<HTMLButtonElement>(".alarm-retry")?.disabled).toBe(false);
   await expect.poll(() => document.querySelector(".alarm-note")?.textContent).toContain("stale revision");
+  const styles = document.createElement("style");
+  styles.textContent = readFileSync(resolve("src/styles/glass.css"), "utf8");
+  document.head.append(styles);
+  try {
+    const warning = document.querySelector<HTMLElement>(".alarm-note")!;
+    expect(warning.textContent).toContain("无法播放闹铃");
+    expect(getComputedStyle(warning).display).not.toBe("none");
+    expect(getComputedStyle(document.querySelector(".alarm-retry")!).display).not.toBe("none");
+  } finally {
+    styles.remove();
+  }
   expect(document.querySelector(".alarm-retry")).not.toBeNull();
   await listeners.get("ringing")?.(null);
   expect(document.querySelectorAll(".alarm-retry")).toHaveLength(1);
