@@ -1,4 +1,6 @@
 //! The bridge and desktop lock timers.lock before changing the local schedule.
+mod ringing;
+pub use ringing::{Now, Ring, Ringing, SNOOZE_S};
 
 use std::collections::HashSet;
 use std::fmt;
