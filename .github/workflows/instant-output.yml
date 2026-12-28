@@ -253,3 +253,19 @@ jobs:
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_window_size.py
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_tile.py
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_windows_places.py
+
+  mac-windows:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      # The driver as a child of this job's shell, which GitHub's Macs already let control apps.
+      COMPUTER_USE_MACOS_DRIVER: parent
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+      - run: bridge/.venv/bin/python -m pytest -q -s bridge/tests/live_mac_window.py
