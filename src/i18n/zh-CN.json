@@ -453,6 +453,7 @@
     "dryStep": "· 预演"
   },
   "alarm": {
+    "retry": "无法读取闹钟。重试",
     "timer": "定时器",
     "alarm": "闹钟",
     "reminder": "提醒",

@@ -6,7 +6,7 @@ import { readable, wordsOf, type Said } from "../src/core/said";
 import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
-import { createAlarmView, type Ringing } from "../src/ui/alarmView";
+import { alarmRetry, createAlarmView, type Ringing } from "../src/ui/alarmView";
 import { createMascotView } from "../src/ui/mascotView";
 import { createView, type Seeing } from "../src/ui/view";
 import type { VoiceInfo } from "../src/ui/voice";
@@ -730,6 +730,7 @@ const dueNow = { due: NOW / 1000, text: "", late: false };
 const ALARM: [string, Screen][] = [
   ["a timer, an alarm and a reminder ring", alarm({ revision: 1, rings: [{ ...dueNow, id: "a", kind: "timer" }, { ...dueNow, id: "b", kind: "alarm", late: true }, { ...dueNow, id: "c", kind: "reminder" }], unread: null })],
   ["the speaker is unavailable", alarm({ revision: 1, rings: [{ ...dueNow, id: "a", kind: "timer" }], unread: null }, true)],
+  ["the alarm window cannot fetch its rows", (root, tag) => alarmRetry(root, tag, () => {})],
   ["the timers cannot be read", alarm({ revision: 1, rings: [], unread: "D1" })],
 ];
 

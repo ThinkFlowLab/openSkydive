@@ -18,6 +18,9 @@ Alarm sound unavailable
 Stop
 Snooze for 9 minutes
 
+## the alarm window cannot fetch its rows
+Cannot read alarms. Retry
+
 ## the timers cannot be read
 aria-label: openSkydive
 Your timers cannot be read

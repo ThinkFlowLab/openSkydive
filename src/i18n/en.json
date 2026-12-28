@@ -454,6 +454,7 @@
     "dryStep": "· dry run"
   },
   "alarm": {
+    "retry": "Cannot read alarms. Retry",
     "timer": "Timer",
     "alarm": "Alarm",
     "reminder": "Reminder",
