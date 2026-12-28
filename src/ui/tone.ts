@@ -26,6 +26,7 @@ export class Tone {
   }
 
   repeating(): boolean {
+    if (this.audio && this.repeatRequested && !this.repeatUntil) return true;
     return this.audio?.state === "running" && this.audio.currentTime < this.repeatUntil;
   }
 

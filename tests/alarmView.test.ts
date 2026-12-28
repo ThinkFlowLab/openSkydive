@@ -243,6 +243,29 @@ describe("the tone", () => {
     }
   });
 
+  it.each([1100, 2500])("keeps the original deadline and repeat when a late row arrives before a %i ms grant", async (delay) => {
+    vi.useFakeTimers();
+    try {
+      const root = document.createElement("div");
+      const open = vi.fn(() => ({
+        ...audio, state: "suspended", resume: () => new Promise<void>((resolve) => window.setTimeout(resolve, delay)),
+      }) as unknown as AudioContext);
+      const tone = new Tone(open);
+      const show = createAlarmView(root, { answer: async () => {}, tone, locale: () => "en", now: () => NOON });
+      show(ringing(due()));
+      await vi.advanceTimersByTimeAsync(1000);
+      show({ ...ringing(due(), due({ id: "b", late: true })), revision: 2 });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(started).toHaveLength(delay < 2000 ? 60 : 0);
+      expect(root.querySelector(".alarm-note")?.textContent?.includes("sound")).toBe(delay > 2000);
+      await vi.runAllTimersAsync();
+      expect(started).toHaveLength(delay < 2000 ? 60 : 0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops a scheduled repeat when only a late reminder remains", async () => {
     const tone = new Tone(() => audio);
     await tone.play(true);
