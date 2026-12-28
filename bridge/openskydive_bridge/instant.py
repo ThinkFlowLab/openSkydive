@@ -33,6 +33,7 @@ from .commands.aimed import Aimed
 from .commands.shortcut import Shortcut, Way, Wheel, chord_of, sentence, shown_keys
 from .commands.scroll import turns_in
 from .commands.media import Request, request
+from .commands import video
 from .commands.websites import Page, destination
 from .commands.sound import Change
 from .driver_options import background_input
@@ -490,6 +491,11 @@ def theme_request(text: str, language: str | None) -> tuple[bool, bool] | None:
 def media_request(text: str, language: str | None) -> Request | None:
     said = whole_command(text)
     return request(said, _speaks_chinese(language, bool(_CJK.search(text)))) if said else None
+
+
+def video_request(text: str, language: str | None) -> video.Seek | None:
+    said = whole_command(text)
+    return video.request(said, _speaks_chinese(language, bool(_CJK.search(text)))) if said else None
 
 
 def website(text: str, language: str | None) -> Page | None:

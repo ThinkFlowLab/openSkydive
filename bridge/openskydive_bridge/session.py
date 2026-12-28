@@ -50,6 +50,7 @@ from .computer_brightness import Dimmer
 from .computer_capture import Capture
 from .computer_lock import LockScreen
 from .commands.settings import Setting, requested as setting_requested
+from .computer_video import Player
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener, portable_name
@@ -60,6 +61,7 @@ from .timer_agent import TimerAgent
 from .undo_agent import UndoAgent
 from .undo_log import KEEP_S, UndoLog
 from .undo_words import asks_undo
+from .video_agent import VideoAgent
 from .scope import OneApp, Scope
 from .hands_off import POINTER_EVERY, HandsOff
 from .task_outcome import TaskOutcome
@@ -357,6 +359,7 @@ class Session:
         self._dimmer: Dimmer | None = None
         self._mac_music = False
         self._player: Media | None = None
+        self._video_player: Player | None = None
         self._hide: app_switch.Resolver | None = None
         self._size_window: app_switch.Resolver | None = None
         self._window_kind: str | None = None  # the last window command that ran here
@@ -509,7 +512,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._window_size, self._window_pair, self._switch_app, self._typed_close):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._video, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._window_size, self._window_pair, self._switch_app, self._typed_close):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -703,6 +706,21 @@ class Session:
             agent = MediaAgent(request, self._player, self._desktop_epoch, self._preview())
         else:
             return False
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, agent)
+        return True
+
+    def use_video(self, player: Player | None) -> None:
+        if self._answers:
+            self._video_player = player
+
+    async def _video(self, command: Command) -> bool:
+        if self._video_player is None or not self._remote_request_allowed(command):
+            return False
+        wish = instant_mod.video_request(command.text, _language_name(command))
+        if wish is None:
+            return False
+        agent = VideoAgent(wish, self._video_player, partial(self._requested_window, command), self._scope, self._local_access(command), self._preview())
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True

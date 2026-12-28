@@ -204,6 +204,9 @@ Windows uses the current system media session through Windows PowerShell. Linux 
 session bus and reads their playback status. The command can ask a player to start, pause or skip a track. The player
 may contact its streaming service. The command does not send song names to a model.
 
+To move a video, openSkydive also reads the title, the length and the position that a browser reports to the system there.
+It compares the title with the window's own title on this computer. None of them goes to a model.
+
 ## Opening folders
 
 On macOS and Linux, a local folder command checks the location of a standard directory under your home folder.

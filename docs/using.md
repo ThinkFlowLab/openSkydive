@@ -474,6 +474,9 @@ If both players are open or neither is running, the request goes to the model.
 On Windows and Linux, try `pause the music`, `play music`, `next song` or `previous song`. Windows uses the current media session. Linux checks up to four MPRIS players and gives priority to the one playing. A tie stops the command.
 Play and pause check playback status. Next and previous report that the player received the request. Use a separate task after a model reply.
 
+With a video in the browser window in front, say `skip 30 seconds`, `go back 10 seconds`, `go to 2:30` or `start over` (`快进30秒`, `后退10秒`, `跳到2:30`, `从头播放`). On Windows and Linux, openSkydive finds the video that the browser reports to the system, moves it there and tells you the time it is at then.
+The window's title must begin with the name of that video. The model receives the request when it does not, when two videos play in one page, when the time lies past the end, for a live stream, in a private window and on macOS. A second video in the page that never played does not count.
+
 Use `open GitHub`, `open example.org` or `search YouTube for night trains` to open the default browser. The browser sends the search words to the named site. A request to search the web uses Google. Search words keep their capitalization. Say `search Google for trains` to search directly. The planner receives requests such as `Google trains` because Google also names apps and services.
 In Background or Private mode, with one shared app or with confirmation required for every step, the local command does not open the browser. Guide and Dry run leave the browser unchanged.
 

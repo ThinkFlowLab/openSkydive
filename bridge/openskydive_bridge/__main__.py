@@ -28,6 +28,7 @@ from .computer_output import for_platform as outputs_for
 from .do_not_disturb import for_platform as do_not_disturb_for
 from .computer_radios import for_platform as radios_for
 from .computer_sleep import for_platform as sleep_for
+from .computer_video import computer_video
 from .computer_sound import output_for
 from .desk_input import desk_pointer, desk_presses, own_devices
 from .driver import Desktop, Driving
@@ -306,6 +307,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_window_pair(window_pair_for(sys.platform, sizes))
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
+    session.use_video(computer_video(sys.platform))
     session.use_mac_music(sys.platform)
     session.use_folders(folder_opener(sys.platform))
     session.use_rename(rename_for(sys.platform))

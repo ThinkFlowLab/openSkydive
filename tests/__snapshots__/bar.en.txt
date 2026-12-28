@@ -6797,10 +6797,38 @@ data-chip: Expand · K1
 + title: Previous song
 + Previous song
 
-## step.fullScreenWindow
+## step.videoForward
 (as before, but)
 - title: Previous song
 - Previous song
++ title: Skip the video forward by E1
++ Skip the video forward by E1
+
+## step.videoBack
+(as before, but)
+- title: Skip the video forward by E1
+- Skip the video forward by E1
++ title: Skip the video back by E1
++ Skip the video back by E1
+
+## step.videoTo
+(as before, but)
+- title: Skip the video back by E1
+- Skip the video back by E1
++ title: Go to E1 in the video
++ Go to E1 in the video
+
+## step.videoStart
+(as before, but)
+- title: Go to E1 in the video
+- Go to E1 in the video
++ title: Play the video from the start
++ Play the video from the start
+
+## step.fullScreenWindow
+(as before, but)
+- title: Play the video from the start
+- Play the video from the start
 + title: Show the front window full screen
 + Show the front window full screen
 
@@ -7673,9 +7701,14 @@ data-chip: Collapse · K1
 - Requested the next song.
 + Requested the previous song.
 
-## done.fullScreenWindow
+## done.videoAt
 (as before, but)
 - Requested the previous song.
++ The video is at E1.
+
+## done.fullScreenWindow
+(as before, but)
+- The video is at E1.
 + The window is full screen.
 
 ## done.leaveFullScreenWindow
