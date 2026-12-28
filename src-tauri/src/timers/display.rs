@@ -78,17 +78,21 @@ impl Alarm {
         false
     }
 
+    fn dismiss_warning(&mut self) -> io::Result<()> {
+        if !self.warning() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.dismissed = true;
+        self.revision += 1;
+        Ok(())
+    }
+
     pub fn answer(&mut self, answer: Answer, revision: u64, now: &Now) -> io::Result<()> {
         if self.revision != revision {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         match answer {
-            Answer::Close if self.warning() => {
-                self.dismissed = true;
-                self.revision += 1;
-                return Ok(());
-            }
-            Answer::Close => return Err(io::ErrorKind::InvalidInput.into()),
+            Answer::Close => return self.dismiss_warning(),
             _ if self.ringing.rings().is_empty() => return Err(io::ErrorKind::InvalidInput.into()),
             Answer::Stop => self.file.change(|timers| self.ringing.stop(timers))?,
             Answer::Snooze => self.file.change(|timers| self.ringing.snooze(timers, now))?,
