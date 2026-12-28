@@ -217,3 +217,15 @@ async def test_form_startup_uses_the_process_start_limit() -> None:
     browser.poll.return_value = None
     with patch.object(installed, "START_LIMIT", 0), pytest.raises(TimeoutError):
         await installed.wait_for_form(Mock(heartbeat=0), browser)
+
+
+def test_cleanup_retries_a_chrome_profile_still_being_written(tmp_path: Path):
+    import errno
+    with patch("shutil.rmtree", side_effect=[OSError(errno.ENOTEMPTY, "busy"), None]) as remove, patch("time.sleep"):
+        installed.remove_profile(tmp_path)
+        assert remove.call_count == 2
+    for error in (errno.EACCES, errno.ENOTEMPTY):
+        with patch("shutil.rmtree", side_effect=OSError(error, "failed")) as remove, patch("time.sleep"), pytest.raises(OSError):
+            installed.remove_profile(tmp_path)
+        assert 1 <= remove.call_count <= 12
+        assert (remove.call_count == 1) == (error == errno.EACCES)
