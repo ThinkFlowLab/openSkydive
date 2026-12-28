@@ -10,6 +10,23 @@ from .runs_commands import chord, names
 
 # --- all three
 
+# Program files that show the screen of another computer, a virtual machine or a phone, which gets the keys. An app says nowhere that it is
+# one. The driver patch for approved shortcuts has the same Windows files, and those of WINDOWS_TERMINALS.
+WINDOWS_OTHER_SCREENS = names((
+    "mstsc", "msrdc", "msrdcw", "mRemoteNG", "RDCMan", "RoyalTS", "RemoteDesktopManager", "RemoteDesktopManager64",
+    "RemoteDesktopManagerFree", "vmconnect", "WindowsSandboxClient", "WindowsSandboxRemoteSession", "horizon-client",
+    "vmware-view", "wfica32", "CDViewer", "TeamViewer", "AnyDesk", "RustDesk", "ToDesk", "SunloginClient", "AweSun", "strwinclt",
+    "g2viewer", "ScreenConnect.WindowsClient", "dwrcc", "Radmin", "UltraViewer_Desktop", "Supremo", "parsecd", "nxplayer",
+    "Moonlight", "vncviewer", "tvnviewer", "vmware", "vmplayer", "vmware-vmx", "VirtualBox", "VirtualBoxVM", "qemu-system-x86_64",
+    "qemu-system-x86_64w", "qemu-system-i386", "qemu-system-i386w", "qemu-system-aarch64", "qemu-system-aarch64w", "scrcpy",
+    "HD-Player", "dnplayer", "Nox", "MEmu"))
+OTHER_SCREENS = WINDOWS_OTHER_SCREENS | names((
+    "Remote Desktop Connection", "Microsoft Remote Desktop", "Windows App", "NoMachine", "nxplayer.bin", "Parsec", "VNC Viewer", "TigerVNC",
+    "TigerVNC Viewer", "Splashtop Business", "Remmina", "org.remmina.Remmina", "xfreerdp", "xfreerdp3", "rdesktop", "krdc", "vinagre",
+    "gnome-connections", "x2goclient", "Citrix Viewer", "wfica", "VMware Horizon Client", "Omnissa Horizon Client", "Royal TSX", "Jump Desktop",
+    "Parallels Desktop", "prl_client_app", "VMware Fusion", "VirtualBox VM", "UTM", "QEMU", "qemu-system-x86", "qemu-system-aar", "virt-manager",
+    "virt-viewer", "remote-viewer", "gnome-boxes", "iPhone Mirroring", "Screen Sharing", "Remote Desktop", "BlueStacks"))
+
 # What VS Code and the editors made from it, and JetBrains' ones, open their terminal pane with. An app says nowhere
 # which shortcut that is, and one step may open the pane and type into it.
 PANE_KEYS = frozenset(map(chord, ("ctrl+`", "ctrl+shift+`", "alt+f12")))
@@ -72,14 +89,18 @@ WINDOWS_TERMINAL_WINDOWS = frozenset({"consolewindowclass", "pseudoconsolewindow
 # Run is a dialog of Explorer's, and all of Explorer's dialogs have this class: it cannot be told from the others.
 WINDOWS_DIALOG = "#32770"
 # Windows has no "this is a terminal" for a closed app to declare, and naming one may open it. PowerShell ISE runs its
-# input in its own process, and Run is no program at all. First the files, then the names Windows shows for them.
-WINDOWS_ALWAYS = names(
-    ("cmd", "powershell", "pwsh", "powershell_ise", "wt", "WindowsTerminal", "conhost", "OpenConsole", "wsl", "bash",
-     "ubuntu", "debian", "kali-linux", "git-bash", "mintty", "putty", "ConEmu", "ConEmu64", "alacritty", "wezterm-gui",
-     "tabby", "hyper", "MobaXterm"),
-    ("Command Prompt", "命令提示符", "Windows PowerShell", "Windows PowerShell (x86)", "PowerShell", "PowerShell 7",
-     "PowerShell 7 (x64)", "Windows PowerShell ISE", "Windows PowerShell ISE (x86)", "Terminal", "Windows Terminal",
-     "终端", "Windows 终端", "Run", "运行", "Git Bash"))
+# input in its own process, and Run is no program at all. An SSH client runs what it gets on another computer.
+WINDOWS_TERMINALS = names((
+    "cmd", "powershell", "pwsh", "powershell_ise", "wt", "WindowsTerminal", "conhost", "OpenConsole", "wsl", "bash", "ubuntu",
+    "debian", "kali-linux", "git-bash", "git-cmd", "mintty", "putty", "plink", "superputty", "Solar-PuTTY", "kitty",
+    "kitty_portable", "ConEmu", "ConEmu64", "ConEmuC", "ConEmuC64", "Cmder", "alacritty", "wezterm", "wezterm-gui", "rio",
+    "tabby", "hyper", "warp", "WindTerm", "electerm", "MobaXterm", "Xshell", "SecureCRT", "ttermpro", "Termius", "FinalShell",
+    "BvSsh", "BvTerminal", "SmarTTY"))
+# With the names that Windows shows for them.
+WINDOWS_ALWAYS = WINDOWS_TERMINALS | names((
+    "Command Prompt", "命令提示符", "Windows PowerShell", "Windows PowerShell (x86)", "PowerShell", "PowerShell 7", "PowerShell 7 (x64)",
+    "Windows PowerShell ISE", "Windows PowerShell ISE (x86)", "Terminal", "Windows Terminal", "终端", "Windows 终端", "Run", "运行", "Git Bash",
+    "Tera Term"))
 # Start and the search box start a typed line without a console, and so does Explorer's address bar, but only while it
 # is open for typing: a folder's files, their names and the desktop take no commands. Files, then shown names.
 WINDOWS_EXPLORER = names(("explorer",), ("File Explorer", "Windows Explorer", "文件资源管理器", "Windows 资源管理器"))

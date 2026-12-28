@@ -245,6 +245,9 @@ Each patch's note says what it does in full. In short:
   checks that the focus is there, and checks again before every character. Otherwise nothing is typed. A password field
   gets no focus. A field that takes its whole text at once is replaced without it. Needs 0092. Not for the Linux driver
   commit.
+- `0094-send-an-approved-shortcut-to-ordinary-programs-in-front-on-windows.patch`: a shortcut that the host approved for one
+  window also reaches Notepad and other ordinary desktop programs. Before, only a browser or a Windows app got it. Consoles,
+  remote desktops, virtual machines, Windows prompts and windows that cannot be identified get none. Needs 0087.
 
 ## Adding a patch
 

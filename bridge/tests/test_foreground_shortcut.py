@@ -1,5 +1,8 @@
 """One foreground shortcut per confirmation."""
 
+import re
+import time
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -10,11 +13,20 @@ from openskydive_bridge.gate import Gate
 from openskydive_bridge.scope import OneApp
 from openskydive_bridge.driver import _key_options
 
-from .test_always_ask import authorizer_for
-from .test_terminal_input_asks import asked
+from openskydive_bridge.runs_commands import UNREAD, Apps, Kind, names
+from openskydive_bridge.runs_commands_fixed import WINDOWS_OTHER_SCREENS, WINDOWS_TERMINAL_WINDOWS, WINDOWS_TERMINALS
+
+from . import test_always_ask
+from .test_terminal_input_asks import asked_or_not_run
 
 CODE = 'computer.app("Chrome").press_key("ctrl+a", window=1)'
 FRONT = ("chrome", "17:33")
+KNOWN = Apps(others=frozenset({"chrome", "notepad", "notes"}), hosts=frozenset({"code", "explorer"}), commands=frozenset({"cmd", "windowsterminal"}),
+             other_screens=frozenset({"mstsc", "vmware"}))
+
+
+def authorizer_for(confirm=False, runs_commands=lambda: KNOWN):
+    return test_always_ask.authorizer_for(confirm=confirm, runs_commands=runs_commands)
 
 
 @pytest.fixture
@@ -34,6 +46,7 @@ def windows(monkeypatch):
 @pytest.mark.parametrize("confirm", [False, True])
 async def test_one_question_names_the_key_and_app_even_with_confirmations_off(windows, code, chord, shown, confirm):
     allow, _, questions = authorizer_for(confirm=confirm)
+    allow.app_is(2, "Chrome")
     assert await allow("Continue", code) is None
     [question] = questions
     assert "chrome" in question and shown in question and "keyboard" in question
@@ -156,12 +169,65 @@ async def test_pause_after_permission_cancels_the_press(windows, monkeypatch):
     assert not allow.front_keys(CODE)
 
 
-async def test_the_terminal_paste_warning_stays_in_the_one_keyboard_question(windows):
+async def test_a_terminal_gets_no_shortcut_and_no_question(windows):
     windows.return_value = ("terminal", "8:46")
-    [question] = await asked('computer.app("Terminal").press_key("Ctrl+Shift+V")', confirm=False)
-    assert question.count("?") == 1
-    assert "Ctrl+Shift+V" in question and "keyboard in terminal" in question
-    assert "paste text that is not shown here" in question
+    note = await asked_or_not_run('computer.app("Terminal").press_key("Ctrl+Shift+V")', confirm=False)
+    assert note == authorizer.SHORTCUT_WITHHELD
+
+
+@pytest.mark.parametrize("typed", [False, True], ids=["a model's step", "a typed command"])
+@pytest.mark.parametrize("confirm", [False, True])
+@pytest.mark.parametrize("program, apps", [
+    ("cmd", KNOWN), ("WindowsTerminal", KNOWN), ("Code", Apps(commands=frozenset({"code"}), hosts=frozenset())),
+    ("ping", Apps(front=Kind.COMMANDS, others=frozenset({"ping"}))), ("mstsc", KNOWN), ("vmware", KNOWN),
+    ("CredentialUIBroker", Apps(others=frozenset({"credentialuibroker"}))), ("consent", Apps(others=frozenset({"consent"}))),
+    ("LogonUI", Apps(others=frozenset({"logonui"}))), ("nobody-knows", KNOWN), ("chrome", UNREAD), ("chrome", None),
+])
+async def test_these_programs_get_no_shortcut_whoever_asks_for_it(windows, program, apps, typed, confirm):
+    windows.return_value = (program, "17:33")
+    allow, _, questions = authorizer_for(confirm=confirm, runs_commands=None if apps is None else lambda: apps)
+    for chord in ("ctrl+c", "ctrl+v", "ctrl+enter"):
+        code = CODE.replace("ctrl+a", chord)
+        assert await allow("Copy the selection", code, as_said=typed) == authorizer.SHORTCUT_WITHHELD
+        assert not questions and not isinstance(_key_options(allow, code).get("front_keys"), dict)
+
+
+def test_the_driver_withholds_shortcuts_from_the_same_programs():
+    [patch] = (Path(__file__).resolve().parents[2] / "scripts" / "computer-use-patches").glob("*-send-an-approved-shortcut-to-ordinary-programs-in-front-on-windows.patch")
+    lists = dict(re.findall(r"^\+ +static readonly HashSet<string> (Withheld\w+) = [^\n]+\{\n(.*?)^\+ +\};", patch.read_text(encoding="utf-8"), re.M | re.S))
+    driver = {kind: names(re.findall(r'"([^"]+)"', text)) for kind, text in lists.items()}
+    assert driver["WithheldPrograms"] == WINDOWS_TERMINALS | WINDOWS_OTHER_SCREENS | {"credentialuibroker", "consent", "logonui"}
+    assert WINDOWS_TERMINAL_WINDOWS <= driver["WithheldClasses"]
+
+
+@pytest.mark.parametrize("program", ["notepad", "Code", "explorer"])
+async def test_other_programs_still_get_one_after_a_yes(windows, program):
+    windows.return_value = (program, "17:33")
+    allow, _, questions = authorizer_for()
+    assert await allow("Save", CODE) is None
+    assert len(questions) == 1 and _key_options(allow, CODE)["front_keys"] == {"chord": "ctrl+a", "window": "17:33"}
+
+
+async def test_a_terminal_pane_that_opens_while_the_question_waits_stops_the_shortcut(windows):
+    windows.return_value = ("Code", "17:33")
+    states = [KNOWN, Apps(commands=frozenset({"code"}), front=Kind.COMMANDS)]
+    allow, _, questions = authorizer_for(runs_commands=lambda: states[min(len(questions), 1)])
+    assert await allow("Save", CODE) is not None
+    assert len(questions) == 1 and not allow.front_keys(CODE)
+
+
+async def test_a_program_that_cannot_be_told_in_time_gets_none(windows, monkeypatch):
+    allow, _, questions = authorizer_for(runs_commands=lambda: time.sleep(0.2) or KNOWN)
+    monkeypatch.setattr(authorizer, "READ_APPS_S", 0.02)
+    assert await allow("Save", CODE) == authorizer.SHORTCUT_WITHHELD
+    assert not questions and not allow.front_keys(CODE)
+
+
+async def test_a_plain_key_needs_no_such_permission(windows):
+    windows.return_value = ("cmd", "17:33")
+    allow, _, questions = authorizer_for()
+    assert await allow("Continue", CODE.replace("ctrl+a", "Return")) is None
+    assert not questions
 
 
 async def test_the_window_warning_includes_the_localized_risk(windows):
