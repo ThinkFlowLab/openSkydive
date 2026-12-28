@@ -234,3 +234,58 @@ def test_a_second_window_with_unverified_identity_makes_the_name_ambiguous(deskt
         activate.side_effect = change
     assert not show(lambda: True)
     assert activate.call_count == int(when == "after")
+
+
+@pytest.mark.parametrize("when", ["before", "lookup", "final", "pid", "instance"])
+def test_a_changed_identity_cancels_the_switch(desktop: Desktop, activate: Mock, monkeypatch: pytest.MonkeyPatch, when: str) -> None:
+    desktop.pids[30] = 103
+    texts = desktop.texts
+    resolved = False
+
+    def read(window: int, name: str) -> list[str]:
+        values = texts(window, name)
+        if window == 20:
+            if when == "lookup" or (resolved and when == "final"):
+                desktop.active = 30
+            if resolved and when == "instance":
+                values[0] = "changed"
+        return values
+
+    monkeypatch.setattr(desktop, "texts", read)
+    show = resolve("thunar")
+    resolved = True
+    if when == "before":
+        desktop.active = 30
+    if when == "pid":
+        desktop.pids[10] = 103
+    assert show and not show(lambda: True)
+    activate.assert_not_called()
+
+
+@pytest.mark.parametrize("windows", [[10, 20], [20, 10]])
+def test_unknown_window_sharing_a_different_class_blocks_by_program(desktop: Desktop, activate: Mock, windows: list[int]) -> None:
+    desktop.classes = {10: "FileManager", 20: "FileManager"}
+    desktop.windows = windows
+    desktop.pids[10] = 0
+    assert resolve("Thunar") is None
+    activate.assert_not_called()
+
+
+def test_cannot_start_without_an_active_window(desktop: Desktop, activate: Mock) -> None:
+    desktop.active = 0
+    assert resolve("Thunar") is None
+    activate.assert_not_called()
+
+
+def test_target_comes_forward_during_check(desktop: Desktop, activate: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    show = resolve("thunar")
+    assert show
+    texts = desktop.texts
+
+    def read(window: int, name: str) -> list[str]:
+        desktop.active = 20
+        return texts(window, name)
+
+    monkeypatch.setattr(desktop, "texts", read)
+    assert show(lambda: True)
+    activate.assert_not_called()
