@@ -40,6 +40,7 @@ class ScriptedModel:
         self.delay = delay
         self.requests: list[dict] = []
         self.sizes: list[int] = []
+        self.tokens = lambda: 1
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -62,7 +63,7 @@ class ScriptedModel:
                 self._answer(200, {
                     "id": "scripted", "object": "chat.completion", "created": 0, "model": "m",
                     "choices": [{"index": 0, "message": message, "finish_reason": finish}],
-                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                    "usage": {"prompt_tokens": owner.tokens(), "completion_tokens": 1, "total_tokens": owner.tokens() + 1},
                 })
 
             def _answer(self, status: int, reply: dict) -> None:

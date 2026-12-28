@@ -158,15 +158,15 @@ looks different under the pointer, which only the macOS driver moves for a click
 no mug: no model, no key. It sends real clicks, so hands off while it runs, about two minutes. The `slow-click` workflow runs it on GitHub's desktops. Exit code: 0 one mug each time, 1 not, 2 a
 trial did not work. It says nothing about the cloud agent, whose model gets the driver's own words.
 
-## Instant commands in a real browser (macOS, Windows)
+## Instant commands in Chrome on Linux, macOS and Windows
 
 ```sh
 bridge/.venv/bin/python qa/live/instant_browser.py --out DIR
 ```
 
-It opens a Chrome with a profile of its own, says the commands of `instant_commands.STEPS` through the bridge and asks Chrome what it
-shows after each. No model and no key: a stand-in counts the requests that would go to one. It presses real keys, so hands off
-while it runs. A new command gets a line in `STEPS`. The `instant-browser` workflow runs it on GitHub's desktops.
+Keep your hands off the keyboard and mouse during the run. The test sends real keys to a temporary Chrome profile.
+A local stand-in counts model requests. The Linux job runs on X11 with Openbox and checks that scrolling goes to the stand-in.
+It tests tab switching with two windows and again after the second window closes. Add new examples to `instant_commands.STEPS`.
 
 On Windows the workflow also runs `qa/live/browser_keys.py`: the driver presses, types and pastes for one of two windows of
 Chrome, Edge and Firefox, with that window, the other one or Notepad in front, and with another key held. What it sends must

@@ -1,0 +1,904 @@
+What: on Windows the driver brings a window to the front without sending a key.
+  Windows often refuses SetForegroundWindow to a program that did not take the last input. After such a refusal the
+  driver called SetFocus of UI Automation on the window. That makes Windows' own automation library send a key event to
+  get the right to change the window in front. A host that pauses when the person presses a key sees it and cannot
+  tell it from the person's own: opening the Wi-Fi page of Settings paused the task in 4 of 5 runs, although nobody had
+  touched the keyboard. When there was no refusal, no key was sent and nothing paused.
+  Windows grants the same call to a process that has just started. The driver now starts itself once more for that one
+  call (--bring-window-forward, NativeForegroundActivation.cs), through the class that it already uses for its other
+  short processes. Nothing happens if another window came forward since the refusal, as the person may have gone there.
+  The process is ended after 1 s or when the task is stopped, so a call that does not return holds nothing.
+  Joining the input queue of the window in front (AttachThreadInput) was tried first. Windows denies that when the
+  window in front belongs to a Store app such as Calculator (error 5), and there is then no thread left to join.
+  The host has the same trouble when it shows the app of a task, so native/bring_forward.py tells it how to start that
+  process. Its REVISION tells the host that this driver has it.
+  Every place that brings a window forward goes through this one function (Native.Foreground): the read of a window,
+  the opening of a place, and the preparation of a pointer action.
+Limits: that a new process may do this is what Windows 10 (19045) does; Microsoft's list of the cases does not name it
+  this broadly. When Windows refuses it, the call fails as before (input_unavailable, no requested input sent; a read
+  goes on with the window behind). A window that runs as administrator can refuse it. Giving the focus to one control
+  before typing (NativeKeyboardUia.cs) still uses UI Automation; that is a part of the typing step, with the window in
+  front.
+Default behaviour changed: yes, on Windows. The fallback that opened the system menu of a hidden window in front and
+  closed it with Escape is gone (NativeForegroundRecovery.cs), because it sent keys too. Only pointer actions used it.
+  In that rare state such an action can now fail where it went through before.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0001 to 0073)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Windows driver there lacks the files that patch 0072 needs)
+Upstream: TODO (not yet sent to openJiuwen/computer-use).
+Remove when: the pinned driver commit brings windows forward without key events.
+Test: tests/native/windows/ForegroundActivationTests.cs (run by IntentTests).
+
+diff --git a/computer_use_engine/native/bring_forward.py b/computer_use_engine/native/bring_forward.py
+new file mode 100644
+index 0000000..74313e1
+--- /dev/null
++++ b/computer_use_engine/native/bring_forward.py
+@@ -0,0 +1,21 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""How a host asks this driver's program for the one call that brings a window to the front on Windows.
++
++Windows refuses that call to a program that has been running for a while without the last input, and grants it to one
++that has just started (NativeForegroundActivation.cs). The program makes the call only while the window in front is
++still the one named here, writes what happened on one line and ends. It sends no key.
++"""
++
++from __future__ import annotations
++
++from ..paths import native_driver
++
++REVISION = 1
++ARGUMENT = "--bring-window-forward"
++ACCEPTED = "accepted"  # the line it writes when Windows granted the call
++
++
++def command(target: int, front: int) -> list[str]:
++    """What to run to bring ``target`` forward while ``front`` (0: none) is still the window in front."""
++    return [native_driver("win32")["command"], ARGUMENT, str(int(target)), str(int(front))]
+diff --git a/os_adapter/windows/Sources/Contracts/Wire.cs b/os_adapter/windows/Sources/Contracts/Wire.cs
+index 04f2f01..aba426a 100644
+--- a/os_adapter/windows/Sources/Contracts/Wire.cs
++++ b/os_adapter/windows/Sources/Contracts/Wire.cs
+@@ -150,7 +150,6 @@ namespace ComputerUse.Windows
+         internal double ObservationDeadline = Double.PositiveInfinity;
+         internal bool Effect, Dispatched;
+         internal bool MinimumInput = false;
+-        internal bool ForegroundRecoveryAttempted = false;
+         // Present only during a negotiated click's native preparation scope.
+         internal INativePreparationJournal ClickPreparation = null;
+         internal string Target = "request";
+diff --git a/os_adapter/windows/Sources/Control/NativeForegroundRecovery.cs b/os_adapter/windows/Sources/Control/NativeForegroundRecovery.cs
+deleted file mode 100644
+index c8f96e7..0000000
+--- a/os_adapter/windows/Sources/Control/NativeForegroundRecovery.cs
++++ /dev/null
+@@ -1,437 +0,0 @@
+-// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+-
+-using System;
+-using System.Diagnostics;
+-using System.IO;
+-using System.Runtime.InteropServices;
+-
+-namespace ComputerUse.Windows
+-{
+-    // A last step of selected foreground preparation, never a replay of the
+-    // requested input. Normal activation must already have failed. The shell
+-    // owns its menu; only a verified surface opened here receives Escape.
+-    internal static class NativeForegroundRecovery
+-    {
+-        internal sealed class Surface
+-        {
+-            internal IntPtr Handle;
+-            internal uint Pid, Thread, Session;
+-            internal long Started, Generation;
+-            internal bool Same(Surface other)
+-            {
+-                return other != null && Handle == other.Handle && Pid == other.Pid && Thread == other.Thread && Started == other.Started && Generation == other.Generation && Session == other.Session;
+-            }
+-        }
+-
+-        internal abstract class Host
+-        {
+-            internal abstract double Now { get; }
+-
+-            internal abstract void Guard(bool deep);
+-            internal abstract Surface Foreground();
+-            // 0 means confirmed hidden/closed; -1 means unknown.
+-            internal abstract int Visibility(Surface surface);
+-            internal abstract bool Idle(Surface surface, bool requireFocus);
+-            internal abstract Surface Shell();
+-            internal abstract bool TrustedMenu(Surface surface);
+-            internal abstract bool CanOpenMenu(Surface shell);
+-            internal abstract bool Open(Surface shell, int timeout);
+-            internal abstract uint Escape(Surface menu);
+-            internal abstract void ReleaseEscape();
+-            internal abstract void Activate();
+-            internal abstract bool TargetForeground();
+-            internal abstract void Wait();
+-        }
+-
+-        internal static bool Try(Request r, Host host)
+-        {
+-            if (!r.GlobalInputAllowed || r.Dispatched || r.ForegroundRecoveryAttempted)
+-                return false;
+-            r.Check();
+-            host.Guard(false);
+-            var before = host.Foreground();
+-            if (before == null || host.Visibility(before) != 0 || !host.Idle(before, false))
+-                return false;
+-            double started = host.Now;
+-            double until = Math.Min(Math.Min(r.Deadline, r.ObservationDeadline), started + 1800);
+-            Action<bool> guard = deep =>
+-            {
+-                r.Check();
+-                if (host.Now >= until)
+-                    throw Unavailable("the bounded system-menu recovery did not finish");
+-                host.Guard(deep);
+-            };
+-            var shell = host.Shell();
+-            if (shell == null || !host.CanOpenMenu(shell))
+-                return false;
+-            guard(true);
+-            if (!before.Same(host.Foreground()) || host.Visibility(before) != 0 || !host.Idle(before, false))
+-                return false;
+-            r.ForegroundRecoveryAttempted = true;
+-            r.Effect = true;
+-            var shellEffect = r.ClickPreparation == null ? null : r.ClickPreparation.Preparing("shellMenu");
+-            NativePreparationEffect escapeEffect = null;
+-            if (r.ClickPreparation != null)
+-                r.ClickPreparation.RequireObservation();
+-            string stage = "open", failure = null;
+-            uint accepted = 0;
+-            bool recovered = false;
+-            try
+-            {
+-                int timeout = Math.Max(1, (int)Math.Min(600, until - host.Now));
+-                if (!host.Open(shell, timeout))
+-                    throw Unavailable("the system-menu request did not acknowledge within its budget");
+-                if (shellEffect != null)
+-                    shellEffect.Dispatch = "dispatched";
+-                stage = "await_menu";
+-                Surface menu = null;
+-                while (menu == null)
+-                {
+-                    guard(false);
+-                    var current = host.Foreground();
+-                    if (current != null && !before.Same(current))
+-                    {
+-                        if (!host.TrustedMenu(current))
+-                            throw Unavailable("foreground changed to an unconfirmed window during system-menu preparation; no Escape sent");
+-                        if (host.Visibility(current) == 1 && host.Idle(current, true))
+-                            menu = current;
+-                    }
+-
+-                    if (menu == null)
+-                        host.Wait();
+-                }
+-
+-                stage = "escape";
+-                guard(true);
+-                if (!menu.Same(host.Foreground()) || host.Visibility(menu) != 1 || !host.Idle(menu, true))
+-                    throw Unavailable("the confirmed system-menu recipient changed; no Escape sent");
+-                // The host publishes one Escape down/up batch. These are
+-                // preparation effects, not the original content/pointer input.
+-                escapeEffect = r.ClickPreparation == null ? null : r.ClickPreparation.Preparing("escape");
+-                if (escapeEffect != null)
+-                    escapeEffect.Expected = 2;
+-                try
+-                {
+-                    accepted = host.Escape(menu);
+-                }
+-                catch
+-                {
+-                    if (escapeEffect != null)
+-                    {
+-                        try
+-                        {
+-                            host.ReleaseEscape();
+-                        }
+-                        catch
+-                        {
+-                            escapeEffect.Cleanup = "failed";
+-                        }
+-                    }
+-
+-                    throw;
+-                }
+-
+-                if (escapeEffect != null)
+-                {
+-                    escapeEffect.Accepted = (int)accepted;
+-                    escapeEffect.Dispatch = accepted == 0 ? "notDispatched" : accepted == 2 ? "dispatched" : "partial";
+-                }
+-
+-                double escapeAt = host.Now;
+-                if (accepted == 1)
+-                {
+-                    try
+-                    {
+-                        host.ReleaseEscape();
+-                    }
+-                    catch
+-                    {
+-                        if (escapeEffect != null)
+-                            escapeEffect.Cleanup = "failed";
+-                        throw;
+-                    }
+-                }
+-
+-                if (accepted != 2)
+-                    throw Unavailable("system-menu Escape accepted " + accepted + "/2 events; preparation was not replayed");
+-                stage = "await_closed";
+-                while (host.Visibility(menu) != 0)
+-                {
+-                    guard(false);
+-                    host.Wait();
+-                }
+-
+-                // Cloaking can precede the shell's delayed owner restoration.
+-                // Do not mistake that animation's transient foreground for a
+-                // prepared receiver. Use the same bounded paint grace as input
+-                // observation, without another Escape or target activation.
+-                stage = "settle_closed";
+-                while (host.Now - escapeAt < 500)
+-                {
+-                    guard(false);
+-                    if (host.Visibility(menu) != 0)
+-                        throw Unavailable("the system menu became visible again while closing");
+-                    host.Wait();
+-                }
+-
+-                stage = "activate_target";
+-                guard(true);
+-                host.Activate();
+-                double stable = -1;
+-                while (stable < 0 || host.Now - stable < 100)
+-                {
+-                    guard(false);
+-                    if (!host.TargetForeground())
+-                        stable = -1;
+-                    else if (stable < 0)
+-                        stable = host.Now;
+-                    host.Wait();
+-                }
+-
+-                guard(true);
+-                if (!host.TargetForeground())
+-                    throw Unavailable("the original target lost foreground during final validation");
+-                if (shellEffect != null)
+-                    shellEffect.Observation = "confirmed";
+-                if (escapeEffect != null)
+-                    escapeEffect.Observation = "confirmed";
+-                recovered = true;
+-                return true;
+-            }
+-            catch (Exception error)
+-            {
+-                failure = error.GetType().Name + ": " + error.Message;
+-                throw;
+-            }
+-            finally
+-            {
+-                Surface current = null;
+-                try
+-                {
+-                    current = host.Foreground();
+-                }
+-                catch (Exception)
+-                {
+-                }
+-
+-                try
+-                {
+-                    Console.Error.WriteLine(Wire.Json(Wire.Obj("kind", "foreground_shell_recovery", "stage", stage, "recovered", recovered, "preparationEventsAccepted", accepted, "requestedInputDispatched", r.Dispatched, "elapsedMs", host.Now - started, "failure", failure, "foreground", current == null ? 0 : current.Handle.ToInt64())));
+-                }
+-                catch (IOException)
+-                {
+-                }
+-            }
+-        }
+-
+-        static Failure Unavailable(string detail)
+-        {
+-            return new Failure("input_unavailable", detail + "; no requested input sent", "read the current desktop and original target before continuing; a system menu opened during preparation may still be visible");
+-        }
+-
+-        internal static bool Restore(Window target, Request r, Action validate)
+-        {
+-            return Try(r, new Live(target, r, validate));
+-        }
+-
+-        sealed class Live : Host
+-        {
+-            [DllImport("user32.dll")]
+-            static extern IntPtr GetShellWindow();
+-            [DllImport("kernel32.dll")]
+-            static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+-            [DllImport("kernel32.dll")]
+-            static extern bool CloseHandle(IntPtr process);
+-            [DllImport("kernel32.dll")]
+-            static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
+-            [DllImport("kernel32.dll")]
+-            static extern bool ProcessIdToSessionId(uint pid, out uint session);
+-            [DllImport("user32.dll")]
+-            static extern IntPtr GetLastActivePopup(IntPtr handle);
+-            readonly Window target;
+-            readonly Request request;
+-            readonly Action validate;
+-            readonly uint session;
+-            Surface openedWith;
+-            Surface expectedPopup;
+-            internal Live(Window target, Request request, Action validate)
+-            {
+-                this.target = target;
+-                this.request = request;
+-                this.validate = validate;
+-                using (var own = Process.GetCurrentProcess())
+-                    session = (uint)own.SessionId;
+-            }
+-
+-            internal override double Now
+-            {
+-                get
+-                {
+-                    return Wire.Now;
+-                }
+-            }
+-
+-            internal override void Guard(bool deep)
+-            {
+-                request.Check();
+-                target.Validate();
+-                // GetForegroundWindow may be NULL while a window loses
+-                // activation. This owned shell transition still needs the
+-                // same unlocked input desktop, not a continuously nonzero HWND.
+-                if (!Native.Interactive(false))
+-                    throw Failure.DesktopUnavailable("system-menu preparation lost the interactive desktop; no requested input sent");
+-                NativeDesktopState.RequireInput();
+-                Native.Released();
+-                if (Native.NoActivate(target.Handle) || !Native.IsWindowVisible(target.Handle) || Native.IsIconic(target.Handle) || !Native.IsWindowEnabled(target.Handle))
+-                    throw Unavailable("the original target became unavailable during preparation");
+-                if (deep && validate != null)
+-                    validate();
+-            }
+-
+-            Surface Read(IntPtr handle)
+-            {
+-                if (handle == IntPtr.Zero || !Native.IsWindow(handle))
+-                    return null;
+-                uint pid, processSession;
+-                uint thread = Native.GetWindowThreadProcessId(handle, out pid);
+-                if (thread == 0)
+-                    return null;
+-                // An inaccessible process does not invalidate the observed HWND/thread lifetime.
+-                if (!ProcessIdToSessionId(pid, out processSession))
+-                    processSession = UInt32.MaxValue;
+-                var result = new Surface
+-                {
+-                    Handle = handle,
+-                    Pid = pid,
+-                    Thread = thread,
+-                    Session = processSession,
+-                    Generation = Native.Generation(handle)
+-                };
+-                IntPtr process = OpenProcess(0x1000, false, pid);
+-                if (process != IntPtr.Zero)
+-                    try
+-                    {
+-                        long created, exited, kernel, user;
+-                        if (GetProcessTimes(process, out created, out exited, out kernel, out user))
+-                            result.Started = created;
+-                    }
+-                    finally
+-                    {
+-                        CloseHandle(process);
+-                    }
+-
+-                return result;
+-            }
+-
+-            internal override Surface Foreground()
+-            {
+-                return Read(Native.GetForegroundWindow());
+-            }
+-
+-            internal override int Visibility(Surface surface)
+-            {
+-                if (!Native.IsWindow(surface.Handle))
+-                    return 0;
+-                // A reused HWND cannot stand in for the surface opened here.
+-                if (!surface.Same(Read(surface.Handle)))
+-                    throw Unavailable("a preparation window changed identity");
+-                if (!Native.IsWindowVisible(surface.Handle))
+-                    return 0;
+-                int cloaked;
+-                if (Native.DwmGetWindowAttribute(surface.Handle, 14, out cloaked, 4) != 0)
+-                    return -1;
+-                return cloaked == 0 ? 1 : 0;
+-            }
+-
+-            internal override bool Idle(Surface surface, bool requireFocus)
+-            {
+-                if (!surface.Same(Read(surface.Handle)))
+-                    return false;
+-                var queue = new Native.GUI
+-                {
+-                    Size = Marshal.SizeOf(typeof(Native.GUI))
+-                };
+-                if (!Native.GetGUIThreadInfo(surface.Thread, ref queue) || queue.Capture != IntPtr.Zero || queue.MenuOwner != IntPtr.Zero || queue.MoveSize != IntPtr.Zero || (queue.Flags & 0x1e) != 0)
+-                    return false;
+-                if (requireFocus && (Native.GetAsyncKeyState(27) & 0x8000) != 0)
+-                    return false;
+-                return !requireFocus || queue.Active == surface.Handle && queue.Focus != IntPtr.Zero && Native.Inside(surface.Handle, queue.Focus);
+-            }
+-
+-            internal override Surface Shell()
+-            {
+-                var shell = Read(GetShellWindow());
+-                return shell != null && shell.Session == session && shell.Same(Read(GetShellWindow())) ? shell : null;
+-            }
+-
+-            internal override bool TrustedMenu(Surface surface)
+-            {
+-                if (surface == null || surface.Session != session || openedWith == null ||
+-                    !openedWith.Same(Shell()) || expectedPopup == null || !expectedPopup.Same(surface))
+-                    return false;
+-                bool? visible = NativeStartMenu.Visible();
+-                request.Check();
+-                return NativeStartMenu.OwnsNewPopup(openedWith.Handle, surface.Handle,
+-                    Native.GetAncestor(surface.Handle, 3), GetLastActivePopup(openedWith.Handle), visible);
+-            }
+-
+-            internal override bool CanOpenMenu(Surface shell)
+-            {
+-                // Do not open a launcher if its eventual Escape recipient cannot already
+-                // be bound. A detached shell surface may have no discoverable owner.
+-                if (NativeStartMenu.Visible() != false)
+-                    return false;
+-                var candidate = Read(GetLastActivePopup(shell.Handle));
+-                if (candidate == null || candidate.Handle == shell.Handle || candidate.Session != session ||
+-                    Native.GetAncestor(candidate.Handle, 3) != shell.Handle || Visibility(candidate) != 0)
+-                    return false;
+-                expectedPopup = candidate;
+-                return shell.Same(Shell());
+-            }
+-
+-            internal override bool Open(Surface shell, int timeout)
+-            {
+-                if (!shell.Same(Shell()) || expectedPopup == null || !expectedPopup.Same(Read(GetLastActivePopup(shell.Handle))) ||
+-                    Visibility(expectedPopup) != 0)
+-                    throw Unavailable("the system shell changed before preparation");
+-                openedWith = shell;
+-                UIntPtr reply;
+-                return Native.SendMessageTimeoutRaw(shell.Handle, 0x112, new IntPtr(0xf130), IntPtr.Zero, 0x23, (uint)timeout, out reply) != IntPtr.Zero;
+-            }
+-
+-            internal override uint Escape(Surface menu)
+-            {
+-                Guard(false);
+-                NativeInputAccess.RequireWindow(menu.Handle, "system-menu preparation recipient");
+-                if (!TrustedMenu(menu) || !menu.Same(Foreground()) || Visibility(menu) != 1 || !Idle(menu, true))
+-                    throw Unavailable("the verified system-menu recipient changed before Escape");
+-                var events = new[]
+-                {
+-                    Native.Key(27, false),
+-                    Native.Key(27, true)
+-                };
+-                return Native.SendInput(2, events, Marshal.SizeOf(typeof(Native.INPUT)), request.GlobalInputAllowed);
+-            }
+-
+-            internal override void ReleaseEscape()
+-            {
+-                Native.Release(Native.Key(27, true), request.GlobalInputAllowed);
+-            }
+-
+-            internal override void Activate()
+-            {
+-                Native.SetForegroundWindow(target.Handle);
+-            }
+-
+-            internal override bool TargetForeground()
+-            {
+-                return Native.GetForegroundWindow() == target.Handle;
+-            }
+-
+-            internal override void Wait()
+-            {
+-                request.Wait(20);
+-            }
+-        }
+-    }
+-}
+diff --git a/os_adapter/windows/Sources/Control/NativePointerWin32.cs b/os_adapter/windows/Sources/Control/NativePointerWin32.cs
+index 96756c3..04740fe 100644
+--- a/os_adapter/windows/Sources/Control/NativePointerWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativePointerWin32.cs
+@@ -263,17 +263,9 @@ namespace ComputerUse.Windows
+                 NativeUiaBoundary.SameWindow(selected.Interaction, window, r);
+             window.Native.Validate();
+             r.Check();
+-            // A denied SetForegroundWindow is reported by subsequent readiness
+-            // observation. Never attach threads, fake Alt, or restore foreground.
+-            Native.Foreground(window.Native, true, r, true,
+-                              () =>
+-                              {
+-                                  var current = selected.Interaction == null
+-                                                    ? windows.Validate(selected.Binding, r)
+-                                                    : new NativeUiaBoundary(windows).Validate(selected.Binding,
+-                                                                                              selected.Within, r);
+-                                  NativeUiaBoundary.SameWindow(window, current, r);
+-                              });
++            // A window that Windows keeps behind is a failure here. Never fake a
++            // key for it.
++            Native.Foreground(window.Native, true, r);
+             if (selected.Interaction != null)
+                 NativeUiaBoundary.SameWindow(
+                     window, new NativeUiaBoundary(windows).Validate(selected.Binding, selected.Within, r), r);
+diff --git a/os_adapter/windows/Sources/Control/NativeStartMenu.cs b/os_adapter/windows/Sources/Control/NativeStartMenu.cs
+index 0a4cce2..c117f73 100644
+--- a/os_adapter/windows/Sources/Control/NativeStartMenu.cs
++++ b/os_adapter/windows/Sources/Control/NativeStartMenu.cs
+@@ -31,12 +31,5 @@ namespace ComputerUse.Windows
+             catch (InvalidCastException) { return null; }
+             finally { if (instance != null) Marshal.ReleaseComObject(instance); }
+         }
+-
+-        internal static bool OwnsNewPopup(IntPtr shell, IntPtr foreground, IntPtr rootOwner, IntPtr lastPopup,
+-                                         bool? launcherVisible)
+-        {
+-            return launcherVisible == true && shell != IntPtr.Zero && foreground != IntPtr.Zero &&
+-                   foreground != shell && rootOwner == shell && lastPopup == foreground;
+-        }
+     }
+ }
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 8ef2adc..94bb689 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -139,7 +139,7 @@ namespace ComputerUse.Windows
+                 try
+                 {
+                     // Explicit observation may restore/activate the selected HWND.
+-                    // The input-only shell/escape recovery cannot run in this scope.
++                    // It sends no key or mouse event.
+                     Native.Foreground(window, true, r);
+                 }
+                 catch (Failure error)
+diff --git a/os_adapter/windows/Sources/Runtime/Program.cs b/os_adapter/windows/Sources/Runtime/Program.cs
+index a103668..cc3a573 100644
+--- a/os_adapter/windows/Sources/Runtime/Program.cs
++++ b/os_adapter/windows/Sources/Runtime/Program.cs
+@@ -48,6 +48,8 @@ namespace ComputerUse.Windows
+             Console.OutputEncoding = new UTF8Encoding(false);
+             if (args.Length == 1 && args[0] == "--application-name-worker")
+                 return NativeApplicationNames.RunWorker();
++            if (args.Length == 3 && args[0] == NativeForegroundActivation.Argument)
++                return Native.BringForward(args[1], args[2]);
+             try
+             {
+                 bool owner = args.Length == 2 && args[0] == "--directed-input-owner";
+diff --git a/os_adapter/windows/Sources/System/Native.cs b/os_adapter/windows/Sources/System/Native.cs
+index a5cd6e0..ca81559 100644
+--- a/os_adapter/windows/Sources/System/Native.cs
++++ b/os_adapter/windows/Sources/System/Native.cs
+@@ -497,8 +497,7 @@ namespace ComputerUse.Windows
+                                       "release held input before continuing");
+         }
+ 
+-        internal static void Foreground(Window window, bool allowed, Request r, bool allowRecovery = false,
+-                                        Action validate = null)
++        internal static void Foreground(Window window, bool allowed, Request r)
+         {
+             window.Validate();
+             var h = window.Handle;
+@@ -539,6 +538,7 @@ namespace ComputerUse.Windows
+ 
+             window.Validate();
+             r.Check();
++            IntPtr before = GetForegroundWindow();
+             bool granted = SetForegroundWindow(h);
+             for (int i = 0; i < 15 && GetForegroundWindow() != h; i++)
+             {
+@@ -546,49 +546,17 @@ namespace ComputerUse.Windows
+                 window.Validate();
+             }
+ 
+-            string focusFailure = null;
+-            double focusMs = 0;
++            string process = null;
+             if (GetForegroundWindow() != h)
+             {
+-                // Some modern providers own the activation path. This prepares
+-                // focus only; the requested input has not been dispatched.
+-                // Do not attach unrelated input queues or synthesize Alt keys.
++                // Windows keeps a window in front against a program that did not
++                // take the last input. Never answer that with a key, and never
++                // with UIA SetFocus on a window: that sends one by itself.
+                 r.Check();
+                 window.Validate();
+-                double focusStarted = Wire.Now;
+-                try
+-                {
+-                    var currentForeground = GetForegroundWindow();
+-                    bool recoveringHidden =
+-                        allowRecovery && currentForeground != IntPtr.Zero && !IsWindowVisible(currentForeground);
+-                    if (!recoveringHidden)
+-                        UiaElement.FromHandle(h).SetFocus();
+-                    else
+-                    {
+-                        int remaining = (int)Math.Min(250, Math.Min(r.Deadline, r.ObservationDeadline) - Wire.Now);
+-                        if (remaining >= UiaClient.MinimumTransactionMs)
+-                            using (UiaClient.TransactionBudget(remaining))
+-                            {
+-                                UiaElement.FromHandle(h).SetFocus();
+-                            }
+-                        else
+-                            focusFailure = "foreground focus budget unavailable";
+-                    }
+-                }
+-                catch (InvalidOperationException error)
+-                {
+-                    focusFailure = error.GetType().Name + ": " + error.Message;
+-                }
+-                catch (COMException error)
+-                {
+-                    focusFailure = error.ErrorCode.ToString("X8") + ": " + error.Message;
+-                }
+-                catch (TimeoutException error)
+-                {
+-                    focusFailure = error.GetType().Name + ": " + error.Message;
+-                }
+-
+-                focusMs = Wire.Now - focusStarted;
++                Released();
++                process = NativeForegroundActivation.Try(h, before, GetForegroundWindow(), r,
++                                                         argument => new NativeChildProcess(argument));
+                 for (int i = 0; i < 15 && GetForegroundWindow() != h; i++)
+                 {
+                     r.Wait(20);
+@@ -597,22 +565,6 @@ namespace ComputerUse.Windows
+             }
+ 
+             window.Validate();
+-            if (GetForegroundWindow() != h && allowRecovery && !r.Dispatched)
+-            {
+-                try
+-                {
+-                    Console.Error.WriteLine(Wire.Json(
+-                        Wire.Obj("kind", "foreground_recovery_preparation", "target", h.ToInt64(), "focusAttemptMs",
+-                                 focusMs, "focusFailure", focusFailure, "observationRemainingMs",
+-                                 Math.Min(r.Deadline, r.ObservationDeadline) - Wire.Now)));
+-                }
+-                catch (System.IO.IOException)
+-                {
+-                }
+-
+-                NativeForegroundRecovery.Restore(window, r, validate);
+-            }
+-
+             if (GetForegroundWindow() != h)
+             {
+                 var foreground = GetForegroundWindow();
+@@ -622,7 +574,7 @@ namespace ComputerUse.Windows
+                 {
+                     Console.Error.WriteLine(Wire.Json(Wire.Obj(
+                         "kind", "foreground_preparation_denied", "target", h.ToInt64(), "targetPid", window.Pid,
+-                        "activationAccepted", granted, "focusFailure", focusFailure, "foreground", foreground.ToInt64(),
++                        "activationAccepted", granted, "process", process, "foreground", foreground.ToInt64(),
+                         "foregroundPid", PID(foreground), "foregroundClass", Class(foreground), "foregroundVisible",
+                         IsWindowVisible(foreground), "queueKnown", known, "queueFlags", queue.Flags,
+                         "sessionAvailability", NativeDesktopState.Facts(), "active", queue.Active.ToInt64(), "focus",
+@@ -641,6 +593,17 @@ namespace ComputerUse.Windows
+             NoteVisualInput();
+         }
+ 
++        // The whole work of the process that NativeForegroundActivation starts.
++        internal static int BringForward(string target, string front)
++        {
++            // Another window came forward on its own, or by the person.
++            if (GetForegroundWindow() != new IntPtr(Int64.Parse(front)))
++                Console.WriteLine("foreground changed");
++            else
++                Console.WriteLine(SetForegroundWindow(new IntPtr(Int64.Parse(target))) ? "accepted" : "denied");
++            return 0;
++        }
++
+         internal static INPUT Key(ushort key, bool up, bool unicode = false, bool extended = false)
+         {
+             return new INPUT { Type = 1, Data = new UNION { Keyboard = new KEY {
+diff --git a/os_adapter/windows/Sources/System/NativeForegroundActivation.cs b/os_adapter/windows/Sources/System/NativeForegroundActivation.cs
+new file mode 100644
+index 0000000..fd1ca68
+--- /dev/null
++++ b/os_adapter/windows/Sources/System/NativeForegroundActivation.cs
+@@ -0,0 +1,54 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++
++namespace ComputerUse.Windows
++{
++    // Windows refuses SetForegroundWindow to a program that has been running
++    // for a while without the last input. It grants the call to a process that
++    // has just started. So one short process of this driver makes the call.
++    // No key is sent, and no window or input queue of another program is
++    // changed. A call that does not return ends with its process.
++    internal static class NativeForegroundActivation
++    {
++        internal const string Argument = "--bring-window-forward";
++        const int BudgetMs = 1000;
++
++        // What happened, for the log. Only the window in front says whether it worked.
++        internal static string Try(IntPtr target, IntPtr before, IntPtr front, Request r,
++                                   Func<string, INativeWorkerProcess> start)
++        {
++            r.Check();
++            // "before" was in front when Windows refused. Since then the person may have gone to another window.
++            if (before != IntPtr.Zero && front != IntPtr.Zero && front != before)
++                return "foreground changed";
++            double until = Math.Min(Wire.Now + BudgetMs, Math.Min(r.Deadline, r.ObservationDeadline));
++            if (Wire.Now >= until)
++                return "no time left";
++            INativeWorkerProcess process = null;
++            try
++            {
++                process = start(Argument + " " + target.ToInt64() + " " + front.ToInt64());
++                while (Wire.Now < until)
++                {
++                    r.Check();
++                    string line = process.Poll((int)Math.Ceiling(Math.Max(1, Math.Min(15, until - Wire.Now))));
++                    if (line != null)
++                        return line;
++                }
++                return "timed out";
++            }
++            catch (Exception error)
++            {
++                r.Check();
++                return error.GetType().Name;
++            }
++            finally
++            {
++                // A stopped or late process must not bring the window forward afterwards.
++                if (process != null)
++                    process.Dispose();
++            }
++        }
++    }
++}
+diff --git a/tests/native/windows/ForegroundActivationTests.cs b/tests/native/windows/ForegroundActivationTests.cs
+new file mode 100644
+index 0000000..bb99844
+--- /dev/null
++++ b/tests/native/windows/ForegroundActivationTests.cs
+@@ -0,0 +1,93 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.IO;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    internal sealed class ForegroundActivationTests : INativeWorkerProcess
++    {
++        string line = "accepted", argument;
++        int before = 1;
++        bool breaks, disposed;
++        Action polled = () => { };
++
++        static void Check(bool ok, string what) { if (!ok) throw new Exception("Foreground activation: " + what); }
++
++        public bool ExitConfirmed { get { return disposed; } }
++        public void Send(object value) { throw new Exception("nothing is sent to the process"); }
++        public bool Stop(int grace = 0) { return true; }
++        public void Dispose() { disposed = true; }
++
++        public string Poll(int milliseconds)
++        {
++            polled();
++            if (breaks) throw new IOException("test");
++            if (line == null) Thread.Sleep(milliseconds);
++            return line;
++        }
++
++        string Try(CancellationToken token = default(CancellationToken), int timeout = 5000)
++        {
++            return NativeForegroundActivation.Try((IntPtr)2, (IntPtr)before, (IntPtr)1, new Request(token, timeout), text =>
++            {
++                argument = text;
++                return this;
++            });
++        }
++
++        void Expect(string outcome, string what)
++        {
++            string found = Try();
++            Check(found == outcome, what + ": " + found);
++            Check(argument == "--bring-window-forward 2 1", what + ": " + argument);
++            Check(disposed, what + ": the process is ended");
++        }
++
++        internal static void Run()
++        {
++            new ForegroundActivationTests().Expect("accepted", "one call");
++            new ForegroundActivationTests { line = "denied" }.Expect("denied", "a refusal is told");
++            new ForegroundActivationTests { breaks = true }.Expect("IOException", "a process that breaks");
++
++            // The person went to another window while the first call was given its time.
++            var left = new ForegroundActivationTests { before = 3 };
++            string found = left.Try();
++            Check(found == "foreground changed" && left.argument == null, "another window came forward: " + found);
++            new ForegroundActivationTests { before = 0 }.Expect("accepted", "no window was in front before");
++
++            double started = Wire.Now;
++            new ForegroundActivationTests { line = null }.Expect("timed out", "a call that does not return");
++            Check(Wire.Now - started < 2000, "a call that does not return does not hold the caller");
++
++            string failed = NativeForegroundActivation.Try((IntPtr)2, (IntPtr)1, (IntPtr)1, new Request(default(CancellationToken), 5000),
++                                                           text => { throw new IOException("test"); });
++            Check(failed == "IOException", "a process that does not start: " + failed);
++
++            var read = new Request(default(CancellationToken), 5000) { ObservationDeadline = Wire.Now - 1 };
++            Check(NativeForegroundActivation.Try((IntPtr)2, (IntPtr)1, (IntPtr)1, read, text => { throw new Exception("started"); }) ==
++                      "no time left", "nothing is started without time");
++            Stopped();
++        }
++
++        static void Stopped()
++        {
++            using (var stop = new CancellationTokenSource())
++            {
++                var process = new ForegroundActivationTests { line = null };
++                process.polled = stop.Cancel;
++                try
++                {
++                    process.Try(stop.Token);
++                    Check(false, "a stop ends the request");
++                }
++                catch (Failure error)
++                {
++                    Check(error.Code == "cancelled", "a stop is reported: " + error.Code);
++                }
++                Check(process.disposed, "a stop ends the process");
++            }
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index adcf84f..d12cef0 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1662,17 +1662,10 @@ namespace ComputerUse.Windows
+             NativeKeyboardStateChecks.Validate(new NativeInputContract {
+                 Role = "ControlType.Edit", Text = true, Target = Wire.Obj("node", "original")
+             }, new NativeKeyboardState { Role = "ControlType.Custom", Enabled = true, TextWritable = true });
+-            var shell = (IntPtr)10;
+-            var popup = (IntPtr)20;
+-            Require(NativeStartMenu.OwnsNewPopup(shell, popup, shell, popup, true),
+-                    "A newly visible launcher still needs the shell's own active popup");
+-            Require(!NativeStartMenu.OwnsNewPopup(shell, popup, (IntPtr)30, popup, true) &&
+-                    !NativeStartMenu.OwnsNewPopup(shell, popup, shell, (IntPtr)30, true) &&
+-                    !NativeStartMenu.OwnsNewPopup(shell, popup, shell, popup, null),
+-                    "Another foreground or unknown launcher state cannot receive Escape");
+             CheckPasteEvidence();
+             WindowKeyboardTests.Run();
+             ForegroundChordTests.Run();
++            ForegroundActivationTests.Run();
+             DirectedInputTests.Run();
+             VirtualKeyboardTests.Run();
+             WindowPasteTests.Run();
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index cb3221a..01252a8 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -17,6 +17,7 @@
+     <Compile Include="$(NativeSources)/Windowing/NativePlaces.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellOpening.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
++    <Compile Include="$(NativeSources)/System/NativeForegroundActivation.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />

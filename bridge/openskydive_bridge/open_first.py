@@ -30,7 +30,11 @@ its name in another case too (``running_named``).
 No model hears a typed task, or one that another program hands over (MCP), and the ear may name no app for a spoken
 one. Such a task opens an app first only when all of it is the one command to open that app (``typed``: "打开计算器", "open
 Calculator"), with the same checks of the name. Any more words may take the command back or ask something else
-("打开计算器，算了"), and are the brain's.
+("打开计算器，算了"), and are the brain's. The same goes for a folder or a Settings page, by its name in ``PLACES`` with the
+word for what it is ("打开下载文件夹", "打开 Wi-Fi 设置"): "打开蓝牙" may ask to turn it on, and "打开音乐" to play some. A
+name that something else may have too (not ``Place.only_windows``) opens only for the first task of a conversation: after a
+task in a browser "打开账户设置" may mean the browser's, "打开回收站" that of a cloud drive, and "打开图片文件夹" a folder in the
+one that is open.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ import re
 import sys
 import time
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from .first_look import OWN_APP, _names, running_apps
 from .instant import whole_command
@@ -53,45 +58,54 @@ OPEN_APP = {"type": "string", "description": (
 ONLY_OPEN = {"type": "boolean",
              "description": "True only when opening that app is the whole request, with nothing to do in it."}
 
+
+class Place(NamedTuple):
+    english: str
+    chinese: str
+    # Whether its name can only mean Windows, whatever was done before. An app often has settings of the others' names
+    # too ("account settings" after a task in a browser). When in doubt it stays False.
+    only_windows: bool = False
+
+
 # The folders and Settings pages the driver opens by a fixed name (its NativePlaces.cs has the same names), and what the
-# task's answer calls them: in English, and in Chinese as Windows does.
+# task's answer calls them: in English, and in Chinese as Windows does. A typed command is compared with the same names.
 PLACES = {
-    "this-pc": ("This PC", "此电脑"),
-    "recycle-bin": ("Recycle Bin", "回收站"),
-    "home-folder": ("your home folder", "个人文件夹"),
-    "desktop-folder": ("the Desktop folder", "桌面文件夹"),
-    "downloads": ("Downloads", "“下载”文件夹"),
-    "documents": ("Documents", "“文档”文件夹"),
-    "pictures": ("Pictures", "“图片”文件夹"),
-    "music": ("Music", "“音乐”文件夹"),
-    "videos": ("Videos", "“视频”文件夹"),
-    "settings": ("Windows Settings", "Windows 设置"),
-    "settings-wifi": ("Wi-Fi settings", "WLAN 设置"),
-    "settings-network": ("network settings", "网络设置"),
-    "settings-vpn": ("VPN settings", "VPN 设置"),
-    "settings-proxy": ("proxy settings", "代理设置"),
-    "settings-bluetooth": ("Bluetooth settings", "蓝牙设置"),
-    "settings-printers": ("printer settings", "打印机设置"),
-    "settings-mouse": ("mouse settings", "鼠标设置"),
-    "settings-display": ("display settings", "显示设置"),
-    "settings-sound": ("sound settings", "声音设置"),
-    "settings-notifications": ("notification settings", "通知设置"),
-    "settings-power": ("power settings", "电源设置"),
-    "settings-storage": ("storage settings", "存储设置"),
-    "settings-background": ("desktop background settings", "桌面背景设置"),
-    "settings-colors": ("color settings", "颜色设置"),
-    "settings-taskbar": ("taskbar settings", "任务栏设置"),
-    "settings-apps": ("installed apps settings", "应用设置"),
-    "settings-default-apps": ("default apps settings", "默认应用设置"),
-    "settings-startup-apps": ("startup apps settings", "启动应用设置"),
-    "settings-date-time": ("date and time settings", "日期和时间设置"),
-    "settings-language": ("language settings", "语言设置"),
-    "settings-accounts": ("account settings", "账户设置"),
-    "settings-sign-in": ("sign-in settings", "登录选项设置"),
-    "settings-microphone": ("microphone privacy settings", "麦克风隐私设置"),
-    "settings-camera": ("camera privacy settings", "相机隐私设置"),
-    "settings-update": ("Windows Update", "Windows 更新"),
-    "settings-about": ("the About page of Settings", "系统信息页面"),
+    "this-pc": Place("This PC", "此电脑", only_windows=True),
+    "recycle-bin": Place("Recycle Bin", "回收站"),
+    "home-folder": Place("your home folder", "个人文件夹"),
+    "desktop-folder": Place("the Desktop folder", "桌面文件夹", only_windows=True),
+    "downloads": Place("Downloads", "“下载”文件夹", only_windows=True),
+    "documents": Place("Documents", "“文档”文件夹"),
+    "pictures": Place("Pictures", "“图片”文件夹"),
+    "music": Place("Music", "“音乐”文件夹"),
+    "videos": Place("Videos", "“视频”文件夹"),
+    "settings": Place("Windows Settings", "Windows 设置", only_windows=True),
+    "settings-wifi": Place("Wi-Fi settings", "WLAN 设置", only_windows=True),
+    "settings-network": Place("network settings", "网络设置"),
+    "settings-vpn": Place("VPN settings", "VPN 设置"),
+    "settings-proxy": Place("proxy settings", "代理设置"),
+    "settings-bluetooth": Place("Bluetooth settings", "蓝牙设置", only_windows=True),
+    "settings-printers": Place("printer settings", "打印机设置"),
+    "settings-mouse": Place("mouse settings", "鼠标设置"),
+    "settings-display": Place("display settings", "显示设置"),
+    "settings-sound": Place("sound settings", "声音设置"),
+    "settings-notifications": Place("notification settings", "通知设置"),
+    "settings-power": Place("power settings", "电源设置", only_windows=True),
+    "settings-storage": Place("storage settings", "存储设置"),
+    "settings-background": Place("desktop background settings", "桌面背景设置", only_windows=True),
+    "settings-colors": Place("color settings", "颜色设置"),
+    "settings-taskbar": Place("taskbar settings", "任务栏设置", only_windows=True),
+    "settings-apps": Place("installed apps settings", "应用设置"),
+    "settings-default-apps": Place("default apps settings", "默认应用设置", only_windows=True),
+    "settings-startup-apps": Place("startup apps settings", "启动应用设置", only_windows=True),
+    "settings-date-time": Place("date and time settings", "日期和时间设置"),
+    "settings-language": Place("language settings", "语言设置"),
+    "settings-accounts": Place("account settings", "账户设置"),
+    "settings-sign-in": Place("sign-in settings", "登录选项设置"),
+    "settings-microphone": Place("microphone privacy settings", "麦克风隐私设置"),
+    "settings-camera": Place("camera privacy settings", "相机隐私设置"),
+    "settings-update": Place("Windows Update", "Windows 更新", only_windows=True),
+    "settings-about": Place("the About page of Settings", "系统信息页面"),
 }
 _PLACE = "place:"  # what a name in PLACES starts with as the driver's app selector
 OPEN_PLACE = {"type": "string", "enum": list(PLACES), "description": (
@@ -113,7 +127,11 @@ def is_place(app: str) -> bool:
 
 def called(app: str, chinese: bool = False) -> str:
     """What an app or a place is called in text for the model or the person."""
-    return PLACES[app[len(_PLACE):]][chinese] if is_place(app) else app
+    if not is_place(app):
+        return app
+    place = PLACES[app[len(_PLACE):]]
+    return place.chinese if chinese else place.english
+
 
 # A line of its own, unquoted: every app line starts with a name in repr's quotes, so no app name or window title
 # can make this line (split_listing compares whole lines).
@@ -167,6 +185,10 @@ OPENED_NOTE = ("\n(openSkydive made this call before your first turn, not you: t
 NO_WINDOW_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}{closed}"
                   ", so openSkydive tried to open it. No window of {app} is there yet, so do not say "
                   "that it is open: read it again first.)")
+# On Windows, for an open whose window Windows kept behind another one: the person does not see it yet.
+BEHIND_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}{closed}"
+               ", so openSkydive opened it and read its window. Windows did not let the window come to the front, so do "
+               "not say that the person can see it: bring it forward first.)")
 # For an open that failed or was cut (at code_loop.PREPARE_LIMIT, by a pause): it may have been sent, and cannot be
 # taken back. The bridge does not open the app a second time.
 UNFINISHED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}{closed}"
@@ -292,12 +314,53 @@ class Hints:
 _OPEN = re.compile(r"(?:open|launch)\s+(?:the\s+)?(.+)|(?:打开|启动)\s*(.+)", re.IGNORECASE)
 
 
-def typed(words: str | None) -> Hint | None:
-    """The hint of a request for which no ear named an app: the whole of it is a command to open what may be an app's
-    name. Whether it is one is told by the apps of this computer (``open_or_why``), so other words open nothing."""
-    said = _OPEN.fullmatch(whole_command(words) or "")
+_SETTINGS, _FOLDER = "settings", "folder"
+_KIND = re.compile(r"(.+?)(?:(settings|设置)(?:page|页面?)?|(folder|文件夹))")
+
+
+def _name_and_kind(name: str) -> tuple[str, str]:
+    """A place's name without the word for what it is, and that word's kind. Case, spaces, hyphens and quotation marks
+    do not count, and the two parts may be in two languages: "Wi-Fi 设置", "wifi settings". "设置页" and "settings page" are
+    "设置" and "settings"."""
+    plain = re.sub(r"[\s\-\"“”「」]", "", re.sub(r"^(?:the|your)\s+", "", name.strip(), flags=re.IGNORECASE)).casefold()
+    said = _KIND.fullmatch(plain)
+    return (said[1], _SETTINGS if said[2] else _FOLDER) if said else (plain, "")
+
+
+def _typed_places() -> dict[tuple[str, str], str]:
+    """What a typed command must name to open each place. A Settings page always takes the word "settings", also where
+    Windows leaves it out ("打开 Windows 更新" may ask to turn updates on); a folder does where one of its names has it."""
+    out = {}
+    for key, place in PLACES.items():
+        names = [_name_and_kind(name) for name in (place.english, place.chinese)]
+        kind = _SETTINGS if key.startswith("settings") else max(kind for _, kind in names)
+        out.update({(name, kind): key for name, _ in names})
+    return out
+
+
+_TYPED_PLACES = _typed_places()
+
+
+def _typed_place(command: str, name: str, first: bool) -> str | None:
+    from . import driver_patches
+
+    key = _TYPED_PLACES.get(_name_and_kind(name))
+    # "启动应用设置" is a command to open one page, and the name of another one.
+    if key is None or _name_and_kind(command) in _TYPED_PLACES or not driver_patches.offers_places():
+        return None
+    return _PLACE + key if first or PLACES[key].only_windows else None
+
+
+def typed(words: str | None, first: bool = False) -> Hint | None:
+    """The hint of a request for which no ear named an app: the whole of it is a command to open a place of ``PLACES``
+    or what may be an app's name. Whether it is one is told by the apps of this computer (``open_or_why``), so other
+    words open nothing. ``first``: no task came before it in its conversation."""
+    command = whole_command(words) or ""
+    said = _OPEN.fullmatch(command)
     name = said and (said[1] or said[2])
-    # Only the ear picks a place, from the fixed list: "open place:downloads" is no app's name.
+    if name and (place := _typed_place(command, name, first)):
+        return Hint(place, True, time.monotonic())
+    # The driver's own names are no words to type: "open place:downloads" is no app's name.
     return Hint(name, True, time.monotonic()) if name and not is_place(name) else None
 
 

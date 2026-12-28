@@ -1435,6 +1435,9 @@ class Panel {
   private readonly cloudNote: HTMLElement;
   private readonly cloudNext: HTMLElement;
   private readonly cloudNextText: HTMLElement;
+  private readonly replyLabel = el("strong");
+  private readonly replyText = el("div", { "data-part": "voice-reply", dir: "auto" });
+  private readonly reply = el("div", { class: "voice-reply", role: "status" }, [this.replyLabel, this.replyText]);
   private readonly number: HTMLElement;
   private readonly numberQuestion = el("p", { class: "number-question", "data-part": "number-question", dir: "auto" });
   private readonly numberNote = el("p", { class: "number-note", "data-part": "number-note" });
@@ -1698,6 +1701,7 @@ class Panel {
       this.talkLine.node,
       this.cloudStatus,
       this.number,
+      this.reply,
       this.cloudNext,
       this.listeningSaid,
       this.voiceNote,
@@ -1916,6 +1920,7 @@ class Panel {
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
     setShown(this.cloudStatus, line !== "");
     this.updateNumber(state);
+    this.updateReply(state);
     const next = state.liveVoice.on ? state.voiceNext : null;
     const paused = state.phase === "paused";
     const more = next !== null && next.count > 1 ? ` (+${next.count - 1})` : "";
@@ -1923,6 +1928,13 @@ class Panel {
     setShown(this.replaceNext, replaceableVoiceRequest(state));
     setText(this.replaceNext, queue.replace);
     setShown(this.cloudNext, next !== null);
+  }
+
+  private updateReply(state: OverlayState): void {
+    const { reply = "" } = state.liveVoice;
+    setShown(this.reply, reply !== "" && !state.voiceNumber && !state.confirm);
+    setText(this.replyLabel, cloudText(state).localVoice);
+    setText(this.replyText, reply);
   }
 
   private updateNumber(state: OverlayState): void {

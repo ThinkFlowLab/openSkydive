@@ -19,6 +19,7 @@ SCROLLS = frozenset({
     50005,  # link
     50013,  # radio button
 })
+NUMBER = 50016
 ELSEWHERE = 0  # a button that is not in a page, but the browser's own
 WINDOW = 50033  # what a browser answers until it has built the page's tree, which it starts when it is first asked
 LOOKS_FOR_S = 2.0
@@ -33,6 +34,9 @@ class PageFocus:
 
     async def keys_scroll(self) -> bool:
         return await self._kind() in SCROLLS
+
+    async def on_a_number(self) -> bool:
+        return await self._kind() in (NUMBER, None)
 
     async def _kind(self) -> int | None:
         """None when it cannot be told in time."""

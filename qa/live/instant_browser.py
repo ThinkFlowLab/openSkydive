@@ -1,13 +1,4 @@
-"""Do the instant commands work in a real browser on a real desktop? No model, no key.
-
-  bridge/.venv/bin/python qa/live/instant_browser.py --out DIR
-
-It starts the bridge as the app does, opens two Chrome windows with pages of its own, sends the commands of
-``instant_commands.STEPS`` one after another in one conversation, and asks the browser what it shows. A stand-in for the
-model counts what reaches it. It sends real keys to the front window: hands off while it runs. ``DIR`` gets a picture of
-the screen after each command, a film of the run and ``steps.jsonl``. A bookmark that Chrome did not keep is known only once
-Chrome has quit: it is in what this prints, and not in ``steps.jsonl``.
-"""
+"""Run instant_commands.steps_for on an isolated desktop. The test sends real keys and records the screen."""
 
 import argparse
 import os
@@ -20,7 +11,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
 from PIL import ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
-from instant_commands import STEPS, lost_bookmarks  # noqa: E402
+from instant_commands import edge_steps, lost_bookmarks, steps_for  # noqa: E402
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all, warm_up  # noqa: E402
 from instant_pages import Browser  # noqa: E402
 from openskydive_bridge.run_log import VARIABLE  # noqa: E402
@@ -39,17 +30,20 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:
             session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
             warm_up(session)
-            failed = say_all(session, STEPS, film, ImageGrab.grab, out)
+            steps = steps_for(sys.platform)
+            if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "edge":
+                steps = edge_steps(steps, browser.panel_visible)
+            failed = say_all(session, steps, film, ImageGrab.grab, out)
         kept = browser.quit()
     finally:
         for each in reversed(opened):
             each.close()
         film.save(out / "film.gif")
-    for words in lost_bookmarks(STEPS, kept):
-        print(f"FAIL {words!r}: Chrome quit with {kept} bookmark(s) in its file")
+    for words in lost_bookmarks(steps, kept):
+        print(f"FAIL {words!r}: The browser quit with {kept} bookmark(s) in its file")
         if words not in failed:
             failed.append(words)
-    print(f"{len(STEPS) - len(failed)} of {len(STEPS)} commands did what they say")
+    print(f"{len(steps) - len(failed)} of {len(steps)} commands did what they say")
     return len(failed)
 
 

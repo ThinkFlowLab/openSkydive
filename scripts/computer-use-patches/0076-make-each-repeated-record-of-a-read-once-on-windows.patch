@@ -1,0 +1,648 @@
+What: reading a window's elements on Windows takes less time, with the same result.
+ Most fields of most elements end in the same few records: "this element does not have that pattern", an empty
+ relation, a flag, the list of fields asked for. Each was made again for every element, and its JSON was written again
+ each time the read was measured for the 8 MB limit or packed. Now such a record is made once, with its JSON and size,
+ and used at every place. The size of a read is counted exactly from the first element, without writing the JSON out.
+ Measured on one Windows computer, one whole read, median of 12 before and 12 after, versions in turn: a web page in
+ Edge with 759 elements 3066 and 2771 ms, a File Explorer window with 308 elements 2165 and 2082 ms.
+What stays: the reply, byte for byte, and the element at which a read stops at its limit. Old and new were run on the
+ same input for nine reads of two web pages (one cut at the limit) and File Explorer, and for 240 made-up reads.
+Default behaviour changed: no, the same result with less work.
+Systems: Windows only (C#).
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; nothing here runs on Linux).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit makes these records once.
+
+diff --git a/os_adapter/windows/Sources/Contracts/NativeJson.cs b/os_adapter/windows/Sources/Contracts/NativeJson.cs
+new file mode 100644
+index 0000000..bad5948
+--- /dev/null
++++ b/os_adapter/windows/Sources/Contracts/NativeJson.cs
+@@ -0,0 +1,166 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections;
++using System.Collections.Generic;
++using System.Globalization;
++using System.Text;
++
++namespace ComputerUse.Windows
++{
++    // A record that one observation uses at many places, together with its JSON.
++    // It holds plain values only, never names another object, and is never changed
++    // after it is made: every pass over a read uses this one result.
++    internal sealed class NativeRepeated : Dictionary<string, object>
++    {
++        internal readonly string Json;
++        internal readonly int Bytes;
++
++        internal NativeRepeated(params object[] pairs) : base(Wire.Obj(pairs))
++        {
++            foreach (object value in Values)
++                if (!(value is string || value is int))
++                    throw new ArgumentException("a repeated record holds plain values only");
++            Json = Wire.Json(this);
++            Bytes = Encoding.UTF8.GetByteCount(Json);
++        }
++    }
++
++    // The text Wire.Json gives, and its size, without serializing a repeated
++    // record again. Whatever is not an ordinary value goes to Wire.Json itself.
++    internal static class NativeJson
++    {
++        const int MaxDepth = 64;
++
++        internal static string Text(object value)
++        {
++            var text = new StringBuilder();
++            return Append(text, value, 0) && text.Length <= Wire.MaxJsonLength ? text.ToString() : Wire.Json(value);
++        }
++
++        internal static long Size(object value)
++        {
++            long bytes = 0;
++            return Count(value, 0, ref bytes) && bytes <= Wire.MaxJsonLength
++                       ? bytes
++                       : Encoding.UTF8.GetByteCount(Wire.Json(value));
++        }
++
++        static bool Plain(string text)
++        {
++            foreach (char c in text)
++                if (c < ' ' || c > '~' || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' || c == '\'')
++                    return false;
++            return true;
++        }
++
++        // The JSON of a value that holds no others. Null: it is a container.
++        static string Scalar(object value)
++        {
++            if (value == null)
++                return "null";
++            if (value is bool)
++                return (bool)value ? "true" : "false";
++            if (value is int)
++                return ((int)value).ToString(CultureInfo.InvariantCulture);
++            if (value is string)
++                return Wire.Json(value);
++            return value is Dictionary<string, object> || value is object[] || value is List<object> || value is string[]
++                       ? null
++                       : Wire.Json(value);
++        }
++
++        static bool Append(StringBuilder text, object value, int depth)
++        {
++            var repeated = value as NativeRepeated;
++            if (repeated != null)
++            {
++                text.Append(repeated.Json);
++                return true;
++            }
++            var plain = value as string;
++            if (plain != null && Plain(plain))
++            {
++                text.Append('"').Append(plain).Append('"');
++                return true;
++            }
++            string scalar = Scalar(value);
++            if (scalar != null)
++            {
++                text.Append(scalar);
++                return true;
++            }
++            if (depth >= MaxDepth)
++                return false;
++            bool first = true;
++            var record = value as Dictionary<string, object>;
++            if (record != null)
++            {
++                text.Append('{');
++                foreach (var field in record)
++                {
++                    if (!first)
++                        text.Append(',');
++                    first = false;
++                    Append(text, field.Key, depth);
++                    text.Append(':');
++                    if (!Append(text, field.Value, depth + 1))
++                        return false;
++                }
++                text.Append('}');
++                return true;
++            }
++            text.Append('[');
++            foreach (object item in (IList)value)
++            {
++                if (!first)
++                    text.Append(',');
++                first = false;
++                if (!Append(text, item, depth + 1))
++                    return false;
++            }
++            text.Append(']');
++            return true;
++        }
++
++        static bool Count(object value, int depth, ref long bytes)
++        {
++            var repeated = value as NativeRepeated;
++            if (repeated != null)
++            {
++                bytes += repeated.Bytes;
++                return true;
++            }
++            var plain = value as string;
++            if (plain != null && Plain(plain))
++            {
++                bytes += plain.Length + 2;
++                return true;
++            }
++            string scalar = Scalar(value);
++            if (scalar != null)
++            {
++                bytes += Encoding.UTF8.GetByteCount(scalar);
++                return true;
++            }
++            if (depth >= MaxDepth)
++                return false;
++            var record = value as Dictionary<string, object>;
++            if (record != null)
++            {
++                // Two braces, and for each field a colon and all but one comma.
++                bytes += record.Count == 0 ? 2 : 1 + 2 * record.Count;
++                foreach (var field in record)
++                    if (!Count(field.Key, depth, ref bytes) || !Count(field.Value, depth + 1, ref bytes))
++                        return false;
++                return true;
++            }
++            var list = (IList)value;
++            bytes += list.Count == 0 ? 2 : 1 + list.Count;
++            foreach (object item in list)
++                if (!Count(item, depth + 1, ref bytes))
++                    return false;
++            return true;
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Read/NativeObservationGraph.cs b/os_adapter/windows/Sources/Read/NativeObservationGraph.cs
+index e5d5c13..66f6081 100644
+--- a/os_adapter/windows/Sources/Read/NativeObservationGraph.cs
++++ b/os_adapter/windows/Sources/Read/NativeObservationGraph.cs
+@@ -374,6 +374,13 @@ namespace ComputerUse.Windows
+         {
+             if (depth > maximumDepth)
+                 maximumDepth = depth;
++            if (data is NativeRepeated)
++            {
++                // Plain values one level down, and no object.
++                if (depth + 1 > maximumDepth)
++                    maximumDepth = depth + 1;
++                return;
++            }
+             var record = data as IDictionary<string, object>;
+             if (record != null)
+             {
+@@ -416,6 +423,8 @@ namespace ComputerUse.Windows
+         {
+             readonly Dictionary<Tuple<string, string, string>, Dictionary<string, object>> fields =
+                 new Dictionary<Tuple<string, string, string>, Dictionary<string, object>>();
++            readonly Dictionary<Tuple<string, object>, Dictionary<string, object>> values =
++                new Dictionary<Tuple<string, object>, Dictionary<string, object>>();
+             readonly Dictionary<string, Dictionary<string, object>> relations =
+                 new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+             readonly HashSet<object> shared = new HashSet<object>(new SameObject());
+@@ -444,6 +453,22 @@ namespace ComputerUse.Windows
+                 return record;
+             }
+ 
++            // Only a value that is its own evidence, such as a role or a flag.
++            internal Dictionary<string, object> Plain(string name, object payload)
++            {
++                if (payload != null && !(payload is string || payload is bool || payload is int))
++                    return null;
++                var key = Tuple.Create(name, payload);
++                Dictionary<string, object> record;
++                if (!values.TryGetValue(key, out record))
++                {
++                    record = Property(name, payload, true);
++                    values.Add(key, record);
++                    shared.Add(record);
++                }
++                return record;
++            }
++
+             // Only a relation without members whose other facts are plain
+             // values. Its source is not part of the record, except behind a
+             // cursor, so an edge with a cursor is never shared.
+@@ -485,7 +510,7 @@ namespace ComputerUse.Windows
+ 
+         static int WireBytes(object value)
+         {
+-            return Encoding.UTF8.GetByteCount(Wire.Json(value));
++            return (int)NativeJson.Size(value);
+         }
+ 
+         sealed class SharedRead
+@@ -525,7 +550,7 @@ namespace ComputerUse.Windows
+                         entry.Owners.Add(owner);
+                     return;
+                 }
+-                string json = Wire.Json(read);
++                string json = NativeJson.Text(read);
+                 if (!repeated.TryGetValue(json, out entry))
+                 {
+                     // A pooled record has no native-resource dependencies.
+@@ -560,7 +585,7 @@ namespace ComputerUse.Windows
+                 // unselected candidates simply retain the original inline form.
+                 if (bytes + entry.Bytes + 1 > WireBudget / 8)
+                     continue;
+-                var marker = Wire.Obj("metadataRead", values.Count);
++                var marker = new NativeRepeated("metadataRead", values.Count);
+                 values.Add(entry.Value);
+                 bytes += entry.Bytes + 1;
+                 foreach (var owner in entry.Owners)
+@@ -672,9 +697,8 @@ namespace ComputerUse.Windows
+             // Measure each repeated candidate once, after structural equality
+             // has found its occurrences; unique properties stay untouched.
+             var candidates = repeated.Values.Where(entry => entry.Owners.Count > 1).ToArray();
+-            var serializer = Wire.Serializer();
+             foreach (var entry in candidates)
+-                entry.Bytes = Encoding.UTF8.GetByteCount(serializer.Serialize(entry.Value));
++                entry.Bytes = WireBytes(entry.Value);
+             var pool = new List<object>();
+             int bytes = 0;
+             foreach (var entry in candidates.OrderByDescending(entry => entry.Savings))
+@@ -683,8 +707,9 @@ namespace ComputerUse.Windows
+                 int index = pool.Count;
+                 pool.Add(entry.Value);
+                 bytes += entry.Bytes + 1;
++                var marker = new NativeRepeated("property", index);
+                 foreach (var owner in entry.Owners)
+-                    owner.Item1[owner.Item2] = Wire.Obj("property", index);
++                    owner.Item1[owner.Item2] = marker;
+             }
+             if (pool.Count != 0) graph["propertyPool"] = pool;
+         }
+@@ -751,7 +776,7 @@ namespace ComputerUse.Windows
+                 internal EncodedNode(Dictionary<string, object> record, int depth)
+                 {
+                     Record = record;
+-                    Json = Wire.Json(record);
++                    Json = depth <= Wire.JsonRecursionLimit ? NativeJson.Text(record) : Wire.Json(record);
+                     Bytes = Encoding.UTF8.GetByteCount(Json) + 1;
+                     Depth = depth;
+                 }
+@@ -926,6 +951,8 @@ namespace ComputerUse.Windows
+             // Query field lists describe a shared request, not per-node data.
+             var metadataValues = new List<object>();
+             var fieldCatalogues = new Dictionary<string, object>();
++            // Every row of a read carries the same list, and so the same record.
++            var rowReads = new Dictionary<object, Dictionary<string, object>[]>(new SameObject());
+             Func<string[], object> requestedFields = fields =>
+             {
+                 string key = Wire.Json(fields);
+@@ -977,7 +1004,9 @@ namespace ComputerUse.Windows
+                     if (has && nativeValues != null && nativeValues.TryGetValue(id, out exact) &&
+                         exact.ContainsKey(field))
+                         payload = exact[field];
++                    bool plain = has && status == null && (nativeValues == null || !nativeValues.ContainsKey(id));
+                     properties.Add(repeated.Field(field, has, status) ??
++                                   (plain ? repeated.Plain(field, payload) : null) ??
+                                    Property(field, payload, has, status, opaque: opaque));
+                 }
+ 
+@@ -993,9 +1022,13 @@ namespace ComputerUse.Windows
+                                         opaque: opaque) });
+                 properties.Add(catalogue);
+                 declarations[id]["properties"] = properties;
+-                declarations[id]["read"] =
+-                    Read("IUIAutomation.RawView", statuses.Count == 0,
+-                        new[] { new object[] { "requested_fields", requestedFields(fields) } });
++                Dictionary<string, object>[] rowRead;
++                if (!rowReads.TryGetValue(row["requestedFields"], out rowRead))
++                    rowReads.Add(row["requestedFields"], rowRead = new Dictionary<string, object>[2]);
++                int complete = statuses.Count == 0 ? 1 : 0;
++                declarations[id]["read"] = rowRead[complete] ??
++                    (rowRead[complete] = Read("IUIAutomation.RawView", complete == 1,
++                        new[] { new object[] { "requested_fields", requestedFields(fields) } }));
+             }
+ 
+             foreach (object raw in edges)
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 8ef2adc..3efdad2 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -1085,6 +1085,13 @@ namespace ComputerUse.Windows
+                     "Foreground changed during passive UIA focus observation; no focused object was retained.");
+         }
+ 
++        // Most fields of most nodes end in one of these: one record each.
++        static readonly NativeRepeated PatternAbsent =
++            new NativeRepeated("state", "unsupported", "detail", "UIA does not expose the required pattern");
++        static readonly NativeRepeated OutsideLineHints =
++            new NativeRepeated("state", "notProbed", "detail",
++                               "Default line-hint scope: visible requested root, documents and focused objects.");
++
+         void ReadFields(NodeRead row, IEnumerable<string> fields, NativeCapturedText.Budget budget)
+         {
+             TextSourceResolution earlier;
+@@ -1096,9 +1103,7 @@ namespace ComputerUse.Windows
+                 {
+                     if (primaryFields.Contains(field) && !PrimaryTextCandidate(row.Values, row.Depth))
+                     {
+-                        row.Statuses[field] = Wire.Obj(
+-                            "state", "notProbed", "detail",
+-                            "Default line-hint scope: visible requested root, documents and focused objects.");
++                        row.Statuses[field] = OutsideLineHints;
+                         continue;
+                     }
+ 
+@@ -1111,8 +1116,7 @@ namespace ComputerUse.Windows
+                     if (NativeReadSchema.RequiredPatterns.TryGetValue(field, out requiredPattern) &&
+                         !Patterns(row.Node.Element).Any(pattern => pattern.Id == requiredPattern.Id))
+                     {
+-                        row.Statuses[field] = Wire.Obj("state", "unsupported", "detail",
+-                            "UIA does not expose the required pattern");
++                        row.Statuses[field] = PatternAbsent;
+                         continue;
+                     }
+                     object value = Field(row.Node, field, budget.RequestLimit);
+@@ -1339,7 +1343,7 @@ namespace ComputerUse.Windows
+             var primaryText = textFields.Where(f => f == "Text.DocumentRange" || f == "Text.Source").ToArray();
+             Action<NodeRead, string[], bool> enrich = (row, names, relations) =>
+             {
+-                long? before = wire.Before(row.Result);
++                long before = wire.Before(row.Result);
+                 double saved = until;
+                 until = Math.Min(saved, Wire.Now + 350);
+                 try
+@@ -1491,11 +1495,12 @@ namespace ComputerUse.Windows
+                         ? "Bounded UIA collection time exhausted; remaining fields and relations are unread."
+                         : "Native collection wire budget exhausted; remaining fields and relations are unread.";
+                 NativeReadStore.Note(notes, detail);
++                var unread = new NativeRepeated("state", state == "partial" ? "error" : state, "detail", detail);
+                 foreach (var row in deferred)
+                 {
+                     foreach (string field in textFields.Where(f => !row.Values.ContainsKey(f) &&
+                                                                    !row.Statuses.ContainsKey(f)))
+-                        row.Statuses[field] = Wire.Obj("state", state == "partial" ? "error" : state, "detail", detail);
++                        row.Statuses[field] = unread;
+                     foreach (string property in textRelations)
+                         edges.Add(Wire.Obj("source", row.Node.Id, "property", property, "targets", new string[0],
+                                            "certainty", "unknown", "state", "partial", "detail", detail));
+diff --git a/os_adapter/windows/Sources/Read/NativeWireMeter.cs b/os_adapter/windows/Sources/Read/NativeWireMeter.cs
+index fc5f3f1..931d951 100644
+--- a/os_adapter/windows/Sources/Read/NativeWireMeter.cs
++++ b/os_adapter/windows/Sources/Read/NativeWireMeter.cs
+@@ -1,124 +1,36 @@
+ // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
+-using System;
+-using System.Collections;
+-using System.Collections.Generic;
+-using System.Linq;
+-using System.Text;
+-
+ namespace ComputerUse.Windows
+ {
+-    // Whether what a walk has collected reached its byte limit. The answer is the
+-    // one that serializing every item gives. An ordinary window is far below the
+-    // limit, so a cheap size that is never too small answers for it; from the
+-    // moment that no longer does, every item is measured exactly.
++    // Whether what a walk has collected reached its byte limit. Every item counts
++    // with the size of its JSON at each place it is used, also when the places
++    // share one record.
+     internal sealed class NativeWireMeter
+     {
+-        const int Unknown = -1, MaxDepth = 64;
+         readonly int limit;
+-        readonly List<object> items = new List<object>();
+         long bytes;
+-        bool exact;
+ 
+         internal NativeWireMeter(int limit)
+         {
+             this.limit = limit;
+         }
+ 
+-        internal bool Full { get { return exact && bytes >= limit; } }
++        internal bool Full { get { return bytes >= limit; } }
+ 
+         internal void Add(object item)
+         {
+-            items.Add(item);
+-            if (exact)
+-                bytes += Size(item);
+-            else
+-                Allow(item);
++            bytes += NativeJson.Size(item);
+         }
+ 
+         // Around a change to an item that was already added.
+-        internal long? Before(object item)
+-        {
+-            return exact ? Size(item) : (long?)null;
+-        }
+-
+-        internal void Changed(object item, long? before)
+-        {
+-            if (!exact)
+-                Allow(item); // Its earlier size stays in the sum: still never too small.
+-            else if (before.HasValue)
+-                bytes += Size(item) - before.Value;
+-            else
+-                Measure(); // Exact measuring began while the item was changing.
+-        }
+-
+-        void Allow(object item)
+-        {
+-            long bound = Bound(item, 0);
+-            bytes += bound;
+-            if (bound != Unknown && bytes < limit)
+-                return;
+-            exact = true;
+-            Measure();
+-        }
+-
+-        void Measure()
+-        {
+-            bytes = items.Sum(item => Size(item));
+-        }
+-
+-        static long Size(object value)
+-        {
+-            return Encoding.UTF8.GetByteCount(Wire.Json(value));
+-        }
+-
+-        // A plain ASCII character is one byte. Any other may be escaped, at
+-        // worst as \u0000, or take up to three bytes: six covers both.
+-        static long TextBound(string text)
++        internal long Before(object item)
+         {
+-            long bytes = text.Length;
+-            foreach (char c in text)
+-                if (c < ' ' || c > '~' || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' || c == '\'')
+-                    bytes += 5;
+-            return bytes;
++            return NativeJson.Size(item);
+         }
+ 
+-        internal static long Bound(object value, int depth)
++        internal void Changed(object item, long before)
+         {
+-            if (value == null || value is bool)
+-                return 5;
+-            var text = value as string;
+-            if (text != null)
+-                return TextBound(text) + 2;
+-            if (value is int || value is long || value is double || value is uint || value is short ||
+-                value is ushort || value is byte || value is ulong || value is float || value is decimal)
+-                return 40;
+-            if (depth >= MaxDepth)
+-                return Unknown;
+-            long total = 2;
+-            var fields = value as Dictionary<string, object>;
+-            if (fields != null)
+-            {
+-                foreach (var field in fields)
+-                {
+-                    long part = Bound(field.Value, depth + 1);
+-                    if (part == Unknown)
+-                        return Unknown;
+-                    total += TextBound(field.Key) + 4 + part;
+-                }
+-                return total;
+-            }
+-            var list = value as IList;
+-            if (list == null)
+-                return Unknown;
+-            foreach (object entry in list)
+-            {
+-                long part = Bound(entry, depth + 1);
+-                if (part == Unknown)
+-                    return Unknown;
+-                total += part + 1;
+-            }
+-            return total;
++            bytes += NativeJson.Size(item) - before;
+         }
+     }
+ }
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index adcf84f..b8e61db 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1646,6 +1646,7 @@ namespace ComputerUse.Windows
+             CheckSegmentedRangeContract();
+             CheckInputSettle();
+             CaptureSourceTests.Run();
++            ObservationSizeTests.Run();
+             Require(!NativeCompositeEditorLayout.CanTraverse(false, false, true, false) &&
+                     !NativeCompositeEditorLayout.CanTraverse(true, true, false, true),
+                     "An independently focusable unknown wrapper or an action owner cannot lend its child editor to an outer composite");
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index cb3221a..c10023f 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -31,7 +31,7 @@
+     <Compile Include="$(NativeSources)/Contracts/**/*.cs" />
+     <Compile Include="$(NativeSources)/Runtime/NativeWriteOperation.cs" />
+     <Compile Include="$(NativeSources)/Read/NativeReadSubscription.cs" />
+-    <Compile Include="$(NativeSources)/Read/NativeCapturedText.cs;$(NativeSources)/Read/NativeReadValues.cs" />
++    <Compile Include="$(NativeSources)/Read/NativeCapturedText.cs;$(NativeSources)/Read/NativeReadValues.cs;$(NativeSources)/Read/NativeWireMeter.cs" />
+     <Compile Include="$(NativeSources)/Capture/NativeCaptureGeometry.cs;$(NativeSources)/Capture/WindowPreview.cs" />
+     <Compile Include="$(NativeSources)/Control/Object/**/*.cs;$(NativeSources)/Control/Click/**/*.cs;$(NativeSources)/Control/SelectionInsert/**/*.cs;$(NativeSources)/Control/Keyboard/Preparation/**/*.cs;$(NativeSources)/Control/Keyboard/TextDispatch/**/*.cs;$(NativeSources)/Control/Keyboard/CharacterDispatch/**/*.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeExecution.cs;$(NativeSources)/Control/NativeKeyboard.cs;$(NativeSources)/Control/NativeText.cs;$(NativeSources)/Control/NativeStartMenu.cs;$(NativeSources)/Control/NativeSegmentedTextUia.cs;$(NativeSources)/Control/NativePaste.cs;$(NativeSources)/Control/NativeClipboard.cs;$(NativeSources)/Control/NativePointer.cs;$(NativeSources)/Control/NativeElementHit.cs;$(NativeSources)/Control/NativePointerClickAdmission.cs;$(NativeSources)/Control/NativeCapturedPointerFrame.cs;$(NativeSources)/Control/NativePointerCapture.cs;$(NativeSources)/Control/NativeScroll.cs" />
+diff --git a/tests/native/windows/ObservationSizeTests.cs b/tests/native/windows/ObservationSizeTests.cs
+new file mode 100644
+index 0000000..f60de70
+--- /dev/null
++++ b/tests/native/windows/ObservationSizeTests.cs
+@@ -0,0 +1,85 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++using System.Text;
++
++namespace ComputerUse.Windows
++{
++    internal static class ObservationSizeTests
++    {
++        static readonly string[] Texts = { "", "OK", "\u5220\u9664 <b>&'\"\\", "tab\t\r\n", "\ud83d\ude00", "\u2028" };
++
++        static void Require(bool condition, string detail)
++        {
++            if (!condition) throw new Exception(detail);
++        }
++
++        static long Size(object value)
++        {
++            return Encoding.UTF8.GetByteCount(Wire.Json(value));
++        }
++
++        static object Value(Random random, NativeRepeated repeated, int depth)
++        {
++            switch (random.Next(depth > 3 ? 7 : 11))
++            {
++                case 0: return null;
++                case 1: return random.Next(2) == 0;
++                case 2: return random.Next(-300, 300);
++                case 3: return random.Next(100) / 4.0;
++                case 4: return repeated;
++                case 5:
++                case 6: return Texts[random.Next(Texts.Length)];
++                case 7: return Texts.Take(random.Next(3)).ToArray();
++                case 8: return Enumerable.Range(0, random.Next(4)).Select(i => Value(random, repeated, depth + 1)).ToArray();
++                case 9: return Enumerable.Range(0, random.Next(4)).Select(i => Value(random, repeated, depth + 1)).ToList();
++                default:
++                    var record = new Dictionary<string, object>();
++                    for (int i = random.Next(4); i > 0; i--)
++                        record[Texts[random.Next(Texts.Length)] + i] = Value(random, repeated, depth + 1);
++                    return record;
++            }
++        }
++
++        internal static void Run()
++        {
++            var repeated = new NativeRepeated("state", "error", "detail", "\u5220\u9664 <b>", "count", 3);
++            Require(repeated.Json == Wire.Json(new Dictionary<string, object>(repeated)),
++                    "a repeated record keeps the JSON of an ordinary one");
++            bool refused = false;
++            try { new NativeRepeated("targets", new string[0]); }
++            catch (ArgumentException) { refused = true; }
++            Require(refused, "a repeated record holds nothing that can change");
++
++            // One limit for the whole read: the walk stops at the item where
++            // serializing everything collected so far first reaches it.
++            var random = new Random(7);
++            for (int round = 0; round < 200; round++)
++            {
++                int limit = random.Next(200, 5000);
++                var meter = new NativeWireMeter(limit);
++                var rows = new List<Dictionary<string, object>>();
++                for (int step = 0; step < 40; step++)
++                {
++                    if (rows.Count == 0 || random.Next(2) == 0)
++                    {
++                        var row = Wire.Obj("node", "n" + step, "values", Value(random, repeated, 0));
++                        Require(NativeJson.Text(row) == Wire.Json(row), "the same JSON as the serializer");
++                        rows.Add(row);
++                        meter.Add(row);
++                    }
++                    else
++                    {
++                        var row = rows[random.Next(rows.Count)];
++                        long before = meter.Before(row);
++                        row["text"] = Value(random, repeated, 0);
++                        meter.Changed(row, before);
++                    }
++                    Require(meter.Full == rows.Sum(row => Size(row)) >= limit, "the size of every item, wherever it is used");
++                }
++            }
++        }
++    }
++}

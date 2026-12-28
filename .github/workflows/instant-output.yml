@@ -1,0 +1,49 @@
+name: instant-output
+on:
+  pull_request:
+    paths:
+      - .github/workflows/instant-output.yml
+      - bridge/openskydive_bridge/commands/answers.py
+      - bridge/openskydive_bridge/session.py
+      - bridge/openskydive_bridge/commands/sound.py
+      - bridge/openskydive_bridge/computer_sound.py
+      - bridge/openskydive_bridge/native_output.py
+      - bridge/openskydive_bridge/local_agent.py
+      - bridge/tests/live_output.py
+      - bridge/tests/test_output_fixture.py
+      - bridge/tests/test_sound.py
+      - bridge/tests/test_native_output.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  volume:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: bridge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet -e ".[dev]"
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=fixture
+          pactl set-default-sink fixture
+      - run: python -m pytest -q -s tests/live_output.py
+        env:
+          OSD_OUTPUT_TEST_RUNNER: ${{ runner.environment }}

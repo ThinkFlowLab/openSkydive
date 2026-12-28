@@ -116,3 +116,6 @@
 {"dir":"event","type":"model_access_wanted","id":"a2","refused":1790036132}
 {"dir":"command","type":"model_access","id":"a1","token":"fake-access-token","expires_at":1790036132,"problem":""}
 {"dir":"command","type":"model_access","id":"a2","token":"","expires_at":0,"problem":"Your ChatGPT sign-in has ended. Sign in again in Settings → Models.","say":{"problem":{"code":"chatgpt.signInAgain","values":{}}}}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"asr-chat","ui":["voice_number","voice_reply"]}
+{"dir":"event","type":"voice_reply","text":"A pivot table groups your rows."}
+{"dir":"event","type":"voice_reply","text":""}

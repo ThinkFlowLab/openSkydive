@@ -1,6 +1,8 @@
 """Chrome's small windows on Windows, such as the one of a new bookmark: whose are they, and where does the next command go?"""
 
+import asyncio
 import ctypes
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,6 +15,7 @@ from openskydive_bridge.driver import Driving
 from openskydive_bridge.foreground import WindowsShow, browser_window
 from openskydive_bridge.instant import Target
 from openskydive_bridge.instant_agent import InstantAgent, LeftToTheAgent
+from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import EveryApp
 
 from .test_instant import FailIfCalledPlanner, FakeDesktop, RecordingPlanner, _chrome_session, _said
@@ -123,10 +126,10 @@ class Show:
     def __init__(self, works: bool) -> None:
         self.works, self.asked = works, []
 
-    def __call__(self, name: str, titles: tuple[str, ...]) -> bool:
+    def __call__(self, name: str, titles: tuple[str, ...], wanted) -> bool:
         raise AssertionError("an instant command shows no app")
 
-    def bring(self, window: int) -> bool:
+    def bring(self, window: int, wanted) -> bool:
         self.asked.append(window)
         return self.works
 
@@ -170,6 +173,35 @@ async def test_nothing_is_sent_when_the_browser_window_does_not_come_to_the_fron
     await _said(session, events, "start", "tab 3")
     assert desktop.calls == [] and len(planner.queries) == 1
     await session.close()
+
+
+@pytest.mark.parametrize("command", ("pause", "stop"))
+async def test_a_window_still_being_brought_forward_is_not_wanted_after_a_pause_or_stop(command):
+    class Slow(Show):
+        def bring(self, window: int, wanted) -> bool:
+            self.asked.append(window)
+            until = time.monotonic() + 5
+            while (still := wanted()) and time.monotonic() < until:
+                time.sleep(0.01)
+            self.ended.append(still)
+            return False
+
+    desktop, events, show = FakeDesktop(), [], Slow(works=False)
+    show.ended = []
+    session = _session(RecordingPlanner(), desktop, events, show, COVERED)
+    await session.handle(Command("start", {"task": "t1", "text": "tab 3", "mode": "act"}))
+    await _until(lambda: show.asked)
+    assert show.ended == []
+    await session.handle(Command(command, {"task": "t1"}))
+    await _until(lambda: show.ended)
+    assert show.ended == [False] and desktop.calls == []
+    await session.close()
+
+
+async def _until(seen) -> None:
+    async with asyncio.timeout(3):
+        while not seen():
+            await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize("mode", ("dry", "guide"))

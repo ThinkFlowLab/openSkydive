@@ -4510,10 +4510,87 @@ data-chip: Expand · K1
 + title: Paused. Say continue, or say exit to end the task
 + Paused. Say continue, or say exit to end the task
 
-## voiceSaid.wordPaused
+## voiceSaid.stillPaused
 (as before, but)
 - title: Paused. Say continue, or say exit to end the task
 - Paused. Say continue, or say exit to end the task
++ title: Still paused. Say stop to end the task, or say continue
++ Still paused. Say stop to end the task, or say continue
+
+## voiceSaid.windowNotFound
+(as before, but)
+- title: Still paused. Say stop to end the task, or say continue
+- Still paused. Say stop to end the task, or say continue
++ title: No window by that name was found
++ No window by that name was found
+
+## voiceSaid.windowNotFoundPaused
+(as before, but)
+- title: No window by that name was found
+- No window by that name was found
++ title: No window by that name was found. Still paused: say stop to end the task, or say continue
++ No window by that name was found. Still paused: say stop to end the task, or say continue
+
+## voiceSaid.closedNone
+(as before, but)
+- title: No window by that name was found. Still paused: say stop to end the task, or say continue
+- No window by that name was found. Still paused: say stop to end the task, or say continue
++ title: Paused. No window was closed: to close it, say only that
++ Paused. No window was closed: to close it, say only that
+
+## voiceSaid.windowClosed
+(as before, but)
+- title: Paused. No window was closed: to close it, say only that
+- Paused. No window was closed: to close it, say only that
++ title: Closed E1
++ Closed E1
+
+## voiceSaid.fileExplorer
+(as before, but)
+- title: Closed E1
+- Closed E1
++ title: The File Explorer window
++ The File Explorer window
+
+## voiceSaid.windowClosedPaused
+(as before, but)
+- title: The File Explorer window
+- The File Explorer window
++ title: Closed E1. Still paused: say continue to go on
++ Closed E1. Still paused: say continue to go on
+
+## voiceSaid.windowStillOpen
+(as before, but)
+- title: Closed E1. Still paused: say continue to go on
+- Closed E1. Still paused: say continue to go on
++ title: E1 may still be open. See if it asks you something
++ E1 may still be open. See if it asks you something
+
+## voiceSaid.windowStillOpenPaused
+(as before, but)
+- title: E1 may still be open. See if it asks you something
+- E1 may still be open. See if it asks you something
++ title: E1 may still be open, so the task is paused. See if it asks you something, then say continue
++ E1 may still be open, so the task is paused. See if it asks you something, then say continue
+
+## voiceSaid.windowNotClosed
+(as before, but)
+- title: E1 may still be open, so the task is paused. See if it asks you something, then say continue
+- E1 may still be open, so the task is paused. See if it asks you something, then say continue
++ title: E1 was not closed. Say it again to close it
++ E1 was not closed. Say it again to close it
+
+## voiceSaid.windowNotClosedPaused
+(as before, but)
+- title: E1 was not closed. Say it again to close it
+- E1 was not closed. Say it again to close it
++ title: E1 was not closed, and the task is paused. Say it again, or say continue
++ E1 was not closed, and the task is paused. Say it again, or say continue
+
+## voiceSaid.wordPaused
+(as before, but)
+- title: E1 was not closed, and the task is paused. Say it again, or say continue
+- E1 was not closed, and the task is paused. Say it again, or say continue
 + title: Paused: you said stop or wait. Say continue, or press Resume
 + Paused: you said stop or wait. Say continue, or press Resume
 
@@ -6278,10 +6355,59 @@ data-chip: Expand · K1
 + title: Switch to tab 7
 + Switch to tab 7
 
-## step.tab8
+## step.louder
 (as before, but)
 - title: Switch to tab 7
 - Switch to tab 7
++ title: Turn the volume up
++ Turn the volume up
+
+## step.quieter
+(as before, but)
+- title: Turn the volume up
+- Turn the volume up
++ title: Turn the volume down
++ Turn the volume down
+
+## step.volume
+(as before, but)
+- title: Turn the volume down
+- Turn the volume down
++ title: Set the volume
++ Set the volume
+
+## step.mute
+(as before, but)
+- title: Set the volume
+- Set the volume
++ title: Mute the sound
++ Mute the sound
+
+## step.unmute
+(as before, but)
+- title: Mute the sound
+- Mute the sound
++ title: Turn the sound on
++ Turn the sound on
+
+## step.volumeKeys
+(as before, but)
+- title: Turn the sound on
+- Turn the sound on
++ title: the volume keys
++ the volume keys
+
+## step.muteKey
+(as before, but)
+- title: the volume keys
+- the volume keys
++ title: the mute key
++ the mute key
+
+## step.tab8
+(as before, but)
+- title: the mute key
+- the mute key
 + title: Switch to tab 8
 + Switch to tab 8
 
@@ -6361,14 +6487,29 @@ data-chip: Collapse · K1
 - Zoomed out.
 + Reset zoom.
 
-## done.shortcutSent
+## done.menuSent
 (as before, but)
 - Reset zoom.
++ Menu command sent.
+
+## done.guideHistory
+(as before, but)
+- Menu command sent.
++ Choose E1 from the History menu.
+
+## done.shortcutSent
+(as before, but)
+- Choose E1 from the History menu.
 + Shortcut sent.
+
+## done.notMoved
+(as before, but)
+- Shortcut sent.
++ Scroll sent. Movement unconfirmed.
 
 ## done.dryRun
 (as before, but)
-- Shortcut sent.
+- Scroll sent. Movement unconfirmed.
 + Dry run: E1 (nothing clicked or pressed).
 
 ## done.guide
@@ -6376,39 +6517,39 @@ data-chip: Collapse · K1
 - Dry run: E1 (nothing clicked or pressed).
 + Press E1 to E1.
 
-## done.guideTimes
+## done.guideWheel
 (as before, but)
 - Press E1 to E1.
-+ Press E1 E1 times to E1.
++ Turn the mouse wheel or use the trackpad to E1.
 
 ## done.skipped
 (as before, but)
-- Press E1 E1 times to E1.
+- Turn the mouse wheel or use the trackpad to E1.
 + Skipped: E1.
 
 ## done.windowUnread
 (as before, but)
 - Skipped: E1.
-+ Not run: the target window could not be verified before sending the shortcut.
++ Not run: the target window could not be verified before anything was sent.
 
 ## done.windowChanged
 (as before, but)
-- Not run: the target window could not be verified before sending the shortcut.
-+ Not run: the target window changed before the shortcut was sent.
+- Not run: the target window could not be verified before anything was sent.
++ Not run: the target window changed before anything was sent.
 
 ## done.titleChanged
 (as before, but)
-- Not run: the target window changed before the shortcut was sent.
-+ Not run: the target window title changed before the shortcut was sent.
+- Not run: the target window changed before anything was sent.
++ Not run: the target window title changed before anything was sent.
 
 ## done.windowsChanged
 (as before, but)
-- Not run: the target window title changed before the shortcut was sent.
-+ Not run: the browser windows changed before the shortcut was sent.
+- Not run: the target window title changed before anything was sent.
++ Not run: the browser windows changed before anything was sent.
 
 ## done.otherApp
 (as before, but)
-- Not run: the browser windows changed before the shortcut was sent.
+- Not run: the browser windows changed before anything was sent.
 + Not run: Private mode shares another app than the target window.
 
 ## done.incomplete
@@ -6458,26 +6599,26 @@ data-chip: Collapse · K1
 ## done.privateNow
 (as before, but)
 - openSkydive could not go on: its computer-use helper did not confirm that it restarted, so a step of this run might have clicked. Start the task again. If this message comes back, quit and restart openSkydive.
-+ Not run: Private mode turned on before the shortcut was sent.
++ Not run: Private mode turned on before anything was sent.
 
 ## done.interrupted
 (as before, but)
-- Not run: Private mode turned on before the shortcut was sent.
-+ Not run: the task was interrupted before the shortcut was sent.
+- Not run: Private mode turned on before anything was sent.
++ Not run: the task was interrupted before anything was sent.
 
 ## done.notSent
 (as before, but)
-- Not run: the task was interrupted before the shortcut was sent.
-+ Not run: E1. The shortcut was not sent.
+- Not run: the task was interrupted before anything was sent.
++ Not run: E1. Nothing was sent.
 
 ## done.lateCheck
 (as before, but)
-- Not run: E1. The shortcut was not sent.
-+ Not run: timed out verifying the target window before sending the shortcut.
+- Not run: E1. Nothing was sent.
++ Not run: timed out verifying the target window before anything was sent.
 
 ## done.goBack
 (as before, but)
-- Not run: timed out verifying the target window before sending the shortcut.
+- Not run: timed out verifying the target window before anything was sent.
 + Went back.
 
 ## done.goForward
@@ -6640,9 +6781,69 @@ data-chip: Collapse · K1
 - Switched to tab 7.
 + Switched to tab 8.
 
-## undo.putBack
+## done.volume
 (as before, but)
 - Switched to tab 8.
++ The volume is at E1%.
+
+## done.muted
+(as before, but)
+- The volume is at E1%.
++ The computer's sound is muted. Your microphone setting is unchanged.
+
+## done.unmuted
+(as before, but)
+- The computer's sound is muted. Your microphone setting is unchanged.
++ The computer's sound is on. Your microphone did not change.
+
+## done.time
+(as before, but)
+- The computer's sound is on. Your microphone did not change.
++ It is E1.
+
+## done.today1
+(as before, but)
+- It is E1.
++ Today is Monday, E1.
+
+## done.today2
+(as before, but)
+- Today is Monday, E1.
++ Today is Tuesday, E1.
+
+## done.today3
+(as before, but)
+- Today is Tuesday, E1.
++ Today is Wednesday, E1.
+
+## done.today4
+(as before, but)
+- Today is Wednesday, E1.
++ Today is Thursday, E1.
+
+## done.today5
+(as before, but)
+- Today is Thursday, E1.
++ Today is Friday, E1.
+
+## done.today6
+(as before, but)
+- Today is Friday, E1.
++ Today is Saturday, E1.
+
+## done.today7
+(as before, but)
+- Today is Saturday, E1.
++ Today is Sunday, E1.
+
+## done.result
+(as before, but)
+- Today is Sunday, E1.
++ E1.
+
+## undo.putBack
+(as before, but)
+- E1.
 + Put back the text in E1.
 
 ## undo.already

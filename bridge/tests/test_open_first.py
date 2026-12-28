@@ -13,9 +13,10 @@ import pytest
 
 from openskydive_bridge import code_loop, live_port, real_agent
 from openskydive_bridge.first_look import look_code
-from openskydive_bridge.open_first import (CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
+from openskydive_bridge.open_first import (BEHIND_NOTE, CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
                                            UNFINISHED_NOTE, Hints, choose_open, enabled, noted, only_answer,
-                                           open_or_why, running_named, split_listing, typed, with_open_fields)
+                                           is_place, open_or_why, running_named, split_listing, typed,
+                                           with_open_fields)
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
@@ -223,6 +224,34 @@ async def test_on_windows_an_open_that_shows_no_window_is_not_called_opened(monk
     content = agent.given[1]["content"]
     assert content == NO_WINDOW + noted(NO_WINDOW_NOTE, "计算器") and "opened it" not in content
     assert len(toolkit.calls) == 1  # and it is not opened a second time
+
+
+PREPARED = ('Window 0: "计算器".\nTree: full\n0 button AC\nObservation preparation: activation={}; window raise={}; '
+            "foreground={}. Focus/stacking may have changed; no global input was sent. Redraw freshness remains unknown.")
+
+
+@pytest.mark.parametrize("only", [False, True])
+async def test_on_windows_an_open_left_behind_another_window_is_not_reported_as_done(monkeypatch, only):
+    monkeypatch.setattr(sys, "platform", "win32")
+    read = PREPARED.format("requested", "unknown", "false")
+    toolkit, sent, hints = Toolkit(read=read), [], Hints()
+    hints.remember("打开计算器", "计算器", only)
+    agent = agent_with(toolkit, sent, hints=hints)
+    answer = await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
+    assert len(sent) == 1 and not answer.startswith("已打开")  # the brain goes on: nothing is claimed
+    assert agent.given[1]["content"] == read + noted(BEHIND_NOTE, "计算器")
+    assert len(toolkit.calls) == 1  # and it is not opened a second time
+
+
+@pytest.mark.parametrize("raised, front", [("requested", "true"), ("unknown", "true"), ("notRequested", "true"),
+                                           ("requested", "false"), ("unsupported", "false")])
+async def test_on_windows_an_open_that_was_not_kept_behind_ends_as_before(monkeypatch, raised, front):
+    monkeypatch.setattr(sys, "platform", "win32")
+    toolkit, sent, hints = Toolkit(read=PREPARED.format("requested", raised, front)), [], Hints()
+    hints.remember("打开计算器", "计算器", True)
+    agent = agent_with(toolkit, sent, hints=hints)
+    answer = await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
+    assert sent == [] and answer.startswith("已打开计算器")
 
 
 @pytest.mark.parametrize("system, read", [("win32", CHOICE), ("win32", 'Window 0: "计算器".\nTree: full\n0 button AC'),
@@ -1396,3 +1425,124 @@ async def test_typed_words_that_look_like_a_place_open_none_and_are_the_brain_s(
     agent = agent_with(toolkit, sent, env={}, hints=hints)
     await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
     assert len(sent) == 1 and asked == [] and toolkit.calls == []
+
+
+# The same for a folder or a Settings page. Its name must have the word for what it is.
+
+
+@pytest.mark.parametrize("words, place", [
+    ("打开下载文件夹", "downloads"), ("请帮我打开“下载”文件夹。", "downloads"), ("打开 下载 文件夹", "downloads"),
+    ("open the Downloads folder", "downloads"), ("Please open downloads folder", "downloads"),
+    ("打开 Wi-Fi 设置", "settings-wifi"), ("打开wifi设置", "settings-wifi"), ("打开 WLAN 设置", "settings-wifi"),
+    ("open wi fi settings", "settings-wifi"), ("打开 Bluetooth 设置", "settings-bluetooth"),
+    ("打开此电脑", "this-pc"), ("open This PC", "this-pc"), ("打开桌面文件夹", "desktop-folder"),
+    ("打开 Windows 设置", "settings"), ("打开 Windows 更新设置", "settings-update"),
+    ("打开启动应用设置", "settings-startup-apps"), ("启动蓝牙设置", "settings-bluetooth"),
+    ("打开 Wi-Fi 设置页", "settings-wifi"), ("打开 WLAN 设置页面。", "settings-wifi"),
+    ("open the Wi-Fi settings page", "settings-wifi"), ("打开 Windows 设置页", "settings"),
+    ("打开 Windows 更新设置页面", "settings-update"),
+])
+def test_a_typed_command_names_a_place_in_any_task_of_a_conversation(places, words, place):
+    for first in (True, False):
+        hint = typed(words, first)
+        assert (hint.app, hint.only) == (f"place:{place}", True)
+
+
+@pytest.mark.parametrize("words, place", [
+    ("打开账户设置", "settings-accounts"), ("open account settings", "settings-accounts"),
+    ("打开通知设置", "settings-notifications"), ("打开麦克风隐私设置", "settings-microphone"),
+    ("打开语言设置", "settings-language"), ("打开应用设置", "settings-apps"), ("open the proxy settings", "settings-proxy"),
+    ("打开回收站", "recycle-bin"), ("open the Recycle Bin", "recycle-bin"), ("打开个人文件夹", "home-folder"),
+    ("打开文档文件夹", "documents"), ("打开图片文件夹", "pictures"), ("open the Music folder", "music"),
+    ("打开视频文件夹", "videos"), ("打开显示设置", "settings-display"),
+    ("打开账户设置页", "settings-accounts"), ("open display settings page", "settings-display"),
+])
+def test_a_name_that_something_else_may_have_too_is_a_place_only_in_the_first_task(places, words, place):
+    assert typed(words, True).app == f"place:{place}"
+    for later in (typed(words), typed(words, False)):  # when it is not known, it is taken as a later one
+        assert not is_place(later.app)
+
+
+def names_no_place(hint):
+    return hint is None or not is_place(hint.app)
+
+
+@pytest.mark.parametrize("words", [
+    "打开蓝牙", "打开 Wi-Fi", "打开 VPN", "打开音乐", "打开下载", "打开相机", "打开麦克风", "打开通知", "打开设置", "打开显示",
+    "打开 Windows 更新", "open Bluetooth", "open music", "open downloads", "open Windows Update", "open settings",
+    "启动应用设置", "launch apps settings", "别打开下载文件夹", "不要打开 Wi-Fi 设置", "打开下载文件夹，算了", "打开下载文件夹吗",
+    "打开下载文件夹里的报告", "打开下载文件夹并删掉最新的文件", "打开 Wi-Fi 设置然后关掉 Wi-Fi", "怎么打开 Wi-Fi 设置",
+    "打开 Chrome 的下载文件夹", "打开微信通知设置", "打开浏览器的账户设置", "打开下载文件夹\n删掉报告", "打开下载设置", "打开蓝牙文件夹",
+    "打开回收站文件夹", "打开回收站设置", "关闭 Wi-Fi 设置", "下载文件夹", "Wi-Fi 设置", "Don't open Wi-Fi settings",
+    "How do I open Wi-Fi settings", "open Wi-Fi settings and turn it off", "open the Downloads folder in Chrome",
+    "打开 Wi-Fi 设置页然后关掉 Wi-Fi", "别打开 Wi-Fi 设置页", "怎么打开 Wi-Fi 设置页", "打开 Wi-Fi 设置页吗", "打开 Wi-Fi 设置页，算了",
+    "打开 Wi-Fi 页面", "打开 Wi-Fi 页", "打开设置页", "open settings page", "启动应用设置页", "打开微信通知设置页", "打开下载文件夹页面",
+    "open the Wi-Fi settings page and turn it off", "Don't open the Wi-Fi settings page", "open the Wi-Fi page",
+])
+def test_other_typed_words_name_no_place(places, words):
+    assert all(names_no_place(typed(words, first)) for first in (True, False))
+
+
+def test_no_two_places_have_one_typed_name_and_each_opens_by_both_its_names(places):
+    from openskydive_bridge.open_first import PLACES, _name_and_kind, _typed_places
+
+    seen = {}
+    for key, place in PLACES.items():
+        for name, word in ((place.english, " settings"), (place.chinese, "设置")):
+            if key.startswith("settings") and not _name_and_kind(name)[1]:
+                name += word
+            assert seen.setdefault(_name_and_kind(name), key) == key
+    # A folder that is called by one bare word needs "folder" too.
+    for key in ("downloads", "documents", "pictures", "music", "videos"):
+        for words in (f"open {PLACES[key].english} folder", f"打开{PLACES[key].chinese}"):
+            assert typed(words, True).app == f"place:{key}"
+    # And every Settings page with "page" after "settings".
+    for (name, kind), key in _typed_places().items():
+        for words in (f"open {name} settings page", f"打开{name}设置页", f"打开{name}设置页面") if kind == "settings" else ():
+            assert typed(words, True).app == f"place:{key}"
+
+
+async def test_a_typed_place_opens_without_the_brain_and_only_where_the_driver_can(monkeypatch, places):
+    monkeypatch.setattr(sys, "platform", "win32")
+    for offered in (True, False):
+        places(offered)
+        toolkit, sent, asked = Toolkit(read=FOLDER), [], []
+        agent = agent_with(toolkit, sent, env={}, hints=Hints())
+        answer = await agent.run(act("打开下载文件夹"), "c", lambda kind, data: None, authorizing(asked, words="打开下载文件夹"))
+        if offered:
+            assert asked == [("Open Downloads", look_code("place:downloads"))]
+            assert sent == [] and answer.startswith("已打开“下载”文件夹。")
+        else:
+            assert len(sent) == 1 and asked == [] and toolkit.calls == []
+
+
+async def test_a_typed_place_that_failed_is_the_brain_s_and_a_dry_run_or_the_switch_off_opens_none(monkeypatch, places):
+    monkeypatch.setattr(sys, "platform", "win32")
+    for ok, acts, env, calls in ((False, True, {}, 1), (True, False, {}, 0), (True, True, OFF, 0)):
+        toolkit, sent = Toolkit(read=FOLDER, ok=ok), []
+        agent = agent_with(toolkit, sent, env=env, hints=Hints())
+        await agent.run(act("打开下载文件夹"), "c", lambda kind, data: None, authorizing([], words="打开下载文件夹", acts=acts))
+        assert len(sent) == 1 and len(toolkit.calls) == calls
+
+
+async def test_private_mode_opens_no_typed_place(places):
+    from openskydive_bridge.scope import OneApp
+
+    toolkit, sent, asked = Toolkit(read=FOLDER), [], []
+    agent = agent_with(toolkit, sent, env={}, hints=Hints())
+    authorize = gated(OneApp("Notes"), asked)
+    authorize.asked_for, authorize.first_task = "打开下载文件夹", True
+    await agent.run(act("打开下载文件夹"), "c", lambda kind, data: None, authorize)
+    assert toolkit.calls == [] and len(sent) == 1
+
+
+@pytest.mark.parametrize("first", [True, False])
+async def test_only_the_first_task_s_run_opens_a_name_that_something_else_may_have_too(monkeypatch, places, first):
+    monkeypatch.setattr(sys, "platform", "win32")
+    for words, opens in (("打开账户设置", first), ("打开图片文件夹", first), ("打开 Wi-Fi 设置", True)):
+        toolkit, sent = Toolkit(read=FOLDER), []
+        agent = agent_with(toolkit, sent, env={}, hints=Hints())
+        authorize = authorizing([], words=words)
+        authorize.first_task = first
+        await agent.run(act(words), "c", lambda kind, data: None, authorize)
+        assert len(toolkit.calls) == opens and len(sent) == (not opens)

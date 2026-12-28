@@ -93,7 +93,7 @@ class App:
     """The overlay's side: a session with cloud voice wired in, as __main__ wires it, with a fake model."""
 
     def __init__(self, agent=None, scope=EveryApp(), cap=5.0, idle=60.0, log=None, with_voice=True, spotter=None,
-                 backend=None, overlay=True, overlay_delay=0.0, **voice):
+                 backend=None, overlay=True, overlay_delay=0.0, driving=None, **voice):
         self.events = []
         self.overlay_tasks = []
         self.overlay_saw_holder = None
@@ -122,7 +122,7 @@ class App:
                 self.overlay_tasks.append(asyncio.get_running_loop().create_task(overlay_sends(event.fields)))
 
         self.session = Session(agent or FakeAgent([("Reading", "app.read()")] * 3, step_delay=SLOW), emit,
-                               scope=scope, live_voice=build if with_voice else None)
+                               scope=scope, live_voice=build if with_voice else None, driving=driving)
 
     @property
     def live(self):
