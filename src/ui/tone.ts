@@ -4,6 +4,12 @@ const BEEPS = [0, 0.25]; // when each beep of a chirp begins, in seconds
 export class Tone {
   private audio: AudioContext | null = null;
 
+  private repeatUntil = 0;
+
+  repeating(): boolean {
+    return this.audio?.state === "running" && this.audio.currentTime < this.repeatUntil;
+  }
+
   constructor(private readonly open: () => AudioContext = () => new AudioContext()) {}
 
   // A background webview may throttle JS timers. Schedule each beep on the audio clock.
@@ -16,7 +22,10 @@ export class Tone {
       if (audio !== this.audio) return;
       const begin = audio.currentTime + 0.05;
       for (let chirp = 0; chirp < (repeats ? CHIRPS : 1); chirp++) {
-        for (const beep of BEEPS) this.beep(audio, begin + chirp * 2 + beep);
+        for (const beep of BEEPS) {
+          const end = this.beep(audio, begin + chirp * 2 + beep);
+          if (repeats) this.repeatUntil = end;
+        }
       }
     } catch (error) {
       if (audio !== this.audio) return;
@@ -29,9 +38,10 @@ export class Tone {
     const audio = this.audio;
     if (audio && audio.state !== "closed") void audio.close();
     this.audio = null;
+    this.repeatUntil = 0;
   }
 
-  private beep(audio: AudioContext, at: number): void {
+  private beep(audio: AudioContext, at: number): number {
     const [source, loudness] = [audio.createOscillator(), audio.createGain()];
     source.frequency.value = 880;
     // A slope at each end: a sudden start or stop clicks.
@@ -41,6 +51,8 @@ export class Tone {
     loudness.gain.linearRampToValueAtTime(0, at + 0.18);
     source.connect(loudness).connect(audio.destination);
     source.start(at);
-    source.stop(at + 0.2);
+    const end = at + 0.2;
+    source.stop(end);
+    return end;
   }
 }

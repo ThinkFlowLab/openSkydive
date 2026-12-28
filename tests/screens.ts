@@ -720,7 +720,7 @@ const WIZARD: [string, Screen][] = [
 // ---- what rings ---------------------------------------------------------------------------------
 
 const alarm = (ringing: Ringing, silent = false): Screen => async (root, tag) => {
-  const tone = { play: () => { if (silent) throw new Error("audio"); }, stop: () => {} };
+  const tone = { repeating: () => false, play: () => { if (silent) throw new Error("audio"); }, stop: () => {} };
   createAlarmView(root, { answer: () => Promise.reject("E1"), tone, locale: () => tag, now: () => new Date(NOW) })(ringing);
   if (!silent) root.querySelector("button")?.click();
   await flush();

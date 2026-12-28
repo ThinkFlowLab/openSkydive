@@ -9,7 +9,7 @@ const ringing = (...rings: Ring[]): Ringing => ({ revision: 1, rings, unread: nu
 
 function setUp(locale: UiLocale = "en", answered: (answer: AlarmAnswer, revision: number) => Promise<unknown> = () => Promise.resolve()) {
   const root = document.createElement("div");
-  const tone = { play: vi.fn<(repeats: boolean) => void>(), stop: vi.fn<() => void>() };
+  const tone = { repeating: vi.fn(() => true), play: vi.fn<(repeats: boolean) => void>(), stop: vi.fn<() => void>() };
   const answer = vi.fn(answered);
   const show = createAlarmView(root, { answer, tone, locale: () => locale, now: () => NOON });
   const press = (which: AlarmAnswer): void => root.querySelector<HTMLButtonElement>(`[data-answer=${which}]`)?.click();
@@ -125,6 +125,14 @@ describe("the window that rings", () => {
     expect(tone.play.mock.calls).toEqual([[true]]);
   });
 
+  it("chirps for a late reminder when the visible alarm has fallen silent", () => {
+    const { show, tone } = setUp();
+    show(ringing(due()));
+    tone.repeating.mockReturnValue(false);
+    show({ ...ringing(due(), due({ id: "b", late: true })), revision: 2 });
+    expect(tone.play.mock.calls).toEqual([[true], [false]]);
+  });
+
   it("keeps the buttons usable when the browser refuses audio", () => {
     const { show, press, tone, answer, root } = setUp();
     tone.play.mockImplementation(() => { throw new Error("no audio"); });
@@ -207,6 +215,28 @@ describe("the tone", () => {
     expect(started[2]).toBeCloseTo(12.05);
     expect(started.at(-1)).toBeCloseTo(68.3);
     expect(Math.max(...started) - Math.min(...started)).toBeLessThan(60);
+  });
+
+  it("counts a repeating sequence only until the last beep stops on the audio clock", async () => {
+    const output = { ...audio, state: "running", currentTime: 10 };
+    const tone = new Tone(() => output as unknown as AudioContext);
+    expect(tone.repeating()).toBe(false);
+    await tone.play(false);
+    expect(tone.repeating()).toBe(false);
+    await tone.play(true);
+    output.currentTime = 68.49;
+    expect(tone.repeating()).toBe(true);
+    output.currentTime = 68.5;
+    expect(tone.repeating()).toBe(false);
+    await tone.play(true);
+    output.state = "closed";
+    expect(tone.repeating()).toBe(false);
+    output.state = "running";
+    await tone.play(false);
+    expect(tone.repeating()).toBe(false);
+    await tone.play(true);
+    tone.stop();
+    expect(tone.repeating()).toBe(false);
   });
 
   it("ends the one before, and all of it when it stops", () => {

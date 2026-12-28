@@ -22,7 +22,7 @@ export type AlarmAnswer = "stop" | "snooze" | "close";
 
 export interface AlarmDeps {
   answer(answer: AlarmAnswer, revision: number): Promise<unknown>;
-  tone: { play(repeats: boolean): Promise<void> | void; stop(): void };
+  tone: { repeating(): boolean; play(repeats: boolean): Promise<void> | void; stop(): void };
   locale(): UiLocale;
   now(): Date;
 }
@@ -93,7 +93,7 @@ function alarmSound(deps: AlarmDeps) {
   return async (rings: Ring[], unread: boolean, note: HTMLElement): Promise<void> => {
     const keys = rings.map(({ id, due, at }) => JSON.stringify([id, due, at]));
     const onTime = keys.filter((_, n) => !rings[n]!.late);
-    const active = onTime.some((key) => known.has(key));
+    const active = onTime.some((key) => known.has(key)) && deps.tone.repeating();
     const repeat = onTime.some((key) => !known.has(key));
     if (unread) keys.push("unread");
     const fresh = keys.some((key) => !known.has(key));
