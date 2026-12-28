@@ -319,6 +319,12 @@ def presses(name: str, *, ticked: tuple[str, ...] | None = None) -> Change:
     return change
 
 
+def selects_existing(name: str) -> Change:
+    def change(first: Window, before: Window, now: Window) -> str:
+        return _said(before.tabs == now.tabs, "the tabs changed") or shows(name)(first, before, now)
+    return change
+
+
 BY_NAME = (
     Step("next tab", shows("Two")),
     Step("click count up", presses("Count up")),
@@ -334,11 +340,11 @@ BY_NAME = (
     Step("勾选“Rush order”", nothing, contains="本来就已勾选"),
     Step("untick the gift wrap checkbox", presses("Gift wrap", ticked=("Rush order",)), contains="not ticked any more"),
     Step("取消勾选 Gift wrap", nothing, contains="没有勾选"),
-    Step("勾选 Gift wrap", presses("Gift wrap", ticked=("Rush order", "Gift wrap")), contains="已勾选"),
-    Step("取消勾选“Gift wrap”", presses("Gift wrap", ticked=("Rush order",)), contains="已取消勾选"),
+    Step("勾选 Gift wrap", presses("Gift wrap", ticked=("Rush order", "Gift wrap")), says="“Gift wrap”已勾选。"),
+    Step("取消勾选“Gift wrap”", presses("Gift wrap", ticked=("Rush order",)), says="“Gift wrap”已取消勾选。"),
     Step("tick count up", nothing, asks_model=True),  # it is no checkbox
-    Step("go to the three tab", shows("Three")),
-    Step("切换到 Two 标签页", shows("Two")),
+    Step("go to the three tab", selects_existing("Three")),
+    Step("切换到 Two 标签页", selects_existing("Two")),
     Step("go to the two tab", nothing, contains="already showing"),
     Step("go to the four tab", nothing, asks_model=True),
 )

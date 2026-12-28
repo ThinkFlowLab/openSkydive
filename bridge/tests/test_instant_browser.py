@@ -329,8 +329,8 @@ def test_linux_without_an_accessibility_tree_must_leave_every_control_alone():
 
 
 @pytest.mark.parametrize("words,before,after,report", [
-    ("勾选 Gift wrap", ("Rush order",), ("Rush order", "Gift wrap"), "已勾选"),
-    ("取消勾选“Gift wrap”", ("Rush order", "Gift wrap"), ("Rush order",), "已取消勾选"),
+    ("勾选 Gift wrap", ("Rush order",), ("Rush order", "Gift wrap"), "“Gift wrap”已勾选。"),
+    ("取消勾选“Gift wrap”", ("Rush order", "Gift wrap"), ("Rush order",), "“Gift wrap”已取消勾选。"),
 ])
 def test_chinese_requests_must_change_the_box_once(words, before, after, report):
     step = named_case(words)
@@ -339,3 +339,18 @@ def test_chinese_requests_must_change_the_box_once(words, before, after, report)
     assert faults(step, START, old, seen(old, said=report))
     assert not faults(step, START, old, seen(changed, said=report))
     assert faults(step, START, old, seen(changed, model_calls=1, said=report))
+
+
+def test_changed_checkbox_cannot_report_that_it_was_already_checked() -> None:
+    step = named_case("勾选 Gift wrap")
+    old = now(ticked=("Rush order",))
+    changed = now(ticked=("Rush order", "Gift wrap"), pressed=("Gift wrap",))
+    assert faults(step, START, old, seen(changed, said="“Gift wrap”本来就已勾选，没有按下任何东西。"))
+
+
+@pytest.mark.parametrize("words,title", [("go to the three tab", "Three"), ("切换到 Two 标签页", "Two")])
+def test_named_switch_keeps_the_same_tabs(words: str, title: str) -> None:
+    step = named_case(words)
+    switched = now(name=title)
+    assert not faults(step, START, START, seen(switched))
+    assert faults(step, START, START, seen(replace(switched, tabs=("a", "b", "replacement"))))
