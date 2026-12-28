@@ -378,6 +378,10 @@ Say `put it back` or `把窗口放回原位` to undo the last move. This works w
 where the move left it and the screens are unchanged. Otherwise the model gets the request.
 If the app keeps a size of its own, openSkydive says that the move failed.
 
+On Windows, say `next window` or `下一个窗口` to bring the window behind the one in front forward, as Alt+Tab does once.
+The model gets the request when that window is minimized or waits for a dialog, or when a window is kept on top of the others.
+`Full screen` also goes to the model on Windows. Each app has its own way to fill the whole screen.
+
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
 The local command asks before closing the app's only window. It checks the app and window again
 after confirmation. If the app asks whether to save changes, answer that question yourself.
