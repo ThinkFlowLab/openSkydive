@@ -128,3 +128,12 @@ def test_wait_for_explorer_to_replace_the_previous_selection(monkeypatch) -> Non
     monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 0.1, 0.2])))
     assert explorer_selection.show(app, IMAGE, lambda _: True)
     view.SelectItem.assert_called_once()
+
+
+def test_navigation_during_selection_cannot_confirm_the_previous_view() -> None:
+    view = view_for(IMAGE)
+    app = MagicMock()
+    app.Windows.return_value = [MagicMock(FullName="explorer.exe", Document=view)]
+    view.SelectItem.side_effect = lambda item, flags: setattr(view.Folder.Self, "Path", "another")
+    assert not explorer_selection.show(app, IMAGE, lambda _: True)
+    view.SelectedItems.assert_not_called()
