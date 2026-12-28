@@ -28,8 +28,8 @@ def _explorer() -> tuple[int, Path] | None:
 
 
 def _safe_file(info: os.stat_result) -> bool:
-    flags = getattr(info, "st_file_attributes", 0)
-    return (stat.S_ISREG(info.st_mode) and not flags & windows_folders.SKIP_ATTRIBUTES
+    flags = getattr(info, "st_file_attributes", None)
+    return (stat.S_ISREG(info.st_mode) and not (flags and flags & windows_folders.SKIP_ATTRIBUTES)
             and info.st_nlink == 1 and info.st_size <= MAX_BYTES)
 
 
@@ -43,7 +43,7 @@ def _read(item: Path, original: os.stat_result, allowed: Callable[[], bool]) -> 
     with item.open("rb") as stream:
         if not _same(original, os.fstat(stream.fileno())):
             return None
-        data = stream.read(MAX_BYTES + 1)
+        data = stream.read(original.st_size)
     return data if len(data) == original.st_size else None
 
 

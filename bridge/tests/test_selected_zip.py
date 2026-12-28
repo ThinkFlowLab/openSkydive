@@ -1,3 +1,6 @@
+import json
+import os
+import subprocess
 from pathlib import Path
 from unittest.mock import Mock
 from zipfile import ZipFile
@@ -111,7 +114,7 @@ def test_only_the_active_explorer_selection_is_eligible(chosen: Path, kind: str)
     view.Document.Folder.Self.Path = str(chosen.parent if kind != "folder" else chosen.parent.parent)
     selected = view.Document.SelectedItems.return_value
     selected.Count = 2 if kind == "multiple" else 1
-    selected.Item.return_value.Path = str(chosen)
+    selected.Item.side_effect = lambda index: [Mock(Path=str(chosen))][index]
     app = Mock()
     app.Windows.return_value = [view, view] if kind == "tabs" else [view]
     active = Mock(side_effect=[14, 15 if kind == "changed" else 14])
@@ -120,11 +123,12 @@ def test_only_the_active_explorer_selection_is_eligible(chosen: Path, kind: str)
 
 def test_windows_reads_the_selection_again_before_publishing(chosen: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(archive.windows_folders, "downloads", lambda: chosen.parent)
-    lookup = Mock(return_value=archive.json.dumps([42, str(chosen)]).encode())
-    monkeypatch.setattr(archive.subprocess, "check_output", lookup)
+    lookup = Mock(return_value=json.dumps([42, str(chosen)]).encode())
+    monkeypatch.setattr(subprocess, "check_output", lookup)
     command = archive.for_platform("win32")
     assert command and command("downloads", lambda: True)
     assert lookup.call_count == 2 and lookup.call_args.args[0][-1] == "--selected"
+    assert lookup.call_args.kwargs["timeout"] == 1
     assert archive.for_platform("linux") is None
 
 
@@ -135,3 +139,47 @@ async def test_an_ambiguous_request_falls_back_without_reading_selection(chosen:
     app.session.use_zip(operation)
     await app.says("zip the selected file")
     assert not operation.called and len(app.planner.queries) == 1
+
+
+def test_exact_limit_and_extensionless_file(chosen: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(archive, "MAX_BYTES", chosen.stat().st_size)
+    item = chosen.rename(chosen.with_suffix(""))
+    assert archive.archiver(item.parent, lambda: (15, item))("", lambda: True)
+    with ZipFile(item.with_suffix(".zip")) as zipped:
+        assert zipped.read(item.name) == b"example"
+
+
+@pytest.mark.parametrize("kind", ["home", "redirect", "outside"])
+def test_a_redirected_or_misconfigured_downloads_directory_is_refused(chosen: Path, kind: str) -> None:
+    folder = Path.home()
+    if kind == "redirect":
+        folder = folder / "elsewhere"
+        folder.symlink_to(chosen.parent, target_is_directory=True)
+    if kind == "outside":
+        folder = folder.parent
+    assert not archive.archiver(folder, lambda: (15, folder / chosen.name))("", lambda: True)
+
+
+@pytest.mark.parametrize("change", ["process", "same-bytes", "time"])
+def test_selection_or_content_changed_before_publish(chosen: Path, change: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = chosen.stat()
+    reads = 0
+
+    def select(*args, **kwargs) -> bytes:
+        nonlocal reads
+        reads += 1
+        if reads > 1:
+            if change == "same-bytes":
+                original = chosen.rename(chosen.with_suffix(".bak"))
+                chosen.write_bytes(original.read_bytes())
+                os.utime(chosen, ns=(before.st_atime_ns, before.st_mtime_ns))
+            elif change == "time":
+                os.utime(chosen, ns=(before.st_atime_ns, before.st_mtime_ns - 1_000_000_000))
+        window = 55 if change == "process" and reads > 1 else 42
+        return json.dumps([window, str(chosen)]).encode()
+
+    monkeypatch.setattr(subprocess, "check_output", select)
+    monkeypatch.setattr(archive.windows_folders, "downloads", lambda: chosen.parent)
+    command = archive.for_platform("win32")
+    assert command and not command("downloads", lambda: True)
+    assert not chosen.with_suffix(".zip").exists()
