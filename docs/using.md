@@ -467,7 +467,7 @@ On Linux, instant browser commands require X11 and a window title the driver can
 After you type a command, the bar requests focus for the last active window on this workspace. The window must still be visible and belong to the same process.
 The model receives the request in Private mode or when openSkydive cannot identify the active window. Background mode asks before sending the keys.
 
-Use `scroll left`, `scroll right`, `向左滚动` or `向右滚动` on a wide page. Each request sends one horizontal wheel turn on Windows and macOS.
+Use `scroll left`, `scroll right`, `向左滚动` or `向右滚动` on a wide page. Each request turns the wheel sideways once: by one page on Windows, by a quarter of a page on macOS.
 
 For a single scroll on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. For a vertical scroll, openSkydive tries the middle once if the page stays still. It skips that turn when it detects a focused number field. A wheel turn could change its value.
 openSkydive compares pictures of the window on your computer to check for movement. A playing video can look like scrolling.

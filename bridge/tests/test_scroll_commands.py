@@ -204,26 +204,28 @@ async def test_without_one_window_and_its_picture_no_wheel_turns(monkeypatch, ch
     ('Window 1: "Docs - Google Chrome"; window=1\nWindow 0, App: "Chrome"; window=0', None),
     ('Window 1: "Mail" (current); window=1', None), ('0 text Docs - Google Chrome window=3', None), ("", None),
 ])
-async def test_private_mode_turns_the_wheel_in_the_shared_app_only(monkeypatch, headers, window):
+@pytest.mark.parametrize("words, code", (("scroll down", "done.scrollDown"), ("scroll left", "done.scrollLeft")))
+async def test_private_mode_turns_the_wheel_in_the_shared_app_only(monkeypatch, headers, window, words, code):
     class Shared(Browser):
         def read(self, *, view, window=None):
             return SimpleNamespace(text=headers) if view == "tree" else super().read(view=view, window=window)
     browser = Shared()
     target = replace(CHROME, title="文档 - Google Chrome") if "文档" in headers else CHROME
-    for words in ("close this tab", "zoom in", "next tab"):
-        step = build_step(match(words), target=target, scope=OneApp(CHROME.app), platform="darwin")
-        await Desktop(browser).call(words, step.code)
+    for other in ("close this tab", "zoom in", "next tab"):
+        step = build_step(match(other), target=target, scope=OneApp(CHROME.app), platform="darwin")
+        await Desktop(browser).call(other, step.code)
     assert browser.pressed == (["cmd+w", "cmd+=", "ctrl+tab"] if window is not None else [])
     said = Conversation(monkeypatch, "darwin", Desktop(browser), scope=OneApp("Google Chrome"), instant_target=lambda: target)
     for _ in range(2):
-        done = await said.say("scroll down")
+        done = await said.say(words)
     assert [turn[-1] for turn in browser.scrolled] == ([] if window is None else [window] * 2)
-    assert done.fields["summary"].code == ("done.ambiguous" if window is None else "done.scrollDown")
+    assert done.fields["summary"].code == ("done.ambiguous" if window is None else code)
     assert set(browser.apps) == {"Google Chrome"} and browser.lists == 0
     await said.session.close()
 
 
-async def test_a_stop_between_the_look_and_the_turn_leaves_the_page_alone(monkeypatch):
+@pytest.mark.parametrize("words", ("scroll down", "scroll left"))
+async def test_a_stop_between_the_look_and_the_turn_leaves_the_page_alone(monkeypatch, words):
     class Stopping(Desktop):
         async def call(self, title: str, code: str, *, real_keys: str | None = None) -> dict:
             result = await super().call(title, code, real_keys=real_keys)
@@ -232,7 +234,7 @@ async def test_a_stop_between_the_look_and_the_turn_leaves_the_page_alone(monkey
 
     browser = Browser()
     said = Conversation(monkeypatch, "darwin", Stopping(browser))
-    await said.session.handle(Command("start", {"task": "t", "text": "scroll down", "mode": "act"}))
+    await said.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
     await _wait_for(said.events, "stopped")
     assert browser.scrolled == [] and browser.pictures == 1
     await said.session.close()
@@ -294,7 +296,8 @@ async def test_a_turn_without_a_picture_after_it_is_told_as_unsure(monkeypatch):
     await said.session.close()
 
 
-async def test_a_pause_between_the_look_and_the_turn_waits_with_the_turn(monkeypatch):
+@pytest.mark.parametrize("words", ("scroll down", "scroll left"))
+async def test_a_pause_between_the_look_and_the_turn_waits_with_the_turn(monkeypatch, words):
     class Pausing(Desktop):
         async def call(self, title: str, code: str, *, real_keys: str | None = None) -> dict:
             result = await super().call(title, code, real_keys=real_keys)
@@ -304,7 +307,7 @@ async def test_a_pause_between_the_look_and_the_turn_waits_with_the_turn(monkeyp
 
     browser = Browser()
     said = Conversation(monkeypatch, "darwin", Pausing(browser))
-    await said.session.handle(Command("start", {"task": "t", "text": "scroll down", "mode": "act"}))
+    await said.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
     await _wait_for(said.events, "paused")
     await asyncio.sleep(0.05)
     assert browser.scrolled == []
@@ -320,6 +323,7 @@ async def test_a_pause_between_the_look_and_the_turn_waits_with_the_turn(monkeyp
     ("scroll down a little", "guide", "Turn the mouse wheel or use the trackpad to scroll down a little."),
     ("向下滚动", "guide", "用鼠标滚轮或触控板可向下滚动。"),
     ("scroll up", "dry", "Dry run: Scroll up (nothing clicked or pressed)."),
+    ("scroll left", "dry", "Dry run: Scroll left (nothing clicked or pressed)."),
 ))
 @pytest.mark.parametrize("platform", ("darwin", "win32"))
 async def test_what_the_person_reads_of_a_turn_of_the_wheel(monkeypatch, platform, words, mode, told):
