@@ -9,6 +9,7 @@ from typing import Protocol
 import pytest
 
 from openskydive_bridge import driver_patches, explorer_selection
+from openskydive_bridge.agent_port import Authorize
 from openskydive_bridge.computer_media import settled
 from openskydive_bridge.foreground import WindowsFront
 from openskydive_bridge.open_first import only_answer
@@ -36,6 +37,12 @@ class Folders:
         return SimpleNamespace(success=not reply.isError, data={"content": text}, error=text if reply.isError else None)
 
 
+def first_request(asked: list[tuple[str, str]], words: str) -> Authorize:
+    check = authorizing(asked, words=words)
+    check.first_task = True
+    return check
+
+
 def front_folder(folder: Path) -> bool:
     active = WindowsFront().identity()
     windows = explorer_selection._find(Dispatch("Shell.Application"), str(folder))
@@ -56,8 +63,8 @@ async def test_windows_places() -> None:
             assert not front_folder(path)
             sent, asked = [], []
             agent = agent_with(Folders(desktop._connected()), sent)
-            answer = await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
-            assert not sent and len(asked) == 1
+            answer = await agent.run(act(words), "c", lambda kind, data: None, first_request(asked, words))
+            assert (len(sent), len(asked)) == (0, 1)
             assert answer.startswith(only_answer("place:" + folder.lower(), words)), answer
             assert settled(lambda: front_folder(path))
             print("Verified Explorer path and zero planner calls for", words)

@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from openskydive_bridge.open_first import typed
 from tests import live_windows_places as trial
 
 
@@ -34,3 +35,13 @@ def test_check_foreground_handle_not_process_id(monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setattr(trial, "Dispatch", lambda name: None, raising=False)
     monkeypatch.setattr(trial.explorer_selection, "_find", lambda shell, path: [SimpleNamespace(HWND=h) for h in handles])
     assert trial.front_folder(tmp_path) is expected
+
+
+@pytest.mark.asyncio
+async def test_documents_starts_a_fresh_conversation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(trial.driver_patches, "offers_places", lambda: True)
+    words = "打开文档文件夹"
+    check = trial.first_request([], words)
+    hint = typed(check.asked_for, check.first_task)
+    assert hint and hint.app == "place:documents"
+    assert typed(words, False).app != hint.app
