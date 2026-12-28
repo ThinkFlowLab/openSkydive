@@ -1,5 +1,6 @@
 """Check the alarm trial with a simulated window before using the X server."""
 
+import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -23,11 +24,15 @@ def test_wait_for_the_button_strip() -> None:
     x = desktop()
     assert alarm.alarm_window(x) == 11
     with patch.object(alarm.ImageGrab, "grab") as grab:
-        grab.return_value = Image.new("L", (340, 1))
+        grab.return_value = Image.new("L", (340, 1), color=200)
         assert alarm.buttons(x) is None
         grab.return_value.paste(201, (120, 0, 140, 1))
         assert alarm.buttons(x) == (11, 228, 327)
         grab.assert_called_with((100, 327, 440, 328), xdisplay="")
+        x.attrs.return_value = (True, 340, 149, 100, 200)
+        assert alarm.buttons(x) is None
+        x.attrs.return_value = (True, 340, 150, 100, 200)
+        assert alarm.buttons(x) == (11, 228, 321)
         x.attrs.return_value = (False, 340, 156, 100, 200)
         assert alarm.buttons(x) is None
 
@@ -35,8 +40,11 @@ def test_wait_for_the_button_strip() -> None:
 @pytest.mark.parametrize("snooze,left", [(True, 395), (False, 228)])
 def test_click_only_inside_the_visible_alarm(snooze: bool, left: int) -> None:
     x = desktop()
-    with patch.object(alarm, "wait_for", side_effect=[(11, 228, 327), True]), patch.object(alarm.subprocess, "run") as run:
-        alarm.press(x, snooze)
+    with patch.object(alarm, "buttons", return_value=(11, 228, 327)), patch.object(alarm.subprocess, "run") as run:
+        x.name.return_value = "other window"
+        with patch.object(alarm, "STARTS_S", 0.1):
+            alarm.press(x, snooze)
+        x.subtree.assert_any_call(11)
         x.move.assert_called_once_with(left, 327)
         run.assert_called_once_with(["xdotool", "click", "1"], check=True, timeout=5)
     x.subtree.return_value = {12}
@@ -61,3 +69,32 @@ def test_trial_checks_the_snoozed_deadline_and_deletion(tmp_path: Path) -> None:
 
     with patch.object(alarm, "press", side_effect=press), patch.object(alarm.time, "time", return_value=1000):
         alarm.check(Mock(), tmp_path)
+
+
+@pytest.mark.parametrize("due,text", [(1539, "test reminder"), (1542, "test reminder"), (1540, "wrong note")])
+def test_trial_rejects_a_wrong_snooze(tmp_path: Path, due: int, text: str) -> None:
+    path = tmp_path / "timers.json"
+
+    def change(x: Mock, snooze: bool) -> None:
+        schedule = load(path)
+        schedule.timers[0] = schedule.timers[0].model_copy(update={"due": due, "text": text})
+        path.write_text(schedule.model_dump_json(exclude_none=True))
+
+    with patch.object(alarm, "press", side_effect=change), patch.object(alarm.time, "time", return_value=1000):
+        with pytest.raises(AssertionError):
+            alarm.check(Mock(), tmp_path)
+        assert load(path).timers[0].due == due
+
+
+def test_trial_requires_an_app_and_log_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    logs = tmp_path / "app" / "logs"
+    with patch.object(alarm, "require_test_display"), patch.object(alarm.ring, "X"), patch.object(alarm, "check"):
+        for args in [["--app", "demo"], ["--out", str(logs)]]:
+            monkeypatch.setattr(sys, "argv", ["alarm", *args])
+            with pytest.raises(SystemExit) as missing:
+                alarm.main()
+            assert missing.value.code == 2
+        monkeypatch.setattr(sys, "argv", ["alarm", "--app", "demo", "--out", str(logs)])
+        alarm.main()
+        assert logs.is_dir()
+        alarm.main()

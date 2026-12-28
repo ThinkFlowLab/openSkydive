@@ -2128,6 +2128,12 @@ fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn build_desktop(app: &AppHandle, timers: PathBuf) -> tauri::Result<()> {
+    build_overlay_windows(app)?;
+    crate::alarm_window::start(app, timers)?;
+    build_tray(app)
+}
+
 fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     let bar = WebviewWindowBuilder::new(app, BAR, WebviewUrl::App("index.html?view=bar".into()))
         .title("openSkydive")
@@ -2998,9 +3004,7 @@ pub fn run() {
                     .unwrap_or(data.join("mcp.json")),
                 marks: Mutex::new(Marks::default()),
             });
-            build_overlay_windows(&handle)?;
-            crate::alarm_window::start(&handle, timers)?;
-            build_tray(&handle)?;
+            build_desktop(&handle, timers)?;
             let settings = handle.state::<Core>().store.load();
             bind_shortcuts(&handle, &settings);
             set_remote(&handle, settings.mcp_enabled);
