@@ -292,7 +292,8 @@ async function startAlarm(): Promise<void> {
         listening = true;
       }
       const current = (await tauriShell.invoke("ringing")) as Ringing;
-      if (attempt === latest) root.querySelector(".alarm-retry")?.remove();
+      if (attempt !== latest) return;
+      root.querySelector(".alarm-retry")?.remove();
       show(current);
     } catch (error) {
       console.error("Could not read the alarm window", error);

@@ -103,3 +103,27 @@ it("retries listener registration before it reads the first reminder", async () 
   await expect.poll(() => document.querySelector(".alarm-name")?.textContent).toBe("Timer");
   expect(shell.listen.mock.calls.map(([name]) => name)).toEqual(["settings-changed", "ringing", "ringing"]);
 });
+
+it("keeps Retry when an old snapshot arrives after a newer read fails", async () => {
+  window.history.replaceState(null, "", "/?view=alarm");
+  document.body.innerHTML = '<div id="root"></div>';
+  const listeners = new Map<string, (payload: unknown) => void>();
+  shell.listen.mockImplementation(async (event, callback) => { listeners.set(event, callback); });
+  let finish!: (value: unknown) => void;
+  const initial = new Promise((resolve) => { finish = resolve; });
+  shell.invoke.mockResolvedValueOnce({ uiLanguage: "en" })
+    .mockReturnValueOnce(initial)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ revision: 1, rings: [{ id: "a", kind: "timer", due: 1000, late: true, text: "" }], unread: null });
+  await import("../src/main");
+  await expect.poll(() => shell.invoke.mock.calls.length).toBe(2);
+  await listeners.get("ringing")?.(null);
+  const retry = document.querySelector<HTMLButtonElement>(".alarm-retry");
+  expect(retry).not.toBeNull();
+  finish({ revision: 0, rings: [], unread: null });
+  await initial;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(retry?.isConnected).toBe(true);
+  retry?.click();
+  await expect.poll(() => document.querySelector(".alarm-name")?.textContent).toBe("Timer");
+});
