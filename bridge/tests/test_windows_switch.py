@@ -194,3 +194,11 @@ def test_permission_expires_during_helper_setup(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(foreground.subprocess, "Popen", launch)
     foreground.ask_a_new_process(33, 99, lambda: granted)
     launch.assert_not_called()
+
+
+def test_a_cancelled_restore_reports_failure(desktop: Desktop) -> None:
+    view = foreground.app_shower("win32")
+    assert isinstance(view, foreground.WindowsShow)
+    granted = iter([True, False])
+    assert not view.bring(33, lambda: next(granted))
+    assert not desktop.calls
