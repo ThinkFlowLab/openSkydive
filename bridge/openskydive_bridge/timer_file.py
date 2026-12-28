@@ -1,31 +1,26 @@
 """Local schedules shared with the desktop alarm window."""
 
-import json
 import math
-import os
-import tempfile
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Literal, Self
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import kept_file
 from .commands.timers import Request
+from .kept_file import Unreadable
 from .voice_models import _hold
 
 CAPACITY = 20
-MAX_BYTES = 65536
 SNOOZE_SECONDS = 540
 STAMP = "%Y-%m-%dT%H:%M"
 Allowed = Callable[[], bool]
-
-
-class Unreadable(Exception):
-    """The schedule cannot be changed without risking existing entries."""
 
 
 class Entry(BaseModel):
@@ -86,25 +81,13 @@ class Result(BaseModel):
     deadlines: tuple[Deadline, ...] = ()
 
 
-def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    record = dict(pairs)
-    if len(record) != len(pairs):
-        raise Unreadable("duplicate schedule key")
-    return record
-
-
 def load(path: Path) -> Schedule:
-    try:
-        with path.open("rb") as stream:
-            raw = stream.read(MAX_BYTES + 1)
-    except FileNotFoundError:
+    record = kept_file.read(path)
+    if record is None:
         return Schedule(version=1, timers=[])
-    if len(raw) > MAX_BYTES:
-        raise Unreadable("schedule exceeds size limit")
     try:
-        record = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
         return Schedule.model_validate(record)
-    except (ValueError, RecursionError):
+    except ValueError:
         raise Unreadable("unrecognized schedule") from None
 
 
@@ -137,17 +120,7 @@ def _save(path: Path, schedule: Schedule, allowed: Allowed) -> None:
     if not schedule.timers:
         path.unlink()
         return
-    file = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".timers-", delete=False)
-    staged = Path(file.name)
-    try:
-        with file:
-            file.write(schedule.model_dump_json(exclude_none=True).encode())
-            file.flush()
-            os.fsync(file.fileno())
-        _check(allowed)
-        os.replace(staged, path)
-    finally:
-        staged.unlink(missing_ok=True)
+    kept_file.replace(path, schedule.model_dump_json(exclude_none=True), partial(_check, allowed))
 
 
 def _new(request: Request, now: datetime) -> Entry:

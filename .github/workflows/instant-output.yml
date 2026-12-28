@@ -30,6 +30,7 @@ on:
       - bridge/tests/live_timers.py
       - bridge/openskydive_bridge/commands/timers.py
       - bridge/openskydive_bridge/timer_file.py
+      - bridge/openskydive_bridge/kept_file.py
       - bridge/openskydive_bridge/timer_agent.py
       - bridge/tests/test_output_fixture.py
       - bridge/tests/test_sound.py

@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from openskydive_bridge import timer_file
+from openskydive_bridge import kept_file, timer_file
 from openskydive_bridge.commands.timers import Request, parse
 
 NOW = datetime(2026, 12, 27, 21, 0)
@@ -98,7 +98,7 @@ def test_failure_does_not_replace_existing_records_or_leave_a_partial_copy(tmp_p
     path = tmp_path / "timers.json"
     run(path, "timer for ten minutes")
     original = path.read_bytes()
-    monkeypatch.setattr(timer_file.os, "replace", Mock(side_effect=PermissionError))
+    monkeypatch.setattr(kept_file.os, "replace", Mock(side_effect=PermissionError))
     with pytest.raises(PermissionError):
         run(path, "remind me in 10 minutes to " + NOTE)
     assert path.read_bytes() == original
