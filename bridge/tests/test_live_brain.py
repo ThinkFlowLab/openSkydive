@@ -5263,13 +5263,13 @@ def test_a_hidden_row_or_tab_is_still_listed():
 
 @pytest.mark.parametrize("actions", ["按下", '按下 [name: "AXPress"]', '"AXPress"', "Clicks the panel", 'Click ancestor [name: "click ancestor"], Go',
                                      "doDefault, showContextMenu", "Press", "Invoke", "open", "select", "check",
-                                     "activate", "toggle", "switch", "jump", "edit", "expand"])
+                                     "activate", "toggle", "switch", "jump", "edit", "expand", '"click", "showContextMenu"'])
 def test_an_unnamed_element_with_any_action_that_uses_it_keeps_its_number(actions):
     tree = f"Tree: full\n0 window Draw\n\t12 container, Secondary Actions: {actions}"
     assert live_brain.slim(tree).splitlines()[2:] == ["\t12 container"]
 
 
-@pytest.mark.parametrize("actions", ["<unavailable>", "clickAncestor, showContextMenu", 'Click ancestor [name: "click ancestor"]',
+@pytest.mark.parametrize("actions", ["<unavailable>", "clickAncestor, showContextMenu", '"showContextMenu"', '"clickAncestor", "showContextMenu"', 'Click ancestor [name: "click ancestor"]',
                                      'Sets the focus [name: "SetFocus"]', '按页向下滚动 [name: "AXScrollDownByPage"], 显示菜单 [name: "AXShowMenu"]'])
 def test_an_unnamed_element_whose_actions_do_nothing_of_its_own_is_left_out(actions):
     assert _slimmed(f"\t12 container, Secondary Actions: {actions}", "\t13 button Go") == ["\t13 button Go"]
@@ -5374,6 +5374,8 @@ def test_items_under_a_heading_with_their_role_are_kept_whatever_their_names():
 @pytest.mark.parametrize("line, shown", [
     ('button Save, Secondary Actions: "Press, then release" [name: "click"]', "button Save"),
     ('button Save, Secondary Actions: "Press, then release"', "button Save"),
+    ('link News, Secondary Actions: "doDefault", "showContextMenu" [138 container Value: 5, Secondary Actions: "doDefault", "showContextMenu"]',
+     "link News [138 container Value: 5]"),
     ('button Save, Secondary Actions: Hold, "Press > release" [name: "press"], Value: 5', "button Save, Value: 5"),
     ('button Save, Secondary Actions: "Say \\"a, b\\"", expand  7 link "Read, more"', 'button Save  7 link "Read, more"'),
     ('button Save, Secondary Actions: "Press, hold" (unavailable)', "button Save"),

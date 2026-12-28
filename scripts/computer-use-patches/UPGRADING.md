@@ -32,7 +32,9 @@ Right after a release, so that the new driver has the longest time on `main` bef
    2026-12-28 `develop` had two routes that ran a shortcut's command from a closed or an open menu, and it accepted
    a key for an app with one window when Windows reported no focus. Patch 0088 switches all three off.
 8. Check what openSkydive reads from the driver's output: the bridge parses read results and captions as text
-   (`point_check.parse`, `window_frames`, `app_selector`, `tree_lines`).
+   (`point_check.parse`, `window_frames`, `app_selector`, `tree_lines`, `controls`, `live_brain.slim`). Read one page with the
+   old and the new driver and compare the two texts. On 2026-12-28 the Linux driver had begun to write action names in quotes,
+   and a link was no longer opened by its own action. The tests passed, because their examples still had the old text.
 9. Replay the [desktop demos](../../qa/demo/README.md). They compare the model's input word for word, so a new tool
    description stops them. First replay them on `main` in the same environment, then compare the first request that
    differs, then record all five again. Replay each new recording eight times: on 2026-12-28 a reply that searched the
