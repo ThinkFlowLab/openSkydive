@@ -165,13 +165,15 @@ impl TimersFile {
             .read(true)
             .write(true)
             .open(self.path.with_extension("lock"))?;
-        while Instant::now() < until {
+        while !until.saturating_duration_since(Instant::now()).is_zero() {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
                 Err(TryLockError::Error(error)) => return Err(error),
-                Err(TryLockError::WouldBlock) => {
-                    std::thread::sleep((until - Instant::now()).min(Duration::from_millis(20)))
-                }
+                Err(TryLockError::WouldBlock) => std::thread::sleep(
+                    until
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(20)),
+                ),
             }
         }
         Err(io::ErrorKind::TimedOut.into())
@@ -189,9 +191,13 @@ impl TimersFile {
             timers,
         };
         contents.validate()?;
+        self.replace(&contents)
+    }
+
+    fn replace(&self, contents: &Contents) -> io::Result<()> {
         let parent = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         let mut next = tempfile::Builder::new().prefix(".timers-").tempfile_in(parent)?;
-        serde_json::to_writer(&mut next, &contents)?;
+        serde_json::to_writer(&mut next, contents)?;
         next.as_file().sync_all()?;
         next.persist(&self.path)?;
         Ok(())
@@ -351,5 +357,33 @@ mod tests {
         )
         .unwrap();
         assert!(file.load().is_err());
+    }
+
+    #[test]
+    fn exact_record_and_byte_limits_round_trip() {
+        let (_dir, file) = file();
+        let mut first = timer(&"a".repeat(64), When::Due(0));
+        first.text = "提".repeat(160);
+        let entries = vec![first, timer("b", When::At("0001-01-01T00:00".into()))];
+        file.save(entries.clone()).unwrap();
+        let mut input = fs::read(file.path()).unwrap();
+        input.resize(65536, b' ');
+        fs::write(file.path(), input).unwrap();
+        assert_eq!(file.load().unwrap(), entries);
+        assert!(file
+            .change(|items| items[1].when = When::At("0000-01-01T00:00".into()))
+            .is_err());
+        assert_eq!(file.load().unwrap(), entries);
+    }
+
+    #[test]
+    fn taking_the_lock_preserves_its_contents() {
+        let (_dir, file) = file();
+        let path = file.path().with_extension("lock");
+        fs::write(&path, "x").unwrap();
+        let mut lock = file.lock().unwrap();
+        let mut found = String::new();
+        lock.read_to_string(&mut found).unwrap();
+        assert_eq!(found, "x");
     }
 }
