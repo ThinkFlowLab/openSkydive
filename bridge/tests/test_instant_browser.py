@@ -13,6 +13,7 @@ from instant_commands import (  # noqa: E402
 )
 
 from openskydive_bridge import commands, weather  # noqa: E402
+from openskydive_bridge.commands.again import asks_again  # noqa: E402
 from openskydive_bridge.instant import match  # noqa: E402
 
 PAGE = Tab("One", width=1000, scroll=500, bottom=4000, loaded=1.0, text="abc", values="5,50", view=600)
@@ -187,7 +188,10 @@ def test_the_linux_run_checks_the_model_fallback_and_a_single_window(platform: s
         return
     assert [step.words for step in steps if step.alone] == ["tab one", "tab 2", "find on this page"]
     assert [step.words for step in steps if not step.alone] == [step.words for step in (*STEPS[:-1], *SIDEWAYS)]
-    for step in steps:
+    for before, step in zip((None, *steps), steps):
+        if asks_again(step.words):
+            assert before is not None and step.asks_model == before.asks_model
+            continue
         intent = match(step.words)
         local_question = commands.question(step.words.casefold()) is not None or weather.asked(step.words) is not None
         assert step.asks_model == (not local_question if intent is None else intent.action.startswith("scroll_"))

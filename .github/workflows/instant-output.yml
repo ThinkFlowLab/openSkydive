@@ -28,6 +28,12 @@ on:
       - bridge/tests/test_settings_commands.py
       - bridge/tests/test_computer_output.py
       - bridge/tests/live_timers.py
+      - bridge/tests/live_routines.py
+      - bridge/openskydive_bridge/commands/again.py
+      - bridge/openskydive_bridge/commands/routines.py
+      - bridge/openskydive_bridge/routine_agent.py
+      - bridge/openskydive_bridge/routine_file.py
+      - bridge/openskydive_bridge/routine_run.py
       - bridge/openskydive_bridge/commands/timers.py
       - bridge/openskydive_bridge/timer_file.py
       - bridge/openskydive_bridge/kept_file.py
@@ -178,12 +184,19 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq pulseaudio pulseaudio-utils
+          sudo apt-get install -y -qq pulseaudio pulseaudio-utils xdg-user-dirs
+          mkdir -p "$HOME/Downloads"
+          xdg-user-dirs-update --set DOWNLOAD "$HOME/Downloads"
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=fixture
           pactl set-default-sink fixture
       - name: Check seven schedule commands in English and Chinese
         run: python -m pytest -q -s tests/live_timers.py
+      - name: Check a routine of three steps and "again" in English and Chinese
+        run: python -m pytest -q -s tests/live_routines.py
+        env:
+          OSD_OUTPUT_TEST_RUNNER: ${{ runner.environment }}
+          PYTHONUTF8: "1"
       - name: Check both weather languages with a simulated HTTP response
         run: python -m pytest -q tests/test_weather.py
       - run: python -m pytest -q -s tests/live_output.py tests/live_settings.py

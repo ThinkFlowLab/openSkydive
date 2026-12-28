@@ -181,6 +181,7 @@ STEPS = (
     Step("下一个标签页", shows("Three")),
     Step("go to the next tab", shows("One")),
     Step("上一个标签页", shows("Three")),
+    Step("do it again", shows("Two")),
     Step("tab 2", shows("Two")),
     Step("切换到第一个标签页", shows("One")),
     Step("go to the last tab", shows("Three")),
@@ -193,7 +194,9 @@ STEPS = (
     Step("恢复默认大小", zooms("base"), opens_a_bubble=True),
     Step("scroll down", scrolls("down")),
     Step("scroll down a little", scrolls("down")),
+    Step("again", scrolls("down")),
     Step("往上一点", scrolls("up")),
+    Step("再来一次", scrolls("up")),
     Step("scroll up", scrolls("up")),
     Step("滚动到底部", scrolls("bottom")),
     Step("scroll to the top", scrolls("top")),
@@ -232,6 +235,8 @@ STEPS = (
     Step("撤销", text("abcabc")),
     Step("open a new tab", tabs(+1, "New Tab")),
     Step("close this tab", tabs(-1, "Three"), asks=True),
+    Step("one more time", tabs(-1, "Two"), asks=True),
+    Step("重新打开标签页", tabs(+1, "Three")),
     Step("scroll down", scrolls("down")),
     Step("关闭标签页", tabs(-1, "Two"), asks=True),
     Step("reopen the closed tab", tabs(+1, "Three")),
@@ -289,7 +294,7 @@ def scrolling(platform: str) -> tuple[Step, ...]:
 def steps_for(platform: str) -> tuple[Step, ...]:
     if platform != "linux":
         return (*scrolling(platform), *STEPS)
-    wheel = {"keep scrolling", "继续向上滚动", "scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top"}
+    wheel = {"keep scrolling", "继续向上滚动", "scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top", "again", "再来一次"}
     steps = [replace(step, change=nothing, asks_model=True, continuous=None) if step.words in wheel else step for step in STEPS[:-1]]
     steps.extend(Step(step.words, nothing, asks_model=True) for step in SIDEWAYS)
     return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
