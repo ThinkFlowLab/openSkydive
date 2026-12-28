@@ -1,7 +1,9 @@
+from types import SimpleNamespace
+
 import pytest
 
 from tests import live_typed_close as trial
-from tests.test_close_window import Desk
+from tests.test_close_window import Desk, ran
 from tests.test_typed_close import ready
 
 
@@ -30,3 +32,17 @@ async def test_only_the_named_prompt_gets_a_reply(monkeypatch: pytest.MonkeyPatc
         assert desk.closes == int(change != "different")
     finally:
         await told.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["closed", "still_open", "incomplete", "error"])
+async def test_empty_list_proof_with_a_driver_notice(change: str) -> None:
+    async def call(title: str, code: str) -> dict:
+        catalogue = SimpleNamespace(windows=[1] if change == "still_open" else [],
+                                    stop_reasons=["limit"] if change == "incomplete" else [])
+        answer = ran(code, SimpleNamespace(list_windows=lambda app_name: catalogue))
+        answer["content"][0]["text"] = "No visible windows observed for 'Notepad'.\n" + answer["content"][0]["text"]
+        answer["isError"] = change == "error"
+        return answer
+
+    assert await trial.empty(SimpleNamespace(call=call), "Notepad") == (change == "closed")

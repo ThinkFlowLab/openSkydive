@@ -46,6 +46,12 @@ async def confirm(trial: Told, app: str, words: str) -> None:
     assert not trial.planner.queries
 
 
+async def empty(desktop: ComputerUseDesktop, app: str) -> bool:
+    code = f"""cat = computer.list_windows(app_name={app!r})
+print({close_app.MARK!r}, 'closed' if not cat.windows and not cat.stop_reasons else 'unsure')"""
+    return close_app.came_of(await desktop.call("Check the window list", code)) == close_app.CLOSED
+
+
 @pytest.mark.asyncio
 async def test_close_app() -> None:
     if not hosted(os.environ) or sys.platform not in APPS:
@@ -62,9 +68,7 @@ async def test_close_app() -> None:
         before = close_app.found_in(await desktop.call(close_app.FIND_TITLE, query))
         assert before.what == close_app.ONE and before.app.casefold() == app.casefold()
         await confirm(trial, app, words)
-        empty = f"cat = computer.list_windows(app_name={app!r})\nprint(not cat.windows and not cat.stop_reasons)"
-        after = await desktop.call("Check the window list", empty)
-        assert not after.get("isError") and [block["text"].strip() for block in after["content"]] == ["True"]
+        assert await empty(desktop, app)
         print("Verified one prompt, zero planner calls and no remaining window for", words)
     finally:
         await trial.session.close()
