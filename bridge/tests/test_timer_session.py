@@ -319,7 +319,8 @@ async def test_list_keeps_multiple_timers_in_one_group(tmp_path: Path) -> None:
     await trial.says("set a timer for ten minutes", "set a timer for two hours", "list timers")
     entries = timer_file.load(path).timers
     times = [datetime.fromtimestamp(row.due).strftime("%Y-%m-%d %H:%M:%S") for row in entries if row.due is not None]
-    assert len(times) == 2 and ", ".join(times) in trial.said[-1]
+    assert len(times) == 2
+    assert trial.said[-1] == f"Timers {times[0]}, {times[1]}. Alarms 0. Reminders 0."
     assert not trial.planner.queries
 
 
