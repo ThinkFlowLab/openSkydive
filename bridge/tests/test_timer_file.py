@@ -258,3 +258,19 @@ def test_snooze_chooses_only_a_single_due_alarm(tmp_path: Path, hour: int, statu
         assert first.due == int(now.timestamp()) + 540
     else:
         assert first == before[0]
+
+
+@pytest.mark.parametrize("words,delay", [
+    ("timer for 1 second", 1), ("两分钟后提醒我出门", 120), ("snooze the alarm", 540),
+])
+def test_relative_deadlines_never_round_down(tmp_path: Path, words: str, delay: int) -> None:
+    path = tmp_path / "timers.json"
+    now = NOW.replace(microsecond=990000)
+    request = parse(words)
+    assert request is not None
+    if request.kind == "snooze":
+        run(path, "set an alarm for 21:01")
+        now += timedelta(minutes=1)
+    result = timer_file.execute(path, request, now, lambda: True)
+    assert result.status == "ok"
+    assert timer_file.load(path).timers[0].due == int(now.timestamp()) + 1 + delay

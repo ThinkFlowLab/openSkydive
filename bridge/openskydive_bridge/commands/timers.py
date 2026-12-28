@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..voice_numbers import one_form
+from ..voice_numbers import one_form, reads_two_ways
 
 MAX_DELAY = 7 * 86400
 Operation = Literal["list", "remaining", "stop", "snooze"]
@@ -37,6 +37,8 @@ class Request(BaseModel):
 
 
 def _quantity(text: str) -> int | None:
+    if reads_two_ways(text) or re.search(r"[一二两三四五六七八九]{2}|零[百千万]|zero", text.lower()):
+        return None
     parts = one_form(text)
     if len(parts) != 1 or not parts[0].isdecimal():
         return None

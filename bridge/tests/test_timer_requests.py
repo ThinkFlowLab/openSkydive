@@ -49,6 +49,8 @@ def test_explicit_timer_operations(words: str, kind: str) -> None:
 
 
 @pytest.mark.parametrize("words", [
+    "倒计时一千零十二秒", "倒计时三四万秒", "三四万秒后提醒我去散步", "倒计时三四分钟",
+    "timer for zero hundred seconds", "remind me in zero-thousand seconds to call", "倒计时零百秒",
     "stop", "停止", "cancel", "snooze", "set a timer for 604801 seconds", "倒计时八天", "倒计时0秒",
     "set a timer for 0 seconds", "timer for one two seconds", "timer for -2 hours", "timer for 1.5 hours",
     "set a timer for 3 minutes and delete everything", "don't start a timer for one hour",

@@ -143,7 +143,7 @@ def _new(request: Request, now: datetime) -> Entry:
         return Entry(id=key, kind="alarm", at=at.strftime(STAMP))
     if request.seconds is None or request.kind not in ("timer", "reminder"):
         raise ValueError("expected a timer or reminder with a duration")
-    return Entry(id=key, kind=request.kind, due=int(now.timestamp()) + request.seconds, text=request.text)
+    return Entry(id=key, kind=request.kind, due=math.ceil(now.timestamp()) + request.seconds, text=request.text)
 
 
 def _existing(items: list[Entry], request: Request, now: datetime) -> Result:
@@ -167,7 +167,7 @@ def _snooze(items: list[Entry], now: datetime) -> Result:
     if len(due) != 1:
         return Result(status="ambiguous", count=len(items))
     item = due[0]
-    items[items.index(item)] = item.model_copy(update={"due": int(now.timestamp()) + SNOOZE_SECONDS, "at": None})
+    items[items.index(item)] = item.model_copy(update={"due": math.ceil(now.timestamp()) + SNOOZE_SECONDS, "at": None})
     return Result(status="ok", count=len(items))
 
 
