@@ -1,16 +1,19 @@
 import asyncio
 from collections.abc import Awaitable
 from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from openskydive_bridge import driver_patches
+from openskydive_bridge.arbiter import VOICE_SOFT
 from openskydive_bridge.commands import scroll
-from openskydive_bridge.instant import match
+from openskydive_bridge.instant import build_step, match
+from openskydive_bridge.instant_agent import InstantAgent
 from openskydive_bridge.protocol import Command
-from openskydive_bridge.scope import OneApp
+from openskydive_bridge.scope import EveryApp, OneApp
 from tests.test_instant import _wait_for
-from tests.test_scroll_commands import CHROME, Browser, Conversation, Desktop, EDGE, IN_THE_PAGE
+from tests.test_scroll_commands import CHROME, Browser, Conversation, Desktop, EDGE, GONE, IN_THE_PAGE
 
 
 @pytest.fixture(autouse=True)
@@ -145,10 +148,71 @@ async def test_steering_while_scrolling_with_one_shared_app(monkeypatch: pytest.
         async with asyncio.timeout(2):
             while not page.scrolled and not said.planner.queries:
                 await asyncio.sleep(0)
+        await said.session.handle(Command("private_mode", {"on": False}))
         for word in ("faster", "慢点", "stop"):
             await said.session.handle(Command("follow_up", {"task": "t", "text": word, "steer": True}))
             assert [event.fields["state"] for event in said.events if event.type == "steer"][-1] == "taken"
         await _wait_for(said.events, "done")
         assert len(page.scrolled) == 1 and not said.planner.queries
+    finally:
+        await said.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", ["stop", "pause", "none"])
+async def test_window_loss_during_first_read(monkeypatch: pytest.MonkeyPatch, interrupt: str) -> None:
+    page = Browser()
+    page.windows.clear()
+    desktop = Desktop(page)
+    started, release = asyncio.Event(), asyncio.Event()
+    real = desktop.call
+
+    async def delayed(title: str, code: str, **flags: str) -> object:
+        started.set()
+        await release.wait()
+        return await real(title, code, **flags)
+
+    monkeypatch.setattr(desktop, "call", AsyncMock(side_effect=delayed))
+    said = Conversation(monkeypatch, "darwin", desktop)
+    try:
+        await said.session.handle(Command("start", {"task": "t", "text": "keep scrolling", "mode": "act"}))
+        await asyncio.wait_for(started.wait(), 2)
+        if interrupt == "stop":
+            await said.session.handle(Command("follow_up", {"task": "t", "text": "stop", "steer": True}))
+            assert (await _wait_for(said.events, "steer")).fields["state"] == "taken"
+        if interrupt == "pause":
+            for action in ("pause", "resume"):
+                await said.session.handle(Command(action, {"task": "t"}))
+        release.set()
+        await _wait_for(said.events, "done", "failed")
+        assert not page.scrolled and len(said.planner.queries) == int(interrupt == "none")
+    finally:
+        release.set()
+        await said.session.close()
+
+
+@pytest.mark.parametrize("words,mode,active", [("keep scrolling", "act", True), ("keep scrolling", "dry", False), ("scroll down", "act", False)])
+def test_only_active_continuous_scroll_accepts_steering(words: str, mode: str, active: bool) -> None:
+    step = build_step(match(words), target=CHROME, scope=EveryApp(), platform="darwin")
+    assert step
+    agent = InstantAgent(step, Desktop(Browser()), mode=mode)
+    assert agent.scrolling is active
+    agent.hold_changed("paused", VOICE_SOFT)
+    assert agent.steer("faster") is active
+    agent.hold_changed("resumed", "voice")
+    assert agent.steer("slower") is active
+    agent.hold_changed("paused", "user_input")
+    assert not agent.steer("faster")
+
+
+@pytest.mark.asyncio
+async def test_window_loss_after_moving_never_retargets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser("", GONE)
+    said = Conversation(monkeypatch, "darwin", Desktop(page))
+    try:
+        done = await said.say("keep scrolling")
+        assert done.type == "done" and len(page.scrolled) == 2
+        assert not said.planner.queries
     finally:
         await said.session.close()

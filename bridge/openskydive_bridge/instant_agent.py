@@ -382,10 +382,8 @@ class InstantAgent:
                 if isinstance(ended, LeftToTheAgent):
                     raise WindowNotFound("not_foreground")
             except WindowNotFound:
-                if self._scroll and self._seen:
-                    return self._worker.told(self._seen)
-                if _turned_once(self._step):
-                    return self._worker.told(self._step.sent_summary)  # the turn before this one was sent
+                if summary := self._after_window_loss():
+                    return self._worker.told(summary)
                 if self._step.look is None or looked_again:
                     raise
                 self._step, looked_again = self._step.look, True
@@ -393,6 +391,11 @@ class InstantAgent:
             if isinstance(ended, str):
                 return ended
             self._step = ended
+
+    def _after_window_loss(self) -> str:
+        if self._scroll and (self._seen or not self._scroll.active()):
+            return self._seen or Message("done.interrupted")
+        return self._step.sent_summary if _turned_once(self._step) else ""
 
     async def _observe_again(self, note: Reobserve, on_event: OnEvent, authorize: Authorize, looked_again: bool) -> str | InstantStep:
         if looked_again:
@@ -430,16 +433,24 @@ class InstantAgent:
         if moved is None:
             raise AgentFailed(_unsure(step))
         if self._scroll:
-            if moved:
-                self._seen = step.verified_summary
-                if step.look and await self._scroll.again():
-                    return "verified", turn_step(step.look, replace(seen, picture=picture), False)
-            return "sent", self._worker.told(self._seen or step.sent_summary)
+            assert picture is not None
+            return await self._after_scroll(step, replace(seen, picture=picture), moved)
         if moved:
             self._seen = step.verified_summary
             return "verified", self._worker.told(step.verified_summary)
         if seen.place + 1 < len(PLACES) and step.look is not None:
             return "sent", turn_step(step.look, replace(seen, picture=picture, place=seen.place + 1), self._focus is None)
+        return "sent", self._worker.told(step.sent_summary)
+
+    async def _after_scroll(self, step: InstantStep, seen: Seen, moved: bool) -> tuple[str, str | InstantStep]:
+        assert self._scroll is not None
+        assert step.look is not None
+        if moved:
+            self._seen = step.verified_summary
+            if await self._scroll.again():
+                return "verified", turn_step(step.look, seen, False)
+        if self._seen:
+            return "verified", self._worker.told(self._seen)
         return "sent", self._worker.told(step.sent_summary)
 
     async def _proved(self) -> bool:

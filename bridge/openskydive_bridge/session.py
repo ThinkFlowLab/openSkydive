@@ -1218,6 +1218,10 @@ class Session:
         if self.live is not None and self.live.on:
             await self.live.turn_off(device_failure(command.said("reason"), command.fields.get("denied")))
 
+    def _stop_scrolling_for_privacy(self, on: bool) -> None:
+        if on and isinstance(self._instant_agent, InstantAgent):
+            self._instant_agent.stop_scrolling()
+
     async def _private_mode(self, command: Command) -> None:
         """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once,
         and so does a realtime brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
@@ -1225,8 +1229,7 @@ class Session:
         self._clear_instant_cache()
         self._forget_typing()
         self._privacy_changes += int(command.on)
-        if command.on and isinstance(self._instant_agent, InstantAgent):
-            self._instant_agent.stop_scrolling()
+        self._stop_scrolling_for_privacy(command.on)
         self._private = command.on or any(ahead.command.type == "private_mode" for ahead in self._ahead)
         if command.on and self.live is not None and self.live.on:
             await self.live.turn_off(PRIVATE_REFUSAL)
