@@ -813,7 +813,7 @@ class Authorizer:
         not_read = self._labels.not_read(code, numbers.possible, numbers.known)
         decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, pressed.known, pressed.unread)),
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
-                                    always_ask=always_ask or asks_about or close.risky, kept=self._kept.used_by(code))
+                                    always_ask=any((always_ask, asks_about, close.risky)), kept=self._kept.used_by(code))
         match decision:
             case OutOfScope(note=note):
                 return note
@@ -1400,7 +1400,7 @@ class Authorizer:
         close = await self._window_close(code)
         pressed = await self._pressed(code)
         if self._gate.check(title, code, taking_over, risky=any((self._labels.not_read(code), pressed.known, pressed.unread)),
-                            label=self._labels.to_ask_about(code), always_ask=unsure or close.risky, kept=self._kept.used_by(code)) is Decision.CONFIRM:
+                            label=self._labels.to_ask_about(code), always_ask=any((unsure, close.risky)), kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True
         reading, command = await self._runs_command(code)
         if command is not None or _for_good(pressed, reading):
