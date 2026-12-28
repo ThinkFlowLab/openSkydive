@@ -167,7 +167,7 @@ bridge/.venv/bin/python qa/live/instant_browser.py --out DIR
 Keep your hands off the keyboard and mouse during the run. The test sends real keys to a temporary Chrome profile.
 A local stand-in counts model requests. The Linux job runs on X11 with Openbox and checks that scrolling goes to the stand-in.
 It tests tab switching with two windows and again after the second window closes. Add new examples to `instant_commands.STEPS`.
-The `instant-browser` workflow runs it. Its `browser` input chooses Chrome, Brave, Edge or Opera. `instant_commands.OTHERS`
+The `instant-browser` workflow runs it. Its `browser` input chooses Chrome, Brave, Edge, Firefox or Opera. `instant_commands.OTHERS`
 lists which commands go to the model in a browser.
 
 On Windows the workflow also runs `qa/live/browser_keys.py`: the driver presses, types and pastes for one of two windows of
