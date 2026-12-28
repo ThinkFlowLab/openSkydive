@@ -350,6 +350,10 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **Text commands without a model** (`copy that`, `paste`, `save` and the like in an app that is no browser) read the window in front twice, right
   before the keys, to see whether it shows a field for a password. The driver's own log above gets that text. No model does, and the run logs do not.
   openSkydive does not read the clipboard for them.
+- **Reading the selected text aloud** (`read this to me`) takes the text from the window in front and gives it to a voice of this computer:
+  `/usr/bin/say` on macOS, `spd-say` on Linux. The text goes to that program on its input, so
+  it is in no list of running programs. openSkydive writes it into no log, no event and no file, and does not touch the clipboard. On macOS a
+  driver of its own reads it, with its log turned off. When the app does not say what is selected, the request goes to the model as any other.
 - **What a text field said before the agent typed into it** is kept in memory, so that “undo that” can put it back. For
   this, openSkydive reads the field once more just before the typing and again after it.
   - It reads only a field that it was shown, each time it still remembers, as empty or with one short line (the field's line, with its name, has under 200

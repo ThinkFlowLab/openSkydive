@@ -24,6 +24,7 @@ from .computer_lock import lock_for
 from .computer_media import computer_media
 from .computer_output import for_platform as outputs_for
 from .computer_sound import output_for
+from .computer_voice import speech_for
 from .desk_input import desk_pointer, desk_presses, own_devices
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
@@ -301,6 +302,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
     session.use_mac_music(sys.platform)
+    session.use_speech(speech_for(sys.platform))
     session.use_folders(folder_opener(sys.platform))
     session.use_rename(rename_for(sys.platform))
     session.use_zip(zip_for(sys.platform))

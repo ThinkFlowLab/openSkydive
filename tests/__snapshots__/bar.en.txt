@@ -6456,10 +6456,17 @@ data-chip: Expand · K1
 + title: Start a new line
 + Start a new line
 
-## step.undo
+## step.readAloud
 (as before, but)
 - title: Start a new line
 - Start a new line
++ title: Read the selected text aloud
++ Read the selected text aloud
+
+## step.undo
+(as before, but)
+- title: Read the selected text aloud
+- Read the selected text aloud
 + title: Undo
 + Undo
 
@@ -7228,9 +7235,34 @@ data-chip: Collapse · K1
 - Saved this file.
 + Started a new line.
 
-## done.undo
+## done.readAloud
 (as before, but)
 - Started a new line.
++ Read the selected text aloud.
+
+## done.readPart
+(as before, but)
+- Read the selected text aloud.
++ Read the first 20,000 characters of the selected text aloud.
+
+## done.readStopped
+(as before, but)
+- Read the first 20,000 characters of the selected text aloud.
++ Stopped reading.
+
+## done.readVoiceOn
+(as before, but)
+- Stopped reading.
++ Voice is listening and would hear the computer read. Turn voice off, then ask again.
+
+## done.nothingSelected
+(as before, but)
+- Voice is listening and would hear the computer read. Turn voice off, then ask again.
++ No selected text found. Select the text to read first.
+
+## done.undo
+(as before, but)
+- No selected text found. Select the text to read first.
 + Undid the last change.
 
 ## done.redo
