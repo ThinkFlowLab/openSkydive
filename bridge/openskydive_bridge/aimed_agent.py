@@ -6,9 +6,10 @@ from dataclasses import replace
 
 from .agent_port import OnEvent
 from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
-from .code_loop import Cut, limited
+from .code_loop import Cut, Worker, limited
 from .commands.aimed import Aimed
 from .controls import Control, controls, scoped_tree
+from .driver import Desktop
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text, tree_labels
@@ -19,7 +20,7 @@ from .openjiuwen_shapes import AgentFailed
 from .plan_steps import element_read_code
 
 # The driver assigns element numbers within one running app.
-_READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.$")
+_READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=(\d+)\)\.$")
 _LINUX_FROM = re.compile(rf"(?m)^{APP_PREFIX}(.+) window=([0-9]+)$")
 
 
@@ -40,6 +41,22 @@ def _linux_read(seen: str, title: str) -> tuple[str, re.Match[str] | None]:
         if not root or not re.match(linux_window_root(title), root[0]):
             return "", None
     return tree, marker
+
+
+def window_read(seen: str, step: InstantStep) -> tuple[str, re.Match[str] | None]:
+    """What a look shows of the window that ``step`` is for, and the line that names its app and window."""
+    return _linux_read(seen, step.target.clean_title) if step.linux_lookup else (seen, _READ_FROM.search(seen))
+
+
+async def look(desktop: Desktop, worker: Worker, authorize: Authorizer, code: str) -> str:
+    while await authorize.may_look(code) is None:
+        holds = authorize.holds
+        result = await limited(lambda: desktop.call(LOOK_TITLE, code), code, authorize.held, worker=worker)
+        if not isinstance(result, Cut):
+            return "" if result.get("isError") is True else result_text(result)
+        if authorize.holds == holds:
+            break  # it took too long
+    return ""
 
 
 class AimedAgent(InstantAgent):
@@ -117,11 +134,7 @@ class AimedAgent(InstantAgent):
 
     async def _match(self) -> tuple[str, Control | None, re.Match[str] | None, list[str]]:
         command, heard = self._lookup.aim
-        seen = await self._look(self._lookup.code)
-        if self._lookup.linux_lookup:
-            seen, read_from = _linux_read(seen, self._lookup.target.clean_title)
-        else:
-            read_from = _READ_FROM.search(seen)
+        seen, read_from = window_read(await self._look(self._lookup.code), self._lookup)
         found = command.locate(seen, heard)
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words
@@ -144,15 +157,4 @@ class AimedAgent(InstantAgent):
         return next((one for one in controls(seen) if one.number == self._control.number), None)
 
     async def _look(self, code: str) -> str:
-        while await self._authorize.may_look(code) is None:
-            holds = self._authorize.holds
-            result = await limited(lambda: self._desktop.call(LOOK_TITLE, code), code, self._authorize.held, worker=self._worker)
-            if not isinstance(result, Cut):
-                return "" if result.get("isError") is True else result_text(result)
-            if self._authorize.holds == holds:
-                break  # it took too long
-        return ""
-
-
-def agent_for(step: InstantStep) -> type[InstantAgent]:
-    return InstantAgent if step.aim is None else AimedAgent
+        return await look(self._desktop, self._worker, self._authorize, code)

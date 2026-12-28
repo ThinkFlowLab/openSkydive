@@ -322,6 +322,8 @@ class InstantStep:
     aim: tuple[Aimed, re.Match[str]] | None = None
     real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
     linux_lookup: bool = False
+    text: tuple[Shortcut, str] | None = None  # this step only looks at an app that is no browser, and this command's keys go next
+    asks: bool = False  # in both modes
 
     @property
     def used_window_cache(self) -> bool:
@@ -735,7 +737,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        *_indented(["computer.app(row.app_id).read(view='tree', window=row.window_ref, full=True)"] if isinstance(command, Aimed) else
+        *_indented(["computer.app(row.app_id).read(view='tree', window=row.window_ref, full=True)"] if _reads_words(command, chord) else
                    _does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, platform != "win32", menu, title), " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
@@ -1048,8 +1050,20 @@ def target_of(command: Shortcut | Aimed, target: Target | None) -> Target | None
     return target
 
 
+def _reads_words(command: Shortcut | Aimed, chord: str | None) -> bool:
+    """Whether this only looks, at the words of the window. A turn of the wheel looks at its picture."""
+    return chord is None and (isinstance(command, Aimed) or command.place != "browsers")
+
+
+def _takes_text(app_name: str, command: Shortcut, platform: str, scope: Scope) -> bool:
+    """Whether an app that is no browser may get this command. What kind of app it is, is read later (text_agent.py)."""
+    if command.place == "browsers" or is_browser(app_name) or app_name.casefold() == OWN_PROGRAM or isinstance(scope, OneApp):
+        return False
+    return platform != "win32" or driver_patches.offers_app_shortcuts() and not background_input(system=platform)
+
+
 def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Scope) -> bool:
-    if platform not in command.keys or not is_browser(app_name) or not command.runs_in(app_name):
+    if platform not in command.keys or command.place == "apps" or not is_browser(app_name) or not command.runs_in(app_name):
         return False
     if platform == "darwin":
         return True
@@ -1138,15 +1152,40 @@ def _excluded(target: Target, command: Aimed) -> bool:
     return target.app.casefold() == OWN_PROGRAM or target.small_window is not None or command.only_browsers and not is_browser(target.app)
 
 
+def _look_code(command: Shortcut | Aimed, target: Target, platform: str) -> str | None:
+    if platform == "linux":
+        return _build_linux_code(target, target.clean_title, None, command)
+    return _build_every_app_code(target.listed_as, None, target.clean_title, mac_rows=target.mac_rows,
+                                 visible_count=target.visible_count if platform == "darwin" else None,
+                                 command=command, menu=None, platform=platform, surely=True)
+
+
+def _text_step(command: Shortcut, target: Target, scope: Scope, platform: str, zh: bool) -> InstantStep | None:
+    code, chord = _look_code(command, target, platform), command.keys[platform]
+    if code is None or not _only_to_the_app(code, scope):
+        return None
+    assert isinstance(chord, str), "a text command is a shortcut"
+    title, failed = _named(command, zh)
+    dry, skipped = not_done(title, zh)
+    sent = _sent_summary(chord, zh, None)
+    return InstantStep(action=command.action, title=title, code=code, verified_summary=sent, sent_summary=sent, dry_summary=dry,
+                       guide_summary=_guide_summary(title, chord, zh, None), failed_summary=failed, skipped_summary=skipped, target=target,
+                       cjk=zh, linux_lookup=platform == "linux", text=(command, chord), asks=command.asks)
+
+
+def _named(command: Shortcut, zh: bool) -> tuple[Message, Message]:
+    """What the person reads of the command, and when it failed."""
+    title = Message(f"step.{command.step}")
+    if not zh:
+        return title, Message("failed.instantFailed", title=title)
+    title = title.worded(command.step_zh)
+    return title, Message("failed.instantFailed", title=title).worded(f"openSkydive 未能完成此命令：{title}。")
+
+
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
     if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command):
         return None
-    if platform == "linux":
-        code = _build_linux_code(target, target.clean_title, None, command)
-    else:
-        code = _build_every_app_code(target.listed_as, None, target.clean_title, mac_rows=target.mac_rows,
-                                     visible_count=target.visible_count if platform == "darwin" else None,
-                                     command=command, menu=None, platform=platform, surely=True)
+    code = _look_code(command, target, platform)
     if code is None or not _only_to_the_app(code, scope):
         return None
     zh = _speaks_chinese(language, intent.cjk)
@@ -1190,6 +1229,8 @@ def build_step(
 
     if isinstance(intent.command, Aimed):
         return _look_step(intent.command, intent, target, scope, plat, language)
+    if _takes_text(app_name, intent.command, plat, scope):
+        return _text_step(intent.command, target, scope, plat, _speaks_chinese(language, intent.cjk))
     if not _takes_shortcuts(app_name, intent.command, plat, scope):
         return None
 
@@ -1209,13 +1250,10 @@ def build_step(
 
     zh = _speaks_chinese(language, intent.cjk)
     command = intent.command
-    title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
+    (title, failed_summary), verified_summary = _named(command, zh), Message(f"done.{command.done}")
     if zh:
-        title, verified_summary = title.worded(command.step_zh), verified_summary.worded(command.done_zh)
+        verified_summary = verified_summary.worded(command.done_zh)
     dry_summary, skipped_summary = not_done(title, zh)
-    failed_summary = Message("failed.instantFailed", title=title)
-    if zh:
-        failed_summary = failed_summary.worded(f"openSkydive 未能完成此命令：{title}。")
     bound = Target(
         app=app_name,
         window=target.window,

@@ -95,6 +95,7 @@ def test_nothing_open_that_runs_commands(read):
     assert (apps.open, apps.front, apps.front_known, apps.front_name) == (False, None, True, "Notepad")
     assert chord("Win+R") in apps.run_keys
     assert {"mstsc", "vmware", "virtualboxvm"} <= apps.other_screens
+    assert {"mstsc", "explorer"} <= apps.not_text and "notepad" in apps.editors - apps.not_text
 
 
 @pytest.mark.parametrize("program, kind, window_class", [

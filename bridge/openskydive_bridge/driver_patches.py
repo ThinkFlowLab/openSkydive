@@ -270,6 +270,11 @@ def offers_front_keys() -> bool:
     return sys.platform == "win32" and _offers(*FRONT_KEYS)
 
 
+def offers_app_shortcuts() -> bool:
+    """Whether the installed driver sends an approved shortcut to any program in front (patch 0091), on Windows only."""
+    return sys.platform == "win32" and _offers(FRONT_KEYS[0], 5)
+
+
 def offers_read_within() -> bool:
     """Whether the installed driver stops collecting in time (patch 0072), which only a Windows driver acts on."""
     return sys.platform == "win32" and _offers(*READ_WITHIN)

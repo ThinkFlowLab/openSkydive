@@ -347,6 +347,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
   or size, which can reach many gigabytes, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
   that folder.
+- **Text commands without a model** (`copy that`, `paste`, `save` and the like in an app that is no browser) read the window in front twice, right
+  before the keys, to see whether it shows a field for a password. The driver's own log above gets that text. No model does, and the run logs do not.
+  openSkydive does not read the clipboard for them.
 - **What a text field said before the agent typed into it** is kept in memory, so that “undo that” can put it back. For
   this, openSkydive reads the field once more just before the typing and again after it.
   - It reads only a field that it was shown, each time it still remembers, as empty or with one short line (the field's line, with its name, has under 200

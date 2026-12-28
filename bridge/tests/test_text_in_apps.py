@@ -1,0 +1,342 @@
+"""Copy, paste, undo, save and a new line in an app that is no browser: where the keys go, and what is left to the model."""
+
+import re
+import time
+from collections.abc import Mapping
+from contextlib import asynccontextmanager
+from dataclasses import replace
+
+import pytest
+
+import openskydive_bridge.session as session_mod
+from openskydive_bridge import authorizer, code_check, commands, driver_patches, foreground, text_agent
+from openskydive_bridge.gate import keys_to_front, takes_over_input
+from openskydive_bridge.instant import MARKER_SENT, Target, match, plan
+from openskydive_bridge.plan_steps import TooMuch
+from openskydive_bridge.runs_commands import UNREAD, Apps, CommandInput, Kind
+from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.text_agent import keeps_text
+from openskydive_bridge.undo_log import Field
+from tests.test_instant import RecordingPlanner, _auto_ack_keys, _wait_for
+from openskydive_bridge.driver import Driving
+from openskydive_bridge.protocol import Command, Event
+from openskydive_bridge.session import Session
+
+HEAD = 'Window 0: "Letter", App: "TextEdit"; computer.app(\'instance:A:1\').read(window=0).\nTree: full\n0 standard window Letter\n'
+AREA = "3 text area (text-input, reports focus) Value: Dear Ann"
+FIELD = "4 text field (text-input, reports focus) Find"
+SECRET = "5 secure text field (text-input) Code"
+TEXTEDIT = Target("TextEdit", 7, "Letter", visible_count=1)
+KNOWN = Apps(others=frozenset({"textedit", "slack"}), editors=frozenset({"textedit"}))
+SIX = {"copy that": "cmd+c", "cut this": "cmd+x", "paste": "cmd+v", "select all": "cmd+a", "undo": "cmd+z", "redo": "cmd+shift+z"}
+HANDED = "Planner handled it."
+
+
+def tree(*lines: str) -> str:
+    return HEAD + "".join(f"\t{line}\n" for line in lines)
+
+
+REAL_TEXTEDIT = """Window 0, App: "TextEdit" (window scope); computer.app('instance:83AA4041:0').read(window=0).
+Tree: full
+AX: collected; Image: not requested.
+Reported AX focus in window 0 at capture: element 2.
+0 standard window warm-up.txt, Document: file:///private/var/warm-up.txt, Actions: "AXRaise"
+\tRegion: 1 scroll area (focusable) Secondary Actions: "AXScrollDownByPage" ("scroll down by a page"), 2 more actions (details: element 1)
+\t\t2 text entry area (text-input, reports focus) Value: one, Actions: "AXShowMenu"
+\t5 close button
+Selection [2]: [0,0) UTF-16
+"""
+
+
+class Editor:
+    """A desktop with one window of an editor. ``then`` changes its lines after so many calls."""
+
+    def __init__(self, *lines: str, then: Mapping[int, tuple[str, ...]] | None = None, refuses: str = "", head_later: str = HEAD) -> None:
+        self._lines, self._then, self._refuses, self._head_later = lines or (AREA,), then or {}, refuses, head_later
+        self.codes: list[str] = []
+        self.pressed: list[tuple[str, str]] = []
+        self.allowed: list[Mapping[str, object]] = []
+
+    @asynccontextmanager
+    async def turn(self):
+        yield
+
+    async def call(self, title: str, code: str, **allowed: object) -> Mapping[str, object]:
+        self.codes.append(code)
+        self._lines = self._then.get(len(self.codes), self._lines)
+        if press := re.search(r"computer\.app\(([^()]+)\)\.press_key\('([^']+)', window=0", code):
+            self.allowed.append(allowed)
+            if self._refuses:
+                return {"content": [{"type": "text", "text": self._refuses}], "isError": True}
+            self.pressed.append((press[1], press[2]))
+            return {"content": [{"type": "text", "text": MARKER_SENT}], "isError": False}
+        shown = tree(*self._lines).replace(HEAD, HEAD if len(self.codes) == 1 else self._head_later)
+        return {"content": [{"type": "text", "text": shown}], "isError": False}
+
+    async def reset(self) -> None:
+        pass
+
+    async def close(self) -> None:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _on_a_mac(monkeypatch):
+    monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+
+
+async def said(words: str, desktop: Editor, *, target: Target = TEXTEDIT, apps: Apps | None = KNOWN, mode: str = "act", allow: bool | None = None,
+               confirm: bool = False, typed: Field | None = None) -> tuple[str, list[str], list[str]]:
+    """What the bar says at the end, the questions, and what reached the model."""
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = Session(planner, lambda _: None, confirm=confirm, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=lambda: target, runs_commands=None if apps is None else lambda: apps)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    if typed is not None:
+        session._undo.add(typed)
+    await session.handle(Command("start", {"task": "t", "text": words, "mode": mode}))
+    if allow is not None:
+        question = await _wait_for(events, "confirm")
+        assert desktop.pressed == []
+        await session.handle(Command("answer", {"id": question.fields["id"], "allow": allow}))
+    end = await _wait_for(events, "done", "failed")
+    await session.close()
+    return (end.fields.get("summary") or end.fields.get("reason"),
+            [event.fields["question"] for event in events if event.type == "confirm"], planner.queries)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, chord", SIX.items())
+async def test_a_text_command_is_one_shortcut_for_the_window_in_front(words, chord):
+    desktop = Editor()
+    assert await said(words, desktop) == ("Shortcut sent.", [], [])
+    assert desktop.pressed == [("'instance:A:1'", chord)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, chord, summary", (("复制", "cmd+c", "已发送快捷键。"), ("换行", "enter", "已发送快捷键。")))
+async def test_a_request_in_chinese_is_answered_in_chinese(words, chord, summary):
+    desktop = Editor()
+    assert await said(words, desktop) == (summary, [], [])
+    assert desktop.pressed == [("'instance:A:1'", chord)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("confirm", (False, True))
+@pytest.mark.parametrize("allow, summary, pressed", ((True, "Shortcut sent.", ["cmd+s"]), (False, "Skipped: Save this file.", [])))
+async def test_saving_asks_first_in_both_modes(confirm, allow, summary, pressed):
+    desktop = Editor()
+    assert await said("save", desktop, allow=allow, confirm=confirm) == (summary, ["Save this file?"], [])
+    assert [chord for _, chord in desktop.pressed] == pressed
+
+
+@pytest.mark.parametrize("words, action", (
+    ("save", "save"), ("save it", "save"), ("save the file", "save"), ("please save my changes", "save"), ("保存", "save"), ("保存一下", "save"),
+    ("保存文件", "save"), ("保存这个文档", "save"), ("new line", "new_line"), ("start a new line", "new_line"), ("换行", "new_line"), ("另起一行", "new_line"),
+    ("save as", None), ("save it as a PDF", None), ("save the file to my desktop", None), ("don't save", None), ("save and close", None),
+    ("save?", None), ("不要保存", None), ("保存到桌面", None), ("保存并关闭", None), ("new line item", None), ("换行吗", None), ("new lines", None),
+))
+def test_only_the_whole_sentence_saves_or_begins_a_line(words, action):
+    intent = match(words)
+    assert (intent and intent.action) == action
+
+
+@pytest.mark.parametrize("words", ("save", "new line"))
+@pytest.mark.parametrize("platform", ("darwin", "win32", "linux"))
+def test_a_browser_saves_no_file_and_may_send_on_enter(words, platform, monkeypatch):
+    monkeypatch.setattr(driver_patches, "offers_real_keys", lambda: True)
+    monkeypatch.setattr(driver_patches, "offers_app_shortcuts", lambda: True)
+    chrome = Target("Google Chrome", 7, "Docs - Google Chrome", visible_count=1, program="chrome")
+    assert plan(words, target=chrome, scope=EveryApp(), platform=platform) is None
+    assert "press_key" in plan("copy that", target=chrome, scope=EveryApp(), platform=platform).code
+
+
+@pytest.mark.parametrize("words", (*SIX, "save", "new line"))
+@pytest.mark.parametrize("platform", ("darwin", "win32", "linux"))
+def test_it_begins_with_a_look_at_that_window(words, platform, monkeypatch):
+    monkeypatch.setattr(driver_patches, "offers_app_shortcuts", lambda: True)
+    step = plan(words, target=Target("notes", 7, "Letter", program="notes", visible_count=1), scope=EveryApp(), platform=platform)
+    assert step is not None and "read(view='tree', window=" in step.code and "press_key" not in step.code
+    assert not takes_over_input(step.code) and not keys_to_front(step.code) and code_check.check(step.code) is None
+
+
+def test_a_window_without_a_name_on_linux_is_for_the_model():
+    assert plan("copy that", target=Target("mousepad", 7, None, program="Mousepad"), scope=EveryApp(), platform="linux") is None
+
+
+@pytest.mark.parametrize("words, target, scope, starts", (
+    ("copy that", TEXTEDIT, EveryApp(), True), ("copy that", TEXTEDIT, OneApp("TextEdit"), False),
+    ("copy that", Target("openSkydive", 7, "Settings"), EveryApp(), False), ("copy that", None, EveryApp(), False),
+    ("zoom in", TEXTEDIT, EveryApp(), False), ("scroll down", TEXTEDIT, EveryApp(), False),
+))
+def test_which_windows_take_the_text_commands(words, target, scope, starts):
+    assert (plan(words, target=target, scope=scope, platform="darwin") is not None) is starts
+
+
+@pytest.mark.parametrize("offered, background, starts", ((True, "", True), (False, "", False), (True, "1", False)))
+def test_a_windows_program_needs_a_driver_that_sends_it_an_approved_shortcut(offered, background, starts, monkeypatch):
+    monkeypatch.setattr(driver_patches, "offers_app_shortcuts", lambda: offered)
+    monkeypatch.setenv("OPENSKYDIVE_BACKGROUND_INPUT", background)
+    notepad = Target("Notepad", 7, "Letter - Notepad", program="Notepad")
+    assert (plan("copy that", target=notepad, scope=EveryApp(), platform="win32") is not None) is starts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", ("copy that", "new line"))
+@pytest.mark.parametrize("apps", (
+    replace(KNOWN, commands=frozenset({"textedit"})), replace(KNOWN, hosts=frozenset({"textedit"})), replace(KNOWN, launchers=frozenset({"textedit"})),
+    replace(KNOWN, files=frozenset({"textedit"})), replace(KNOWN, not_text=frozenset({"textedit"})), replace(KNOWN, front=Kind.COMMANDS),
+    replace(KNOWN, front=Kind.HOST), replace(KNOWN, others=frozenset()), UNREAD, None,
+))
+async def test_a_terminal_and_an_app_that_is_not_known_are_for_the_model(words, apps):
+    desktop = Editor()
+    summary, asked, model = await said(words, desktop, apps=apps)
+    assert (summary, asked, len(model), desktop.pressed) == (HANDED, [], 1, []) and words in model[0]
+
+
+@pytest.mark.asyncio
+async def test_an_app_that_cannot_be_told_in_time_is_for_the_model(monkeypatch):
+    monkeypatch.setattr(authorizer, "READ_APPS_S", 0.02)
+    monkeypatch.setattr(CommandInput, "takes_text", lambda self, *called, begins_lines: time.sleep(0.2) or True)
+    desktop = Editor()
+    assert (await said("copy that", desktop))[0] == HANDED and desktop.pressed == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unseen", (False, True))
+async def test_the_read_after_the_keys_is_left_out_where_the_driver_can(unseen, monkeypatch):
+    monkeypatch.setattr(text_agent, "supports_press_key_observe_none", lambda: unseen)
+    desktop = Editor()
+    assert (await said("copy that", desktop))[0] == "Shortcut sent."
+    assert ('observe="none"' in desktop.codes[-1]) is unseen
+
+
+@pytest.mark.asyncio
+async def test_another_title_right_before_the_keys_is_another_text():
+    desktop = Editor(then={2: (AREA, "")}, head_later=HEAD.replace('"Letter"', '"Other"'))
+    summary, _, model = await said("paste", desktop)
+    assert (summary, len(model), desktop.pressed) == (HANDED, 1, [])
+
+
+@pytest.mark.asyncio
+async def test_a_terminal_that_opens_while_the_question_waits_gets_no_key():
+    states = [KNOWN, replace(KNOWN, front=Kind.COMMANDS)]
+    apps = CommandInput(lambda: states.pop(0) if len(states) > 1 else states[0], str, lambda number: [])
+    assert apps.takes_text("TextEdit", begins_lines=False) and not apps.takes_text("TextEdit", begins_lines=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, lines", (
+    ("copy that", (AREA, SECRET)), ("paste", (SECRET,)), ("new line", (FIELD,)), ("new line", ("3 text area (text-input) Value: x",)),
+    ("new line", (AREA, SECRET)),
+))
+async def test_a_password_and_a_field_of_one_line_are_for_the_model(words, lines):
+    desktop = Editor(*lines)
+    summary, asked, model = await said(words, desktop)
+    assert (summary, asked, len(model), desktop.pressed) == (HANDED, [], 1, [])
+
+
+@pytest.mark.asyncio
+async def test_a_new_line_is_for_known_editors_only():
+    desktop = Editor()
+    slack = replace(TEXTEDIT, app="Slack")
+    assert (await said("new line", desktop, target=slack))[0] == HANDED and desktop.pressed == []
+    assert (await said("copy that", desktop, target=slack))[0] == "Shortcut sent."
+
+
+@pytest.mark.asyncio
+async def test_a_password_field_that_comes_up_before_the_keys_go_stops_them():
+    desktop = Editor(AREA, then={2: (AREA, SECRET)})
+    summary, _, model = await said("paste", desktop)
+    assert (summary, len(model), desktop.pressed) == (HANDED, 1, [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, summary", (("dry", "Dry run: Copy the selection (nothing clicked or pressed)."), ("guide", "Press Cmd+C to copy the selection.")))
+async def test_dry_run_and_guide_press_nothing(mode, summary):
+    desktop = Editor()
+    said_, asked, model = await said("copy that", desktop, mode=mode)
+    assert (asked, model, desktop.pressed) == ([], [], []) and said_ == summary
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, handed_over", (("the shortcut was not sent\nEffect: none", True), ("lost the window\nEffect: possible", False)))
+async def test_the_model_gets_it_only_when_nothing_was_sent(error, handed_over):
+    desktop = Editor(refuses=error)
+    summary, _, model = await said("copy that", desktop)
+    assert (len(model), summary == HANDED) == (int(handed_over), handed_over)
+
+
+@pytest.mark.asyncio
+async def test_what_the_agent_typed_is_put_back_before_the_apps_own_undo():
+    desktop = Editor()
+    typed = Field("TextEdit", ("text area",), "Letter", "Dear Bob", "Dear Ann", (0, 3))
+    summary, _, model = await said("undo", desktop, typed=typed)
+    assert desktop.pressed == [] and summary not in ("Shortcut sent.", HANDED) and model == []
+
+
+@pytest.mark.parametrize("shown, begins_lines, fits", (
+    (tree(AREA), False, True), (tree(AREA), True, True), (tree("3 button OK"), False, True), (tree("3 button OK"), True, False),
+    (tree(AREA).replace("Tree: full", "Tree: partial"), False, False), (tree(AREA).replace("0 standard window", "0 dialog"), True, False),
+    (tree("3 document (text-input, reports focus) Text editor"), True, True), (tree("3 文本输入区 (text-input, reports focus)"), True, True),
+    (REAL_TEXTEDIT, True, True), (tree("3 text (text-input, reports focus)"), True, True), (tree("3 text (reports focus) Hello"), True, False),
+    (tree("2 scroll area (focusable)", "\t3 text field (text-input, reports focus) Value: one"), True, True),
+    (HEAD.replace("0 standard window Letter", "0 text field (text-input, reports focus) Value: one"), True, False),
+    (tree("2 container", "\t3 text field (text-input, reports focus) Value: one"), True, False), (tree("2 scroll area", FIELD), True, False),
+    (tree(AREA).replace("Tree: full", 'Window 1: "" (current, reports input, modal, parent=0); window=1\nTree: full'), False, False),
+    (tree(AREA).replace("Tree: full", 'Window 1: "Other (modal)" (not expanded); window=1\nTree: full'), False, True),
+    (tree("2 menu File", "\tChildren: 0/19 read; partial: \"observed children partly collected\"", AREA), True, True),
+))
+def test_what_the_look_has_to_show(shown, begins_lines, fits):
+    assert keeps_text(shown, begins_lines) is fits
+
+
+def test_a_window_with_too_many_elements_to_tell_gets_no_new_line(monkeypatch):
+    def too_many(tree: str) -> dict[int, str]:
+        raise TooMuch
+
+    monkeypatch.setattr(text_agent, "tree_words", too_many)
+    assert keeps_text(tree(AREA), False) and not keeps_text(tree(AREA), True)
+
+
+NOTEPAD = Target("Notepad", 33, "Letter - Notepad", program="Notepad")
+ON_WINDOWS = Apps(others=frozenset({"notepad"}), editors=frozenset({"notepad"}))
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    monkeypatch.setattr(session_mod, "PLATFORM", "win32")
+    monkeypatch.setattr(authorizer.sys, "platform", "win32")
+    monkeypatch.setattr(driver_patches, "offers_app_shortcuts", lambda: True)
+    front = ["17:33"]
+    monkeypatch.setattr(foreground, "shortcut_window", lambda: ("Notepad", front[-1]))
+    return front
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, step, keys", (("copy that", "Copy the selection", "Ctrl+C"), ("save", "Save this file", "Ctrl+S")))
+async def test_windows_asks_once_and_lets_one_shortcut_through_to_that_window(windows, words, step, keys):
+    desktop = Editor()
+    summary, asked, model = await said(words, desktop, target=NOTEPAD, apps=ON_WINDOWS, allow=True)
+    assert (summary, len(asked), model) == ("Shortcut sent.", 1, []) and all(part in asked[0] for part in ("Notepad", keys, step))
+    assert [allowed["front_keys"] for allowed in desktop.allowed] == [{"chord": keys.casefold(), "window": "17:33"}]
+
+
+@pytest.mark.asyncio
+async def test_windows_sends_nothing_after_a_no(windows):
+    desktop = Editor()
+    summary, asked, model = await said("copy that", desktop, target=NOTEPAD, apps=ON_WINDOWS, allow=False)
+    assert (summary, len(asked), model, desktop.pressed) == ("Skipped: Copy the selection.", 1, [], [])
+
+
+@pytest.mark.asyncio
+async def test_a_new_line_on_windows_needs_no_keyboard_permission(windows):
+    desktop = Editor("3 document (text-input, reports focus) Text editor")
+    assert await said("new line", desktop, target=NOTEPAD, apps=ON_WINDOWS) == ("Shortcut sent.", [], [])
+    assert desktop.pressed == [("'instance:A:1'", "enter")] and not isinstance(desktop.allowed[0].get("front_keys"), dict)
+
+
+def test_the_commands_name_the_places_they_run_in():
+    assert {name: command.place for name, command in commands.ALL.items() if command.place != "browsers"} == {
+        **dict.fromkeys(("copy", "cut", "paste", "select_all", "undo", "redo"), "anywhere"), "save": "apps", "new_line": "apps"}

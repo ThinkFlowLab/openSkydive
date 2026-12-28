@@ -393,3 +393,12 @@ def test_linux_class_checks_must_run_in_both_interpreters(monkeypatch, tmp_path,
     assert not driver_patches.checks_linux_classes()
     driver_patches._asked(driver_patches.driver_python())
     assert driver_patches.checks_linux_classes() is (local == remote == 1)
+
+
+@pytest.mark.parametrize("platform, revision, offered", (("win32", 5, True), ("win32", 4, False), ("darwin", 5, False)))
+def test_a_shortcut_for_any_windows_program_needs_patch_0091(monkeypatch, tmp_path, platform, revision, offered):
+    (tmp_path / "session").mkdir()
+    (tmp_path / "session/real_keys.py").write_text(f"REVISION = {revision}")
+    monkeypatch.setattr(driver_patches, "_find", lambda name: SimpleNamespace(submodule_search_locations=[tmp_path]))
+    monkeypatch.setattr(sys, "platform", platform)
+    assert driver_patches.offers_app_shortcuts() is offered
