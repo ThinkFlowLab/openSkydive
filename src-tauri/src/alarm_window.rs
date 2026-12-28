@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
+use tauri::utils::config::WindowConfig;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::app::{desktop_position, logical_work_area};
@@ -10,6 +11,7 @@ use crate::overlay_window;
 use crate::timers::display::{Alarm, Answer, Shown};
 use crate::timers::Now;
 
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const WINDOW: &str = "alarm";
 const WIDTH: f64 = 340.0;
 const MARGIN: f64 = 16.0;
@@ -102,27 +104,34 @@ fn watch(app: AppHandle) {
         if let Err(error) = result {
             eprintln!("openSkydive: alarm display unavailable: {error}");
         }
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(CHECK_INTERVAL);
+    }
+}
+
+fn window_config() -> WindowConfig {
+    WindowConfig {
+        label: WINDOW.into(),
+        url: WebviewUrl::App("index.html?view=alarm".into()),
+        title: "openSkydive alarm".into(),
+        transparent: true,
+        decorations: false,
+        always_on_top: true,
+        skip_taskbar: true,
+        resizable: cfg!(target_os = "linux"),
+        shadow: false,
+        focus: false,
+        focusable: false,
+        visible_on_all_workspaces: true,
+        content_protected: true,
+        accept_first_mouse: true,
+        visible: false,
+        ..WindowConfig::default()
     }
 }
 
 pub fn start(app: &AppHandle, path: PathBuf) -> tauri::Result<()> {
     app.manage(Desktop::new(path));
-    let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html?view=alarm".into()))
-        .title("openSkydive alarm")
-        .transparent(true)
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(cfg!(target_os = "linux"))
-        .shadow(false)
-        .focused(false)
-        .focusable(false)
-        .visible_on_all_workspaces(true)
-        .content_protected(true)
-        .accept_first_mouse(true)
-        .visible(false)
-        .build()?;
+    let window = WebviewWindowBuilder::from_config(app, &window_config())?.build()?;
     window.on_window_event(|event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
@@ -168,6 +177,19 @@ mod tests {
 
     fn clock(epoch: u64) -> Now {
         Now::at(Duration::from_secs(epoch)).unwrap()
+    }
+
+    #[test]
+    fn hidden_overlay_requests_capture_protection_without_taking_keyboard_focus() {
+        let config = window_config();
+        assert_eq!(config.url, WebviewUrl::App("index.html?view=alarm".into()));
+        assert_eq!(config.label, "alarm");
+        assert!(!config.visible && !config.focus && !config.focusable);
+        assert!(config.accept_first_mouse && config.content_protected);
+        assert!(config.always_on_top && config.skip_taskbar && config.visible_on_all_workspaces);
+        assert!(config.transparent && !config.decorations && !config.shadow);
+        assert_eq!(config.resizable, cfg!(target_os = "linux"));
+        assert_eq!(CHECK_INTERVAL.as_millis(), 1000);
     }
 
     #[test]
