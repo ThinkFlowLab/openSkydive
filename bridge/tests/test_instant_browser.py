@@ -9,10 +9,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    BY_NAME, SIDEWAYS, STEPS, brave_steps, edge_steps, named_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
+    BY_NAME, OTHERS, SIDEWAYS, STEPS, brave_steps, edge_steps, named_steps, other_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands, weather  # noqa: E402
+from openskydive_bridge.commands.aimed import Aimed  # noqa: E402
 from openskydive_bridge.instant import match  # noqa: E402
 
 PAGE = Tab("One", width=1000, scroll=500, bottom=4000, loaded=1.0, text="abc", values="5,50", view=600)
@@ -46,6 +47,7 @@ def seen(window: Window, **changed) -> Seen:
     (scrolls("top"), now(scroll=0)),
     (scrolls("bottom"), now(scroll=3997)),
     (loads_again, now(loaded=2.0, scroll=0)),
+    (loads_again, now(loaded=2.0, view=598, bottom=4002)),
     (leaves_the_page, now(focused=False)),
     (text("abcabc"), now(text="abcabc")),
 ])
@@ -278,6 +280,27 @@ def test_brave_opens_a_downloads_tab_and_keeps_all_other_checks() -> None:
     assert not faults(original, START, START, seen(other))
     assert faults(original, START, START, seen(opened))
     assert [s for s in brave if s != download] == [s for s in chrome if s != original]
+
+
+@pytest.mark.parametrize("platform", ("darwin", "win32"))
+@pytest.mark.parametrize("browser", tuple(OTHERS))
+def test_another_browser_leaves_to_the_model_what_the_bridge_leaves_to_it(browser: str, platform: str) -> None:
+    chrome, other = steps_for(platform), other_steps(steps_for(platform), browser, platform)
+    assert [step.words for step in other] == [step.words for step in chrome]
+    for step, original in zip(other, chrome, strict=True):
+        intent = match(step.words)
+        if intent is None or original.asks_model or isinstance(intent.command, Aimed):
+            assert step == original
+        else:
+            assert step.asks_model == (intent.command.way(browser, platform) is None), step.words
+            assert not (step.asks_model and (step.opens_a_bubble or step.bookmarks)), step.words
+    new_tab = next(step for step in other if step.words == "open a new tab")
+    assert not faults(new_tab, START, START, seen(Window(("a", "b", "c", "d"), Tab(OTHERS[browser].new_tab))))
+    assert faults(new_tab, START, START, seen(Window(("a", "b", "c", "d"), Tab("Elsewhere"))))
+
+
+def test_a_search_bar_may_take_some_of_the_page() -> None:
+    assert not faults(Step("x", leaves_the_page), START, START, seen(now(focused=False, view=570, bottom=4030)))
 
 
 def named_case(words: str) -> Step:
