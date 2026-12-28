@@ -44,6 +44,10 @@ def _linux_read(seen: str, title: str) -> tuple[str, re.Match[str] | None]:
     return tree, marker
 
 
+def sampling() -> bool:
+    return bool(os.environ.get("GITHUB_ACTIONS")) and os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true"
+
+
 class AimedAgent(InstantAgent):
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorizer) -> str:
@@ -125,7 +129,7 @@ class AimedAgent(InstantAgent):
         else:
             read_from = _READ_FROM.search(seen)
         found = command.locate(seen, heard)
-        if os.environ.get("GITHUB_ACTIONS") and os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true":
+        if sampling():
             self._run_log.mark("fixture_match", whole=sample.is_whole(seen), size=len(seen),
                 complete=sample._complete_headers(seen), usable=sample.unusable(sample.window_state(seen)) is None,
                 scope=read_from is not None, inline=bool(sample._INLINE_ACTION.search(seen)),

@@ -22,6 +22,12 @@ from openskydive_bridge.run_log import VARIABLE  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 
+def trial_steps(steps):
+    if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true":
+        return (*steps[:16], *(steps[14:16] * 5), *steps[16:])
+    return steps
+
+
 def report_selectors() -> None:
     read = _linux_target_reader()
     target = read() if read else None
@@ -47,8 +53,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
             session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
             warm_up(session)
             steps = named_steps(sys.platform, chrome_flags) if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true" else steps_for(sys.platform)
-            if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true":
-                steps = (*steps[:16], *(steps[14:16] * 5), *steps[16:])
+            steps = trial_steps(steps)
             if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "brave":
                 report_selectors()
                 steps = brave_steps(steps)
