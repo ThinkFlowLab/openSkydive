@@ -159,5 +159,16 @@ class Runner(unittest.TestCase):
         self.assertEqual(exit_code("linux", ("act",))[0], 1)
 
 
+
+class FrontApp(unittest.TestCase):
+    def test_a_window_manager_that_starts_late_is_waited_for(self) -> None:
+        with mock.patch.object(background, "front_reader", side_effect=[None, None, int]), mock.patch.object(background.time, "sleep"):
+            self.assertIs(background.front_app_reader(), int)
+
+    def test_without_a_window_manager_the_test_ends(self) -> None:
+        with (mock.patch.object(background, "front_reader", return_value=None), mock.patch.object(background.time, "sleep"),
+              self.assertRaisesRegex(SystemExit, "window manager is needed")):
+            background.front_app_reader()
+
 if __name__ == "__main__":
     unittest.main()
