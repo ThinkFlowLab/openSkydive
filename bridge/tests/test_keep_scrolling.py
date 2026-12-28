@@ -352,7 +352,8 @@ async def test_subtle_motion_on_a_long_page(monkeypatch: pytest.MonkeyPatch, dif
         with Image.new("RGB", (1064, 638), "white") as image:
             image.paste((225 + offset * difference, 235, 250), (0, 150, width, 600))
             y = 470 + 14 * offset
-            image.paste("gray", (990, y, 998, y + 44))
+            if width > 250:
+                image.paste("gray", (990, y, 998, y + 44))
             image.save(out, "PNG")
         return out.getvalue()
 
