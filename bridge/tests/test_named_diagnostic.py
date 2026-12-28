@@ -11,4 +11,4 @@ def test_sampling_is_manual(monkeypatch, hosted, manual, record):
     monkeypatch.setenv("GITHUB_ACTIONS", hosted)
     monkeypatch.setenv("OPENSKYDIVE_TEST_NAMED", manual)
     assert bool(sampling()) is record
-    assert len(trial_steps(BY_NAME)) == (31 if manual == "true" else 21)
+    assert len(trial_steps(BY_NAME)) == (43 if manual == "true" else 21)

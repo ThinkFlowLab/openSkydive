@@ -114,6 +114,12 @@ class AimedAgent(InstantAgent):
         if (why := await self._still_in_front()) is not None:
             return why
         seen, now, read_from, words = await self._match()
+        if sampling():
+            self._run_log.mark("fixture_recheck", missing=read_from is None,
+                app=bool(read_from and read_from[0] == self._window[0]),
+                title=seen.partition("\n")[0] == self._window[1],
+                labels=words == self._words, control=now == self._control,
+                match=now is not None, same_number=bool(now and now.number == self._control.number))
         if read_from is None or (read_from[0], seen.partition("\n")[0]) != self._window or words != self._words:
             return Message("done.controlChanged", name=self._control.name)
         target = self._step.target
@@ -135,6 +141,7 @@ class AimedAgent(InstantAgent):
                 scope=read_from is not None, inline=bool(sample._INLINE_ACTION.search(seen)),
                 summary=bool(sample._WHOLE.search(seen)),
                 short=sum(sample._incomplete(w) for labels in tree_labels(seen).values() for w in labels),
+                tabs=[[c.number, c.enabled, c.selected, len(c.name)] for c in controls(seen) if c.kind == "tab"][:8],
                 boxes=[[c.number, c.enabled, c.on, sample._nowhere(seen, c.number),
                     len(c.name), "gift" in c.name.casefold()] for c in controls(seen) if c.kind in sample.LIKE["checkbox"]][:8])
         words = tree_labels(seen).get(found.number, []) if found else []

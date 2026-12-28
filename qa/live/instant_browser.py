@@ -24,7 +24,7 @@ from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 def trial_steps(steps):
     if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true":
-        return (*steps[:16], *(steps[14:16] * 5), *steps[16:])
+        return (*steps[:16], *(steps[14:16] * 5), *steps[16:19], *(steps[17:19] * 6), *steps[19:])
     return steps
 
 

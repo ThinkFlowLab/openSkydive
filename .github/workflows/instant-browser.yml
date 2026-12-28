@@ -106,7 +106,7 @@ jobs:
   windows:
     env:
       OPENSKYDIVE_TEST_BROWSER: ${{ inputs.edge && 'edge' || 'chrome' }}
-    if: false && !inputs.layouts && (!inputs.brave || inputs.edge)
+    if: github.event_name == 'workflow_dispatch' && inputs.named
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
