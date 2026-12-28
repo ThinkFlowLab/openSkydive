@@ -107,3 +107,16 @@ async def test_verification_respects_the_original_deadline_and_request(monkeypat
     name = "place:downloads" if reason == "place" else "Mousepad"
     assert not await agent._verified_launch(name, preparation)
     check.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remaining", [0.0, 0.5])
+async def test_exact_cutoff_for_the_foreground_check(monkeypatch: pytest.MonkeyPatch, remaining: float) -> None:
+    monkeypatch.setattr(real_agent.sys, "platform", "linux")
+    agent = agent_with(Toolkit(), [])
+    monkeypatch.setattr(real_agent, "time", SimpleNamespace(monotonic=lambda: 30.0))
+    check = AsyncMock(return_value=SimpleNamespace(ok=True, text="True"))
+    monkeypatch.setattr(agent, "_bridge_look", check)
+    preparation = real_agent._Preparing(remaining)
+    assert await agent._verified_launch("Mousepad", preparation) == (remaining > 0)
+    assert check.await_count == int(remaining > 0)
