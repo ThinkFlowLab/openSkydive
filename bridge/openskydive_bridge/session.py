@@ -315,6 +315,7 @@ class Session:
         # The Settings switch "Approve confirmations by voice", given with the overlay's switch (on by default in Settings): off here until the overlay says it is on.
         self._voice_answers = False
         self._privacy_changes = 0
+        self._desktop_start = 0
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
         # The words of the last task, typed or said, once it ended by itself with its answer: a sentence said while it
         # ran may follow it (live_voice). "" after a stop, a failure, a driven task or a task that never began.
@@ -723,7 +724,7 @@ class Session:
         def grant() -> bool:
             nonlocal epoch
             epoch = self._desktop_epoch()
-            return epoch is not None
+            return epoch == self._desktop_start
 
         def allowed() -> bool:
             return self._instant_agent is agent and self._running() and self._desktop_epoch() == epoch
@@ -1730,6 +1731,7 @@ class Session:
     async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False,
                      save: TextEditSave | None = None) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
+        privacy = self._privacy_changes
         await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
         spoken, request = _voice_and_task_text(agent, request, asked_for)
@@ -1809,6 +1811,7 @@ class Session:
             authorize.ask_first.begin()  # beside the model's first call, so the first step need not wait for it
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
+        self._desktop_start = self._arbiter.epoch + privacy
         self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
 

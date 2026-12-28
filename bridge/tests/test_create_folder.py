@@ -233,7 +233,10 @@ async def test_desktop_permission_counter_survives_private_mode() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("interrupt", ["pause", "private_mode"])
-async def test_an_interruption_before_the_worker_starts_cancels_creation(downloads: Path, monkeypatch: pytest.MonkeyPatch, interrupt: str) -> None:
+@pytest.mark.parametrize("queued_first", [False, True])
+async def test_an_interruption_before_the_worker_starts_cancels_creation(
+    downloads: Path, monkeypatch: pytest.MonkeyPatch, interrupt: str, queued_first: bool
+) -> None:
     queued, release = asyncio.Event(), asyncio.Event()
     run = local_agent._in_time
 
@@ -247,7 +250,8 @@ async def test_an_interruption_before_the_worker_starts_cancels_creation(downloa
     app.session.use_create_folder(computer_folders.folder_creator("darwin"))
     try:
         await app.session.handle(Command("start", {"task": "t", "text": "make a folder named Plans in Downloads", "mode": "act"}))
-        await asyncio.wait_for(queued.wait(), timeout=2)
+        if queued_first:
+            await asyncio.wait_for(queued.wait(), timeout=2)
         commands = [Command("pause", {"task": "t"}), Command("resume", {"task": "t"})]
         if interrupt == "private_mode":
             commands = [Command("private_mode", {"on": value}) for value in (True, False)]
