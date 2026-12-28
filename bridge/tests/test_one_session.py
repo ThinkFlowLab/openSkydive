@@ -738,6 +738,21 @@ async def test_a_finish_sent_twice_is_answered_once_also_when_its_reply_was_ende
         assert server.last.answers["x"]["response"]["result"] == one_session.TAKEN and not server.wrong
 
 
+@pytest.mark.parametrize("model, part", [(None, 1.0), ("gemini-live-1", 0.05)])
+async def test_the_chosen_model_is_asked_for_and_its_cache_is_priced(model, part):
+    env = {} if model is None else {"OPENSKYDIVE_LIVE_MODEL": model}
+    async with gemini(Model([Call("click")], voice=[[Say("Hello.")]])) as server:
+        server.usage = {"promptTokenCount": 3000, "cachedContentTokenCount": 2000}
+        session = session_on(server, **env)
+        ear, brain = await Ear(session).open(), await hands_on(session)
+        assert (await ask(brain)).usd == pytest.approx((1000 + 2000 * part) * 0.75 / 1e6)
+        await ear.say("Hello")
+        await until(lambda: ear.of("usage"))
+        assert ear.of("usage")[0].usd == pytest.approx((1000 + 2000 * part) * 0.75 / 1e6)
+        assert server.last.setup["model"] == f"models/{model or 'gemini-4-live'}"
+        assert live_brain.BRAINS[live_brain.GEMINI_LIVE].model(env) == brain.model == (model or "gemini-4-live")
+
+
 async def test_the_price_of_a_reply_ended_at_its_finish_is_counted_once(monkeypatch):
     _nothing_is_cut(monkeypatch)
     each = (1000 * 0.75 + 10 * 4.5) / 1e6

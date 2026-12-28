@@ -3491,7 +3491,7 @@ def _local_name(env: Mapping[str, str]) -> str:
 
 # Every brain that OPENSKYDIVE_BRAIN can name.
 BRAINS = {QWEN_OMNI: Brain(lambda env: live_qwen.MODEL, _qwen_wires),
-          GEMINI_LIVE: Brain(lambda env: live_gemini.DEFAULT_MODEL, _shared_session),
+          GEMINI_LIVE: Brain(live_gemini.model_of, _shared_session),
           QWEN4_LOCAL: Brain(_local_name, _local_wires)}
 
 

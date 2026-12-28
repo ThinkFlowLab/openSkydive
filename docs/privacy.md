@@ -548,8 +548,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     buttons do. Nothing is stored. A conflicting local transcript blocks approval. A mishearing that the transcript
     shares is not guarded against: a misheard "可以" allows the step.
   - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
-    `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
-    bridge knows, is used. Gemini gets what Qwen gets: the task state (idle, running, paused, a question on screen)
+    `GEMINI_API_KEY` in the request header only. It is billed to that key. The model is `gemini-4-live`, or `gemini-live-1`
+    when `OPENSKYDIVE_LIVE_MODEL` names it. With both, Google keeps a part of a session in its cache. Gemini gets what Qwen gets: the task state (idle, running, paused, a question on screen)
     with the rules and tools for it (`contextUpdate`, sent again before a sentence when it changed), with
     `voice_screen` on the same progress line, with Approve confirmations by voice on the question's words and the
     answer kind of `intent`, and the pictures below. The connection stays open while Cloud voice is on: with nothing said, the

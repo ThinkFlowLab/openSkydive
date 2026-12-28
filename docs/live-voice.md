@@ -496,8 +496,11 @@ desktop agent still uses its own model and sharing settings.
   What it does not fix: four of the five synthetic Chinese voices are heard as "嗯哼" or "嗯嗯" on GPT Realtime with
   中文 picked (as kana on Automatic), and one voice still gets "繼續" on OpenRouter. The script is right more often,
   but a word can still be wrong. Gemini and Qwen made none of these mistakes, with or without a language.
-- `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
-  model is refused, since its spend could not be held to the cap.
+- `OPENSKYDIVE_LIVE_MODEL` picks the model: `gemini-4-live`, the default, or `gemini-live-1` (tried with a real key
+  on one short made-up task, not with a voice).
+  Google lists the same prices for both, and takes 95% off input that `gemini-live-1` reads from its cache. Any other model is
+  refused, since its spend could not be held to the cap. The variable counts only when the app itself (or a bridge you run
+  on its own) is started with it.
 - `OPENSKYDIVE_GEMINI_URL` names another server that speaks the Gemini Live protocol, such as a gateway of yours:
   `wss://`, or `ws://` on this computer. It is given the key. Unset, Google's own server is used.
   The app does not look this variable up in your login shell, as it does the key: it counts only when the app itself (or a

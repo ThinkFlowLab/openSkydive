@@ -27,7 +27,7 @@ import logging
 import os
 import socket
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from enum import Enum
 from itertools import takewhile
@@ -53,9 +53,10 @@ INTERNAL_ERROR = 1011  # how it closes for a used-up quota too: only its reason 
 INVALID_SETUP = 1007  # how the server closes on a setup with a value it does not take, such as an unknown language code
 URL = ("wss://generativelanguage.googleapis.com/ws/"
        "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
-# Paid list prices per 1M tokens for gemini-4-live (ai.google.dev pricing, read 2026-12-15); thoughts as text out.
-# The prices below are this model's. Another model is refused: its spend could not be counted against the cap.
-PRICED_MODELS = frozenset({DEFAULT_MODEL})
+# Paid list prices per 1M tokens for these models (ai.google.dev pricing, read 2026-12-27); thoughts as text out. Each
+# model's number: the part of the price that input from the cache costs. Google names no discount for gemini-4-live, though its
+# replies count such input. Another model is refused: its spend could not be counted against the cap.
+PRICED_MODELS = {DEFAULT_MODEL: 1.0, "gemini-live-1": 0.05}
 PRICES_IN = {"TEXT": 0.75, "AUDIO": 3.00, "IMAGE": 1.00, "VIDEO": 1.00}
 PRICES_OUT = {"TEXT": 4.50, "AUDIO": 12.00}
 AUDIO_USD_PER_BYTE = 32 / 32000 * PRICES_IN["AUDIO"] / 1e6  # 32 tokens a second of 16 kHz PCM16
@@ -109,12 +110,17 @@ def context_message(summary: str) -> dict:
                               "turnComplete": False}}
 
 
-def cost_usd(usage: Mapping[str, Any]) -> float:
-    """The cost of one billed reply. Prompt tokens with no modality detail are priced as text."""
-    prompt = int(usage.get("promptTokenCount") or 0)
-    details = {d.get("modality"): int(d.get("tokenCount") or 0) for d in usage.get("promptTokensDetails") or []}
-    usd = sum(n * PRICES_IN.get(m, PRICES_IN["TEXT"]) for m, n in details.items())
-    usd += max(0, prompt - sum(details.values())) * PRICES_IN["TEXT"]
+def _by_kind(tokens: object, details: list[dict] | None) -> Counter[str | None]:
+    kinds = Counter({d.get("modality"): int(d.get("tokenCount") or 0) for d in details or []})
+    kinds["TEXT"] += max(0, int(tokens or 0) - kinds.total())
+    return kinds
+
+
+def cost_usd(usage: Mapping[str, Any], model: str = DEFAULT_MODEL) -> float:
+    """The cost of one billed reply. Input tokens with no modality detail are priced as text."""
+    cached = _by_kind(usage.get("cachedContentTokenCount"), usage.get("cacheTokensDetails"))
+    usd = sum((n - min(n, cached[kind]) * (1 - PRICED_MODELS[model])) * PRICES_IN.get(kind, PRICES_IN["TEXT"])
+              for kind, n in _by_kind(usage.get("promptTokenCount"), usage.get("promptTokensDetails")).items())
     out = {d.get("modality"): int(d.get("tokenCount") or 0) for d in usage.get("responseTokensDetails") or []}
     response = int(usage.get("responseTokenCount") or 0)
     usd += out.get("AUDIO", 0) * PRICES_OUT["AUDIO"]
@@ -355,7 +361,7 @@ class GeminiLive(TaskRules):
                     await self._emit(LiveEvent("audio", data=base64.b64decode(data)))
         if message.get("usageMetadata"):
             usage = message["usageMetadata"]
-            await self._emit(LiveEvent("usage", usd=cost_usd(usage), tokens={
+            await self._emit(LiveEvent("usage", usd=cost_usd(usage, self.model), tokens={
                 k: usage.get(k) for k in ("promptTokenCount", "responseTokenCount", "thoughtsTokenCount")}))
         if content.get("turnComplete") and turn is not None:
             if turn.held is not None and not turn.heard and not turn.interrupted:

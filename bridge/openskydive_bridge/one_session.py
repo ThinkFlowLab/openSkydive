@@ -359,7 +359,7 @@ class _Link:
 
     async def _to_brain(self, owed: _Owed, brain: SessionBrain, reply: dict, content: dict) -> None:
         if usage := reply.get("usageMetadata"):
-            self.session.price = live_gemini.cost_usd(usage)
+            self.session.price = live_gemini.cost_usd(usage, self.session.model)
             brain.usd += self.session.price - owed.guessed
             owed.guessed = 0.0
             owed.reply.input_tokens = int(usage.get("promptTokenCount") or 0)
