@@ -25,7 +25,7 @@ from typing import Callable, Iterable, Mapping
 
 from .foreground import x11_front
 from .runs_commands import Apps, Kind, by_title, names, plain
-from .runs_commands_fixed import LINUX_ALIASES, LINUX_LAUNCHERS, LINUX_RUN_KEYS, LINUX_SERVERS, LINUX_SWITCH_KEYS
+from .runs_commands_fixed import EDITORS, LINUX_ALIASES, LINUX_LAUNCHERS, LINUX_RUN_KEYS, LINUX_SERVERS, LINUX_SWITCH_KEYS, NOT_TEXT, WINDOWS_HOSTS
 
 OWN_PROGRAM = "openskydive"
 
@@ -206,14 +206,22 @@ class LinuxApps:
             launchers=launchers,
             hosts=hosts - launchers,
             others=others - commands - launchers - hosts,
+            not_text=NOT_TEXT | WINDOWS_HOSTS,
+            editors=EDITORS,
             windows=by_title((texts[0], _process(processes[pid])) for pid, texts in windows if pid in processes),
             open=bool(owners) or unread or any(one & terminals for one in called.values()),
             front=kind,
             front_known=title is not None,
             front_name=title or "",
+            front_names=self._names_in_front(front, processes, called, entries),
             run_keys=LINUX_RUN_KEYS,
             switch_keys=LINUX_SWITCH_KEYS,
         )
+
+    def _names_in_front(self, front: int | None, processes: dict[int, Process], called: dict[int, frozenset[str]], entries: list[Entry]) -> frozenset[str]:
+        if front is None:
+            return frozenset()
+        return frozenset().union(*(called[pid] for pid in _above(front, processes)), *(one.names for one in self._entries_of(processes, front, entries)))
 
     # --- processes
 

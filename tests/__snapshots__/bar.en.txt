@@ -6428,10 +6428,38 @@ data-chip: Expand · K1
 + title: Select everything
 + Select everything
 
-## step.undo
+## step.save
 (as before, but)
 - title: Select everything
 - Select everything
++ title: Save this file
++ Save this file
+
+## step.saveIn
+(as before, but)
+- title: Save this file
+- Save this file
++ title: Save this file in E1
++ Save this file in E1
+
+## step.saveWindow
+(as before, but)
+- title: Save this file in E1
+- Save this file in E1
++ title: Save this file in E1: “E1”
++ Save this file in E1: “E1”
+
+## step.newLine
+(as before, but)
+- title: Save this file in E1: “E1”
+- Save this file in E1: “E1”
++ title: Start a new line
++ Start a new line
+
+## step.undo
+(as before, but)
+- title: Start a new line
+- Start a new line
 + title: Undo
 + Undo
 
@@ -7190,9 +7218,19 @@ data-chip: Collapse · K1
 - Pasted.
 + Selected everything.
 
-## done.undo
+## done.save
 (as before, but)
 - Selected everything.
++ Saved this file.
+
+## done.newLine
+(as before, but)
+- Saved this file.
++ Started a new line.
+
+## done.undo
+(as before, but)
+- Started a new line.
 + Undid the last change.
 
 ## done.redo

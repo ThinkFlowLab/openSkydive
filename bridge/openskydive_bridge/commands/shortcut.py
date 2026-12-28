@@ -26,7 +26,7 @@ def chord_of(way: Way) -> str | None:
 
 @dataclass(frozen=True)
 class Shortcut:
-    """A command that is one input to the browser in front. ``step`` and ``done`` are codes in messages.json."""
+    """A command that is one input to the browser or the app in front. ``step`` and ``done`` are codes in messages.json."""
 
     action: str
     words: re.Pattern[str]  # of the sentence in lower case, without please and the like
@@ -38,6 +38,10 @@ class Shortcut:
     retitles: bool = False  # it shows another page, so a new window title is the proof that it worked
     may_mean_the_answer: bool = False  # right after the model's turn, "copy that" can mean what it did or said
     only_in: frozenset[str] = frozenset()  # browsers, in lower case, where the keys mean this; empty: in all
+    place: Literal["browsers", "apps", "anywhere"] = "browsers"  # "apps": every known app but a browser
+    asks: bool = False  # in both modes: it can write over something
+    begins_lines: bool = False  # Enter, which in most places sends or confirms
+    needs: Literal["editable", "selection", "text"] = "editable"  # what has to have the keyboard in an app that is no browser
 
     def runs_in(self, browser: str) -> bool:
         return not self.only_in or browser.casefold() in self.only_in
@@ -59,7 +63,7 @@ def ctrl_or_cmd(key: str) -> dict[str, str]:
     return by_system(f"cmd+{key}", f"ctrl+{key}")
 
 
-_WRITTEN = {"left": "←", "right": "→"}
+_WRITTEN = {"left": "←", "right": "→", "Return": "Enter"}
 
 
 def shown_keys(keys: str) -> str:

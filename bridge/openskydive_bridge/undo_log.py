@@ -76,6 +76,7 @@ class UndoLog:
         self.others: list[str] = []  # titles of calls that sent other input
         self.stopped = False  # a read failed or was slow: no more are made for this request
         self.dropped = False  # there was more than fits
+        self.unfound: frozenset[tuple[int, int]] = frozenset()  # the keys of fields that the last undo did not find
         self.undone = False  # an undo ran to its end: ``fields`` are those that it could not put back
 
     def add(self, field: Field) -> None:
@@ -97,6 +98,11 @@ class UndoLog:
     def typed(self) -> bool:
         """Whether the request typed into a field, also one whose text was not kept."""
         return bool(self.fields or self.not_kept or self.undone)
+
+    @property
+    def spent(self) -> bool:
+        """Whether an undo ran and left nothing but fields that are gone, as when their window was closed."""
+        return self.undone and not self.not_kept and all(field.key in self.unfound for field in self.fields)
 
     def answered(self) -> None:
         """An undo told about everything here. Only a field that it could not put back is tried again."""

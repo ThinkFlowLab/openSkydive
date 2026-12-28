@@ -134,20 +134,21 @@ class UndoAgent:
 
         # ponytail: a shared app that has quit is started by the read; ask the system when that is seen to matter."""
         ended: dict[str, list[str]] = {}
-        seen: set[tuple[int, int]] = set()
+        endings: dict[tuple[int, int], Ending] = {}
         async with self.driving.desktop.turn():
             running = None if self.one_app else await steps.running()
             for field in reversed(self.undo.fields[:]):
-                if field.key in seen:  # typed into again after it changed: the text it had then is the one to put back
+                if field.key in endings:  # typed into again after it changed: the text it had then is the one to put back
                     if field not in self.undo.fields:
                         ended.setdefault(Ending.EARLIER, []).append(_shown(field.identities[0]))
                     continue
-                seen.add(field.key)
                 there = running is None or field.app.casefold() in running
                 ending = await steps.put_back(field) if there else Ending.MISSING
+                endings[field.key] = ending
                 ended.setdefault(ending, []).append(_shown(field.identities[0]))
                 if ending in _RIGHT:
                     self.undo.fields = [other for other in self.undo.fields if other.key != field.key]
+        self.undo.unfound = _unfound(endings)
         return ended
 
 
@@ -305,6 +306,10 @@ def _shown(name: str) -> str:
 
 def _cut(text: str) -> str:
     return text if len(text) <= MAX_NAME else text[:MAX_NAME - 1].rstrip() + "…"
+
+
+def _unfound(endings: dict[tuple[int, int], Ending]) -> frozenset[tuple[int, int]]:
+    return frozenset(key for key, ending in endings.items() if ending is Ending.MISSING)
 
 
 def _some(names: Iterable[str]) -> str:

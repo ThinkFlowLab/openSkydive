@@ -15,12 +15,12 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 from xml.parsers.expat import ExpatError
 
 from .foreground import OWN_BUNDLE_ID
 from .runs_commands import Apps, Kind, names
-from .runs_commands_fixed import MAC_RUN_KEYS, MAC_RUNS_SCRIPTS, MAC_SWITCH_KEYS
+from .runs_commands_fixed import EDITORS, MAC_EDITORS, MAC_NOT_TEXT, MAC_RUN_KEYS, MAC_RUNS_SCRIPTS, MAC_SWITCH_KEYS, NOT_TEXT, WINDOWS_HOSTS
 
 FOLDERS = ("/Applications", "~/Applications", "/System/Applications", "/System/Library/CoreServices",
            "/System/Volumes/Preboot/Cryptexes/App/System/Applications")
@@ -158,6 +158,15 @@ def _running(listed: str) -> dict[str, set[str]]:
     return found
 
 
+def _all_names(one: Bundle | None, shown_as: Mapping[str, set[str]]) -> frozenset[str]:
+    return names(one.names | shown_as.get(one.path, set())) if one is not None else frozenset()
+
+
+def _called(ids: frozenset[str], bundles: Mapping[str, Bundle], shown_as: Mapping[str, set[str]]) -> frozenset[str]:
+    """Every name of the apps with these ids."""
+    return names(*(one.names | shown_as.get(path, set()) for path, one in bundles.items() if one.id.casefold() in ids))
+
+
 def _outermost(program: str) -> str | None:
     match = re.match(r"(/.*?\.app)/", program)
     return match[1] if match else None
@@ -195,11 +204,14 @@ class MacApps:
             others=names(*(one.names | shown_as.get(path, set())
                            for path, one in bundles.items() if path not in commands | hosts)),
             hosts=names(*(bundles[path].names | shown_as.get(path, set()) for path in hosts)),
+            not_text=NOT_TEXT | WINDOWS_HOSTS | _called(MAC_NOT_TEXT, bundles, shown_as),
+            editors=EDITORS | _called(MAC_EDITORS, bundles, shown_as),
             open=bool(commands & (open_now | sessions)),
             front=(Kind.COMMANDS if in_front in commands or shown is not None and shown.runs_input else
                    Kind.HOST if shown is not None and shown.developer else None),
             front_known=in_front is not None,
             front_name=Path(in_front).stem if in_front else "",
+            front_names=_all_names(shown, shown_as),
             run_keys=MAC_RUN_KEYS,
             switch_keys=MAC_SWITCH_KEYS,
         )

@@ -75,6 +75,7 @@ def test_a_terminal_by_what_it_declares_and_script_editor_by_its_id(mac):
     assert {"terminal", "com.apple.terminal", "script editor", "com.apple.scripteditor2"} <= apps.commands
     assert {"notes", "备忘录", "com.apple.notes", "code", "shown notes"} <= apps.others
     assert (apps.open, apps.front, apps.front_known) == (False, None, True)
+    assert {"notes", "备忘录", "shown notes"} <= apps.front_names and "terminal" not in apps.front_names
 
 
 def test_an_open_terminal_in_front(mac):
@@ -325,3 +326,13 @@ def test_a_shell_whose_own_file_is_mislabelled_is_still_a_shell(tmp_path):
              "<key>LSItemContentTypes</key><array><string>public.unix-executable</string></array></dict></array>")
     Path(path, "Contents/Info.plist").write_bytes(XML.format("UTF-8", shell).encode("utf-16"))
     assert bundle(path).shell and bundle(path).id == "com.example.term"
+
+
+def test_the_systems_own_apps_are_known_by_their_name_in_each_language(mac):
+    folder, paths = mac
+    finder = app(folder, "Finder", "com.apple.finder")
+    Path(finder, "Contents/Resources/InfoPlist.loctable").write_bytes(plistlib.dumps({"de": {"CFBundleName": "Dateien"}}))
+    apps = reader(folder, [paths["notes"], finder], finder)()
+    assert {"finder", "dateien", "shown finder", "anydesk", "emacs", "code"} <= apps.not_text
+    assert {"notes", "备忘录", "shown notes", "textedit"} <= apps.editors
+    assert not {"notes", "备忘录", "terminal"} & apps.not_text and not {"dateien", "terminal", "code"} & apps.editors

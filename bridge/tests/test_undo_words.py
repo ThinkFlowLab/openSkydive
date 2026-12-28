@@ -8,7 +8,7 @@ YES = ["undo", "Undo that.", "undo it", "undo this!", "ok, undo that please", "O
        "please undo what you just did", "undo what you did", "undo your last change", "undo the last change", "revert that", "Revert it.",
        "take that back", "change it back", "change that back", "put it back", "put that back", "put it back how it was",
        "Put it back the way it was", "UNDO  THAT", "撤销", "撤消", "撤銷", "还原", "還原", "请撤销。", "帮我撤销一下", "麻烦改回去吧", "改回来",
-       "把它改回去", "把它改回来", "恢复原样", "撤销刚才的操作", "撤销刚才的修改", "撤销上一步", "还原刚才的修改！"]
+       "把它改回去", "把它改回来", "恢复原样", "撤销刚才的操作", "撤销刚才的修改", "撤销刚才的", "撤销上一步", "还原刚才的修改！"]
 NO = ["", "please", "no undo", "no undo that", "undo that and send it", "don't undo that", "do not undo that", "why undo that?", "undo that?", "undo everything",
       "undo the last three", "undo the formatting", "undo that in Word", "put it back in the folder", "cancel", "stop", "take that",
       "撤回", "恢复", "取消", "不要撤销", "别撤销", "撤销吗", "为什么撤销", "撤销订单", "撤销刚才的操作然后保存", "怎么改回去"]

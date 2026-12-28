@@ -48,7 +48,7 @@ from typing import Callable, Iterable, Iterator
 from .foreground import OWN_PROGRAM, PROCESS_QUERY_LIMITED_INFORMATION
 from .runs_commands import Apps, Kind, by_title, names, plain
 from .runs_commands_fixed import (
-    OTHER_SCREENS, WINDOWS_ALWAYS, WINDOWS_CONSOLE_HOSTS, WINDOWS_DIALOG, WINDOWS_EXPLORER, WINDOWS_HOSTS, WINDOWS_LAUNCHER_KEYS,
+    EDITORS, NOT_TEXT, OTHER_SCREENS, WINDOWS_ALWAYS, WINDOWS_CONSOLE_HOSTS, WINDOWS_DIALOG, WINDOWS_EXPLORER, WINDOWS_HOSTS, WINDOWS_LAUNCHER_KEYS,
     WINDOWS_LAUNCHER_NAMES, WINDOWS_LAUNCHERS, WINDOWS_RUN_KEYS, WINDOWS_SWITCH_KEYS, WINDOWS_TERMINAL_WINDOWS)
 
 log = logging.getLogger(__name__)
@@ -301,18 +301,20 @@ class WindowsApps:
             others=names(menu[False], _titles(w for w in others if w.pid in quiet),
                          *map(named, quiet)) - hosts - running,
             other_screens=OTHER_SCREENS,
+            not_text=NOT_TEXT,
+            editors=EDITORS,
             whole=self._scanned is not None and shown & paths.keys() <= told,
             windows=by_title((window.title, _process(processes[window.pid])) for window in windows if window.pid in processes),
             open=bool(sessions or [window for window in run_now if window.pid not in own_windows]),
             run_keys=WINDOWS_RUN_KEYS | {WINDOWS_LAUNCHER_KEYS[name] for name in WINDOWS_LAUNCHER_KEYS.keys()
                                  & {stem(processes[pid].program) for pid in launchers}},
             switch_keys=WINDOWS_SWITCH_KEYS,
-            **self._front(in_front, processes, launchers, developer, runs),
+            **self._front(in_front, processes, launchers, developer, runs, named),
         )
 
     @staticmethod
     def _front(window: Window | None, processes: dict[int, Process], launchers: set[int],
-               developer: set[int], runs: Callable[[Window], bool]) -> dict:
+               developer: set[int], runs: Callable[[Window], bool], named: Callable[[int], frozenset[str]]) -> dict:
         """Not known when no window has the focus, or openSkydive's own bar has: keys then go to another app."""
         if window is None or not window.kind or window.pid not in processes:
             return {"front_known": False}
@@ -321,7 +323,7 @@ class WindowsApps:
             return {"front_known": False}
         kind = (Kind.COMMANDS if runs(window) else Kind.LAUNCHER if window.pid in launchers
                 else Kind.HOST if window.pid in developer else None)
-        return {"front": kind, "front_name": window.title if window.kind == WINDOWS_DIALOG and window.title
+        return {"front": kind, "front_names": named(window.pid), "front_name": window.title if window.kind == WINDOWS_DIALOG and window.title
                 else re.sub(r"\.exe$", "", program, flags=re.I)}
 
     def _sessions(self, processes: dict[int, Process], kinds: dict[int, int | None], shown: set[int],

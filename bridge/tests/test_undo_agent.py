@@ -500,6 +500,12 @@ async def test_a_second_undo_says_that_nothing_is_left():
     assert (ended.type, words(ended)) == ("done", "There is nothing more to put back.") and len(said.desktop.calls) == calls
 
 
+async def test_an_undo_knows_which_fields_it_did_not_find():
+    async with bar(shop(Box("City", "Berlin")), [kept()]) as said:
+        await said.says()
+        assert said.session._undo.spent and said.session._undo.fields  # noqa: SLF001 - kept, but the app in front may have the next undo
+
+
 async def test_a_field_that_was_not_found_can_be_put_back_once_its_window_is_open():
     box = Box("Name", "Ada")
     desktop = UndoDesktop({"Notes": []})

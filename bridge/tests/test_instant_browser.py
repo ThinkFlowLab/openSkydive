@@ -137,7 +137,7 @@ UNTRIED = {"home_page", *(f"tab_{number}" for number in range(4, 9))}  # a windo
 
 def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
     said = [step.words for step in (*STEPS, *SIDEWAYS) if not step.asks_model and step.mode == "act"]
-    assert {found.action for words in said if (found := match(words))} == commands.ALL.keys() - UNTRIED
+    assert {found.action for words in said if (found := match(words))} == {name for name, command in commands.ALL.items() if command.place != "apps"} - UNTRIED
     assert {found[0].action for words in said if (found := commands.question(words.casefold()))} == commands.QUESTIONS.keys()
     assert all(match(step.words) is None for step in STEPS if step.asks_model)
 

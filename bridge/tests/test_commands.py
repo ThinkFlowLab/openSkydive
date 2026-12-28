@@ -135,7 +135,7 @@ CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible
 def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, platform, cached, monkeypatch):
     monkeypatch.setattr("openskydive_bridge.instant._mac_layout", lambda: "com.apple.keylayout.US")
     step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
-    if platform == "linux" and command in commands.scroll.COMMANDS:
+    if platform == "linux" and command in commands.scroll.COMMANDS or command.place == "apps":
         assert step is None
         return
     assert step is not None

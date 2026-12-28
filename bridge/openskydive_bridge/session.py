@@ -41,10 +41,11 @@ from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen, weather
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
-from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
+from .text_agent import agent_for
 from .commands import timers
 from .commands.media import Media
+from .commands.shortcut import Shortcut
 from .computer_appearance import Appearance
 from .computer_capture import Capture
 from .computer_lock import LockScreen
@@ -360,7 +361,7 @@ class Session:
         self._instant_target = instant_target
         self._instant_focus = instant_focus
         self._run_log_folder = run_log_folder
-        self._on_instant_timing = on_instant_timing
+        self._on_instant_timing = self._after_instant(on_instant_timing)
         self._instant_cache: CachedWindowBinding | None = None
         self._undo = UndoLog()  # what the last request typed over
         self._undo_until: asyncio.TimerHandle | None = None  # when that is forgotten, once the request has ended
@@ -940,12 +941,20 @@ class Session:
             return False
         if self._mode != "act" or not self._undo.typed or not asks_undo(command.text):
             return False
+        self._last_without_model, self._last_answered = command.task, None
+        if self._undo.spent and await self._app_undoes(command):
+            self._forget_typing()
+            return False
         self._asked_for = command.text
         self._clear_instant_cache()
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
         agent = UndoAgent(self._undo, self._driving, one_app=isinstance(self._scope, OneApp))
         await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
         return True
+
+    async def _app_undoes(self, command: Command) -> bool:
+        """Whether these words are also a command for the app in front, which has an undo of its own."""
+        return self._instant and await self._instant_step(command) is not None
 
     async def _ask(self, command: Command, text: str) -> None:
         """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""
@@ -2036,6 +2045,16 @@ class Session:
         if not isinstance(agent, (InstantAgent, LocalAgent)):
             self._forget_typing()
         return None if isinstance(agent, Driver) else self._undo
+
+    def _after_instant(self, told: Callable[[InstantTiming], None] | None) -> Callable[[InstantTiming], None]:
+        def ended(timing: InstantTiming) -> None:
+            command = commands.ALL.get(timing.action)
+            if timing.outcome in ("sent", "verified", "uncertain") and isinstance(command, Shortcut) and command.place != "browsers" and command.needs == "editable":
+                self._forget_typing()  # the last change is not the agent's typing now
+            if told is not None:
+                told(timing)
+
+        return ended
 
     def _forget_typing_later(self) -> None:
         if self._undo_until is None:  # else what is kept is an earlier request's, and goes at its own time

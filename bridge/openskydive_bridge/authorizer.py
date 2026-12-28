@@ -1251,6 +1251,15 @@ class Authorizer:
         except TimeoutError:
             return True
 
+    async def takes_text(self, *called: str, begins_lines: bool) -> bool:
+        """Whether the app in front, which has these names, is known as one for text. No where that is not read in time."""
+        if self._commands is None:
+            return False
+        try:
+            return await self._unless_held(asyncio.to_thread(self._commands.takes_text, *called, begins_lines=begins_lines), READ_APPS_S)
+        except TimeoutError:
+            return False
+
     async def _unless_held(self, work: Awaitable[Any], limit: float | None = None) -> Any:
         """What this work of the check gives, unless the run is paused or stopped meanwhile: then it is let go at once."""
         work, held = asyncio.ensure_future(work), asyncio.ensure_future(self._arbiter.held())
