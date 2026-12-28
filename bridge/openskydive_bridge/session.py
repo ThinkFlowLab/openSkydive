@@ -21,7 +21,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
 from .app_notes import with_app_notes
 from . import app_switch, close_app, open_first
 from .authorizer import YOU_MOVED, Authorizer
-from .confirmation import Confirmations
+from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
 from .driver_warm import CONNECT_S
 from .foreground import BringsWindows, Foreground, Shower, while_wanted
@@ -39,6 +39,7 @@ from . import commands, instant as instant_mod, live_openai, voice_screen, weath
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
+from .commands import timers
 from .commands.media import Media
 from .computer_appearance import Appearance
 from .computer_capture import Capture
@@ -49,6 +50,7 @@ from .computer_folders import FolderOpener
 from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAgent, LockAgent, MediaAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
+from .timer_agent import TimerAgent
 from .undo_agent import UndoAgent
 from .undo_log import KEEP_S, UndoLog
 from .undo_words import asks_undo
@@ -95,7 +97,7 @@ def _recap(command: Command) -> str:
     """What the app says the turn before this one asked for and how it ended; "" when it does not say."""
     request = command.fields.get("previous_request")
     summary = command.fields.get("previous_summary")
-    if not isinstance(request, str) or not request.strip():
+    if not isinstance(request, str) or not request.strip() or timers.reminder(request):
         return ""
     summary = summary.strip() if isinstance(summary, str) and summary.strip() else "no summary"
     return RECAP.format(request=request.strip(), summary=summary)
@@ -296,6 +298,7 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
+        self._timer_path: Path | None = None
         self._answers = instant
         self._lock_screen: LockScreen | None = None
         self._capture: Capture | None = None
@@ -441,6 +444,8 @@ class Session:
     async def _without_model(self, command: Command) -> bool:
         if await self._undone(command):
             return True
+        if self._timer_path is not None and await self._schedule(command, self._timer_path):
+            return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
         for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app):
@@ -455,6 +460,36 @@ class Session:
         step, lookup_ms, build_ms = planned
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
         return True
+
+    def use_timers(self, path: Path) -> None:
+        self._timer_path = path
+
+    async def _schedule(self, command: Command, path: Path) -> bool:
+        request = timers.parse(command.text) if self._answers else None
+        if request is None and not timers.reminder(command.text):
+            return False
+        if not self._answers or command.fields.get("early") is True:
+            self._emit(Event("failed", {"task": command.task, "reason": Message("done.interrupted"), "detail": NOTHING_CHANGED}))
+            return True
+
+        def epoch() -> int | None:
+            if self._instant_agent is agent and self._running() and self._arbiter.free:
+                return self._arbiter.epoch
+            return None
+
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        agent = TimerAgent(path, request, chinese, self._preview(), epoch, self._confirm_schedule)
+        self._last_without_model, self._last_answered = command.task, None
+        safe = Command(command.type, {**command.fields, "text": str(agent.title())})
+        await self._run_local(safe, agent)
+        return True
+
+    async def _confirm_schedule(self, title: Message) -> bool:
+        if not self._confirm_all:
+            return True
+        request_id, answer = self._confirmations.open()
+        self._run.say("confirm", id=request_id, question=question_for(title), allow=PLAIN_ALLOW)
+        return await answer
 
     async def _answered(self, command: Command) -> bool:
         if not self._answers:
@@ -913,6 +948,9 @@ class Session:
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
+        if self._timer_path is not None and timers.reminder(command.text):
+            self._run.say("steer", state="not_taken")
+            return False
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()

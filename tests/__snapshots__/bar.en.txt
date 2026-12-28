@@ -3522,9 +3522,39 @@ data-chip: Collapse · K1
 - The computer-use driver stopped, and openSkydive could not make sure that its last step has ended, so it did not start the driver again. Check the screen, then restart openSkydive.
 + This command may or may not have run: E1.
 
-## failed.instantFailed, panel
+## failed.scheduleMissing, panel
 (as before, but)
 - This command may or may not have run: E1.
++ There is no matching timer or alarm.
+
+## failed.scheduleAmbiguous, panel
+(as before, but)
+- There is no matching timer or alarm.
++ More than one timer or alarm matches.
+
+## failed.scheduleFull, panel
+(as before, but)
+- More than one timer or alarm matches.
++ The schedule already has 20 entries.
+
+## failed.scheduleNotRinging, panel
+(as before, but)
+- The schedule already has 20 entries.
++ No alarm is ringing.
+
+## failed.scheduleUnavailable, panel
+(as before, but)
+- No alarm is ringing.
++ I could not access the local schedule.
+
+## failed.scheduleInvalid, panel
+(as before, but)
+- I could not access the local schedule.
++ Use one duration of up to seven days for a reminder.
+
+## failed.instantFailed, panel
+(as before, but)
+- Use one duration of up to seven days for a reminder.
 + openSkydive could not finish this command: E1.
 
 ## failed.undoFailed, panel
@@ -3956,10 +3986,52 @@ data-chip: Expand · K1
 + title: This command may or may not have run: E1.
 + This command may or may not have run: E1.
 
-## failed.instantFailed, pill
+## failed.scheduleMissing, pill
 (as before, but)
 - title: This command may or may not have run: E1.
 - This command may or may not have run: E1.
++ title: There is no matching timer or alarm.
++ There is no matching timer or alarm.
+
+## failed.scheduleAmbiguous, pill
+(as before, but)
+- title: There is no matching timer or alarm.
+- There is no matching timer or alarm.
++ title: More than one timer or alarm matches.
++ More than one timer or alarm matches.
+
+## failed.scheduleFull, pill
+(as before, but)
+- title: More than one timer or alarm matches.
+- More than one timer or alarm matches.
++ title: The schedule already has 20 entries.
++ The schedule already has 20 entries.
+
+## failed.scheduleNotRinging, pill
+(as before, but)
+- title: The schedule already has 20 entries.
+- The schedule already has 20 entries.
++ title: No alarm is ringing.
++ No alarm is ringing.
+
+## failed.scheduleUnavailable, pill
+(as before, but)
+- title: No alarm is ringing.
+- No alarm is ringing.
++ title: I could not access the local schedule.
++ I could not access the local schedule.
+
+## failed.scheduleInvalid, pill
+(as before, but)
+- title: I could not access the local schedule.
+- I could not access the local schedule.
++ title: Use one duration of up to seven days for a reminder.
++ Use one duration of up to seven days for a reminder.
+
+## failed.instantFailed, pill
+(as before, but)
+- title: Use one duration of up to seven days for a reminder.
+- Use one duration of up to seven days for a reminder.
 + title: openSkydive could not finish this command: E1.
 + openSkydive could not finish this command: E1.
 
@@ -6456,10 +6528,59 @@ data-chip: Expand · K1
 + title: Take a screenshot of all displays
 + Take a screenshot of all displays
 
-## step.darkOn
+## step.scheduleTimer
 (as before, but)
 - title: Take a screenshot of all displays
 - Take a screenshot of all displays
++ title: Set a timer for E1 seconds
++ Set a timer for E1 seconds
+
+## step.scheduleReminder
+(as before, but)
+- title: Set a timer for E1 seconds
+- Set a timer for E1 seconds
++ title: Set a reminder in E1 seconds
++ Set a reminder in E1 seconds
+
+## step.scheduleAlarm
+(as before, but)
+- title: Set a reminder in E1 seconds
+- Set a reminder in E1 seconds
++ title: Set an alarm for E1
++ Set an alarm for E1
+
+## step.scheduleList
+(as before, but)
+- title: Set an alarm for E1
+- Set an alarm for E1
++ title: Count scheduled timers, alarms and reminders
++ Count scheduled timers, alarms and reminders
+
+## step.scheduleRemaining
+(as before, but)
+- title: Count scheduled timers, alarms and reminders
+- Count scheduled timers, alarms and reminders
++ title: Check the remaining time
++ Check the remaining time
+
+## step.scheduleStop
+(as before, but)
+- title: Check the remaining time
+- Check the remaining time
++ title: Stop the timer
++ Stop the timer
+
+## step.scheduleSnooze
+(as before, but)
+- title: Stop the timer
+- Stop the timer
++ title: Snooze the alarm for nine minutes
++ Snooze the alarm for nine minutes
+
+## step.darkOn
+(as before, but)
+- title: Snooze the alarm for nine minutes
+- Snooze the alarm for nine minutes
 + title: Turn dark mode on
 + Turn dark mode on
 
@@ -7079,9 +7200,44 @@ data-chip: Collapse · K1
 - Screen locked.
 + Saved E1 in E1.
 
-## done.darkOn
+## done.scheduleTimer
 (as before, but)
 - Saved E1 in E1.
++ Timer set.
+
+## done.scheduleReminder
+(as before, but)
+- Timer set.
++ Reminder set.
+
+## done.scheduleAlarm
+(as before, but)
+- Reminder set.
++ Alarm set.
+
+## done.scheduleList
+(as before, but)
+- Alarm set.
++ You have E1 scheduled items.
+
+## done.scheduleRemaining
+(as before, but)
+- You have E1 scheduled items.
++ Time left in seconds is E1.
+
+## done.scheduleStop
+(as before, but)
+- Time left in seconds is E1.
++ Timer stopped.
+
+## done.scheduleSnooze
+(as before, but)
+- Timer stopped.
++ The alarm will ring again in nine minutes.
+
+## done.darkOn
+(as before, but)
+- The alarm will ring again in nine minutes.
 + Dark mode is on.
 
 ## done.darkOff

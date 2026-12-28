@@ -6,6 +6,7 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Mapping
 
 from . import instant, weather
@@ -179,7 +180,6 @@ def _live_voice(args, session):
     openai = bool(os.environ.get("OPENAI_API_KEY", "").strip())
     if not providers and not openai:
         return None
-    from pathlib import Path
 
     from .app_link import mcp_file
     from .live_voice import Ledger, LiveVoice
@@ -281,6 +281,8 @@ async def _run(args, redactor: Redactor) -> None:
         plan_access=plan_access,
     )
     session.use_output(output_for(sys.platform))
+    if timer_path := os.environ.get("OPENSKYDIVE_TIMERS_FILE"):
+        session.use_timers(Path(timer_path))
     session.use_browser(page_opener(sys.platform))
     session.use_switch(app_switch_for(sys.platform))
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))

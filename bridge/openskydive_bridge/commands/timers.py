@@ -87,3 +87,9 @@ def parse(words: str) -> Request | None:
             at = _clock(match[1])
             return Request(kind="alarm", at=at) if at else None
     return None
+
+
+def reminder(words: str) -> bool:
+    """Recognize a reminder even when its duration cannot be parsed."""
+    text = words.lstrip()
+    return text.lower().startswith("remind me in ") or "后提醒我" in text
