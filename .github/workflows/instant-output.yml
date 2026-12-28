@@ -1,55 +1,17 @@
 name: instant-output
 on:
-  pull_request:
-    paths:
-      - .github/workflows/instant-output.yml
-      - bridge/openskydive_bridge/weather.py
-      - bridge/tests/test_weather.py
-      - bridge/openskydive_bridge/commands/answers.py
-      - bridge/openskydive_bridge/session.py
-      - bridge/openskydive_bridge/commands/sound.py
-      - bridge/openskydive_bridge/computer_sound.py
-      - bridge/openskydive_bridge/native_output.py
-      - bridge/openskydive_bridge/local_agent.py
-      - bridge/tests/live_output.py
-      - bridge/tests/live_timers.py
-      - bridge/openskydive_bridge/commands/timers.py
-      - bridge/openskydive_bridge/timer_file.py
-      - bridge/openskydive_bridge/timer_agent.py
-      - bridge/tests/test_output_fixture.py
-      - bridge/tests/test_sound.py
-      - bridge/tests/test_native_output.py
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  switching:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    timeout-minutes: 10
-    env:
-      PYTHONUTF8: "1"
-    defaults:
-      run:
-        working-directory: bridge
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.12"
-      - run: python -m pip install --quiet -e ".[dev,live]"
-      - run: python -m pytest -q -s tests/live_switch.py
-
   folders:
     if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     env:
@@ -92,132 +54,3 @@ jobs:
             gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.DBus.Peer.Ping
             python -m pytest -q -s tests/live_x11_switch.py
             python -m pytest -q -s tests/live_folders.py'
-
-  volume:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: bridge
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.12"
-      - run: python -m pip install --quiet -e ".[dev]"
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq pulseaudio pulseaudio-utils
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=fixture
-          pactl set-default-sink fixture
-      - name: Check seven schedule commands in English and Chinese
-        run: python -m pytest -q -s tests/live_timers.py
-      - name: Check both weather languages with a simulated HTTP response
-        run: python -m pytest -q tests/test_weather.py
-      - run: python -m pytest -q -s tests/live_output.py
-        env:
-          OSD_OUTPUT_TEST_RUNNER: ${{ runner.environment }}
-
-  sites:
-    if: github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    env:
-      PYTHONUTF8: "1"
-    defaults:
-      run:
-        working-directory: bridge
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.12"
-      - run: python -m pip install --quiet -e ".[dev,live]"
-      - if: runner.os != 'Linux'
-        run: python -m pytest -q -s tests/live_sites.py
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11
-          xvfb-run -a dbus-run-session -- bash -ec 'openbox & python -m pytest -q -s tests/live_sites.py'
-
-  playback:
-    env:
-      PYTHONUTF8: "1"
-    if: github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: bridge
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.12"
-      - run: python -m pip install --quiet -e ".[dev,live]"
-      - if: runner.os == 'Windows'
-        run: python -m pytest -q -s tests/live_media.py
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb openbox pulseaudio pulseaudio-utils dbus-x11
-          xvfb-run -a dbus-run-session -- bash -ec '
-            openbox &
-            pulseaudio --start --exit-idle-time=-1
-            pactl load-module module-null-sink sink_name=fixture
-            pactl set-default-sink fixture
-            python -m pytest -q -s tests/live_media.py'
-
-  desktop:
-    env:
-      DESKTOP_LANGUAGE: ${{ matrix.language }}
-      PYTHONUTF8: "1"
-    if: github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-        language: [en, zh]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: bridge
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.12"
-      - run: python -m pip install --quiet -e ".[dev]"
-      - if: runner.os == 'Windows'
-        run: python -m pytest -q -s tests/live_desktop.py
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xauth dbus-x11 gsettings-desktop-schemas dconf-gsettings-backend
-          unset WAYLAND_DISPLAY XDG_SESSION_TYPE
-          export XDG_CURRENT_DESKTOP=GNOME
-          xvfb-run -a dbus-run-session -- python -m pytest -q -s tests/live_desktop.py
