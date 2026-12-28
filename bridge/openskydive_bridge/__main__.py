@@ -17,7 +17,7 @@ from .app_switch import for_platform as app_switch_for
 from .computer_appearance import appearance_control
 from .computer_browser import page_opener
 from .computer_capture import capture_for
-from .computer_folders import download_revealer, folder_opener
+from .computer_folders import download_revealer, folder_creator, folder_opener
 from .computer_lock import lock_for
 from .computer_media import computer_media
 from .computer_sound import output_for
@@ -294,6 +294,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
     session.use_folders(folder_opener(sys.platform))
+    session.use_create_folder(folder_creator(sys.platform))
     session.use_downloads(download_revealer(sys.platform))
     session.use_lock(lock_for(sys.platform, os.environ))
     session.use_capture(capture_for(sys.platform, os.environ))

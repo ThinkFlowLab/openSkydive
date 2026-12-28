@@ -1,6 +1,7 @@
 """Open a standard directory or select a recent file in the file manager."""
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -144,3 +145,41 @@ def _select_item(platform: str, item: Path, allowed: Callable[[], bool], key: st
 
 def download_revealer(platform: str) -> FolderOpener | None:
     return partial(_reveal, platform) if platform == "win32" or _available(platform, "gdbus") else None
+
+
+_RESERVED = re.compile(r"con|prn|aux|nul|(?:com|lpt)[1-9¹²³]", re.I)
+
+
+def portable_name(name: str) -> bool:
+    return bool(re.fullmatch(r"\w[\w -]{0,79}", name) and not name.endswith(" ") and not _RESERVED.fullmatch(name))
+
+
+def _create(platform: str, name: str, allowed: Callable[[], bool]) -> bool:
+    if not portable_name(name) or not allowed():
+        return False
+    folder = _recent_location(platform, "downloads")
+    home = Path.home()
+    if folder is None or folder == home or not folder.is_relative_to(home) or ".." in folder.parts:
+        return False
+    original = folder.stat(follow_symlinks=False)
+    if not stat.S_ISDIR(original.st_mode) or folder.resolve(strict=True) != home.resolve(strict=True) / folder.relative_to(home):
+        return False
+    if not allowed() or not os.path.samestat(original, folder.stat(follow_symlinks=False)):
+        return False
+    if os.name == "nt":
+        (folder / name).mkdir(mode=0o700)
+        return True
+    parent = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if not os.path.samestat(original, os.fstat(parent)) or not allowed():
+            return False
+        os.mkdir(name, mode=0o700, dir_fd=parent)
+        return True
+    finally:
+        os.close(parent)
+
+
+def folder_creator(platform: str) -> FolderOpener | None:
+    if platform in {"win32", "darwin"} or platform == "linux" and shutil.which("xdg-user-dir"):
+        return partial(_create, platform)
+    return None

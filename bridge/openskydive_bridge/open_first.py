@@ -341,6 +341,18 @@ def _typed_places() -> dict[tuple[str, str], str]:
 _TYPED_PLACES = _typed_places()
 
 
+def new_folder(words: str) -> str | None:
+    if len(words) > 160:
+        return None
+    english = re.fullmatch(r'(?:please )?(?:make|create) a folder (?:named|called) (?:"([\w -]+)"|([\w-]+)) in downloads[.]?', words, re.I)
+    if english:
+        return english[1] or english[2]
+    chinese = re.fullmatch(r"请?在下载(?:文件夹)?里?(?:新建|创建)(?:一个)?名为([\w-]+)的文件夹。?", words)
+    if chinese and not re.search("文件夹|然后|再把|并且", chinese[1]):
+        return chinese[1]
+    return None
+
+
 def recent_item(words: str) -> str | None:
     request = (whole_command(words) or "").casefold()
     if re.fullmatch(r"show (?:my |the )?(?:latest|most recent) download|显示我?(?:最近|最新)下载的文件", request):

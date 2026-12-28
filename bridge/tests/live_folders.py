@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from openskydive_bridge.computer_capture import windows_screenshots
-from openskydive_bridge.computer_folders import download_revealer, folder_opener
+from openskydive_bridge.computer_folders import download_revealer, folder_creator, folder_opener
 from openskydive_bridge.computer_media import settled
 from openskydive_bridge.protocol import Command
 from tests.test_local_answers import Told
@@ -149,3 +149,19 @@ async def test_latest_screenshot() -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for words in ("show my latest screenshot", "显示我最近的截图"):
         await verify_selection(folder, words, "Screenshot ", ".png")
+
+
+@pytest.mark.asyncio
+async def test_create_download_folder() -> None:
+    _require_hosted()
+    create = folder_creator(sys.platform)
+    assert create is not None
+    for name, words in (("Travel Plans", 'make a folder named "Travel Plans" in Downloads'), ("照片", "在下载里新建名为照片的文件夹")):
+        expected = Path.home() / "Downloads" / name
+        assert not expected.exists()
+        trial = Told()
+        trial.session.use_create_folder(create)
+        await trial.says(words)
+        assert not trial.planner.queries and not trial.desktop.calls and "done" in trial.kinds
+        assert expected.is_dir() and not expected.is_symlink() and not list(expected.iterdir())
+        print("Verified new folder for", words)

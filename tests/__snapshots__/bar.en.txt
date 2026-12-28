@@ -6645,10 +6645,17 @@ data-chip: Expand · K1
 + title: Switch to “E1”
 + Switch to “E1”
 
-## step.openFolder
+## step.createFolder
 (as before, but)
 - title: Switch to “E1”
 - Switch to “E1”
++ title: Create “E1” in Downloads
++ Create “E1” in Downloads
+
+## step.openFolder
+(as before, but)
+- title: Create “E1” in Downloads
+- Create “E1” in Downloads
 + title: Open “E1”
 + Open “E1”
 
@@ -7317,9 +7324,14 @@ data-chip: Collapse · K1
 - Requested the previous song.
 + Switched to “E1”.
 
-## done.folderOpened
+## done.folderCreated
 (as before, but)
 - Switched to “E1”.
++ Created “E1” in Downloads.
+
+## done.folderOpened
+(as before, but)
+- Created “E1” in Downloads.
 + Opening “E1”.
 
 ## done.showDownload

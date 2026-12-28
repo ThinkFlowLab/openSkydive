@@ -203,6 +203,9 @@ On macOS and Linux, a local folder command checks the location of a standard dir
 In Act mode it sends the directory path to Finder or the Linux file manager. The file manager may record the folder in its history.
 Opening a folder does not list the files inside it.
 
+In Act mode, the local folder creation command writes one new directory under Downloads.
+It displays the requested name and leaves existing files and folders untouched. Guide and Dry run skip the write.
+
 In Act mode, “show my latest download” reads names, file types and modification times directly inside Downloads.
 It sends the selected path to Finder, Windows Explorer or the Linux file manager. The file manager may remember the selection.
 The command leaves the file unopened. Guide and Dry run do not scan Downloads.

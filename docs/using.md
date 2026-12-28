@@ -366,6 +366,10 @@ Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. 
 Linux needs `xdg-user-dir` and `xdg-open`. The local command skips symbolic links and locations outside your home folder.
 Guide and Dry run preview the command without opening a folder.
 
+Say `make a folder named "Travel Plans" in Downloads` or `在下载里新建名为照片的文件夹` to create one folder.
+Put English names with spaces in double quotes. The local command accepts up to 80 letters, numbers, spaces,
+underscores and hyphens. It leaves existing files and folders untouched. Guide and Dry run show a preview.
+
 Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.
 The command uses the latest modification time in Downloads. A file can retain its original date after download.
 The command skips dotfiles, symbolic links, directories and common temporary download extensions.

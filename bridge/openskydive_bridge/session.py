@@ -48,7 +48,7 @@ from .computer_capture import Capture
 from .computer_lock import LockScreen
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
-from .computer_folders import FolderOpener
+from .computer_folders import FolderOpener, portable_name
 from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAgent, LockAgent, MediaAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said
 from .run_log import RunLog
@@ -314,6 +314,7 @@ class Session:
         self._voice_screen = self._voice_screen_idle = False
         # The Settings switch "Approve confirmations by voice", given with the overlay's switch (on by default in Settings): off here until the overlay says it is on.
         self._voice_answers = False
+        self._privacy_changes = 0
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
         # The words of the last task, typed or said, once it ended by itself with its answer: a sentence said while it
         # ran may follow it (live_voice). "" after a stop, a failure, a driven task or a task that never began.
@@ -331,6 +332,7 @@ class Session:
         self._appearance: Appearance | None = None
         self._player: Media | None = None
         self._switch: app_switch.Resolver | None = None
+        self._create_folder: FolderOpener | None = None
         self._open_folder: FolderOpener | None = None
         self._downloads: FolderOpener | None = None
         self._open_page: Callable[[str], bool] | None = None
@@ -602,7 +604,7 @@ class Session:
         return True
 
     def _desktop_epoch(self) -> int | None:
-        return self._arbiter.epoch if self._local_change_allowed() and self._arbiter.free else None
+        return self._arbiter.epoch + self._privacy_changes if self._local_change_allowed() and self._arbiter.free else None
 
     def use_browser(self, opener: Callable[[str], bool]) -> None:
         if self._answers:
@@ -674,6 +676,10 @@ class Session:
         if self._answers:
             self._open_folder = opener
 
+    def use_create_folder(self, create: FolderOpener | None) -> None:
+        if self._answers:
+            self._create_folder = create
+
     def use_downloads(self, reveal: FolderOpener | None) -> None:
         if self._answers:
             self._downloads = reveal
@@ -682,6 +688,13 @@ class Session:
         if not self._remote_request_allowed(command):
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        name = open_first.new_folder(command.text)
+        if self._create_folder is not None and name and portable_name(name):
+            title = Message("step.createFolder", name=name)
+            result = Message("done.folderCreated", name=name)
+            if chinese:
+                title, result = title.worded(f"在下载文件夹里新建“{name}”"), result.worded(f"已在下载文件夹里新建“{name}”。")
+            return await self._send_destination(command, Page(name, title, result, chinese), self._create_folder)
         if self._downloads is not None and (recent := open_first.recent_item(command.text)):
             return await self._send_destination(command, _recent_page(recent, chinese), self._downloads)
         opener = self._open_folder
@@ -703,8 +716,8 @@ class Session:
             return self._instant_agent is agent and self._running() and self._local_change_allowed() and self._arbiter.free
 
         def dispatch(name: str) -> bool:
-            epoch = self._arbiter.epoch
-            return opener(name, lambda: allowed() and self._arbiter.epoch == epoch)
+            epoch = self._desktop_epoch()
+            return opener(name, lambda: allowed() and self._desktop_epoch() == epoch)
 
         agent = BrowserAgent(destination, dispatch, allowed, self._preview())
         self._last_without_model, self._last_answered = command.task, None
@@ -1186,6 +1199,7 @@ class Session:
         another bridge, without the brain, for the next task)."""
         self._clear_instant_cache()
         self._forget_typing()
+        self._privacy_changes += int(command.on)
         self._private = command.on or any(ahead.command.type == "private_mode" for ahead in self._ahead)
         if command.on and self.live is not None and self.live.on:
             await self.live.turn_off(PRIVATE_REFUSAL)
