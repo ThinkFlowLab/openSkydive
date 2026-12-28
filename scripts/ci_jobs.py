@@ -22,7 +22,7 @@ PAGE = ("src/", "public/", "brand/", "index.html", "package.json", "package-lock
 OVERLAY = (*PAGE, "tests/", "protocol/", "qa/overlay-webkit/",
            "qa/replay/duplex_controller.mjs")
 CORE = ("src-tauri/", "protocol/", "qa/replay/duplex_native.rs", "qa/replay/duplex_windows.rs", "src/i18n/", "scripts/",
-        "bridge/openskydive_bridge/", "README.md", ".github/pull_request_template.md", ".github/workflows/build.yml",
+        "bridge/openskydive_bridge/", "bridge/pyproject.toml", "README.md", ".github/pull_request_template.md", ".github/workflows/build.yml",
         "qa/update/in_app.py")
 BRIDGE_CODE = ("bridge/openskydive_bridge/", "bridge/native/", "bridge/pyproject.toml")
 BRIDGE = ("bridge/", "protocol/")

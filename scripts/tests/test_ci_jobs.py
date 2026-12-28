@@ -80,6 +80,7 @@ class CiJobsTest(unittest.TestCase):
             "src-tauri/src/ring.rs": CORE | APP,
             "src-tauri/src/app.rs": CORE | APP | {"bridge"},
             "bridge/openskydive_bridge/gate.py": bridge_code,
+            "bridge/pyproject.toml": bridge_code,
             "bridge/openskydive_bridge/providers.json": bridge_code | OVERLAY | CORE,
             "bridge/openskydive_bridge/languages.py": bridge_code | CORE,
             "bridge/openskydive_bridge/messages.json": bridge_code | OVERLAY | CORE,
