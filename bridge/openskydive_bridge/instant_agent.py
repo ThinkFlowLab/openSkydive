@@ -145,6 +145,10 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
     return AgentFailed(step.failed_summary)
 
 
+def _sideways(step: InstantStep) -> bool:
+    return step.action in {"scroll_left", "scroll_right"} and step.seen is not None
+
+
 def _turned_once(step: InstantStep) -> bool:
     return step.seen is not None and (step.turn is not None or step.seen.place > 0)
 
@@ -344,10 +348,15 @@ class InstantAgent:
     def _desktop_for_the_step(self) -> Desktop | _WithRealKeys:
         return self._desktop if self._step.real_keys is None else _WithRealKeys(self._desktop, self._step.real_keys)
 
+    def _wheel_check(self) -> Callable[[], Awaitable[str | None]] | None:
+        if self._scroll:
+            return self._still_scrolling
+        return self._target_refused if _sideways(self._step) else None
+
     def _recheck(self, authorize: Authorize) -> Callable[[], Awaitable[str | None] | str | None] | WhenReady | None:
         """The last look at the target before the step is sent; for real keys, once the bar gave the keyboard back."""
-        if self._scroll:
-            return WhenReady(self._still_scrolling, getattr(authorize, "before_dispatch", None))
+        if check := self._wheel_check():
+            return WhenReady(check, getattr(authorize, "before_dispatch", None))
         if _turned_once(self._step) and self._focus is not None:
             return self._before_middle
         if self._step.real_keys is None:
@@ -457,7 +466,7 @@ class InstantAgent:
         if moved:
             self._seen = step.verified_summary
             return "verified", self._worker.told(step.verified_summary)
-        if seen.place + 1 < len(PLACES) and step.look is not None:
+        if not _sideways(step) and seen.place + 1 < len(PLACES) and step.look is not None:
             return "sent", turn_step(step.look, replace(seen, picture=picture, place=seen.place + 1), self._focus is None)
         return "sent", self._worker.told(step.sent_summary)
 

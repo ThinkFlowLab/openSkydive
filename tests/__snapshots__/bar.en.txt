@@ -6337,10 +6337,24 @@ data-chip: Expand · K1
 + title: Scroll down
 + Scroll down
 
-## step.scrollUp
+## step.scrollRight
 (as before, but)
 - title: Scroll down
 - Scroll down
++ title: Scroll right
++ Scroll right
+
+## step.scrollLeft
+(as before, but)
+- title: Scroll right
+- Scroll right
++ title: Scroll left
++ Scroll left
+
+## step.scrollUp
+(as before, but)
+- title: Scroll left
+- Scroll left
 + title: Scroll up
 + Scroll up
 
@@ -6673,10 +6687,31 @@ data-chip: Expand · K1
 + title: Previous song
 + Previous song
 
-## step.switchApp
+## step.minimizeWindow
 (as before, but)
 - title: Previous song
 - Previous song
++ title: Minimize the front window
++ Minimize the front window
+
+## step.maximizeWindow
+(as before, but)
+- title: Minimize the front window
+- Minimize the front window
++ title: Maximize the front window
++ Maximize the front window
+
+## step.restoreWindow
+(as before, but)
+- title: Maximize the front window
+- Maximize the front window
++ title: Restore the front window
++ Restore the front window
+
+## step.switchApp
+(as before, but)
+- title: Restore the front window
+- Restore the front window
 + title: Switch to “E1”
 + Switch to “E1”
 
@@ -7076,9 +7111,19 @@ data-chip: Collapse · K1
 - Showed the browser history.
 + Scrolled down.
 
-## done.scrollUp
+## done.scrollRight
 (as before, but)
 - Scrolled down.
++ Scrolled right.
+
+## done.scrollLeft
+(as before, but)
+- Scrolled right.
++ Scrolled left.
+
+## done.scrollUp
+(as before, but)
+- Scrolled left.
 + Scrolled up.
 
 ## done.keptUp
@@ -7412,9 +7457,24 @@ data-chip: Collapse · K1
 - Requested the next song.
 + Requested the previous song.
 
-## done.switchedApp
+## done.minimizeWindow
 (as before, but)
 - Requested the previous song.
++ Minimized the window.
+
+## done.maximizeWindow
+(as before, but)
+- Minimized the window.
++ Maximized the window.
+
+## done.restoreWindow
+(as before, but)
+- Maximized the window.
++ Restored the window.
+
+## done.switchedApp
+(as before, but)
+- Restored the window.
 + Switched to “E1”.
 
 ## done.hiddenApp

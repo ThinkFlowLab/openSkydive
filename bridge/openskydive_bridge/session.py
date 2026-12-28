@@ -21,7 +21,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, mac_player, open_first, typed_close
+from . import app_hide, app_switch, close_app, mac_player, open_first, typed_close, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -343,6 +343,7 @@ class Session:
         self._mac_music = False
         self._player: Media | None = None
         self._hide: app_switch.Resolver | None = None
+        self._size_window: app_switch.Resolver | None = None
         self._switch: app_switch.Resolver | None = None
         self._rename: FolderOpener | None = None
         self._zip: FolderOpener | None = None
@@ -491,7 +492,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app, self._typed_close):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app, self._typed_close, self._window_size):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -523,16 +524,15 @@ class Session:
             self._emit(Event("failed", {"task": command.task, "reason": Message("done.interrupted"), "detail": NOTHING_CHANGED}))
             return True
 
-        def epoch() -> int | None:
-            if self._instant_agent is agent and self._running() and self._arbiter.free:
-                return self._arbiter.epoch
-            return None
-
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        agent = TimerAgent(path, request, chinese, self._preview(), epoch, self._confirm_schedule)
+        agent = TimerAgent(path, request, chinese, self._preview(), lambda: self._timer_epoch(agent), self._confirm_schedule)
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True
+
+    def _timer_epoch(self, agent: TimerAgent) -> int | None:
+        wanted = self._instant_agent is agent and self._running() and self._arbiter.free and not self._nobody_sees_it
+        return self._arbiter.epoch if wanted else None
 
     async def _confirm_schedule(self, title: Message) -> bool:
         if not self._confirm_all:
@@ -700,12 +700,29 @@ class Session:
         if self._answers:
             self._hide = resolve
 
+    def use_window_size(self, resolve: app_switch.Resolver | None) -> None:
+        if self._answers:
+            self._size_window = resolve
+
+    async def _window_size(self, command: Command) -> bool:
+        if not self._size_window or not self._remote_request_allowed(command):
+            return False
+        kind = window_size.requested(command.text)
+        if not kind:
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        title, result = Message(f"step.{kind}Window"), Message(f"done.{kind}Window")
+        if chinese:
+            verb = {"minimize": "最小化", "maximize": "最大化", "restore": "还原"}[kind]
+            title, result = title.worded(verb + "当前窗口"), result.worded("已" + verb + "窗口。")
+        return await self._run_app_command(command, Page(kind, title, result, chinese), self._size_window)
+
     def use_switch(self, resolve: app_switch.Resolver | None) -> None:
         if self._answers:
             self._switch = resolve
 
     def _close_epoch(self) -> int | None:
-        if self._mode != "act" or self._background or self._nobody_sees_it:
+        if self._mode != "act" or self._background:
             return None
         return self._desktop_epoch()
 
@@ -839,7 +856,7 @@ class Session:
             self._output = output
 
     def _local_change_allowed(self) -> bool:
-        return not (self._private or isinstance(self._scope, OneApp) or self._confirm_all)
+        return not (self._nobody_sees_it or self._private or isinstance(self._scope, OneApp) or self._confirm_all)
 
     def _output_epoch(self) -> int:
         if not self._local_change_allowed():
@@ -1328,9 +1345,9 @@ class Session:
         if self.live is not None and self.live.on:
             await self.live.turn_off(device_failure(command.said("reason"), command.fields.get("denied")))
 
-    def _bind_scroll_check(self, authorize: Authorizer) -> None:
-        if isinstance(self._instant_agent, InstantAgent):
-            authorize.dispatch_allowed = self._instant_agent.scroll_current
+    def _bind_dispatch_check(self, authorize: Authorizer) -> None:
+        current = self._instant_agent.scroll_current if isinstance(self._instant_agent, InstantAgent) else lambda: True
+        authorize.dispatch_allowed = lambda: not self._nobody_sees_it and current()
 
     def _stop_scrolling_for_privacy(self, on: bool) -> None:
         if on and isinstance(self._instant_agent, InstantAgent):
@@ -1913,7 +1930,7 @@ class Session:
         self._requests = [asked_for]
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
-        self._bind_scroll_check(authorize)
+        self._bind_dispatch_check(authorize)
         authorize.undo = self._undo_for(agent)
         if self._mode == "act":
             authorize.ask_first = self._ask_first(self._conversations[task], asked_for, authorize)

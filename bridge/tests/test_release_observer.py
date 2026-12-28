@@ -1,6 +1,6 @@
+import asyncio
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -29,10 +29,7 @@ def test_browser_reports_form_activity(tmp_path: Path, script: str, expected: bo
         with subprocess.Popen([CHROME, "--headless", "--no-first-run", f"--user-data-dir={tmp_path}", page.url],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as browser:
             try:
-                deadline = time.monotonic() + 10
-                while not page.heartbeat and time.monotonic() < deadline:
-                    time.sleep(.05)
-                assert page.heartbeat > 0
+                asyncio.run(installed.wait_for_form(page, browser))
                 assert bool(page.last_input) == expected
                 assert not page.ops
             finally:

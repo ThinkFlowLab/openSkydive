@@ -366,6 +366,11 @@ Use the process name or window class of one local window.
 On Windows, say `switch to Notepad` or `切换到Notepad`. Use the registered app name or the program name without `.exe`. The local command requires one matching window on the current desktop.
 If several apps match, the request goes to the model. Guide and Dry run leave the current app in front.
 
+On Windows, say `minimize this window` or `最小化当前窗口`. Say `maximize` or `最大化` to fill the work area.
+Use `restore this window` or `还原窗口` to return a maximized window to its previous size.
+The command checks the foreground window and its process again before sending the request.
+An app can finish a resize after you press Stop.
+
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
 The local command asks before closing the app's only window. It checks the app and window again
 after confirmation. If the app asks whether to save changes, answer that question yourself.
@@ -467,7 +472,9 @@ On Linux, instant browser commands require X11 and a window title the driver can
 After you type a command, the bar requests focus for the last active window on this workspace. The window must still be visible and belong to the same process.
 The model receives the request in Private mode or when openSkydive cannot identify the active window. Background mode asks before sending the keys.
 
-For a single scroll on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. If the page stays still, openSkydive tries the middle once. It skips that turn when it detects a focused number field. A wheel turn could change its value.
+Use `scroll left`, `scroll right`, `向左滚动` or `向右滚动` on a wide page. Each request turns the wheel sideways once: by one page on Windows, by a quarter of a page on macOS.
+
+For a single scroll on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. For a vertical scroll, openSkydive tries the middle once if the page stays still. It skips that turn when it detects a focused number field. A wheel turn could change its value.
 openSkydive compares pictures of the window on your computer to check for movement. A playing video can look like scrolling.
 
 On Windows and macOS, use `keep scrolling`, `keep scrolling up`, `继续向下滚动` or `继续向上滚动`.
