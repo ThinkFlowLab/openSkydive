@@ -146,3 +146,12 @@ async def test_explorer_comparisons_require_a_hosted_runner(monkeypatch) -> None
     monkeypatch.setattr(live_folders.subprocess, "run", Mock(side_effect=AssertionError("unexpected input")))
     with pytest.raises(RuntimeError, match="hosted"):
         await live_folders.test_explorer_methods()
+
+
+def test_explorer_trial_keeps_names_out_of_script(monkeypatch, tmp_path: Path) -> None:
+    run = Mock()
+    monkeypatch.setattr(live_folders.subprocess, "run", run)
+    target = tmp_path / "Screenshot ' test.png"
+    live_folders.select_in_folder(target)
+    assert run.call_args.kwargs["env"]["SAMPLE_FILE"] == str(target)
+    assert str(target) not in " ".join(run.call_args.args[0])

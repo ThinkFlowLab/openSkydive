@@ -15,7 +15,6 @@ from openskydive_bridge.computer_capture import windows_screenshots
 from openskydive_bridge.computer_folders import download_revealer, folder_opener
 from openskydive_bridge.computer_media import settled
 from openskydive_bridge.protocol import Command
-from openskydive_bridge.windows_folders import select_item
 from tests.test_local_answers import Told
 
 _FINDER = 'tell application "Finder" to get POSIX path of (target of front Finder window as alias)'
@@ -153,6 +152,35 @@ async def test_latest_screenshot() -> None:
         await verify_selection(folder, words, "Screenshot ", ".png")
 
 
+_SELECT = r"""
+$ErrorActionPreference = 'Stop'
+$sample = $env:SAMPLE_FILE
+$folder = [IO.Path]::GetDirectoryName($sample)
+$app = New-Object -ComObject Shell.Application
+$app.Open($folder)
+$clock = [Diagnostics.Stopwatch]::StartNew()
+while ($clock.ElapsedMilliseconds -lt 4000) {
+    $views = @($app.Windows() | Where-Object { $_.FullName -like '*\explorer.exe' -and $_.Document.Folder.Self.Path -eq $folder })
+    if ($views.Count -gt 1) { throw 'duplicate folder' }
+    if ($views.Count -eq 1) {
+        $view = $views[0].Document
+        $item = $view.Folder.ParseName([IO.Path]::GetFileName($sample))
+        if ($item -and $item.Path -eq $sample) {
+            $view.SelectItem($item, 29)
+            exit 0
+        }
+    }
+    Start-Sleep -Milliseconds 50
+}
+throw 'folder unavailable'
+"""
+
+
+def select_in_folder(target: Path) -> None:
+    subprocess.run(["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command", _SELECT], check=True,
+                   timeout=8, env=dict(os.environ, SAMPLE_FILE=str(target)))
+
+
 @pytest.mark.asyncio
 async def test_explorer_methods() -> None:
     _require_hosted()
@@ -162,10 +190,9 @@ async def test_explorer_methods() -> None:
     other = screenshots.parent / "Trial"
     other.mkdir()
     for folder, suffix in ((screenshots, ".png"), (screenshots, ".txt"), (other, ".png"), (downloads, ".png")):
-        for method in ("native", "select"):
-            with selection_sample(folder, "Screenshot ", suffix) as sample:
-                if method == "native":
-                    assert select_item(sample, lambda: True)
-                else:
-                    subprocess.run([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), "/select,", str(sample)], timeout=5)
-                print("Observed", folder.name, suffix, method, settled(lambda: _check_selection(sample)))
+        with selection_sample(folder, "Screenshot ", suffix) as sample:
+            started = time.monotonic()
+            select_in_folder(sample)
+            print("Time", time.monotonic() - started)
+            assert settled(lambda: _check_selection(sample))
+            print("Observed", folder.name, suffix)
