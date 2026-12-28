@@ -259,6 +259,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 - **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your
   request in full, the mode, how the task ended, the agent's summary, the number of steps, the time and the duration.
+  The desktop skips reminder requests and timer lists in English and Chinese. It also skips retries and follow-ups
+  to those requests. A phrase that looks like a reminder can stay out of history even if the command fails.
   The summary can name what was on your screen. The file is plain text and has no size limit; Settings shows
   the latest 200 tasks. Private mode writes nothing to it, and a task begun in Private mode is never written, whatever is
   switched later. Turning off **Settings → Privacy and safety → Keep history** stops new entries and keeps the old ones.
