@@ -49,7 +49,7 @@ async def exercise(words: str, dark: bool, consent: mac.Consent) -> None:
 async def test_mac_appearance() -> None:
     if sys.platform != "darwin" or not hosted(os.environ):
         raise RuntimeError("requires a manual hosted Mac session")
-    consent = await asyncio.wait_for(asyncio.to_thread(mac.theme_permission), 8)
+    consent = await asyncio.wait_for(asyncio.to_thread(mac.theme_permission, lambda: True), 8)
     assert consent in {mac.Consent.GRANTED, mac.Consent.PROMPT, mac.Consent.DENIED}, consent
     print("System Events permission", consent.name)
     for language in ("en", "zh"):
