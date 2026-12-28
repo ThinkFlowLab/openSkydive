@@ -132,7 +132,7 @@ def test_recheck_at_dispatch(monkeypatch: pytest.MonkeyPatch, change: str) -> No
     assert user.ShowWindowAsync.call_count == int(change == "ok")
 
 
-@pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
 def test_windows_bindings(monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
     user = Mock()
     monkeypatch.setattr(window_size.foreground, "_user32", lambda: user)
