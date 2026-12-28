@@ -19,28 +19,27 @@ def _find(app: CDispatch, folder: str) -> list[CDispatch]:
 
 def show(app: CDispatch, image: Path, permit: Callable[[str], bool]) -> bool:
     folder = str(image.parent)
-    print("Reached show", file=sys.stderr, flush=True)
     if not permit("open"):
         return False
     app.Open(folder)
     deadline = time.monotonic() + 2
-    print("After open", file=sys.stderr, flush=True)
     while not (views := _find(app, folder)):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.04)
-    print("Views", len(views), file=sys.stderr, flush=True)
     if len(views) != 1:
         return False
-    view = views[0]
+    return _select(views[0], image, permit)
+
+
+def _select(view: CDispatch, image: Path, permit: Callable[[str], bool]) -> bool:
     item = view.Folder.ParseName(image.name)
     if item is None or item.Path != str(image) or not permit("select"):
         return False
-    if view.Folder.Self.Path != folder:
+    if view.Folder.Self.Path != str(image.parent):
         return False
     view.SelectItem(item, 29)
     selected = view.SelectedItems()
-    print("Count", selected.Count, file=sys.stderr, flush=True)
     return selected.Count == 1 and selected.Item(0).Path == str(image)
 
 
