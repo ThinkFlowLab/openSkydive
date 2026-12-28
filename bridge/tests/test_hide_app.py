@@ -1,18 +1,34 @@
 import subprocess
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
-from openskydive_bridge import app_hide, app_switch
+from openskydive_bridge import app_hide, app_switch, screen_stream
 from openskydive_bridge.scope import OneApp
 from tests.test_local_answers import Told
 from tests.test_switch_app import NOTES
 
 
+@pytest.fixture(autouse=True)
+def packaged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    helper = tmp_path / "OpenSkydiveScreenStream"
+    helper.touch()
+    monkeypatch.setattr(screen_stream, "bundled_helper", lambda: helper)
+    monkeypatch.setenv(screen_stream.ENV, "/tmp/test-override")
+    return helper
+
+
+def test_missing_helper_hands_off(packaged: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    packaged.unlink()
+    monkeypatch.setattr(app_switch, "lookup", Mock(return_value=NOTES))
+    assert app_hide.resolve("Notes") is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("words", ["hide Notes", "隐藏Notes", "请隐藏 Notes", "Hide Notes"])
-async def test_hide_checks_identity_and_result(monkeypatch: pytest.MonkeyPatch, words: str) -> None:
+async def test_hide_checks_identity_and_result(monkeypatch: pytest.MonkeyPatch, words: str, packaged: Path) -> None:
     lookup = Mock(return_value=NOTES)
     send = Mock(return_value=subprocess.CompletedProcess([], 0, stdout="true\n"))
     monkeypatch.setattr(app_switch, "lookup", lookup)
@@ -25,7 +41,7 @@ async def test_hide_checks_identity_and_result(monkeypatch: pytest.MonkeyPatch, 
     assert lookup.call_args.args == ("Notes",)
     assert send.call_count == 1
     assert send.call_args.kwargs == {"capture_output": True, "check": True, "text": True, "timeout": 2}
-    assert send.call_args.args[0][-3:] == ["4242", NOTES.bundle, NOTES.path]
+    assert send.call_args.args[0] == [str(packaged), "--hide-app", "4242", NOTES.bundle, NOTES.path]
 
 
 @pytest.mark.asyncio

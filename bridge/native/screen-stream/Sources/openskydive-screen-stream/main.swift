@@ -969,6 +969,11 @@ func printJSON(_ obj: Any) -> Never {
     exit(0)
 }
 
+if CommandLine.arguments.dropFirst().first == "--hide-app" {
+    print(hideApp(CommandLine.arguments))
+    exit(0)
+}
+
 let opts = parseArgs()
 if opts.listDisplays { printJSON(activeDisplays().map(displayInfo)) }
 if opts.listWindows {
