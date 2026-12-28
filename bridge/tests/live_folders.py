@@ -55,6 +55,7 @@ _EXPLORER = """
 $ErrorActionPreference = 'Stop'
 foreach ($window in (New-Object -ComObject Shell.Application).Windows()) {
     if ($window.FullName -like '*\\explorer.exe') {
+        [Console]::Error.WriteLine("Explorer folder: " + $window.Document.Folder.Self.Name + " items: " + $window.Document.Folder.Items().Count)
         foreach ($item in $window.Document.SelectedItems()) { $item.Path }
     }
 }
