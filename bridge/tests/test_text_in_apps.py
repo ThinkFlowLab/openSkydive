@@ -15,6 +15,7 @@ from openskydive_bridge import aimed_agent, authorizer, code_check, commands, dr
 from openskydive_bridge.code_loop import Cut, Worker
 from openskydive_bridge.commands.shortcut import Shortcut
 from openskydive_bridge.gate import keys_to_front, takes_over_input
+from openskydive_bridge.instant_agent import ENDED_APP
 from openskydive_bridge.instant import MARKER_SENT, Target, match, plan
 from openskydive_bridge.plan_steps import TooMuch
 from openskydive_bridge.runs_commands import UNREAD, Apps, CommandInput, Kind
@@ -91,7 +92,7 @@ def _on_a_mac(monkeypatch):
 
 
 async def said(words: str, desktop: Editor, *, target: Target = TEXTEDIT, apps: Apps | None = KNOWN, mode: str = "act", allow: bool | None = None,
-               confirm: bool = False, typed: Field | None = None) -> tuple[str, list[str], list[str]]:
+               confirm: bool = False, typed: Field | None = None, before: str = "") -> tuple[str, list[str], list[str]]:
     """What the bar says at the end, the questions, and what reached the model."""
     events: list[Event] = []
     planner = RecordingPlanner()
@@ -100,6 +101,10 @@ async def said(words: str, desktop: Editor, *, target: Target = TEXTEDIT, apps: 
     session._emit = session._to_the_app(_auto_ack_keys(session, events))
     if typed is not None:
         session._undo.add(typed)
+    if before:
+        await session.handle(Command("start", {"task": "first", "text": before, "mode": mode}))
+        await _wait_for(events, "done", "failed")
+        events.clear()
     await session.handle(Command("start", {"task": "t", "text": words, "mode": mode}))
     if allow is not None:
         question = await _wait_for(events, "confirm")
@@ -449,3 +454,43 @@ async def test_a_new_line_on_windows_needs_no_keyboard_permission(windows):
 def test_the_commands_name_the_places_they_run_in():
     assert {name: command.place for name, command in commands.ALL.items() if command.place != "browsers"} == {
         **dict.fromkeys(("copy", "cut", "paste", "select_all", "undo", "redo"), "anywhere"), "save": "apps", "new_line": "apps"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ended_for, summary, missed", ((1, "Shortcut sent.", 1), (9, HANDED, 2)))
+async def test_an_app_that_was_closed_and_opened_again_is_found(ended_for, summary, missed):
+    """The Linux driver keeps the process it first found under a name. A new worker looks for it anew."""
+    desktop = Reopened(ended_for)
+    assert (await said("copy that", desktop))[0] == summary
+    assert desktop.missed == missed and len(desktop.pressed) == (summary != HANDED)
+
+
+@pytest.mark.asyncio
+async def test_a_look_that_fails_for_another_reason_is_not_repeated():
+    desktop = Reopened(9, "the window is gone")
+    assert (await said("copy that", desktop))[0] == HANDED and desktop.missed == 1
+
+
+class Reopened(Editor):
+    def __init__(self, ended_for: int, error: str = ENDED_APP) -> None:
+        super().__init__()
+        self._error = error
+        self._ended_for, self.resets, self.missed = ended_for, 0, 0
+
+    async def call(self, title: str, code: str, **allowed: object) -> Mapping[str, object]:
+        if self._ended_for > self.resets:
+            self.missed += 1
+            return {"content": [{"type": "text", "text": f"ComputerUseError: inspect [application:3]: {self._error}\nEffect: none"}], "isError": True}
+        return await super().call(title, code, **allowed)
+
+    async def reset(self) -> None:
+        self.resets += 1
+
+
+@pytest.mark.asyncio
+async def test_a_browser_that_was_closed_and_opened_again_works_from_the_next_command(monkeypatch):
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    desktop = Reopened(1)
+    chrome = Target("chrome", 7, "Docs", program="Google-chrome")
+    summary, _, model = await said("zoom out", desktop, target=chrome, before="zoom in")
+    assert (len(model), desktop.missed, summary == HANDED) == (1, 1, False)

@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import sys
+from collections.abc import Mapping
 from dataclasses import replace
 
 from .agent_port import OnEvent
@@ -14,7 +15,7 @@ from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text, tree_labels
 from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, linux_window_root, not_done
-from .instant_agent import InstantAgent, WindowNotFound
+from .instant_agent import ENDED_APP, InstantAgent, WindowNotFound
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 from .plan_steps import element_read_code
@@ -49,14 +50,27 @@ def window_read(seen: str, step: InstantStep) -> tuple[str, re.Match[str] | None
 
 
 async def look(desktop: Desktop, worker: Worker, authorize: Authorizer, code: str) -> str:
+    for _ in range(2):
+        result = await _looked(desktop, worker, authorize, code)
+        if result is None:
+            return ""
+        if result.get("isError") is not True:
+            return result_text(result)
+        if ENDED_APP not in result_text(result):
+            return ""
+        await worker.clear()
+    return ""
+
+
+async def _looked(desktop: Desktop, worker: Worker, authorize: Authorizer, code: str) -> Mapping[str, object] | None:
     while await authorize.may_look(code) is None:
         holds = authorize.holds
         result = await limited(lambda: desktop.call(LOOK_TITLE, code), code, authorize.held, worker=worker)
         if not isinstance(result, Cut):
-            return "" if result.get("isError") is True else result_text(result)
+            return result
         if authorize.holds == holds:
             break  # it took too long
-    return ""
+    return None
 
 
 class AimedAgent(InstantAgent):
