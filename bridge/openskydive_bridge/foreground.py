@@ -417,6 +417,8 @@ def ask_a_new_process(target: int, front: int, wanted: Wanted) -> None:
         if command is None:
             log.info("The driver cannot bring a window forward for the bridge (patch 0075 is not there)")
             return
+        if not wanted():
+            return
         until = time.monotonic() + _HELPER_SECONDS
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
@@ -493,14 +495,21 @@ class WindowsShow:
     def active(self) -> tuple[int, int] | None:
         return WindowsFront(self._user32).identity()
 
+    def _restore(self, window: int, wanted: Wanted) -> bool:
+        if self._user32.IsIconic(window):
+            if not wanted():
+                return False
+            self._user32.ShowWindow(window, SW_RESTORE)
+        return wanted()
+
     def bring(self, window: int, wanted: Wanted = lambda: True) -> bool:
         try:
             if not wanted():
                 return False
             u = self._user32
             before = u.GetForegroundWindow() or 0
-            if u.IsIconic(window):
-                u.ShowWindow(window, SW_RESTORE)
+            if not self._restore(window, wanted):
+                return False
             granted = u.SetForegroundWindow(window)
             front = self._settled(window, before, wanted) if granted else u.GetForegroundWindow() or 0
             if front == window:

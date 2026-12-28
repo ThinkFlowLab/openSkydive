@@ -111,7 +111,7 @@ def _windows(name: str) -> Switch | None:
 
         if view.active() != target and not view.bring(target[1], current):
             return False
-        return current() and view.active() == target
+        return current() and view.active() == target and allowed()
 
     return show
 

@@ -140,3 +140,57 @@ def test_a_different_app_wins_focus_before_verification(desktop: Desktop, monkey
     monkeypatch.setattr(desktop, "GetForegroundWindow", Mock(side_effect=[33, 21]))
     assert not show(lambda: True)
     assert not desktop.calls
+
+
+@pytest.mark.parametrize("during", ["read", "restore", "verify"])
+def test_withdrawal_during_a_window_call_prevents_more_changes(desktop: Desktop, monkeypatch: pytest.MonkeyPatch, during: str) -> None:
+    granted = True
+    resolve = app_switch.for_platform("win32")
+    assert resolve
+    show = resolve("Notes")
+    assert show
+
+    def withdraw() -> None:
+        nonlocal granted
+        granted = False
+
+    def minimized(handle: int) -> bool:
+        if during == "read":
+            withdraw()
+        return during != "verify"
+
+    restore = desktop.ShowWindow
+
+    def restoring(handle: int, state: int) -> None:
+        restore(handle, state)
+        withdraw()
+
+    monkeypatch.setattr(desktop, "IsIconic", minimized)
+    monkeypatch.setattr(desktop, "ShowWindow", restoring)
+    if during == "verify":
+        desktop.front = 33
+        readings = iter([True, False])
+
+        def front() -> int:
+            if not next(readings):
+                withdraw()
+            return desktop.front
+
+        monkeypatch.setattr(desktop, "GetForegroundWindow", front)
+    assert not show(lambda: granted)
+    assert [call[0] for call in desktop.calls] == (["ShowWindow"] if during == "restore" else [])
+
+
+def test_permission_expires_during_helper_setup(monkeypatch: pytest.MonkeyPatch) -> None:
+    granted = True
+
+    def setup(target: int, front: int) -> list[str]:
+        nonlocal granted
+        granted = False
+        return ["simulated-helper"]
+
+    launch = Mock(side_effect=OSError("unexpected launch"))
+    monkeypatch.setattr(foreground, "_helper_command", setup)
+    monkeypatch.setattr(foreground.subprocess, "Popen", launch)
+    foreground.ask_a_new_process(33, 99, lambda: granted)
+    launch.assert_not_called()
