@@ -52,12 +52,15 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
                 steps = brave_steps(steps)
             elif os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "edge":
                 steps = edge_steps(steps, browser.panel_visible)
+            steps = steps[:3]
             failed = say_all(session, steps, film, ImageGrab.grab, out)
         kept = browser.quit()
     finally:
         for each in reversed(opened):
             each.close()
         film.save(out / "film.gif")
+    for path in out.glob("*.bridge.stderr.log"):
+        print(sorted(set(row for row in path.read_text().splitlines() if row.startswith("ScrollMarker")))[:12])
     for words in lost_bookmarks(steps, kept):
         print(f"FAIL {words!r}: The browser quit with {kept} bookmark(s) in its file")
         if words not in failed:

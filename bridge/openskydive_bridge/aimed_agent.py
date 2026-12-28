@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import sys
+import os
 from dataclasses import replace
 
 from .agent_port import OnEvent
@@ -122,6 +123,10 @@ class AimedAgent(InstantAgent):
             seen, read_from = _linux_read(seen, self._lookup.target.clean_title)
         else:
             read_from = _READ_FROM.search(seen)
+        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+            for row in seen.splitlines():
+                if "OSDScrollMarker" in row:
+                    print("ScrollMarker", row[:330], file=sys.stderr)
         found = command.locate(seen, heard)
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words

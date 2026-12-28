@@ -66,7 +66,8 @@ function values() {
 }
 </script>""" % (_OPTIONS, _OPTIONS)
 LINES = "".join(f'<p style="padding:0 40px;color:#0006">{number}</p>' for number in range(1, 30))
-NAMED = """<style>button, input, label, a {font: 24px sans-serif; margin: 0 8px}</style><div style="padding:0 32px;font:24px sans-serif">
+NAMED = """<div style="position:absolute;top:3200px"><h2>OSDScrollMarkerHeading</h2>
+<p>OSDScrollMarkerParagraph</p><button>OSDScrollMarkerButton</button><a href="#here">OSDScrollMarkerLink</a></div><style>button, input, label, a {font: 24px sans-serif; margin: 0 8px}</style><div style="padding:0 32px;font:24px sans-serif">
 <button>Count up</button><button>Delete draft</button><button>Twin</button><button>Twin</button><button disabled>Locked</button>
 <a href="#here">More news</a></div><div style="padding:20px 32px;font:24px sans-serif">
 <label><input type="checkbox">Rush order</label><label><input type="checkbox" checked>Gift wrap</label>
