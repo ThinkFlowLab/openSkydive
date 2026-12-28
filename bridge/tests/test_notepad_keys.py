@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.live_notepad_keys import BEGINS, Came, faults
+from tests.live_notepad_keys import BEGINS, TRIALS, Came, Round, faults, told, unproven
 
 BEFORE = BEGINS + "b"
 REFUSED = "error: the shortcut was not sent\nEffect: none"
@@ -25,3 +25,24 @@ def test_a_whole_shortcut_and_a_refusal_have_no_fault(came, arrives):
 ))
 def test_what_went_wrong_is_said(came, arrives, said):
     assert any(said in fault for fault in faults(came, BEFORE, arrives))
+
+
+def rounds(*moments: tuple[float | None, bool]) -> list[Round]:
+    return [Round(Came("sent", BEFORE, BEFORE), [], 0.2, after, still) for after, still in moments]
+
+
+LETTER, BUSY, BUSY_LETTER = TRIALS[5:]
+
+
+def test_each_trial_says_how_near_the_letter_came_and_whether_notepad_stood_still():
+    assert told(LETTER, rounds((-4.0, False), (2.5, False), (9.0, False))) == "0 refused, the letter came first 1 times and after it 2 times, the nearest 2.5 ms away"
+    assert told(BUSY, rounds((None, True), (None, False))) == "0 refused, Notepad stood still at the shortcut 1 times"
+
+
+@pytest.mark.parametrize("trial, shown, proven", (
+    (LETTER, rounds((-4.0, False), (2.5, False)), True), (LETTER, rounds((2.5, False), (3.0, False)), False), (LETTER, rounds((None, False)), False),
+    (BUSY, rounds((None, True), (None, False)), True), (BUSY, rounds((None, False)), False), (BUSY_LETTER, rounds((1.0, True)), True),
+    (TRIALS[0], rounds((None, False)), True),
+))
+def test_a_trial_without_the_overlap_it_is_for_fails(trial, shown, proven):
+    assert (unproven(trial, shown) == []) is proven

@@ -10,6 +10,16 @@ from .runs_commands import chord, names
 
 # --- all three
 
+# They show the screen of another computer, a virtual machine or a phone, which gets the keys. An app says nowhere that it is one.
+OTHER_SCREENS = names((
+    "mstsc", "msrdc", "msrdcw", "Remote Desktop Connection", "Microsoft Remote Desktop", "Windows App", "TeamViewer", "AnyDesk", "RustDesk",
+    "Parsec", "parsecd", "NoMachine", "nxplayer", "nxplayer.bin", "Moonlight", "VNC Viewer", "vncviewer", "TigerVNC", "TigerVNC Viewer",
+    "tvnviewer", "Remmina", "org.remmina.Remmina", "xfreerdp", "xfreerdp3", "rdesktop", "krdc", "vinagre", "gnome-connections", "x2goclient",
+    "Citrix Viewer", "wfica", "wfica32", "CDViewer", "vmware-view", "VMware Horizon Client", "Omnissa Horizon Client", "Royal TSX", "Jump Desktop",
+    "Parallels Desktop", "prl_client_app", "VMware Fusion", "vmware", "vmplayer", "vmware-vmx", "VirtualBox", "VirtualBox VM", "VirtualBoxVM",
+    "UTM", "QEMU", "qemu-system-x86_64", "qemu-system-x86", "qemu-system-aarch64", "qemu-system-aar", "virt-manager", "virt-viewer",
+    "remote-viewer", "gnome-boxes", "vmconnect", "scrcpy", "iPhone Mirroring", "Screen Sharing", "Remote Desktop", "BlueStacks", "HD-Player"))
+
 # What VS Code and the editors made from it, and JetBrains' ones, open their terminal pane with. An app says nowhere
 # which shortcut that is, and one step may open the pane and type into it.
 PANE_KEYS = frozenset(map(chord, ("ctrl+`", "ctrl+shift+`", "alt+f12")))

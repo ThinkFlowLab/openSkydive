@@ -232,8 +232,9 @@ Each patch's note says what it does in full. In short:
 - `0089-leave-empty-store-app-frames-out-of-the-windows.patch`: on Windows a Store app such as Calculator can show an empty
   frame before its real window. That frame is no window of the app when the app also has another one, and opening an app
   waits up to a second for the content. Not for the Linux driver commit.
-- `0091-send-an-approved-shortcut-to-any-program-in-front-on-windows.patch`: a shortcut that the host approved for one
-  window also reaches Notepad and other desktop programs. Before, only a browser or a Windows app got it. Needs 0087.
+- `0091-send-an-approved-shortcut-to-ordinary-programs-in-front-on-windows.patch`: a shortcut that the host approved for one
+  window also reaches Notepad and other ordinary desktop programs. Before, only a browser or a Windows app got it. Consoles,
+  remote desktops, virtual machines, Windows prompts and windows that cannot be identified get none. Needs 0087.
 
 ## Adding a patch
 
