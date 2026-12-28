@@ -140,7 +140,7 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
     log_words("An instant command failed", " ".join(lines))
     if step.turn is not None:
         return WindowNotFound("unseen")  # a look sends nothing
-    if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
+    if (MARKER_PRESSED in step.code or step.text is not None) and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
     return AgentFailed(step.failed_summary)
 
@@ -513,6 +513,7 @@ class InstantAgent:
             authorize,
             known=None,
             risky=step.risky,
+            always_ask=step.asks,
             recheck_target=self._recheck(authorize),
             timings=step_timings,
             bridge_owned=step.skip_postwrite_observe,

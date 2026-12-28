@@ -40,8 +40,8 @@ from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen, weather
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
-from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
+from .text_agent import agent_for
 from .commands import timers
 from .commands.media import Media
 from .computer_appearance import Appearance

@@ -420,6 +420,29 @@ These commands run on your computer without calling a model when the window in f
 - **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
 - **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
+These commands also run without a model in other apps, on macOS, Windows and Linux with X11:
+
+- **Text**: the six above, for the app in front.
+- **Save**: `save`, `save the file`, `save my changes`, `保存`, `保存文件`. It asks first in both modes, because saving writes over the file.
+  In a new document the app then shows its own save window, which is yours to fill in. In a browser the request goes to the model.
+- **New line**: `new line`, `start a new line`, `换行`, `另起一行`. It presses Enter, and only in a text with several lines in TextEdit, Notes,
+  Pages, Word, LibreOffice Writer, Notepad, WordPad and the usual Linux text editors. In a chat Enter sends the message, so there and in every
+  other app the request goes to the model.
+
+openSkydive first finds out what the app is and reads its window. The request goes to the model, with nothing pressed, when:
+
+- the app is a terminal, or a developer tool that has or may open a terminal pane: Ctrl+C stops a program there;
+- it is a file manager, where these keys copy, move and delete files; a remote desktop, a virtual machine or a phone on your screen; or Emacs or Vim;
+- it is openSkydive's own window, or openSkydive cannot tell what app it is;
+- the window shows a field for a password, a dialog is open in it, or it cannot be read whole;
+- one app is shared, or in Private mode.
+
+openSkydive knows remote desktops by a list of names. One that is not on the list counts as an ordinary app.
+
+After the keys it says `Shortcut sent.` It does not check what the app did with them. On Windows a program that is no browser gets a shortcut
+with Ctrl only after you agree: the question names the keys and the program, and the answer counts for one press in that window. In Background
+mode the model gets these requests there.
+
 openSkydive answers these questions on your computer in all modes, including when you share one app. The panel displays the result without sending it to cloud speech. A paused question waits for Resume. Time and date answers use the clock at resume.
 
 - Time and date examples include `what time is it?`, `what day is it?`, `现在几点了` and `今天星期几`.
@@ -464,7 +487,7 @@ Each command uses the output selected at the first read. The microphone stays un
 The model receives the request when you share one app, require confirmation for every step or have no readable output level. Linux needs `pactl` from `pulseaudio-utils`.
 After a model task, phrases like `turn it up` and `volume 3` can refer to that task. Use `volume to 3` to set the output directly.
 
-After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`. If openSkydive can undo its last typing step, `undo` reverses that step first.
+After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`. It also receives `save`. If openSkydive can undo its last typing step, `undo` reverses that step first, in every app. Only when there is none does `undo` press the app's own shortcut.
 
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
@@ -491,7 +514,7 @@ go to the model.
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.
 
-Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, or the driver says that it did not send the shortcut, the request goes to the model, on macOS too. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model.
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, or the driver says that it did not send the shortcut, the request goes to the model, on macOS too. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a window that is not named here falls back to the model.
 
 On Windows, Chrome and Edge show a small window of their own after `bookmark this page`, and Edge also for `find on this page`. The next command brings the browser's window back to the front first; the bookmark stays. While such a window is in front, `select all`, `copy that`, `cut that`, `paste`, `undo` and `redo` go to the model, because they can mean its text field. While a dialog waits for an answer, such as `Leave site?`, every command goes to the model.
 

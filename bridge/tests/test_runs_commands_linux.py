@@ -164,6 +164,7 @@ def test_ordinary_apps_are_known_by_every_name(linux):
                  "nautilus", "Firefox", "firefox-bin", "org.mozilla.firefox", "tool", "Werkzeug"):
         assert _kind(App(name), apps) is None, name
     assert not {"editor", "new window", "flatpak", "env", "other"} & apps.others
+    assert {"remmina", "nautilus", "code"} <= apps.not_text and "gedit" in apps.editors - apps.not_text
     assert _kind(App("something else"), apps) is Kind.UNLISTED
 
 

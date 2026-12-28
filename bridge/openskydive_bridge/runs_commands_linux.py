@@ -25,7 +25,7 @@ from typing import Callable, Iterable, Mapping
 
 from .foreground import x11_front
 from .runs_commands import Apps, Kind, by_title, names, plain
-from .runs_commands_fixed import LINUX_ALIASES, LINUX_LAUNCHERS, LINUX_RUN_KEYS, LINUX_SERVERS, LINUX_SWITCH_KEYS
+from .runs_commands_fixed import EDITORS, LINUX_ALIASES, LINUX_LAUNCHERS, LINUX_RUN_KEYS, LINUX_SERVERS, LINUX_SWITCH_KEYS, NOT_TEXT, WINDOWS_HOSTS
 
 OWN_PROGRAM = "openskydive"
 
@@ -206,6 +206,8 @@ class LinuxApps:
             launchers=launchers,
             hosts=hosts - launchers,
             others=others - commands - launchers - hosts,
+            not_text=NOT_TEXT | WINDOWS_HOSTS,
+            editors=EDITORS,
             windows=by_title((texts[0], _process(processes[pid])) for pid, texts in windows if pid in processes),
             open=bool(owners) or unread or any(one & terminals for one in called.values()),
             front=kind,

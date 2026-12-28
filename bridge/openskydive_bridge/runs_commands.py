@@ -88,6 +88,8 @@ class Apps:
     all_naming: bool = False  # so has every folder window
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
     other_screens: frozenset[str] = frozenset()  # apps that show another computer, which gets their keys
+    not_text: frozenset[str] = frozenset()  # apps where Copy, Paste or Undo is about something else than text there
+    editors: frozenset[str] = frozenset()  # apps where Enter begins a line in a text, and sends nothing
     whole: bool = True  # False: read for one step (``of``), so an open app may be in no set, and ``open`` may be missed
     # The titles of all open windows, where the reader sees them, each with a name for the process that has it. That name is
     # in the sets above too: a title may change at any time, its process does not.
@@ -264,6 +266,14 @@ class CommandInput:
         apps = self._in_front(known)
         told = apps.others | apps.hosts | apps.launchers | apps.files
         return apps == UNREAD or apps.front is Kind.COMMANDS or not known.isdisjoint(apps.commands | apps.other_screens) or known.isdisjoint(told)
+
+    def takes_text(self, *called: str, begins_lines: bool) -> bool:
+        """Whether the app in front, which has these names, is known as one whose keys for text are for its text alone."""
+        known = names(called)
+        apps = self._in_front(known)
+        apart = apps.commands | apps.hosts | apps.launchers | apps.files | apps.not_text
+        return (apps != UNREAD and apps.front is None and known.isdisjoint(apart) and not known.isdisjoint(apps.others)
+                and (not begins_lines or not known.isdisjoint(apps.editors)))
 
     def _in_front(self, known: frozenset[str]) -> Apps:
         read_these = getattr(self._read, "of", None)

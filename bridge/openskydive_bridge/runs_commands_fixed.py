@@ -26,6 +26,15 @@ OTHER_SCREENS = WINDOWS_OTHER_SCREENS | names((
     "gnome-connections", "x2goclient", "Citrix Viewer", "wfica", "VMware Horizon Client", "Omnissa Horizon Client", "Royal TSX", "Jump Desktop",
     "Parallels Desktop", "prl_client_app", "VMware Fusion", "VirtualBox VM", "UTM", "QEMU", "qemu-system-x86", "qemu-system-aar", "virt-manager",
     "virt-viewer", "remote-viewer", "gnome-boxes", "iPhone Mirroring", "Screen Sharing", "Remote Desktop", "BlueStacks"))
+# Where Copy, Paste and Undo are not about text here: those screens, the files of a file manager, and Emacs and Vim, whose
+# Ctrl+X, Ctrl+V and Ctrl+A do something else.
+NOT_TEXT = OTHER_SCREENS | names((
+    "Finder", "explorer", "nautilus", "org.gnome.Nautilus", "nemo", "caja", "thunar", "dolphin", "pcmanfm", "pcmanfm-qt",
+    "Emacs", "gvim", "MacVim", "nvim-qt", "neovide"))
+# Enter begins a line in their text. In a chat it sends the message, and in a browser it can send a form.
+EDITORS = names((
+    "TextEdit", "Notepad", "WordPad", "Microsoft Word", "winword", "Pages", "Notes", "LibreOffice Writer", "libreoffice-writer", "mousepad",
+    "gedit", "gnome-text-editor", "org.gnome.TextEditor", "xed", "pluma", "featherpad", "leafpad", "l3afpad", "kwrite"))
 
 # What VS Code and the editors made from it, and JetBrains' ones, open their terminal pane with. An app says nowhere
 # which shortcut that is, and one step may open the pane and type into it.
@@ -46,6 +55,10 @@ MAC_SWITCH_KEYS = frozenset(map(chord, (
     "ctrl+left", "ctrl+right", "ctrl+f2", "ctrl+f3", "ctrl+f4", "ctrl+f8", "f3", "f4", "f11", "cmd+option+esc",
     "cmd+o", "cmd+down", "cmd+option+o", "cmd+option+down",  # Finder: opens what is selected, an app too
     *(f"ctrl+{n}" for n in range(1, 10)))))
+
+# The system's own apps of NOT_TEXT and EDITORS: these have another name in each language.
+MAC_NOT_TEXT = frozenset({"com.apple.finder", "com.apple.screensharing", "com.apple.remotedesktop", "com.apple.screencontinuity"})
+MAC_EDITORS = frozenset({"com.apple.textedit", "com.apple.notes", "com.apple.iwork.pages"})
 
 # --- Linux
 
@@ -117,7 +130,7 @@ WINDOWS_SWITCH_KEYS = frozenset(map(chord, (
     "alt+tab", "alt+shift+tab", "win+tab", "ctrl+alt+tab", "alt+esc", "alt+shift+esc", "alt+f4", "ctrl+w", "win+d",
     "win+m", "win+t", "win+b", "win+down", "win+home", "win+ctrl+left", "win+ctrl+right",
     *(f"win+{n}" for n in range(0, 10)))))
-# Developer tools with a terminal pane. macOS and Linux apps declare that they are one; Windows ones do not. One that
+# Developer tools with a terminal pane. macOS and Linux apps declare that they are one, as a rule; Windows ones do not. One that
 # is missing is missed only within the step that opens its pane by a click or a palette: with a pane open it is found.
 WINDOWS_HOSTS = names(
     ("Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf", "Zed", "devenv", "idea64", "pycharm64", "webstorm64",
