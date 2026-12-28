@@ -35,7 +35,7 @@ def test_the_active_folder_matches_the_expected_destination(monkeypatch, platfor
     assert run.call_args.args[0][0] == ("osascript" if platform == "darwin" else "xdotool")
 
 
-@pytest.mark.parametrize("platform", ["darwin", "linux"])
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
 def test_selection_proof_needs_exactly_the_expected_file(monkeypatch, platform: str, tmp_path: Path) -> None:
     expected = tmp_path / "a b.txt"
     reply = (expected.as_uri() if platform == "linux" else str(expected)) + "\r\n"
@@ -56,3 +56,32 @@ async def test_file_selection_requires_manual_hosted_runner(monkeypatch, event: 
     monkeypatch.setattr(live_folders, "Path", Mock(side_effect=AssertionError("unexpected file access")))
     with pytest.raises(RuntimeError, match="hosted"):
         await live_folders.test_latest_download()
+
+
+def test_explorer_reads_the_selection_without_sending_keys(monkeypatch, tmp_path: Path) -> None:
+    expected = tmp_path / "test, name.txt"
+    run = Mock(return_value=str(expected) + "\n")
+    monkeypatch.setattr(live_folders.subprocess, "check_output", run)
+    monkeypatch.setattr(live_folders.subprocess, "run", Mock(side_effect=AssertionError("unexpected input")))
+    assert live_folders.selected("win32", expected)
+    assert run.call_args.args[0][0] == "pwsh.exe"
+    assert run.call_args.kwargs["encoding"] == "utf-8"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_trial_requires_a_completed_local_request(accepted: bool) -> None:
+    trial = live_folders.Told()
+    trial.session.use_downloads(lambda name, allowed: accepted and allowed())
+    if accepted:
+        await live_folders.request_selection(trial, "show my latest download")
+    else:
+        with pytest.raises(AssertionError, match="failed"):
+            await live_folders.request_selection(trial, "显示我最近下载的文件")
+
+
+def test_trial_files_are_closed_before_explorer_reads_them(tmp_path: Path) -> None:
+    with live_folders.download_sample(tmp_path) as item:
+        assert item.parent == tmp_path
+        assert item.read_bytes() == b"selection"
+    assert not item.exists()
