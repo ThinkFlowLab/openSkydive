@@ -40,7 +40,7 @@ _CHINESE = {
 
 
 class TimerAgent(PreviewAgent):
-    def __init__(self, path: Path, request: Request | None, chinese: bool, preview: CommandPreview, epoch: Callable[[], int | None],
+    def __init__(self, path: Path | None, request: Request | None, chinese: bool, preview: CommandPreview, epoch: Callable[[], int | None],
                  confirm: Callable[[Message], Awaitable[bool]]) -> None:
         self._path, self._request, self._chinese = path, request, chinese
         self._preview, self._epoch, self._confirm = preview, epoch, confirm
@@ -62,6 +62,8 @@ class TimerAgent(PreviewAgent):
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         title = self.title()
+        if self._path is None:
+            raise AgentFailed(self._label("failed", "unavailable"))
         if self._request is None:
             raise AgentFailed(title)
         if (preview := await self._preview.before(title, self._chinese)) is not None:
@@ -75,7 +77,7 @@ class TimerAgent(PreviewAgent):
             if not await self._confirm(title) or self._epoch() != epoch:
                 return Message("done.interrupted")
             on_event("acted", {})
-        result = await self._execute(self._request, epoch)
+        result = await self._execute(self._path, self._request, epoch)
         return self._result(result, self._request.kind)
 
     def _result(self, result: timer_file.Result, kind: str) -> Message:
@@ -92,10 +94,10 @@ class TimerAgent(PreviewAgent):
             return self._label("done", "list", count=result.count)
         return self._label("done", kind)
 
-    async def _execute(self, request: Request, epoch: int) -> timer_file.Result:
+    async def _execute(self, path: Path, request: Request, epoch: int) -> timer_file.Result:
         expired = Event()
         try:
-            return await _in_time(timer_file.execute, self._path, request, datetime.now(),
+            return await _in_time(timer_file.execute, path, request, datetime.now(),
                                   lambda: not expired.is_set() and self._epoch() == epoch)
         except (timer_file.Unreadable, OSError):
             raise AgentFailed(self._label("failed", "unavailable")) from None

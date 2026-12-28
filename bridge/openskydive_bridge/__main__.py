@@ -225,8 +225,8 @@ def _hands_off(args) -> HandsOff | None:
 
 
 def _timers(session: Session, env: Mapping[str, str]) -> None:
-    if timer_path := env.get("OPENSKYDIVE_TIMERS_FILE"):
-        session.use_timers(Path(timer_path))
+    if (timer_path := env.get("OPENSKYDIVE_TIMERS_FILE")) is not None:
+        session.use_timers(Path(timer_path) if timer_path else None)
 
 
 def _run_log_folder():

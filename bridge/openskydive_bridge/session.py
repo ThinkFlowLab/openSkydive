@@ -323,6 +323,7 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
+        self._desktop_timers = False
         self._timer_path: Path | None = None
         self._answers = instant
         self._lock_screen: LockScreen | None = None
@@ -489,12 +490,14 @@ class Session:
     async def _local_request(self, command: Command) -> bool:
         if await self._undone(command):
             return True
-        return self._timer_path is not None and await self._schedule(command, self._timer_path)
+        return self._desktop_timers and await self._schedule(command, self._timer_path)
 
-    def use_timers(self, path: Path) -> None:
+    def use_timers(self, path: Path | None) -> None:
+        """Reserve reminder requests locally even when the desktop has no usable schedule path."""
+        self._desktop_timers = True
         self._timer_path = path
 
-    async def _schedule(self, command: Command, path: Path) -> bool:
+    async def _schedule(self, command: Command, path: Path | None) -> bool:
         words = now_said(command.text.strip())
         request = timers.parse(words) if self._answers else None
         if request is None and not timers.reminder(words):
@@ -977,7 +980,7 @@ class Session:
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
-        if self._timer_path is not None and timers.reminder(now_said(command.text.strip())):
+        if self._desktop_timers and timers.reminder(now_said(command.text.strip())):
             self._run.say("steer", state="not_taken")
             return False
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
