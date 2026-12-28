@@ -162,3 +162,13 @@ def test_reused_explorer_view_has_to_refresh_before_selection(monkeypatch: pytes
     allowed = stage == "select"
     assert explorer_selection.show(app, IMAGE, lambda step: step == "open" or allowed) == allowed
     assert calls == (["refresh", "select"] if allowed else ["refresh"])
+
+
+def test_busy_explorer_at_the_deadline_cannot_receive_a_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    view = view_for(IMAGE)
+    explorer = MagicMock(FullName="explorer.exe", Document=view, Busy=True)
+    app = MagicMock()
+    app.Windows.return_value = [explorer]
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 1, 2])))
+    assert not explorer_selection.show(app, IMAGE, lambda _: True)
+    view.SelectItem.assert_not_called()
