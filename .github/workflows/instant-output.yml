@@ -45,7 +45,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: |
           New-Item -ItemType Directory -Force -Path "$HOME/Downloads" | Out-Null
-          python -m pytest -q -s tests/live_folders.py::test_latest_download
+          python -m pytest -q -s tests/live_folders.py::test_latest_download tests/live_folders.py::test_latest_screenshot
       - if: runner.os != 'Windows'
         run: mkdir -p "$HOME/Downloads" "$HOME/Documents"
       - if: runner.os == 'macOS'
@@ -57,6 +57,8 @@ jobs:
           xvfb-run -a dbus-run-session -- bash -ec '
             openbox &
             export XDG_CONFIG_HOME="$(mktemp -d)"
+            mkdir -p "$HOME/Pictures"
+            xdg-user-dirs-update --set PICTURES "$HOME/Pictures"
             xdg-user-dirs-update --set DOWNLOAD "$HOME/Downloads"
             xdg-user-dirs-update --set DOCUMENTS "$HOME/Documents"
             xdg-mime default thunar.desktop inode/directory

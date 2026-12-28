@@ -81,7 +81,48 @@ async def test_trial_requires_a_completed_local_request(accepted: bool) -> None:
 
 
 def test_trial_files_are_closed_before_explorer_reads_them(tmp_path: Path) -> None:
-    with live_folders.download_sample(tmp_path) as item:
+    with live_folders.selection_sample(tmp_path, "selection ", ".txt") as item:
         assert item.parent == tmp_path
         assert item.read_bytes() == b"selection"
     assert not item.exists()
+
+
+@pytest.mark.asyncio
+async def test_screenshot_selection_requires_the_manual_runner(monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(live_folders, "Path", Mock(side_effect=AssertionError("unexpected file access")))
+    with pytest.raises(RuntimeError, match="hosted"):
+        await live_folders.test_latest_screenshot()
+
+
+def test_selection_does_not_send_keys_to_another_window(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(live_folders.sys, "platform", "linux")
+    reply = Mock(side_effect=["77", 'WM_CLASS(STRING) = "thunar", "Terminal"'])
+    monkeypatch.setattr(live_folders.subprocess, "check_output", reply)
+    monkeypatch.setattr(live_folders.subprocess, "run", Mock(side_effect=AssertionError("unexpected input")))
+    assert not live_folders._check_selection(tmp_path / "Screenshot 1.png")
+
+
+@pytest.mark.asyncio
+async def test_screenshot_trial_reveals_distinct_files_per_language(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    monkeypatch.setattr(live_folders.sys, "platform", "darwin")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    seen: list[Path] = []
+
+    def selected(path: Path) -> bool:
+        assert path.is_file() and path.parent == tmp_path / "Desktop"
+        assert path.name.startswith("Screenshot ") and path.suffix == ".png"
+        seen.append(path)
+        return True
+
+    reveal = Mock(return_value=True)
+    monkeypatch.setattr(live_folders, "download_revealer", lambda platform: reveal)
+    monkeypatch.setattr(live_folders, "_check_selection", selected)
+    await live_folders.test_latest_screenshot()
+    assert [call.args[0] for call in reveal.call_args_list] == ["screenshots", "screenshots"]
+    assert len(set(seen)) == 2 and not any(path.exists() for path in seen)

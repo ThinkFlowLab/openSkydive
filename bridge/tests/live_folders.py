@@ -1,4 +1,4 @@
-"""Verify the front file manager after two local commands on disposable desktops."""
+"""Verify the front file manager after local commands on disposable desktops."""
 
 import os
 import subprocess
@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from openskydive_bridge.computer_capture import windows_screenshots
 from openskydive_bridge.computer_folders import download_revealer, folder_opener
 from openskydive_bridge.computer_media import settled
 from openskydive_bridge.protocol import Command
@@ -104,8 +105,8 @@ async def request_selection(trial: Told, words: str) -> None:
 
 
 @contextmanager
-def download_sample(folder: Path) -> Iterator[Path]:
-    member = tempfile.NamedTemporaryFile(dir=folder, prefix="selection ", suffix=".txt", delete=False)
+def selection_sample(folder: Path, prefix: str, suffix: str) -> Iterator[Path]:
+    member = tempfile.NamedTemporaryFile(dir=folder, prefix=prefix, suffix=suffix, delete=False)
     path = Path(member.name)
     try:
         with member:
@@ -115,15 +116,33 @@ def download_sample(folder: Path) -> Iterator[Path]:
         path.unlink(missing_ok=True)
 
 
+async def verify_selection(folder: Path, words: str, prefix: str, suffix: str) -> None:
+    reveal = download_revealer(sys.platform)
+    assert reveal is not None
+    with selection_sample(folder, prefix, suffix) as expected:
+        trial = Told()
+        trial.session.use_downloads(reveal)
+        await request_selection(trial, words)
+        assert settled(lambda: _check_selection(expected))
+        print("Verified selection for", words)
+
+
 @pytest.mark.asyncio
 async def test_latest_download() -> None:
     _require_hosted()
-    reveal = download_revealer(sys.platform)
-    assert reveal is not None
     for words in ("show my latest download", "显示我最近下载的文件"):
-        with download_sample(Path.home() / "Downloads") as expected:
-            trial = Told()
-            trial.session.use_downloads(reveal)
-            await request_selection(trial, words)
-            assert settled(lambda: _check_selection(expected))
-            print("Verified selection for", words)
+        await verify_selection(Path.home() / "Downloads", words, "selection ", ".txt")
+
+
+@pytest.mark.asyncio
+async def test_latest_screenshot() -> None:
+    _require_hosted()
+    if sys.platform == "win32":
+        folder = windows_screenshots(0x8000)
+    elif sys.platform == "darwin":
+        folder = Path.home() / "Desktop"
+    else:
+        folder = Path.home() / "Pictures" / "Screenshots"
+    folder.mkdir(parents=True, exist_ok=True)
+    for words in ("show my latest screenshot", "显示我最近的截图"):
+        await verify_selection(folder, words, "Screenshot ", ".png")
