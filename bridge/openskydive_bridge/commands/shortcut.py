@@ -13,7 +13,7 @@ def sentence(*ways: str) -> re.Pattern[str]:
 
 @dataclass(frozen=True)
 class Wheel:
-    direction: Literal["up", "down"]
+    direction: Literal["up", "down", "left", "right"]
     pages: float
 
 

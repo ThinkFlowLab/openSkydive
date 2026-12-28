@@ -246,7 +246,7 @@ async def test_in_background_mode_it_asks_before_the_keys(monkeypatch):
     assert desktop.calls == []
 
 
-@pytest.mark.parametrize("words", ["scroll down", "scroll up", "scroll down a little", "up a bit", "scroll to the top", "scroll to the bottom"])
+@pytest.mark.parametrize("words", ["scroll left", "向右滚动", "scroll down", "scroll up", "scroll down a little", "up a bit", "scroll to the top", "scroll to the bottom"])
 def test_linux_scroll_never_sends_form_control_keys(words: str) -> None:
     assert instant.match(words) is not None
     assert plan(words, target=CHROME, scope=EveryApp(), platform="linux") is None

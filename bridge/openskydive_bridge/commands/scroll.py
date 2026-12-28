@@ -80,6 +80,16 @@ class Scrolling:
 COMMANDS = (
     *CONTINUOUS,
     Shortcut(
+        "scroll_right", sentence(r"scroll right", r"(?:向|往)右滚动?"),
+        {system: Wheel("right", pages) for system, pages in _LITTLE.items()},
+        step="scrollRight", step_zh="向右滚动", done="scrollRight", done_zh="已向右滚动。",
+    ),
+    Shortcut(
+        "scroll_left", sentence(r"scroll left", r"(?:向|往)左滚动?"),
+        {system: Wheel("left", pages) for system, pages in _LITTLE.items()},
+        step="scrollLeft", step_zh="向左滚动", done="scrollLeft", done_zh="已向左滚动。",
+    ),
+    Shortcut(
         "scroll_down",
         sentence(r"(?:scroll|page|go) down(?: (?:a|one) page)?|scroll", r"(?:向|往)?下(?:滚动?|翻)(?:一?页)?|(?:页面)?(?:向|往)下"),
         {system: Wheel("down", pages) for system, pages in _PAGE.items()},

@@ -42,6 +42,11 @@ const held = document.getElementById('held'), area = held.querySelector('.area')
 const lists = held.querySelectorAll('select');
 const strip = area.nextElementSibling;
 function give(title) {
+  const wide = title.startsWith('wide ');
+  document.body.style.width = wide ? '6000px' : '';
+  document.body.style.backgroundImage = wide ? 'repeating-linear-gradient(90deg, #fff 0 59px, #9cf 59px 137px)' : '';
+  document.documentElement.scrollLeft = wide ? 1500 : 0;
+  title = title.replace(/^wide /, '');
   strip.hidden = !title.endsWith('beside a strip');
   area.hidden = strip.hidden && title !== area.title;
   area.style.right = strip.hidden ? '' : '56px';
@@ -77,7 +82,7 @@ NAMED = """<style>button, input, label, a {font: 24px sans-serif; margin: 0 8px}
 COLOURS = {"Before": "#d8b4fe", "One": "#93c5fd", "Two": "#86efac", "Three": "#fcd34d", "Other": "#d1d5db"}
 LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: document.title, width: innerWidth,
  view: innerHeight, values: typeof values === 'function' ? values() : '',
- scroll: Math.round(typeof area === 'undefined' || area.hidden ? scrollY : area.scrollTop),
+ side: Math.round(scrollX), scroll: Math.round(typeof area === 'undefined' || area.hidden ? scrollY : area.scrollTop),
  bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
  loaded: performance.timeOrigin, ready: document.readyState === 'complete', focused: document.hasFocus(),
  pressed: window.pressed || [], ticked: [...document.querySelectorAll('label input:checked')].map(el => el.parentElement.textContent),
@@ -156,7 +161,7 @@ def window_in(looks: list[dict], others: set[int]) -> Window | None:
         return None
     look = front[0]
     tab = Tab(look["title"], look["width"], look["scroll"], look["bottom"], look["loaded"], look["text"], look["focused"],
-              look["values"], look["view"], tuple(look["pressed"]), tuple(look["ticked"]))
+              look["values"], look["view"], tuple(look["pressed"]), tuple(look["ticked"]), look["side"])
     return Window(tuple(sorted(look["id"] for look in mine)), tab)
 
 

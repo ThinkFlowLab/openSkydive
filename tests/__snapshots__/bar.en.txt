@@ -6337,10 +6337,24 @@ data-chip: Expand · K1
 + title: Scroll down
 + Scroll down
 
-## step.scrollUp
+## step.scrollRight
 (as before, but)
 - title: Scroll down
 - Scroll down
++ title: Scroll right
++ Scroll right
+
+## step.scrollLeft
+(as before, but)
+- title: Scroll right
+- Scroll right
++ title: Scroll left
++ Scroll left
+
+## step.scrollUp
+(as before, but)
+- title: Scroll left
+- Scroll left
 + title: Scroll up
 + Scroll up
 
@@ -7027,9 +7041,19 @@ data-chip: Collapse · K1
 - Showed the browser history.
 + Scrolled down.
 
-## done.scrollUp
+## done.scrollRight
 (as before, but)
 - Scrolled down.
++ Scrolled right.
+
+## done.scrollLeft
+(as before, but)
+- Scrolled right.
++ Scrolled left.
+
+## done.scrollUp
+(as before, but)
+- Scrolled left.
 + Scrolled up.
 
 ## done.keptUp
