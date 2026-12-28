@@ -22,7 +22,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, mac_player, open_first, typed_close, window_pair, window_size
+from . import app_hide, app_switch, close_app, kept_file, mac_player, open_first, routine_file, typed_close, window_pair, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -43,7 +43,7 @@ from . import commands, instant as instant_mod, live_openai, voice_screen, weath
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
-from .commands import brightness, timers
+from .commands import brightness, routines, timers
 from .commands.again import asks_again
 from .commands.media import Media
 from .computer_appearance import Appearance
@@ -57,6 +57,7 @@ from .computer_folders import FolderOpener, portable_name
 from .local_agent import AskingAgent, BrowserAgent, CaptureAgent, CommandPreview, LocalAccess, LocalAgent, LockAgent, MacMusicAgent, MediaAgent, MusicDialog, PermissionAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said
 from .run_log import RunLog
+from .routine_agent import Asks, RoutineAgent, RoutineStep, presses_once, worded
 from .timer_agent import TimerAgent
 from .undo_agent import UndoAgent
 from .undo_log import KEEP_S, UndoLog
@@ -103,8 +104,8 @@ VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to a
 
 
 def _voice_and_task_text(agent: AgentPort, request: str, asked_for: str) -> tuple[str, str]:
-    """Only voice needs the original timer request to match a pending pause or stop."""
-    if isinstance(agent, TimerAgent):
+    """Only voice needs the original request for a timer or a routine to match a pending pause or stop."""
+    if isinstance(agent, (TimerAgent, RoutineAgent)):
         return request, asked_for
     return asked_for, request
 
@@ -116,7 +117,7 @@ def _recap(command: Command) -> str:
     if not isinstance(request, str) or not request.strip():
         return ""
     previous = now_said(request.strip())
-    if timers.reminder(previous) or timers.lists_schedule(previous):
+    if timers.reminder(previous) or timers.lists_schedule(previous) or routines.parse(previous) is not None:
         return ""
     summary = summary.strip() if isinstance(summary, str) and summary.strip() else "no summary"
     return RECAP.format(request=request.strip(), summary=summary)
@@ -350,6 +351,7 @@ class Session:
         self._instant = instant and driving is not None and instant_target is not None
         self._desktop_timers = False
         self._timer_path: Path | None = None
+        self._routine_path: Path | None = None
         self._answers = instant
         self._lock_screen: LockScreen | None = None
         self._capture: Capture | None = None
@@ -545,7 +547,7 @@ class Session:
         return True
 
     async def _local_request(self, command: Command) -> bool:
-        if await self._undone(command):
+        if not isinstance(command, RoutineStep) and (await self._undone(command) or await self._routine(command)):
             return True
         return self._desktop_timers and await self._schedule(command, self._timer_path)
 
@@ -569,7 +571,64 @@ class Session:
         await self._run_local(command, agent)
         return True
 
-    def _timer_epoch(self, agent: TimerAgent) -> int | None:
+    def use_routines(self, path: Path | None) -> None:
+        if self._answers:
+            self._routine_path = path
+
+    async def _routine(self, command: Command) -> bool:
+        path = self._routine_path
+        request = routines.parse(now_said(command.text))
+        if path is None or request is None or command.fields.get("early") is True:
+            return False
+        if request.kind == "delete" and self._no_routine(path, request.name):
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        refused = await self._no_steps(command, request.steps, chinese) if request.kind == "make" else None
+        asks = Asks(lambda: self._timer_epoch(agent), self._confirm_local)
+        agent = RoutineAgent(path, request, refused, chinese, self._preview(), asks)
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, agent)
+        return True
+
+    @staticmethod
+    def _no_routine(path: Path, name: str) -> bool:
+        """Whether no routine has this name. A file that cannot be read does not tell."""
+        try:
+            return routine_file.named(routine_file.load(path), name) is None
+        except (kept_file.Unreadable, OSError):
+            return False
+
+    async def _no_steps(self, command: Command, steps: tuple[str, ...], chinese: bool) -> Message | None:
+        """Why these cannot be the steps of a routine."""
+        if not 1 <= len(steps) <= routines.MOST_STEPS:
+            return worded(chinese, "failed.routineSteps", most=routines.MOST_STEPS)
+        if self._background or not self._local_change_allowed():
+            return worded(chinese, "failed.routineNotHere")
+        before, self._window_kind = self._window_kind, None
+        try:
+            for words in steps:
+                if not await self._is_step(command, words):
+                    return worded(chinese, "failed.routineStep", step=words)
+        finally:
+            self._window_kind = before
+        return None
+
+    async def _is_step(self, command: Command, words: str) -> bool:
+        """Whether a request of these words alone runs without the model. The text of a reminder stays in the timers."""
+        if timers.reminder(words):
+            return False
+        step = self._step_of(command, words, trial=True)
+        intent = self._instant_intent(step) if self._instant else None
+        return presses_once(intent, PLATFORM) if intent is not None else await self._without_model(step)
+
+    def _step_of(self, command: Command, words: str, *, trial: bool) -> RoutineStep:
+        self._last_answered = None  # a step means what it means when it is said first
+        return RoutineStep("start", {**command.fields, "text": words}, trial=trial, agents=[])
+
+    def _acts(self, command: Command) -> bool:
+        return self._mode == "act" and not (isinstance(command, RoutineStep) and command.trial)
+
+    def _timer_epoch(self, agent: LocalAgent) -> int | None:
         wanted = self._instant_agent is agent and self._running() and self._arbiter.free and not self._nobody_sees_it
         return self._arbiter.epoch if wanted else None
 
@@ -661,8 +720,8 @@ class Session:
     async def _setting(self, command: Command) -> bool:
         if (setting := self._asked_setting(command)) is None:
             return False
-        change = await _in_time(partial(self._settings[setting.key], setting.key)) if self._mode == "act" else None
-        if change is None and self._mode == "act":
+        change = await _in_time(partial(self._settings[setting.key], setting.key)) if self._acts(command) else None
+        if change is None and self._acts(command):
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         page = Page(setting.key, setting.title.spoken(chinese), setting.result.spoken(chinese), chinese)
@@ -681,8 +740,8 @@ class Session:
         wish = instant_mod.brightness_wish(command.text)
         if wish is None:
             return False
-        dimming = await _in_time(partial(self._dimmer, wish)) if self._mode == "act" else None
-        if dimming is None and self._mode == "act":
+        dimming = await _in_time(partial(self._dimmer, wish)) if self._acts(command) else None
+        if dimming is None and self._acts(command):
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         title = brightness.title(wish).spoken(chinese)
@@ -854,8 +913,8 @@ class Session:
         return await self._run_app_command(command, Page(name, title, result, chinese), resolve)
 
     async def _run_app_command(self, command: Command, destination: Page, resolve: app_switch.Resolver) -> bool:
-        apply = await asyncio.to_thread(resolve, destination.address) if self._mode == "act" else None
-        if apply is None and self._mode == "act":
+        apply = await asyncio.to_thread(resolve, destination.address) if self._acts(command) else None
+        if apply is None and self._acts(command):
             return False
         return await self._send_destination(command, destination, lambda _, allowed: apply is not None and apply(allowed))
 
@@ -985,7 +1044,10 @@ class Session:
             return None
 
     async def _run_local(self, command: Command, agent: LocalAgent) -> None:
-        self._asked_for = str(agent.title()) if isinstance(agent, TimerAgent) else command.text
+        if isinstance(command, RoutineStep):
+            command.agents.append(agent)
+            return
+        self._asked_for = str(agent.title()) if isinstance(agent, (TimerAgent, RoutineAgent)) else command.text
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
         await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
 

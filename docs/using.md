@@ -420,6 +420,15 @@ Say `again`, `do it again`, `once more` or `再来一次` to run the last of the
 asks each time, whatever you answered before. This works in the same task, also when the command failed or you skipped it.
 After a stop, or a request that the model carried out, `again` goes to the model. So does it when the command cannot run at that moment. It does so after `undo that` and `put it back` too, where it could mean either of two things.
 
+Say `make a routine called morning: volume 30, dim the screen, next track` or `新建名为早晨的例程：音量30，下一首` to keep several of these
+commands under one name. Put a comma, a semicolon or a new line between the steps. A routine has 1 to 10 steps, a name of at most
+40 characters, and there is room for 20 routines. Each step has to be one of the commands of this section, said as you would say it alone.
+openSkydive checks that when you make the routine. It names a step that is none and saves nothing, so no step can go to the model later.
+A reminder, `keep scrolling`, `again` and another routine cannot be a step. Opening an app (`open Calculator`) cannot be one either:
+that request can need the model. `Show my routines` or `查看例程` lists the names and steps. `Delete the routine morning` or `删除例程早晨` asks first.
+Routines cannot be made in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
+The [file with your routines](privacy.md#files-openskydive-keeps-on-your-computer) stays on this computer.
+
 Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.
 The command uses the latest modification time in Downloads. A file can retain its original date after download.
 The command skips dotfiles, symbolic links, directories and common temporary download extensions.

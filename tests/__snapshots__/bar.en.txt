@@ -3552,9 +3552,39 @@ data-chip: Collapse · K1
 - I could not access the local schedule.
 + Use one duration of up to seven days for a reminder.
 
-## failed.instantFailed, panel
+## failed.routineSteps, panel
 (as before, but)
 - Use one duration of up to seven days for a reminder.
++ A routine needs 1 to E1 steps after its name, for example “make a routine called morning: volume 30, next track”.
+
+## failed.routineStep, panel
+(as before, but)
+- A routine needs 1 to E1 steps after its name, for example “make a routine called morning: volume 30, next track”.
++ “E1” cannot be a step of a routine. A step is one command that openSkydive runs without a model.
+
+## failed.routineExists, panel
+(as before, but)
+- “E1” cannot be a step of a routine. A step is one command that openSkydive runs without a model.
++ There is already a routine called “E1”. Delete it first.
+
+## failed.routineFull, panel
+(as before, but)
+- There is already a routine called “E1”. Delete it first.
++ You already have E1 routines. Delete one first.
+
+## failed.routineUnavailable, panel
+(as before, but)
+- You already have E1 routines. Delete one first.
++ openSkydive could not read or save the routines on this computer.
+
+## failed.routineNotHere, panel
+(as before, but)
+- openSkydive could not read or save the routines on this computer.
++ Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
+
+## failed.instantFailed, panel
+(as before, but)
+- Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
 + openSkydive could not finish this command: E1.
 
 ## failed.radioAccess, panel
@@ -4033,10 +4063,52 @@ data-chip: Expand · K1
 + title: Use one duration of up to seven days for a reminder.
 + Use one duration of up to seven days for a reminder.
 
-## failed.instantFailed, pill
+## failed.routineSteps, pill
 (as before, but)
 - title: Use one duration of up to seven days for a reminder.
 - Use one duration of up to seven days for a reminder.
++ title: A routine needs 1 to E1 steps after its name, for example “make a routine called morning: volume 30, next track”.
++ A routine needs 1 to E1 steps after its name, for example “make a routine called morning: volume 30, next track”.
+
+## failed.routineStep, pill
+(as before, but)
+- title: A routine needs 1 to E1 steps after its name, for example “make a routine called morning: volume 30, next track”.
+- A routine needs 1 to E1 steps after its name, for example “make a routine called morning: volume 30, next track”.
++ title: “E1” cannot be a step of a routine. A step is one command that openSkydive runs without a model.
++ “E1” cannot be a step of a routine. A step is one command that openSkydive runs without a model.
+
+## failed.routineExists, pill
+(as before, but)
+- title: “E1” cannot be a step of a routine. A step is one command that openSkydive runs without a model.
+- “E1” cannot be a step of a routine. A step is one command that openSkydive runs without a model.
++ title: There is already a routine called “E1”. Delete it first.
++ There is already a routine called “E1”. Delete it first.
+
+## failed.routineFull, pill
+(as before, but)
+- title: There is already a routine called “E1”. Delete it first.
+- There is already a routine called “E1”. Delete it first.
++ title: You already have E1 routines. Delete one first.
++ You already have E1 routines. Delete one first.
+
+## failed.routineUnavailable, pill
+(as before, but)
+- title: You already have E1 routines. Delete one first.
+- You already have E1 routines. Delete one first.
++ title: openSkydive could not read or save the routines on this computer.
++ openSkydive could not read or save the routines on this computer.
+
+## failed.routineNotHere, pill
+(as before, but)
+- title: openSkydive could not read or save the routines on this computer.
+- openSkydive could not read or save the routines on this computer.
++ title: Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
++ Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
+
+## failed.instantFailed, pill
+(as before, but)
+- title: Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
+- Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
 + title: openSkydive could not finish this command: E1.
 + openSkydive could not finish this command: E1.
 
@@ -6741,10 +6813,31 @@ data-chip: Expand · K1
 + title: Snooze the alarm for nine minutes
 + Snooze the alarm for nine minutes
 
-## step.macTheme
+## step.routineMake
 (as before, but)
 - title: Snooze the alarm for nine minutes
 - Snooze the alarm for nine minutes
++ title: Save the routine “E1”
++ Save the routine “E1”
+
+## step.routineShow
+(as before, but)
+- title: Save the routine “E1”
+- Save the routine “E1”
++ title: Show your routines
++ Show your routines
+
+## step.routineDelete
+(as before, but)
+- title: Show your routines
+- Show your routines
++ title: Delete the routine “E1”
++ Delete the routine “E1”
+
+## step.macTheme
+(as before, but)
+- title: Delete the routine “E1”
+- Delete the routine “E1”
 + title: Allow System Events to change the Mac appearance (E1) when macOS asks next
 + Allow System Events to change the Mac appearance (E1) when macOS asks next
 
@@ -7623,9 +7716,31 @@ data-chip: Collapse · K1
 - The timer will ring again in nine minutes.
 + The alarm will ring again in nine minutes.
 
-## done.noThemeAccess
+## done.routineMake
 (as before, but)
 - The alarm will ring again in nine minutes.
++ Saved the routine “E1”. Steps: E1.
+
+## done.routineShow
+(as before, but)
+- Saved the routine “E1”. Steps: E1.
++ Routines: E1.
++ E1
+
+## done.routineNone
+(as before, but)
+- Routines: E1.
+- E1
++ You have no routines yet.
+
+## done.routineDelete
+(as before, but)
+- You have no routines yet.
++ Deleted the routine “E1”.
+
+## done.noThemeAccess
+(as before, but)
+- Deleted the routine “E1”.
 + System Events is unavailable. Check System Settings → Privacy & Security → Automation.
 
 ## done.noCaptureAccess
