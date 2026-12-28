@@ -48,7 +48,7 @@ from typing import Callable, Iterable, Iterator
 from .foreground import OWN_PROGRAM, PROCESS_QUERY_LIMITED_INFORMATION
 from .runs_commands import Apps, Kind, by_title, names, plain
 from .runs_commands_fixed import (
-    WINDOWS_ALWAYS, WINDOWS_CONSOLE_HOSTS, WINDOWS_DIALOG, WINDOWS_EXPLORER, WINDOWS_HOSTS, WINDOWS_LAUNCHER_KEYS,
+    OTHER_SCREENS, WINDOWS_ALWAYS, WINDOWS_CONSOLE_HOSTS, WINDOWS_DIALOG, WINDOWS_EXPLORER, WINDOWS_HOSTS, WINDOWS_LAUNCHER_KEYS,
     WINDOWS_LAUNCHER_NAMES, WINDOWS_LAUNCHERS, WINDOWS_RUN_KEYS, WINDOWS_SWITCH_KEYS, WINDOWS_TERMINAL_WINDOWS)
 
 log = logging.getLogger(__name__)
@@ -300,6 +300,7 @@ class WindowsApps:
                         _titles(w for w in windows if w.pid in explorers and w.kind != WINDOWS_DIALOG)),
             others=names(menu[False], _titles(w for w in others if w.pid in quiet),
                          *map(named, quiet)) - hosts - running,
+            other_screens=OTHER_SCREENS,
             whole=self._scanned is not None and shown & paths.keys() <= told,
             windows=by_title((window.title, _process(processes[window.pid])) for window in windows if window.pid in processes),
             open=bool(sessions or [window for window in run_now if window.pid not in own_windows]),

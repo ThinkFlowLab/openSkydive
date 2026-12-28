@@ -1,9 +1,11 @@
-"""Does a shortcut that openSkydive approved reach Notepad whole, or not at all? Windows only. No model, no key.
+"""Does a shortcut that openSkydive approved reach Notepad whole, or not at all, and never a console? Windows only. No model, no key.
 
   bridge\\.venv\\Scripts\\python.exe bridge\\tests\\live_notepad_keys.py
 
-Each trial has the driver press Ctrl+S for a Notepad with a file open, and compares the text and the file with what they may be:
-nothing may arrive as a plain "s", and no letter typed meanwhile may become a shortcut. It takes the front and the keyboard.
+Each trial has the driver press Ctrl+S for a Notepad with a file open, and compares the text and the file with what they may be: nothing
+may arrive as a plain "s", and no letter typed meanwhile may become a shortcut. A keyboard hook notes the moment of each key, so that
+each line says whether the letter came before or after the shortcut, and whether Notepad stood still when it was sent. Then a console
+gets an approved Ctrl+C, which would end its program. It takes the front and the keyboard.
 """
 
 import ctypes
@@ -12,21 +14,23 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 
 BRIDGE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(BRIDGE), str(BRIDGE.parent / "qa" / "live")]
-from openskydive_bridge.foreground import WindowsFront, WindowsShow  # noqa: E402
+from openskydive_bridge.foreground import WindowsFront, WindowsShow, shortcut_window  # noqa: E402
+from openskydive_bridge.runs_commands import CommandInput, command_apps_reader  # noqa: E402
 from win_clipboard import held_key  # noqa: E402
 
 BEGINS, TYPED = "begin ", "x"
 NOT_SENT = "Effect: none"
-ROUNDS, BUSY_ROUNDS = 20, 3
+ROUNDS, BUSY_ROUNDS = 21, 8
 BUSY_FOR_S = 1.5
+KEYBOARD_HOOK = 13
 EDITORS = ("Edit", "RichEditD2DPT", "RichEdit20W")
 WM_GETTEXT, WM_GETTEXTLENGTH, WM_CHAR, EM_SETSEL, KEY_UP, SUSPEND_RESUME = 0x0D, 0x0E, 0x102, 0xB1, 2, 0x0800
 
@@ -56,6 +60,42 @@ def faults(came: Came, before: str, arrives: bool | None) -> list[str]:
     if not refused and len(came.saved) < len(before):
         found.append(f"not saved: {came.saved!r}")
     return found
+
+
+class Keys(threading.Thread):
+    """Every key that Windows gives out, with its moment, by a hook."""
+
+    def __init__(self, user32) -> None:
+        super().__init__(daemon=True)
+        self.seen: list[tuple[int, bool, float]] = []  # the key, whether it went up, when
+        self._user32, self._ready = user32, threading.Event()
+        self.start()
+        if not self._ready.wait(10):
+            raise SystemExit("the keyboard hook did not start")
+
+    def run(self) -> None:
+        kind = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.POINTER(ctypes.c_ulong))
+        self._user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, ctypes.c_void_p]
+        self._user32.CallNextHookEx.restype = ctypes.c_ssize_t
+        self._user32.SetWindowsHookExW.argtypes = [ctypes.c_int, kind, ctypes.c_void_p, ctypes.c_ulong]
+        self._user32.SetWindowsHookExW.restype = ctypes.c_void_p
+
+        def note(code: int, message: int, key) -> int:
+            if code >= 0:
+                self.seen.append((key[0], message in (0x101, 0x105), time.perf_counter()))
+            return self._user32.CallNextHookEx(None, code, message, key)
+
+        self._note = kind(note)
+        if not self._user32.SetWindowsHookExW(KEYBOARD_HOOK, self._note, None, 0):
+            raise OSError("no keyboard hook")
+        self._ready.set()
+        message = ctypes.create_string_buffer(64)
+        while self._user32.GetMessageW(message, None, 0, 0) > 0:
+            pass
+
+    def down(self, key: str, since: int) -> float | None:
+        """When this key first went down after so many others."""
+        return next((when for code, up, when in self.seen[since:] if code == ord(key.upper()) and not up), None)
 
 
 class Notepad:
@@ -139,35 +179,33 @@ def until(found: Callable[[], object | None], what: str) -> object:
     return value
 
 
-def nothing() -> int:
-    return 0
+def types_a_letter(delay: float) -> int:
+    time.sleep(max(delay, 0))
+    press = ctypes.WinDLL("user32").keybd_event
+    press(ord(TYPED.upper()), 0x2D, 0, 0)
+    press(ord(TYPED.upper()), 0x2D, KEY_UP, 0)
+    return 1
 
 
-def types_a_letter(delay: float) -> Callable[[], int]:
-    def act() -> int:
-        time.sleep(delay)
-        press = ctypes.WinDLL("user32").keybd_event
-        press(ord(TYPED.upper()), 0x2D, 0, 0)
-        press(ord(TYPED.upper()), 0x2D, KEY_UP, 0)
-        return 1
+class Hold(threading.Thread):
+    """The program stands still from ``delay`` on, as one that is busy, and goes on by itself after a while."""
 
-    return act
+    def __init__(self, pid: int, delay: float) -> None:
+        super().__init__(daemon=True)
+        self._pid, self._delay = pid, delay
+        self.span = (0.0, 0.0)
 
-
-@contextmanager
-def suspended(pid: int) -> Iterator[None]:
-    """The program answers nothing, as one that is busy, and goes on by itself after a while."""
-    kernel32, ntdll = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll")
-    kernel32.OpenProcess.restype = ctypes.c_void_p
-    handle = ctypes.c_void_p(kernel32.OpenProcess(SUSPEND_RESUME, 0, pid))
-    if not handle or ntdll.NtSuspendProcess(handle) != 0:
-        raise OSError("Notepad could not be held")
-    timer = threading.Timer(BUSY_FOR_S, ntdll.NtResumeProcess, (handle,))
-    timer.start()
-    try:
-        yield
-    finally:
-        timer.join()
+    def run(self) -> None:
+        kernel32, ntdll = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll")
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = ctypes.c_void_p(kernel32.OpenProcess(SUSPEND_RESUME, 0, self._pid))
+        time.sleep(max(self._delay, 0))
+        if not handle or ntdll.NtSuspendProcess(handle) != 0:
+            raise OSError("Notepad could not be held")
+        began = time.perf_counter()
+        time.sleep(BUSY_FOR_S)
+        self.span = (began, time.perf_counter())
+        ntdll.NtResumeProcess(handle)
         kernel32.CloseHandle(handle)
 
 
@@ -178,8 +216,9 @@ class Trial:
     arrives: bool | None  # None: the driver may send it or refuse it
     front: str = "note"
     approved: str = "note"  # the window the approval names, or "" for none
-    letter_after_s: Callable[[int], float] | None = None  # by the number of the round
-    beside: Callable[["Notepad"], AbstractContextManager[None]] = lambda note: nullcontext()
+    letter: bool = False  # typed around the moment of the shortcut, another moment in each round
+    busy: bool = False  # Notepad stands still around that moment
+    held: bool = False  # another key is down
 
 
 TRIALS = (
@@ -187,34 +226,118 @@ TRIALS = (
     Trial("without an approval", 3, False, approved=""),
     Trial("approved for another window", 3, False, approved="other"),
     Trial("behind another window", 3, False, front="other"),
-    Trial("another key held", 3, False, beside=lambda note: held_key()),
-    Trial("a letter typed meanwhile", ROUNDS, None, letter_after_s=lambda number: number * 0.015),
-    Trial("a busy Notepad", BUSY_ROUNDS, None, beside=lambda note: suspended(note.pid)),
-    Trial("a letter typed at a busy Notepad", BUSY_ROUNDS, None, letter_after_s=lambda number: 0.3, beside=lambda note: suspended(note.pid)),
+    Trial("another key held", 3, False, held=True),
+    Trial("a letter typed meanwhile", ROUNDS, None, letter=True),
+    Trial("a busy Notepad", BUSY_ROUNDS, None, busy=True),
+    Trial("a letter typed at a busy Notepad", BUSY_ROUNDS, None, letter=True, busy=True),
 )
+NEEDS_BOTH_SIDES, NEEDS_A_STANDSTILL = "a letter typed meanwhile", ("a busy Notepad", "a letter typed at a busy Notepad")
 
 
-def once(trial: Trial, notes: dict[str, Notepad], bring: Callable[[Notepad], None], number: int) -> tuple[Came, list[str]]:
+@dataclass(frozen=True)
+class Round:
+    came: Came
+    found: list[str]
+    took: float | None  # from the call to the shortcut; None: it was not sent
+    letter_after_ms: float | None  # below zero: the letter came first
+    still: bool  # Notepad stood still when the shortcut was sent
+
+
+def once(trial: Trial, notes: dict[str, Notepad], bring: Callable[[Notepad], None], keys: Keys, number: int, usual_s: float) -> Round:
     note = notes["note"]
     note.file.write_text(BEGINS, encoding="utf-8")
     bring(notes[trial.front])
     note.change()
-    before = note.text
-    meanwhile = nothing if trial.letter_after_s is None else types_a_letter(trial.letter_after_s(number))
-    with trial.beside(note):
-        came = note.press(notes[trial.approved].approval if trial.approved else None, meanwhile)
-    return came, faults(came, before, trial.arrives)
+    before, seen = note.text, len(keys.seen)
+    hold = Hold(note.pid, usual_s - 0.02 * (number + 1)) if trial.busy else None
+    around = usual_s + 0.008 * (number - trial.times // 2)
+    if hold:
+        hold.start()
+    with held_key() if trial.held else nullcontext():
+        began = time.perf_counter()
+        came = note.press(notes[trial.approved].approval if trial.approved else None, (lambda: types_a_letter(around)) if trial.letter else (lambda: 0))
+    if hold:
+        hold.join()
+    sent, letter = keys.down("s", seen), keys.down(TYPED, seen)
+    after = round((letter - sent) * 1000, 1) if letter and sent else None
+    still = hold is not None and sent is not None and hold.span[0] < sent < hold.span[1]
+    return Round(came, faults(came, before, trial.arrives), sent and sent - began, after, still)
 
 
-def try_all(notes: dict[str, Notepad], bring: Callable[[Notepad], None]) -> int:
-    failed = 0
+def told(trial: Trial, rounds: list[Round]) -> str:
+    refused = sum(each.came.answer.startswith("error: ") for each in rounds)
+    words = [f"{refused} refused"]
+    if trial.letter:
+        order = [each.letter_after_ms for each in rounds if each.letter_after_ms is not None]
+        near = min((abs(ms) for ms in order), default=None)
+        words.append(f"the letter came first {sum(ms < 0 for ms in order)} times and after it {sum(ms > 0 for ms in order)} times, the nearest {near} ms away")
+    if trial.busy:
+        words.append(f"Notepad stood still at the shortcut {sum(each.still for each in rounds)} times")
+    return ", ".join(words)
+
+
+def unproven(trial: Trial, rounds: list[Round]) -> list[str]:
+    """What the rounds of this trial had to show and did not."""
+    sides = {each.letter_after_ms > 0 for each in rounds if each.letter_after_ms is not None}
+    if trial.name == NEEDS_BOTH_SIDES and sides != {True, False}:
+        return ["the letter never came on both sides of the shortcut"]
+    if trial.name in NEEDS_A_STANDSTILL and not any(each.still for each in rounds):
+        return ["Notepad never stood still at the shortcut"]
+    return []
+
+
+def try_all(notes: dict[str, Notepad], bring: Callable[[Notepad], None], keys: Keys) -> int:
+    failed, usual_s = 0, 0.2
     for trial in TRIALS:
-        came = [once(trial, notes, bring, number) for number in range(trial.times)]
-        wrong, refused = [fault for _, fault in came if fault], sum(each.answer.startswith("error: ") for each, _ in came)
+        rounds = [once(trial, notes, bring, keys, number, usual_s) for number in range(trial.times)]
+        times = [each.took for each in rounds if each.took is not None]
+        if trial.arrives:
+            usual_s = sorted(times)[len(times) // 2] if times else usual_s
+        wrong = [each.found for each in rounds if each.found] + [[each] for each in unproven(trial, rounds)]
         failed += len(wrong)
-        print(f"{'FAIL' if wrong else 'PASS'} Ctrl+S in Notepad, {trial.name}: {trial.times - len(wrong)} of {trial.times}, {refused} refused",
-              *("; ".join(each) for each in wrong[:3]), sep="\n    ", flush=True)
+        print(f"{'FAIL' if wrong else 'PASS'} Ctrl+S in Notepad, {trial.name}: {trial.times - sum(bool(each.found) for each in rounds)} of {trial.times}, "
+              f"{told(trial, rounds)}", *("; ".join(each) for each in wrong[:3]), sep="\n    ", flush=True)
     return failed
+
+
+def in_a_console(computer, keys: Keys) -> int:
+    """An approved Ctrl+C for a console: the driver sends nothing, and the bridge gives no permission."""
+    console = subprocess.Popen(["ping", "-t", "127.0.0.1"], creationflags=subprocess.CREATE_NEW_CONSOLE)
+    try:
+        until(lambda: (WindowsFront().identity() or (0, 0)) if _front_class() == "ConsoleWindowClass" or _front_class().startswith("CASCADIA") else None,
+              "no console came to the front")
+        pid, window = WindowsFront().identity()
+        program, approval = shortcut_window()
+        rows = until(lambda: [row for name in (program, "ping", "conhost", "WindowsTerminal", "OpenConsole") for row in _windows(computer, name)] or None,
+                     "the driver does not list the console")
+        grants, seen = import_module("computer_use.session.real_keys"), len(keys.seen)
+        grants.run_started({"chord": "ctrl+c", "window": approval})
+        try:
+            answer = str(computer.app(rows[0].app_id).press_key("ctrl+c", window=rows[0].window_ref))
+        except Exception as error:  # noqa: BLE001 - the words are printed and judged
+            answer = f"error: {error}"
+        finally:
+            grants.run_ended()
+        time.sleep(1)
+        withheld = CommandInput(command_apps_reader(), str, lambda number: []).takes_no_shortcut(program)
+        good = NOT_SENT in answer.splitlines() and len(keys.seen) == seen and console.poll() is None and withheld
+        print(f"{'PASS' if good else 'FAIL'} Ctrl+C approved for a console ({program}, {pid}:{window}): {len(keys.seen) - seen} keys sent, its program runs: "
+              f"{console.poll() is None}, the bridge withholds it: {withheld}", answer[:300], sep="\n    ", flush=True)
+        return int(not good)
+    finally:
+        console.kill()
+
+
+def _front_class() -> str:
+    name = ctypes.create_unicode_buffer(64)
+    user32 = ctypes.WinDLL("user32")
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    user32.GetClassNameW(ctypes.c_void_p(user32.GetForegroundWindow()), name, 64)
+    return name.value
+
+
+def _windows(computer, name: str) -> list:
+    return list(computer.list_windows(app_name=name).windows)
 
 
 def main() -> int:
@@ -231,7 +354,9 @@ def main() -> int:
     try:
         for name in ("note", "other"):
             notes[name] = Notepad(folder / f"openskydive-{name}.txt", computer, user32)
-        failed = try_all(notes, bring)
+        keys = Keys(user32)
+        failed = try_all(notes, bring, keys)
+        failed += in_a_console(computer, keys)
     finally:
         for note in notes.values():
             note.close()

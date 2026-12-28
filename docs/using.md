@@ -57,7 +57,8 @@ Pick one in Settings → Privacy and safety. A choice you saved before stays as 
   the Trash or the Recycle Bin, or **runs a command in a terminal or the Run dialog**. It still asks before it deletes
   something for good, before it pays when you did not say both how much and to whom, and before it types a password. On
   Windows it also asks once before the agent presses a shortcut with Ctrl or Alt, such as Ctrl+S, on your keyboard in the
-  app in front; Background and Private mode do not. openSkydive knows the shortcuts
+  app in front; Background and Private mode do not. It presses none in a terminal, a developer tool with a terminal pane open, a remote desktop, a
+  virtual machine, a Windows prompt for a password or a permission, or a program it cannot identify. openSkydive knows the shortcuts
   that delete files for good, such as Shift+Delete. For the rest it asks the task's own model: once about the task, while
   the agent plans its first step, and, unless the answer is that the task would never do either, again before each step
   that clicks or types. A payment goes without a question only when the amount, with its currency, and the whole name of
