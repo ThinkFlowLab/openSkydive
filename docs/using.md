@@ -486,6 +486,8 @@ On macOS and Linux, use `use my headphones`, `使用耳机`, `use the speakers` 
 
 On Windows and Linux, say `make the screen brighter`, `dim the screen`, `screen brightness to 40%`, `把屏幕调亮一点` or `屏幕亮度调到40` to change the built-in screen of a laptop. Name the screen: `increase the brightness` can mean a picture or a video, so the model receives it. Brighter and dimmer move ten percentage points or to the next level the screen has. The panel shows the level that the screen reports afterwards. The lowest level is 1%, because 0 can turn the light of the screen off. The model receives the request on macOS, on a computer without a built-in screen and with more than one. Private mode, Background, sharing one app or confirming every step also leaves the request to the model.
 
+On GNOME, say `turn on do not disturb`, `turn off do not disturb`, `打开勿扰模式` or `关闭勿扰模式`. The command sets the same setting as the switch in GNOME's menu and reads it back. macOS and Windows document no way for an ordinary program to turn it on. On those systems and on other Linux desktops, the model receives the request.
+
 After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`. If openSkydive can undo its last typing step, `undo` reverses that step first.
 
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what

@@ -14,6 +14,8 @@ on:
       - bridge/tests/live_output.py
       - bridge/openskydive_bridge/commands/settings.py
       - bridge/openskydive_bridge/computer_output.py
+      - bridge/openskydive_bridge/do_not_disturb.py
+      - bridge/tests/test_do_not_disturb.py
       - bridge/openskydive_bridge/commands/brightness.py
       - bridge/openskydive_bridge/computer_brightness.py
       - bridge/tests/test_brightness.py
@@ -182,6 +184,14 @@ jobs:
         env:
           OSD_OUTPUT_TEST_RUNNER: ${{ runner.environment }}
           PYTHONUTF8: "1"
+      - if: runner.os == 'Linux'
+        name: Check GNOME's Do Not Disturb setting without a GNOME session
+        run: |
+          sudo apt-get install -y -qq dbus-x11 gsettings-desktop-schemas dconf-gsettings-backend libglib2.0-bin
+          dbus-run-session -- python -m pytest -q -s tests/live_settings.py -k disturb
+        env:
+          OSD_OUTPUT_TEST_RUNNER: ${{ runner.environment }}
+          XDG_CURRENT_DESKTOP: GNOME
 
   sites:
     if: github.event_name == 'workflow_dispatch'

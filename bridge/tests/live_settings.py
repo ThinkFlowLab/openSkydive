@@ -11,6 +11,7 @@ import pytest
 from openskydive_bridge import computer_brightness, computer_media
 from openskydive_bridge.computer_media import powershell
 from openskydive_bridge.computer_output import for_platform
+from openskydive_bridge.do_not_disturb import for_platform as do_not_disturb_for
 from tests.test_local_answers import Told
 
 pytestmark = pytest.mark.skipif(
@@ -60,6 +61,20 @@ def test_an_output_that_is_not_certain_is_for_the_model(words: str, kind: str) -
     told = ask(words, settings)
     assert len(told.planner.queries) == int(not certain) and told.kinds[-1] == "done", told.said
     print(words, "changed and confirmed the default output" if certain else "reached the model stand-in")
+
+
+DO_NOT_DISTURB = (("turn on do not disturb", "false"), ("turn off do not disturb", "true"), ("打开勿扰模式", "false"), ("关闭勿扰模式", "true"))
+
+
+@pytest.mark.parametrize("words, banners", DO_NOT_DISTURB)
+def test_do_not_disturb_is_gnomes_setting_or_for_the_model(words: str, banners: str) -> None:
+    settings = do_not_disturb_for(sys.platform, os.environ)
+    told = ask(words, settings)
+    assert told.kinds[-1] == "done" and len(told.planner.queries) == int(not settings), told.said
+    if settings:
+        read = ["gsettings", "get", "org.gnome.desktop.notifications", "show-banners"]
+        assert subprocess.run(read, capture_output=True, text=True, timeout=5, check=True).stdout.strip() == banners
+    print(words, f"left the banners at {banners}" if settings else "reached the model stand-in")
 
 
 @pytest.mark.parametrize("words", ("make the screen brighter", "屏幕亮度调到40"))

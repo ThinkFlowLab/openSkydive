@@ -23,11 +23,17 @@ def _output(key: str, device: str, device_zh: str, title: Reply, result: Reply) 
                                  rf"把?(?:声音|音频)(?:输出)?(?:切换到|切到|换到|改到)(?:我的)?(?:{device_zh})"), title, result)
 
 
+_DND, _DND_ZH = r"(?:the )?do not disturb(?: mode)?", r"(?:勿扰|免打扰|请勿打扰)(?:模式)?"
+
 SETTINGS = (
     _output("headphones", "headphones?|earphones|earbuds", "耳机", Reply(Message("step.useHeadphones"), "使用耳机播放声音"),
             Reply(Message("done.useHeadphones"), "声音输出已设为耳机。")),
     _output("speakers", "speakers", "扬声器|音箱|喇叭", Reply(Message("step.useSpeakers"), "使用扬声器播放声音"),
             Reply(Message("done.useSpeakers"), "声音输出已设为扬声器。")),
+    Setting("dnd_on", sentence(rf"(?:turn on|enable) {_DND}", rf"(?:turn )?{_DND} on", rf"(?:打开|开启|启用){_DND_ZH}"),
+            Reply(Message("step.dndOn"), "打开勿扰模式"), Reply(Message("done.dndOn"), "勿扰模式已打开。")),
+    Setting("dnd_off", sentence(rf"(?:turn off|disable) {_DND}", rf"(?:turn )?{_DND} off", rf"(?:关闭|关掉|退出){_DND_ZH}"),
+            Reply(Message("step.dndOff"), "关闭勿扰模式"), Reply(Message("done.dndOff"), "勿扰模式已关闭。")),
 )
 
 
