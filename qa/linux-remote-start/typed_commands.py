@@ -28,9 +28,10 @@ def xdotool(*args: str) -> str:
     return subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=10).stdout.strip()
 
 def window_of(title: str) -> str:
-    if not until(lambda: xdotool("search", "--name", title), 20):
+    found: list[str] = []
+    if not until(lambda: found.extend(xdotool("search", "--name", title).splitlines()) or found, 20):
         raise SystemExit(f"no window {title!r}; there are {xdotool('search', '--onlyvisible', '--name', '.+', 'getwindowname', '%@').splitlines()}")
-    return xdotool("search", "--name", title).splitlines()[-1]
+    return found[-1]
 
 def until(what: Callable[[], object], seconds: float) -> bool:
     end = time.monotonic() + seconds
