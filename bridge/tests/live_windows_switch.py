@@ -21,6 +21,11 @@ def active_app(view: foreground.WindowsShow, name: str) -> bool:
     return target is not None and foreground.WindowsFront().identity() == target
 
 
+def activation_report(view: foreground.WindowsShow, app: str) -> str:
+    windows = [(handle, foreground._class_name(view._user32, handle), program) for handle, _, program in view._listed()]
+    return f"{app} did not activate. Target {view.named_window(app)}, foreground {view.active()}, windows {windows}"
+
+
 @pytest.mark.asyncio
 async def test_windows_switch() -> None:
     if PLATFORM != "win32" or not hosted(os.environ):
@@ -33,9 +38,9 @@ async def test_windows_switch() -> None:
         note = Path(folder) / "switch.txt"
         note.write_text("test")
         os.startfile(folder)
-        assert settled(lambda: active_app(view, "Explorer")), "Explorer did not activate"
+        assert settled(lambda: active_app(view, "Explorer")), activation_report(view, "Explorer")
         os.startfile(str(note))
-        assert settled(lambda: active_app(view, "Notepad")), "Notepad did not activate"
+        assert settled(lambda: active_app(view, "Notepad")), activation_report(view, "Notepad")
         for words, app, start in (("switch to Explorer", "Explorer", "Notepad"), ("切换到Notepad", "Notepad", "Explorer")):
             assert active_app(view, start)
             target = view.named_window(app)
