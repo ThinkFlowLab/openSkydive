@@ -140,3 +140,4 @@ Issue: the upstream issue that reports the problem.
 | `0094-send-an-approved-shortcut-to-ordinary-programs-in-front-on-windows` | Windows | `ForegroundChordTests.cs` (`OrdinaryWindow`), `bridge/tests/live_notepad_keys.py` | Keep: develop has no approval of a shortcut by the host | TODO |
 | `0095-ask-before-a-published-command-in-front-on-windows` | Windows | `ForegroundChordTests.cs` (`MenuCommands`), `bridge/tests/live_menu_command.py` | Keep: develop still runs a published command in front without asking. Its menu route uses the same check, and 0088 switches it off | TODO |
 | `0096-report-closed-apps-on-linux` | Linux | `test_linux_ended_apps.py` | Keep: develop reports closed apps on macOS only, and 0059 adds Windows | TODO |
+| `0097-open-and-read-menus-and-close-a-window-on-linux` | Linux; the menu read also on Windows | `test_linux_explicit_actions.py` | Keep: its tests fail without it | TODO |
