@@ -1,5 +1,7 @@
 """A step that waits when the app disconnects does nothing."""
 
+from dataclasses import replace
+
 import pytest
 
 from openskydive_bridge.agent_port import OnEvent
@@ -58,4 +60,22 @@ async def test_a_step_of_the_model_needs_the_app_connected_too(monkeypatch: pyte
     monkeypatch.setattr(said.planner, "run", run)
     await said.say("save my work")
     assert notes == [note]
+    await said.session.close()
+
+
+@pytest.mark.parametrize("ended", [False, True])
+async def test_a_missing_window_does_not_go_to_the_model_after_a_disconnect(monkeypatch: pytest.MonkeyPatch, ended: bool) -> None:
+    browser = Browser()
+
+    def window() -> Target | None:
+        if not said.session._running():
+            return CHROME
+        if ended:
+            said.session.input_ended()
+        return replace(CHROME, small_window=7)
+
+    said = Conversation(monkeypatch, "darwin", Desktop(browser), instant_target=window)
+    await said.session.handle(Command("start", {"task": "t", "text": "zoom in", "mode": "act"}))
+    await _wait_for(said.events, "done", "failed", "stopped")
+    assert not browser.pressed and len(said.planner.queries) == int(not ended)
     await said.session.close()

@@ -1034,6 +1034,8 @@ class Session:
         if self._arbiter.stopped:
             return Message("done.interrupted")
         await self._arbiter.admit()
+        if self._nobody_sees_it:
+            return Message("done.interrupted")
         if self._brain_stopped:
             raise AgentFailed(BRAIN_PRIVATE)
         return Message("done.privateNow") if self._private else None
