@@ -1298,7 +1298,6 @@ _WIN_BROWSER_DRIVER_NAMES: dict[str, str] = {
 
 
 _MAC_CG_CACHE: dict[str, Any] | None = None
-_MAC_WS_CACHE: dict[str, Any] | None = None
 
 
 def _mac_cg_handles() -> dict[str, Any] | None:
@@ -1343,59 +1342,6 @@ def _mac_cg_handles() -> dict[str, Any] | None:
         "k_height": cf.CFStringCreateWithCString(None, b"Height", utf8),
     }
     return _MAC_CG_CACHE
-
-
-def _mac_nsworkspace_front() -> tuple[str, int | None] | None:
-    """In-process macOS frontmost app lookup via AppKit NSWorkspace (~0.07 ms, zero subprocess forks)."""
-    global _MAC_WS_CACHE
-    if _MAC_WS_CACHE is None:
-        try:
-            objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
-            ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
-            c_void_p = ctypes.c_void_p
-            objc.objc_getClass.restype = c_void_p
-            objc.objc_getClass.argtypes = [ctypes.c_char_p]
-            objc.sel_registerName.restype = c_void_p
-            objc.sel_registerName.argtypes = [ctypes.c_char_p]
-            ws_cls = objc.objc_getClass(b"NSWorkspace")
-            if not ws_cls:
-                _MAC_WS_CACHE = {}
-                return None
-            _MAC_WS_CACHE = {
-                "ws_cls": ws_cls,
-                "send_ptr": ctypes.CFUNCTYPE(c_void_p, c_void_p, c_void_p)(("objc_msgSend", objc)),
-                "send_int": ctypes.CFUNCTYPE(ctypes.c_int, c_void_p, c_void_p)(("objc_msgSend", objc)),
-                "send_cstr": ctypes.CFUNCTYPE(ctypes.c_char_p, c_void_p, c_void_p)(("objc_msgSend", objc)),
-                "sel_shared": objc.sel_registerName(b"sharedWorkspace"),
-                "sel_front": objc.sel_registerName(b"frontmostApplication"),
-                "sel_pid": objc.sel_registerName(b"processIdentifier"),
-                "sel_bid": objc.sel_registerName(b"bundleIdentifier"),
-                "sel_utf8": objc.sel_registerName(b"UTF8String"),
-            }
-        except (OSError, AttributeError):
-            _MAC_WS_CACHE = {}
-            return None
-    if not _MAC_WS_CACHE:
-        return None
-    try:
-        ws = _MAC_WS_CACHE["send_ptr"](_MAC_WS_CACHE["ws_cls"], _MAC_WS_CACHE["sel_shared"])
-        if not ws:
-            return None
-        app = _MAC_WS_CACHE["send_ptr"](ws, _MAC_WS_CACHE["sel_front"])
-        if not app:
-            return None
-        pid = int(_MAC_WS_CACHE["send_int"](app, _MAC_WS_CACHE["sel_pid"]))
-        bid_ns = _MAC_WS_CACHE["send_ptr"](app, _MAC_WS_CACHE["sel_bid"])
-        bundle = None
-        if bid_ns:
-            raw_bid = _MAC_WS_CACHE["send_cstr"](bid_ns, _MAC_WS_CACHE["sel_utf8"])
-            if raw_bid:
-                bundle = raw_bid.decode("utf-8", "replace")
-        if bundle == OWN_BUNDLE_ID:
-            return ("own", None)
-        return ("app", pid) if pid > 0 else ("unknown", None)
-    except Exception:  # noqa: BLE001 - fall back cleanly to lsappinfo
-        return None
 
 
 def _normal_row(width: float, height: float, layer: int | None) -> bool:
@@ -1497,10 +1443,7 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int, tuple
 
 def _mac_front_state() -> tuple[str, int | None]:
     """Return ``('own', None)`` when openSkydive's bar is frontmost, ``('app', pid)`` for another app, or ``('unknown', None)``."""
-    fast = _mac_nsworkspace_front()
-    if fast is not None:
-        return fast
-    try:
+    try:  # NSWorkspace is quicker, but a process that runs no AppKit events gets its first answer for ever
         asn = _lsappinfo("front").strip()
         if not asn:
             return ("unknown", None)
