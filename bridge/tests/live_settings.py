@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from openskydive_bridge import computer_brightness
+from openskydive_bridge import computer_brightness, computer_media
 from openskydive_bridge.computer_media import powershell
 from openskydive_bridge.computer_output import for_platform
 from tests.test_local_answers import Told
@@ -87,12 +87,16 @@ function Get-WmiObject { param([string]$Namespace, [string]$Class)
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 5.1")
 def test_powershell_runs_the_brightness_scripts(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(computer_brightness, "powershell", lambda script: powershell(PANEL.replace("TAKES", "yes") + script))
+    def with_panel(takes: str) -> None:
+        for module in (computer_media, computer_brightness):
+            monkeypatch.setattr(module, "powershell", lambda script: powershell(PANEL.replace("TAKES", takes) + script))
+
+    with_panel("yes")
     started = time.monotonic()
     told = ask("make the screen brighter", {})
     assert told.said == ["The screen brightness is at 75%."] and not told.planner.queries
     print(told.said, f"after {time.monotonic() - started:.1f} s with a simulated panel")
-    monkeypatch.setattr(computer_brightness, "powershell", lambda script: powershell(PANEL.replace("TAKES", "") + script))
+    with_panel("")
     dimming, started = computer_brightness.for_platform("win32")("up"), time.monotonic()
     with pytest.raises(TimeoutError):
         dimming.change(lambda: True)

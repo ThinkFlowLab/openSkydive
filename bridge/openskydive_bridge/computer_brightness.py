@@ -1,7 +1,6 @@
 """Read and set the brightness of the one built-in screen, through logind on Linux and WMI on Windows."""
 
 import shutil
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -9,10 +8,9 @@ from pathlib import Path
 
 from .app_switch import Switch
 from .commands.brightness import Wish, target
-from .computer_media import asked, confirmed, powershell, settled, windows_reply
+from .computer_media import MediaError, asked, confirmed, powershell, settled, windows_reply, windows_says
 
 _BACKLIGHTS = Path("/sys/class/backlight")
-WINDOWS_ANSWERS_WITHIN_S = 4.0  # PowerShell takes a second to start
 
 
 @dataclass(frozen=True)
@@ -79,11 +77,9 @@ while (@(Read-Screens)[0].CurrentBrightness -ne $wanted) {
 
 def _windows(wish: Wish) -> Dimming | None:
     try:
-        said = subprocess.run(powershell(_READ), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=WINDOWS_ANSWERS_WITHIN_S,
-                              check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-        now, levels = said.split(":")
+        now, levels = windows_says(_READ).split(":")
         percent = target(wish, int(now), map(int, levels.split(",")))
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except (MediaError, ValueError):
         return None
     command = powershell(f"$wanted = {percent}; $now = {int(now)}\n{_SET}")
     return Dimming(percent, partial(confirmed, partial(windows_reply, command)))

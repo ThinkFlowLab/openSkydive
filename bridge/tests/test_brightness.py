@@ -226,7 +226,7 @@ def windows(monkeypatch):
     def with_(said: str = "50:0,25,50,75,100\n", error: Exception | None = None, took: bool | Exception = True, ready: bool = True):
         monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
         read = Mock(return_value=SimpleNamespace(stdout=said), side_effect=error)
-        monkeypatch.setattr(computer_brightness.subprocess, "run", read)
+        monkeypatch.setattr(subprocess, "run", read)
 
         def answers(command: list[str], allowed: Callable[[], bool]) -> bool:
             if not ready or not allowed():
