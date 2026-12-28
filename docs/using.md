@@ -482,8 +482,8 @@ The wheel turns at the right edge for up to 30 seconds. It stops when the pictur
 During the task, say `faster`, `slower` or `stop` (`快点`, `慢点`, `停止`). You can also use Stop or press Esc twice.
 A pause ends automatic scrolling. Start a new request to scroll again.
 
-On Windows, `scroll to the top` and `scroll to the bottom` use Home and End when the page, a button, a link, a check box or a radio button has focus. In lists, sliders and text fields, openSkydive leaves these commands to the model.
-Home and End can move playback in a media player or the cursor in a full-page editor.
+On Windows, `scroll to the top` and `scroll to the bottom` use Home and End when the page, a button, a link, a check box or a radio button has focus. In lists, sliders, text fields and a page that is one large editor, openSkydive leaves these commands to the model.
+Home and End can move playback in a media player.
 
 On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
 go to the model.
