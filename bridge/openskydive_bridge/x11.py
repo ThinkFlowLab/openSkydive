@@ -108,6 +108,12 @@ def load() -> ctypes.CDLL:
     lib.XQueryPointer.restype = ctypes.c_int
     lib.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.POINTER(ctypes.c_ulong)] * 2 + [
         ctypes.POINTER(ctypes.c_int)] * 4 + [ctypes.POINTER(ctypes.c_uint)]
+    signed, natural, xid = ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_ulong)
+    lib.XGetGeometry.restype = ctypes.c_int
+    lib.XGetGeometry.argtypes = [ctypes.c_void_p, ctypes.c_ulong, xid, signed, signed, natural, natural, natural, natural]
+    lib.XTranslateCoordinates.restype = ctypes.c_int
+    lib.XTranslateCoordinates.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, signed, signed, xid]
     lib.XQueryExtension.restype = ctypes.c_int
     lib.XQueryExtension.argtypes = [ctypes.c_void_p, ctypes.c_char_p] + [ctypes.POINTER(ctypes.c_int)] * 3
     lib.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
@@ -279,6 +285,22 @@ class Display:
             self._lib.XSync(self._display, 0)
             if not sent or lost(self._display):
                 raise X11Error(f"the X server did not send {message}")
+
+    def place(self, window: int) -> tuple[int, int, int, int] | None:
+        """Where the window is on the root window, and its size."""
+        parent, child, x, y = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int()
+        width, height, border, depth = (ctypes.c_uint() for _ in range(4))
+        with _lock:
+            if not self._display or lost(self._display):
+                return None
+            before = _errors[0]
+            read = self._lib.XGetGeometry(self._display, window, ctypes.byref(parent), ctypes.byref(x), ctypes.byref(y),
+                                          ctypes.byref(width), ctypes.byref(height), ctypes.byref(border), ctypes.byref(depth))
+            read = read and self._lib.XTranslateCoordinates(self._display, window, self.root, 0, 0, ctypes.byref(x), ctypes.byref(y),
+                                                            ctypes.byref(child))
+            if not read or _errors[0] != before or lost(self._display):
+                return None
+        return x.value, y.value, width.value, height.value
 
     def pointer(self) -> tuple[int, int, int] | None:
         """The pointer on the root window (x, y in pixels) and the buttons and modifiers held (X's mask), or None
