@@ -3,6 +3,7 @@ import json
 import re
 import sys
 from dataclasses import replace
+from typing import TypeGuard
 
 from .agent_port import OnEvent
 from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
@@ -73,7 +74,17 @@ class AimedAgent(InstantAgent):
         self._command = command
         if command.satisfied is not None and command.satisfied(found):
             return self._worded(f"done.{command.already}", command.already_zh, step.cjk)
+        await self._read_alone(step)
         return self._click(step, command, found)
+
+    async def _read_alone(self, step: InstantStep) -> None:
+        """Linux says that it left out what is above the window. Then only a read of the element itself tells that it is no text of the app."""
+        if not step.linux_lookup or self._mode != "act":
+            return
+        seen, now = await self._alone()
+        if not self._same(now):
+            raise WindowNotFound("unsure")
+        self._authorize.saw_element(seen)
 
     def _refused(self, step: InstantStep, why: str) -> str:
         message = super()._refused(step, why)
@@ -132,16 +143,19 @@ class AimedAgent(InstantAgent):
             return False
         for pause in (0.0, 0.1, 0.2, 0.3, 0.4):
             await asyncio.sleep(pause)
-            now = await self._now()
-            if now is None or (now.kind, now.name) != (self._control.kind, self._control.name):
+            _, now = await self._alone()
+            if not self._same(now):
                 return False
             if expected(now):
                 return True
         return False
 
-    async def _now(self) -> Control | None:
+    async def _alone(self) -> tuple[str, Control | None]:
         seen = await self._look(element_read_code(self._app, self._control.number))
-        return next((one for one in controls(seen) if one.number == self._control.number), None)
+        return seen, next((one for one in controls(seen) if one.number == self._control.number), None)
+
+    def _same(self, now: Control | None) -> TypeGuard[Control]:
+        return now is not None and (now.kind, now.name) == (self._control.kind, self._control.name)
 
     async def _look(self, code: str) -> str:
         while await self._authorize.may_look(code) is None:
