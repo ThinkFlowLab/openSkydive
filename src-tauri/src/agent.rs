@@ -6,12 +6,32 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::backend::{AgentBackend, Invocation, ProcessBackend};
+use crate::numbers;
 use crate::said::Said;
 use crate::settings::{InForce, Settings};
 use crate::tracker::TaskTracker;
 
 pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
 pub type ExitHook = Arc<dyn Fn() + Send + Sync>;
+
+/// The numbers a bridge has on screen, by their id. No other bridge knows them.
+#[derive(Clone, Default)]
+struct Numbered(Arc<Mutex<Option<String>>>);
+
+impl Numbered {
+    fn heard(&self, line: &str) {
+        if let Some(numbers) = numbers::read(line) {
+            *self.0.lock().unwrap() = (!numbers.marks.is_empty()).then_some(numbers.id);
+        }
+    }
+
+    fn take_away(&self, sink: &Sink) {
+        let up = self.0.lock().unwrap().take();
+        if let Some(id) = up {
+            sink(numbers::gone_line(&id));
+        }
+    }
+}
 
 /// What the overlay hears when cloud voice goes away with the bridge.
 fn voice_lost() -> String {
@@ -48,6 +68,7 @@ fn pass_on(tracker: &Mutex<TaskTracker>, sink: &Sink, line: String) {
 pub struct Agent {
     invocation: Box<dyn Fn() -> Invocation + Send + Sync>,
     sink: Sink,
+    numbered: Numbered,
     tracker: Arc<Mutex<TaskTracker>>,
     running: Arc<Mutex<Option<Running>>>,
     pub(crate) duplex: Arc<crate::voice::duplex::Duplex>,
@@ -66,6 +87,7 @@ impl Agent {
         Self {
             invocation: Box::new(invocation),
             sink,
+            numbered: Numbered::default(),
             tracker: Arc::new(Mutex::new(TaskTracker::default())),
             running: Arc::default(),
             duplex: Arc::default(),
@@ -270,6 +292,7 @@ impl Agent {
         if lost {
             (self.sink)(voice_lost());
         }
+        self.numbered.take_away(&self.sink);
         self.stale.store(false, Ordering::SeqCst);
         *self.running.lock().unwrap() = None;
     }
@@ -285,7 +308,7 @@ impl Agent {
         let alive = Arc::new(AtomicBool::new(true));
         let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.generation.clone();
-        let (sink, tracker) = (self.sink.clone(), self.tracker.clone());
+        let (sink, tracker, numbered) = (self.sink.clone(), self.tracker.clone(), self.numbered.clone());
         let running = Arc::downgrade(&self.running);
         let generation = current.clone();
         let write: crate::voice::duplex::SendLine = Arc::new(move |line| {
@@ -304,10 +327,11 @@ impl Agent {
                 if duplex.receive(&line, write.clone()) {
                     return;
                 }
+                numbered.heard(&line);
                 pass_on(&tracker, &sink, line);
             }
         };
-        let (sink, tracker, flag) = (self.sink.clone(), self.tracker.clone(), alive.clone());
+        let (sink, tracker, flag, left) = (self.sink.clone(), self.tracker.clone(), alive.clone(), self.numbered.clone());
         let current = self.generation.clone();
         let hook = self.exit_hook.clone();
         let duplex = self.duplex.clone();
@@ -316,6 +340,7 @@ impl Agent {
             if current.load(Ordering::SeqCst) != mine {
                 return;
             }
+            left.take_away(&sink);
             if duplex.stop() {
                 sink(voice_lost());
             }
@@ -500,6 +525,40 @@ mod tests {
         agent.on_exit(Arc::new(move || tx.lock().unwrap().send(()).unwrap()));
         agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
         exits.recv_timeout(WAIT).unwrap();
+    }
+
+    const NUMBERS: &str = r#"read line; echo '{"dir":"event","type":"numbers","id":"n1","marks":[{"n":1,"x":1,"y":1,"w":9,"h":9}],"outlined":false,"seconds":30}'; "#;
+
+    /// The next line about numbers, by its id and how many there are.
+    fn numbered(rx: &mpsc::Receiver<String>) -> (String, usize) {
+        let line = rx.recv_timeout(WAIT).unwrap();
+        let numbers = numbers::read(&line).unwrap_or_else(|| panic!("no line about numbers: {line}"));
+        (numbers.id, numbers.marks.len())
+    }
+
+    #[test]
+    fn numbers_go_with_the_bridge_that_drew_them() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let crashes = move || Invocation { args: vec!["-c".into(), format!("{NUMBERS} exit 1")], ..shell("")() };
+        let agent = Agent::new(crashes, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
+        agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
+        assert_eq!((numbered(&rx), numbered(&rx)), (("n1".into(), 1), ("n1".into(), 0)));
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "once");
+    }
+
+    #[test]
+    fn numbers_go_when_settings_replace_the_bridge() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let stays = move || Invocation { args: vec!["-c".into(), format!("{NUMBERS} sleep 5")], ..shell("")() };
+        let agent = Agent::new(stays, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
+        agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
+        assert_eq!(numbered(&rx), ("n1".into(), 1));
+        agent.restart();
+        assert_eq!(numbered(&rx), ("n1".into(), 0));
+        agent.restart();
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "nothing is left to take away");
     }
 
     #[test]

@@ -143,6 +143,8 @@ type EventBody =
   | { type: "voice_reply"; text: string }
   /** The bridge ends, since a run that was ended did not let go. What waited for it does not run by itself. */
   | { type: "helper_ended"; reason: string }
+  /** Numbers on the controls of the window in front, in the desktop's units. The core finds their screen and hands them to the ink page alone. */
+  | { type: "numbers"; id: string; outlined: boolean; seconds: number }
   /** The bridge asks the core for a ChatGPT token. The core answers it and passes it on to no page. */
   | { type: "model_access_wanted"; id: string; refused: number };
 
@@ -260,6 +262,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_alert: { text: "string" },
   voice_reply: { text: "string" },
   helper_ended: { reason: "string" },
+  numbers: { id: "string", outlined: "boolean", seconds: "number" },
   model_access_wanted: { id: "string", refused: "number" },
 };
 

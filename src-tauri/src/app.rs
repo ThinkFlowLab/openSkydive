@@ -28,7 +28,7 @@ use crate::doctor::Options;
 use crate::said::Said;
 use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
-use crate::key_hold::{self, KeyLine};
+use crate::key_hold::{self, EscFor, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, ServerVault, SystemVault};
 use crate::layout::{
     area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
@@ -38,6 +38,7 @@ use crate::login_env;
 use crate::login_item;
 use crate::native_text::{native_text, NativeText};
 use crate::notes::{self, AppNotes, NotesFile};
+use crate::numbers::{self, Board, Numbers, Screen};
 use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::overlay_window;
 use crate::permissions::{self, Permissions};
@@ -127,6 +128,8 @@ struct Core {
     update_nudge: mpsc::Sender<Wake>,
     /// The edge ring and whether the guide ink is up, as last asked by the overlay. Used on the main thread only.
     marks: Mutex<Marks>,
+    /// The numbers on the controls of the window in front, while they are on screen. Changed on the main thread only.
+    numbers: Mutex<Board>,
 }
 
 fn now_ms() -> u64 {
@@ -306,11 +309,23 @@ fn work_areas(win: &WebviewWindow) -> Vec<Area> {
         .unwrap_or_default()
 }
 
+/// Covers the screen the numbers are on, or else the main one.
 fn cover_screen(win: &Window) {
-    if let Some(monitor) = win.primary_monitor().ok().flatten() {
-        let _ = win.set_position(*monitor.position());
-        let _ = win.set_size(*monitor.size());
-    }
+    let numbered = win.state::<Core>().numbers.lock().unwrap().screen();
+    let main = || win.primary_monitor().ok().flatten().map(|monitor| screen_of(&monitor));
+    let Some(screen) = numbered.or_else(main) else { return };
+    let (at, size) = numbers::cover(screen, cfg!(target_os = "macos"));
+    let _ = win.set_position(at);
+    let _ = win.set_size(size);
+    // Windows can give the window the screen's scale only now that it has its size, and tao then resizes it by the scale.
+    let _ = win.set_size(size);
+    // A Mac keeps a window's lower left corner as its size changes.
+    let _ = win.set_position(at);
+}
+
+fn screen_of(monitor: &tauri::Monitor) -> Screen {
+    let (at, size) = (monitor.position(), monitor.size());
+    Screen::new(((at.x, at.y), (size.width, size.height)), monitor.scale_factor(), cfg!(target_os = "macos"))
 }
 
 // ---- commands -------------------------------------------------------------
@@ -757,13 +772,17 @@ fn set_escape(app: AppHandle, on: bool) {
     sync_escape(&app);
 }
 
-/// Whether Esc should be held: for an area agreement always, for a running task unless a step presses keys.
+/// Whether Esc should be held now (key_hold::esc_wanted).
 fn esc_wanted(core: &Core) -> bool {
-    key_hold::esc_wanted(
-        core.escape_on.load(Ordering::SeqCst),
-        core.hands_esc.load(Ordering::SeqCst),
-        core.agent_keys.load(Ordering::SeqCst),
-    )
+    key_hold::esc_wanted(esc_for(core), core.agent_keys.load(Ordering::SeqCst))
+}
+
+fn esc_for(core: &Core) -> EscFor {
+    EscFor {
+        task: core.escape_on.load(Ordering::SeqCst),
+        agreement: core.hands_esc.load(Ordering::SeqCst),
+        numbers: core.numbers.lock().unwrap().is_up(),
+    }
 }
 
 /// Holds Esc or lets it go, as the task and the agent's current step need.
@@ -904,6 +923,65 @@ fn handle_key_line(app: &AppHandle, line: &str) -> bool {
     }
 }
 
+/// Hands the bridge's line about the numbers to the main thread. True when it was one.
+fn handle_numbers(app: &AppHandle, line: &str) -> bool {
+    let show = |numbers: Numbers| {
+        let handle = app.clone();
+        app.run_on_main_thread(move || show_numbers(&handle, &numbers))
+    };
+    numbers::read(line).map(show).is_some()
+}
+
+/// Draws the bridge's numbers in the place of any before them, or takes them away. On the main thread, where windows and
+/// shortcuts change.
+fn show_numbers(app: &AppHandle, wanted: &Numbers) {
+    let Some(ink) = app.get_webview_window(INK).map(|ink| ink.as_ref().window()) else { return };
+    let monitors = ink.available_monitors().unwrap_or_default();
+    let screens: Vec<Screen> = monitors.iter().filter(|_| see_through(&ink)).map(screen_of).collect();
+    let drawing = app.state::<Core>().numbers.lock().unwrap().put(wanted, &screens);
+    let _ = app.emit_to(INK, "numbers", &drawing);
+    sync_ink(app, &ink);
+    sync_escape(app);
+    if drawing.is_none() {
+        return tell_numbers(app, &wanted.id, &[]);
+    }
+    // The bridge may be gone by then: the numbers never stay for longer than it said.
+    let (handle, id, seconds) = (app.clone(), wanted.id.clone(), wanted.seconds);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(seconds));
+        hide_numbers(&handle, id);
+    });
+}
+
+fn tell_numbers(app: &AppHandle, id: &str, shown: &[u32]) {
+    app.state::<Core>().agent.tell_if_running(&numbers::shown_command(id, shown));
+}
+
+/// Takes these numbers away, if they are still the ones on screen.
+fn hide_numbers(app: &AppHandle, id: String) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let up = handle.state::<Core>().numbers.lock().unwrap().shown(&id).is_some();
+        if up {
+            show_numbers(&handle, &Numbers::gone(&id));
+        }
+    });
+}
+
+/// The ink page has drawn these numbers.
+#[tauri::command]
+fn numbers_drawn(app: AppHandle, core: tauri::State<'_, Core>, id: String) {
+    let shown = core.numbers.lock().unwrap().shown(&id).map(<[u32]>::to_vec);
+    if let Some(shown) = shown {
+        tell_numbers(&app, &id, &shown);
+    }
+}
+
+fn numbers_let_go(core: &Core) -> Option<String> {
+    let is_stop_key = esc_for(core).is_stop_key();
+    core.numbers.lock().unwrap().let_go(is_stop_key).map(String::from)
+}
+
 /// `folder`: the system's own settings folder, also where `OPENSKYDIVE_HOME` names another. Every copy of the app shares the
 /// keychain, so all of them need the same lock.
 fn chatgpt_plan(bridge: PathBuf, folder: &std::path::Path) -> Plan {
@@ -968,12 +1046,19 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
         show_ring(&app, next);
         let_agent_click_past_mascot(&app, next);
     }
-    if let Some(wanted) = change.ink {
+    if change.ink.is_some() {
         if let Some(ink) = app.get_webview_window(INK) {
-            let ink = ink.as_ref().window();
-            let _ = if wanted && see_through(&ink) { show_ink(&ink) } else { ink.hide() };
+            sync_ink(&app, &ink.as_ref().window());
         }
     }
+}
+
+/// Shows the full-screen ink while a guide mark or a number needs it.
+fn sync_ink(app: &AppHandle, ink: &Window) {
+    let core = app.state::<Core>();
+    let guide = core.marks.lock().unwrap().ink;
+    let numbers = core.numbers.lock().unwrap().is_up();
+    let _ = if ring::ink_shows(guide, numbers, see_through(ink)) { show_ink(ink) } else { ink.hide() };
 }
 
 #[tauri::command]
@@ -2331,12 +2416,8 @@ fn follow_compositor(ink: &Window) {
         return;
     };
     let ink = ink.clone();
-    screen.connect_composited_changed(move |screen| {
-        if screen.is_composited() && ink.state::<Core>().marks.lock().unwrap().ink {
-            let _ = show_ink(&ink);
-        } else {
-            let _ = ink.hide();
-        }
+    screen.connect_composited_changed(move |_| {
+        sync_ink(ink.app_handle(), &ink);
         place_mascot(ink.app_handle());
     });
 }
@@ -2719,6 +2800,9 @@ fn bind_shortcuts(app: &AppHandle, settings: &Settings) {
 fn shortcut_fired(app: &AppHandle, action: &str) {
     match action {
         "escape" => {
+            if let Some(id) = numbers_let_go(&app.state::<Core>()) {
+                return hide_numbers(app, id);
+            }
             // While the bar lets clicks through, Esc is the stop key the pill names: one press puts the bar back and
             // stops the bridge from here; the overlay hears it too, to show the stop.
             let handle = app.clone();
@@ -2915,7 +2999,7 @@ pub fn run() {
                 if sink_handle.state::<Core>().agent.duplex.takes_over(&line) {
                     sink_handle.state::<crate::voice::Voice>().stop();
                 }
-                if [handle_key_line, hand_over_token].iter().any(|answers| answers(&sink_handle, &line)) {
+                if [handle_key_line, handle_numbers, hand_over_token].iter().any(|answers| answers(&sink_handle, &line)) {
                     return;
                 }
                 // A step's answer may carry screenshots: it goes to its sender only, never to the overlay.
@@ -3011,6 +3095,7 @@ pub fn run() {
                     .map(PathBuf::from)
                     .unwrap_or(data.join("mcp.json")),
                 marks: Mutex::new(Marks::default()),
+                numbers: Mutex::default(),
             });
             build_desktop(&handle, timers)?;
             let settings = handle.state::<Core>().store.load();
@@ -3053,6 +3138,7 @@ pub fn run() {
             close_welcome,
             forward_state,
             set_marks,
+            numbers_drawn,
             mascot_clicked,
             mascot_menu,
             begin_mascot_drag,

@@ -1221,7 +1221,7 @@ const saysOf = (state: OverlayState, name: SaidText, field: string): Pick<Turn, 
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_number" | "voice_alert" | "voice_reply" | "helper_ended" | "model_access_wanted" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_number" | "voice_alert" | "voice_reply" | "helper_ended" | "model_access_wanted" | "numbers" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -1359,7 +1359,7 @@ const lostInstruction = (state: OverlayState, { say, heard }: Extract<AgentEvent
 const FOR_OTHERS = [
   "voice_ready", "voice_audio", "voice_cut", // consumed by native audio
   "voice_request", "voice_steer", "voice_answer", // the controller sends them, as typed text or as the question's buttons would
-  "model_access_wanted", // for the core alone
+  "model_access_wanted", "numbers", // for the core alone
 ] as const;
 const isForOthers = (input: OverlayInput): input is Extract<AgentEvent, { type: (typeof FOR_OTHERS)[number] }> =>
   (FOR_OTHERS as readonly string[]).includes(input.type);

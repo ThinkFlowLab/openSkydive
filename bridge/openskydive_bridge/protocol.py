@@ -26,6 +26,8 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "keys_ready": {"task": _STRING},
     # Only the core sends it, for ``model_access_wanted``: a ChatGPT token and its end, or why there is none.
     "model_access": {"id": _STRING, "token": _STRING, "expires_at": _NUMBER, "problem": _STRING},
+    # Only the core sends it: which of the bridge's ``numbers`` are on screen now. None: they are gone.
+    "numbers_shown": {"id": _STRING, "shown": (list,)},
     "pointer_ready": {"task": _STRING},
     "hands_ready": {"task": _STRING, "agreement": _STRING, "ok": _BOOLEAN},
     "drive": {"task": _STRING, "text": _STRING, "mode": _STRING},

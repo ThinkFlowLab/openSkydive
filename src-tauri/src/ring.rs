@@ -1,6 +1,6 @@
 //! The edge of the screen while the agent acts: four thin plain windows, one per side, instead of a see-through
 //! layer over the whole screen. A whole-screen layer is composited on every frame and slows the local model that
-//! watches the screen; four solid strips cost almost nothing. The full-screen ink stays for guide marks only.
+//! watches the screen; four solid strips cost almost nothing. The full-screen ink is up only for a guide mark or the numbers on controls.
 
 use serde::Deserialize;
 
@@ -84,6 +84,11 @@ pub struct Change {
     pub ink: Option<bool>,
 }
 
+/// Whether the full-screen ink is up: for a guide mark or the numbers on controls, where it can be seen through.
+pub fn ink_shows(guide: bool, numbers: bool, see_through: bool) -> bool {
+    (guide || numbers) && see_through
+}
+
 pub fn change(prev: Marks, next: Marks) -> Change {
     Change {
         ring: (prev.ring != next.ring).then_some(next.ring),
@@ -161,6 +166,12 @@ mod tests {
         assert_eq!(change(idle, acting), Change { ring: Some(Ring::Blue), ink: None });
         let guiding = Marks { ring: Ring::None, ink: true };
         assert_eq!(change(acting, guiding), Change { ring: Some(Ring::None), ink: Some(true) });
+    }
+
+    #[test]
+    fn a_guide_mark_or_a_number_alone_puts_the_ink_up() {
+        assert!(ink_shows(true, false, true) && ink_shows(false, true, true) && !ink_shows(false, false, true));
+        assert!(!ink_shows(true, true, false), "it would be a black screen");
     }
 
     #[test]

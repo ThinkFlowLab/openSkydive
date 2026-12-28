@@ -29,6 +29,7 @@ mod login_item;
 pub mod mcp_mode;
 pub mod native_text;
 pub mod notes;
+pub mod numbers;
 pub mod one_copy;
 mod overlay_window;
 #[cfg(target_os = "macos")]

@@ -44,10 +44,25 @@ pub fn ready_command(task: &str) -> String {
     json!({ "dir": "command", "type": "keys_ready", "task": task }).to_string()
 }
 
+/// What Esc is the stop key of, or takes away.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EscFor {
+    pub task: bool,
+    pub agreement: bool,
+    /// Numbers are on the controls of the window in front.
+    pub numbers: bool,
+}
+
+impl EscFor {
+    pub fn is_stop_key(self) -> bool {
+        self.task || self.agreement
+    }
+}
+
 /// Whether Esc should be held: while an area agreement holds, whatever a step asks, since Esc is then the only
-/// stop key; while a task runs, except while one of its steps presses keys.
-pub fn esc_wanted(task_running: bool, agreement: bool, agent_pressing_keys: bool) -> bool {
-    agreement || (task_running && !agent_pressing_keys)
+/// stop key; while a task runs or numbers are on screen, except while a step presses keys.
+pub fn esc_wanted(esc: EscFor, agent_pressing_keys: bool) -> bool {
+    esc.agreement || ((esc.task || esc.numbers) && !agent_pressing_keys)
 }
 
 #[cfg(test)]
@@ -100,13 +115,22 @@ mod tests {
 
     #[test]
     fn esc_is_held_for_an_area_agreement_or_while_a_task_runs_and_no_step_presses_keys() {
-        assert!(esc_wanted(true, false, false));
-        assert!(!esc_wanted(true, false, true));
-        assert!(!esc_wanted(false, false, false));
-        assert!(!esc_wanted(false, false, true));
+        let none = EscFor::default();
+        for esc in [EscFor { task: true, ..none }, EscFor { numbers: true, ..none }] {
+            assert!(esc_wanted(esc, false) && !esc_wanted(esc, true));
+        }
+        assert!(!esc_wanted(none, false) && !esc_wanted(none, true));
         // An area agreement keeps Esc held even while a step presses keys.
-        assert!(esc_wanted(false, true, true));
-        assert!(esc_wanted(true, true, true));
-        assert!(esc_wanted(false, true, false));
+        for task in [true, false] {
+            let esc = EscFor { task, agreement: true, numbers: false };
+            assert!(esc_wanted(esc, false) && esc_wanted(esc, true));
+        }
+    }
+
+    #[test]
+    fn numbers_alone_do_not_make_esc_a_stop_key() {
+        let none = EscFor::default();
+        assert!(!EscFor { numbers: true, ..none }.is_stop_key());
+        assert!(EscFor { task: true, ..none }.is_stop_key() && EscFor { agreement: true, ..none }.is_stop_key());
     }
 }

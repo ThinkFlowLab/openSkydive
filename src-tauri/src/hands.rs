@@ -59,7 +59,7 @@ pub fn exit_hook(on_main: OnMain) -> ExitHook {
 /// text that is no JSON: with a second line in it, the bridge would read a command that nobody checked.
 pub fn webview_may_send(line: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(line) else { return false };
-    !line.contains(['\n', '\r']) && !matches!(field(&value, "type"), Some("hands_ready" | "pointer_ready" | "model_access"))
+    !line.contains(['\n', '\r']) && !matches!(field(&value, "type"), Some("hands_ready" | "pointer_ready" | "model_access" | "numbers_shown"))
 }
 
 /// The agent, set up to put the bar back each time its bridge exits or closes its output.
@@ -1203,6 +1203,7 @@ mod tests {
     fn the_page_cannot_answer_for_the_bar_and_the_core_hears_a_step_ask() {
         assert!(!webview_may_send(&pointer_ready_command("t1")));
         assert!(!webview_may_send(r#"{"dir":"command","type":"model_access","id":"a1","token":"x","expires_at":1,"problem":""}"#));
+        assert!(!webview_may_send(&crate::numbers::shown_command("n1", &[1])));
         assert!(concerns(&pointer("t1", true)) && concerns(&pointer("t1", false)));
     }
 }
