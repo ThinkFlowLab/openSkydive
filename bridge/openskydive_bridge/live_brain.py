@@ -902,7 +902,7 @@ def _by_window(tree: str) -> tuple[list[str], dict[int, list[str]]]:
 
 def _lines_of_windows(tree: str, view: list[int]) -> str:
     first, parts = _by_window(tree)
-    return "\n".join(line for n in view for line in (*first, *parts.get(n, [])))
+    return "\n".join([*first, *(line for n in view for line in parts.get(n, []))])
 
 
 @ahead
@@ -910,10 +910,10 @@ def _windows_in_view(text: str) -> list[int]:
     tree = max(text.rfind("\nTree:"), 0)
     images = list(_IMAGE_OF.finditer(text, max(text.rfind("\nTree:", 0, tree), 0)))
     body = text[images[-1].end() if images else tree:]
-    first, parts = _by_window(body)
+    _, parts = _by_window(body)
     named = images[-1][1].split(", ") if images else (part[1] for part in map(_PART.match, body.splitlines()) if part)
     shown = dict.fromkeys(map(int, named))
-    free = [n for n in shown if not any(map(_BLOCKED.match, parts.get(n, [])))] if not any(map(_BLOCKED.match, first)) else []
+    free = [n for n in shown if not any(map(_BLOCKED.match, parts.get(n, [])))]
     return [n for n in free if _FRONT_UNLISTED.search("\n".join(parts.get(n, [])))] or free
 
 
@@ -940,6 +940,7 @@ _APP_CLOSED = re.compile(r"^ComputerUseError: (?:inspect|read) \[[^\]\n]*\]: [^\
                          r"target process exited)", re.M)
 APP_CLOSED = ("Sent. The app has closed since, so it has no window left to read. If the task needed that, go on or finish. If not, "
               "call apps to see what is open.")
+_ENDS_HERE = re.compile("end here|not try it again|leave this step to the user|Stop and ask the user")
 
 
 def _look(window: int | None) -> str:
@@ -2581,7 +2582,7 @@ class LiveBrain:
 
     def _last_did_nothing(self) -> bool:
         said = next(iter(self._actions_done()), ("", ""))[1].lstrip()
-        return did_nothing(said) or said.startswith("Not run") and not said.startswith(
+        return did_nothing(said) or said.startswith("Not run") and not _ENDS_HERE.search(said) and not said.startswith(
             (NOT_RUN["dry"], "Not run: the user ", INTERRUPTED, "Not run: the requested expression and result are already", "Not run: the checkbox already"))
 
     def _last_stopped_early(self) -> bool:

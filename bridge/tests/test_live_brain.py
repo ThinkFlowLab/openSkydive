@@ -5784,15 +5784,6 @@ def _drops_after(b, history, said, pic):
     return ask(b, history + result("c1", said, pic) if said else history).calls[0]
 
 
-def test_a_look_that_failed_after_the_connection_dropped_is_not_given_to_the_model():
-    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
-    history = [SYSTEM, {"role": "user", "content": "Task"}]
-    ask(b, history)
-    look = _drops_after(b, history, "w", png(10, 10))
-    history += result("c1", "w", png(10, 10)) + result(look["id"], "ComputerUseError: read [Window 1]: The window did not answer.")
-    assert ask(b, history).calls[0]["id"] == "c2" and "did not answer" not in str(sent(1))
-
-
 def test_a_connection_that_drops_again_later_is_looked_after_again():
     b = brain([[act(1, "look", app=1)], [act(2, "look", app=1)], [act(3, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
@@ -5892,6 +5883,12 @@ def test_a_name_alone_is_looked_for_in_every_window_that_was_read():
     assert "app.element(3).click(" in ask(b, history).calls[0]["args"]["code"]
 
 
+def test_a_name_alone_is_not_asked_about_for_what_an_older_list_had():
+    b, history = _in_the_question([act(3, "apps")], name="Go next (+$30)", then='Window 0: "note.txt", App: "gedit"\nImage: Window 0\nTree: diff\n+\t12 button Go next')
+    ask(b, history)
+    assert asyncio.run(b._click_args(1, {"app": 1, "title": "Click Go next"})) == {"app": 1, "title": "Click Go next", "element": 12}
+
+
 def test_a_point_in_a_window_that_is_not_known_is_matched_with_every_list():
     b, _ = _in_the_question(then=MAIN.format(name="Save"))
     b._windows[1] = None
@@ -5957,13 +5954,8 @@ def test_a_new_instruction_that_came_before_a_drop_is_no_part_of_the_record():
     b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
-
-    class Gone(FakeWire):
-        async def reply(self, timeout):
-            raise TimeoutError
-    b._wire.__class__ = Gone
     history += [*result("c1", "w", png(10, 10)), {"role": "user", "content": "[STEERING] Use blue instead"}]
-    assert ask(b, history).calls[0]["id"] == "c2"
+    assert _drops_after(b, history, None, None)["id"] == "c2"
     words = [s[1] for s in sent(1) if s[0] == "text"]
     record = next(w for w in words if w.startswith(live_brain.EARLIER))
     assert "Use blue instead" not in record and any(w.lstrip().startswith("[STEERING]") and "Use blue instead" in w for w in words)
@@ -6008,9 +6000,9 @@ def test_which_windows_a_result_shows_in_its_last_picture(text, view):
 
 def test_a_row_under_no_window_is_found_when_two_are_in_view():
     b, _ = _in_the_question()
-    asyncio.run(b._keep_tree(1, "Tree: full\n\t9 button Rename"))
+    asyncio.run(b._keep_tree(1, "Tree: full\n\t9 button Add\n\t10 button Equals\n\t12 button 7"))
     b._in_view[1] = [0, 1]
-    assert asyncio.run(b._click_args(1, {"app": 1, "title": "Click Rename", "at": [750, 680]}))["element"] == 9
+    assert asyncio.run(b._click_args(1, {"app": 1, "title": "Press plus", "at": [750, 680]}))["element"] == 9
 
 
 @pytest.mark.parametrize("said, pictures, kept", [

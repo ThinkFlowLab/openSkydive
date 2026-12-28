@@ -7,7 +7,8 @@ import time
 import pytest
 
 from openskydive_bridge import live_brain, restart
-from openskydive_bridge.authorizer import MENU_CLOSES, NOT_RUN
+from openskydive_bridge.app_question import LEFT
+from openskydive_bridge.authorizer import GIVE_UP, MENU_CLOSES, NOT_READ, NOT_RUN, SHORTCUT_WITHHELD, THEIRS_UNLESS_ASKED
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.id_ledger import RENUMBERED_SAID
 from openskydive_bridge.live_brain import GIVEN, KEPT_BACK, NOT_SCROLLED, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
@@ -431,7 +432,9 @@ VLC = "Select VLC media player"
     ("Not run: that digit is already present. Re-read the display and continue from the next requested input.", True),
     ("Not run: element 364 is no longer in the app (read just before this call). Read the app again.", True),
     ("Not run: element 364 now shows 'button Send', not 'menu item VLC media player' as when it was last read.", True),
-    (MENU_CLOSES, True), (CHECK_FAILED, True),
+    (MENU_CLOSES, True), (CHECK_FAILED, True), (NOT_READ, True), (NOT_READ + GIVE_UP, False),
+    *((said, False) for said in (*LEFT.values(), THEIRS_UNLESS_ASKED, SHORTCUT_WITHHELD)),
+    ("Not run: TextEdit denied this save. Stop and ask the user for a writable folder.", False),
     (SENT_THEN_CLOSED.replace("Action [dispatched]: #1 Window 1 / Element 364 / click. Sent once.\n", ""), False),
     (CLICKED + "\nEffect: none", False),
     ("Tree: unchanged\nEffect: none", False),
@@ -919,6 +922,7 @@ APP_GONE = ("Pointer sequence sent; read to verify its effect.\nApp: \"gedit\".\
     (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}", True),
     (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("application is no longer in the directory", "the selected window's application is no longer running"), True),
     (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("inspect [", "read ["), True),
+    (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("The observed running application is no longer in the directory", "target process exited or changed"), True),
     (APP_GONE, False), (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("inspect [", "click ["), False),
     (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("The observed running application is no longer in the directory", "The window did not answer"), False)])
 def test_the_model_is_told_that_the_app_closed_after_its_action_and_not_an_error(said, told):
