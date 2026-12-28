@@ -447,6 +447,10 @@ It leaves that out for a fixed list of harmless commands, such as `New`, `Save` 
 If the command is greyed out, openSkydive says so. If no command has that name, or more than one, the request goes to the model.
 It also goes to the model in Private mode, when you share one app, and on Windows and Linux.
 
+Ask `where is Export as PDF?` or `导出为 PDF在哪里？` to hear where a command is, such as `File > Export as PDF…`. Nothing is chosen, also in Guide and Dry run.
+openSkydive answers when exactly one command or submenu has that name and no window shows the same name.
+It leaves out what menus such as Share, Open Recent, History and Bookmarks list, because `where is Mail?` can mean the app. Add `in the menu` to include them: `where is Mail in the menu?` or `邮件在哪个菜单里？`. Every other question goes to the model.
+
 openSkydive answers these questions on your computer in all modes, including when you share one app. The panel displays the result without sending it to cloud speech. A paused question waits for Resume. Time and date answers use the clock at resume.
 
 - Time and date examples include `what time is it?`, `what day is it?`, `现在几点了` and `今天星期几`.

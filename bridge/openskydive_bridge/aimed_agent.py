@@ -14,6 +14,7 @@ from .element_check import LOOK_TITLE
 from .element_labels import result_text, tree_labels
 from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, linux_window_root, not_done
 from .instant_agent import InstantAgent, WindowNotFound
+from .menus import FURTHER
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 from .plan_steps import element_read_code
@@ -71,13 +72,21 @@ class AimedAgent(InstantAgent):
         self._control = found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
         self._command = command
+        return self._said(step, command, found) or self._click(step, command, found)
+
+    def _said(self, step: InstantStep, command: Aimed, found: Control) -> Message | None:
+        """The end of a command that has nothing to press."""
+        if command.answers:
+            return self._worded(f"done.{command.done}", command.done_zh, step.cjk)
         if not found.enabled:
             return self._worded("done.menuOff", "菜单中的“{name}”现在不可用，没有选择任何菜单项。", step.cjk)
         if command.satisfied is not None and command.satisfied(found):
             return self._worded(f"done.{command.already}", command.already_zh, step.cjk)
-        return self._click(step, command, found)
+        return None
 
     def _refused(self, step: InstantStep, why: str) -> str:
+        if step.aim[0].answers:
+            return why
         message = super()._refused(step, why)
         if self._mode == "act" and (why in (MENU_CLOSES, WRITE_THE_NUMBER) or self._authorize.not_done() is not None):
             raise WindowNotFound("unsure")
@@ -128,7 +137,7 @@ class AimedAgent(InstantAgent):
             read_from = _READ_FROM.search(seen)
         for look in command.looks if read_from else ():
             if code := look(seen, read_from[1], int(read_from[2])):
-                seen = f"{seen}\n{await self._look(code)}"
+                seen = f"{seen}{FURTHER}{await self._look(code)}"
         found = command.locate(seen, heard)
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words

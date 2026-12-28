@@ -20,7 +20,6 @@ _NO_NAMES = frozenset({
 class Aimed:
 
     retitles = False
-    may_mean_the_answer = False
     action: str
     words: re.Pattern[str]  # with a group ``name``, and ``kind`` where one may be said
     find: Callable[[str, str, str | None, str], Control | None]
@@ -35,9 +34,15 @@ class Aimed:
     only_browsers: bool = False
     known_names: bool = False  # it finds the control by names of openSkydive's own, which say what a press does
     harmless: Callable[[str, str], bool] = lambda label, name: False  # whether what the app writes on it says enough, so that no model is asked what it may do
+    answers: bool = False  # a question: what was found is the answer, in every mode
     systems: frozenset[str] = frozenset({"darwin", "win32", "linux"})
     looks: tuple[Callable[[str, str, int], str | None], ...] = ()  # the code of further looks, each from what was seen, the app and the window
     can_lose: Callable[[str], bool] = lambda label: False  # whether what the app writes on it asks first
+
+    @property
+    def may_mean_the_answer(self) -> bool:
+        """Right after the model's turn, the question can be about what the model told."""
+        return self.answers
 
     def locate(self, tree: str, heard: re.Match[str]) -> Control | None:
         article = heard.groupdict().get("article") or ""

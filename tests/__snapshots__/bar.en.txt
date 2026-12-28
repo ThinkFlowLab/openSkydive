@@ -6265,10 +6265,17 @@ data-chip: Expand · K1
 + title: Choose “E1”
 + Choose “E1”
 
-## step.tick
+## step.findInMenus
 (as before, but)
 - title: Choose “E1”
 - Choose “E1”
++ title: Find “E1” in the menus
++ Find “E1” in the menus
+
+## step.tick
+(as before, but)
+- title: Find “E1” in the menus
+- Find “E1” in the menus
 + title: Tick “E1”
 + Tick “E1”
 
@@ -7098,9 +7105,14 @@ data-chip: Collapse · K1
 - Choose E1 from the History menu.
 + Pressed “E1”.
 
-## done.chosen
+## done.menuPath
 (as before, but)
 - Pressed “E1”.
++ Menu: E1
+
+## done.chosen
+(as before, but)
+- Menu: E1
 + Chose “E1” in the menu.
 
 ## done.menuOff

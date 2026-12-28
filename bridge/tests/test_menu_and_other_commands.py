@@ -68,3 +68,14 @@ def test_the_words_of_other_commands_stay_theirs(words):
 def test_words_that_start_with_menu_fit_only_the_menu(words):
     assert [command.action for command in commands.AIMED.values() if command.heard(words.casefold())] == ["menu"]
     assert match(words).action == "menu"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, place", (
+    ("where is Enter Full Screen?", "Menu: Edit > Enter Full Screen"), ("进入全屏幕在哪里？", "菜单：Edit > 进入全屏幕"), ("where is Minimize?", "Menu: Edit > Minimize"),
+    ("where is Exit Full Screen in the menu?", "Menu: Edit > Exit Full Screen"),
+))
+async def test_a_question_where_a_command_is_changes_nothing(words, place):
+    desktop, window = Menus(FILE, VIEW), Window(can=("fullScreen", "leaveFullScreen", "minimizeWindow"))
+    assert await said(words, desktop, window.resolve) == (place, [])
+    assert (desktop.pressed, window.looked, window.done) == ([], [], [])

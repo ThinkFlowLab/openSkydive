@@ -6,12 +6,13 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from .chords import what_it_does
-from .controls import Control, plain, shown_name
+from .controls import Control, controls, plain, shown_name
 from .gate import risky_element
 
 _BAR, _SCOPE = "Application menu:", "Scope: application menu."
 _TOLD = "INSTANT_MENUS "
 BETWEEN = " > "
+FURTHER = "\nINSTANT_FURTHER\n"  # between the window and what was read besides
 # An app names these in its own language, except the bar in simplified Chinese.
 _TOP = re.compile(r"\t\d+ (?:menu bar item|選單列項目) (.+)")
 _ITEM = "menu item|菜单项|選單項目"
@@ -50,6 +51,7 @@ _LISTS = frozenset(map(plain, (
     "共享", "分享", "打开最近使用", "最近使用", "最近打开", "最近的项目", "最近关闭", "历史记录", "书签", "收藏夹", "服务", "打开方式", "发送到", "移到", "移动到", "拷贝到", "脚本",
     "打開最近使用過的檔案", "最近使用過的項目", "瀏覽記錄", "書籤", "喜好項目", "服務", "打開檔案的應用程式", "移至", "腳本", "指令碼", "工序指令",
 )))
+_WINDOW = re.compile(r'(?m)^Window \d+: ("(?:[^"\\]|\\.)*")')
 
 
 @dataclass(frozen=True)
@@ -131,13 +133,34 @@ def _bare(name: str) -> str:
     return plain(_ELLIPSIS.sub("", name))
 
 
-def find(seen: str, name: str, kind: str | None, literal: str) -> Control | None:
-    """The one command with this whole name, greyed out or not. It goes by the names of its menus and its own."""
+def _named(seen: str, name: str) -> Item | None:
     wanted = _bare(name)
     found = [item for item in items(seen) if wanted and _bare(item.path[-1]) == wanted]
-    if len(found) != 1 or found[0].opens:
-        return None
-    return Control(found[0].number, "menu", BETWEEN.join(found[0].path), found[0].enabled, None, False, False)
+    return found[0] if len(found) == 1 else None
+
+
+def _as_control(item: Item) -> Control:
+    """It goes by the names of its menus and its own."""
+    return Control(item.number, "menu", BETWEEN.join(item.path), item.enabled, None, False, False)
+
+
+def find(seen: str, name: str, kind: str | None, literal: str) -> Control | None:
+    """The one command with this whole name, greyed out or not."""
+    item = _named(seen, name)
+    return None if item is None or item.opens else _as_control(item)
+
+
+def _only_there(seen: str, item: Item) -> bool:
+    """Whether nothing else that is known of can have this name: a thing in the window, another window, or what a menu lists."""
+    shown = [control.name for control in controls(seen.partition(FURTHER)[0])]
+    windows = [json.loads(title) for title in _WINDOW.findall(seen)]
+    return bool(shown) and _bare(item.path[-1]) not in map(_bare, shown + windows) and not _LISTS.intersection(map(_bare, item.path[:-1]))
+
+
+def find_place(seen: str, name: str, kind: str | None, literal: str) -> Control | None:
+    """The one command or submenu with this whole name. Without "in the menu" in the question, it may be about something else of that name."""
+    item = _named(seen, name)
+    return None if item is None or not kind and not _only_there(seen, item) else _as_control(item)
 
 
 def _name_on(label: str) -> str:
