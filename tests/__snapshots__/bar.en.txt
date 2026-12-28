@@ -6666,10 +6666,17 @@ data-chip: Expand · K1
 + title: Switch to “E1”
 + Switch to “E1”
 
-## step.createFolder
+## step.hideApp
 (as before, but)
 - title: Switch to “E1”
 - Switch to “E1”
++ title: Hide “E1”
++ Hide “E1”
+
+## step.createFolder
+(as before, but)
+- title: Hide “E1”
+- Hide “E1”
 + title: Create “E1” in Downloads
 + Create “E1” in Downloads
 
@@ -7372,9 +7379,14 @@ data-chip: Collapse · K1
 - Requested the previous song.
 + Switched to “E1”.
 
-## done.folderCreated
+## done.hiddenApp
 (as before, but)
 - Switched to “E1”.
++ Hid “E1”.
+
+## done.folderCreated
+(as before, but)
+- Hid “E1”.
 + Created “E1” in Downloads.
 
 ## done.folderOpened

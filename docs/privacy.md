@@ -173,10 +173,13 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
-## Switching apps on macOS
+## Switching and hiding apps on macOS
 
 In Act mode, the local command reads the list of running apps from Launch Services. It checks the name, bundle path,
 bundle identifier and process ID before switching. macOS can reopen a window when it brings an app forward.
+To hide an app, openSkydive passes the process ID, bundle identifier and path to a local script.
+The script checks the identifiers again and asks AppKit to hide the app's windows. Other people
+can see the identifiers in the script's command line if they can inspect local processes.
 
 ## Screen lock
 

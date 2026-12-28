@@ -21,7 +21,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_switch, close_app, mac_player, open_first
+from . import app_hide, app_switch, close_app, mac_player, open_first
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -334,6 +334,7 @@ class Session:
         self._appearance: Appearance | None = None
         self._mac_music = False
         self._player: Media | None = None
+        self._hide: app_switch.Resolver | None = None
         self._switch: app_switch.Resolver | None = None
         self._zip: FolderOpener | None = None
         self._create_folder: FolderOpener | None = None
@@ -685,23 +686,32 @@ class Session:
         await self._run_local(command, LocalAgent(deliver))
         return True
 
+    def use_hide(self, resolve: app_switch.Resolver | None) -> None:
+        if self._answers:
+            self._hide = resolve
+
     def use_switch(self, resolve: app_switch.Resolver | None) -> None:
         if self._answers:
             self._switch = resolve
 
     async def _switch_app(self, command: Command) -> bool:
-        if self._switch is None or not self._remote_request_allowed(command):
+        if not self._remote_request_allowed(command):
             return False
-        name = app_switch.switch_name(command.text)
-        if not name:
+        if self._switch and (name := app_switch.switch_name(command.text)):
+            resolve = self._switch
+            title, result = Message("step.switchApp", app=name), Message("done.switchedApp", app=name)
+            heading, summary = f"切换到“{name}”", f"已切换到“{name}”。"
+        elif self._hide and (name := app_hide.requested(command.text)):
+            resolve = self._hide
+            title, result = Message("step.hideApp", app=name), Message("done.hiddenApp", app=name)
+            heading, summary = f"隐藏“{name}”", f"已隐藏“{name}”。"
+        else:
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        title = Message("step.switchApp", app=name)
-        result = Message("done.switchedApp", app=name)
         if chinese:
-            title, result = title.worded(f"切换到“{name}”"), result.worded(f"已切换到“{name}”。")
+            title, result = title.worded(heading), result.worded(summary)
         destination = Page(name, title, result, chinese)
-        show = await asyncio.to_thread(self._switch, name) if self._mode == "act" else None
+        show = await asyncio.to_thread(resolve, name) if self._mode == "act" else None
         if show is None and self._mode == "act":
             return False
         return await self._send_destination(command, destination, lambda _, allowed: show is not None and show(allowed))

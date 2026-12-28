@@ -13,6 +13,7 @@ from . import instant, weather
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
+from .app_hide import for_platform as app_hide_for
 from .app_switch import for_platform as app_switch_for
 from .computer_appearance import appearance_control
 from .computer_browser import page_opener
@@ -291,6 +292,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_output(output_for(sys.platform))
     _timers(session, os.environ)
     session.use_browser(page_opener(sys.platform))
+    session.use_hide(app_hide_for(sys.platform))
     session.use_switch(app_switch_for(sys.platform))
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
