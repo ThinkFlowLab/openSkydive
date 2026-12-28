@@ -42,7 +42,7 @@ export class FakeWelcomeApi implements WelcomeApi {
   customAddress: string | null = null;
   taskModel: Settings["taskModel"] = "configured";
   pauseOnInput = true;
-  confirmRisky = true;
+  confirmRisky = false;
   confirmAll = false;
   uiLanguage: "en" | "zh-CN" = "en";
   checkSetup = async (_online: boolean): Promise<LocalModelStatus[]> => [{ name: "model_reply", status: "ok", text: "answered", fix: null, tested: true }];

@@ -3,6 +3,8 @@
 import asyncio
 import json
 
+import pytest
+
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.protocol import Event, StepAnswer, encode_reply, parse_command
 from openskydive_bridge.redact import Redactor
@@ -59,7 +61,7 @@ class Desk:
 
 
 class NoModel:
-    """The app's own agent, which a driven task must never call."""
+    """The app's own agent, which a driven task must never call. It has no model to judge a step (test_driving_judged.py)."""
 
     called = False
 
@@ -242,6 +244,18 @@ async def test_an_error_inside_the_code_is_returned_and_the_task_goes_on():
     answer = await driven.answered(1)
     assert answer.outcome == "ran" and answer.is_error
     assert not driven.of("failed")
+
+
+async def test_a_step_on_an_app_whose_number_is_not_known_says_its_window_stayed_behind():
+    driven = Driven(confirm=False)
+    driven.session = Session(NoModel(), driven.events.append, scope=EveryApp(), confirm=False, keys_timeout=1.0,
+                             show=lambda name, titles=(): True, driving=Driving(driven.desk, driven.answers.append))
+    await driven.begin()
+    await driven.step(("Read", "computer.app(4).read()"))
+    await driven.until(lambda: driven.answer(1))
+    texts = [block["text"] for block in driven.answer(1).content]
+    assert texts[0] == "ran computer.app(4).read()" and "computer.app(4) was not brought to the front" in texts[1]
+    await driven.session.close()
 
 
 async def test_a_desktop_that_breaks_fails_the_task_and_the_step():

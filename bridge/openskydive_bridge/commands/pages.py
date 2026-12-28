@@ -1,6 +1,6 @@
 """The page in the browser: back, forward, again, and finding something."""
 
-from .shortcut import CHROMIUM, Shortcut, by_system, ctrl_or_cmd, sentence
+from .shortcut import CHROMIUM, OPERA, Shortcut, by_system, ctrl_or_cmd, sentence
 
 COMMANDS = (
     Shortcut(
@@ -41,6 +41,7 @@ COMMANDS = (
         "find_on_page",
         sentence(r"(?:find|search) (?:on|in) (?:the|this) page|open find", r"(?:在)?页(?:面)?内(?:查找|搜索)|在页面(?:中|里|上)(?:查找|搜索)"),
         ctrl_or_cmd("f"),
+        keys_in=dict.fromkeys(OPERA, {"win32": "ctrl+f", "linux": "ctrl+f"}),  # Opera for Mac does nothing at Cmd+F
         step="findOnPage", step_zh="打开页内查找", done="findOnPage", done_zh="已打开页内查找。",
     ),
     Shortcut(
@@ -49,7 +50,7 @@ COMMANDS = (
         ctrl_or_cmd("d"),
         step="bookmark", step_zh="收藏此页面", done="bookmark", done_zh="已收藏此页面。",
         may_mean_the_answer=True,
-        only_in=CHROMIUM | {"safari", "safari浏览器", "safari technology preview", "firefox", "mozilla firefox"},  # Arc pins the tab with these keys
+        only_in=CHROMIUM | {"firefox", "mozilla firefox"},  # Safari opens a dialog, and Arc pins the tab
     ),
     Shortcut(
         "downloads",

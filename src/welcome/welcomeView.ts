@@ -348,7 +348,7 @@ function missingParts(granted: Permissions, modelReady: boolean): ("accessibilit
 
 /** Settings-aware pause/stop and confirmation guidance shared across macOS, Windows, and Linux. */
 function safetyLines(
-  { pauseOnInput = true, confirmRisky = true, confirmAll = false }: SafetyChoice,
+  { pauseOnInput = true, confirmRisky = false, confirmAll = false }: SafetyChoice,
   t: OnboardingText,
 ): { pause: (string | HTMLElement)[]; ask: string } {
   const pause = fillParts(pauseOnInput ? t.pauseTipOn : t.pauseTipOff, { key: el("kbd", {}, ["Esc"]) });

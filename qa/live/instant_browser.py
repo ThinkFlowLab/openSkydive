@@ -5,33 +5,52 @@ import os
 import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
 from PIL import ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
-from instant_commands import edge_steps, lost_bookmarks, steps_for  # noqa: E402
+from instant_commands import brave_steps, edge_steps, lost_bookmarks, named_steps, steps_for  # noqa: E402
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all, warm_up  # noqa: E402
 from instant_pages import Browser  # noqa: E402
+from openskydive_bridge.instant import _linux_target_reader  # noqa: E402
+from openskydive_bridge.runs_commands import plain  # noqa: E402
+from openskydive_bridge.runs_commands_linux import LinuxApps  # noqa: E402
 from openskydive_bridge.run_log import VARIABLE  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 
+def report_selectors() -> None:
+    read = _linux_target_reader()
+    target = read() if read else None
+    if not target or not target.program:
+        print("Browser match: no window class")
+        return
+    names = LinuxApps()().others
+    program = plain(target.program)
+    print(f"Browser match: process={plain(target.app) in names} class={program in names} spaced={program.replace('-', ' ') in names}")
+
+
 def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
     model = ScriptedModel([])
-    os.environ.update(model.env | {VARIABLE: str(out / "logs")})  # the bridge's own account of each command
+    settings = model.env | {"OPENSKYDIVE_WEATHER": "met.no", VARIABLE: str(out / "logs")}
     clock = Clock(time.monotonic, time.sleep)
     film, opened = Film(ImageGrab.grab, FILM_EVERY_S), [model]
     film.start()
     try:
         opened.append(browser := Browser(chrome_flags, clock))
-        opened.append(bridge := Bridge(out, TASK))
+        with patch.dict(os.environ, settings):
+            opened.append(bridge := Bridge(out, TASK))
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:
             session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
             warm_up(session)
-            steps = steps_for(sys.platform)
-            if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "edge":
+            steps = named_steps(sys.platform, chrome_flags) if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true" else steps_for(sys.platform)
+            if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "brave":
+                report_selectors()
+                steps = brave_steps(steps)
+            elif os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "edge":
                 steps = edge_steps(steps, browser.panel_visible)
             failed = say_all(session, steps, film, ImageGrab.grab, out)
         kept = browser.quit()

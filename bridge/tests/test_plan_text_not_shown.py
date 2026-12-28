@@ -55,3 +55,30 @@ async def test_a_check_of_the_step_itself_outweighs_the_receipt():
 async def test_text_the_window_took_goes_on(detail):
     outcome = await runner(Typing(detail, shows="12"))(plan(typed({"kind": "none"}), press(9, "7")))
     assert outcome.complete and [r["result"] for r in outcome.records] == ["ok", "ok"]
+
+
+NO_CHANGE = ("Dispatched the addressed keyboard messages. No change was seen in the field, so it may not hold the text. "
+             "Read it before you rely on it, and do not type the text again because of this message alone.")
+CANNOT_TELL = ("Dispatched the addressed keyboard messages. Whether the field took the text cannot be told. Read the "
+               "window to verify their effect.")
+
+
+@pytest.mark.parametrize("detail, words", [(NO_CHANGE, "; no change was seen in the field"),
+                                           (CANNOT_TELL, "; whether the field took the text cannot be told")])
+async def test_text_the_field_may_not_hold_is_told(detail, words):
+    desktop = Typing(detail)
+    outcome = await runner(desktop)(plan(typed({"kind": "none"}), press(9, "7")))
+    first, second = (line for line in outcome.text.splitlines() if line.startswith(("1. ", "2. ")))
+    assert words in first and "the field" not in second
+    # Told, not refused: a field may take text without showing it. Nothing is typed again.
+    assert outcome.complete and sum("type_text" in code for kind, code in desktop.log if kind == "act") == 1
+
+
+async def test_a_check_that_found_the_text_needs_no_word_about_the_field():
+    outcome = await runner(Typing(NO_CHANGE, shows="12"))(plan(typed({"kind": "tree_text", "text": "text 12"})))
+    assert outcome.complete and "no change was seen" not in outcome.text
+
+
+async def test_a_failed_check_also_says_that_the_field_did_not_change():
+    outcome = await runner(Typing(NO_CHANGE))(plan(typed({"kind": "tree_text", "text": "text 12"})))
+    assert not outcome.complete and "; no change was seen in the field" in outcome.text

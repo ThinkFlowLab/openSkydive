@@ -14,8 +14,9 @@ It has two tools:
   type, press keys;
 - `run_plan`, which carries out several steps in one app in one model call: clicks, typing, keys,
   scrolls and waits, each by an element of the app's tree. Each step can carry a check, such as a text that
-  must be in the tree afterwards. The plan stops at the first check that fails, at a dialog or sheet that
-  opens, or when you pause, stop or change the instruction. A step on the way
+  must be in the tree afterwards. A step without one is reported to the model as "sent, not verified". The plan
+  stops at the first check that fails, at a dialog or sheet that opens, or when you pause, stop or change the
+  instruction. A step on the way
   that enters input (typing, a click into a text field, Tab to a field) does not stop it because its check used other
   words than the app: it goes on when the text field the check names holds what was typed, apart from case and spaces,
   or has the focus, and when a window without a text field shows the input on the element with the focus, as a
@@ -215,7 +216,8 @@ offered, and why ([where it is offered](local-model.md#where-it-is-offered)).
   inside an area of the window you agree to. Also needs the app in front and the pointer to be readable,
   and this app's overlay to show the question's picture.
 
-It asks you every time it starts, even with confirmations off (the area mode with a picture of the area).
+In [Safe mode](using.md#normal-and-safe-mode) it asks you every time it starts (the area mode with a picture of the area). In
+Normal mode it starts without asking.
 Default limits 30 s and 600 clicks, at most 120 s and 1000.
 
 **To stop it**: in the area mode, press **Esc** once or move the mouse (the pill says so; while it clicks,

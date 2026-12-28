@@ -61,8 +61,8 @@ def hands_of(overlay):
     return [dict(e.fields) for e in overlay.events if e.type == "hands"]
 
 
-def overlay_for(run, timeout=0.05):
-    overlay = Overlay(Scripted(run), confirm=False)
+def overlay_for(run, timeout=0.05, safe=True):
+    overlay = Overlay(Scripted(run), confirm=safe)
     overlay.session._hands_timeout = timeout  # noqa: SLF001
     return overlay
 
@@ -90,12 +90,14 @@ async def nothing(results):
     return None
 
 
-async def test_busy_then_ok_lets_the_clicks_run_and_free_follows_once():
+@pytest.mark.parametrize("safe", [True, False], ids=["safe mode", "normal mode"])
+async def test_busy_then_ok_lets_the_clicks_run_and_free_follows_once(safe):
     run, results = agreed_then(nothing)
-    overlay = overlay_for(run, timeout=2)
+    overlay = overlay_for(run, timeout=2, safe=safe)
     await overlay.start()
-    await overlay.until("confirm")
-    await overlay.send("answer", task="t1", id="c1", allow=True)
+    if safe:
+        await overlay.until("confirm")
+        await overlay.send("answer", task="t1", id="c1", allow=True)
     await overlay.until("hands")
     busy, = hands_of(overlay)
     agreement = results["token"].id
@@ -105,7 +107,8 @@ async def test_busy_then_ok_lets_the_clicks_run_and_free_follows_once():
     assert results["busy"] is None and results["click"] is None
     assert hands_of(overlay) == [busy, {"task": "t1", "state": "free", "agreement": agreement}]
     kinds = [e.type for e in overlay.events]
-    assert kinds.index("hands") > kinds.index("confirm")  # never busy over a question
+    assert ("confirm" in kinds) == safe
+    assert not safe or kinds.index("hands") > kinds.index("confirm")  # never busy over a question
 
 
 async def test_no_answer_within_the_time_clicks_nothing_and_ends_the_agreement():

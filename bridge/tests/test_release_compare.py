@@ -1,8 +1,9 @@
-"""How qa/release/release_compare.py runs two versions, reads their runs and reports, with a stand-in for the desktop runs."""
+"""Release comparisons with saved warm results and a simulated desktop."""
 
 import json
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -11,31 +12,30 @@ from tests import release_path  # noqa: F401 - makes qa/release importable
 
 import release_compare
 from openskydive_bridge.model_config import DEFAULT_MODEL
-from release_compare import Version, command, compare, default_model, read_pass, summary
+from release_compare import ITEMS, Version, command, compare, default_model, read_pass, summary
 
-LAST = Version(name="last", commit="aaa", python=Path("/last/python"), model="m")
-NEW = Version(name="new", commit="bbb", python=Path("/new/python"), model="m")
+LAST = Version(commit="aaa", python=Path("/last/python"), model="m")
+NEW = Version(commit="bbb", python=Path("/new/python"), model="m")
 NEVER = -1
-Script = dict[tuple[str, str], list[float]]  # (version, task): its counted times, one entry a round
+Script = dict[str, float]
 
 
 class Desktop:
     """Writes what run_demo.py leaves behind: one cold run of 99 s and two counted runs of each task, four calls each."""
 
-    def __init__(self, times: Script, broken: str, error_in: int):
+    def __init__(self, times: Script, broken: str, error_in: int) -> None:
         self.times, self.broken, self.error_in = times, broken, error_in
         self.passes: list[tuple[str, tuple[str, ...]]] = []
 
-    def __call__(self, version, items, out):
+    def __call__(self, version: Version, items: Sequence[str], out: Path) -> int:
         turn = len(self.passes)
-        self.passes.append((version.name, tuple(items)))
+        self.passes.append((version.commit, tuple(items)))
         out.mkdir(parents=True)
-        if version.name == self.broken:
+        if version.commit == self.broken:
             return 3
         runs, calls, now = [], [], 1000.0
         for item in items:
-            by_round = self.times.get((version.name, item), [10.0])
-            seconds = by_round[min(turn // 4, len(by_round) - 1)]
+            seconds = self.times.get(item, 10.0)
             for number in range(3):
                 wall = 99.0 if number == 0 else seconds
                 runs.append({"item": item, "cold": number == 0, "ok": True, "valid": True, "wall_s": wall,
@@ -49,78 +49,88 @@ class Desktop:
         return 0
 
 
-def report_of(tmp_path, desktop):
-    return compare(LAST, NEW, ("calc", "form"), desktop, tmp_path)
+@pytest.fixture
+def baseline(tmp_path: Path) -> Path:
+    folder = tmp_path / "previous"
+    compare("older", folder / "missing", LAST, ITEMS, Desktop({}, "", NEVER), folder)
+    return folder / "warm.json"
 
 
-def test_each_version_runs_first_and_last_as_often(tmp_path):
-    desktop = Desktop({}, "", NEVER)
-    assert report_of(tmp_path, desktop).ok
-    assert desktop.passes == [(name, ("calc", "form")) for name in ("last", "new", "new", "last")]
-    assert sorted(folder.name for folder in (tmp_path / "round-1").iterdir()) == ["1-last", "2-new", "3-new", "4-last"]
-
-
-def test_cold_runs_do_not_count(tmp_path):
-    [calc, _] = report_of(tmp_path, Desktop({}, "", NEVER)).tasks
-    assert [(run.wall_s, run.calls) for run in calc.rounds[0].new] == [(10.0, 4)] * 4
-
-
-def test_only_a_flagged_task_runs_again(tmp_path):
-    desktop = Desktop({("new", "calc"): [20.0]}, "", NEVER)
-    report_of(tmp_path, desktop)
-    assert [items for _, items in desktop.passes[4:]] == [("calc",)] * 4
-
-
-@pytest.mark.parametrize(("times", "ok"), [([20.0, 20.0], False), ([20.0, 10.0], True)])
-def test_slow_twice_is_red_and_slow_once_is_green(tmp_path, times, ok):
-    report = report_of(tmp_path, Desktop({("new", "calc"): times}, "", NEVER))
-    assert report.ok is ok
-    assert [task.problem for task in report.tasks] == ["" if ok else "slower", ""]
-
-
-def test_a_version_that_does_not_run_is_red_and_says_its_exit_code(tmp_path):
-    report = report_of(tmp_path, Desktop({}, "new", NEVER))
+def test_one_pass_even_for_a_regression(tmp_path: Path, baseline: Path) -> None:
+    desktop = Desktop({"calc": 20}, "", NEVER)
+    report = compare("aaa", baseline, NEW, ITEMS, desktop, tmp_path / "new")
+    assert desktop.passes == [("bbb", ITEMS)]
+    assert len((tmp_path / "new/runs.jsonl").read_text().splitlines()) == 18
     assert not report.ok
-    assert "exit code 3" in summary(report)
+    assert report.tasks[0].problem == "inconclusive: slower"
+    assert all(not task.problem for task in report.tasks[1:])
 
 
-def test_a_provider_error_is_tried_again_and_does_not_count_as_slower(tmp_path):
-    desktop = Desktop({}, "", 1)
-    assert report_of(tmp_path, desktop).ok
-    assert len(desktop.passes) == 8
+def test_missing_baseline_records_candidate_without_claiming_success(tmp_path: Path) -> None:
+    desktop = Desktop({}, "", NEVER)
+    report = compare("aaa", tmp_path / "missing", NEW, ITEMS, desktop, tmp_path / "new")
+    assert not report.ok and "0 of 2" in summary(report)
+    assert desktop.passes == [("bbb", ITEMS)]
+    assert (tmp_path / "new/warm.json").is_file()
 
 
-def test_two_models_are_not_compared_and_nothing_is_paid(tmp_path):
-    other, desktop = Version(name="new", commit="bbb", python=Path("/new/python"), model="other"), Desktop({}, "", NEVER)
-    report = compare(LAST, other, ["calc"], desktop, tmp_path)
-    assert not report.ok and desktop.passes == []
-    assert "two models" in summary(report)
+def test_subset_counts_only_new_cost_and_never_replaces_baseline(tmp_path: Path, baseline: Path) -> None:
+    report = compare("aaa", baseline, NEW, ["calc"], Desktop({"calc": 11.5}, "", NEVER), tmp_path / "new")
+    assert report.ok
+    text = summary(report)
+    assert "2 of 2 | 10.0, 10.0 | 10.0 | 4" in text
+    assert "2 of 2 | 11.5, 11.5 | 11.5 | 4" in text
+    assert "Model time 6 s, cost $0.012" in text
+    assert "host 12" in text
+    assert not (tmp_path / "new/warm.json").exists()
 
 
-def test_the_summary_shows_every_run_and_what_the_check_cost(tmp_path):
-    text = summary(report_of(tmp_path, Desktop({("new", "calc"): [11.5]}, "", NEVER)))
-    assert "| calc | 1 | last | 4 of 4 | 10.0, 10.0, 10.0, 10.0 | 10.0 | 4 |  |  |\n" in text
-    assert "| calc | 1 | new | 4 of 4 | 11.5, 11.5, 11.5, 11.5 | 11.5 | 4 | not worse | fine |\n" in text
-    # Cold runs are paid for too: 4 passes of 2 tasks, 3 runs and 4 calls of half a second.
-    assert "Model time 48 s, cost $0.096." in text
-    assert "Answered by: last: host 48; new: host 48." in text
+@pytest.mark.parametrize("items", [[], ["calc", "calc"], ["other"], ["calc,calc"]])
+def test_bad_selection_never_spends(tmp_path: Path, items: list[str]) -> None:
+    desktop = Desktop({}, "", NEVER)
+    with pytest.raises(ValueError):
+        compare("aaa", tmp_path / "missing", NEW, items, desktop, tmp_path)
+    assert not desktop.passes
 
 
-def test_the_result_stands_once_in_the_last_round(tmp_path):
-    text = summary(report_of(tmp_path, Desktop({("new", "calc"): [20.0, 20.0]}, "", NEVER)))
-    assert "| calc | 1 | new | 4 of 4 | 20.0, 20.0, 20.0, 20.0 | 20.0 | 4 | slower |  |\n" in text
-    assert "| calc | 2 | new | 4 of 4 | 20.0, 20.0, 20.0, 20.0 | 20.0 | 4 | slower | slower |\n" in text
+@pytest.mark.parametrize("field", ["commit", "platform", "model"])
+def test_mismatched_results_are_inconclusive(tmp_path: Path, baseline: Path, field: str) -> None:
+    saved = json.loads(baseline.read_text())
+    saved[field] = "different"
+    baseline.write_text(json.dumps(saved))
+    report = compare("aaa", baseline, NEW, ITEMS, Desktop({}, "", NEVER), tmp_path / "new")
+    assert not report.ok and "0 of 2" in summary(report)
 
 
-def test_a_round_that_was_cleared_still_says_what_happened(tmp_path):
-    text = summary(report_of(tmp_path, Desktop({}, "", 1)))
-    assert "| not comparable: a run was paused, or the model's provider failed |  |\n" in text
-    assert "| not worse | fine |\n" in text
+@pytest.mark.parametrize("damage", ["truncated", "missing", "partial", "invalid", "short"])
+def test_damaged_cache_allows_a_fresh_baseline(tmp_path: Path, baseline: Path, damage: str,
+                                               capsys: pytest.CaptureFixture[str]) -> None:
+    saved = json.loads(baseline.read_text())
+    match damage:
+        case "missing":
+            del saved["platform"]
+        case "partial":
+            del saved["runs"]["form"]
+        case "invalid":
+            saved["runs"]["form"][0]["valid"] = False
+        case "short":
+            saved["runs"]["form"].pop()
+    baseline.write_text('{"private":' if damage == "truncated" else json.dumps(saved))
+    folder = tmp_path / "fresh"
+    report = compare("aaa", baseline, LAST, ITEMS, Desktop({}, "", NEVER), folder)
+    assert not report.ok and "0 of 2" in report.tasks[0].problem
+    assert (folder / "warm.json").is_file()
+    warning = capsys.readouterr().err
+    assert "baseline" in warning and "private" not in warning
 
 
-def test_a_version_that_is_worse_in_the_only_round_that_counts_is_not_cleared(tmp_path):
-    report = report_of(tmp_path, Desktop({("new", "calc"): [10.0, 20.0]}, "", 1))
-    assert not report.ok and "only one round could be compared" in summary(report)
+@pytest.mark.parametrize(("broken", "error", "reason"), [("bbb", NEVER, "exit code 3"), ("", 0, "paused")])
+def test_no_retry_or_cache_after_error(tmp_path: Path, baseline: Path, broken: str, error: int, reason: str) -> None:
+    desktop = Desktop({}, broken, error)
+    report = compare("aaa", baseline, NEW, ITEMS, desktop, tmp_path / "new")
+    assert not report.ok and reason in summary(report)
+    assert desktop.passes == [("bbb", ITEMS)]
+    assert not (tmp_path / "new/warm.json").exists()
 
 
 CUT = {"status": None, "failed": "IncompleteRead"}
@@ -160,7 +170,7 @@ def test_a_stalled_early_call_that_is_logged_last_is_not_the_last_call(tmp_path)
 
 
 def test_the_demo_runner_knows_every_flag_it_is_given(tmp_path):
-    version = Version(name="new", commit="bbb", python=Path(sys.executable), model="m")
+    version = Version(commit="bbb", python=Path(sys.executable), model="m")
     said = subprocess.run(command(version, ["no-such-task"], tmp_path), capture_output=True, text=True)
     assert "unknown: no-such-task" in said.stderr
 
@@ -178,14 +188,18 @@ def test_a_version_whose_bridge_does_not_start_stops_the_check(tmp_path):
         default_model(broken)
 
 
-@pytest.mark.parametrize(("times", "code"), [([10.0], 0), ([20.0], 1)])
+@pytest.mark.parametrize(("times", "code"), [(10.0, 0), (20.0, 1)])
 def test_the_command_ends_with_the_verdict_and_adds_it_to_the_summary_file(tmp_path, monkeypatch, capsys, times, code):
     summary_file = tmp_path / "summary.md"
     summary_file.write_text("before\n")
-    monkeypatch.setattr(release_compare, "on_this_desktop", Desktop({("new", "calc"): times}, "", NEVER))
-    monkeypatch.setattr(sys, "argv", ["release_compare.py", "--last", "aaa", sys.executable, "--new", "bbb", sys.executable,
+    desktop = Desktop({"calc": times}, "", NEVER)
+    monkeypatch.setattr(release_compare, "on_this_desktop", desktop)
+    previous = Version("aaa", Path(sys.executable), DEFAULT_MODEL)
+    compare("older", tmp_path / "missing", previous, ITEMS, Desktop({}, "", NEVER), tmp_path / "old")
+    monkeypatch.setattr(sys, "argv", ["release_compare.py", "--last", "aaa", str(tmp_path / "old/warm.json"), "--new", "bbb", sys.executable,
                                       "--items", "calc", "--out", str(tmp_path / "out"), "--summary", str(summary_file)])
     assert release_compare.main() == code
+    assert desktop.passes == [("bbb", ("calc",))]
     assert summary_file.read_text(encoding="utf-8") == "before\n" + capsys.readouterr().out.removesuffix("\n")
 
 

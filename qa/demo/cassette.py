@@ -31,7 +31,10 @@ SELECTOR = re.compile(r"""computer\.app\((['"])(application:[a-f0-9]{32})\1\)"""
 DRAG_ID = re.compile(r"""((['"])gestureId\2: )(['"])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\3""")
 DRAG_CLOCK = re.compile(r"""((['"])(?:remainingMs|sampledAtUptimeMs)\2: )\d+(?:\.\d+)?""")
 # run_plan reports how long each step and its check took. The rest of the step's line is compared.
-PLAN_TIMES = re.compile(r"(-> ok: .*\(run )\d+( ms, check )\d+(?= ms\))")
+PLAN_TIMES = re.compile(r"(-> (?:ok: |sent, not verified).*\(run )\d+( ms, check )\d+(?= ms\))")
+# The driver numbers a picture by its count of calls. run_plan reads the app again until a check holds or times out,
+# so a slower machine makes fewer calls and later pictures get lower numbers.
+IMAGE_CALL = re.compile(r"^((?:Image loaded from mcp: )?Image )(\d+)(?=\.\d+$)", re.M)
 
 
 def browser_id(req):
@@ -96,8 +99,19 @@ def normalize(value, driver=False):
     return value
 
 
+def number_images(value, seen):
+    """Number the driver's pictures by first appearance in the request. The same number stays the same picture."""
+    if isinstance(value, list):
+        return [number_images(v, seen) for v in value]
+    if isinstance(value, dict):
+        return {k: number_images(v, seen) for k, v in value.items()}
+    if isinstance(value, str):
+        return IMAGE_CALL.sub(lambda m: f"{m[1]}<{seen.setdefault(m[2], len(seen) + 1)}>", value)
+    return value
+
+
 def fingerprint(req):
-    messages = []
+    messages, seen = [], {}
     for msg in req["messages"]:
         entry = {k: v for k, v in msg.items() if k not in ("id", "timestamp", "tool_call_id")}
         if entry.get("tool_calls"):
@@ -111,7 +125,9 @@ def fingerprint(req):
         content = msg.get("content")
         picture = isinstance(content, list) and any(
             isinstance(part, dict) and part.get("type") == "image_url" for part in content)
-        messages.append(normalize(entry, msg["role"] == "tool" or picture))
+        driver = msg["role"] == "tool" or picture
+        entry = normalize(entry, driver)
+        messages.append(number_images(entry, seen) if driver else entry)
     data = {k: req.get(k) for k in ("model", "system", "tools", "tool_choice", "stream")}
     data["messages"] = messages
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

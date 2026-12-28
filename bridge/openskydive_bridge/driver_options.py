@@ -62,6 +62,11 @@ def plan_quick_clicks(env: Mapping[str, str] | None = None, system: str | None =
     return option if on else ""
 
 
+def unseen_click() -> str:
+    """A click can omit the post-click observation when the bridge checks the element itself."""
+    return UNSEEN if sys.platform == "darwin" and element_click_supported(UNSEEN) else plan_quick_clicks()
+
+
 def _source() -> Path | None:
     spec = importlib.util.find_spec("computer_use")  # the top-level package: nothing is imported
     if spec is None or not spec.submodule_search_locations:
@@ -116,6 +121,20 @@ def supported() -> bool:
     if not found:
         _LOG.warning(UNPATCHED if driver_patches.driver_python() is None else UNPATCHED_ELSEWHERE)
     return found
+
+
+@functools.cache
+def key_observation_supported() -> bool:
+    try:
+        return _all_taken(_installed(), ("App", "press_key", "observe"))
+    except (ImportError, ValueError, AgentFailed):
+        return False
+
+
+def plan_fast_keys(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
+    settings = os.environ if env is None else env
+    return ((system or sys.platform) == "win32" and settings.get("OPENSKYDIVE_PLAN_FAST_KEYS") == "1"
+            and key_observation_supported())
 
 
 @functools.cache

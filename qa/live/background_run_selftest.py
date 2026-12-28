@@ -29,6 +29,17 @@ class FakeBridge:
 
 
 class Runner(unittest.TestCase):
+    def test_mac_script_uses_the_number_of_the_name_field_in_the_last_read(self):
+        def reply(tree):
+            return background.type_name("Google Chrome", {"messages": [{"role": "tool", "content": tree}]})
+        name = '13 text Name | 44 text field (text-input, collapsed) Name, Placeholder: Your name, Value: ""'
+        password = '17 secure text field Password, Protected: true'
+        step = reply(name + " | " + password)
+        args = json.loads(step["tool_calls"][0]["function"]["arguments"])
+        self.assertEqual(args["code"], 'computer.app("Google Chrome").element(44).type_text("Ada")')
+        for bad in (password, name + ", Protected: true", name + " | 77 text field Name", "12 text field Nameplate"):
+            self.assertNotIn("tool_calls", reply(bad))
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -147,6 +158,17 @@ class Runner(unittest.TestCase):
         self.assertIn("SKIP act", said)
         self.assertEqual(exit_code("linux", ("act",))[0], 1)
 
+
+
+class FrontApp(unittest.TestCase):
+    def test_a_window_manager_that_starts_late_is_waited_for(self) -> None:
+        with mock.patch.object(background, "front_reader", side_effect=[None, None, int]), mock.patch.object(background.time, "sleep"):
+            self.assertIs(background.front_app_reader(), int)
+
+    def test_without_a_window_manager_the_test_ends(self) -> None:
+        with (mock.patch.object(background, "front_reader", return_value=None), mock.patch.object(background.time, "sleep"),
+              self.assertRaisesRegex(SystemExit, "window manager is needed")):
+            background.front_app_reader()
 
 if __name__ == "__main__":
     unittest.main()

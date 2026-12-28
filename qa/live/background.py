@@ -10,6 +10,7 @@ import io
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,8 @@ from bridge_task import ENDINGS, Bridge
 from form_page import DryPage
 from openskydive_bridge.confirmation import TAKE_OVER_ALLOW
 from openskydive_bridge.foreground import desktop_foreground, front_reader
+from openskydive_bridge.plan_steps import tree_words
+from openskydive_bridge.undo_log import may_be_secret
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "demo"), str(HERE.parents[1] / "bridge")]
@@ -267,12 +270,29 @@ def step_replies(requests: list[dict]) -> list[str]:
             if message["role"] == "tool"]
 
 
+def type_name(app: str, request: dict) -> dict:
+    """The form includes a password. Use the Name field number from this bridge session's latest read."""
+    results = step_replies([request])
+    fields = tree_words(results[-1]) if results else {}
+    names = [n for n, label in fields.items()
+             if re.match(r"^text field(?: [(][^)]*[)])? Name(?:,|$)", label) and not may_be_secret([label])]
+    if len(names) != 1:
+        return text_reply("Cannot identify the Name field.")
+    code = f'computer.app({json.dumps(app)}).element({names[0]}).type_text("Ada")'
+    return tool_reply(("computer_use", {"title": "Type the name", "code": code}))
+
+
 def through_bridge(place: Desk, case: str, brain: str, timeout: float, out: Path, label: str) -> Outcome:
     model = None
     if brain == "scripted":
         steps = [("List the running apps", "print(computer.list_apps())"),  # Act brings a window forward by its listed title
                  *scripted_code(place.app, place.star, sys.platform)]
-        model = ScriptedModel([*(tool_reply(("computer_use", {"title": t, "code": c})) for t, c in steps), text_reply("Done.")])
+        replies = [tool_reply(("computer_use", {"title": t, "code": c})) for t, c in steps]
+        if sys.platform == "darwin":
+            read = f"computer.app({json.dumps(place.app)}).read(full=True)"
+            replies[1:2] = [tool_reply(("computer_use", {"title": "Read the form", "code": read})),
+                            lambda request: type_name(place.app, request)]
+        model = ScriptedModel([*replies, text_reply("Done.")])
         os.environ.update(model.env)
     bridge = Bridge(out, label, private_app=place.app if brain == "live" else None)  # it refuses the list
     command = {"type": "start", "task": label, "text": TASK, "mode": "act", **({} if case == "act" else {"background": True})}
@@ -294,10 +314,17 @@ def spoken(place: Desk, args: argparse.Namespace, label: str) -> Outcome:
     return Outcome(*by_voice((place.app, front_name), label, args.timeout, args.out))
 
 
+def front_app_reader() -> Callable[[], int | None]:
+    """The window manager may still be starting."""
+    for _ in range(50):
+        if (reader := front_reader()) is not None:
+            return reader
+        time.sleep(0.2)
+    raise SystemExit("the app in front cannot be read here (on Linux: X11 with a window manager is needed)")
+
+
 def run_case(case: str, args: argparse.Namespace, label: str) -> Evidence:
-    front_app = front_reader()
-    if front_app is None:
-        raise SystemExit("the app in front cannot be read here (on Linux: X11 with a window manager is needed)")
+    front_app = front_app_reader()
     with desk(case, args.browser, front_app) as place:
         watch = Watch(front_app, place.front.pid, case == "typing")
         with watch.running():

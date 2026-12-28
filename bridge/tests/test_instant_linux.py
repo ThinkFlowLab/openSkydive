@@ -3,12 +3,14 @@
 import contextlib
 import io
 import json
+import subprocess
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import instant, session as session_mod, x11
+from openskydive_bridge import driver_patches, instant, session as session_mod, x11
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED, NOTHING_SENT, Target, plan
 from openskydive_bridge.kept_names import KeptNames
@@ -244,7 +246,7 @@ async def test_in_background_mode_it_asks_before_the_keys(monkeypatch):
     assert desktop.calls == []
 
 
-@pytest.mark.parametrize("words", ["scroll down", "scroll up", "scroll down a little", "up a bit", "scroll to the top", "scroll to the bottom"])
+@pytest.mark.parametrize("words", ["scroll left", "向右滚动", "scroll down", "scroll up", "scroll down a little", "up a bit", "scroll to the top", "scroll to the bottom"])
 def test_linux_scroll_never_sends_form_control_keys(words: str) -> None:
     assert instant.match(words) is not None
     assert plan(words, target=CHROME, scope=EveryApp(), platform="linux") is None
@@ -337,6 +339,58 @@ def test_linux_uses_the_accessible_browser_name_only_when_the_class_is_missing()
     step = plan("zoom in", target=CHROME, scope=EveryApp(), platform="linux")
     exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app=apps.__getitem__)})
     assert app.sent == [("ctrl+=", 0)]
+
+
+@pytest.fixture
+def class_aware_driver(monkeypatch, tmp_path: Path) -> None:
+    query = tmp_path / "native" / "query"
+    query.mkdir(parents=True)
+    (query / "directory.py").write_text("REVISION = 1\n")
+    monkeypatch.setattr(driver_patches, "_find", lambda package: SimpleNamespace(submodule_search_locations=[str(tmp_path)]))
+    monkeypatch.setattr(driver_patches, "driver_python", lambda: None)
+
+
+@pytest.mark.parametrize("words", ["close this tab", "paste", "next tab"])
+def test_linux_declines_a_suffixed_shortcut_on_a_driver_without_class_checks(words: str, monkeypatch) -> None:
+    monkeypatch.setattr(driver_patches, "_find", lambda package: None)
+    monkeypatch.setattr(driver_patches, "driver_python", lambda: None)
+    target = replace(CHROME, app="brave", program="Brave-browser")
+    assert plan(words, target=target, scope=EveryApp(), platform="linux") is None
+    assert plan(words, target=CHROME, scope=EveryApp(), platform="linux") is not None
+
+
+@pytest.mark.usefixtures("class_aware_driver")
+@pytest.mark.parametrize("process,program", [
+    ("brave", "Brave-browser"), ("vivaldi", "vivaldi-stable"),
+    ("firefox", "Firefox-developer-edition"), ("brave", "Brave-browser-beta"),
+])
+def test_linux_never_closes_a_same_titled_window_in_another_browser_channel(process: str, program: str, capsys: pytest.CaptureFixture[str]) -> None:
+    other = LinuxApp(["Budget"], ["Budget"], 0)
+    apps = {program: LinuxApp(None, None, 0), process: other, program.replace("-", " ").title(): other}
+    target = replace(CHROME, title="Budget", app=process, program=program)
+    step = plan("close this tab", target=target, scope=EveryApp(), platform="linux")
+    assert step is not None
+    exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app=apps.__getitem__)})
+    assert other.sent == []
+    assert ABORT_PREFIX + "missing" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("process,program,accessible", [("code", "Code-OSS", "Code Oss"), ("brave", "Brave-browser", "Brave Browser")])
+def test_named_read_keeps_the_accessible_name_of_a_suffixed_class(process: str, program: str, accessible: str) -> None:
+    seen: list[int] = []
+
+    class Reader(LinuxApp):
+        def read(self, *, view: str, full: bool, **kwargs: int) -> SimpleNamespace:
+            if "window" in kwargs:
+                seen.append(kwargs["window"])
+            return super().read(view=view, full=full)
+
+    missing = LinuxApp(None, None, 0)
+    apps = {program: missing, process: missing, accessible: Reader(["Budget"], ["Budget"], 0)}
+    step = plan("click Save", target=replace(CHROME, title="Budget", app=process, program=program), scope=EveryApp(), platform="linux")
+    assert step is not None
+    exec(step.code, {"ComputerUseError": MissingApp, "computer": SimpleNamespace(app=apps.__getitem__)})
+    assert seen == [0]
 
 
 def test_a_window_relation_note_does_not_add_a_second_window() -> None:
@@ -524,12 +578,16 @@ def test_reused_window_number_of_a_different_process(monkeypatch):
 
 
 @pytest.mark.parametrize("words", ["next tab", "paste", "close this tab", "zoom in"])
-@pytest.mark.parametrize("program", ["Google-chrome", "Chromium", "firefox"])
-def test_linux_shortcut_names_its_browser_when_a_terminal_is_open(words: str, program: str) -> None:
-    target = replace(CHROME, program=program)
+@pytest.mark.usefixtures("class_aware_driver")
+@pytest.mark.parametrize("process,program,alternate", [
+    ("chrome", "Google-chrome", "Google Chrome"), ("chromium", "Chromium", "Chromium"),
+    ("firefox", "firefox", "Firefox"), ("brave", "Brave-browser", "brave"), ("vivaldi", "vivaldi-stable", "vivaldi"),
+])
+def test_linux_shortcut_names_its_browser_when_a_terminal_is_open(words: str, process: str, program: str, alternate: str) -> None:
+    target = replace(CHROME, app=process, program=program)
     step = plan(words, target=target, scope=EveryApp(), platform="linux")
     assert step is not None
-    browsers = names([program, program.replace("-", " ").title()])
+    browsers = names([program, alternate])
     apps = Apps(commands=names(["xterm"]), others=browsers, open=True)
     guard = CommandInput(lambda: apps, str, lambda _: [])
     earlier = KeptNames()
@@ -586,7 +644,7 @@ async def test_typed_close_after_approval(monkeypatch, prompt, window, pid, titl
         await session.close()
 
 
-@pytest.mark.parametrize("words", ["zoom in", "next tab", "paste", "close this tab"])
+@pytest.mark.parametrize("words", ["zoom in", "next tab", "paste", "close this tab", "click Save"])
 @pytest.mark.parametrize("focus,flag", [("unknown", "current"), ("0", "current"), ("unknown", "current, reports input")])
 def test_unexpanded_directory_current_is_not_the_input_report(words: str, focus: str, flag: str) -> None:
     class Selected(LinuxApp):
@@ -598,3 +656,43 @@ def test_unexpanded_directory_current_is_not_the_input_report(words: str, focus:
     run(words, app)
     allow = focus == "unknown" and flag == "current" and words in {"zoom in", "next tab"}
     assert [ref for _, ref in app.sent] == ([1] if allow else [])
+
+
+@pytest.mark.parametrize("program", ["Brave-browser ", " Brave-browser", "\tBrave-BROWSER ", "Brave-\x00browser", "Brave-" + "x" * 3995])
+@pytest.mark.parametrize("patched", [True, False])
+def test_linux_declines_padded_or_invalid_classes(program: str, patched: bool, monkeypatch) -> None:
+    monkeypatch.setattr(driver_patches, "checks_linux_classes", lambda: patched)
+    target = replace(CHROME, app="brave", program=program)
+    assert plan("next tab", target=target, scope=EveryApp(), platform="linux") is None
+
+
+def test_linux_allows_an_unpadded_class_at_the_driver_limit(class_aware_driver) -> None:
+    target = replace(CHROME, app="brave", program="Brave-" + "x" * 3994)
+    assert plan("next tab", target=target, scope=EveryApp(), platform="linux") is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["start", "follow_up"])
+@pytest.mark.parametrize("fault", [FileNotFoundError(), subprocess.TimeoutExpired("python", 20)])
+async def test_uncached_class_checks_never_block_a_request(monkeypatch, kind: str, fault: Exception) -> None:
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "/missing/driver/bin/python")
+    probes = []
+
+    def unavailable(*args):
+        probes.append(args)
+        raise fault
+
+    monkeypatch.setattr(driver_patches, "_run", unavailable)
+    target = replace(CHROME, app="brave", program="Brave-browser")
+    planner, desktop, events = RecordingPlanner(), FakeDesktop(), []
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=lambda: target)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    session._last_without_model = "t"
+    try:
+        await session.handle(Command(kind, {"task": "t", "text": "next tab", "mode": "act"}))
+        await _wait_for(events, "done")
+        assert len(planner.queries) == 1 and not desktop.calls and not probes
+    finally:
+        await session.close()

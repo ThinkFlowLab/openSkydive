@@ -68,7 +68,8 @@ Check the context of ambiguous matches. For omitted content, follow the driver's
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "saw_element",
-                    "may_look", "asks", "admitted", "before_dispatch", "pressed_unasked")
+                    "may_look", "asks", "admitted", "before_dispatch", "pressed_unasked",
+                    "not_in_front", "closed_last")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -193,7 +194,7 @@ class JiuwenAgent(RealAgent):
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             self._following = True
-            while left := self._steering.take():
+            while left := self._left(authorize):
                 update = "\n\n".join(left)
                 if live_brain.chosen(self._env):
                     # Match the marker openJiuwen adds when it reads the queue inside a turn.
@@ -222,6 +223,15 @@ class JiuwenAgent(RealAgent):
                 await self._worker.clear()
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
+
+    def _left(self, authorize) -> list[str]:
+        """What the run's next turn is about: instructions of the user's not read yet; without any, that the task ends on
+        a window just closed (``Authorizer.closed_last``, once in a task)."""
+        closed_last = getattr(authorize, "closed_last", None)  # between turns ``_part`` reads no run's authorize
+        if closed_last is not None and not self._steering.pending() and (note := closed_last()) is not None:
+            self._mark("closed_last")
+            return [note]
+        return self._steering.take()
 
     def _look_authorize(self):
         """The first look is asked about as this agent's computer_use calls are (its authorize rail): ``_gated``."""
@@ -282,6 +292,11 @@ class JiuwenAgent(RealAgent):
     def _record_local(self, tool: str, record: dict) -> None:
         self._run_log.mark(tool, **record)
 
+    @property
+    def judge(self):
+        """None with a realtime brain: its connection takes the task's own turns only."""
+        return None if live_brain.chosen(self._env) else super().judge
+
     def _build(self):
         # A live brain replaces the configured provider, including its credential requirements.
         settings = None if live_brain.chosen(self._env) else from_env(self._env)
@@ -334,7 +349,8 @@ class JiuwenAgent(RealAgent):
         options = {
             "card": card,
             "tools": [*toolkit.tools,
-                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
+                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames,
+                                  lambda: self._part("not_in_front", lambda: None)()),
                       *local],
             "system_prompt": toolkit.system_prompt + tree_guidance + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit, settings is not None and settings.client_provider != ANTHROPIC_CLIENT),
@@ -396,19 +412,23 @@ class JiuwenAgent(RealAgent):
                               saw_element=self._saw_element, look=self._looked, undispatched=self._not_dispatched,
                               judges=self._marks(), renewed=self._driver_renewed,
                               quick_clicks=driver_options.plan_quick_clicks(self._env),
+                              fast_keys=driver_options.plan_fast_keys(self._env),
                               asks=self._part("asks", None))
 
-    async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
+    async def _gated(self, title: str, code: str, *, risky: bool = False, harmless: bool = False,
+                     always_ask: bool = False,
                      repeat: object | None = None, probe: bool = False, preview: str | None = None,
                      screen_text: list[str] | None = None, target: str | None = None,
-                     quick: bool = False, bridge_owned: bool = False, names: dict | None = None) -> str | None:
+                     quick: bool = False, bridge_owned: bool = False, as_said: bool = False,
+                     names: dict | None = None) -> str | None:
         """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about.
 
-        ``risky`` (a run_plan step marked or found risky), ``always_ask`` and ``repeat``
-        (watch_and_click's one question, asked even with confirmations off, and its later clicks),
-        ``probe`` (whether the code could run at all, asking nothing), ``quick`` (run_plan's own click with
+        ``risky`` (a run_plan step marked or found risky), ``harmless`` (one marked as not), ``always_ask`` and ``repeat``
+        (watch_and_click's one question, asked in Safe mode, and its later clicks),
+        ``probe`` (whether the code could run at all, asking nothing), ``quick`` (run_plan's own click or key with
         no picture after it), ``bridge_owned`` (static bridge-generated Instant steps allowed to pass
-        ``observe="none"``), ``preview``, ``screen_text`` and ``target`` (what the area mode shows with its
+        ``observe="none"``), ``as_said`` (a fixed command the user said, written by the bridge; no model's call sets it),
+        ``preview``, ``screen_text`` and ``target`` (what the area mode shows with its
         question), and ``names`` (what earlier calls left in names) are passed on only when set, to the
         bridge's Authorizer, with the Authorizer's own names; a computer_use call is judged by the gate as before.
         """
@@ -418,8 +438,8 @@ class JiuwenAgent(RealAgent):
         if self.steered():
             return STEERED_NOTE
         options: dict = {name: True for name, value in
-                         (("risky", risky), ("always_ask", always_ask), ("probe", probe), ("quick", quick),
-                          ("bridge_owned", bridge_owned)) if value}
+                         (("risky", risky), ("harmless", harmless), ("always_ask", always_ask), ("probe", probe), ("quick", quick),
+                          ("bridge_owned", bridge_owned), ("as_said", as_said)) if value}
         options |= {name: value for name, value in
                     (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target),
                      ("names", names))
@@ -481,9 +501,11 @@ class ToolkitDesktop:
     """
 
     def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None,
-                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks="", asks=None):
+                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks="", asks=None,
+                 fast_keys=False):
         self._toolkit = toolkit
         self.asks = asks  # whether the bridge would ask about a step (Authorizer.asks), or None
+        self.fast_keys = fast_keys
         self.quick_clicks = quick_clicks  # what a plan's click may say (driver_options.plan_quick_clicks)
         # Counts a driver session that the connection is about to replace (RealAgent._driver_renewed): a read here may
         # be the call that sets the reset off.
@@ -499,10 +521,11 @@ class ToolkitDesktop:
         self._saw = saw or (lambda text: None)  # the labels in what a read shows, for the bridge's gate
         self._saw_element = saw_element or self._saw  # a read of one element, known by its code: its words only
 
-    async def act(self, title: str, code: str, *, risky: bool = False, ready=None,
+    async def act(self, title: str, code: str, *, risky: bool = False, harmless: bool = False, ready=None,
                   quick: bool = False) -> Reply | str | Held:
         holds = self._holds()
-        note = await self._authorize(title, code, risky=risky, **({"quick": True} if quick else {}))
+        note = await self._authorize(title, code, risky=risky, **({"harmless": True} if harmless else {}),
+                                     **({"quick": True} if quick else {}))
         if self._steered():
             self._undispatched()
             return HELD  # a new instruction came while asked about: the plan stops at this boundary

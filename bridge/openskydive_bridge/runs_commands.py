@@ -1,8 +1,9 @@
 """Asking before input runs as a command: which apps do that, and what a step would run there.
 
 In most apps typed text is text. In a terminal it is a command that reaches every file, past the checks on the
-model's own code (code_check.py). So input to such an app is asked about each time, with the command itself in the
-question, also with "ask me first" off. It only adds questions: nothing here lets a step through.
+model's own code (code_check.py). So in Safe mode input to such an app is asked about, with the command itself in the
+question, unless the model said that the step is harmless (authorizer.py). Normal mode does not ask about it. It only
+adds questions: nothing here lets a step through.
 
 An app counts by what it is, never by the words typed into it:
 
@@ -61,6 +62,11 @@ def chord(key: str) -> frozenset[str]:
     return frozenset(_MODIFIERS.get(part, part) for part in parts)
 
 
+def pastes(key: str) -> bool:
+    """Whether this shortcut pastes."""
+    return chord(key) in _PASTES
+
+
 def plain(name: str) -> str:
     """An app's name as it is compared: case and spaces around it ignored, and the ending of its file."""
     text = unicodedata.normalize("NFC", name).strip().casefold().rstrip("/")
@@ -81,6 +87,7 @@ class Apps:
     naming: frozenset[str] = frozenset()  # the windows, by title, where a file's name is open for typing: Enter ends that
     all_naming: bool = False  # so has every folder window
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
+    other_screens: frozenset[str] = frozenset()  # apps that show another computer, which gets their keys
     whole: bool = True  # False: read for one step (``of``), so an open app may be in no set, and ``open`` may be missed
     # The titles of all open windows, where the reader sees them, each with a name for the process that has it. That name is
     # in the sets above too: a title may change at any time, its process does not.
@@ -166,6 +173,7 @@ class CommandInput:
         self._read = read
         self._scrub = scrub
         self._words_of = words_of  # the labels an element number had
+        self._not_asked = _IN_FILES | _TO_THE_ADDRESS
         self._apps = CodeApps()
         self.names = AppNames()  # of the driver's ids; the Authorizer's own, where it has one
         # An open app by the driver's name for it, which the system may not know it by: the titles of its windows, as
@@ -243,6 +251,27 @@ class CommandInput:
             except Exception:  # noqa: BLE001 - whatever failed, the answer is to ask
                 log.warning("Could not read which apps run commands", exc_info=last)
         return UNREAD
+
+    def is_command_line(self, *called: str) -> bool:
+        """Treat unknown foreground apps as possible terminals."""
+        known = names(called)
+        apps = self._in_front(known)
+        return apps == UNREAD or apps.front is Kind.COMMANDS or bool(known & apps.commands)
+
+    def takes_no_shortcut(self, program: str) -> bool:
+        """Whether the program in front is a command line or another computer's screen, or cannot be told."""
+        known = names([program])
+        apps = self._in_front(known)
+        told = apps.others | apps.hosts | apps.launchers | apps.files
+        return apps == UNREAD or apps.front is Kind.COMMANDS or not known.isdisjoint(apps.commands | apps.other_screens) or known.isdisjoint(told)
+
+    def _in_front(self, known: frozenset[str]) -> Apps:
+        read_these = getattr(self._read, "of", None)
+        try:
+            return read_these(known, True) if read_these is not None else self._read()
+        except Exception as error:  # noqa: BLE001 - whatever failed, the app is not known
+            log.warning("Could not read which apps run commands (%s)", type(error).__name__)
+            return UNREAD
 
     def _needs(self, reading: Reading, keys_app: str | None) -> tuple[frozenset[str], bool]:
         """The names of the apps this step's input may go to, and whether keys may go to the one in front."""
@@ -388,7 +417,7 @@ class CommandInput:
             key, enters = site.method == "press_key", _enters(site)
             if enters and self._ends_a_name(site, reading, apps):
                 return False
-            if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES | _TO_THE_ADDRESS):
+            if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in self._not_asked):
                 return False
         return self._to_files(self._targets(site, reading), apps, any)
 
@@ -499,14 +528,14 @@ class CommandInput:
         if site.method != "click" or not site.plain:
             return False
         words = self._words_of(site.element) if site.element is not None else []
-        return all(_role_of(label, _CLICK_IS_FOCUS + _FILES) for label in words) if words else not site.elements
+        return all(role_of(label, _CLICK_IS_FOCUS + _FILES) for label in words) if words else not site.elements
 
     def _only_focus(self, site: Site) -> bool:
         """A plain click on an element whose every label seen says it only takes the focus."""
         if not site.plain:
             return False
         words = self._words_of(site.element) if site.element is not None else []
-        return bool(words) and all(_role_of(label, _CLICK_IS_FOCUS) for label in words)
+        return bool(words) and all(role_of(label, _CLICK_IS_FOCUS) for label in words)
 
     @staticmethod
     def _one_app(sites: list[Site]) -> frozenset | None:
@@ -690,7 +719,7 @@ def _shown(site: Site) -> str | None:
     return "\n" if site.text.strip().casefold() in _ENTER else f"[{site.text}]"
 
 
-def _role_of(label: str, roles: tuple[str, ...]) -> bool:
+def role_of(label: str, roles: tuple[str, ...]) -> bool:
     text = label.casefold()
     return any(text == role or (text.startswith(role) and not text[len(role)].isalnum()) for role in roles)
 

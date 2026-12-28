@@ -44,9 +44,9 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
-- `0010-name-running-linux-apps-as-the-desktop-does.patch`: on Linux a running app also has the names of the one
-  installed entry whose program it runs (gnome-calculator is also Calculator and 计算器), and the MCP server gets the
-  desktop's language (`LANG`, `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`), so that it lists apps by the names the menu shows.
+- `0010-name-running-linux-apps-as-the-desktop-does.patch` lets Linux users find a running app by its desktop entry
+  or a common X11 class that adds a suffix to the displayed name or verified executable name. For example,
+  windows of the brave executable can report Brave-browser. The MCP server uses the desktop locale to list translated names.
 - `0011-find-a-closed-app-by-name.patch`: `computer.list_apps(closed=name)` also gives the closed app of exactly that
   name on Linux and Windows, for the bridge to open the app a spoken request names before the model's first call. On
   Windows a running app that is listed by its file (win32calc) then also has the name of its Start-menu entry.
@@ -65,6 +65,7 @@ Each patch's note says what it does in full. In short:
   so a model need not guess a sleep while a page loads. Only the read it returns is shown to the model. The search it
   just typed does not count as a result (unless `until_text` is all of it), though the window title, the tab, the
   address and the search box all show it.
+  A number of four or more digits is found with or without the separators of its thousands (39483 and 39,483).
 - `0020-say-why-the-keyboard-cannot-type-a-text-on-linux.patch`: on Linux, text that cannot be typed with the keyboard
   layout is refused with that reason and a pointer to `paste(text)`, not with "No confirmed route".
 - `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
@@ -192,6 +193,9 @@ Each patch's note says what it does in full. In short:
   the Linux driver commit.
 - `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows.patch` gives a browser time to read a Windows
   paste when the clipboard started empty. A newer copy ends the wait.
+- `0074-find-an-app-by-its-name-in-another-language-on-windows.patch`: a Chinese Windows shows Calculator under its Chinese
+  name only. An app is also found by the name that its own files give it in another language. The driver has no list of names.
+  Not for the Linux driver commit.
 - `0075-bring-a-window-forward-without-a-key-on-windows.patch`: brings a window to the front without a key event, which
   a host took for the person's own and paused. When Windows refuses, a short process of the driver makes
   the call. The fallback that pressed Escape on a hidden window in front is gone. Not for the
@@ -221,6 +225,31 @@ Each patch's note says what it does in full. In short:
   number.
 - `0086-aim-again-when-a-control-moves-before-the-click.patch`: on Linux a click by number reaches a control whose bounds
   the program corrects only when the pointer moves in its window, as LibreOffice Calc does after its start.
+- `0087-bind-a-windows-shortcut-to-its-approved-window.patch`: a host can authorize one shortcut for one foreground
+  window. A different process ID or window handle stops the press.
+- `0088-refuse-unsafe-windows-shortcuts.patch`: Windows refuses shortcuts that would post a key with temporary
+  modifiers. Ctrl and Alt shortcuts require a separate permission to use the keyboard. Needs 0087.
+- `0089-leave-empty-store-app-frames-out-of-the-windows.patch`: on Windows a Store app such as Calculator can show an empty
+  frame before its real window. That frame is no window of the app when the app also has another one, and opening an app
+  waits up to a second for the content. Not for the Linux driver commit.
+- `0090-close-a-window-after-its-menu-or-a-title-bar-click.patch`: on Windows a window in the background closes also
+  after its menu was opened, and a click on its close, minimize, maximize or help button does what the button does.
+- `0091-type-each-character-with-a-key-press-on-windows.patch`: on Windows, each character sent straight to a window
+  comes with a key press. Chromium dropped all characters that followed a key it had handled itself. Text that goes
+  through a window's message queue is sent as before. Not for the Linux driver commit.
+- `0092-say-whether-the-field-took-the-text-on-windows.patch`: on Windows, the receipt for typed text says when the field
+  did not change, or that this cannot be told. Only the length and the selection are compared. Nothing is typed again.
+  Needs 0091. Not for the Linux driver commit.
+- `0093-focus-the-named-field-before-typing-on-windows.patch`: on Windows, text and keys for a named text field reach
+  it without a click first. When the field has no focus and its window is in front, the driver gives it the focus,
+  checks that the focus is there, and checks again before every character. Otherwise nothing is typed. A password field
+  gets no focus. A field that takes its whole text at once is replaced without it. Needs 0092. Not for the Linux driver
+  commit.
+- `0094-send-an-approved-shortcut-to-ordinary-programs-in-front-on-windows.patch`: a shortcut that the host approved for one
+  window also reaches Notepad and other ordinary desktop programs. Before, only a browser or a Windows app got it. Consoles,
+  remote desktops, virtual machines, Windows prompts and windows that cannot be identified get none. Needs 0087.
+- `0095-ask-before-a-published-command-in-front-on-windows.patch`: without an approval, a shortcut with Ctrl, Alt or Win does not
+  run the button or menu item behind it in the window in front. Windows at the back keep it. Needs 0094.
 
 ## Adding a patch
 

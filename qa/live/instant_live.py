@@ -154,7 +154,7 @@ class Session:
             self.clock.sleep(LOOKS_EVERY_S)
             seen = look()
             found = faults(step, self._first, before, seen)
-        if not found and seen.window.front.scroll != before.front.scroll:
+        if not found and seen.window.front.position != before.front.position:
             seen = self._after_scroll(seen, look)
             found = faults(step, self._first, before, seen)
         return seen, found
@@ -167,7 +167,7 @@ class Session:
                 raise RuntimeError("The page kept scrolling")
             self.clock.sleep(LOOKS_EVERY_S)
             current = look()
-            if current.window.front.scroll != seen.window.front.scroll:
+            if current.window.front.position != seen.window.front.position:
                 steady = self.clock.now()
             seen = current
         return seen
@@ -202,7 +202,7 @@ class Session:
                 changed.add("another window changed")
             if step.keyboard_in and (window.front.values, window.front.text) != (before.front.values, before.front.text):
                 changed.add("a control value changed")
-            return Seen(window, ending, len(self.model.requests) - asked, summary, "another window changed" in changed, moments)
+            return Seen(window, ending, len(self.model.requests) - asked, summary, "another window changed" in changed, moments, took)
 
         seen, found = self.settled(step, before, look)
         found.extend(sorted(changed.difference(found)))

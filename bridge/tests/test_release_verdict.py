@@ -6,7 +6,7 @@ import pytest
 
 from tests import release_path  # noqa: F401 - makes qa/release importable
 
-from release_verdict import NotComparable, Run, failed, flags
+from release_verdict import NotComparable, Run, flags
 
 RUN = Run(ok=True, valid=True, wall_s=10.0, calls=4, model="m")
 OLD = [RUN] * 4
@@ -59,8 +59,3 @@ def test_a_new_version_that_is_never_right_is_wrong_and_has_no_time():
 def test_runs_that_say_nothing_are_not_compared(old, new, why):
     with pytest.raises(NotComparable, match=why):
         flags(old, new)
-
-
-def test_only_the_same_reason_twice_fails():
-    assert failed(frozenset({"time"}), frozenset({"calls"})) == frozenset()
-    assert failed(frozenset({"time", "calls"}), frozenset({"time"})) == {"time"}

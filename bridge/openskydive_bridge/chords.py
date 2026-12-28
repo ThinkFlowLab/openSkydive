@@ -46,9 +46,15 @@ RISKY_CHORDS = {chord: Message(f"shortcut.{does}") for chord, does in {
     "shift+delete": "deletesForGood",
     "shift+backspace": "deletesForGood",
 }.items()}
+# Those that delete for good, which are asked about in Normal mode too.
+DELETE_FOR_GOOD = frozenset(chord for chord, does in RISKY_CHORDS.items()
+                            if does.code in ("shortcut.deletesForGood", "shortcut.emptiesTrash", "shortcut.emptiesTrashAtOnce"))
+# In the Finder this skips the Trash. In other apps it does something else, so the table above leaves it out.
+IN_FINDER = frozenset({"super+alt+backspace", "super+alt+delete"})
 _ORDER = ("super", "ctrl", "alt", "shift")
 # Terminal shortcuts such as Ctrl+C have separate checks in runs_commands.py.
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
+KEY_ALIASES = frozenset((*_MODIFIERS, *_NAVIGATION, *_KEY_NAMES, *_KEY_NAMES.values()))
 # Not asked about, but what follows needs a check first.
 MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s", "ctrl+l"})
 SAFE_CHORDS = frozenset(
@@ -85,6 +91,16 @@ def is_typing(name: str) -> bool:
     return len(key) == 1 and key.isprintable() and not key.isspace()
 
 
+def types_a_character(chord: str) -> bool:
+    """Whether this key puts a character into a field."""
+    return not unreadable_chord(chord) and is_typing(normalize_chord(chord))
+
+
+def deletes_in_finder(chord: str) -> bool:
+    """Whether this key deletes past the Trash where the Finder gets it."""
+    return not unreadable_chord(chord) and normalize_chord(chord) in IN_FINDER
+
+
 def unreadable_chord(chord: str) -> bool:
     """Whether a key step's chord is one this cannot read: it is asked about, and sent as written."""
     try:
@@ -116,6 +132,7 @@ class Pressed:
     known: tuple[str, ...]  # normalized
     again: frozenset[str]  # those that may be pressed more than once
     unread: bool  # it may press keys that its code does not show as plain text
+    in_finder: bool = False  # it shows a key of ``IN_FINDER``, for whatever app
 
 
 _AGAIN = (ast.For, ast.AsyncFor, ast.While, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.FunctionDef,
@@ -146,8 +163,9 @@ def _pressed_in(nodes: list[ast.AST], looped: set[int]) -> Pressed:
     for node, key in zip(presses, keys):
         for chord in {normalize_chord(text) for text in _texts(key, names) if what_it_does(text) is not None}:
             counts[chord] += 2 if id(node) in looped else 1
+    in_finder = any(deletes_in_finder(text) for key in keys for text in _texts(key, names))
     unread = _unresolved(nodes, keys)
-    return Pressed(False, tuple(sorted(counts)), frozenset(chord for chord, count in counts.items() if count > 1), unread)
+    return Pressed(False, tuple(sorted(counts)), frozenset(chord for chord, count in counts.items() if count > 1), unread, in_finder)
 
 
 def _unresolved(nodes: list[ast.AST], keys: list[ast.expr | None]) -> bool:
@@ -158,6 +176,61 @@ def _key_of(call: ast.Call | None) -> ast.expr | None:
     if call is None:
         return None
     return call.args[0] if call.args else next((given.value for given in call.keywords if given.arg == "key"), None)
+
+
+def _app_call(node: ast.expr) -> bool:
+    match node:
+        case ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"), args=[ast.Constant()], keywords=[]):
+            return True
+    return False
+
+
+def _single_call(code: str) -> ast.Call | None:
+    try:
+        body = ast.parse(code).body
+    except (SyntaxError, ValueError):
+        return None
+    match body:
+        case [ast.Assign(targets=[ast.Name(id=name)], value=value), ast.Expr(value=call)] if _app_call(value):
+            bound = name
+        case [ast.Expr(value=call)]:
+            bound = ""
+        case _:
+            return None
+    match call:
+        case ast.Call(func=ast.Attribute(attr="press_key", value=receiver)) if _shortcut_receiver(receiver, bound):
+            return call
+    return None
+
+
+def _shortcut_receiver(receiver: ast.expr, bound: str) -> bool:
+    if isinstance(receiver, ast.Name):
+        return receiver.id != "computer" and (not bound or bound == receiver.id)
+    return not bound and _app_call(receiver)
+
+
+def app_shortcut(code: str) -> str | None:
+    """A single literal app shortcut that Windows can send within a window."""
+    call = _single_call(code)
+    if not call or len(call.args) > 1:
+        return None
+    if any(k.arg not in {"window", "key", "observe"} or not isinstance(k.value, ast.Constant) for k in call.keywords):
+        return None
+    key = _key_of(call)
+    if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+        return None
+    return key.value if _within_window(key.value) else None
+
+
+def _within_window(text: str) -> bool:
+    try:
+        chord = normalize_chord(text)
+    except ValueError:
+        return False
+    *mods, last = chord.replace("++", "+plus").split("+")
+    if last == "escape" or last == "tab" and "alt" in mods:
+        return False
+    return set(mods) - {"shift"} in ({"ctrl"}, {"alt"})
 
 
 def _given(nodes: list[ast.AST]) -> dict[str, list[ast.expr]]:

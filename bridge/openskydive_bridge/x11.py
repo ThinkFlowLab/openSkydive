@@ -22,7 +22,8 @@ import os
 import select
 import threading
 import time
-from typing import Callable, Mapping, NamedTuple
+from contextlib import contextmanager
+from typing import Callable, Iterator, Mapping, NamedTuple
 
 from .messages import Message
 
@@ -121,6 +122,8 @@ def load() -> ctypes.CDLL:
     lib.XGetEventData.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     lib.XFreeEventData.restype = None
     lib.XFreeEventData.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    lib.XSendEvent.restype = ctypes.c_int
+    lib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
     lib.XFlush.restype = ctypes.c_int
     lib.XFlush.argtypes = [ctypes.c_void_p]
     lib.XGetPointerMapping.restype = ctypes.c_int
@@ -228,7 +231,7 @@ class Display:
         return list((ctypes.c_ulong * count).from_buffer_copy(raw))
 
     def wait_for_switch(self, window: int, seconds: float) -> bool:
-        """Observe changes on this property reader's private connection while the bar gives up focus."""
+        """Wait for focus to leave a window, or for the first active window when the ID is zero."""
         end = time.monotonic() + seconds
         with _lock:
             fd = self._lib.XConnectionNumber(self._display)
@@ -236,7 +239,7 @@ class Display:
         try:
             while time.monotonic() < end:
                 active = self.cardinals(self.root, "_NET_ACTIVE_WINDOW")
-                if active not in ([window], [0]):
+                if active not in ([window], [0]) and (window or active):
                     return bool(active)
                 with _lock:
                     if self._lib.XPending(self._display):
@@ -263,6 +266,19 @@ class Display:
         if found is None or found[0] != 8:
             return []
         return [text.decode("utf-8", "replace") for text in found[2].removesuffix(b"\0").split(b"\0")]
+
+    def ask(self, window: int, message: str, values: tuple[int, ...]) -> None:
+        """Send the window manager a request about a window (EWMH): a client message to the root window."""
+        event = _Event()
+        event.message = _ClientMessage(kind=_CLIENT_MESSAGE, window=window, message=self.atom(message), format=32,
+                                       values=(ctypes.c_long * 5)(*values))
+        with _lock:
+            if not event.message.message or lost(self._display):
+                raise X11Error(f"cannot ask the window manager: {message}")
+            sent = self._lib.XSendEvent(self._display, self.root, 0, _TO_THE_WINDOW_MANAGER, ctypes.byref(event))
+            self._lib.XSync(self._display, 0)
+            if not sent or lost(self._display):
+                raise X11Error(f"the X server did not send {message}")
 
     def pointer(self) -> tuple[int, int, int] | None:
         """The pointer on the root window (x, y in pixels) and the buttons and modifiers held (X's mask), or None
@@ -309,6 +325,17 @@ class Display:
                 self._display = None
 
 
+@contextmanager
+def opened() -> Iterator[Display]:
+    display = open_display()
+    if display is None:
+        raise X11Error("no X11 display")
+    try:
+        yield display
+    finally:
+        display.close()
+
+
 def open_display(lib=None) -> Display | None:
     """The X display, or None (with the reason logged) where there is none to read."""
     problem = session_problem()
@@ -341,8 +368,17 @@ class _Cookie(ctypes.Structure):  # XGenericEventCookie
                 ("cookie", ctypes.c_uint), ("data", ctypes.c_void_p)]
 
 
-class _Event(ctypes.Union):  # XEvent: 24 longs, of which only the generic event's cookie is read here
-    _fields_ = [("type", ctypes.c_int), ("cookie", _Cookie), ("pad", ctypes.c_long * 24)]
+_CLIENT_MESSAGE = 33
+_TO_THE_WINDOW_MANAGER = 1 << 19 | 1 << 20  # SubstructureNotifyMask and SubstructureRedirectMask
+
+
+class _ClientMessage(ctypes.Structure):  # XClientMessageEvent
+    _fields_ = [("kind", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("message", ctypes.c_ulong), ("format", ctypes.c_int), ("values", ctypes.c_long * 5)]
+
+
+class _Event(ctypes.Union):  # XEvent: 24 longs, of which the generic event's cookie is read and a client message is sent here
+    _fields_ = [("type", ctypes.c_int), ("cookie", _Cookie), ("message", _ClientMessage), ("pad", ctypes.c_long * 24)]
 
 
 class _ValuatorState(ctypes.Structure):  # XIValuatorState

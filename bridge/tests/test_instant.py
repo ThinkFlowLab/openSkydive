@@ -1833,14 +1833,14 @@ async def test_p1_first_follow_up_after_instant_includes_recap_exactly_once():
     assert len(desktop.calls) == 1
     assert done1.fields["summary"] == "已发送快捷键。"
 
-    # 2. First follow-up ("再来一次") -> planner gets recap containing original request & outcome once
+    # 2. First follow-up ("再来三次") -> planner gets recap containing original request & outcome once
     events.clear()
     await session.handle(
         Command(
             "follow_up",
             {
                 "task": "t-zoom",
-                "text": "再来一次",
+                "text": "再来三次",
                 "mode": "act",
                 "previous_request": "放大",
                 "previous_summary": "已发送快捷键。",
@@ -1853,7 +1853,7 @@ async def test_p1_first_follow_up_after_instant_includes_recap_exactly_once():
     first_query = planner.queries[0]
     assert first_query.count("放大") == 1
     assert first_query.count("已发送快捷键。") == 1
-    assert "再来一次" in first_query
+    assert "再来三次" in first_query
 
     # 3. Second follow-up on the same task -> planner already has conversation memory, no duplicate recap
     events.clear()
@@ -2433,31 +2433,11 @@ async def test_instant_window_binding_cache_hits_on_warm_worker_and_invalidates_
     await session.close()
 
 
-def test_mac_front_state_uses_nsworkspace_fast_path_and_falls_back_to_lsappinfo(monkeypatch):
-    """_mac_front_state avoids spawning lsappinfo when NSWorkspace returns frontmost app, and falls back cleanly."""
-    ls_calls = 0
-
-    def fail_lsappinfo(*args: Any, **kwargs: Any) -> str:
-        nonlocal ls_calls
-        ls_calls += 1
-        return '"bundleID"="com.google.Chrome"\n"pid"=4321\n'
-
-    monkeypatch.setattr(instant, "_lsappinfo", fail_lsappinfo)
-
-    # 1. Fast path returns app PID without calling _lsappinfo
-    monkeypatch.setattr(instant, "_mac_nsworkspace_front", lambda: ("app", 1234))
-    assert instant._mac_front_state() == ("app", 1234)
-    assert ls_calls == 0
-
-    # 2. Fast path recognizes own overlay bundle ID without calling _lsappinfo
-    monkeypatch.setattr(instant, "_mac_nsworkspace_front", lambda: ("own", None))
-    assert instant._mac_front_state() == ("own", None)
-    assert ls_calls == 0
-
-    # 3. Fallback to _lsappinfo when NSWorkspace fast path is unavailable (returns None)
-    monkeypatch.setattr(instant, "_mac_nsworkspace_front", lambda: None)
-    assert instant._mac_front_state() == ("app", 4321)
-    assert ls_calls == 2  # lsappinfo front + lsappinfo info
+def test_the_mac_app_in_front_is_asked_for_each_time(monkeypatch):
+    shown = [("0x1", '"CFBundleIdentifier"="com.google.Chrome"\n"pid"=4321\n'), ("0x2", f'"CFBundleIdentifier"="{instant.OWN_BUNDLE_ID}"\n"pid"=5\n'),
+             ("0x3", '"CFBundleIdentifier"="com.apple.TextEdit"\n"pid"=77\n'), ("", "")]
+    monkeypatch.setattr(instant, "_lsappinfo", lambda what, *_: shown[0][0] if what == "front" else shown.pop(0)[1])
+    assert [instant._mac_front_state() for _ in range(4)] == [("app", 4321), ("own", None), ("app", 77), ("unknown", None)]
 
 
 @pytest.mark.asyncio

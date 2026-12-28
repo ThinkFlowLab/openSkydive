@@ -186,7 +186,9 @@ The fingerprint covers the model, tools and schemas, tool choice, streaming flag
 prompt and ordered messages. Message IDs, tool call IDs and message timestamps are omitted.
 UTC timestamps ending in Z and temporary /tmp/qa-demo-*/ directory names in messages are
 normalized, as are the 32 random hex digits in Linux driver application selectors in tool results
-and image captions, and a held drag's `gestureId`, `remainingMs` and `sampledAtUptimeMs` there. A recorded browser selector uses a placeholder. Replay resolves it only
+and image captions, and a held drag's `gestureId`, `remainingMs` and `sampledAtUptimeMs` there. The driver
+numbers a picture by its count of calls, which depends on the machine's speed, so pictures are numbered by first
+appearance in the request. A recorded browser selector uses a placeholder. Replay resolves it only
 when the driver's window headers identify a single Chrome for Testing instance. The caller's
 tool name, code, target and arguments still matter. Inline images contribute their position
 and pixel dimensions only. A picture of one colour, such as a black window, stops the replay and discards the recording. A changed
@@ -307,7 +309,7 @@ does not import it). The items, pages, seeds, time limits, judging and report ar
 | Desk checks | browser windows open, processes from CIM, idle time from `GetLastInputInfo` | this user's processes from `ps`, idle time from XScreenSaver |
 | Front app | recorded, not brought back | recorded (`xprop`), not brought back |
 | Load | CPU % and the busiest processes, and whether a CI job (`runner.worker`) is running | load average and the busiest processes |
-| `calc` control | Calculator; display "Display is N" in its tree | gnome-calculator, moved to the screen origin (the driver reads a GTK4 window's tree only there); display = the entry's value, "" when cleared |
+| `calc` control | Calculator reports “Display is N”. Classic Windows Calculator (`win32calc`) reports the value under “Result”. | gnome-calculator, moved to the screen origin (the driver reads a GTK4 window's tree only there); display = the entry's value, "" when cleared |
 | `jiuwen+local` | torch on the CPU | torch |
 
 Pass `--bridge-python` (on Windows the venv's python is `Scripts\python.exe`) and set `PYTHONUTF8=1` on Windows.

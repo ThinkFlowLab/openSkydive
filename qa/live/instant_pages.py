@@ -5,6 +5,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -40,7 +41,12 @@ CONTROLS = """<style>#held > * {position:fixed;left:40px;font-size:20px} #held >
 const held = document.getElementById('held'), area = held.querySelector('.area'), named = title => held.querySelector(`[title="${title}"]`);
 const lists = held.querySelectorAll('select');
 const strip = area.nextElementSibling;
+const background = document.body.style.backgroundImage;
 function give(title) {
+  const wide = title.startsWith('wide ');
+  document.body.style.width = wide ? '6000px' : '';
+  document.body.style.backgroundImage = wide ? 'repeating-linear-gradient(90deg, #fff 0 59px, #9cf 59px 137px)' : background;
+  title = title.replace(/^wide /, '');
   strip.hidden = !title.endsWith('beside a strip');
   area.hidden = strip.hidden && title !== area.title;
   area.style.right = strip.hidden ? '' : '56px';
@@ -50,7 +56,8 @@ function give(title) {
   lists.forEach(list => list.selectedIndex = 5);
   named('number').value = named('slider').value = 50;
   named('radio').checked = true;
-  (area.hidden ? document.documentElement : area).scrollTop = 1500;
+  if (area.hidden) window.scrollTo({left: wide ? 1500 : 0, top: 1500, behavior: 'instant'});
+  else area.scrollTop = 1500;
   document.activeElement.blur();
   const page = ['page', 'a very long page', 'the page beside a strip', 'a page to write in'].includes(title);
   named('number').style.left = title === 'number at right' ? 'calc(100%% - 150px)' : '50%%';
@@ -65,12 +72,26 @@ function values() {
 }
 </script>""" % (_OPTIONS, _OPTIONS)
 LINES = "".join(f'<p style="padding:0 40px;color:#0006">{number}</p>' for number in range(1, 30))
+NAMED = """<style>button, input, label, a {font: 24px sans-serif; margin: 0 8px}</style><div style="padding:0 32px;font:24px sans-serif">
+<button>Count up</button><button>Delete draft</button><button>Twin</button><button>Twin</button><button disabled>Locked</button>
+<a href="#here">More news</a></div><div style="padding:20px 32px;font:24px sans-serif">
+<label><input type="checkbox">Rush order</label><label><input type="checkbox" checked>Gift wrap</label>
+<input type="password" aria-label="Secret code" size="8"></div>
+<style>[data-far] {position:absolute;left:32px;margin:0;font:24px sans-serif}</style>
+<h2 data-far style="top:3600px">Delivery dates</h2><p data-far style="top:2400px">运费说明</p>
+<div style="position:absolute;top:3000px;height:0;overflow:hidden"><p>Folded words</p></div>
+<script>window.pressed = []; document.addEventListener('click', event => {
+  const el = event.target;
+  if (el.matches('button, a, [type=password], [type=checkbox]')) pressed.push(el.labels?.[0]?.textContent || el.textContent || el.ariaLabel) })</script>"""
 COLOURS = {"Before": "#d8b4fe", "One": "#93c5fd", "Two": "#86efac", "Three": "#fcd34d", "Other": "#d1d5db"}
 LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: document.title, width: innerWidth,
  view: innerHeight, values: typeof values === 'function' ? values() : '',
- scroll: Math.round(typeof area === 'undefined' || area.hidden ? scrollY : area.scrollTop),
+ side: Math.round(scrollX), scroll: Math.round(typeof area === 'undefined' || area.hidden ? scrollY : area.scrollTop),
  bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
  loaded: performance.timeOrigin, ready: document.readyState === 'complete', focused: document.hasFocus(),
+ active: !window.pressed ? '' : document.activeElement.ariaLabel || document.activeElement.labels?.[0]?.textContent || document.activeElement.tagName,
+ texts: [...document.querySelectorAll('[data-far]')].filter(el => { const at = el.getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight }).map(el => el.textContent),
+ pressed: window.pressed || [], ticked: [...document.querySelectorAll('label input:checked')].map(el => el.parentElement.textContent),
  text: (document.querySelector('textarea') || {value: ''}).value})"""
 Found = TypeVar("Found")
 OPENS_WITHIN_S = 25.0
@@ -81,8 +102,9 @@ FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engin
 
 
 def page(name: str) -> str:
+    controls = NAMED if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true" else CONTROLS
     return PAGE.format(name=name, colour=COLOURS[name], field=FIELD if name == "Three" else "",
-                       controls=CONTROLS if name == "Two" else "", lines=LINES)
+                       controls=controls if name == "Two" else "", lines=LINES)
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
@@ -145,7 +167,8 @@ def window_in(looks: list[dict], others: set[int]) -> Window | None:
         return None
     look = front[0]
     tab = Tab(look["title"], look["width"], look["scroll"], look["bottom"], look["loaded"], look["text"], look["focused"],
-              look["values"], look["view"])
+              look["values"], look["view"], tuple(look["pressed"]), tuple(look["ticked"]), look["side"],
+              look["active"], tuple(look["texts"]))
     return Window(tuple(sorted(look["id"] for look in mine)), tab)
 
 
@@ -167,7 +190,13 @@ def port_in(profile: Path) -> int | None:
 
 
 def _test_browser() -> str:
-    if os.environ.get("OPENSKYDIVE_TEST_BROWSER") != "edge":
+    name = os.environ.get("OPENSKYDIVE_TEST_BROWSER")
+    if name == "brave":
+        brave = shutil.which("brave-browser")
+        if not brave:
+            raise FileNotFoundError("brave-browser")
+        return brave
+    if name != "edge":
         return _find_chrome()
     edge = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
     if not edge.is_file():
@@ -224,6 +253,24 @@ class Browser:
     def _open(self, *rest: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen([*self._chrome, *rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def addresses(self) -> dict[str, str]:
+        return {page["id"]: page["url"] for page in self._devtools.targets()}
+
+    def open_address(self, address: str) -> bool:
+        self._open(address)
+        return True
+
+    def wait_for_site(self, correct: Callable[[dict[str, str]], bool]) -> dict[str, str]:
+        def snapshot() -> dict[str, str]:
+            pages = self.addresses()
+            return pages if correct(pages) else {}
+
+        try:
+            return self._until(snapshot, "Chrome did not show the requested address in a new tab")
+        except SystemExit as error:
+            pages = self.addresses()
+            raise SystemExit(f"{error}. Chrome has {len(pages)} pages: {pages}") from error
+
     def window(self) -> Window:
         return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")
 
@@ -234,9 +281,17 @@ class Browser:
         owners = result.stdout.splitlines()
         return len(owners) == 1 and re.match(re.escape(title) + r"(?: and [0-9]+ more pages?)? - ", owners[0]) is not None
 
+    def shown_id(self) -> str:
+        return next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+
     def _page_shown(self) -> dict:
-        front_id = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+        front_id = self.shown_id()
         return next(target for target in self._devtools.targets() if target["id"] == front_id)
+
+    def media_probe(self, expression: str) -> object:
+        result = self._devtools.ask(self._page_shown(), "Runtime.evaluate",
+                                    {"expression": expression, "returnByValue": True, "awaitPromise": True})
+        return result["result"]["value"]
 
     def give_the_keyboard(self, control: str) -> None:
         """Puts the page Two back as it was, away from its top, with this control in use."""

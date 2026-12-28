@@ -47,6 +47,13 @@ permissions() { # <on|off> <when>
 }
 
 mkdir "$work/image"
+if [ "$1" = --install-only ]; then
+  [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || fail "Release tests require a GitHub-hosted Mac"
+  install_app "$2"
+  grant
+  permissions on "installed release"
+  exit 0
+fi
 for name in kept other; do
   "$ROOT/scripts/throwaway-mac-certificate.sh" "$work/$name.p12" >"$work/$name.sha1"
 done

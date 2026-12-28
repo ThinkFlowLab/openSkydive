@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from tests import live_path  # noqa: F401 - makes qa/live importable
-from instant_commands import STEPS, Step, Tab, Window, nothing, scrolls_a_page, shows
+from instant_commands import SIDEWAYS, STEPS, Step, Tab, Window, nothing, scrolls_a_page, shows
 import instant_live
 from instant_live import Clock, Film, Session, ending_in, lines_for, reply_to, say_all, told, warm_up
 
@@ -346,3 +346,16 @@ def test_calendar_reply_uses_the_minute_of_the_command(monkeypatch: pytest.Monke
     trial.model.requests.append("previous request")
     step = next(s for s in STEPS if s.words == "what time is it in Tokyo?")
     assert (not trial.say(step)["faults"]) == valid
+
+
+@pytest.mark.parametrize("final,valid", [(210, True), (0, False)])
+def test_horizontal_scroll_grades_the_settled_position(final: int, valid: bool) -> None:
+    def at(offset: int) -> Window:
+        return Window(("a", "b"), Tab("Two", scroll=1500, side=offset, view=600))
+
+    time = Time()
+    browser = FakeBrowser(at(0), at(0), *([at(90)] * 14), at(final))
+    row = session(time, FakeBridge(time, [DONE]), browser).say(SIDEWAYS[-1])
+    assert (not row["faults"]) == valid
+    assert row["front"]["side"] == final
+    assert time.at == 103.375

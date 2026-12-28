@@ -274,7 +274,7 @@ place.
   </tr>
   <tr>
     <td>Press ⌥Space and type the task. The screen edge is blue while the agent works and amber while it waits for you.</td>
-    <td>Before it pays, sends or deletes, the agent asks and waits for your answer.</td>
+    <td>In Safe mode, the agent asks before it pays, sends or deletes, and waits for your answer.</td>
   </tr>
   <tr>
     <th>Touch the mouse to pause</th>
@@ -393,7 +393,7 @@ much the agent may do.
 | Models | Any: OpenRouter, Anthropic, OpenAI, a ChatGPT plan, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
 | Source code | Open. You can read it, change it and fork it. | Closed |
 | What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](docs/private-mode.md). With Cloud voice on, the voice provider gets your speech. | Live video of your screen and audio from your microphone in voice mode |
-| Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
+| Before risky steps | In Normal mode, the default, it runs commands directly and tries to ask only before deleting for good, paying when you did not say how much and to whom, typing a password, or, on Windows, pressing a shortcut on your keyboard. In Safe mode it also tries to ask before sending, deleting, paying or running a command that is not harmless. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
 Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgpt.com/docs/features/skydive),
 [Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) and
@@ -409,9 +409,11 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   session hears you and acts (**Streaming**, experimental).
 - **[Four modes](docs/using.md#modes).** Act does the task with the app in front. Background does it without bringing
   the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
-- **Asks before risky steps.** Before sending, deleting or paying, the agent tries to ask and waits for you. It misses
-  some. For a hard guarantee, turn on *Ask before every click or keystroke*. Input to a terminal or a similar app is
-  always asked about, except a terminal in a web page or a remote desktop, and a script opened by double-clicking it.
+- **Normal and Safe mode.** [Normal mode](docs/using.md#normal-and-safe-mode), the default, does what you asked without
+  asking again, and that includes running commands in a terminal. It tries to ask only before deleting for good,
+  paying when you did not say how much and to whom, typing a password, or, on Windows, pressing a shortcut on your keyboard. In Safe mode the agent also tries to ask before sending, deleting,
+  paying or running a command, and waits for you. Both miss some. For a hard guarantee, turn on *Ask before every click
+  or keystroke*.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. In Act mode, touching the mouse or keyboard pauses it, unless you turn
   that off. While the agent is clicking or typing, a brief touch may not count: keep moving the mouse for about half a
@@ -543,6 +545,7 @@ fully on the Mac.
   becomes text on your computer and the text goes to the chat server you chose, not the sound. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
   Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
   checkout, sends the microphone's sound all the time it is connected.
+- [Weather forecasts](docs/privacy.md#optional-weather-forecasts) are off by default. If you opt in, Act mode sends MET Norway the approximate coordinates of the city you ask about.
 - **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what
   is on your screen. An agent that drives also gets the screenshots and text its steps return.
   Whatever they get also goes to their own model provider.
@@ -598,8 +601,8 @@ Yes. Pick **Demo** in Settings → Models, or in the setup window. It plays a sc
 
 ### Will it click something I did not want?
 
-It can make mistakes. The agent tries to ask before sending, deleting or paying, and that check misses some
-risky steps. For a hard guarantee, turn on *Ask before every click or keystroke*. Dry run shows each step and
+It can make mistakes. In Normal mode, the default, it does what you asked without asking again, and runs commands directly. In Safe mode (Settings →
+Privacy and safety) it tries to ask before sending, deleting or paying, and that check misses some risky steps. For a hard guarantee, turn on *Ask before every click or keystroke*. Dry run shows each step and
 clicks nothing, and **Esc Esc** stops a task at any time. See [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
 
 ### Which language does it answer in?
@@ -660,7 +663,7 @@ from [CITATION.cff](CITATION.cff).
              Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.3.3},
+  version = {0.3.4},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

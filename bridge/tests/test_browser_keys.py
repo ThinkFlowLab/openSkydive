@@ -42,7 +42,19 @@ class World:
         self.text, self.selected = {"A": "start", "B": "start"}, {"A": False, "B": False}
         self.front, self.used_last, self.key_down, self.shown, self.at = "", "", False, [], 0.0
         self.restores = self.marks = True
-        self.desk = Desk(browser, self, self.board, self.show, self.held, Clock(lambda: self.at, self.sleep))
+        self.approved = False
+        self.desk = Desk(browser, self, self.board, self.show, self.held, Clock(lambda: self.at, self.sleep), self.approve)
+
+    @contextmanager
+    def approve(self):
+        self.approved = True
+        try:
+            yield
+        finally:
+            self.approved = False
+
+    def close(self):
+        self.board.closed = True
 
     def sleep(self, seconds: float) -> None:
         self.at += seconds
@@ -115,6 +127,8 @@ class World:
 
 def fixed(world: World, what: str) -> str | None:
     """What the patched driver does."""
+    if what == "ctrl+a" and (not world.approved or world.front != "A"):
+        return None
     if world.key_down and what in ("ctrl+a", "zz") or world.front == "B":
         return None
     return None if world.browser == "firefox" and world.used_last == "B" else "A"
@@ -129,7 +143,7 @@ def test_a_driver_that_keeps_to_the_window_passes_everywhere(browser, capsys):
     assert try_all(world.desk) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == f"PASS {browser}, ctrl+a for A, A in front: 1 of 1" and lines[3] == f"PASS {browser}, paste for A, A in front: 20 of 20"
-    assert len(lines) == (26 if browser == "firefox" else 25) and all(line.startswith("PASS") for line in lines)
+    assert len(lines) == (27 if browser == "firefox" else 26) and all(line.startswith("PASS") for line in lines)
 
 
 def test_paste_trials_detect_a_lost_read_only_when_the_clipboard_started_empty() -> None:
@@ -294,6 +308,7 @@ def test_the_script_opens_each_browser_and_closes_it_again(monkeypatch, tmp_path
     monkeypatch.setattr(browser_keys, "try_all", lambda desk: failed if (desk.show, desk.clipboard) == ("show", "clipboard") else 99)
     monkeypatch.setattr(browser_keys.sys, "argv", ["x", "chrome", "firefox"])
     assert browser_keys.main() == code
+    assert all(world.board.closed for world in worlds)
     assert killed == ["e", "A", "B"] * 2 and capsys.readouterr().out == f"{failed * 2} went wrong\n"
 
 
@@ -312,3 +327,55 @@ def test_paste_is_checked_at_the_previous_selection(before: str, after: str, acc
     observations = iter([before, after])
     world.desk.fields = lambda: {"A": next(observations)}
     assert try_act(world.desk, FRONT, "paste", THEIRS) == ([] if accepted else [f"the text is not there: {after!r}"])
+
+
+def test_a_plain_letter_fails_the_approved_shortcut_trial():
+    world = World(fixed)
+    world._key = lambda key, window: world._put(window, "a")
+    assert try_act(world.desk, FRONT, "ctrl+a", THEIRS)
+    assert not world.approved
+
+
+def test_a_shortcut_without_permission_must_be_refused():
+    world = World(lambda world, what: "A")
+    assert browser_keys.try_unapproved(world.desk, FRONT)
+
+
+def test_permission_expires_even_when_the_browser_trial_fails(monkeypatch):
+    received = []
+    calls = SimpleNamespace(run_started=received.append, run_ended=lambda: received.append("end"))
+    monkeypatch.setitem(sys.modules, "computer_use.session.real_keys", calls)
+    monkeypatch.setattr(browser_keys, "shortcut_window", lambda: ("chrome", "42:31"))
+    with pytest.raises(RuntimeError, match="interrupted"), browser_keys.approve_selection():
+        raise RuntimeError("interrupted")
+    assert received == [{"chord": "ctrl+a", "window": "42:31"}, "end"]
+
+
+def test_permission_trial_requires_refusal_and_an_unchanged_field():
+    world = World(fixed)
+    world._key = lambda key, window: "dispatched"
+    [(count, trial)] = [(times, check) for title, times, check in trials("chrome") if title == "Ctrl+A without permission"]
+    assert count == 1 and trial(world.desk)
+
+
+def test_permission_trial_closes_both_windows_when_driver_shutdown_fails(monkeypatch, tmp_path):
+    killed = []
+    world = World(fixed)
+
+    def opened(command):
+        return SimpleNamespace(kill=lambda: killed.append(command[-1]))
+
+    def failed():
+        raise OSError("driver unavailable")
+
+    monkeypatch.setattr(world, "close", failed)
+    monkeypatch.setitem(sys.modules, "computer_use", SimpleNamespace(Computer=lambda: world))
+    monkeypatch.setattr(browser_keys, "WindowsShow", lambda: world.show)
+    monkeypatch.setattr(browser_keys, "of_windows", lambda: world.board)
+    monkeypatch.setattr(browser_keys, "commands", lambda browser, folder: (["A"], ["B"]))
+    monkeypatch.setattr(browser_keys.tempfile, "mkdtemp", lambda prefix: str(tmp_path))
+    monkeypatch.setattr(subprocess, "Popen", opened)
+    monkeypatch.setattr(browser_keys, "try_all", lambda desk: 0)
+    with pytest.raises(OSError, match="driver unavailable"):
+        browser_keys.run("chrome")
+    assert killed == ["notepad.exe", "A", "B"]

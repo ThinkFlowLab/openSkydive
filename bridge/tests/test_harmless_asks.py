@@ -100,7 +100,7 @@ async def test_the_same_step_after_the_apps_were_listed_is_not_asked_about():
 
 
 async def test_a_terminal_by_its_number_is_asked_about():
-    run = Run(confirm=False)
+    run = Run(confirm=True)
     await run.list_apps()
     assert await run.asked(TYPE.format(4)) == 1
 
@@ -161,7 +161,7 @@ async def test_a_slow_first_check_goes_on_and_the_next_step_has_its_answer(monke
         time.sleep(0.3 if reads == [0] else 0)
         together.pop()
         return ORDINARY
-    run, code = Run(slow, confirm=False), 'computer.app("Windows Terminal").type_text("ls")'
+    run, code = Run(slow, confirm=True), 'computer.app("Windows Terminal").type_text("ls")'
     assert await run.step("Go on", code) == authorizer.APPS_NOT_READ
     assert await run.asked(code) == 1 and reads == [0, 1]
 
@@ -179,7 +179,7 @@ async def test_a_terminal_is_asked_about_or_left_alone_when_the_check_takes_too_
     def slow():
         time.sleep(0.3)
         return ORDINARY
-    run = Run(slow, confirm=False)
+    run = Run(slow, confirm=True)
     why = await run.step("Go on", 'computer.app("Windows Terminal").type_text("ls\\n")')
     assert run.questions or why is not None
 
@@ -197,7 +197,7 @@ def test_a_shortcut_that_sends_deletes_or_closes_is(chord):
 
 
 async def test_an_everyday_shortcut_in_a_terminal_is_asked_about():
-    assert await Run(confirm=False).asked('computer.app("Windows Terminal").press_key("ctrl+c")') == 1
+    assert await Run(confirm=True).asked('computer.app("Windows Terminal").press_key("ctrl+c")') == 1
 
 
 # --- a dialog's OK ---------------------------------------------------------------------------------------------------

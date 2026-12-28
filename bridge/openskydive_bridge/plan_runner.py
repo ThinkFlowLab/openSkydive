@@ -163,8 +163,9 @@ class Desktop(Protocol):
     # Optional, off without it: ``quick_clicks``, what a click says so that the driver does less after it
     # (driver_options.plan_quick_clicks; PlanRun._unseen and _quick say which clicks).
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
-    # quick: the code is such a click, written by the plan (passed only then).
-    async def act(self, title: str, code: str, *, risky: bool = False,
+    # harmless: the model said that it is not (passed only then).
+    # quick marks a plan-generated click or final checked window key.
+    async def act(self, title: str, code: str, *, risky: bool = False, harmless: bool = False,
                   ready: Callable[[], Awaitable[None]] | None = None, quick: bool = False) -> Reply | str | Held:
         """Ask the bridge, then (only on a yes, not paused or steered meanwhile) await ``ready`` and run it."""
         ...
@@ -267,6 +268,15 @@ TEXT_NOT_SHOWN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. Dispatch
 # (scripts/computer-use-patches/0033).
 TEXT_INTERPRETED = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. The original window's input queue accepted "
                               r"the characters\.", re.M)
+# What it says when the field a text went to looks the same afterwards, or cannot be read
+# (scripts/computer-use-patches/0092). A field may refuse characters or answer late, so this is told, not a failure.
+TEXT_UNCERTAIN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. [^\n]*?(No change was seen in the field|"
+                            r"Whether the field took the text cannot be told)\b", re.M)
+
+
+# A step that nothing looked at after it: its input went out, and whether it did anything is not known. Not "ok",
+# which a model reads as done (a field was called filled in that had stayed empty).
+NOT_VERIFIED = "sent, not verified"
 
 
 class _Stop(Exception):
@@ -447,6 +457,7 @@ class PlanRun:
 
     async def _ran_all(self, plan: Plan, lines: list[str], records: list[dict]) -> Outcome:
         last = plan.steps[-1]
+        unchecked = any(_unverified(step) for step in plan.steps)
         if plan.cut:
             return Outcome(await self._report(plan.app, lines, plan.cut), records=records)
         proven = plan.done and last.expect.kind == "tree_text" and not self._input_only and not self._unproven
@@ -454,7 +465,7 @@ class PlanRun:
         # that tree, and the task does not end on what may have been a press of something else.
         if proven and await self._pressed_changed(plan.app, self._tree) is None:
             text = "\n".join(lines) + (
-                "\nAll steps ran and the last check held. The task is done." if self._other_words else
+                "\nAll steps ran and the last check held. The task is done." if self._other_words or unchecked else
                 "\nAll steps ran and their checks held. The task is done.")
             return Outcome(text, finished=True, summary=plan.summary, complete=True, records=records)
         note = "" if not plan.done else " `done` was not used: only a tree_text check on the last step proves it."
@@ -466,8 +477,11 @@ class PlanRun:
         elif plan.done and last.expect.kind == "tree_text":
             note = (f" `done` was not used: {last.expect.text!r} may be what this plan typed or pressed itself, "
                     "shown back, not the result. Look at the app below and decide whether the task is done.")
-        held = "All steps ran and their checks held." if not self._other_words else (
-            "All steps ran. Where a line says so, the input arrived but the step's check did not hold.")
+        held = "All steps ran and their checks held." if not self._other_words and not unchecked else "All steps ran."
+        if self._other_words:
+            held += " Where a line says so, the input arrived but the step's check did not hold."
+        if unchecked:
+            held += " The ones not verified had no check: see what they did in the app below."
         text = await self._report(plan.app, lines, held + note)
         return Outcome(text, complete=not self._found, records=records)
 
@@ -581,6 +595,15 @@ class PlanRun:
                 option = getattr(self._desktop, "quick_clicks", "")
                 if option == driver_options.REPORTED:
                     unseen = quick  # it answers early but does not wait: a click that is waited for keeps the whole read
+                # The last key has no following action. Its screen-change check reads the window
+                # itself, so the driver's additional picture would be discarded by ToolkitDesktop.
+                fast_key = (getattr(self._desktop, "fast_keys", False) and len(self._rest) == 1
+                            and step.kind == "key" and step.window is not None
+                            and step.expect.kind == "screen_change"
+                            and (step.text or "").lower() in ("ctrl+s", "return", "enter"))
+                if fast_key:
+                    option = driver_options.UNSEEN
+                    unseen = True
                 record.pop("quick", None)  # from an attempt that a pause held back
                 if quick:
                     record["quick"] = True
@@ -661,12 +684,16 @@ class PlanRun:
             if shown is not None:
                 self._was_shown.setdefault(shown[0], set()).update(shown[1])
         record.update(check_ms=round((self._clock() - started) * 1000, 1), result="ok" if held else "check failed")
+        if step.kind == "type" and (not held or step.expect.kind == "none"):
+            if uncertain := TEXT_UNCERTAIN.search(reply.text):
+                detail += f"; {uncertain[1][0].lower()}{uncertain[1][1:]}"
         if not held:
             if (step.kind == "click" and step.element is not None and step.expect.kind == "tree_text"
                     and before and self._tree and await aside(_changed, before, self._tree)):
                 self._state.failed_click = (hash((app, step.element, await aside(_body, self._tree))), hash(step.expect))
             raise _Stop(f"ran, but the check failed: {detail}{step.corrected}")
-        return f"ok: {detail}{step.corrected} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
+        said = detail if _unverified(step) else f"ok: {detail}"
+        return f"{said}{step.corrected} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
 
     async def _within_budget(self, call: Awaitable):
         """The call, unless the plan's time runs out first (TimeoutError); a call that times out on its
@@ -768,7 +795,7 @@ class PlanRun:
         if step.kind == "key" and step.text and unreadable_chord(step.text):
             # The user is asked about keys this cannot read: the question shows them, as they will be sent.
             title = f"{title}: press {step.text!r} as written"
-        options: dict = {"risky": True} if risky else {}
+        options: dict = {"risky": True} if risky else {"harmless": True} if step.harmless else {}
         if ready is not None:
             options["ready"] = ready
         if quick:
@@ -1108,7 +1135,7 @@ class PlanRun:
     async def _check(self, app: Selector, step: Step, reply: Reply) -> tuple[bool, str]:
         expect = step.expect
         if expect.kind == "none":
-            return True, "nothing to check"
+            return True, "waited" if step.kind == "wait" else NOT_VERIFIED
         before = self._tree
         deadline = self._clock() + self._timeouts[expect.kind]
         other, since = None, 0.0  # what the step's field holds instead of the input, and since when
@@ -1392,6 +1419,11 @@ def _held_text(step: Step, before: str | None, after: str) -> str | None:
     if rest is None or without_own_number(text, step.element, element_label(before, step.element)) is not None:
         return None
     return rest if _shows_new(rest, before, after) else None
+
+
+def _unverified(step: Step) -> bool:
+    """Whether the step sends input and nothing looks at what it did. A wait sends nothing."""
+    return step.expect.kind == "none" and step.kind != "wait"
 
 
 def _declared(step: Step, now: list[str], risky: bool) -> bool:

@@ -225,7 +225,7 @@ class _Steps:
         same = found.window is not None and found.window == field.window
         title = Message("undo.title", field=name) if same or found.window is None else Message(
             "undo.question", field=name, window=_cut(found.window))
-        return await self._run(title, code, self.on_event, always_ask=not same)
+        return await self._run(title, code, self.on_event, always_ask=not same, as_said=True)
 
     async def _after(self, field: Field, number: int, mark: str) -> Ending:
         """What the typing came to, by the field's own text."""

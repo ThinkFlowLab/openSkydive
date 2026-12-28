@@ -594,6 +594,25 @@ async def test_a_window_not_looked_for_is_for_the_tasks_model_and_never_said_to_
     await app.session.close()
 
 
+@pytest.mark.parametrize("safe", [False, True], ids=["normal", "safe"])
+@pytest.mark.parametrize("state", ["running", "paused", "idle"])
+async def test_neither_mode_asks_about_the_window_you_order_closed(safe, state):
+    app = await app_with(desk := Desk(), "idle")
+    app.session._confirm = safe
+    if state != "idle":
+        await app.send("start", task="t1", text="Export this report", mode="act")
+    if state == "paused":
+        await app.send("pause", task="t1")
+    if step := app.session._authorize:
+        assert step._gate.safe_mode == safe
+        words = list(step.ask_first._said)
+    await says(app)
+    assert desk.closes == 1 and not app.of("confirm") and app.session._open_question() is None
+    if step:  # what the task's model is told of it is not the user's own word for any step
+        assert step.ask_first._said == words
+    await app.session.close()
+
+
 @pytest.mark.parametrize("how", ["guide", "dry", "confirm_all", "one_app"])
 async def test_where_the_gate_would_not_let_it_nothing_is_closed(how):
     app = await app_with(desk := Desk(), mode=how if how in ("guide", "dry") else "act")
@@ -718,3 +737,32 @@ async def test_file_explorer_is_told_by_its_name_and_not_its_program_s(said, tol
     say = event.fields["text"].say  # so the bar shows it in the interface's language
     assert say["values"]["name"]["code"] == "voiceSaid.fileExplorer"
     await app.session.close()
+
+
+@pytest.mark.parametrize("safe", [False, True])
+async def test_an_independent_voice_close_does_not_renew_a_task_close(safe: bool) -> None:
+    app = await app_with(desk := Desk(), "idle")
+    app.session._confirm = safe
+    code = 'computer.app("Notes").close_window(0)'
+    try:
+        await app.send("start", task="t1", text="Close Notes", mode="act")
+        step = app.session._authorize
+        assert await step("Close Notes", code) is None
+        step.step_ended("tool_result", {"result": ""})
+        assert await step.asks("Close Notes", code)
+        await says(app)
+        assert desk.closes == 1
+        assert await step.asks("Close Notes", code)
+        blocked = asyncio.create_task(step("Close Notes", code))
+        await until(lambda: app.of("confirm") or blocked.done())
+        assert not blocked.done()
+        question = app.of("confirm")[-1]
+        await app.send("answer", task="t1", id=question.fields["id"], allow=False)
+        assert await blocked is not None
+        await app.send("follow_up", task="t1", text="Close Notes")
+        assert app.of("steer")[-1].fields["state"] == "taken"
+        assert await asyncio.wait_for(step("Close Notes", code), 1) is None
+        step.step_ended("tool_result", {"result": ""})
+        assert await step.asks("Close Notes", code)
+    finally:
+        await app.session.close()

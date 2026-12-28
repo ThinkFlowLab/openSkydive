@@ -301,8 +301,8 @@ Limits for both modes: `max_seconds` (default 30, at most 120) and `max_clicks` 
 ### The two modes
 
 **Control mode (A): one control, in one place.** `watch_and_click(app, target)`. It looks once (the
-window's picture with its text, and the model) and asks you about that control every time it starts,
-even with confirmations off, saying what text is under the point. After your yes it takes the control
+window's picture with its text, and the model) and, in [Safe mode](using.md#normal-and-safe-mode), asks you about that
+control every time it starts, saying what text is under the point. After your yes, or at once in Normal mode, it takes the control
 from a new look, and before every click the control must still be the same: in the same place in the
 window, with the same text, the same text beside it, mostly the same window text (numbers aside, so a
 counter may count), and the same look. If anything differs it stops and says what. It does not follow
@@ -312,8 +312,8 @@ answers is read again (twice in a row, and it stops).
 **Area mode (B): an area you agree to.** `watch_and_click(app, target, region=[x0, y0, x1, y1])`, for a
 target with no text that shows somewhere new each time (a game's lit cell). The area is in the window
 picture's pixels: at least 112 px each way, at most 60% of the window and 90% of its width or height,
-clear of the window's own close, minimize and zoom buttons. It asks you every time it starts, even
-with confirmations off, with a picture of the area (outlined) and the first target (ringed, zoomed
+clear of the window's own close, minimize and zoom buttons. In Safe mode it asks you every time
+it starts, with a picture of the area (outlined) and the first target (ringed, zoomed
 when small), the text inside the area, and how to stop. Then it clicks, again and again, blocks like
 the first one it found there: the same colour, about the same size, no text on them. Clicks are at
 least 0.1 s apart, and none is sent more than 0.6 s after its picture was asked for.
@@ -346,7 +346,8 @@ When it stops for your mouse or keyboard, the run pauses, as for any step.
 These hold whatever the model answers, because the bridge checks each click itself, reading the app,
 the window and the point from the click's own code:
 
-- **Asked every time it starts**, even with confirmations off. Nothing is read for a click Private mode
+- **Asked every time it starts, in Safe mode.** In Normal mode your request is the agreement, with the same limits and
+  the same checks before each click. Nothing is read for a click Private mode
   would refuse. The area mode's question is never asked without its picture, and the overlay offers
   Allow only once it has shown the whole picture (when the question is taller than the panel, the panel
   says which way to scroll and offers "Show the rest", which only scrolls, up or down, towards the part

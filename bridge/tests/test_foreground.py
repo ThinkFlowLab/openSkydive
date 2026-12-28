@@ -379,3 +379,29 @@ def test_nothing_tells_on_wayland_without_the_apps_process_or_on_a_mac(monkeypat
     monkeypatch.setattr(foreground, "front_reader", lambda system: lambda: 4242)
     assert foreground.bar_in_front_reader(lambda: None, "linux") is None
     assert foreground.bar_in_front_reader(lambda: 4242, "darwin") is None
+
+
+@pytest.mark.parametrize("name,window,expected", [
+    ("chrome", 0x1A2B, ("chrome", "4242:6699")), ("chrome", 12, None), ("openSkydive", 0x1A2B, None),
+    ("", 0x1A2B, None), ("chrome", 0, None)])
+def test_shortcut_reads_the_same_window_before_and_after_the_executable_name(monkeypatch, name, window, expected):
+    user = User32(pids={0x1A2B: 4242, 12: 4242})
+
+    def program(show, handle):
+        assert handle == 0x1A2B
+        user.window = window
+        return name
+
+    monkeypatch.setattr(foreground, "_user32", lambda: user)
+    monkeypatch.setattr(foreground, "_kernel32", object)
+    monkeypatch.setattr(foreground, "_declare_show", lambda user, kernel: None)
+    monkeypatch.setattr(foreground.WindowsShow, "_program", program)
+    assert foreground.shortcut_window() == expected
+
+
+@pytest.mark.parametrize("library", ["_user32", "_kernel32"])
+def test_shortcut_reads_nothing_without_both_windows_libraries(monkeypatch, library):
+    monkeypatch.setattr(foreground, "_user32", object)
+    monkeypatch.setattr(foreground, "_kernel32", object)
+    monkeypatch.setattr(foreground, library, lambda: None)
+    assert foreground.shortcut_window() is None

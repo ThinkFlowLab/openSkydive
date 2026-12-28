@@ -26,3 +26,13 @@ it("shows all of a sentence in English when this page does not know a part of it
 it("names a transfer that may be of a file or of money by a word for both", () => {
   expect((textIn("zh-CN").bridge as { allow: { transfer: string } }).allow.transfer).toBe("转移");
 });
+
+it("shows folder names in the interface language", () => {
+  const values = { folder: { code: "folder.home-folder", values: {} } };
+  const title = { code: "step.openFolder", values };
+  const done = { code: "done.folderOpened", values };
+  expect(bridgeWords(title, "zh-CN")).toBe("打开个人文件夹");
+  expect(bridgeWords(done, "zh-CN")).toBe("正在打开个人文件夹。");
+  expect(bridgeWords(title, "en")).toBe("Open “Home”");
+  expect(bridgeWords(done, "en")).toBe("Opening “Home”.");
+});

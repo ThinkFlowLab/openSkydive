@@ -53,11 +53,6 @@ def _slower(before: Sequence[Run], after: Sequence[Run]) -> frozenset[Reason]:
     return frozenset(found)
 
 
-def failed(first: frozenset[Reason], second: frozenset[Reason]) -> frozenset[Reason]:
-    """What was worse in both rounds."""
-    return first & second
-
-
 def _median_s(runs: Sequence[Run]) -> float:
     return statistics.median(run.wall_s for run in runs)
 

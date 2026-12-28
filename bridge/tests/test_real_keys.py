@@ -90,14 +90,14 @@ class Yes:
         return self.front
 
 
-@pytest.mark.parametrize("front", (True, False))
+@pytest.mark.parametrize("front", (True, False, {"chord": "ctrl+w", "window": "17:33"}))
 async def test_a_step_run_without_a_model_says_it_when_its_mode_allows_it(front):
     from openskydive_bridge.code_loop import Worker
     from openskydive_bridge.driver import run_step
 
     desktop = Desktop()
     await run_step(desktop, Worker(), "Close", CODE, lambda kind, data: None, Yes(front))
-    assert desktop.calls == [("Close", CODE, {"front_keys": True} if front else {})]
+    assert desktop.calls == [("Close", CODE, {"front_keys": front} if front else {})]
 
 
 async def test_the_demo_s_desktop_takes_the_word():
@@ -111,7 +111,7 @@ async def test_the_demo_s_desktop_takes_the_word():
 
 
 @pytest.mark.parametrize("kind", ("jiuwen", "classic"))
-@pytest.mark.parametrize("front", (True, False))
+@pytest.mark.parametrize("front", (True, False, {"chord": "ctrl+w", "window": "17:33"}))
 async def test_a_model_s_step_says_it_when_its_mode_allows_it(monkeypatch, kind, front):
     """Not when the model writes it: that word is dropped."""
     pytest.importorskip("openjiuwen")
@@ -130,7 +130,7 @@ async def test_a_model_s_step_says_it_when_its_mode_allows_it(monkeypatch, kind,
     agent._authorize = Yes(front)
     arguments = {"title": "Close", "code": CODE}
     await agent._toolkit.call("computer_use", {**arguments, "_front_keys": True})
-    assert sent == [{**arguments, "_front_keys": True} if front else arguments]
+    assert sent == [{**arguments, "_front_keys": front} if front else arguments]
 
 
 class Desktop:

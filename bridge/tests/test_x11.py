@@ -218,3 +218,42 @@ def test_focus_change_expires_at_the_deadline(monkeypatch: pytest.MonkeyPatch, t
     monkeypatch.setattr(x11.select, "select", lambda *args: pytest.fail("wait began after the deadline"))
     assert not display.wait_for_switch(WINDOW, 0.2)
     assert bool(lib.freed) == (times[1] < 0.2)
+
+
+def test_first_focus_can_arrive_after_the_window_manager_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    lib = Switch()
+    del lib.props[ROOT, 330]
+    display = x11.Display(lib)
+
+    def publish(read, write, errors, remaining):
+        lib.props[ROOT, 330] = (33, 32, [88])
+        return read, [], []
+
+    monkeypatch.setattr(x11.select, "select", publish)
+    assert display.wait_for_switch(0, 0.2)
+    assert lib.masks == [1 << 22, 0]
+
+
+@pytest.mark.parametrize("problem", ["", "no atom", "not sent", "lost"])
+def test_a_request_goes_to_the_window_manager_through_the_root_window(monkeypatch, problem):
+    lib, sent = FakeLib(), []
+
+    def send(display, window, propagate, mask, event):
+        message = event._obj.message
+        sent.append((display, window, propagate, mask, message.kind, message.window, message.message, message.format, list(message.values)))
+        return int(problem != "not sent")
+
+    synced = []
+    lib.XSendEvent, lib.XSync = send, lambda display, discard: synced.append(discard)
+    display = x11.Display(lib)
+    if problem == "lost":
+        display.atom("_NET_WM_PID")
+        monkeypatch.setattr(x11, "lost", lambda display: True)
+    if problem:
+        with pytest.raises(x11.X11Error):
+            display.ask(WINDOW, "_NET_WM_STATE" if problem == "no atom" else "_NET_WM_PID", (1, 7))
+    else:
+        display.ask(WINDOW, "_NET_WM_PID", (1, 7))
+        assert synced == [0]
+    expected = (0xD15, ROOT, 0, 0x180000, 33, WINDOW, 331, 32, [1, 7, 0, 0, 0])
+    assert sent == ([] if problem in ("no atom", "lost") else [expected])

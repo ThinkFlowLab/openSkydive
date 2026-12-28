@@ -14,7 +14,7 @@ from typing import NamedTuple
 from .element_labels import MAX_TEXT, result_text, without_element_reads
 from .gate import input_taken, is_input
 from .messages import Message
-from .plan_steps import caption_fields
+from .plan_steps import caption_fields, ungrouped
 from .quoted_text import closed_quotes
 from .read_ahead import LONG, ahead
 from .voice_numbers import han_digits, joined_signs
@@ -61,9 +61,7 @@ _DIGIT = re.compile(r'\b(\d{1,8}) (?:button|按钮) ([0-9])(?=\s|,|$)')
 _OPERATOR = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:加|减|乘|[+×−-])(?=\s|,|$)')
 _EQUALS = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:等于|=|Equals)(?=\s|,|$)')
 _DIGIT_TITLE = re.compile(r'(?:点击|按下|click|press)\s*(?:数字键?|digit|button)?\s*[“"]?([0-9])[”"]?\s*(?:按钮)?[.。]?', re.I)
-_DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f]+)[ \t]*$', re.M)
-# Only remove separators from complete thousands groups. A comma can be a decimal mark.
-_GROUP = re.compile(r'(?<![\d.,\u00a0\u202f])\d{1,3}([,\u00a0\u202f])\d{3}(?:\1\d{3})*(?![\d.,\u00a0\u202f])')
+_DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f\u2009]+)[ \t]*$', re.M)
 _CALC_TEXT = re.compile(r'^[+~]?[ \t]*\d+ text ([^\n]*\d[^\n]*)$', re.M)
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _HAN = "[零〇一二两三四五六七八九十百千万]+"
@@ -104,10 +102,6 @@ def _arithmetic(words: str) -> str:
     return joined_signs(re.sub(r"(?<=\d)点(?=\d)", ".", expression))
 
 
-def _ungrouped(text: str) -> str:
-    return _GROUP.sub(lambda m: m[0].replace(m[1], ""), text)
-
-
 def _longer(request: str, calc: tuple[str, str, str] | None) -> _Longer | None:
     if calc is None:
         return None
@@ -117,7 +111,7 @@ def _longer(request: str, calc: tuple[str, str, str] | None) -> _Longer | None:
             if found.groups() == calc:
                 before, after = expression[:found.start()].strip(" (（"), expression[found.end():]
                 times_next = calc[1] in "+-加减" and re.match(r"\s*[×*xX÷/乘除]", after) is not None
-                others = Counter(_NUMBER.findall(_ungrouped(expression))) - Counter(calc)
+                others = Counter(_NUMBER.findall(ungrouped(expression))) - Counter(calc)
                 return _Longer(expression, frozenset(others), bool(before) or times_next)
     return None
 
@@ -312,8 +306,11 @@ def _parts(text: str) -> _Parts:
 
 
 class TaskOutcome:
-    def __init__(self, request: str, shared_app: str | None = None):
+    def __init__(self, request: str, shared_app: str | None = None, *, results: bool = True):
+        """``results``: also check fields, boxes and sums, which reads macOS trees. Without it only the actions that the
+        words name, forbid or leave out are judged: save, submit, send, overwrite."""
         self.shared_app = shared_app
+        self.results = results
         self.request = request
         # Text being entered (for example “保存”) is not an instruction to press a button.
         instruction = _without_entered_text(request)
@@ -329,7 +326,7 @@ class TaskOutcome:
                                   for name in ("save", "overwrite"))
         if self.save_requested and "overwrite" not in denied:
             self.restricted.discard("overwrite")
-        self.edits, self.checks, required = _form_goals(request)
+        self.edits, self.checks, required = _form_goals(request) if results else ({}, {}, set())
         self.targets: dict[str, bool] = dict.fromkeys(required, False)
         self._owners: dict[str, str] = {}
         self._settled: set[str] = set()
@@ -343,14 +340,14 @@ class TaskOutcome:
         self.active = bool(self.restricted or self.save_requested or self.edits or self.checks
                            or "计算器" in request)
         calculations = []
-        if "计算器" in request:
+        if results and "计算器" in request:
             calculations = _CALC.findall(_arithmetic(request))
         self.calc = calculations[0] if len(calculations) == 1 else None
         self.longer = _longer(request, self.calc)
         # A keypad in an explicitly shared app can have a single "expression=result"
         # display. Do not infer the destination from the model or the window title.
         self.sum_display = ""
-        if (shared_app and shared_app not in ("计算器", "Calculator") and shared_app in request
+        if (results and shared_app and shared_app not in ("计算器", "Calculator") and shared_app in request
                 and "按等号" in request):
             sums = re.findall(r"计算\s*([0-9]{1,10}(?:\s*\+\s*[0-9]{1,10}){1,11})(?=\s*[,，。;；]|$)", request)
             if len(sums) == 1:
@@ -368,7 +365,7 @@ class TaskOutcome:
 
     def after(self, change: str) -> "TaskOutcome":
         """The check of the same task once the person has changed it. The change is read as a request is."""
-        said = TaskOutcome(change, self.shared_app)
+        said = TaskOutcome(change, self.shared_app, results=self.results)
         changed = self._with_values_of(said) if self._keeps_values(change) else said
         # Named without a ban, an action that was once forbidden is a question, and any other one runs.
         changed.once_forbidden = self.once_forbidden | said.forbidden
@@ -486,7 +483,7 @@ class TaskOutcome:
 
     def _calculator(self, part: str) -> None:
         part = part.replace("\u200e", "")
-        values = [_ungrouped(value) for value in _DISPLAY.findall(part)]
+        values = [ungrouped(value) for value in _DISPLAY.findall(part)]
         self.pending = values[0] if len(values) == 1 else ""
         if not values:
             if "Tree: full" in part:
@@ -510,7 +507,7 @@ class TaskOutcome:
         """Whether Calculator shows another finished calculation that can be the longer one."""
         if self.longer is None:
             return False
-        shown = [_ungrouped(line).strip().replace("−", "-") for line in _CALC_TEXT.findall(part)][:-1]
+        shown = [ungrouped(line).strip().replace("−", "-") for line in _CALC_TEXT.findall(part)][:-1]
         return self.expression not in shown and any(
             self._continues(line, answer) for line in shown if not re.fullmatch(r"-?[\d.,]+", line))
 

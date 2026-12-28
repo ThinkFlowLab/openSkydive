@@ -66,6 +66,7 @@ from .mapping import OWN_TITLES_ZH
 from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
+from .plan_steps import LEFT_OUT
 from .read_ahead import ahead, aside, on_a_thread, read_ahead
 from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
 from .tree_lines import MAX_DIGITS, Span, by_themselves_on, shared_role
@@ -253,11 +254,9 @@ NOT_IN_LIST = ("Not finished: your answer has {numbers}, which the last list of 
                "change nothing; if it is not, correct it first.")
 _APP_KEY = re.compile(r"computer\.app\('[^'\n]*'\)")
 _TREE_IS = re.compile(r"^Tree: (.*)$", re.M)
-_LEFT_OUT = re.compile(r"^[+~]?[\t ]*(?:(?:Element \d+: )?Children\b(?![^:\n]*: 0/)[^\n]*(?:partial|offsets? [1-9])|"
-                       r"(?:Window|Captured|Application)[^:\n]* tree partial:)", re.M)
 _ELEMENT_NUMBER = re.compile(r"(?:^[+~-]?[\t ]*|\| ?|\bElement )\d+(?=[ :])", re.M)
 _DIRECTION = re.compile("[\u200e\u200f]")  # the driver writes these between a display's numbers
-_GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
+_GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0\u2009,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
 REPEATED = ("Not run: this same action just failed ({error}), and nothing has changed since. Change it, or do "
             "something else.")
 NO_EFFECT = ("This picture is the same as the one before your click at a point: the click changed nothing. You may have "
@@ -1193,7 +1192,7 @@ def says_not_there(answer: str, name: str) -> str | None:
 
 def _whole_list(text: str) -> bool:
     heads = [head.strip(" .") for head in _TREE_IS.findall(text)]
-    return (any(head.startswith("full") for head in heads) and not _LEFT_OUT.search(text)
+    return (any(head.startswith("full") for head in heads) and not LEFT_OUT.search(text)
             and all(head in ("full", "full (current UI only)", "diff", "unchanged") for head in heads))
 
 

@@ -35,6 +35,55 @@ struct Begun {
     private: bool,
 }
 
+// Exclude reminder text even when the bridge rejects the duration or the user stops early.
+fn scheduled(words: &str) -> bool {
+    let words = words.trim().trim_end_matches(['?', '？']).to_lowercase();
+    if matches!(words.as_str(), "list timers" | "list my timers" | "查看计时器") {
+        return true;
+    }
+    let mut parts = words.split_whitespace();
+    if parts.next() == Some("remind") && parts.next() == Some("me") {
+        return parts.next().and_then(|word| word.strip_prefix("in"))
+            .is_some_and(|tail| !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+    }
+    let compact: String = words.split_whitespace().collect();
+    let Some((delay, _)) = compact.split_once("后提醒我") else {
+        return false;
+    };
+    let delay = delay.trim_start_matches(['请', '在']);
+    delay
+        .chars()
+        .all(|c| c.is_numeric() || "零一二两三四五六七八九十百千万半几多点个分秒钟小时天周星期月年刻.+-".contains(c))
+}
+
+fn schedule_turn(text: &str) -> bool {
+    let mut words = text.trim();
+    for (start, end) in [("接着上一个任务（", "）："), ("After the last task (\"", "\"): ")] {
+        if let Some((before, now)) = words.strip_prefix(start).and_then(|s| s.split_once(end)) {
+            if scheduled(before) {
+                return true;
+            }
+            words = now;
+        }
+    }
+    scheduled(words)
+}
+
+fn schedule_request(text: &str) -> bool {
+    const CHANGED: &str = "\n\nChanged while it ran: ";
+    schedule_turn(text) || (text.contains(CHANGED) && text.split(CHANGED).any(schedule_turn))
+}
+
+fn schedule_command(line: &str) -> bool {
+    let command = serde_json::from_str::<serde_json::Value>(line).expect("started_by parsed this command");
+    ["text", "previous_request"].into_iter().any(|key| {
+        command
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(schedule_request)
+    })
+}
+
 pub struct History {
     path: PathBuf,
     begun: Mutex<VecDeque<Begun>>,
@@ -56,7 +105,7 @@ impl History {
         // A follow-up keeps its task's name. After a stop it has a new one, and continues the task begun last.
         let earlier = begun.iter().position(|earlier| earlier.task == task).and_then(|at| begun.remove(at));
         let continues = earlier.as_ref().or(begun.back().filter(|_| kind == "follow_up"));
-        let private = private || unsure || continues.is_some_and(|earlier| earlier.private);
+        let private = private || unsure || schedule_command(line) || continues.is_some_and(|earlier| earlier.private);
         begun.push_back(Begun { task, private });
         if begun.len() > REMEMBERED {
             begun.pop_front();
@@ -68,8 +117,8 @@ impl History {
     pub fn record(&self, task: &str, entry: &HistoryEntry) -> io::Result<()> {
         let begun = self.begun.lock().unwrap();
         match begun.iter().find(|begun| begun.task == task) {
-            Some(Begun { private: false, .. }) => self.append(entry),
-            Some(Begun { private: true, .. }) | None => Ok(()),
+            Some(Begun { private: false, .. }) if !schedule_request(&entry.request) => self.append(entry),
+            _ => Ok(()),
         }
     }
 
@@ -189,6 +238,77 @@ mod tests {
         // Written back without inventing a duration.
         let written = serde_json::to_string(&listed[0]).unwrap();
         assert!(!written.contains("durationMs"), "{written}");
+    }
+
+    #[test]
+    fn reminder_requests_and_schedule_lists_stay_out_of_history() {
+        for words in [
+            "REMIND  me in ten minutes to call Anne",
+            "三分钟后提醒我去取药",
+            "After the last task (\"open mail\"): Remind me in 8 days to call the clinic",
+            "接着上一个任务（发邮件）：请在半小时后 提醒 我去取药",
+            "After the last task (\"read mail\nheader\"): remind me in ten minutes to call Anne",
+            "接着上一个任务（发\n邮件）：十分钟后提醒我去取药",
+            "remind me in... ten minutes to call Anne",
+            "remind me\nin ten minutes to call Anne",
+            "list my timers?",
+            "list timers\n\nChanged while it ran: show it",
+            "After the last task (\"Remind me in an hour to call Anne\"): next",
+            "List timers",
+            "查看计时器？",
+        ] {
+            let (_dir, history) = history();
+            let start = serde_json::json!({"type": "start", "task": "a", "text": words});
+            history.begun(&start.to_string(), false, None);
+            history.record("a", &entry(1, words)).unwrap();
+            history.begun(&command("follow_up", "b"), false, None);
+            history.record("b", &entry(2, "repeat")).unwrap();
+            history.begun(&command("start", "c"), false, Some("a"));
+            history.record("c", &entry(3, "retry")).unwrap();
+            assert!(history.list(10).is_empty(), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_follow_up_after_restart_excludes_the_schedule_recap() {
+        let (_dir, history) = history();
+        let follow = serde_json::json!({
+            "type": "follow_up", "task": "b", "text": "read it", "previous_request": "查看计时器",
+        });
+        history.begun(&follow.to_string(), false, None);
+        history.record("b", &entry(1, "read it")).unwrap();
+        assert!(history.list(10).is_empty());
+    }
+
+    #[test]
+    fn check_the_final_request_for_spoken_or_adopted_reminders() {
+        let (_dir, history) = history();
+        history.begun(&command("start", "a"), false, None);
+        for words in [
+            "remind me in a minute to call Anne",
+            "open mail\n\nChanged while it ran: 1分钟后提醒我关灯",
+        ] {
+            history.record("a", &entry(1, words)).unwrap();
+        }
+        assert!(history.list(10).is_empty());
+    }
+
+    #[test]
+    fn ordinary_commands_can_still_mention_reminders() {
+        for words in [
+            "open Reminders",
+            "open mail\n\nChanged while it ran: read the next message",
+            "Remind me instead",
+            "translate 'remind me in a minute'",
+            "解释一下‘五秒后提醒我’的意思",
+            "第十段写着十分钟后提醒我，请打开它",
+        ] {
+            let (_dir, history) = history();
+            let start = serde_json::json!({"type": "start", "task": "a", "text": words});
+            history.begun(&start.to_string(), false, None);
+            history.record("a", &entry(1, words)).unwrap();
+            assert_eq!(history.list(10).len(), 1);
+        }
     }
 
     fn command(kind: &str, task: &str) -> String {

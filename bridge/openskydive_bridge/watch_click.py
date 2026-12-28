@@ -8,9 +8,9 @@ you agree to is "this control, here, in this window", and that is all it clicks:
   desktop's idle time can be read (it must stop for your mouse or keyboard), where the driver
   has text recognition (macOS, Windows; not Linux at driver 8f79c0b), and not on the CPU, where
   a picture is about 2 s old before the model has answered.
-* **It asks first, every time, about the control it found.** One look (a picture with its text
+* **In Safe mode it asks first, every time, about the control it found.** One look (a picture with its text
   lines, and the model, no click), then one question with ``always_ask``: the take-over question
-  even with confirmations off, naming the target (quoted, at most ``TARGET_LIMIT`` characters),
+  naming the target (quoted, at most ``TARGET_LIMIT`` characters),
   the app, the point, the text under it, that the model gives its best candidate even when the
   target is not there, and the limits. Private mode (a global click is out of its scope) refuses
   before anything is read.
@@ -122,8 +122,8 @@ CONTROL_DESCRIPTION = (
     "button that stays put. Before each click it reads the window with its text and checks with the "
     "local model that the control is still there and still the same: same place, same text, same "
     "text beside it, mostly the same window, same look. It stops as soon as any differs, so it does "
-    "not follow a target that moves (a game's moving cell). It uses the real mouse, so the user is "
-    "asked once, every time, with the control found. It stops at its limits and when the user uses "
+    "not follow a target that moves (a game's moving cell). It uses the real mouse, so the user may be "
+    "asked first, with the control found. It stops at its limits and when the user uses "
     "the mouse or keyboard or pauses. Answers how many clicks it made and why it stopped. Not for "
     "one click: use computer_use or run_plan."
 )

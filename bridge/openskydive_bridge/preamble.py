@@ -55,7 +55,9 @@ _BATCH = (
 _TYPE_WHOLE = (
     "When a window takes keyboard input, never click its on-screen keys one by one: type the whole entry at once, in one "
     "run_plan type step or one app.type_text, with every character of it, also the one that completes it, such as = "
-    "after a sum. Check the result it then shows. If an earlier entry must go first, clear it in the step before, with "
+    "after a sum. Check the result it then shows: beside it an app may show only the last part of a long sum, such as "
+    "30 + 5 = after 10+20+5=, which alone is no sign of a wrong entry. "
+    "If an earlier entry must go first, clear it in the step before, with "
     "expect screen_change. Click on-screen keys only for what no character types, or after a read showed that typed "
     "characters did not arrive. "
 )
@@ -64,10 +66,21 @@ _TEXT_FILE = (
     "Unless the request says how, create a plain text file in Notepad, not in File Explorer: press ctrl+n for a new tab. "
     "If Notepad then asks whether to save text that was already open, choose Cancel and ask the user what to do with it. "
     "In the new tab type the text, press ctrl+s, and in the dialog that opens type the full path with its ending, "
-    "such as D:\\notes.txt, as the file name and click Save. If the dialog asks to replace a file, ask the user first. "
+    "such as D:\\notes.txt, as the file name and click Save. "
 )
 _WINDOWS_BATCH = _TYPE_WHOLE + _BATCH + _TEXT_FILE + (
     "Include predictable type and key steps for the same target in that plan. "
+    "When the target field already has focus, skip extra clicks. For predictable text and a shortcut, "
+    "use the same window number for both steps. Avoid fixed sleeps. Inspect the result immediately, "
+    "then wait for a specific visible change only if necessary. "
+    "To check one field efficiently, use field = app.element(number) and field.read() in the same call. "
+    "For an empty focused address bar, in one call use field = app.element(number), then field.type_text(query), "
+    "then app.press_key('Return', window=w), then field.read(), substituting current IDs and text. "
+    "Verify the resulting search URL. A receipt or typed query alone does not prove a search. "
+    "When asked only to search, the results URL containing the submitted query is sufficient. "
+    "If the URL is still changing, repeat the field read before inspecting a whole page. "
+    "In Save As use the File name edit in that dialog. Check the full path with field.read() after typing "
+    "and before pressing Save. For a missing or stale field, or unclear evidence, read the window tree. "
     "Stop the plan at a focus change, dialog or page load. "
 )
 _VERIFY = (
@@ -80,11 +93,16 @@ _VERIFY = (
     "On macOS only when a checkbox needs changing, use app.element(id).perform_action('AXPress') "
     "once, then read again. Do not save or submit merely because you edited text. "
 )
+# Normal mode does not ask before a window is closed or a file saved over: the app does (app_question.py).
+_APP_QUESTION = (
+    " If an app asks whether to save changes or to replace something and the request does not say which, do not answer for "
+    "the user: leave its question open and end, telling them what it asks."
+)
 _INPUT = (
     # The gate asks before any step that takes over the mouse and keyboard (gate.takes_over_input).
     "Use App and Element calls, such as app.element(...).click() or app.type_text(...), wherever they work: "
     "they act on one app in the background. Input through computer itself, such as computer.click or "
-    "computer.type_text, takes over the user's mouse and keyboard, so the user is asked first. "
+    "computer.type_text, takes over the user's mouse and keyboard, so the user may be asked first. "
     # Keys through computer go to the app in front (Authorizer): they run only where a global click aimed them.
     "computer.type_text, press_key and paste type into the app in front, so they run only after a "
     "computer.click or computer.drag has put it there."
@@ -152,6 +170,8 @@ def mode_preamble(mode: str, language: str | None = None, *, user_language: str 
         text = _TITLES + _VERIFY + _INPUT + _RESTART + _LANGUAGE
     else:
         text = _PREAMBLES[mode]
+    if mode == "act":
+        text = text.removesuffix(_LANGUAGE) + _APP_QUESTION + _LANGUAGE
     code = _CODE if sys.platform == "darwin" else _CODE + _NO_LIST_WINDOWS
     if sys.platform == "win32":
         code += f" {WINDOW_FOR_KEYS} {TEXT_INSIDE}"

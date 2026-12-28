@@ -11,7 +11,7 @@ from typing import Any
 
 from .driver_options import background_input
 from .protocol import MODES
-from .scope import Scope
+from .scope import EveryApp, Scope
 
 # Methods of the computer-use SDK that send input or change an application.
 INPUT_METHODS = (
@@ -757,12 +757,17 @@ class Gate:
         return self._mode
 
     @property
-    def checks_risk(self) -> bool:
-        return self._mode == "act" and (self._confirm or self._confirm_all)
+    def safe_mode(self) -> bool:
+        """Safe mode asks at a step that has consequences; Normal mode does what was said."""
+        return self._confirm or self._confirm_all
+
+    @property
+    def allows_foreground_shortcut(self) -> bool:
+        return isinstance(self._scope, EveryApp) and not background_input()
 
     def check(self, title: str, code: str, takes_over: bool = False, *, risky: bool = False,
               label: str = "", always_ask: bool = False, kept: bool = False) -> Decision | OutOfScope:
-        """``always_ask``: ask even with confirmations off (repeated clicking that holds your mouse a while).
+        """``always_ask``: ask in Normal mode too (a shortcut that deletes for good).
         ``kept``: the code uses a name an earlier step left that may send input (kept_names.py)."""
         sends = _sends(code, kept)
         # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.

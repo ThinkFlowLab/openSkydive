@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "alarm",
+  "description": "Listen for alarm and language changes",
+  "windows": ["alarm"],
+  "permissions": ["core:event:allow-listen"]
+}

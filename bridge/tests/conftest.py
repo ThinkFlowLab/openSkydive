@@ -1,10 +1,11 @@
 """A stand-in model server for tests that run the real agent."""
 
+import asyncio
 import json
 import re
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -48,6 +49,17 @@ def model_server() -> Iterator[tuple[str, list[dict]]]:
     server.shutdown()
 
 
+@pytest.fixture
+def pass_time(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Moves the running loop's clock forward, so that a limit ends exactly when the test says."""
+    def forward(seconds: float) -> None:
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        monkeypatch.setattr(loop, "time", lambda: clock() + seconds)
+
+    return forward
+
+
 @pytest.fixture(autouse=True)
 def _no_earlier_imports():
     """code_check.KNOWN holds what earlier calls imported, process-wide: each test starts with none."""
@@ -81,6 +93,7 @@ def _driver_patched(monkeypatch, request):
     test_driver_patches.py's to test."""
     if request.node.get_closest_marker("driver_patches") is None:
         monkeypatch.setattr("openskydive_bridge.driver_patches.REQUIRED", {})
+        monkeypatch.setattr("openskydive_bridge.driver_patches.shortcut_driver_ready", lambda: True)
         # Nor does a test depend on whether the driver installed here has patch 0009, which adds a mark to each call: one
         # about the marks says so itself (test_element_baseline_marks.py).
         monkeypatch.setattr("openskydive_bridge.driver_patches.offers_element_baseline", lambda: False)

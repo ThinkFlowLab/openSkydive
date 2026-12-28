@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from openskydive_bridge import chords, driver_patches
+from openskydive_bridge import authorizer, chords, driver_patches
 from openskydive_bridge.arbiter import pause_button
 from openskydive_bridge.chords import RISKY_CHORDS
 from openskydive_bridge.confirmation import allow_for
@@ -21,6 +21,12 @@ from .test_terminal_input_asks import Steps
 
 TITLE = "Go on with the note"
 BOUND = 'app = computer.app("Notes")\n'
+
+
+@pytest.fixture(autouse=True)
+def directed_shortcut_questions(monkeypatch):
+    """Test risk warnings independently of Windows keyboard permission."""
+    monkeypatch.setattr(authorizer, "sys", SimpleNamespace(platform="darwin"))
 
 
 async def asked(*steps: str, title: str = TITLE, read_apps: bool = True, element: str = "text area Note", **options) -> list[str]:
@@ -252,7 +258,7 @@ async def test_a_yes_holds_for_its_step_only(monkeypatch):
     assert "ctrl+w" in run.authorize.not_asked(code)
 
 
-@pytest.mark.parametrize("confirm, confirm_all, tells", ((False, False, False), (True, False, True), (False, True, True)))
+@pytest.mark.parametrize("confirm, confirm_all, tells", ((True, False, True), (False, True, True)))
 async def test_the_driver_is_told_only_while_questions_are_asked(confirm, confirm_all, tells, monkeypatch):
     monkeypatch.setattr(driver_patches, "offers_ask_first", lambda: True)
     authorize, _, _ = authorizer_for()

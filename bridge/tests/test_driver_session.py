@@ -89,6 +89,25 @@ async def test_a_call_planned_before_a_reset_is_refused_and_one_after_it_runs(ca
     assert driver.ran[-1] == code(38)
 
 
+@pytest.mark.parametrize("behind", ["It stayed behind.", None])
+async def test_the_result_says_that_the_app_stayed_behind_and_only_the_models_own(behind):
+    driver = Driver()
+    agent, toolkit = agent_with(driver)
+    said_once = [behind]
+
+    async def authorize(title, code):
+        return None
+
+    authorize.not_in_front = lambda code: said_once.pop() if said_once else None
+    agent._authorize = authorize
+    step = {"title": "1", "code": "computer.app(1).activate()"}
+    await agent._limited_call(driver.call, "computer_use", step, plan_step=True)
+    assert said_once == [behind]  # a plan's step: its report says so
+    out = await toolkit.call("computer_use", step)
+    # After the result: whether a step failed is read from how its result begins.
+    assert said(out) == "Action [dispatched]" + ("\n\nIt stayed behind." if behind else "")
+
+
 CLICK = "app = computer.app(1)\napp.element(3).click()"
 READ = 'app = computer.app(1)\napp.read(view="tree", full=True)'
 

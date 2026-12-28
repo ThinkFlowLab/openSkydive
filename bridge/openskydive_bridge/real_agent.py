@@ -11,9 +11,9 @@ import json
 import logging
 import sys
 import time
-from typing import Any, Callable, Mapping, NamedTuple
+from typing import Any, Awaitable, Callable, Mapping, NamedTuple
 
-from . import code_loop, point_labels
+from . import app_switch, code_loop, point_labels
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
@@ -25,6 +25,7 @@ from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBER
                         WINDOW_FOR_KEYS, IdLedger, kept_behind, names_a_window, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
+    ConfigError,
     CHATGPT,
     DROP_OUTDATED_THINKING,
     THINKING_BINDING_BETA,
@@ -119,6 +120,7 @@ class RealAgent:
         self._other_apps = other_apps
         self._screenshots = ScreenshotBudget()
         self._agent = None
+        self._beside = None  # the same model, asked beside the work (``judge``)
         self._building: asyncio.Future | None = None  # the build under way in a worker thread, if any
         self._on_event: OnEvent = _ignore
         self._authorize: Authorize = _refuse
@@ -340,7 +342,7 @@ class RealAgent:
                    **({"opened": True, "only": hint.only} if opening else {}),
                    **({"cut": True} if preparing.cut else {}), **seen)
         content = _content(output)
-        opened = ok and (sys.platform != "win32" or names_a_window(content))
+        opened = await self._opened_after_read(ok, content, opening, hinted, preparing)
         behind = opened and sys.platform == "win32" and kept_behind(content)
         if opening and content.strip():
             note = (open_first.BEHIND_NOTE if behind else open_first.OPENED_NOTE if opened else
@@ -351,6 +353,40 @@ class RealAgent:
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
         # A reply with nothing in it is not given: some providers refuse an empty tool result.
         return exchange(call.code, call.title, content) if content.strip() else None
+
+    async def _opened_after_read(self, ok: bool, content: str, opening: str | None, hinted: str, preparing: _Preparing) -> bool:
+        if ok:
+            return sys.platform != "win32" or names_a_window(content)
+        if not opening or hinted != "typed":
+            return False
+        return await self._verified_launch(opening, preparing)
+
+    async def _verified_launch(self, app: str, preparing: _Preparing) -> bool:
+        if sys.platform not in ("darwin", "linux") or preparing.cut or open_first.is_place(app):
+            return False
+        left = preparing.until - time.monotonic()
+        if left <= 0:
+            return False
+        holds = getattr(self._authorize, "holds", 0)
+        code = open_first.foreground_code(app)
+        try:
+            async with asyncio.timeout(left):
+                active = await self._in_foreground(app, code)
+        except (OSError, TimeoutError):
+            active = False
+        if await self._may_look(code) is not None:
+            return False
+        return active and holds == getattr(self._authorize, "holds", 0)
+
+    async def _in_foreground(self, app: str, code: str) -> bool:
+        if sys.platform == "linux":
+            if await self._may_look(code) is not None:
+                return False
+            if not await asyncio.to_thread(app_switch.first_focus) or await self._may_look(code) is not None:
+                return False
+            return await asyncio.to_thread(app_switch.linux_in_front, app)
+        reply = await self._bridge_look(code)
+        return not isinstance(reply, str) and reply.ok and reply.text.strip() == "True"
 
     def took_first_look(self) -> tuple[dict, dict] | None:
         """The first look not yet given to the model, once (the agent's first-look rail gives it)."""
@@ -400,6 +436,24 @@ class RealAgent:
     async def clear(self) -> None:
         """Reset the driver's worker if anything ran in it since its last reset: a stop with no task going."""
         await self._worker.clear()
+
+    @property
+    def judge(self) -> Callable[[str], Awaitable[str]] | None:
+        """Asks the configured model one question beside the work (ask_first.py); None where none is configured."""
+        try:
+            from_env(self._env)
+        except ConfigError:
+            return None
+        return self._judged
+
+    async def _judged(self, question: str) -> str:
+        await self._built()  # what a model needs is loaded by then
+        if self._beside is None:
+            self._beside = self._model(from_env(self._env), beside=True)
+        began = time.perf_counter()
+        reply = await self._beside.invoke([{"role": "user", "content": question}])
+        self._mark("judged", ms=round((time.perf_counter() - began) * 1000))
+        return reply.content if isinstance(reply.content, str) else ""
 
     async def _built(self):
         """The agent, built on first use in a worker thread: the build takes seconds (3.2 s on the desktop),
@@ -571,11 +625,11 @@ class RealAgent:
         """The call, saying that the driver may press an app's keys on the person's keyboard, where the task's mode
         allows that (patch 0069). Without the word it sends them to the app's window."""
         allowed = getattr(self._authorize, "front_keys", None)
-        if allowed is None or not isinstance(code, str) or not allowed(code):
+        if allowed is None or not isinstance(code, str) or not (permission := allowed(code)):
             return inputs
         if self._takes_front is None:
             self._takes_front = driver_patches.offers_front_keys()
-        return {**inputs, FRONT_KEYS: True} if self._takes_front else inputs
+        return {**inputs, FRONT_KEYS: permission} if self._takes_front else inputs
 
     def _with_read_within(self, inputs: Any, preparing: "_Preparing") -> Any:
         """The first look, saying how long it may collect (patch 0072): a window with much in it then comes back in time
@@ -843,6 +897,9 @@ class RealAgent:
                     and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
                 where = f"\n{WINDOW_FOR_KEYS}" if sys.platform == "win32" else ""
                 outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
+            not_in_front = getattr(self._authorize, "not_in_front", None)
+            if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front(code)):
+                _with_note(outcome, behind, after=True)
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
@@ -989,7 +1046,8 @@ class RealAgent:
         self._driver_renewed()
         return self.ledger.current(plan_app(app))
 
-    def _model(self, settings: ModelSettings):
+    def _model(self, settings: ModelSettings, beside: bool = False):
+        """``beside``: for questions beside the work, which have no screenshots to budget."""
         from computer_use_agent.resilience import install_stream_retry
         from openjiuwen.core.common.security.url_utils import UrlUtils
         from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelRequestConfig
@@ -1025,7 +1083,8 @@ class RealAgent:
         model_proxy.give_to(UrlUtils)
         _reach(model._client, settings.api_base, settings.through_gateway)
         install_stream_retry(model)
-        self._screenshots.install(model)
+        if not beside:
+            self._screenshots.install(model)
         return model
 
 
@@ -1123,11 +1182,11 @@ def _blocks(output: Any) -> list | None:
     return [block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)]
 
 
-def _with_note(output: Any, note: str | None) -> Any:
-    """The tool's output with ``note`` before its text (the toolkit's ToolOutput: data["content"])."""
+def _with_note(output: Any, note: str | None, after: bool = False) -> Any:
+    """The tool's output with ``note`` before or ``after`` its text (the toolkit's ToolOutput: data["content"])."""
     data = getattr(output, "data", None)
     if note is not None and isinstance(data, dict) and isinstance(data.get("content"), str):
-        data["content"] = f"{note}\n\n{data['content']}"
+        data["content"] = f"{data['content']}\n\n{note}" if after else f"{note}\n\n{data['content']}"
     return output
 
 
