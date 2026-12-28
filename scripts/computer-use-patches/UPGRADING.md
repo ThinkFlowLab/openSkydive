@@ -3,6 +3,9 @@
 This file says, for every patch in this folder, whether the pinned computer-use commit still needs it, and how to move the
 pin to a newer commit of the `develop` branch. The [README](README.md) says what each patch does.
 
+`.github/workflows/driver-develop.yml` tries the patches on the newest `develop` every Monday and keeps one issue open
+about it: new commits, patches that upstream now has, and patches that conflict. It never moves the pin.
+
 ## When to upgrade
 
 Right after a release, so that the new driver has the longest time on `main` before users get it. Follow `develop`, not
