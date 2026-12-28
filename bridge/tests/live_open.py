@@ -32,14 +32,28 @@ def in_front(app: str) -> bool:
     return window is not None and window.original == (window.target.window, window.target.pid)
 
 
+def category(given: tuple[dict, dict] | None) -> str:
+    if given is None:
+        return "no reply"
+    reply = given[1]["content"].casefold()
+    reasons = ("no foreground", "timeout", "accessibility", "no window", "not running", "not found",
+               "unavailable", "stale", "permission", "could not", "behind", "did not finish")
+    return next((reason for reason in reasons if reason in reply), "unknown")
+
+
 async def verify(connection: Driver, app: str, words: str) -> None:
     assert not in_front(app)
     sent, asked = [], []
     agent = agent_with(Folders(connection), sent)
+    marks = []
+    agent._mark = lambda event, **fields: marks.append(fields) if event == "first_look" else None
     answer = await agent.run(act(words), "c", lambda kind, data: None, first_request(asked, words))
+    active = settled(lambda: in_front(app))
+    if sent:
+        print("First look", marks, "foreground", active, "driver category", category(agent.given))
     assert (len(sent), len(asked)) == (0, 1)
     assert answer.startswith(only_answer(app, words)), answer
-    assert settled(lambda: in_front(app))
+    assert active
     print("Verified foreground app and zero planner calls for", words)
 
 

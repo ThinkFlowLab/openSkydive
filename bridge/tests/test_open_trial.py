@@ -33,7 +33,7 @@ async def test_only_a_new_foreground_window_counts(monkeypatch: pytest.MonkeyPat
     def fake_agent(driver: object, sent: list[str]) -> SimpleNamespace:
         if problem == "planner":
             sent.append("open Calculator")
-        return SimpleNamespace(run=run)
+        return SimpleNamespace(run=run, given=None)
 
     states = iter([problem == "already open", problem != "behind"])
     monkeypatch.setattr(trial, "in_front", lambda app: next(states))
@@ -45,3 +45,12 @@ async def test_only_a_new_foreground_window_counts(monkeypatch: pytest.MonkeyPat
         with pytest.raises(AssertionError):
             await trial.verify(object(), "Calculator", "open Calculator")
     assert run.await_count == int(problem != "already open")
+
+
+@pytest.mark.parametrize("reason", ["no foreground", "timeout", "accessibility", "unknown"])
+def test_failed_read_exposes_only_fixed_diagnostics(reason: str) -> None:
+    seen = SimpleNamespace(given=({}, {"content": "personal text " + reason}))
+    result = trial.category(seen.given)
+    assert result == reason
+    assert "personal" not in result
+    assert trial.category(None) == "no reply"
