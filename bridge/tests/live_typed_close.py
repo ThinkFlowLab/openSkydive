@@ -41,7 +41,7 @@ async def confirm(trial: Told, app: str, words: str) -> None:
     assert prompt.type == "confirm" and app in prompt.fields["question"]
     await trial.session.handle(Command("answer", {"id": prompt.fields["id"], "allow": True}))
     result = await _wait_for(trial._events, "done", "failed", "incomplete", timeout=12)
-    assert result.type == "done" and app in result.fields["summary"]
+    assert result.type == "done" and app.casefold() in result.fields["summary"].casefold()
     assert sum(event.type == "confirm" for event in trial._events) == 1
     assert not trial.planner.queries
 

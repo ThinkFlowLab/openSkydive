@@ -17,7 +17,7 @@ async def test_trial_refuses_a_personal_desktop(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize("language", ["en", "zh"])
 @pytest.mark.parametrize("change", ["closed", "still_open", "different"])
 async def test_only_the_named_prompt_gets_a_reply(monkeypatch: pytest.MonkeyPatch, system: str, app: str, language: str, change: str) -> None:
-    desk = Desk(("one", app, 7, 3), came=change)
+    desk = Desk(("one", app.lower() if system == "win32" else app, 7, 3), came=change)
     told = ready(monkeypatch, desk, system)
     words = trial.request(system, language)
     assert words == ("close " if language == "en" else "关闭") + app
