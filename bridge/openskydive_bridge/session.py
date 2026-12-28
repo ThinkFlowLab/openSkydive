@@ -523,16 +523,15 @@ class Session:
             self._emit(Event("failed", {"task": command.task, "reason": Message("done.interrupted"), "detail": NOTHING_CHANGED}))
             return True
 
-        def epoch() -> int | None:
-            if self._instant_agent is agent and self._running() and self._arbiter.free:
-                return self._arbiter.epoch
-            return None
-
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        agent = TimerAgent(path, request, chinese, self._preview(), epoch, self._confirm_schedule)
+        agent = TimerAgent(path, request, chinese, self._preview(), lambda: self._timer_epoch(agent), self._confirm_schedule)
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True
+
+    def _timer_epoch(self, agent: TimerAgent) -> int | None:
+        wanted = self._instant_agent is agent and self._running() and self._arbiter.free and not self._nobody_sees_it
+        return self._arbiter.epoch if wanted else None
 
     async def _confirm_schedule(self, title: Message) -> bool:
         if not self._confirm_all:
@@ -705,7 +704,7 @@ class Session:
             self._switch = resolve
 
     def _close_epoch(self) -> int | None:
-        if self._mode != "act" or self._background or self._nobody_sees_it:
+        if self._mode != "act" or self._background:
             return None
         return self._desktop_epoch()
 
@@ -827,8 +826,7 @@ class Session:
             return epoch == self._desktop_start
 
         def allowed() -> bool:
-            return (not self._nobody_sees_it and self._instant_agent is agent and self._running()
-                    and self._desktop_epoch() == epoch)
+            return self._instant_agent is agent and self._running() and self._desktop_epoch() == epoch
 
         agent = BrowserAgent(destination, lambda name: opener(name, allowed), grant, self._preview())
         self._last_without_model, self._last_answered = command.task, None
@@ -840,7 +838,7 @@ class Session:
             self._output = output
 
     def _local_change_allowed(self) -> bool:
-        return not (self._private or isinstance(self._scope, OneApp) or self._confirm_all)
+        return not (self._nobody_sees_it or self._private or isinstance(self._scope, OneApp) or self._confirm_all)
 
     def _output_epoch(self) -> int:
         if not self._local_change_allowed():
