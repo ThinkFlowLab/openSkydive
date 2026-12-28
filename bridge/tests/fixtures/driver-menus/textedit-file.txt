@@ -1,0 +1,42 @@
+Window 0: "menu-note.txt", App: "TextEdit" (window scope); computer.app('instance:A:0').read(window=0).
+Window 0: "menu-note.txt" (main, current, reports input, not expanded); window=0
+Scope: application menu.
+25 menu
+	94 menu item New, Shortcut: ⌘N
+	95 menu item Open…, Shortcut: ⌘O
+	96 menu item Open Recent
+		97 menu
+			98 menu item menu-note.txt
+			99 menu item (disabled)
+			100 menu item Clear Menu
+	101 menu item (disabled)
+	102 menu item Close, Shortcut: ⌘W
+	103 menu item Close All, Shortcut: ⌥⌘W
+	104 menu item Save, Shortcut: ⌘S
+	105 menu item Save As…, Shortcut: ⌥⇧⌘S
+	106 menu item Duplicate, Shortcut: ⇧⌘S
+	107 menu item Rename…
+	108 menu item Move To…
+	109 menu item Revert To
+		110 menu
+			111 menu item Browse All Versions…
+	112 menu item (disabled)
+	113 menu item "<<Import From Device - unlocalized>>"
+		114 menu
+	115 menu item Export as PDF…
+	116 menu item Share
+		117 menu
+			118 menu item AirDrop
+			119 menu item Mail
+			120 menu item Messages
+			121 menu item Notes
+			122 menu item Freeform
+			123 menu item Journal
+			124 menu item Reminders
+			125 menu item (disabled)
+			126 menu item More…
+	127 menu item (disabled)
+	128 menu item Show Properties, Shortcut: ⌥⌘P
+	129 menu item (disabled)
+	130 menu item Page Setup…, Shortcut: ⇧⌘P
+	131 menu item Print…, Shortcut: ⌘P

@@ -317,6 +317,7 @@ class InstantStep:
     target: Target
     cjk: bool = False
     risky: bool = False
+    harmless: bool = False  # its name alone says that it can lose nothing
     skip_postwrite_observe: bool = False
     bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
     turn: Turn | None = None  # this step only looks at the window, and the wheel turns next
@@ -1147,12 +1148,13 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
     return dry, skipped
 
 
-def _excluded(target: Target, command: Aimed) -> bool:
-    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None or command.only_browsers and not is_browser(target.app)
+def _excluded(target: Target, command: Aimed, platform: str) -> bool:
+    return (platform not in command.systems or target.app.casefold() == OWN_PROGRAM or target.small_window is not None
+            or command.only_browsers and not is_browser(target.app))
 
 
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
-    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command):
+    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command, platform):
         return None
     if platform == "linux":
         code = _build_linux_code(target, target.clean_title, None, command)

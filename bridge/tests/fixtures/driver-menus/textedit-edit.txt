@@ -1,0 +1,67 @@
+Window 0: "menu-note.txt", App: "TextEdit" (window scope); computer.app('instance:A:0').read(window=0).
+Window 0: "menu-note.txt" (main, current, reports input, not expanded); window=0
+Scope: application menu.
+26 menu
+	132 menu item (disabled) Undo, Shortcut: ⌘Z
+	133 menu item (disabled) Redo, Shortcut: ⇧⌘Z
+	134 menu item (disabled)
+	135 menu item (disabled) Cut, Shortcut: ⌘X
+	136 menu item (disabled) Copy, Shortcut: ⌘C
+	137 menu item (disabled) Paste, Shortcut: ⌘V
+	138 menu item (disabled) Paste and Match Style, Shortcut: ⌥⇧⌘V
+	139 menu item (disabled) Delete
+	140 menu item Complete
+	141 menu item Select All, Shortcut: ⌘A
+	142 menu item (disabled)
+	143 menu item Insert
+		144 menu
+			145 menu item Line Break
+			146 menu item Paragraph Break
+			147 menu item Page Break
+	148 menu item (disabled) Attach Files…, Shortcut: ⇧⌘A
+	149 menu item (disabled) Add Link…, Shortcut: ⌘K
+	150 menu item (disabled)
+	151 menu item Find
+		152 menu
+			153 menu item Find…, Shortcut: ⌘F
+			154 menu item Find and Replace…, Shortcut: ⌥⌘F
+			155 menu item Find Next, Shortcut: ⌘G
+			156 menu item Find Previous, Shortcut: ⇧⌘G
+			157 menu item (disabled) Use Selection for Find, Shortcut: ⌘E
+			158 menu item Jump to Selection, Shortcut: ⌘J
+			159 menu item Select Line..., Shortcut: ⌘L
+	160 menu item Spelling and Grammar
+		161 menu
+			162 menu item Show Spelling and Grammar, Shortcut: ⌘:
+			163 menu item Check Document Now, Shortcut: "⌘;"
+			164 menu item (disabled)
+			165 menu item Check Spelling While Typing
+			166 menu item Check Grammar With Spelling
+			167 menu item Correct Spelling Automatically
+	168 menu item Substitutions
+		169 menu
+			170 menu item Show Substitutions
+			171 menu item (disabled)
+			172 menu item Smart Copy/Paste
+			173 menu item Smart Quotes
+			174 menu item Smart Dashes
+			175 menu item Smart Links
+			176 menu item Data Detectors
+			177 menu item Text Replacement
+	178 menu item Transformations
+		179 menu
+			180 menu item Make Upper Case
+			181 menu item Make Lower Case
+			182 menu item Capitalize
+	183 menu item Speech
+		184 menu
+			185 menu item Start Speaking
+			186 menu item (disabled) Stop Speaking
+	187 menu item (disabled)
+	188 menu item AutoFill
+		189 menu
+			190 menu item Contact…
+			191 menu item Passwords…
+			192 menu item Credit Card…
+	193 menu item Start Dictation…
+	194 menu item Emoji & Symbols

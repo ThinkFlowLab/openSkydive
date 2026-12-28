@@ -6258,10 +6258,17 @@ data-chip: Expand · K1
 + title: Press “E1”
 + Press “E1”
 
-## step.tick
+## step.choose
 (as before, but)
 - title: Press “E1”
 - Press “E1”
++ title: Choose “E1”
++ Choose “E1”
+
+## step.tick
+(as before, but)
+- title: Choose “E1”
+- Choose “E1”
 + title: Tick “E1”
 + Tick “E1”
 
@@ -7091,9 +7098,19 @@ data-chip: Collapse · K1
 - Choose E1 from the History menu.
 + Pressed “E1”.
 
-## done.controlChanged
+## done.chosen
 (as before, but)
 - Pressed “E1”.
++ Chose “E1” in the menu.
+
+## done.menuOff
+(as before, but)
+- Chose “E1” in the menu.
++ “E1” is greyed out in the menu now. Nothing was chosen.
+
+## done.controlChanged
+(as before, but)
+- “E1” is greyed out in the menu now. Nothing was chosen.
 + Not run: “E1” changed before it was pressed.
 
 ## done.ticked

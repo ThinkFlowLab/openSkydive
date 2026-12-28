@@ -516,7 +516,7 @@ class InstantAgent:
             recheck_target=self._recheck(authorize),
             timings=step_timings,
             bridge_owned=step.skip_postwrite_observe,
-            as_said=step.aim is None or step.aim[0].known_names,  # what another button does is told by the app, not by the command
+            as_said=step.aim is None or step.harmless and not step.risky,  # what another button does is told by the app, not by the command
             failed=step.failed_summary,
         )
         kind, code = _parse_outcome(execution.content)

@@ -116,11 +116,11 @@ def _fields(rest: str) -> str:
 
 
 def _caption(kind: str, rest: str) -> str:
-    name = _name(rest)
+    name = shown_name(rest)
     return _MEMORY.sub("", name) if kind == "tab" else name
 
 
-def _name(rest: str) -> str:
+def shown_name(rest: str) -> str:
     if quoted := _QUOTED.match(rest):
         suffix = rest[quoted.end():]
         if suffix and not _ATTRIBUTES.match(suffix):

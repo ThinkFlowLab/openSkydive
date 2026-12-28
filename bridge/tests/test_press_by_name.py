@@ -137,11 +137,11 @@ FRONT = Target("Shop", 7, "Shop", visible_count=1)
 
 
 async def said(words: str, desktop: Shop, *, allow: bool | None = None, mode: str = "act", front=lambda: FRONT, apps: Apps | None = None,
-               confirm_all: bool = False, reader: Reader | None = None) -> tuple[str, list[str], list[str]]:
+               confirm: bool = True, confirm_all: bool = False, reader: Reader | None = None) -> tuple[str, list[str], list[str]]:
     """What the bar says at the end, the questions the person was asked, and what reached the model."""
     events: list[Event] = []
     planner = RecordingPlanner()
-    session = Session(planner, lambda _: None, confirm=True, confirm_all=confirm_all, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+    session = Session(planner, lambda _: None, confirm=confirm, confirm_all=confirm_all, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
                       instant=True, instant_target=front, runs_commands=reader if apps is None else lambda: apps)
     session._emit = session._to_the_app(_auto_ack_keys(session, events))
     await session.handle(Command("start", {"task": "t", "text": words, "mode": mode}))

@@ -1,0 +1,11 @@
+Window 1: "Untitled", App: "TextEdit" (window scope); computer.app('instance:A:0').read(window=1).
+Window 1: "Untitled" (main, current, reports input, not expanded); window=1
+Window 0: "menu-note.txt" (outside read scope); window=0
+Scope: application menu.
+359 menu
+	360 menu item
+		361 search text field (text-input) Value: "", Actions: "AXConfirm", "AXShowMenu"
+		362 table (focusable) search result
+			363 column Index (0-based): 0
+	364 menu item TextEdit Help
+Selection [361]: [0,0) UTF-16

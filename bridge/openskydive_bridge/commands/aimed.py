@@ -34,6 +34,10 @@ class Aimed:
     unless: Callable[[re.Match[str]], bool] = lambda heard: False  # words that fit and mean something else
     only_browsers: bool = False
     known_names: bool = False  # it finds the control by names of openSkydive's own, which say what a press does
+    harmless: Callable[[str, str], bool] = lambda label, name: False  # whether what the app writes on it says enough, so that no model is asked what it may do
+    systems: frozenset[str] = frozenset({"darwin", "win32", "linux"})
+    looks: tuple[Callable[[str, str, int], str | None], ...] = ()  # the code of further looks, each from what was seen, the app and the window
+    can_lose: Callable[[str], bool] = lambda label: False  # whether what the app writes on it asks first
 
     def locate(self, tree: str, heard: re.Match[str]) -> Control | None:
         article = heard.groupdict().get("article") or ""

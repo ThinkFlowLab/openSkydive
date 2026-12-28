@@ -19,7 +19,7 @@ from .openjiuwen_shapes import AgentFailed
 from .plan_steps import element_read_code
 
 # The driver assigns element numbers within one running app.
-_READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.$")
+_READ_FROM = re.compile(r"(?m)^Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=(\d+)\)\.$")
 _LINUX_FROM = re.compile(rf"(?m)^{APP_PREFIX}(.+) window=([0-9]+)$")
 
 
@@ -71,6 +71,8 @@ class AimedAgent(InstantAgent):
         self._control = found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
         self._command = command
+        if not found.enabled:
+            return self._worded("done.menuOff", "菜单中的“{name}”现在不可用，没有选择任何菜单项。", step.cjk)
         if command.satisfied is not None and command.satisfied(found):
             return self._worded(f"done.{command.already}", command.already_zh, step.cjk)
         return self._click(step, command, found)
@@ -93,7 +95,7 @@ class AimedAgent(InstantAgent):
         quick = ""
         if control.jumps:
             press = 'perform_action("jump")'
-        elif sys.platform == "darwin" and control.kind == "checkbox":
+        elif control.kind == "menu" or sys.platform == "darwin" and control.kind == "checkbox":
             press = 'perform_action("AXPress")'
         else:
             quick = unseen_click()
@@ -101,6 +103,8 @@ class AimedAgent(InstantAgent):
         app = json.dumps(self._app)
         return replace(
             step, title=title, guide_summary=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,
+            risky=any(map(command.can_lose, self._words)),
+            harmless=command.known_names or all(command.harmless(words, control.name) for words in self._words),
             code=f"computer.app({app}).element({control.number}).{press}\nprint({json.dumps(MARKER_PRESSED)})\nprint({json.dumps(MARKER_SENT)})",
             skip_postwrite_observe=bool(quick))
 
@@ -122,6 +126,9 @@ class AimedAgent(InstantAgent):
             seen, read_from = _linux_read(seen, self._lookup.target.clean_title)
         else:
             read_from = _READ_FROM.search(seen)
+        for look in command.looks if read_from else ():
+            if code := look(seen, read_from[1], int(read_from[2])):
+                seen = f"{seen}\n{await self._look(code)}"
         found = command.locate(seen, heard)
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words
