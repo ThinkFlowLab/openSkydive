@@ -10,7 +10,10 @@ import pytest
 from openskydive_bridge import x11
 from openskydive_bridge.computer_lock import lock_for
 from openskydive_bridge.computer_media import settled
+from openskydive_bridge.local_agent import ANSWERS_WITHIN_S
+from openskydive_bridge.protocol import Command
 from tests.live_desktop import hosted, prompts
+from tests.test_instant import _wait_for
 from tests.test_local_answers import Told
 
 PLATFORM = sys.platform
@@ -29,6 +32,15 @@ def confirmed(display: x11.Display, parent: int) -> bool:
     return child.returncode == 0 and display.pointer_taken() is True and hint() == "yes"
 
 
+async def request_lock(app: Told, words: str) -> None:
+    try:
+        await app.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
+        ended = await _wait_for(app._events, "done", "failed", "incomplete", timeout=ANSWERS_WITHIN_S + 1)
+        assert not app.planner.queries and ended.type == "done", ended.fields
+    finally:
+        await app.session.close()
+
+
 @pytest.mark.asyncio
 async def test_linux_lock() -> None:
     if PLATFORM != "linux" or not hosted(os.environ) or not os.getenv("XDG_SESSION_ID"):
@@ -45,8 +57,7 @@ async def test_linux_lock() -> None:
             app = Told()
             app.session.use_lock(lock)
             words = prompts(os.environ["DESKTOP_LANGUAGE"])[-1]
-            await app.says(words)
-            assert not app.planner.queries and app.kinds[-1] == "done", app.said
+            await request_lock(app, words)
             assert settled(lambda: confirmed(screen, locker.pid))
             print("Verified logind lock, i3lock and pointer grab for", words)
         finally:

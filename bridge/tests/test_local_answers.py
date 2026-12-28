@@ -11,7 +11,6 @@ from openskydive_bridge.commands.answers import converted, written
 from openskydive_bridge.commands.sound import Sound
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import answer, match
-from openskydive_bridge.local_agent import ANSWERS_WITHIN_S
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import EveryApp, OneApp, Scope
 from openskydive_bridge.session import Session
@@ -113,17 +112,15 @@ class Told:
         self.session._emit = self.session._to_the_app(_auto_ack_keys(self.session, self._events))
 
     async def says(self, *requests: str) -> "Told":
-        try:
-            for words in requests:
-                self._events.clear()
-                await self.session.handle(Command("follow_up" if self.said else "start", {"task": "t", "text": words, "mode": self.mode}))
-                ended = await _wait_for(self._events, "done", "failed", "incomplete", timeout=ANSWERS_WITHIN_S + 1)
-                self.kinds += [event.type for event in self._events]
-                self.said.append(ended.fields.get("summary") or ended.fields["reason"])
-                self.detail = ended.fields.get("detail")
-            self.kept = [field.before for field in self.session._undo.fields]
-        finally:
-            await self.session.close()
+        for words in requests:
+            self._events.clear()
+            await self.session.handle(Command("follow_up" if self.said else "start", {"task": "t", "text": words, "mode": self.mode}))
+            ended = await _wait_for(self._events, "done", "failed", "incomplete")
+            self.kinds += [event.type for event in self._events]
+            self.said.append(ended.fields.get("summary") or ended.fields["reason"])
+            self.detail = ended.fields.get("detail")
+        self.kept = [field.before for field in self.session._undo.fields]
+        await self.session.close()
         return self
 
 

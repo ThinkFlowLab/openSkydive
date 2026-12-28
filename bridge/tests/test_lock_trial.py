@@ -50,8 +50,8 @@ async def test_trial_waits_through_the_lock_confirmation() -> None:
 
     app = trial.Told()
     app.session.use_lock(late_lock)
-    await app.says("lock the screen")
-    assert app.said == ["Screen locked."] and not app.planner.queries
+    await trial.request_lock(app, "lock the screen")
+    assert app._events[-1].fields["summary"] == "Screen locked." and not app.planner.queries
 
 
 @pytest.mark.asyncio
@@ -61,5 +61,5 @@ async def test_failed_trial_closes_the_session(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(app.session, "close", close)
     monkeypatch.setattr(app.session, "handle", AsyncMock(side_effect=RuntimeError("test failure")))
     with pytest.raises(RuntimeError, match="test failure"):
-        await app.says("锁屏")
+        await trial.request_lock(app, "锁屏")
     close.assert_awaited_once()
