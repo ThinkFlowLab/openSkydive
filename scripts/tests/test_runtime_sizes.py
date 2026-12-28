@@ -2,7 +2,6 @@
 
 import importlib.util
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -19,13 +18,14 @@ from runtime_sizes import (  # noqa: E402
     SHOWN,
     STDLIB,
     Row,
+    append_markdown,
     markdown_table,
     measure,
     system_name,
     text_table,
 )
 
-# The base install, never a virtual environment, so the script measures its own runtime.
+# The base install, never a virtual environment, so only the root check refuses it.
 BASE_PYTHON = Path(sys.base_prefix) / ("python.exe" if os.name == "nt" else "bin/python3")
 
 SP_WINDOWS = "Lib/site-packages"
@@ -184,6 +184,42 @@ class WindowsLayout(FakeRuntime):
         self.assertEqual(body[-2].split(maxsplit=2)[1:], ["0", "0 more rows"])
 
 
+class TableNumbers(unittest.TestCase):
+    """Both tables on hand-built rows of whole MiB, so a wrong unit or sum changes what they print."""
+
+    rows: list[Row] = [Row(f"p{i:02d}", (30 - i) * MIB, 2) for i in range(25)]
+
+    def test_the_markdown_table_prints_the_sizes_and_files_of_the_rows_the_rest_and_the_total(self) -> None:
+        lines = markdown_table(self.rows, "Linux x86_64").splitlines()
+        self.assertEqual(lines[0], "### Agent runtime sizes on Linux x86_64")
+        self.assertEqual(lines[4], "| 30.00 | 2 | p00 |")
+        self.assertEqual(lines[4 + SHOWN - 1], "| 11.00 | 2 | p19 |")
+        self.assertEqual(lines[4 + SHOWN], "| 40.00 | 10 | 5 more rows |")
+        self.assertEqual(lines[5 + SHOWN], "| **450.00** | **50** | **total** |")
+
+    def test_the_text_table_prints_the_sizes_and_files_of_the_rows_the_rest_and_the_total(self) -> None:
+        body = [line.split(maxsplit=2) for line in text_table(self.rows).splitlines()[1:]]
+        self.assertEqual(body[0], ["30.00", "2", "p00"])
+        self.assertEqual(body[SHOWN - 1], ["11.00", "2", "p19"])
+        self.assertEqual(body[SHOWN], ["40.00", "10", "5 more rows"])
+        self.assertEqual(body[SHOWN + 1], ["450.00", "50", "total"])
+
+
+class Summary(FakeRuntime):
+    windows = True
+
+    def test_each_call_appends_one_table_and_keeps_what_the_file_held(self) -> None:
+        rows = measure(self.layout)
+        table = markdown_table(rows, "Linux x86_64")
+        summary = self.base / "summary.md"
+        kept = "# Earlier step\n\nkept line\n"
+        summary.write_text(kept, encoding="utf-8")
+        append_markdown(rows, summary, "Linux x86_64")
+        self.assertEqual(summary.read_text(encoding="utf-8"), kept + table)
+        append_markdown(rows, summary, "Linux x86_64")
+        self.assertEqual(summary.read_text(encoding="utf-8"), kept + table + table)
+
+
 class SystemName(unittest.TestCase):
     def test_darwin_is_called_macos(self) -> None:
         self.assertEqual(system_name("Darwin"), "macOS")
@@ -218,7 +254,7 @@ class PosixLayout(FakeRuntime):
 
 
 class Script(unittest.TestCase):
-    """The script run as the build runs it, by the base Python on its own runtime."""
+    """The script's refusals, run as the build runs it; both end before anything is measured."""
 
     def setUp(self) -> None:
         self.base = Path(tempfile.mkdtemp(prefix="runtime-sizes-script-"))
@@ -229,25 +265,11 @@ class Script(unittest.TestCase):
             [str(python), "-B", "-s", str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8"
         )
 
-    def test_summary_appends_a_markdown_table_and_keeps_what_the_file_held(self) -> None:
-        summary = self.base / "summary.md"
-        summary.write_text("# Earlier step\n\nkept line\n", encoding="utf-8")
-        for _ in range(2):
-            result = self.run_script(BASE_PYTHON, sys.base_prefix, "--summary", str(summary))
-            self.assertEqual(result.returncode, 0, result.stderr)
-        text = summary.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("# Earlier step\n\nkept line\n"))
-        headings = [line for line in text.splitlines() if line.startswith("### ")]
-        self.assertEqual(len(headings), 2)
-        self.assertIn(f"{system_name(platform.system())} {platform.machine()}", headings[0])
-        self.assertIn("| MiB | Files | Part |", text)
-        self.assertRegex(text, r"\| \*\*[\d.]+\*\* \| \*\*\d+\*\* \| \*\*total\*\* \|")
-        self.assertRegex(result.stdout, r"\n +[\d.]+ +\d+  total\n")
-
     def test_a_root_that_is_not_its_own_runtime_is_refused(self) -> None:
         result = self.run_script(BASE_PYTHON, str(self.base))
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 1)
         self.assertIn("Run this with the python of", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_a_virtual_environment_is_refused_without_a_traceback(self) -> None:
         if importlib.util.find_spec("venv") is None:

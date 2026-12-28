@@ -71,6 +71,12 @@ def markdown_table(rows: list[Row], system: str) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+def append_markdown(rows: list[Row], summary: Path, system: str) -> None:
+    """Appends the Markdown table to the file, keeping what it already holds."""
+    with summary.open("a", encoding="utf-8") as out:
+        out.write(markdown_table(rows, system))
+
+
 def system_name(system: str) -> str:
     """The system as the docs name it, from platform.system()."""
     match system:
@@ -96,8 +102,7 @@ def main() -> None:
     summary: Path | None = args.summary
     match summary:
         case Path():
-            with summary.open("a", encoding="utf-8") as out:
-                out.write(markdown_table(rows, f"{system_name(platform.system())} {platform.machine()}"))
+            append_markdown(rows, summary, f"{system_name(platform.system())} {platform.machine()}")
         case None:
             pass
 
