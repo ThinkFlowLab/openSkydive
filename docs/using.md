@@ -373,7 +373,7 @@ An app can finish a resize after you press Stop.
 
 On Windows, say `left half` or `右半屏` to put a resizable window on one half of its screen, without the taskbar.
 The screen is the one with the middle of the window. With two screens, say `move to the other screen` or `移到另一个屏幕`.
-The window takes the same share of that screen. A maximized window goes to the model.
+The window takes the same share of that screen. A maximized window is restored first and stays maximized on the other screen.
 Say `put it back` or `把窗口放回原位` to undo the last move. This works while the same window is in front at the place
 where the move left it and the screens are unchanged. Otherwise the model gets the request.
 If the app keeps a size of its own, openSkydive says that the move failed.

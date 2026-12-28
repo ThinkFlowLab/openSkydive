@@ -63,6 +63,15 @@ async def test_move_notepad() -> None:
         assert not trial.planner.queries
         assert observed(view, target, expected), (words, expected)
         print("Verified position, window, process and zero planner calls for", words, trial._events[-1].fields.get("summary"))
+    user.ShowWindow(target[1], window_tile.SW_MAXIMIZE)
+    assert settled(lambda: bool(user.IsZoomed(target[1])))
+    for words, expected in (("左半屏", left), ("put it back", None), ("right half", right), ("把窗口放回原位", None)):
+        trial = await answer(move, words)
+        assert not trial.planner.queries and bool(user.IsZoomed(target[1])) == (expected is None)
+        assert expected is None or observed(view, target, expected), (words, expected)
+        print("Verified the maximized window for", words)
+    user.ShowWindow(target[1], foreground.SW_RESTORE)
+    assert settled(lambda: observed(view, target, start)), "the restored place is kept"
     for words in ("move to the other screen", "移到另一个屏幕", "put it back"):
         trial = await answer(move, words)
         assert len(trial.planner.queries) == 1 and trial.planner.queries[0].endswith(words)

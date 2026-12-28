@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from itertools import chain, repeat
 from unittest.mock import Mock
 
 import pytest
@@ -71,7 +72,10 @@ class Desk:
         self.sent: list[window_tile.Box] = []
         self.lands: Callable[[window_tile.Box], window_tile.Box] = lambda box: box
         self.accepts, self.reads = True, True
-        self.IsZoomed = Mock(return_value=False)
+        self.IsZoomed = Mock(side_effect=lambda handle: self.maximized)
+        self.maximized, self.obeys = False, True
+        self.normal = OLD
+        self.shown: list[int] = []
 
     def SetThreadDpiAwarenessContext(self, context: int) -> int:
         before, self.context = self.context, context
@@ -89,6 +93,20 @@ class Desk:
         rect = out._obj
         rect.left, rect.top, rect.right, rect.bottom = x - self.border, y, right + self.border, bottom + self.border
         return self.reads
+
+    def ShowWindowAsync(self, handle: int, how: int) -> bool:
+        assert handle == 22
+        self.shown.append(how)
+        if not self.obeys:
+            return True
+        if how == 3:
+            middle = (self.box[0] + self.box[2]) // 2
+            self.normal, self.box = self.box, next(a for a in self.areas if a[0] <= middle < a[2])
+        else:
+            assert how == 9
+            self.box = self.normal
+        self.maximized = how == 3
+        return True
 
     def SetWindowPos(self, handle: int, after: None, x: int, y: int, width: int, height: int, flags: int) -> bool:
         assert (handle, after, flags, self.context) == (22, None, 0x4214, -4)
@@ -164,7 +182,7 @@ def test_change_before_move_or_failed_move(desk: Desk, event: str) -> None:
         case "layout":
             desk.areas = (AREA,)
         case "maximized":
-            desk.IsZoomed.return_value = True
+            desk.maximized = True
         case "disabled":
             desk.eligible = False
         case "refused":
@@ -276,6 +294,49 @@ def test_a_window_that_left_its_half_is_not_there_already(desk: Desk, change: st
     assert desk.context == 7
 
 
+@pytest.fixture
+def maximized(desk: Desk) -> Desk:
+    desk.maximized, desk.box = True, AREA
+    return desk
+
+
+@pytest.mark.parametrize("kind,box,normal", [("left", LEFT, LEFT), ("right", RIGHT, RIGHT), ("other", SECOND, (163, 13, 731, 379))])
+def test_a_maximized_window_moves_and_goes_back(maximized: Desk, kind: str, box: window_tile.Box, normal: window_tile.Box) -> None:
+    move = window_size.for_user(maximized)
+    assert move(kind)(lambda: True)
+    assert maximized.box == box and maximized.maximized == (kind == "other")
+    assert maximized.sent == [normal]
+    assert move("back")(lambda: True)
+    assert (maximized.box, maximized.normal, maximized.maximized) == (AREA, OLD, True)
+    assert move("back") is None
+
+
+@pytest.mark.parametrize("change", ["ignored", "permission", "closed", "stays normal"])
+def test_a_maximized_window_that_does_not_follow(maximized: Desk, change: str) -> None:
+    move = window_size.for_user(maximized)
+    apply = move("other" if change == "stays normal" else "left")
+    real = maximized.ShowWindowAsync
+    allowed = Mock(return_value=True)
+
+    def shows(handle: int, how: int) -> bool:
+        maximized.obeys = change != "ignored" and (change, how) != ("stays normal", 3)
+        real(handle, how)
+        allowed.return_value = change != "permission"
+        maximized.eligible = change != "closed"
+        return True
+
+    maximized.ShowWindowAsync = shows
+    assert not apply(allowed)
+    assert len(maximized.sent) == int(change == "stays normal")
+    assert move("back") is None
+
+
+def test_a_maximized_window_that_looks_like_a_half_is_moved(maximized: Desk) -> None:
+    maximized.box = LEFT
+    move = window_size.for_user(maximized)
+    assert move("already left") is None and move("left") is not None
+
+
 def test_windows_bindings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(window_tile.ctypes, "WINFUNCTYPE", window_tile.ctypes.CFUNCTYPE, raising=False)
     user = Mock()
@@ -326,7 +387,7 @@ def test_query_failure_and_last_permission_check(desk: Desk, event: str) -> None
         desk.IsZoomed.side_effect = OSError
     if event in ("window", "pid", "sent"):
         active = FRONT if event == "sent" else None
-        calls = iter([FRONT, active, ("Example", "99:22")])
+        calls = chain([FRONT, active], repeat(("Example", "99:22")))
         if event == "pid":
             calls = iter([FRONT, ("Example", "99:22")])
         with pytest.MonkeyPatch.context() as patch:
