@@ -492,12 +492,12 @@ class ListedAgent(LiveAgent):
 EDITED, UNSAVED, SAVED = "Fill in the form", "Fill in the form, don't save it", "Fill in the form and save it"
 
 
-async def clicked_at_points(request, *steps, tasks=1):
+async def clicked_at_points(request, *steps, tasks=1, safe=True):
     looks = [act(n, "look", app=2) for n in (1, 2)]
     steps = [step if isinstance(step, dict) else act(10 + n, "click", app=2, title=step, at=[618, 356]) for n, step in enumerate(steps)]
     between = [act(3, "finish", answer="ok")] if tasks == 2 else []
     agent = ListedAgent(page := Listed("Board"), looks[0], *between, looks[1], *steps, *(act(90 + n, "finish", answer="ok") for n in range(4)))
-    overlay = Overlay(agent)
+    overlay = Overlay(agent, confirm=safe)
     async with asyncio.timeout(10):
         for n in range(tasks):
             await overlay.send("start", task=f"t{n}", text=request, mode="act")
@@ -538,6 +538,11 @@ async def test_a_new_task_judges_a_point_by_the_part_of_a_long_list_that_the_las
     many = tuple(f"text Row number {n} with some more words in it to make it long" for n in range(1500))
     monkeypatch.setattr(Listed, "rows", ("button Save draft", *many, "button Save draft", "button Save file"))
     assert await clicked_at_points(UNSAVED, title, tasks=2) == found
+
+
+async def test_a_live_click_at_a_point_leaves_the_app_s_question_to_the_user(monkeypatch):
+    monkeypatch.setattr(Listed, "rows", ("text Save changes?", "button Don't Save"))
+    assert await clicked_at_points(EDITED, "Click Don't Save", safe=False) == ("ran", 0)
 
 
 async def test_the_next_click_at_the_same_point_is_judged_by_its_own_title():

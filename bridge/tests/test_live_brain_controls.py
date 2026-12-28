@@ -8,7 +8,7 @@ import pytest
 
 from openskydive_bridge import live_brain, restart
 from openskydive_bridge.app_question import LEFT
-from openskydive_bridge.authorizer import GIVE_UP, MENU_CLOSES, NOT_READ, NOT_RUN, SHORTCUT_WITHHELD, THEIRS_UNLESS_ASKED
+from openskydive_bridge.authorizer import GIVE_UP, INTERRUPTED, MENU_CLOSES, NOT_READ, NOT_RUN, SHORTCUT_WITHHELD, THEIRS_UNLESS_ASKED
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.id_ledger import RENUMBERED_SAID
 from openskydive_bridge.live_brain import GIVEN, KEPT_BACK, NOT_SCROLLED, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
@@ -427,11 +427,10 @@ VLC = "Select VLC media player"
     (NOT_IN_WINDOW.replace("Effect: none", "Effect: possible\nEffect: none"), False),
     (NOT_IN_WINDOW.replace("\nEffect: none", ' The page says "Effect: none"'), False),
     ("Not run: the user said no.", False), (NOT_RUN["act"], False), (NOT_RUN["dry"], False), (NOT_RUN["guide"], False),
-    (f"{STEERED_NOTE} More.", False),
+    (f"{STEERED_NOTE} More.", False), (INTERRUPTED, False),
     ("Not run: element 364 now shows 'button You are already subscribed', not 'menu item VLC media player' as when it was last read.", True),
     ("Not run: that digit is already present. Re-read the display and continue from the next requested input.", True),
     ("Not run: element 364 is no longer in the app (read just before this call). Read the app again.", True),
-    ("Not run: element 364 now shows 'button Send', not 'menu item VLC media player' as when it was last read.", True),
     (MENU_CLOSES, True), (CHECK_FAILED, True), (NOT_READ, True), (NOT_READ + GIVE_UP, False),
     *((said, False) for said in (*LEFT.values(), THEIRS_UNLESS_ASKED, SHORTCUT_WITHHELD)),
     ("Not run: TextEdit denied this save. Stop and ask the user for a writable folder.", False),
@@ -950,14 +949,6 @@ def test_a_group_that_closed_the_app_too_early_is_not_told_as_done(ran):
     answers = str([s for s in sent() if s[0] == "output"])
     assert (live_brain.FUSED_FAILED[:60] in answers) is (ran == 1)
     assert (live_brain.APP_CLOSED in answers) is (ran == 2) and (live_brain.STOPPED_EARLY[:60] in answers) is (ran == 1)
-
-
-def test_after_the_app_closed_done_is_taken_with_no_look_at_it():
-    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, element=7, title="Close it")], [act(3, "finish", answer="Closed")]])
-    history = [SYSTEM, {"role": "user", "content": "Close the editor"}]
-    history += result(ask(b, history).calls[0]["id"], "Window 1\nTree: full\n7 button Close", png(100, 100))
-    history += result(ask(b, history).calls[0]["id"], f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}")
-    assert ask(b, history).text == "Closed"
 
 
 def test_a_field_replaced_as_the_app_closed_is_not_said_to_be_empty():

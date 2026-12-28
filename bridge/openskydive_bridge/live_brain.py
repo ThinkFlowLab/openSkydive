@@ -55,10 +55,10 @@ from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
 from . import code_loop, first_look, live_gemini, live_qwen, preamble
 from .agent_choice import BRAIN_VARIABLE
-from .authorizer import INTERRUPTED, NOT_RUN
+from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .element_labels import NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
+from .element_labels import _HEADER_START, _SUPPLEMENT, NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .late_answer import OWN_LOOK, READ_AGAIN_AT, changed_part, controls, lists_news, worth_showing
@@ -883,7 +883,6 @@ OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}
 
 
 _IMAGE_OF = re.compile(r"^Image: [Ww]indows? (\d+(?:, \d+)*)$", re.M)
-_HEADER_START = re.compile(r"App: |Window \d+[^\n]*, App: ")
 _BLOCKED = re.compile(r"Blocked by: \d")
 _FRONT_UNLISTED = re.compile(r"Window \d+[^\n]*\((?:[^()\n]*, )?current[,)][^\n]*\nAX: unavailable")
 _PART = re.compile(r"Window (\d+)(?=[:,]|$)(?![^\n]*\((?:[^()\n]*, )?(?:not expanded|outside read scope)\b)")
@@ -894,7 +893,7 @@ def _by_window(tree: str) -> tuple[list[str], dict[int, list[str]]]:
     first = lines = []
     for line in tree.splitlines():
         body = line.startswith("Tree:") or body and not _HEADER_START.match(line)
-        headed = None if not body and "(App-level supplement)" in line else _PART.match(line)
+        headed = None if not body and _SUPPLEMENT.search(line) else _PART.match(line)
         lines = parts.setdefault(int(headed[1]), []) if headed else lines
         lines.append(line)
     return first, parts
@@ -909,10 +908,8 @@ def _lines_of_windows(tree: str, view: list[int]) -> str:
 def _windows_in_view(text: str) -> list[int]:
     tree = max(text.rfind("\nTree:"), 0)
     images = list(_IMAGE_OF.finditer(text, max(text.rfind("\nTree:", 0, tree), 0)))
-    body = text[images[-1].end() if images else tree:]
-    _, parts = _by_window(body)
-    named = images[-1][1].split(", ") if images else (part[1] for part in map(_PART.match, body.splitlines()) if part)
-    shown = dict.fromkeys(map(int, named))
+    _, parts = _by_window(text[tree:])
+    shown = map(int, images[-1][1].split(", ")) if images else parts
     free = [n for n in shown if not any(map(_BLOCKED.match, parts.get(n, [])))]
     return [n for n in free if _FRONT_UNLISTED.search("\n".join(parts.get(n, [])))] or free
 
@@ -938,9 +935,10 @@ _WINDOW_GONE = re.compile(r"^ComputerUseError: [^\n]*(?:Window identity no longe
 
 _APP_CLOSED = re.compile(r"^ComputerUseError: (?:inspect|read) \[[^\]\n]*\]: [^\n]*(?:application is no longer (?:in the directory|running)|"
                          r"target process exited)", re.M)
-APP_CLOSED = ("Sent. The app has closed since, so it has no window left to read. If the task needed that, go on or finish. If not, "
+APP_CLOSED = ("Sent. The app has closed or restarted since, so this window is gone. If the task needed that, go on or finish. If not, "
               "call apps to see what is open.")
-_ENDS_HERE = re.compile("end here|not try it again|leave this step to the user|Stop and ask the user")
+_ENDS_HERE = re.compile("^Not run: (?:the user |this is a dry run|the task was interrupted|the requested expression and result are already|the checkbox already)"
+                        "|end here|not try it again|leave this step to the user|Stop and ask the user")
 
 
 def _look(window: int | None) -> str:
@@ -2249,7 +2247,6 @@ class LiveBrain:
             for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
                          self._windows, self._chosen, self._numbers, self._known, self._earlier):
                 kept.clear()
-            self._labels.renumbered(True)
 
     def _forget_windows(self) -> None:
         self._earlier.update(self._trees_given)
@@ -2582,8 +2579,7 @@ class LiveBrain:
 
     def _last_did_nothing(self) -> bool:
         said = next(iter(self._actions_done()), ("", ""))[1].lstrip()
-        return did_nothing(said) or said.startswith("Not run") and not _ENDS_HERE.search(said) and not said.startswith(
-            (NOT_RUN["dry"], "Not run: the user ", INTERRUPTED, "Not run: the requested expression and result are already", "Not run: the checkbox already"))
+        return did_nothing(said) or said.startswith("Not run") and not _ENDS_HERE.search(said)
 
     def _last_stopped_early(self) -> bool:
         call_id, text = next(iter(self._actions_done()), ("", ""))
@@ -2817,22 +2813,16 @@ class LiveBrain:
         view = self._in_view.get(app, [seen])
         by_point = args.get("at") is not None and args.get("element") is None
         of_seen = lists if not by_point or seen is None else [await aside(_lines_of_windows, tree, view) for tree in lists]
-        found, titled = args, []
+        found = args
         for tree in of_seen:
-            given = await aside(_as_titled, args, tree)
-            if given != args:
-                titled.append(given)
-                if not by_point or await aside(self._still_titled, args, given["element"], tree):
-                    found = given
-                    break
+            found = await aside(_as_titled, args, tree)
+            if found != args:
+                break
         number = found.get("element")
         named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
         if _RIGHT_SAID.match(title) and not named:
             raise Refused(SET_RIGHT)
-        elsewhere = titled if found == args else []
-        for tree in [] if of_seen == lists else lists:
-            given = await aside(_as_titled, args, tree)
-            elsewhere += [given] if given not in (args, found) else []
+        elsewhere = [given for tree in lists if of_seen != lists and (given := await aside(_as_titled, args, tree)) not in (args, found)]
         if (found != args or app not in self._outdated and app not in self._earlier) and not elsewhere:
             return found
         listed = await self._as_listed(app, args)
@@ -2845,14 +2835,6 @@ class LiveBrain:
             if given != args:
                 return given
         return args
-
-    def _still_titled(self, args: dict, number: int, tree: str) -> bool:
-        now = self._labels.now(number)
-        if now is None or any(_HIDDEN.match(f"{number} {words}") for words in now):
-            return now is None
-        now, listed = ([words.removeprefix("(*) ") for words in said] for said in (now, tree_labels(tree).get(number, [])))
-        fits = [words for words in listed if _as_titled(args, f"\t{number} {words}") != args]
-        return same_element(fits or listed, now) or any(_as_titled(args, f"\t{number} {words}") != args for words in now)
 
     def _look_args(self, app: int | None, args: dict) -> dict:
         """A look's arguments, at the window the model chose in this app before when it names none.

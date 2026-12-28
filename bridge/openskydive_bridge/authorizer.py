@@ -773,7 +773,7 @@ class Authorizer:
                 question := self.outcome.question(title, self.save.sure_path if self.save else "")):
             always_ask, title = True, question
         if self._gate.mode == "act" and (lost := self.app_question.not_theirs(
-                code, [step.code for step in self._kept.stored] if self._kept.used_by(code) else [])):
+                self._labels.as_listed(code), [step.code for step in self._kept.stored] if self._kept.used_by(code) else [])):
             if not self._gate.safe_mode:
                 return LEFT[lost]
             always_ask = True
