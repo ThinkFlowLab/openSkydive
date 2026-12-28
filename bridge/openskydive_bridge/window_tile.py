@@ -123,12 +123,15 @@ class Moves:
             return None
         return partial(self._move, before, target, kind == "back")
 
+    def _current(self, before: Position, target: Box, undo: bool) -> bool:
+        if undo and self._undo != (before, target):
+            return False
+        return self._read() == before and foreground.shortcut_window() == before.active
+
     def _move(self, before: Position, target: Box, undo: bool, allowed: Callable[[], bool]) -> bool:
         with self._lock:
             try:
-                if not allowed() or self._read() != before or (undo and self._undo != (before, target)):
-                    return False
-                if foreground.shortcut_window() != before.active or not allowed():
+                if not allowed() or not self._current(before, target, undo) or not allowed():
                     return False
                 self._undo = None
                 if not place(self._user, before.handle, target):

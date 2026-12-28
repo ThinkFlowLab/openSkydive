@@ -127,6 +127,7 @@ def test_windows_bindings(monkeypatch: pytest.MonkeyPatch) -> None:
     user.GetMonitorInfoW.side_effect = lambda handle, out: setattr(out._obj.work, "right", handle) or True
     user.EnumDisplayMonitors.side_effect = lambda dc, clip, callback, ref: callback(23, dc, clip, ref) and callback(12, dc, clip, ref)
     assert window_tile.workspaces(user) == ((0, 0, 12, 0), (0, 0, 23, 0))
+    assert user.EnumDisplayMonitors.call_args.args[-1] == 0
     assert window_tile.place(user, 22, OLD)
     user.SetWindowPos.assert_called_once_with(22, None, -1400, 40, 700, 400, 0x4214)
     user.GetWindowRect.side_effect = user.GetMonitorInfoW.side_effect = None
@@ -164,3 +165,19 @@ def test_query_failure_and_last_permission_check(desktop: Mock, event: str) -> N
         assert not apply(Mock(side_effect=[True, False]))
     assert desktop.send.call_count == int(event == "sent")
     assert move("back") is None
+
+
+@pytest.mark.parametrize("old", [(0, 0, 0, 90), (50, 75, 120, 75)])
+def test_empty_window_cannot_move(desktop: Mock, old: window_tile.Box) -> None:
+    desktop.box = old
+    assert window_size.for_user(desktop)("left") is None
+
+
+@pytest.mark.parametrize("kind,expected", [
+    ("other", (-800, -500, -100, -100)), ("left", (0, 0, 650, 800)), ("right", (650, 0, 1300, 800)),
+])
+def test_window_at_lower_right_of_larger_screen(desktop: Mock, kind: str, expected: window_tile.Box) -> None:
+    desktop.areas = ((-900, -600, -100, -100), SECOND)
+    desktop.box = (600, 400, 1300, 800)
+    assert window_size.for_user(desktop)(kind)(lambda: True)
+    assert desktop.box == expected
