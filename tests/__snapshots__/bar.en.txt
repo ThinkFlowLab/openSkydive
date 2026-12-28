@@ -6673,10 +6673,17 @@ data-chip: Expand · K1
 + title: Open “E1”
 + Open “E1”
 
-## step.showDownload
+## step.zipSelected
 (as before, but)
 - title: Open “E1”
 - Open “E1”
++ title: Zip the selected file in Downloads
++ Zip the selected file in Downloads
+
+## step.showDownload
+(as before, but)
+- title: Zip the selected file in Downloads
+- Zip the selected file in Downloads
 + title: Show the latest download
 + Show the latest download
 
@@ -7358,9 +7365,14 @@ data-chip: Collapse · K1
 - Created “E1” in Downloads.
 + Opening “E1”.
 
-## done.showDownload
+## done.zipSelected
 (as before, but)
 - Opening “E1”.
++ Created a ZIP in Downloads.
+
+## done.showDownload
+(as before, but)
+- Created a ZIP in Downloads.
 + Showing the latest download.
 
 ## done.showScreenshot

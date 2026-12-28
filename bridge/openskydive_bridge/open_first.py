@@ -351,6 +351,11 @@ def new_folder(words: str) -> str | None:
     return None
 
 
+def zip_selected(words: str) -> bool:
+    request = (whole_command(words) or "").casefold()
+    return request in {"zip the selected file", "compress this file into a zip", "压缩选中的文件", "把选中的文件压缩成zip"}
+
+
 def recent_item(words: str) -> str | None:
     request = (whole_command(words) or "").casefold()
     if re.fullmatch(r"show (?:my |the )?(?:latest|most recent) download|显示我?(?:最近|最新)下载的文件", request):

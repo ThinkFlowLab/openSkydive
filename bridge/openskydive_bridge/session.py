@@ -334,6 +334,7 @@ class Session:
         self._appearance: Appearance | None = None
         self._player: Media | None = None
         self._switch: app_switch.Resolver | None = None
+        self._zip: FolderOpener | None = None
         self._create_folder: FolderOpener | None = None
         self._open_folder: FolderOpener | None = None
         self._downloads: FolderOpener | None = None
@@ -478,7 +479,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -698,6 +699,10 @@ class Session:
         if self._answers:
             self._open_folder = opener
 
+    def use_zip(self, pack: FolderOpener | None) -> None:
+        if self._answers:
+            self._zip = pack
+
     def use_create_folder(self, create: FolderOpener | None) -> None:
         if self._answers:
             self._create_folder = create
@@ -718,6 +723,15 @@ class Session:
         if chinese:
             title, result = title.worded(f"在下载文件夹里新建“{name}”"), result.worded(f"已在下载文件夹里新建“{name}”。")
         return await self._send_destination(command, Page(name, title, result, chinese), self._create_folder)
+
+    async def _zip_selected(self, command: Command) -> bool:
+        if self._zip is None or not self._remote_request_allowed(command) or not open_first.zip_selected(command.text):
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        title, result = Message("step.zipSelected"), Message("done.zipSelected")
+        if chinese:
+            title, result = title.worded("压缩下载文件夹里选中的文件"), result.worded("已在下载文件夹中创建 ZIP 文件。")
+        return await self._send_destination(command, Page("downloads", title, result, chinese), self._zip)
 
     async def _folder(self, command: Command) -> bool:
         if not self._remote_request_allowed(command):

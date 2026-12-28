@@ -206,6 +206,10 @@ Opening a folder does not list the files inside it.
 In Act mode, the local folder creation command writes one new directory under Downloads.
 It displays the requested name and leaves existing files and folders untouched. Guide and Dry run skip the write.
 
+On Windows, the ZIP command reads the selected file in Downloads. It checks the active Explorer window
+and selection again before saving the ZIP beside the original. The archive contains the file name and contents.
+Guide and Dry run leave the selection unread. A service that syncs Downloads can copy the ZIP elsewhere.
+
 In Act mode, “show my latest download” reads names, file types and modification times directly inside Downloads.
 It sends the selected path to Finder, Windows Explorer or the Linux file manager. The file manager may remember the selection.
 The command leaves the file unopened. Guide and Dry run do not scan Downloads.

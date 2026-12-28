@@ -36,6 +36,7 @@ from .redact import Redactor, scrub_stderr
 from .runs_commands import ReadAhead, command_apps_reader
 from .scope import EveryApp, OneApp, Scope
 from .server import CLOSE_SECONDS, LET_GO_SECONDS, NOT_LET_GO, end_within, let_go_within, serve
+from .selected_zip import for_platform as zip_for
 from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
@@ -294,6 +295,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
     session.use_folders(folder_opener(sys.platform))
+    session.use_zip(zip_for(sys.platform))
     session.use_create_folder(folder_creator(sys.platform))
     session.use_downloads(download_revealer(sys.platform))
     session.use_lock(lock_for(sys.platform, os.environ))

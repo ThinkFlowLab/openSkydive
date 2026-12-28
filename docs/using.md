@@ -370,6 +370,11 @@ Say `make a folder named "Travel Plans" in Downloads` or `在下载里新建名�
 Put English names with spaces in double quotes. The local command accepts up to 80 letters, numbers, spaces,
 underscores and hyphens. It leaves existing files and folders untouched. Guide and Dry run show a preview.
 
+On Windows, select one file in Downloads with Explorer in front. Say `zip the selected file` or `压缩选中的文件`.
+For example, `Travel Plans.txt` produces `Travel Plans.zip` beside the original. An existing ZIP stays intact.
+The local command accepts files up to 16 MiB with a simple name and at most one extension.
+It skips links, hidden files, temporary downloads and ZIP archives. A changed selection cancels the command.
+
 Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.
 The command uses the latest modification time in Downloads. A file can retain its original date after download.
 The command skips dotfiles, symbolic links, directories and common temporary download extensions.
