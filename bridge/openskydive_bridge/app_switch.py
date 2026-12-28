@@ -1,12 +1,13 @@
 """Switch to a uniquely named running app on macOS."""
 
+import os
 import re
 import subprocess
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import foreground, instant
+from . import foreground, instant, x11
 from .computer_media import settled
 
 Switch = Callable[[Callable[[], bool]], bool]
@@ -97,5 +98,85 @@ def resolve(name: str) -> Switch | None:
     return show
 
 
+_XDOTOOL = "/usr/bin/xdotool"
+
+
+@dataclass(frozen=True)
+class LinuxTarget:
+    window: int
+    pid: int
+    program: str
+    app_class: str
+
+
+def _candidate(display: x11.Display, front: foreground.X11Front, window: int) -> LinuxTarget | None:
+    pid = front._pid(window)
+    program = instant._linux_program(pid) if pid else None
+    if not program or not pid or program.casefold() == foreground.OWN_PROGRAM:
+        return None
+    classes = display.texts(window, "WM_CLASS")
+    return LinuxTarget(window, pid, program, classes[-1] if classes else "")
+
+
+def _named(display: x11.Display, name: str) -> LinuxTarget | None:
+    windows = display.cardinals(display.root, "_NET_CLIENT_LIST")
+    # X11 property reads stop at 1,024 entries. A partial list cannot establish uniqueness.
+    if not windows or len(windows) >= 1024:
+        return None
+    front = foreground.X11Front(display)
+    matches = [
+        target for window in windows
+        if (target := _candidate(display, front, window)) is not None
+        and name in (target.program.casefold(), target.app_class.casefold())
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _linux_window(name: str) -> LinuxTarget | None:
+    display = x11.open_display()
+    if display is None:
+        return None
+    try:
+        if display.atom("_NET_ACTIVE_WINDOW") not in (display.cardinals(display.root, "_NET_SUPPORTED") or []):
+            return None
+        return _named(display, name)
+    except (OSError, ValueError):
+        return None
+    finally:
+        display.close()
+
+
+def _activate_linux(name: str, target: LinuxTarget, allowed: Callable[[], bool]) -> bool:
+    display = x11.open_display()
+    if display is None:
+        return False
+
+    def active() -> bool:
+        return display.cardinals(display.root, "_NET_ACTIVE_WINDOW") == [target.window]
+
+    try:
+        if not active():
+            if not allowed() or _named(display, name) != target or not allowed():
+                return False
+            subprocess.run([_XDOTOOL, "windowactivate", str(target.window)], check=True, timeout=1, capture_output=True)
+            if not settled(lambda: not allowed() or active()):
+                return False
+        return allowed() and _named(display, name) == target and active() and allowed()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    finally:
+        display.close()
+
+
+def _linux(name: str) -> Switch | None:
+    key = name.casefold()
+    target = _linux_window(key)
+    if target is None:
+        return None
+    return lambda allowed: _activate_linux(key, target, allowed)
+
+
 def for_platform(platform: str) -> Resolver | None:
+    if platform == "linux" and x11.session_problem() is None and os.access(_XDOTOOL, os.X_OK):
+        return _linux
     return resolve if platform == "darwin" else None

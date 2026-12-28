@@ -359,6 +359,8 @@ The app deletes the schedule when you dismiss the last entry. Cloud voice still 
 provider you chose. Type a reminder to avoid transmitting it as speech.
 
 On macOS, say `switch to Notes` or `切换到备忘录`. Use the name of one running app.
+On Linux with X11 and `/usr/bin/xdotool`, say `switch to Thunar` or `切换到Thunar`.
+Use the process name or window class of one local window.
 If several apps match, the request goes to the model. Guide and Dry run leave the current app in front.
 
 On macOS and Linux, say `open Downloads`, `open the Pictures folder` or `打开文档文件夹`.
