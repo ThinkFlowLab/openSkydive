@@ -55,19 +55,20 @@ def resolve(user: ctypes.CDLL, kind: str) -> app_switch.Switch | None:
     except OSError:
         return None
 
-    def change(allowed: Callable[[], bool]) -> bool:
-        try:
-            if not allowed() or not _eligible(user, handle, kind):
-                return False
-            if foreground.shortcut_window() != active or not allowed():
-                return False
-            if not user.ShowWindowAsync(handle, _SHOW[kind]):
-                return False
-            return settled(lambda: _reached(user, handle, kind)) and _same_process(user, handle, pid)
-        except OSError:
-            return False
+    return partial(_change, user, kind, active, pid, handle)
 
-    return change
+
+def _change(user: ctypes.CDLL, kind: str, active: tuple[str, str], pid: int, handle: int, allowed: Callable[[], bool]) -> bool:
+    try:
+        if not allowed() or not _eligible(user, handle, kind):
+            return False
+        if foreground.shortcut_window() != active or not allowed():
+            return False
+        if not user.ShowWindowAsync(handle, _SHOW[kind]):
+            return False
+        return settled(lambda: _reached(user, handle, kind)) and _same_process(user, handle, pid)
+    except OSError:
+        return False
 
 
 def for_platform(system: str) -> app_switch.Resolver | None:
