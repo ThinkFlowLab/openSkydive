@@ -6,10 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from openskydive_bridge import computer_folders
+from openskydive_bridge import computer_folders, local_agent
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import OneApp
 from tests import live_folders
+from tests.test_instant import _wait_for
 from tests.test_local_answers import Told
 
 
@@ -228,3 +229,42 @@ async def test_desktop_permission_counter_survives_private_mode() -> None:
         assert app.session._desktop_epoch() == 1
     finally:
         await app.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", ["pause", "private_mode"])
+async def test_an_interruption_before_the_worker_starts_cancels_creation(downloads: Path, monkeypatch: pytest.MonkeyPatch, interrupt: str) -> None:
+    queued, release = asyncio.Event(), asyncio.Event()
+    run = local_agent._in_time
+
+    async def delayed(send: Callable[[str], bool], name: str) -> bool:
+        queued.set()
+        await release.wait()
+        return await run(send, name)
+
+    monkeypatch.setattr(local_agent, "_in_time", delayed)
+    app = Told()
+    app.session.use_create_folder(computer_folders.folder_creator("darwin"))
+    try:
+        await app.session.handle(Command("start", {"task": "t", "text": "make a folder named Plans in Downloads", "mode": "act"}))
+        await asyncio.wait_for(queued.wait(), timeout=2)
+        commands = [Command("pause", {"task": "t"}), Command("resume", {"task": "t"})]
+        if interrupt == "private_mode":
+            commands = [Command("private_mode", {"on": value}) for value in (True, False)]
+        for command in commands:
+            app.session.arrived(command)
+            await app.session.handle(command)
+        release.set()
+        await _wait_for(app._events, "done", "failed")
+        assert not list(downloads.iterdir()) and not app.planner.queries
+    finally:
+        release.set()
+        await app.session.close()
+
+
+def test_check_permission_after_the_last_directory_lookup(downloads: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    allowed = iter([True, True, False])
+    create = computer_folders.folder_creator("darwin")
+    assert create and not create("Trip", lambda: next(allowed))
+    assert not list(downloads.iterdir())

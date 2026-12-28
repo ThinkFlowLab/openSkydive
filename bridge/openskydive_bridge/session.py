@@ -718,14 +718,17 @@ class Session:
         return await self._send_destination(command, Page(key, title, result, chinese), opener)
 
     async def _send_destination(self, command: Command, destination: Page, opener: FolderOpener) -> bool:
-        def allowed() -> bool:
-            return self._instant_agent is agent and self._running() and self._local_change_allowed() and self._arbiter.free
+        epoch: int | None = None
 
-        def dispatch(name: str) -> bool:
+        def grant() -> bool:
+            nonlocal epoch
             epoch = self._desktop_epoch()
-            return opener(name, lambda: allowed() and self._desktop_epoch() == epoch)
+            return epoch is not None
 
-        agent = BrowserAgent(destination, dispatch, allowed, self._preview())
+        def allowed() -> bool:
+            return self._instant_agent is agent and self._running() and self._desktop_epoch() == epoch
+
+        agent = BrowserAgent(destination, lambda name: opener(name, allowed), grant, self._preview())
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True

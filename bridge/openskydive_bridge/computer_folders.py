@@ -175,6 +175,8 @@ def _create_inside(folder: Path, home: Path, name: str, allowed: Callable[[], bo
 
 def _mkdir(folder: Path, original: os.stat_result, name: str, allowed: Callable[[], bool]) -> bool:
     if os.mkdir not in os.supports_dir_fd:
+        if not allowed():
+            return False
         (folder / name).mkdir(mode=0o700)
         return True
     parent = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
