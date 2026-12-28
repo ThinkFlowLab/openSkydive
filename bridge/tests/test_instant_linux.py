@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -668,3 +669,30 @@ def test_linux_declines_padded_or_invalid_classes(program: str, patched: bool, m
 def test_linux_allows_an_unpadded_class_at_the_driver_limit(class_aware_driver) -> None:
     target = replace(CHROME, app="brave", program="Brave-" + "x" * 3994)
     assert plan("next tab", target=target, scope=EveryApp(), platform="linux") is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["start", "follow_up"])
+@pytest.mark.parametrize("fault", [FileNotFoundError(), subprocess.TimeoutExpired("python", 20)])
+async def test_uncached_class_checks_never_block_a_request(monkeypatch, kind: str, fault: Exception) -> None:
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "/missing/driver/bin/python")
+    probes = []
+
+    def unavailable(*args):
+        probes.append(args)
+        raise fault
+
+    monkeypatch.setattr(driver_patches, "_run", unavailable)
+    target = replace(CHROME, app="brave", program="Brave-browser")
+    planner, desktop, events = RecordingPlanner(), FakeDesktop(), []
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=lambda: target)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    session._last_without_model = "t"
+    try:
+        await session.handle(Command(kind, {"task": "t", "text": "next tab", "mode": "act"}))
+        await _wait_for(events, "done")
+        assert len(planner.queries) == 1 and not desktop.calls and not probes
+    finally:
+        await session.close()

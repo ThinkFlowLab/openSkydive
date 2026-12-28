@@ -238,7 +238,11 @@ def offers_element_baseline() -> bool:
 
 
 def checks_linux_classes() -> bool:
-    return _offers(*LINUX_CLASSES)
+    # Planning must not start a subprocess on the session event loop.
+    python = driver_python()
+    if python is not None and python not in _answers:
+        return False
+    return _available(python, *LINUX_CLASSES)
 
 
 def offers_closed_apps() -> bool:
@@ -282,7 +286,10 @@ def offers_ask_first() -> bool:
 
 
 def _offers(marker: str, revision: int) -> bool:
-    python = driver_python()
+    return _available(driver_python(), marker, revision)
+
+
+def _available(python: str | None, marker: str, revision: int) -> bool:
     if python is not None and _highest(_asked(python)[f"computer_use/{marker}"]) < revision:
         return False
     try:

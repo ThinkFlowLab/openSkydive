@@ -390,4 +390,6 @@ def test_linux_class_checks_must_run_in_both_interpreters(monkeypatch, tmp_path,
     monkeypatch.setattr(driver_patches, "_find", lambda name: SimpleNamespace(submodule_search_locations=[str(here)]))
     files = {**PATCHED, "computer_use/native/query/directory.py": f"REVISION = {remote}\n"}
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, files))
+    assert not driver_patches.checks_linux_classes()
+    driver_patches._asked(driver_patches.driver_python())
     assert driver_patches.checks_linux_classes() is (local == remote == 1)
