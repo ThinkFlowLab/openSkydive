@@ -34,7 +34,7 @@ def test_only_a_whole_start_request(words: str) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("system", ["win32", "darwin"])
 @pytest.mark.parametrize("words,direction", [("keep scrolling", "down"), ("继续向上滚动", "up")])
-async def test_stop_at_the_first_unchanged_frame(monkeypatch: pytest.MonkeyPatch, system: str, words: str, direction: str) -> None:
+async def test_stop_when_the_page_stays_still(monkeypatch: pytest.MonkeyPatch, system: str, words: str, direction: str) -> None:
     monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
     page = Browser(tree=IN_THE_PAGE if system == "darwin" else None)
     said = Conversation(monkeypatch, system, Desktop(page))
@@ -536,3 +536,37 @@ async def test_two_voice_interruptions_must_both_finish_before_rechecking(monkey
     finally:
         active.stop()
         await ready
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("system", ["win32", "darwin"])
+@pytest.mark.parametrize("change", ["late", "still", "lost", "different"])
+async def test_confirm_motion_before_another_turn(monkeypatch: pytest.MonkeyPatch, system: str, change: str) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser(moves_at=())
+    frame = page.picture
+    pictures: list[int] = []
+
+    def delayed() -> bytes:
+        pictures.append(len(page.scrolled))
+        if len(pictures) == 2:
+            if change == "lost":
+                page.windows.clear()
+            if change == "different":
+                page.windows[0].app_id = 7
+        if len(pictures) == 3 and change != "still":
+            page.at = 1
+        return frame()
+
+    monkeypatch.setattr(page, "picture", delayed)
+    said = Conversation(monkeypatch, system, Desktop(page))
+    try:
+        done = await said.say("keep scrolling")
+        assert done.type == "done" and not said.planner.queries
+        assert len(page.scrolled) == (2 if change == "late" else 1)
+        if change == "late":
+            assert pictures == [0, 1, 1, 2, 2]
+        if change == "still":
+            assert pictures == [0, 1, 1]
+    finally:
+        await said.session.close()

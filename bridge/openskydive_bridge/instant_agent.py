@@ -406,6 +406,8 @@ class InstantAgent:
             self._step = ended
 
     def _after_window_loss(self) -> str:
+        if self._step.turn is not None and self._step.seen is not None:
+            return self._seen or self._step.sent_summary
         if self._scroll and (self._seen or not self._scroll.active()):
             return self._seen or Message("done.interrupted")
         return self._step.sent_summary if _turned_once(self._step) else ""
@@ -434,6 +436,10 @@ class InstantAgent:
             picture = picture_in(content)
             if binding is None or picture is None:
                 raise WindowNotFound("unseen")
+            if step.seen is not None:
+                if binding != (step.seen.app_id, step.seen.window_ref):
+                    raise WindowNotFound("changed")
+                return await self._turned(step, step.seen, content)
             return "looked", turn_step(step, Seen(*binding, picture, 0), False)
         if step.seen is not None:
             return await self._turned(step, step.seen, content)
@@ -457,11 +463,13 @@ class InstantAgent:
 
     async def _after_scroll(self, step: InstantStep, seen: Seen, moved: bool) -> tuple[str, str | InstantStep]:
         assert self._scroll is not None
-        assert step.look is not None
+        if not moved and step.look is not None:
+            # The wheel reply can precede the browser's first painted frame.
+            return "sent", replace(step.look, seen=step.seen)
         if moved:
             self._seen = step.verified_summary
             if await self._scroll.again():
-                return "verified", turn_step(step.look, seen, False)
+                return "verified", turn_step(step.look or replace(step, seen=None), seen, False)
         if self._seen:
             return "verified", self._worker.told(self._seen)
         return "sent", self._worker.told(step.sent_summary)
