@@ -286,6 +286,8 @@ def test_brave_opens_a_downloads_tab_and_keeps_all_other_checks() -> None:
 @pytest.mark.parametrize("browser", tuple(OTHERS))
 def test_another_browser_leaves_to_the_model_what_the_bridge_leaves_to_it(browser: str, platform: str) -> None:
     chrome, other = steps_for(platform), other_steps(steps_for(platform), browser, platform)
+    if not OTHERS[browser].drawn:
+        chrome = tuple(step for step in chrome if not step.continuous and step.keyboard_in != "the page beside a strip")
     assert [step.words for step in other] == [step.words for step in chrome]
     for step, original in zip(other, chrome, strict=True):
         intent = match(step.words)
@@ -297,6 +299,12 @@ def test_another_browser_leaves_to_the_model_what_the_bridge_leaves_to_it(browse
     new_tab = next(step for step in other if step.words == "open a new tab")
     assert not faults(new_tab, START, START, seen(Window(("a", "b", "c", "d"), Tab(OTHERS[browser].new_tab))))
     assert faults(new_tab, START, START, seen(Window(("a", "b", "c", "d"), Tab("Elsewhere"))))
+
+
+def test_safari_is_not_judged_where_only_a_picture_tells() -> None:
+    safari = other_steps(steps_for("darwin"), "safari", "darwin")
+    assert not any(step.continuous for step in safari) and len(steps_for("darwin")) - len(safari) == 5
+    assert any(step.words == "scroll down" and not step.asks_model for step in safari)
 
 
 @pytest.mark.parametrize("platform", ("darwin", "win32"))

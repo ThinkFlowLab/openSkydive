@@ -16,6 +16,7 @@ from instant_commands import OTHERS, brave_steps, edge_steps, lost_bookmarks, na
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all, warm_up  # noqa: E402
 from instant_firefox import Firefox  # noqa: E402
 from instant_pages import Browser  # noqa: E402
+from instant_safari import Safari  # noqa: E402
 from openskydive_bridge.instant import _linux_target_reader  # noqa: E402
 from openskydive_bridge.runs_commands import plain  # noqa: E402
 from openskydive_bridge.runs_commands_linux import LinuxApps  # noqa: E402
@@ -41,7 +42,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
     film, opened = Film(ImageGrab.grab, FILM_EVERY_S), [model]
     film.start()
     try:
-        opened.append(browser := (Firefox if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "firefox" else Browser)(chrome_flags, clock))
+        opened.append(browser := {"firefox": Firefox, "safari": Safari}.get(os.environ.get("OPENSKYDIVE_TEST_BROWSER", ""), Browser)(chrome_flags, clock))
         with patch.dict(os.environ, settings):
             opened.append(bridge := Bridge(out, TASK))
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:

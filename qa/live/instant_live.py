@@ -208,7 +208,7 @@ class Session:
         found.extend(sorted(changed.difference(found)))
         self._last = step.words, summary
         return {"words": step.words, "keyboard_in": step.keyboard_in, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
-                "model_calls": seen.model_calls, "front": asdict(seen.window.front)}
+                "model_calls": seen.model_calls, "front": asdict(seen.window.front), "tabs": len(seen.window.tabs)}
 
 
 def told(number: int, row: dict) -> str:
@@ -236,5 +236,6 @@ def say_all(session: Session, steps: Iterable[Step], film: Film, picture: Callab
             results.write(json.dumps(row, ensure_ascii=False) + "\n")
             print(told(number, row))
             if row["faults"]:
+                print(f"     shows {row['front']} in {row['tabs']} tabs, {row['model_calls']} model requests, said {row['said']!r}")
                 failed.append(step.words)
     return failed

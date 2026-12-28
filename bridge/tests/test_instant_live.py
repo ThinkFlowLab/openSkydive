@@ -116,7 +116,7 @@ def test_a_command_that_worked():
     said = session(time, bridge, FakeBrowser(ONE, ONE, TWO), log.append)
     row = said.say(Step("next tab", shows("Two")))
     assert row == {"words": "next tab", "keyboard_in": "", "mode": "act", "faults": [], "seconds": 3.0, "said": "Switched.", "model_calls": 0,
-                   "front": {**vars(TWO.front)}}
+                   "front": {**vars(TWO.front)}, "tabs": 2}
     assert [json.loads(line)["type"] for line in log] == ["keys", "done"] and all(line.endswith("\n") for line in log)
     said.say(Step("next tab", shows("Two")))
     assert [line["type"] for line in bridge.sent] == ["start", "keys_ready", "set_mode", "follow_up"]

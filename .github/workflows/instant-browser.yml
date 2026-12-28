@@ -29,7 +29,7 @@ on:
       browser:
         description: The browser to check, on each system that has it here
         type: choice
-        options: [chrome, brave, edge, firefox, opera]
+        options: [chrome, brave, edge, firefox, opera, safari]
         default: chrome
       layouts:
         description: Run just the Mac history and numbered tab checks across keyboard layouts
@@ -100,7 +100,7 @@ jobs:
           path: ${{ runner.temp }}/instant
 
   windows:
-    if: github.event_name != 'pull_request' && !inputs.layouts && inputs.browser != 'brave'
+    if: github.event_name != 'pull_request' && !inputs.layouts && !contains(fromJSON('["brave", "safari"]'), inputs.browser)
     runs-on: windows-latest
     timeout-minutes: 25
     steps:

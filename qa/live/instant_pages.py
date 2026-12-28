@@ -101,6 +101,7 @@ PROGRAMS = {
     "edge": ("${ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe",),
     "firefox": ("${ProgramFiles}/Mozilla Firefox/firefox.exe", "/Applications/Firefox.app/Contents/MacOS/firefox"),
     "opera": ("${LOCALAPPDATA}/Programs/Opera/opera.exe", "${ProgramFiles}/Opera/opera.exe", "/Applications/Opera.app/Contents/MacOS/Opera"),
+    "safari": ("/Applications/Safari.app/Contents/MacOS/Safari",),
 }
 
 
@@ -111,9 +112,12 @@ def page(name: str) -> str:
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
+    def body(self, name: str) -> str:
+        return page(name)
+
     def do_GET(self) -> None:
         name = urllib.parse.unquote(self.path.strip("/"))
-        body = page(name).encode() if name in COLOURS else b""
+        body = self.body(name).encode() if name in COLOURS else b""
         self.send_response(200 if body else 404)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")

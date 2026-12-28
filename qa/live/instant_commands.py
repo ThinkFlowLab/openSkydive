@@ -307,6 +307,7 @@ class Differs:
     to_the_model: frozenset[str]
     on_a_mac: frozenset[str] = frozenset()  # and there these too
     unmoved: str = ""  # where a turn of the wheel moves nothing, and the bar says that it is not sure
+    drawn: bool = True  # False: GitHub's Mac draws its pages blank, so no picture shows that they move
 
 
 _NOT_KNOWN = frozenset({"bookmark this page", "show the downloads page", "open the history"})
@@ -314,6 +315,7 @@ OTHERS = {
     # It gives a second turn soon after the first to the same part of the page.
     "firefox": Differs("New Tab", _NOT_KNOWN - {"bookmark this page"}, on_a_mac=frozenset({"scroll to the top", "scroll to the bottom", "滚动到底部"}),
                        unmoved="the page beside a strip"),
+    "safari": Differs("Start Page", _NOT_KNOWN, drawn=False),
     "opera": Differs("Speed Dial", _NOT_KNOWN | {"go to the last tab"}, on_a_mac=frozenset({"find on this page"})),
 }
 
@@ -329,7 +331,8 @@ def other_steps(steps: tuple[Step, ...], browser: str, platform: str) -> tuple[S
             return replace(step, change=nothing, contains="unconfirmed")
         return replace(step, change=tabs(+1, differs.new_tab)) if step.words == "open a new tab" else step
 
-    return tuple(map(adapted, steps))
+    needs_a_picture = {step for step in steps if step.continuous or step.keyboard_in == "the page beside a strip"}
+    return tuple(adapted(step) for step in steps if differs.drawn or step not in needs_a_picture)
 
 
 def edge_steps(steps: tuple[Step, ...], panel_visible: Callable[[str, str], bool]) -> tuple[Step, ...]:
