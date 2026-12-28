@@ -76,6 +76,9 @@ jobs:
           xvfb-run -a dbus-run-session -- bash -ec '
             openbox &
             export XDG_CONFIG_HOME="$(mktemp -d)"
+            mkdir -p "$HOME/Pictures"
+            xdg-user-dirs-update --set PICTURES "$HOME/Pictures"
+            test "$(xdg-user-dir PICTURES)" = "$HOME/Pictures"
             xdg-user-dirs-update --set DOWNLOAD "$HOME/Downloads"
             xdg-user-dirs-update --set DOCUMENTS "$HOME/Documents"
             xdg-mime default thunar.desktop inode/directory
