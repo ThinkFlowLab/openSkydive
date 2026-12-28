@@ -268,7 +268,7 @@ Each patch's note says what it does in full. In short:
    the rebuilt helper may need Accessibility and Screen Recording granted again.
 5. Add its row to the table in [UPGRADING.md](UPGRADING.md).
 6. `python3 -m unittest discover -s scripts/tests -p 'test_computer_use_*.py'`. CI's `driver-patches` job fetches
-   the pinned commit and checks that every patch applies to it, on Ubuntu and Windows.
+   the pinned commit, checks that every patch applies to it, and runs the tests that the patches add or change.
 
 Patches should not change the same lines as each other: each is checked on its own on a checkout that has edits of
 its own.
