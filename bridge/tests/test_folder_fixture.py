@@ -35,16 +35,14 @@ def test_the_active_folder_matches_the_expected_destination(monkeypatch, platfor
     assert run.call_args.args[0][0] == ("osascript" if platform == "darwin" else "xdotool")
 
 
-@pytest.mark.parametrize("platform,reply", [
-    ("darwin", "/Users/test/Downloads/a b.txt\n"),
-    ("linux", "file:///Users/test/Downloads/a%20b.txt\r\n"),
-])
-def test_selection_proof_needs_exactly_the_expected_file(monkeypatch, platform: str, reply: str) -> None:
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+def test_selection_proof_needs_exactly_the_expected_file(monkeypatch, platform: str, tmp_path: Path) -> None:
+    expected = tmp_path / "a b.txt"
+    reply = (expected.as_uri() if platform == "linux" else str(expected)) + "\r\n"
     run = Mock(return_value=reply)
     monkeypatch.setattr(live_folders.subprocess, "check_output", run)
-    expected = Path("/Users/test/Downloads/a b.txt")
     assert live_folders.selected(platform, expected)
-    assert not live_folders.selected(platform, Path("/Users/other/Downloads/a b.txt"))
+    assert not live_folders.selected(platform, tmp_path / "other" / "a b.txt")
     run.return_value = reply + reply
     assert not live_folders.selected(platform, expected)
 
@@ -58,3 +56,12 @@ async def test_file_selection_requires_manual_hosted_runner(monkeypatch, event: 
     monkeypatch.setattr(live_folders, "Path", Mock(side_effect=AssertionError("unexpected file access")))
     with pytest.raises(RuntimeError, match="hosted"):
         await live_folders.test_latest_download()
+
+
+def test_explorer_reads_the_selection_without_sending_keys(monkeypatch, tmp_path: Path) -> None:
+    expected = tmp_path / "test, name.txt"
+    run = Mock(return_value=str(expected) + "\n")
+    monkeypatch.setattr(live_folders.subprocess, "check_output", run)
+    monkeypatch.setattr(live_folders.subprocess, "run", Mock(side_effect=AssertionError("unexpected input")))
+    assert live_folders.selected("win32", expected)
+    assert run.call_args.args[0][0] == "powershell.exe"
