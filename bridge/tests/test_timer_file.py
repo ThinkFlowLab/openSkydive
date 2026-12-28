@@ -191,6 +191,8 @@ def test_last_second_before_alarm_cannot_snooze_it(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("data", [
+    b'{"version":1,"timers":[{"id":"a","kind":"timer","due":null}]}',
+    b'{"version":1,"timers":[{"id":"a","kind":"alarm","at":null}]}',
     b'{"version":true,"timers":[]}', b'{"version":1.0,"timers":[]}',
     b'{"version":1,"timers":[{"id":"a","kind":"timer","due":1}],"timers":[]}',
     b'{"version":1,"timers":[{"id":"a","kind":"timer","due":1,"due":2}]}',

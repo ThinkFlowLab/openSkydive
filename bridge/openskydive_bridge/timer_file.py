@@ -38,7 +38,7 @@ class Entry(BaseModel):
 
     @model_validator(mode="after")
     def valid_time(self) -> Self:
-        if (self.due is None) == (self.at is None) or {"due", "at"} <= self.model_fields_set:
+        if len(self.model_fields_set & {"due", "at"}) != 1 or (self.due is None and self.at is None):
             raise ValueError("one time required")
         if self.at is not None and datetime.strptime(self.at, STAMP).strftime(STAMP) != self.at:
             raise ValueError("invalid wall time")
