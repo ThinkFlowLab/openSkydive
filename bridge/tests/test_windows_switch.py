@@ -39,7 +39,7 @@ async def test_switch_uses_a_registered_name_or_executable_without_title_fallbac
     told = Told()
     told.session.use_switch(app_switch.for_platform("win32"))
     await told.says(words)
-    assert desktop.front == 33 and not told.planner.queries
+    assert desktop.front == 33 and not told.planner.queries and told.kinds[-1] == "done"
     assert desktop.calls == [("SetForegroundWindow", 33)]
 
 
@@ -123,3 +123,20 @@ def test_missing_windows_interface_cannot_resolve(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(foreground, "app_shower", lambda platform: None)
     resolve = app_switch.for_platform("win32")
     assert resolve and resolve("Notes") is None
+
+
+def test_unreadable_process_id_refuses_the_switch(desktop: Desktop, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(desktop, "GetWindowThreadProcessId", lambda window, pointer: 0)
+    resolve = app_switch.for_platform("win32")
+    assert resolve and resolve("Notes") is None
+
+
+def test_a_different_app_wins_focus_before_verification(desktop: Desktop, monkeypatch: pytest.MonkeyPatch) -> None:
+    desktop.front = 33
+    resolve = app_switch.for_platform("win32")
+    assert resolve
+    show = resolve("Notes")
+    assert show
+    monkeypatch.setattr(desktop, "GetForegroundWindow", Mock(side_effect=[33, 21]))
+    assert not show(lambda: True)
+    assert not desktop.calls
