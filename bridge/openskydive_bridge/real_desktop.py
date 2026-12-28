@@ -4,6 +4,7 @@ Nothing here can run without the computer-use library, so it is kept to wiring.
 """
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Mapping
 
@@ -35,6 +36,8 @@ class ComputerUseDesktop:
 
     # ponytail: its own helper process beside RealAgent's; share one if both run in a session and memory matters.
     """
+
+    _env: Mapping[str, str] = {}  # more for the driver's process
 
     def __init__(self) -> None:
         self._connection = None
@@ -101,6 +104,12 @@ class ComputerUseDesktop:
             # Which mode the caller is in is not known here, so no other application is named (0, whatever the
             # environment says).
             env = {**driver_patches.NO_SAVED_METHODS_ENV, **driver_patches.opened_apps_env(False),
-                   driver_patches.UNREAD_PARENT: "1"}
+                   driver_patches.UNREAD_PARENT: "1", **self._env}
             self._connection = kept(mcp_connection(with_driver_env(config, env).mcp_config()))
         return self._connection
+
+
+class UnloggedDesktop(ComputerUseDesktop):
+    """Its driver keeps no log file of what it reads: a log folder that is no folder turns that off."""
+
+    _env = {"COMPUTER_USE_LOG_DIR": os.devnull}
