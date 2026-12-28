@@ -19,13 +19,19 @@ afterEach(() => {
 it("still displays alarms if the initial settings request fails", async () => {
   window.history.replaceState(null, "", "/?view=alarm");
   document.body.innerHTML = '<div id="root"></div>';
-  shell.listen.mockResolvedValue(undefined);
+  const listeners = new Map<string, (payload: unknown) => void>();
+  shell.listen.mockImplementation(async (event, callback) => { listeners.set(event, callback); });
+  let revision = 1;
   shell.invoke.mockImplementation(async (command) => {
     if (command === "get_settings") throw new Error("offline");
-    return { revision: 1, rings: [{ id: "a", kind: "timer", due: 1000, late: true, text: "" }], unread: null };
+    return { revision, rings: [{ id: "a", kind: "timer", due: 1000, late: true, text: "" }], unread: null };
   });
   await import("../src/main");
   await expect.poll(() => document.querySelector(".alarm-name")?.textContent).toBe("Timer");
+  listeners.get("settings-changed")?.({ uiLanguage: "zh-CN" });
+  revision++;
+  await listeners.get("ringing")?.(null);
+  expect(document.querySelector(".alarm-name")?.textContent).toBe("定时器");
 });
 
 it("listens before fetching reminders, ignores event payloads and answers the visible revision", async () => {
@@ -43,6 +49,7 @@ it("listens before fetching reminders, ignores event payloads and answers the vi
       if (fail) throw new Error("offline");
       return snapshot;
     }
+    if (command === "answer_alarm" && fail) throw new Error("stale revision");
     if (command === "answer_alarm") return;
     throw new Error(command);
   });
@@ -58,8 +65,12 @@ it("listens before fetching reminders, ignores event payloads and answers the vi
   await expect.poll(name).toBe("定时器");
   fail = true;
   listeners.get("ringing")?.(null);
-  await expect.poll(() => document.querySelector(".alarm-note .alarm-retry")?.textContent).toContain("重试");
+  await expect.poll(() => document.querySelector(".alarm .alarm-retry")?.textContent).toContain("重试");
   expect(name()).toBe("定时器");
+  document.querySelector<HTMLButtonElement>('[data-answer="stop"]')?.click();
+  expect(document.querySelector<HTMLButtonElement>(".alarm-retry")?.disabled).toBe(false);
+  await expect.poll(() => document.querySelector(".alarm-note")?.textContent).toContain("stale revision");
+  expect(document.querySelector(".alarm-retry")).not.toBeNull();
   await listeners.get("ringing")?.(null);
   expect(document.querySelectorAll(".alarm-retry")).toHaveLength(1);
   fail = false;

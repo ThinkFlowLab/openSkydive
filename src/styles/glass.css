@@ -614,7 +614,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .alarm-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .alarm-detail { margin-top: 3px; font-size: 12px; color: var(--meta); overflow-wrap: anywhere; }
 .alarm-note { font-size: 12px; color: var(--amber); }
-.alarm-note:empty { display: none; }
+.alarm-retry + .alarm-note, .alarm-note:empty { display: none; }
 .alarm-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 /* ---- the settings window -------------------------------------------------- */

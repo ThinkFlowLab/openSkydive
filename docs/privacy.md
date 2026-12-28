@@ -276,6 +276,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | `chatgpt.mark` | A random text that each ChatGPT sign-in and sign-out replaces, so that another running copy of openSkydive reads the keychain again. It is written as `chatgpt.mark.new` first. It has nothing of your account. |
 | `runs` | The run logs, described below. |
 
+- The alarm window uses Tauri's `core:event:allow-listen` permission to receive settings updates and a signal
+  when reminders change. The signal has no reminder text. The desktop checks the window label before returning
+  reminders or applying a button press.
 - **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your
   request in full, the mode, how the task ended, the agent's summary, the number of steps, the time and the duration.
   The desktop skips reminder requests and timer lists in English and Chinese. It also skips retries and follow-ups

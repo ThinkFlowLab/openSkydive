@@ -53,7 +53,7 @@ export function alarmRetry(root: HTMLElement, locale: UiLocale, refresh: () => v
     refresh();
   };
   const note = root.querySelector(".alarm-note");
-  if (note) note.append(button);
+  if (note) note.before(button);
   else root.append(button);
 }
 
@@ -86,7 +86,7 @@ function button(root: HTMLElement, deps: AlarmDeps, label: string, answer: Alarm
   const made = el("button", { class: look, type: "button", "data-answer": answer }, [label]);
   made.addEventListener("click", () => {
     if (!root.contains(made)) return;
-    const buttons = root.querySelectorAll("button");
+    const buttons = root.querySelectorAll<HTMLButtonElement>("button[data-answer]");
     buttons.forEach((button) => { button.disabled = true; });
     if (answer !== "close") deps.tone.stop();
     deps.answer(answer, revision).catch((error: unknown) => {

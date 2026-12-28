@@ -270,10 +270,11 @@ async function startAlarm(): Promise<void> {
   let locale = uiLocaleOf(null);
   try {
     locale = uiLocaleOf((await tauriShell.invoke("get_settings")) as Settings);
-    await listenJson<Settings>("settings-changed", (next) => void (locale = uiLocaleOf(next)));
   } catch (error) {
     console.error("Could not read the alarm language", error);
   }
+  await listenJson<Settings>("settings-changed", (next) => void (locale = uiLocaleOf(next)))
+    .catch((error: unknown) => console.error("Could not watch the alarm language", error));
   const show = createAlarmView(root, {
     answer: (answer, revision) => tauriShell.invoke("answer_alarm", { answer, revision }),
     tone: new Tone(),
