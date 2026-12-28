@@ -31,7 +31,7 @@ class Scrolling:
         self._quiet.set()
         self._until = monotonic() + 30
         self._speed = 1
-        self.voice_epoch = 0
+        self.voice_epoch = object()
 
     def stop(self) -> None:
         self._stop.set()
@@ -39,7 +39,7 @@ class Scrolling:
 
     def speaking(self, paused: bool) -> None:
         if paused:
-            self.voice_epoch += 1
+            self.voice_epoch = object()
             self._quiet.clear()
         else:
             self._quiet.set()

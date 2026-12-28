@@ -285,7 +285,7 @@ class InstantAgent:
             refused = await self._target_refused()
             if not self._scroll.active():
                 break
-            if epoch == self._scroll.voice_epoch:
+            if epoch is self._scroll.voice_epoch:
                 return refused
         return Message("done.interrupted")
 
