@@ -76,3 +76,19 @@ async def test_private_mode_keeps_screenshot_names_private() -> None:
     app.session._private = True
     await app.says("show my most recent screenshot")
     assert len(app.planner.queries) == 1 and not app.desktop.calls
+
+
+@pytest.mark.parametrize("where", ["home", "outside", "parent", "link"])
+def test_screenshot_redirects_do_not_expand_the_scan(tmp_path: Path, where: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    folder = home / "shots"
+    folder.mkdir()
+    link = home / "link"
+    link.symlink_to(folder, target_is_directory=True)
+    location = {"home": home, "outside": tmp_path, "parent": folder / ".." / "shots", "link": link}[where]
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(computer_capture, "known_folder", Mock(return_value=location))
+    monkeypatch.setattr(computer_folders, "latest_file", Mock(side_effect=AssertionError("unexpected scan")))
+    show = computer_folders.download_revealer("win32")
+    assert show is not None and not show("screenshots", lambda: True)

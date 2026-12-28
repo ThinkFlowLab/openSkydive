@@ -69,6 +69,12 @@ def _screenshot(name: str) -> bool:
     return folded.startswith(("screenshot ", "screenshot_", "screen shot ", "截图", "截屏", "屏幕截图")) and folded.endswith((".png", ".jpg", ".jpeg"))
 
 
+def _eligible_time(entry: os.DirEntry[str], key: str) -> int | None:
+    if key == "screenshots" and not _screenshot(entry.name):
+        return None
+    return _completed(entry)
+
+
 def latest_file(folder: Path, allowed: Callable[[], bool], key: str) -> Path | None:
     newest: Path | None = None
     modified: int | None = None
@@ -81,9 +87,7 @@ def latest_file(folder: Path, allowed: Callable[[], bool], key: str) -> Path | N
                 return newest
             if not allowed():
                 return None
-            if key == "screenshots" and not _screenshot(entry.name):
-                continue
-            stamp = _completed(entry)
+            stamp = _eligible_time(entry, key)
             if stamp is None:
                 continue
             if modified is None or stamp > modified:
