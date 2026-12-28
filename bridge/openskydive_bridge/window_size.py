@@ -6,16 +6,29 @@ from collections.abc import Callable
 from ctypes import wintypes
 from functools import partial
 
-from . import app_switch, foreground, instant
+from . import app_switch, foreground, instant, window_tile
 from .computer_media import settled
 
 _REQUESTS = {
+    "left": re.compile(r"(?:put this window on the )?left half|(?:把当前窗口放到)?左半屏"),
+    "right": re.compile(r"(?:put this window on the )?right half|(?:把当前窗口放到)?右半屏"),
+    "back": re.compile(r"put (?:it|this window) back|把(?:当前)?窗口放回原位"),
+    "other": re.compile(r"(?:move|put)(?: it| this window)? (?:on|to) the other screen|(?:把当前窗口)?移到另一个屏幕"),
     "minimize": re.compile(r"minimi[sz]e(?: this| this window| the window)?|最小化(?:当前窗口|窗口)?"),
     "maximize": re.compile(r"maximi[sz]e(?: this| this window| the window)?|最大化(?:当前窗口|窗口)?"),
     "restore": re.compile(r"restore (?:the|this) window|还原(?:当前)?窗口"),
 }
+CHINESE = {
+    "minimize": ("最小化当前窗口", "已最小化窗口。"),
+    "maximize": ("最大化当前窗口", "已最大化窗口。"),
+    "restore": ("还原当前窗口", "已还原窗口。"),
+    "left": ("把当前窗口移到左半屏", "已把窗口移到左半屏。"),
+    "right": ("把当前窗口移到右半屏", "已把窗口移到右半屏。"),
+    "back": ("撤销上次窗口移动", "已把窗口放回原位。"),
+    "other": ("把当前窗口移到另一个屏幕", "已把窗口移到另一个屏幕。"),
+}
 _SHOW = {"minimize": 6, "maximize": 3, "restore": foreground.SW_RESTORE}
-_BOX = {"minimize": 0x20000, "maximize": 0x10000, "restore": 0x10000}
+_BOX = {"move": 0x40000, "minimize": 0x20000, "maximize": 0x10000, "restore": 0x10000}
 
 
 def requested(text: str) -> str | None:
@@ -82,4 +95,10 @@ def for_platform(system: str) -> app_switch.Resolver | None:
     user.IsZoomed.restype = wintypes.BOOL
     user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
     user.ShowWindowAsync.restype = wintypes.BOOL
-    return partial(resolve, user)
+    window_tile.declare(user)
+    return for_user(user)
+
+
+def for_user(user: ctypes.CDLL) -> app_switch.Resolver:
+    moves = window_tile.Moves(user, lambda handle: _eligible(user, handle, "move"))
+    return lambda kind: resolve(user, kind) if kind in _SHOW else moves.resolve(kind)

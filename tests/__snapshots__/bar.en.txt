@@ -6722,10 +6722,38 @@ data-chip: Expand · K1
 + title: Restore the front window
 + Restore the front window
 
-## step.switchApp
+## step.leftWindow
 (as before, but)
 - title: Restore the front window
 - Restore the front window
++ title: Move the front window to the left half
++ Move the front window to the left half
+
+## step.rightWindow
+(as before, but)
+- title: Move the front window to the left half
+- Move the front window to the left half
++ title: Move the front window to the right half
++ Move the front window to the right half
+
+## step.backWindow
+(as before, but)
+- title: Move the front window to the right half
+- Move the front window to the right half
++ title: Undo the last window move
++ Undo the last window move
+
+## step.otherWindow
+(as before, but)
+- title: Undo the last window move
+- Undo the last window move
++ title: Move the front window to the other screen
++ Move the front window to the other screen
+
+## step.switchApp
+(as before, but)
+- title: Move the front window to the other screen
+- Move the front window to the other screen
 + title: Switch to “E1”
 + Switch to “E1”
 
@@ -7496,9 +7524,29 @@ data-chip: Collapse · K1
 - Maximized the window.
 + Restored the window.
 
-## done.switchedApp
+## done.leftWindow
 (as before, but)
 - Restored the window.
++ Moved the window to the left half.
+
+## done.rightWindow
+(as before, but)
+- Moved the window to the left half.
++ Moved the window to the right half.
+
+## done.backWindow
+(as before, but)
+- Moved the window to the right half.
++ Returned the window to its previous position.
+
+## done.otherWindow
+(as before, but)
+- Returned the window to its previous position.
++ Moved the window to the other screen.
+
+## done.switchedApp
+(as before, but)
+- Moved the window to the other screen.
 + Switched to “E1”.
 
 ## done.hiddenApp
