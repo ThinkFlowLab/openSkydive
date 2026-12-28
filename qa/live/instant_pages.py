@@ -41,11 +41,11 @@ CONTROLS = """<style>#held > * {position:fixed;left:40px;font-size:20px} #held >
 const held = document.getElementById('held'), area = held.querySelector('.area'), named = title => held.querySelector(`[title="${title}"]`);
 const lists = held.querySelectorAll('select');
 const strip = area.nextElementSibling;
+const background = document.body.style.backgroundImage;
 function give(title) {
   const wide = title.startsWith('wide ');
   document.body.style.width = wide ? '6000px' : '';
-  document.body.style.backgroundImage = wide ? 'repeating-linear-gradient(90deg, #fff 0 59px, #9cf 59px 137px)' : '';
-  document.documentElement.scrollLeft = wide ? 1500 : 0;
+  document.body.style.backgroundImage = wide ? 'repeating-linear-gradient(90deg, #fff 0 59px, #9cf 59px 137px)' : background;
   title = title.replace(/^wide /, '');
   strip.hidden = !title.endsWith('beside a strip');
   area.hidden = strip.hidden && title !== area.title;
@@ -56,7 +56,8 @@ function give(title) {
   lists.forEach(list => list.selectedIndex = 5);
   named('number').value = named('slider').value = 50;
   named('radio').checked = true;
-  (area.hidden ? document.documentElement : area).scrollTop = 1500;
+  if (area.hidden) window.scrollTo({left: wide ? 1500 : 0, top: 1500, behavior: 'instant'});
+  else area.scrollTop = 1500;
   document.activeElement.blur();
   const page = ['page', 'a very long page', 'the page beside a strip', 'a page to write in'].includes(title);
   named('number').style.left = title === 'number at right' ? 'calc(100%% - 150px)' : '50%%';
