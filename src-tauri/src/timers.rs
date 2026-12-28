@@ -1,11 +1,13 @@
 //! The bridge and desktop lock timers.lock before changing the local schedule.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use time::macros::format_description;
 use time::PrimitiveDateTime;
@@ -16,11 +18,45 @@ const MAX_BYTES: u64 = 65536;
 const MAX_ENTRIES: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", try_from = "String")]
 pub enum Kind {
     Timer,
     Alarm,
     Reminder,
+}
+
+impl TryFrom<String> for Kind {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "timer" => Ok(Self::Timer),
+            "alarm" => Ok(Self::Alarm),
+            "reminder" => Ok(Self::Reminder),
+            _ => Err("Invalid schedule kind"),
+        }
+    }
+}
+
+// Serde also accepts positional arrays for structs. The bridge requires named fields.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        input.deserialize_map(Object(std::marker::PhantomData))
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<std::marker::PhantomData<T>> {
+    type Value = Object<T>;
+
+    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("a JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, fields: A) -> Result<Self::Value, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(fields)).map(Object)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -32,7 +68,7 @@ pub enum When {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(Debug))]
-#[serde(try_from = "Row")]
+#[serde(try_from = "Object<Row>")]
 pub struct Timer {
     pub id: String,
     pub kind: Kind,
@@ -59,10 +95,10 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<O
     T::deserialize(input).map(Some)
 }
 
-impl TryFrom<Row> for Timer {
+impl TryFrom<Object<Row>> for Timer {
     type Error = &'static str;
 
-    fn try_from(row: Row) -> Result<Self, Self::Error> {
+    fn try_from(Object(row): Object<Row>) -> Result<Self, Self::Error> {
         let when = match (row.due, row.at) {
             (Some(due), None) => When::Due(due),
             (None, Some(at)) => When::At(at),
@@ -142,7 +178,8 @@ impl TimersFile {
         if file.take(MAX_BYTES + 1).read_to_end(&mut bytes)? as u64 > MAX_BYTES {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let contents: Contents = serde_json::from_slice(&bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+        let Object(contents): Object<Contents> =
+            serde_json::from_slice(&bytes).map_err(|_| io::ErrorKind::InvalidData)?;
         contents.validate()?;
         Ok(contents.timers)
     }
@@ -385,5 +422,22 @@ mod tests {
         let mut found = String::new();
         lock.read_to_string(&mut found).unwrap();
         assert_eq!(found, "x");
+    }
+
+    #[test]
+    fn rejects_array_records_and_non_string_kinds_before_any_change() {
+        let (_dir, file) = file();
+        for input in [
+            r#"[1,[{"id":"a","kind":"timer","due":1}]]"#,
+            r#"{"version":1,"timers":[["a","timer",1]]}"#,
+            r#"{"version":1,"timers":[{"id":"a","kind":{"timer":null},"due":1}]}"#,
+            r#"{"version":1,"version":1,"timers":[]}"#,
+            r#"{"version":1,"timers":[{"id":"b","kind":"other","due":1}]}"#,
+        ] {
+            fs::write(file.path(), input).unwrap();
+            assert!(file.load().is_err(), "{input}");
+            assert!(file.change(Vec::clear).is_err());
+            assert_eq!(fs::read_to_string(file.path()).unwrap(), input);
+        }
     }
 }
