@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from openskydive_bridge.agent_port import Authorize
+from openskydive_bridge.open_first import UNFINISHED_NOTE, noted
 from tests import live_open as trial
 
 
@@ -54,3 +55,8 @@ def test_failed_read_exposes_only_fixed_diagnostics(reason: str) -> None:
     assert result == reason
     assert "personal" not in result
     assert trial.category(None) == "no reply"
+
+
+def test_launch_note_cannot_supply_the_error_category() -> None:
+    text = "launch returned an error" + noted(UNFINISHED_NOTE, "Mousepad")
+    assert trial.category(({}, {"content": text})) == "unknown"
