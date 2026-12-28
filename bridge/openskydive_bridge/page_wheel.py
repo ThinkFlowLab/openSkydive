@@ -57,10 +57,14 @@ def after_focus(lines: list[str], window: int, declined: str) -> list[str]:
     ]
 
 
-def page_moved(before: str, after: str) -> bool | None:
+def page_moved(before: str, after: str, continuous: bool) -> bool | None:
     first, second = (decode(base64.b64decode(picture)) for picture in (before, after))
     width, height = (side - ruler for side, ruler in zip(first.size, RULERS))
-    change = compare(first, second, (0, round(height * _BELOW_THE_BARS), width, height))
+    area = (0, round(height * _BELOW_THE_BARS), width, height)
+    change = compare(first, second, area)
     if not change.comparable:
         return None
-    return change.bbox is not None and change.bbox[3] - change.bbox[1] > height * _FAR_ENOUGH
+    if change.bbox is not None and change.bbox[3] - change.bbox[1] > height * _FAR_ENOUGH:
+        return True
+    # Short turns on a pale page may shift most pixels by only two shades.
+    return continuous and compare(first, second, area, threshold=1).share >= 0.25

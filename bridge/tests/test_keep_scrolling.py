@@ -1,9 +1,11 @@
 import asyncio
+import io
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
+from PIL import Image
 
 from openskydive_bridge import driver_patches
 from openskydive_bridge.arbiter import VOICE_SOFT
@@ -336,3 +338,29 @@ async def test_halt_during_the_first_target_lookup_cancels_the_scroll(
         assert not page.scrolled and not said.planner.queries
     finally:
         await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("difference,width,turns", [(3, 800, 4), (2, 250, 4), (1, 1000, 1), (3, 249, 1)])
+async def test_subtle_motion_on_a_long_page(monkeypatch: pytest.MonkeyPatch, difference: int, width: int, turns: int) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser()
+
+    def frame() -> bytes:
+        offset = min(3, len(page.scrolled))
+        out = io.BytesIO()
+        with Image.new("RGB", (1064, 638), "white") as image:
+            image.paste((225 + offset * difference, 235, 250), (0, 150, width, 600))
+            y = 470 + 14 * offset
+            image.paste("gray", (990, y, 998, y + 44))
+            image.save(out, "PNG")
+        return out.getvalue()
+
+    monkeypatch.setattr(page, "picture", frame)
+    said = Conversation(monkeypatch, "win32", Desktop(page))
+    try:
+        done = await said.say("keep scrolling")
+        assert done.type == "done" and not said.planner.queries
+        assert len(page.scrolled) == turns
+    finally:
+        await said.session.close()

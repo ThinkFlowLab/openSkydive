@@ -435,7 +435,7 @@ class InstantAgent:
 
     async def _turned(self, step: InstantStep, seen: Seen, content: tuple[Mapping[str, Any], ...]) -> tuple[str, str | InstantStep]:
         picture = picture_in(content)
-        moved = await asyncio.to_thread(page_moved, seen.picture, picture) if picture else None
+        moved = await asyncio.to_thread(page_moved, seen.picture, picture, self.scrolling) if picture else None
         if moved is None:
             raise AgentFailed(_unsure(step))
         if self._scroll:
