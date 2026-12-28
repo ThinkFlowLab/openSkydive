@@ -86,11 +86,14 @@ function Get-WmiObject { param([string]$Namespace, [string]$Class)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 5.1")
-@pytest.mark.parametrize("takes, kind", (("yes", "done"), ("", "failed")))
-def test_powershell_runs_the_brightness_scripts(monkeypatch: pytest.MonkeyPatch, takes: str, kind: str) -> None:
-    monkeypatch.setattr(computer_brightness, "powershell", lambda script: powershell(PANEL.replace("TAKES", takes) + script))
+def test_powershell_runs_the_brightness_scripts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(computer_brightness, "powershell", lambda script: powershell(PANEL.replace("TAKES", "yes") + script))
     started = time.monotonic()
     told = ask("make the screen brighter", {})
-    assert told.kinds[-1] == kind and not told.planner.queries, told.said
-    assert ("75%" in told.said[0]) is (kind == "done")
+    assert told.said == ["The screen brightness is at 75%."] and not told.planner.queries
     print(told.said, f"after {time.monotonic() - started:.1f} s with a simulated panel")
+    monkeypatch.setattr(computer_brightness, "powershell", lambda script: powershell(PANEL.replace("TAKES", "") + script))
+    dimming, started = computer_brightness.for_platform("win32")("up"), time.monotonic()
+    with pytest.raises(TimeoutError):
+        dimming.change(lambda: True)
+    print(f"A simulated panel that ignores the change is told as unsure after {time.monotonic() - started:.1f} s")

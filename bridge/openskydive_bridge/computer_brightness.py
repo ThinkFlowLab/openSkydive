@@ -70,7 +70,7 @@ if ([Console]::ReadLine() -ne 'send') { exit }
 $null = $methods.WmiSetBrightness(1, $wanted)
 $tries = 0
 while (@(Read-Screens)[0].CurrentBrightness -ne $wanted) {
-  if (++$tries -gt 30) { 'no'; exit }
+  if (++$tries -gt 20) { 'no'; exit }
   Start-Sleep -Milliseconds 50
 }
 'yes'
