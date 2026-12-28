@@ -16,6 +16,7 @@ from .area_stream import own_app_pid
 from .app_hide import for_platform as app_hide_for
 from .app_switch import for_platform as app_switch_for
 from .window_pair import for_platform as window_pair_for
+from .window_place import for_platform as window_place_for
 from .window_size import for_platform as window_size_for
 from .computer_appearance import appearance_control
 from .computer_brightness import for_platform as dimmer_for
@@ -305,6 +306,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_switch(app_switch_for(sys.platform))
     session.use_window_size(sizes := window_size_for(sys.platform))
     session.use_window_pair(window_pair_for(sys.platform, sizes))
+    session.use_numbers(window_place_for(sys.platform), desk_presses())
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
     session.use_video(computer_video(sys.platform))

@@ -6916,10 +6916,17 @@ data-chip: Expand · K1
 + title: Move the front window to the other screen
 + Move the front window to the other screen
 
-## step.switchApp
+## step.showNumbers
 (as before, but)
 - title: Move the front window to the other screen
 - Move the front window to the other screen
++ title: Show numbers on the controls
++ Show numbers on the controls
+
+## step.switchApp
+(as before, but)
+- title: Show numbers on the controls
+- Show numbers on the controls
 + title: Switch to “E1”
 + Switch to “E1”
 
@@ -7120,9 +7127,24 @@ data-chip: Collapse · K1
 - Chose “E1” in the menu.
 + “E1” is greyed out in the menu now. Nothing was chosen.
 
-## done.controlChanged
+## done.numbersShown
 (as before, but)
 - “E1” is greyed out in the menu now. Nothing was chosen.
++ The controls have numbers up to E1. Esc takes the numbers away.
+
+## done.someNumbersShown
+(as before, but)
+- The controls have numbers up to E1. Esc takes the numbers away.
++ The first E1 controls have a number, and E1 more have none. Esc takes the numbers away.
+
+## done.numbersHidden
+(as before, but)
+- The first E1 controls have a number, and E1 more have none. Esc takes the numbers away.
++ There are no numbers on the screen.
+
+## done.controlChanged
+(as before, but)
+- There are no numbers on the screen.
 + Not run: “E1” changed before it was pressed.
 
 ## done.ticked

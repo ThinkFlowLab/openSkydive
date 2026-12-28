@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from ..controls import SAID, Control
+from ..messages import Message
 
 KIND_OF = {word: kind for kind, words in SAID.items() for word in words}
 _SUFFIX = "|".join(("(?<= )" if word.isascii() else "") + re.escape(word) for word in KIND_OF)
@@ -46,6 +47,18 @@ class Aimed:
     def may_mean_the_answer(self) -> bool:
         """Right after the model's turn, the question can be about what the model told."""
         return self.answers
+
+    def titled(self, heard: re.Match[str], zh: bool) -> Message:
+        title = Message(f"step.{self.step}", name=heard["name"])
+        return title.worded(self.step_zh.format(name=heard["name"])) if zh else title
+
+    def look(self, app: str, window: str) -> list[str]:
+        """Code that reads the window this command is for."""
+        return [f"{app}.read(view='tree', window={window}, full=True)"]
+
+    def heard_from(self, printed: str) -> str:
+        """What the code of ``look`` printed, as this command reads it."""
+        return printed
 
     def locate(self, tree: str, heard: re.Match[str]) -> Control | None:
         article = heard.groupdict().get("article") or ""

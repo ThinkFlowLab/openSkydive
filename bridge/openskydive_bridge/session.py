@@ -39,9 +39,10 @@ from .keys import READY_TIMEOUT
 from .openjiuwen_shapes import AgentFailed
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
-from . import commands, instant as instant_mod, live_openai, voice_screen, weather
+from . import commands, instant as instant_mod, live_openai, voice_screen, weather, window_place
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
-from .aimed_agent import agent_for
+from .numbers_agent import agent_for, asked
+from .numbers_board import Desk, NumbersBoard
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands import brightness, timers
 from .commands.media import Media
@@ -321,6 +322,7 @@ class Session:
             "keys_ready": self._keys_ready,
             "model_access": self._model_access,
             "pointer_ready": self._pointer_ready,
+            "numbers_shown": self._numbers_shown,
             "hands_ready": self._hands_ready,
             "drive": self._drive_task,
             "step": self._step,
@@ -365,6 +367,7 @@ class Session:
         self._hide: app_switch.Resolver | None = None
         self._size_window: app_switch.Resolver | None = None
         self._window_kind: str | None = None  # the last window command that ran here
+        self._numbers: NumbersBoard | None = None
         self._switch: app_switch.Resolver | None = None
         self._pair_windows: window_pair.Resolver | None = None
         self._rename: FolderOpener | None = None
@@ -481,6 +484,7 @@ class Session:
         except OSError as error:
             log.info("Stopped the task; the app could not be told (%s)", type(error).__name__)
         self._forget_typing()
+        self._hide_numbers()
         if self.live is not None:
             try:
                 await self.live.turn_off(why="bridge_closing")
@@ -514,7 +518,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._video, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._full_screen, self._window_size, self._window_pair, self._switch_app, self._typed_close):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._video, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._full_screen, self._window_size, self._window_pair, self._switch_app, self._typed_close, self._numbers_hidden):
             if await attempt(command):
                 return True
         return self._instant and await self._in_the_window(command, partial(self._hand_over, command))
@@ -781,6 +785,38 @@ class Session:
         if self._answers:
             self._hide = resolve
 
+    def use_numbers(self, place: window_place.Reader | None, wheel: Callable[[str], float | None] | None) -> None:
+        if self._instant and self._instant_target is not None and place is not None:
+            desk = Desk(self._instant_target, self._bar_in_front, place, wheel)
+            self._numbers = NumbersBoard(lambda event: self._emit(event), desk)
+
+    async def _numbers_shown(self, command: Command) -> None:
+        if self._numbers is not None:
+            self._numbers.answered(command.id, command.shown)
+
+    def _hide_numbers(self) -> None:
+        if self._numbers is not None:
+            self._numbers.hide()
+
+    def _numbers_intent(self, command: Command) -> instant_mod.Intent | None:
+        return None if self._numbers is None else asked(command.text, self._numbers)
+
+    async def _say_locally(self, command: Command, said: Message) -> None:
+        async def deliver() -> Message:
+            return said
+
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, LocalAgent(deliver))
+
+    async def _numbers_hidden(self, command: Command) -> bool:
+        if self._numbers is None or not instant_mod.hides_numbers(command.text):
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        self._numbers.hide()
+        said = Message("done.numbersHidden")
+        await self._say_locally(command, said.worded("屏幕上没有编号。") if chinese else said)
+        return True
+
     def use_window_size(self, resolve: app_switch.Resolver | None) -> None:
         if self._answers:
             self._size_window = resolve
@@ -1030,6 +1066,8 @@ class Session:
 
     def _instant_intent(self, command: Command) -> instant_mod.Intent | None:
         """The instant command that is asked for, unless its words can mean what was just done or answered."""
+        if (numbered := self._numbers_intent(command)) is not None:
+            return numbered
         intent = instant_mod.match(command.text)
         if intent is not None and intent.command.may_mean_the_answer and self._follows_an_answer(command):
             return None
@@ -1507,6 +1545,7 @@ class Session:
         another bridge, without the brain, for the next task)."""
         self._clear_instant_cache()
         self._forget_typing()
+        self._hide_numbers()
         self._privacy_changes += int(command.on)
         self._stop_scrolling_for_privacy(command.on)
         self._private = command.on or any(ahead.command.type == "private_mode" for ahead in self._ahead)
@@ -2031,6 +2070,7 @@ class Session:
                      save: TextEditSave | None = None) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         privacy = self._privacy_changes
+        self._hide_numbers()
         await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
         spoken, request = _voice_and_task_text(agent, request, asked_for)

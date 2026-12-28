@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from . import answers, menu, pages, player, press, scroll, sound, tabs, text, tick, titles, zoom
+from . import answers, menu, numbers, pages, player, press, scroll, sound, tabs, text, tick, titles, zoom
 from .aimed import Aimed
 from .answers import Question
 from .shortcut import Shortcut

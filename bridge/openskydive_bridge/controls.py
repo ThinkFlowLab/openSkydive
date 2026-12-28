@@ -60,6 +60,7 @@ _NO_SPACES = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 _MEMORY = re.compile(r" - [^-]+ - [\d.,]+ [KMG]B$")  # what a browser adds to the title of a tab now and then
 _JUMPS = re.compile(r", Secondary Actions: (?:.*, )?jump\b")
 _NOWHERE = re.compile(r'(?m)^(?:Window|Viewport) bounds of element \d+ .*\bunknown: (?=[^"\n]*$)([\d–, ]+)')
+_OUTSIDE = re.compile(r'(?m)^(?:Window|Viewport) bounds of element \d+ .*\boutside: (?=[^"\n]*$)([\d–, ]+)')
 _SPAN = re.compile(r"(\d+)(?:–(\d+))?")
 
 
@@ -214,7 +215,12 @@ def is_whole(tree: str) -> bool:
         for words in labels:
             if _incomplete(words):
                 return False
-    return bool(_WHOLE.search(tree)) and unusable(window_state(tree)) is None and _complete_headers(tree)
+    return in_full(tree) and _complete_headers(tree)
+
+
+def in_full(tree: str) -> bool:
+    """Whether the driver read the whole window, and no dialog is in front of it."""
+    return bool(_WHOLE.search(tree)) and unusable(window_state(tree)) is None
 
 
 def _complete_headers(tree: str) -> bool:
@@ -227,7 +233,17 @@ def _complete_headers(tree: str) -> bool:
 
 
 def _nowhere(tree: str, number: int) -> bool:
-    return any(int(first) <= number <= int(last or first) for group in _NOWHERE.findall(tree) for first, last in _SPAN.findall(group))
+    return _listed(_NOWHERE, tree)(number)
+
+
+def _listed(places: re.Pattern[str], tree: str) -> Callable[[int], bool]:
+    spans = [(int(first), int(last or first)) for group in places.findall(tree) for first, last in _SPAN.findall(group)]
+    return lambda number: any(first <= number <= last for first, last in spans)
+
+
+def out_of_view(tree: str) -> Callable[[int], bool]:
+    """Tells which elements the driver lists as outside the window or the part of a page that shows."""
+    return _listed(_OUTSIDE, tree)
 
 
 def _parents(control: Control) -> Iterator[Control]:

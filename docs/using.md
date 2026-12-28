@@ -390,6 +390,15 @@ On Linux with X11, say `maximize`, `restore this window`, `full screen`, `exit f
 or `最大化`, `还原窗口`, `全屏`, `退出全屏`, `最小化` or `下一个窗口`. The bridge asks the window manager and then reads the result.
 Halves, the other screen and `put it back` go to the model there, and on Wayland every command does.
 
+Say `show numbers` or `显示数字` to put a small number on each button, link, tab, checkbox, switch and radio button that
+shows in the window in front. The first 99 in the window's own order get one, and openSkydive says how many are left. Two
+controls of one size in one place share a number, or get none when they have different names. `hide numbers` or `隐藏数字` takes the numbers away, and so does Esc,
+which other apps do not get while numbers show. They also go when a task starts, when the window moves, changes its size
+or title or is no longer in front, on macOS when the mouse wheel turns, and after 30 seconds. A page that scrolls on
+Windows or Linux leaves them where they were. The numbers take no click and no keyboard, and screen readers do not read
+them. Screenshots leave them out on macOS and Windows. On Linux a screenshot shows them. Without a compositor, X11 cannot draw them. A window that openSkydive cannot read in full, a terminal,
+Private mode and an app shared alone hand the request to your model. Guide and Dry run draw nothing.
+
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
 The local command asks before closing the app's only window. It checks the app and window again
 after confirmation. If the app asks whether to save changes, answer that question yourself.

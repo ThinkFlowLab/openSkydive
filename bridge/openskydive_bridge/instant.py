@@ -400,6 +400,18 @@ def match(text: str) -> Intent | None:
     return None
 
 
+def intent_of(command: Aimed, text: str) -> Intent | None:
+    """The command, when its words are the whole of ``text``."""
+    said = whole_command(text)
+    heard = command.words.fullmatch(said.casefold()) if said else None
+    return None if heard is None else Intent(command, cjk=bool(_CJK.search(_normalize(text))), heard=heard)
+
+
+def hides_numbers(text: str) -> bool:
+    said = whole_command(text)
+    return bool(said and commands.numbers.HIDE.fullmatch(said.casefold()))
+
+
 def _speaks_chinese(language: str | None, cjk: bool) -> bool:
     return "chinese" in language.casefold() or "中文" in language if language else cjk
 
@@ -749,7 +761,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        *_indented(["computer.app(row.app_id).read(view='tree', window=row.window_ref, full=True)"] if isinstance(command, Aimed) else
+        *_indented(command.look("computer.app(row.app_id)", "row.window_ref") if isinstance(command, Aimed) else
                    _does("computer.app(row.app_id)", "row.window_ref", chord, obs_arg, platform != "win32", menu, title), " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
@@ -846,10 +858,9 @@ def _requires_linux_focus(chord: str | None) -> bool:
     return chord is None or _is_risky(chord)
 
 
-def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
-    if chord is None:
-        return [f'print({json.dumps(APP_PREFIX)} + called + " window=" + str(found[0]))',
-                "app.read(view='tree', window=found[0], full=True)", "found = []"]
+def _linux_action(command: Shortcut | Aimed, chord: str | None, recheck: list[str]) -> list[str]:
+    if isinstance(command, Aimed):
+        return [f'print({json.dumps(APP_PREFIX)} + called + " window=" + str(found[0]))', *command.look("app", "found[0]"), "found = []"]
     return _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck)
 
 
@@ -954,7 +965,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str | None, comm
         f"    print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
         "else:",
         "    t1 = time.perf_counter()",
-        *_indented(_linux_action(chord, recheck), "    "),
+        *_indented(_linux_action(command, chord, recheck), "    "),
         "    if found:",
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
@@ -1166,10 +1177,7 @@ def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, pla
     if code is None or not _only_to_the_app(code, scope):
         return None
     zh = _speaks_chinese(language, intent.cjk)
-    name = intent.heard["name"]
-    title = Message(f"step.{command.step}", name=name)
-    if zh:
-        title = title.worded(command.step_zh.format(name=name))
+    title = command.titled(intent.heard, zh)
     dry, skipped = not_done(title, zh)
     return InstantStep(action=command.action, title=title, code=code, verified_summary="", sent_summary="", dry_summary=dry,
                        guide_summary=title, failed_summary=Message("failed.instantFailed", title=title),

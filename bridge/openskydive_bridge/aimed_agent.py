@@ -43,6 +43,12 @@ def _linux_read(seen: str, title: str) -> tuple[str, re.Match[str] | None]:
     return tree, marker
 
 
+def source_of(seen: str) -> str:
+    """The app and the window as the driver names them, for as long as its session lasts."""
+    header = _READ_FROM.search(seen)
+    return "" if header is None else header[0]
+
+
 class AimedAgent(InstantAgent):
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorizer) -> str:
@@ -136,7 +142,7 @@ class AimedAgent(InstantAgent):
 
     async def _match(self) -> tuple[str, Control | None, re.Match[str] | None, list[str]]:
         command, heard = self._lookup.aim
-        seen = await self._look(self._lookup.code)
+        seen = command.heard_from(await self._look(self._lookup.code))
         if self._lookup.linux_lookup:
             seen, read_from = _linux_read(seen, self._lookup.target.clean_title)
         else:
@@ -182,7 +188,3 @@ class AimedAgent(InstantAgent):
             if self._authorize.holds == holds:
                 break  # it took too long
         return ""
-
-
-def agent_for(step: InstantStep) -> type[InstantAgent]:
-    return InstantAgent if step.aim is None else AimedAgent
