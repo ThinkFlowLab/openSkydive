@@ -1,5 +1,6 @@
 """Bringing a Mac app forward opens no window in an app that shows one (a faked Launch Services: runs on every OS)."""
 
+import asyncio
 import plistlib
 import subprocess
 import sys
@@ -10,7 +11,8 @@ import pytest
 
 from openskydive_bridge import app_switch, foreground, mac_activation
 from openskydive_bridge.app_switch import MacTarget
-from tests.test_show_app import LISTING
+from openskydive_bridge.arbiter import Action, Signal
+from tests.test_show_app import LISTING, authorizer_for
 
 PATH = "/System/Applications/Notes.app"
 NOTES = MacTarget("Notes", 4242, PATH, "com.apple.Notes")
@@ -21,19 +23,24 @@ class Mac:
 
     def __init__(self, windows: list[str], script_error: Exception | None):
         self.windows, self.script_error = windows, script_error
-        self.in_front, self.reopened, self.refuses = False, 0, False
+        self.in_front, self.reopened, self.refuses, self.waited = False, 0, False, 0.0
+        self.brought: Callable[[], None] = lambda: None
 
     def run(self, command: list[str], **options: object) -> subprocess.CompletedProcess:
         assert options["capture_output"] and options["timeout"]  # nothing reaches the bridge's stdout or waits for ever
         match command[0]:
             case "/usr/bin/osascript":
-                assert command[-1] == PATH
+                path, seconds = command[-2:]
+                assert path == PATH
                 if isinstance(self.script_error, subprocess.CalledProcessError):
                     return self._ended(command, self.script_error.returncode, "", options)
                 if self.script_error is not None:
                     raise self.script_error
                 self.in_front = True
-                return self._ended(command, 0, "shown\n" if self.windows else "no window\n", options)
+                self.brought()
+                if not self.windows:
+                    self.waited += float(seconds)
+                return self._ended(command, 0, "shown\n" if self.windows or not float(seconds) else "no window\n", options)
             case "/usr/bin/open":
                 assert command[1:] == ["-a", PATH]
                 if self.refuses:
@@ -94,11 +101,19 @@ def test_an_app_that_shows_a_window_gets_no_new_one(mac, way) -> None:
     assert desk.windows == ["osd-demo export"]
 
 
-@WAYS
-def test_an_app_that_shows_no_window_is_opened_as_from_the_dock(mac, way) -> None:
+@pytest.mark.parametrize("way", [show, switch])
+def test_an_app_that_shows_no_window_is_opened_as_from_the_dock(mac, way, caplog) -> None:
+    caplog.set_level("INFO")
     desk = mac([], None)
     assert way(lambda: True)
-    assert desk.reopened == 1
+    assert desk.reopened == 1 and "no window" in caplog.text
+
+
+def test_an_app_without_a_window_comes_back_at_once_and_without_a_new_one(mac) -> None:
+    """The bridge hears no Pause while it brings an app back, as before keys: it must not wait for a window then."""
+    desk = mac([], None)
+    assert bring_back(lambda: True) and desk.in_front
+    assert desk.waited == 0 and desk.reopened == 0
 
 
 @WAYS
@@ -112,7 +127,7 @@ def test_an_app_is_still_brought_forward_when_the_script_fails(mac, way, error, 
 
 @pytest.mark.parametrize("way", [show, bring_back])
 def test_an_app_macos_refuses_to_open_is_not_in_front(mac, way) -> None:
-    desk = mac([], None)
+    desk = mac([], OSError("no osascript"))
     desk.refuses = True
     assert not way(lambda: True)
 
@@ -127,8 +142,22 @@ def test_a_switch_macos_refuses_is_reported(mac) -> None:
 @pytest.mark.parametrize("way", [show, switch])
 def test_a_task_stopped_meanwhile_opens_no_window(mac, way) -> None:
     desk = mac([], None)
-    assert not way(lambda: not desk.in_front)
+    way(lambda: not desk.in_front)
     assert desk.reopened == 0
+
+
+async def test_your_app_comes_back_when_the_task_is_paused_while_its_app_comes_forward(mac, monkeypatch) -> None:
+    desk, returned = mac([], None), []
+    monkeypatch.setattr(foreground.MacForeground, "bring_back", lambda self, app: returned.append(app) or True)
+    authorizer = authorizer_for(foreground.MacShow(), front=foreground.MacForeground())
+    loop = asyncio.get_running_loop()
+
+    async def pause() -> None:
+        authorizer._arbiter.signal(Signal("button", Action.PAUSE, 1, "Paused"))
+
+    desk.brought = lambda: asyncio.run_coroutine_threadsafe(pause(), loop).result(5)
+    await authorizer("Read", 'computer.app("Notes").read()')
+    assert returned == [99] and desk.reopened == 0
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="osascript is macOS only")
@@ -136,5 +165,5 @@ def test_the_real_script_runs_and_finds_no_window_of_an_app_that_is_not_running(
     bundle = tmp_path / "Not Running.app"
     (bundle / "Contents").mkdir(parents=True)
     (bundle / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "dev.openskydive.test.not-running"}))
-    assert not mac_activation._activated(str(bundle))
+    assert not mac_activation._activated(str(bundle), 1.0)
     assert not caplog.records  # the script ended without an error

@@ -105,7 +105,7 @@ async def test_unconfirmed_switch_never_asks_the_planner_again() -> None:
 
 def test_action_observes_system_focus(monkeypatch) -> None:
     shell = Mock(return_value=Mock(stdout=LISTING))
-    brought = Mock(return_value=True)
+    brought = Mock()
     monkeypatch.setattr(app_switch.mac_activation, "bring_forward", brought)
     monkeypatch.setattr(app_switch.subprocess, "run", shell)
     front = Mock(side_effect=[99, NOTES.pid])

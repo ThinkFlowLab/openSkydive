@@ -81,8 +81,7 @@ def activate(name: str, target: MacTarget, allowed: Callable[[], bool]) -> bool:
     if active == target.pid:
         return front.front() == target.pid and allowed()
     try:
-        if not mac_activation.bring_forward(target.path, allowed):
-            return False
+        mac_activation.bring_forward(target.path, allowed)
     except subprocess.SubprocessError as error:
         raise OSError("cannot confirm activation") from error
     return settled(lambda: front.front() == target.pid) and allowed()

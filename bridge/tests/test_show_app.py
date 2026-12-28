@@ -301,7 +301,7 @@ def test_an_app_with_no_window_openskydive_itself_or_one_not_running_is_not_foun
 def test_on_macos_the_running_app_is_brought_forward_by_its_bundle(monkeypatch):
     monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: LISTING if args == ("list",) else "")
     brought = []
-    monkeypatch.setattr(foreground.mac_activation, "bring_forward", lambda path, wanted: brought.append(path) or wanted())
+    monkeypatch.setattr(foreground.mac_activation, "bring_forward", lambda path, wanted: brought.append(path))
     assert MacShow()("Notes")
     assert not MacShow()("Calculator")  # not running: not started here
     assert not MacShow()("Notes", (), lambda: False)  # stopped while it was looked up

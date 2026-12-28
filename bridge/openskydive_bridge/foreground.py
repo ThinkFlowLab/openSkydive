@@ -67,7 +67,7 @@ class Foreground(Protocol):
 class MacForeground:
     """Reads the front app from Launch Services and brings one forward through it (``mac_activation``).
 
-    An app with no window open may open one. ``NSRunningApplication activateWithOptions:`` was tried first:
+    ``NSRunningApplication activateWithOptions:`` was tried first:
     from the bridge, a background process, it returned YES and left the other app in front
     (macOS 26). Neither needs a permission: no Accessibility and no Automation.
     """
@@ -92,9 +92,10 @@ class MacForeground:
             path = _value(_BUNDLE.search(_lsappinfo("info", "-only", "bundlepath", asn))) if asn else None
             if path is None:
                 return False  # it has quit, or has no bundle to open
-            return mac_activation.bring_forward(path, lambda: True)
+            mac_activation.bring_back(path)
         except (OSError, subprocess.SubprocessError):
             return False
+        return True
 
     def name(self, app: int) -> str | None:
         try:
@@ -321,9 +322,10 @@ class MacShow:
             path = running_bundle(_lsappinfo("list"), name)
             if path is None or not wanted():
                 return False
-            return mac_activation.bring_forward(path, wanted)
+            mac_activation.bring_forward(path, wanted)
         except (OSError, subprocess.SubprocessError):
             return False
+        return True  # also when no longer wanted: the app may be in front, and the caller then brings yours back
 
 
 Window = tuple[int, str, str]  # the window, its title, its program's file name without .exe

@@ -52,7 +52,7 @@ def test_an_app_is_brought_back_by_its_bundle(monkeypatch):
                ("info", "-only", "bundlepath", 'ASN:0x0-0x1a01a-"Notes":'): '"LSBundlePath"="/System/Applications/Notes.app"\n'}
     monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: answers[args])
     brought = []
-    monkeypatch.setattr(foreground.mac_activation, "bring_forward", lambda path, wanted: brought.append(path) or wanted())
+    monkeypatch.setattr(foreground.mac_activation, "bring_back", brought.append)
     assert MacForeground().bring_back(4242)
     assert brought == ["/System/Applications/Notes.app"]
 
@@ -314,7 +314,7 @@ def test_name_and_bundle_path_are_read_from_the_macos_27_record(monkeypatch, nam
                ("info", "-only", "bundlepath", asn): _record_27("", "ASN:0x0-0xcbecbe:", "", path, None)}
     monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: answers[args])
     brought = []
-    monkeypatch.setattr(foreground.mac_activation, "bring_forward", lambda path, wanted: brought.append(path) or wanted())
+    monkeypatch.setattr(foreground.mac_activation, "bring_back", brought.append)
     assert MacForeground().name(64569) == name
     assert MacForeground().bring_back(64569) is True
     assert brought == [path]
