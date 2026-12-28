@@ -9,18 +9,25 @@ import os
 import queue
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 BRIDGE = Path(__file__).resolve().parents[1]
 QA = BRIDGE.parent / "qa" / "live"
 sys.path[:0] = [str(QA), str(BRIDGE)]
+from cryptography import x509  # noqa: E402
+from cryptography.hazmat.primitives import hashes  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat  # noqa: E402
+from cryptography.x509.oid import NameOID  # noqa: E402
 from PIL import ImageGrab  # noqa: E402
 from websockets.exceptions import WebSocketException  # noqa: E402
 
@@ -49,15 +56,28 @@ STUCK = CLIP + "<script>navigator.mediaSession.setActionHandler('seekto', () => 
 FAST = "<script>document.querySelector('video').defaultPlaybackRate = document.querySelector('video').playbackRate = 2</script>"
 LESSON = """<p>Sponsored</p><a href="#ads" onclick="ads++">Ads</a><button onclick="skipped++">Skip</button><button>Next lesson</button>"""
 MAP = """<button aria-label="Full screen" onclick="document.documentElement.requestFullscreen()">full</button><button>Zoom in</button>"""
+KEYS = """<div id="player"><video src="/video.webm" autoplay width="480"></video>
+<div role="slider" tabindex="0" aria-label="Seek slider" aria-valuemin="0" aria-valuemax="300">slider</div></div><textarea>abc</textarea>
+<script>const video = document.querySelector('video'), slider = document.querySelector('[role=slider]');
+const words = seconds => `${Math.floor(seconds / 60)} minutes ${seconds % 60} seconds`;
+video.ontimeupdate = video.onseeked = () => {
+  slider.ariaValueNow = Math.floor(video.currentTime);
+  slider.ariaValueText = `${words(Math.floor(video.currentTime))} of ${words(300)}`;
+};
+addEventListener('keydown', event => {
+  if (event.target.matches('textarea')) return;
+  if (event.key === 'l') video.currentTime += 10; else if (event.key === 'j') video.currentTime -= 10; else if (event.key === '0') video.currentTime = 0;
+});</script>"""
 PAGES = {
     "Clip": CLIP + FIELD, "Pair": CLIP + CLIP, "Idle": CLIP + CLIP.replace(" autoplay", ""), "Text": FIELD,
     "Player": PLAYER % '<button onclick="skipped++">Skip Ad</button>' + AD, "No skip": PLAYER % "" + AD,
-    "Stuck": STUCK, "Stuck fast": STUCK + FAST, "Lesson": LESSON, "Map": MAP,
+    "Stuck": STUCK, "Stuck fast": STUCK + FAST, "Lesson": LESSON, "Map": MAP, "Keys": KEYS,
 }
 WATCH = "<script>let keys = 0, ads = 0, skipped = 0; addEventListener('keydown', () => keys++, true)</script>"
 LOOK = """JSON.stringify({time: document.querySelector('video')?.currentTime ?? 0, playing: !(document.querySelector('video')?.paused ?? true),
  full: !!document.fullscreenElement, keys, ads, skipped, text: document.querySelector('textarea')?.value ?? '',
  rate: document.querySelector('video')?.playbackRate ?? 1, covers: outerHeight >= screen.height})"""
+SITE = "www.youtube.com"  # Chrome takes this name to the test's own server, and every other name to nowhere
 TIME = "document.querySelector('video')?.currentTime ?? null"
 
 
@@ -66,7 +86,7 @@ class Pages(http.server.BaseHTTPRequestHandler):
     video = lzma.decompress((QA / "video.webm.xz").read_bytes())
 
     def do_GET(self) -> None:
-        name = self.path.strip("/").replace("%20", " ")
+        name = "Keys" if self.path.startswith("/watch?") else self.path.strip("/").replace("%20", " ")
         if name == "video.webm":
             self._send_video(re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", "")))
         else:
@@ -91,6 +111,19 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         return
+
+
+def secure(server: _Server, folder: Path) -> None:
+    """Gives the server a certificate of its own, which Chrome is told not to check."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name, now = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, SITE)]), datetime.now(timezone.utc)
+    made = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1)).sign(key, hashes.SHA256()))
+    path = folder / "test.pem"
+    path.write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()) + made.public_bytes(Encoding.PEM))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(path)
+    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
 
 
 def until(found: Callable[[], object], what: str) -> None:
@@ -180,13 +213,19 @@ class Desk:
     """Chrome with the page in front, and what plays beside it."""
 
     def __init__(self, folder: Path, flags: tuple[str, ...]) -> None:
-        self._server, self._folder, self._flags = _Server(("127.0.0.1", 0), Pages), folder, flags
-        threading.Thread(target=self._server.serve_forever, daemon=True).start()
-        self._chrome = Program(_find_chrome(), folder / "chrome", self._url, "Text", flags)
+        self._server, self._site, self._folder = _Server(("127.0.0.1", 0), Pages), _Server(("127.0.0.1", 0), Pages), folder
+        secure(self._site, folder)
+        for server in (self._server, self._site):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        self._flags = (*flags, "--ignore-certificate-errors",
+                       f"--host-resolver-rules=MAP {SITE} 127.0.0.1:{self._site.server_port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+        self._chrome = Program(_find_chrome(), folder / "chrome", self._url, "Text", self._flags)
         self._chrome.has_the_keys()
         self._other: Program | None = None
 
     def _url(self, page: str) -> str:
+        if page == "Keys":
+            return f"https://{SITE}/watch?v=test"
         return f"http://127.0.0.1:{self._server.server_port}/{page.replace(' ', '%20')}"
 
     def look(self) -> Look:
@@ -222,6 +261,7 @@ class Desk:
         for program in filter(None, (self._other, self._chrome)):
             program.close()
         self._server.shutdown()
+        self._site.shutdown()
 
 
 def ending(bridge: Bridge, log: Callable[[str], object]) -> tuple[str, str]:

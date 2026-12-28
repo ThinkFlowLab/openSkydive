@@ -1152,7 +1152,7 @@ def _excluded(target: Target, command: Aimed) -> bool:
 
 
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
-    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command):
+    if isinstance(scope, OneApp) or intent.heard is None or platform not in command.systems or _excluded(target, command):
         return None
     if platform == "linux":
         code = _build_linux_code(target, target.clean_title, None, command)
@@ -1163,10 +1163,7 @@ def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, pla
     if code is None or not _only_to_the_app(code, scope):
         return None
     zh = _speaks_chinese(language, intent.cjk)
-    name = intent.heard["name"]
-    title = Message(f"step.{command.step}", name=name)
-    if zh:
-        title = title.worded(command.step_zh.format(name=name))
+    title = command.title(intent.heard, zh)
     dry, skipped = not_done(title, zh)
     return InstantStep(action=command.action, title=title, code=code, verified_summary="", sent_summary="", dry_summary=dry,
                        guide_summary=title, failed_summary=Message("failed.instantFailed", title=title),

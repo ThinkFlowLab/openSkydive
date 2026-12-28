@@ -70,7 +70,7 @@ def test_a_command_with_words_of_its_own_comes_first(words, action):
     assert match(words).action == action
 
 
-@pytest.mark.parametrize("command", commands.AIMED.values(), ids=lambda command: command.action)
+@pytest.mark.parametrize("command", [command for command in commands.AIMED.values() if command.step], ids=lambda command: command.action)
 def test_its_texts_are_in_the_catalogue(command):
     assert "{name}" in MESSAGES["step"][command.step] and "{name}" in command.step_zh
     assert "{name}" in MESSAGES["done"][command.done] and "{name}" in command.done_zh

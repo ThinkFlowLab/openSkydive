@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from tests import live_path  # noqa: F401
-from video_steps import BESIDE, EITHER, LEFT, NAMED, SEEKS, WINDOW, Look, Step, faults, steps_for, to_the_model
+from video_steps import BESIDE, EITHER, KEYED, LEFT, NAMED, SEEKS, WINDOW, Look, Step, faults, steps_for, to_the_model
 from openskydive_bridge.instant import match, video_request
 
 BEFORE = Look(time=40.0, playing=True, full=False, keys=0, ads=0, skipped=0, text="abc", rate=1.0, covers=False, others=())
@@ -32,6 +32,13 @@ def test_what_did_what_it_says(step: Step, after: dict[str, object]) -> None:
 ))
 def test_what_did_not(step: Step, asked: int, after: dict[str, object]) -> None:
     assert len(judged(step, asked, **after)) == 1
+
+
+def test_the_page_gets_as_many_keys_as_the_step_sends() -> None:
+    keyed = replace(SKIP, keys=3)
+    typed = replace(BEFORE, keys=2)
+    assert judged(keyed, before=typed, time=71.0, keys=5) == []
+    assert judged(keyed, before=typed, time=71.0, keys=3) == ["the page got 1 key(s) and its field says 'abc'"]
 
 
 UNSURE = Step("Stuck", "skip 3 seconds", unsure=True)
@@ -79,7 +86,7 @@ def test_an_ending_that_is_no_done_is_a_fault() -> None:
 
 
 def test_every_step_says_a_command_that_openskydive_knows() -> None:
-    for step in (*SEEKS, *LEFT, *NAMED, *EITHER, *WINDOW, *BESIDE):
+    for step in (*SEEKS, *KEYED, *LEFT, *NAMED, *EITHER, *WINDOW, *BESIDE):
         assert video_request(step.words, None) or match(step.words), step.words
 
 
@@ -90,4 +97,4 @@ def test_a_system_that_cannot_do_it_leaves_it_to_the_model() -> None:
     windows, mac, linux, readable = (steps_for(*each) for each in (("win32", ()), ("darwin", ()), ("linux", ()), ("linux", ("--force-renderer-accessibility",))))
     assert windows == (*SEEKS, *LEFT, *NAMED, *EITHER, *BESIDE) and readable == (*SEEKS, *LEFT, *NAMED, *EITHER, *BESIDE, *WINDOW)
     assert linux == (*SEEKS, *LEFT, *map(to_the_model, NAMED), *BESIDE, *WINDOW)
-    assert mac == (*map(to_the_model, SEEKS), *LEFT, *NAMED, *EITHER, *map(to_the_model, BESIDE))
+    assert mac == (*map(to_the_model, SEEKS), *KEYED, *LEFT, *NAMED, *EITHER, *map(to_the_model, BESIDE))

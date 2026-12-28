@@ -30,6 +30,7 @@ class Step:
     covers: bool | None = None  # whether the window does
     filled: bool = False  # the page puts its video in full screen first, with no button that can be read
     skipped: int = 0
+    keys: int = 0  # that the page gets
     model: bool = False
     unsure: bool = False  # the page ignores the request, and openSkydive must say that it cannot tell
     beside: Literal["", "tab", "window", "app"] = ""  # another video plays there, behind the page
@@ -74,6 +75,16 @@ NAMED = (  # the player's, in words that no window can be meant with
 )
 EITHER = (Step("Player", "退出全屏", starts_full=True), Step("Player", "full screen", full=True))
 WINDOW = (Step("Text", "full screen", covers=True), Step("Text", "exit full screen", starts_full=True, model=True, covers=True))  # Linux
+KEYED = (  # macOS, where the site's own keys move the video
+    Step("Keys", "skip 30 seconds", by=30, keys=3),
+    Step("Keys", "后退10秒", by=-10, keys=1, paused=True),
+    Step("Keys", "start over", to=0, keys=1),
+    Step("Keys", "从头播放", to=0, keys=1, paused=True),
+    Step("Keys", "skip 30 seconds", mode="dry"),
+    Step("Keys", "skip 15 seconds", model=True),
+    Step("Keys", "go to 2:30", model=True),
+    Step("Keys", "skip 30 seconds", model=True, typing=True),
+)
 BESIDE = (
     Step("Text", "skip 30 seconds", model=True, beside="tab"),
     Step("Clip", "skip 30 seconds", by=30, beside="window"),
@@ -92,7 +103,7 @@ def steps_for(platform: str, flags: tuple[str, ...]) -> tuple[Step, ...]:
     moves = (lambda steps: tuple(map(to_the_model, steps))) if platform == "darwin" else tuple
     reads_pages = platform != "linux" or "--force-renderer-accessibility" in flags
     buttons = (*NAMED, *EITHER) if reads_pages else tuple(map(to_the_model, NAMED))
-    return (*moves(SEEKS), *LEFT, *buttons, *moves(BESIDE), *(WINDOW if platform == "linux" else ()))
+    return (*moves(SEEKS), *(KEYED if platform == "darwin" else ()), *LEFT, *buttons, *moves(BESIDE), *(WINDOW if platform == "linux" else ()))
 
 
 def faults(step: Step, before: Look, after: Look, seconds: float, ending: str, said: str, asked: int) -> list[str]:
@@ -109,6 +120,6 @@ def faults(step: Step, before: Look, after: Look, seconds: float, ending: str, s
         (after.ads == 0, "the ad was clicked"),
         (len(after.others) == len(before.others) and all(-SLACK_S <= now - was <= seconds + SLACK_S for was, now in zip(before.others, after.others)),
          f"another video went from {before.others} to {after.others}"),
-        ((after.keys, after.text) == (before.keys, before.text), "a key reached the page"),
+        ((after.keys, after.text) == (before.keys + step.keys, before.text), f"the page got {after.keys - before.keys} key(s) and its field says {after.text!r}"),
     ]
     return [wrong for right, wrong in found if not right]

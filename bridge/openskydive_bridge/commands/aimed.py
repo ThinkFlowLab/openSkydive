@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..controls import SAID, Control
+from ..messages import Message
 
 KIND_OF = {word: kind for kind, words in SAID.items() for word in words}
 _SUFFIX = "|".join(("(?<= )" if word.isascii() else "") + re.escape(word) for word in KIND_OF)
@@ -33,11 +34,17 @@ class Aimed:
     already_zh: str = ""
     unless: Callable[[re.Match[str]], bool] = lambda heard: False  # words that fit and mean something else
     only_browsers: bool = False
+    systems: frozenset[str] = frozenset({"darwin", "win32", "linux"})
     known_names: bool = False  # it finds the control by names of openSkydive's own, which say what a press does
 
     def locate(self, tree: str, heard: re.Match[str]) -> Control | None:
         article = heard.groupdict().get("article") or ""
         return self.find(tree, heard["name"], self.kind(heard), article + heard["name"])
+
+    def title(self, heard: re.Match[str], chinese: bool) -> Message:
+        name = heard["name"]
+        title = Message(f"step.{self.step}", name=name)
+        return title.worded(self.step_zh.format(name=name)) if chinese else title
 
     def kind(self, heard: re.Match[str]) -> str | None:
         return heard.groupdict().get("suffix") or KIND_OF.get(heard.groupdict().get("kind") or "")

@@ -3,16 +3,19 @@ import json
 import re
 import sys
 from dataclasses import replace
+from time import monotonic
 
 from .agent_port import OnEvent
 from .authorizer import MENU_CLOSES, WRITE_THE_NUMBER, Authorizer
 from .code_loop import Cut, limited
 from .commands.aimed import Aimed
+from .commands.site_keys import NEAR_S, SiteKeys, can_have_played, keys_for, progress
+from .commands.video import clock, moved
 from .controls import Control, controls, scoped_tree
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text, tree_labels
-from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, linux_window_root, not_done
+from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, linux_window_root, not_done, supports_press_key_observe_none
 from .instant_agent import InstantAgent, WindowNotFound
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -154,5 +157,44 @@ class AimedAgent(InstantAgent):
         return ""
 
 
+class SiteKeysAgent(AimedAgent):
+    """Presses a site's own keys for its video, and reads the place from the slider of its player."""
+
+    async def _match(self) -> tuple[str, Control | None, re.Match[str] | None, list[str]]:
+        seen, found, read_from, rows = await super()._match()
+        self._progress, self._looked_at = next(filter(None, map(progress, rows)), None), monotonic()
+        return seen, found, read_from, [found.name] if found else []  # the rest of its row moves on as the video plays
+
+    def _click(self, step: InstantStep, command: SiteKeys, control: Control) -> InstantStep:
+        seek = command.seek(step.aim[1], step.cjk)
+        keys, window = keys_for(seek), re.match(r"Window (\d+)", self._window[0])
+        assert keys is not None
+        assert window is not None
+        assert self._progress is not None
+        self._place = seek.place(self._progress.now, self._progress.end)
+        if self._place is None:
+            raise WindowNotFound("unsure")
+        quiet = supports_press_key_observe_none()
+        no_read = ', observe="none"' if quiet else ""
+        press = f"computer.app({json.dumps(self._app)}).press_key({json.dumps(keys[0])}, window={window[1]}{no_read})"
+        lines = [press, f"print({json.dumps(MARKER_PRESSED)})", *[press] * (len(keys) - 1), f"print({json.dumps(MARKER_SENT)})"]
+        sent = Message("done.shortcutSent")
+        return replace(step, code="\n".join(lines), sent_summary=sent.worded("已发送快捷键。") if step.cjk else sent, skip_postwrite_observe=quiet)
+
+    async def _proved(self) -> bool:
+        for pause in (0.1, 0.3, 0.5):
+            await asyncio.sleep(pause)
+            seen = await self._look(element_read_code(self._app, self._control.number))
+            now = next(filter(None, map(progress, tree_labels(seen).get(self._control.number, []))), None)
+            assert self._progress is not None
+            if now is not None and moved(self._progress.now, now.now, self._place, can_have_played(monotonic() - self._looked_at), NEAR_S):
+                done = Message("done.videoAt", time=clock(now.now))
+                self._step = replace(self._step, verified_summary=done.worded(f"视频现在在 {clock(now.now)}。") if self._step.cjk else done)
+                return True
+        return False
+
+
 def agent_for(step: InstantStep) -> type[InstantAgent]:
-    return InstantAgent if step.aim is None else AimedAgent
+    if step.aim is None:
+        return InstantAgent
+    return SiteKeysAgent if isinstance(step.aim[0], SiteKeys) else AimedAgent
