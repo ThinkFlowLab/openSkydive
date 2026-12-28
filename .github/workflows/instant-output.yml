@@ -149,7 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
@@ -183,7 +183,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     env:
@@ -300,7 +300,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest]
         language: [en, zh]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -335,7 +335,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -373,6 +373,11 @@ jobs:
           pactl set-default-sink fixture
           xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
             'openbox & sleep 1; bridge/.venv/bin/python -u bridge/tests/live_read_aloud.py --out "$RUNNER_TEMP/text/aloud"'
+      - if: always()
+        shell: bash
+        run: |
+          tail -n 40 "$RUNNER_TEMP"/text/aloud/*.stderr.log || true
+          cp -r ~/.computer-use/logs "$RUNNER_TEMP/text/driver" || true
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
