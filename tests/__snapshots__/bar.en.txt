@@ -6344,10 +6344,24 @@ data-chip: Expand · K1
 + title: Scroll up
 + Scroll up
 
-## step.scrollDownLittle
+## step.keepUp
 (as before, but)
 - title: Scroll up
 - Scroll up
++ title: Keep scrolling up for up to 30 seconds
++ Keep scrolling up for up to 30 seconds
+
+## step.keepDown
+(as before, but)
+- title: Keep scrolling up for up to 30 seconds
+- Keep scrolling up for up to 30 seconds
++ title: Keep scrolling down for up to 30 seconds
++ Keep scrolling down for up to 30 seconds
+
+## step.scrollDownLittle
+(as before, but)
+- title: Keep scrolling down for up to 30 seconds
+- Keep scrolling down for up to 30 seconds
 + title: Scroll down a little
 + Scroll down a little
 
@@ -7018,9 +7032,19 @@ data-chip: Collapse · K1
 - Scrolled down.
 + Scrolled up.
 
-## done.scrollDownLittle
+## done.keptUp
 (as before, but)
 - Scrolled up.
++ Scrolled up and stopped.
+
+## done.keptDown
+(as before, but)
+- Scrolled up and stopped.
++ Scrolled down and stopped.
+
+## done.scrollDownLittle
+(as before, but)
+- Scrolled down and stopped.
 + Scrolled down a little.
 
 ## done.scrollUpLittle

@@ -10,6 +10,8 @@ from dataclasses import replace
 from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from .agent_port import Authorize, OnEvent
+from .arbiter import VOICE_SOFT
+from .commands.scroll import CONTINUOUS, Scrolling
 from .authorizer import INTERRUPTED, NOT_RUN
 from .code_loop import Worker, begin_run, reset_when_held
 from .confirmation import STEERED_NOTE
@@ -28,6 +30,7 @@ from .instant import (
     abort_message,
     shown_step,
     turn_step,
+    whole_command,
 )
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -236,6 +239,7 @@ class InstantAgent:
         self._hand_over = hand_over
         self._steer_agent = steer
         self._tell_agent_hold = hold_changed
+        self._scroll = Scrolling() if mode == "act" and any(step.action == item.action for item in CONTINUOUS) else None
         self._handed_over = False
         self._seen = ""  # the summary of a shortcut that was sent: the person sees what it did
 
@@ -245,14 +249,32 @@ class InstantAgent:
             return answer
         return failure or ("" if answer == self._seen else answer)
 
+    @property
+    def scrolling(self) -> bool:
+        return self._scroll is not None and not self._handed_over
+
     def steer(self, text: str) -> bool:
-        """A new instruction goes to the agent once it has the request; the one shortcut takes none."""
+        if self.scrolling:
+            assert self._scroll is not None
+            return self._scroll.steer((whole_command(text) or "").casefold())
         return self._handed_over and self._steer_agent is not None and self._steer_agent(text)
 
     def hold_changed(self, event: str, by: str) -> None:
         """A pause or a resume, for the agent's run log once it has the request."""
+        if event == "paused" and by != VOICE_SOFT:
+            self.stop_scrolling()
         if self._handed_over and self._tell_agent_hold is not None:
             self._tell_agent_hold(event, by)
+
+    def stop_scrolling(self) -> None:
+        if self._scroll:
+            self._scroll.stop()
+
+    async def _still_scrolling(self) -> str | None:
+        refused = await self._target_refused()
+        if self._scroll and not self._scroll.active():
+            return Message("done.interrupted")
+        return refused
 
     def _finish_timing(
         self,
@@ -311,6 +333,8 @@ class InstantAgent:
 
     def _recheck(self, authorize: Authorize) -> Callable[[], Awaitable[str | None] | str | None] | None:
         """The last look at the target before the step is sent; for real keys, once the bar gave the keyboard back."""
+        if self._scroll:
+            return self._still_scrolling
         if _turned_once(self._step) and self._focus is not None:
             return self._before_middle
         if self._step.real_keys is None:
@@ -358,6 +382,8 @@ class InstantAgent:
                 if isinstance(ended, LeftToTheAgent):
                     raise WindowNotFound("not_foreground")
             except WindowNotFound:
+                if self._scroll and self._seen:
+                    return self._worker.told(self._seen)
                 if _turned_once(self._step):
                     return self._worker.told(self._step.sent_summary)  # the turn before this one was sent
                 if self._step.look is None or looked_again:
@@ -403,6 +429,12 @@ class InstantAgent:
         moved = await asyncio.to_thread(page_moved, seen.picture, picture) if picture else None
         if moved is None:
             raise AgentFailed(_unsure(step))
+        if self._scroll:
+            if moved:
+                self._seen = step.verified_summary
+                if step.look and await self._scroll.again():
+                    return "verified", turn_step(step.look, replace(seen, picture=picture), False)
+            return "sent", self._worker.told(self._seen or step.sent_summary)
         if moved:
             self._seen = step.verified_summary
             return "verified", self._worker.told(step.verified_summary)

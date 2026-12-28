@@ -1,0 +1,154 @@
+import asyncio
+from collections.abc import Awaitable
+from dataclasses import replace
+
+import pytest
+
+from openskydive_bridge import driver_patches
+from openskydive_bridge.commands import scroll
+from openskydive_bridge.instant import match
+from openskydive_bridge.protocol import Command
+from openskydive_bridge.scope import OneApp
+from tests.test_instant import _wait_for
+from tests.test_scroll_commands import CHROME, Browser, Conversation, Desktop, EDGE, IN_THE_PAGE
+
+
+@pytest.fixture(autouse=True)
+def support(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(driver_patches, "offers_real_keys", lambda: True)
+
+
+@pytest.mark.parametrize("words", ["keep scrolling and click", "don't keep scrolling", "继续滚动并点击", "keep scrolling?", "keep scrolling\nstop", "faster", "stop"])
+def test_only_a_whole_start_request(words: str) -> None:
+    assert match(words) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("system", ["win32", "darwin"])
+@pytest.mark.parametrize("words,direction", [("keep scrolling", "down"), ("继续向上滚动", "up")])
+async def test_stop_at_the_first_unchanged_frame(monkeypatch: pytest.MonkeyPatch, system: str, words: str, direction: str) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser(tree=IN_THE_PAGE if system == "darwin" else None)
+    said = Conversation(monkeypatch, system, Desktop(page))
+    try:
+        done = await said.say(words)
+        assert done.type == "done" and not said.planner.queries
+        assert not page.pressed and len(page.scrolled) >= 2
+        assert all((way, at, window) == (direction, EDGE, 9) for way, at, _, window in page.scrolled)
+        assert len(page.scrolled) <= 5
+    finally:
+        await said.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("word", ["stop", "停止", "pause", "private_mode"])
+async def test_stop_between_turns_sends_no_more_input(monkeypatch: pytest.MonkeyPatch, word: str) -> None:
+    page = Browser()
+    said = Conversation(monkeypatch, "darwin", Desktop(page))
+    try:
+        await said.session.handle(Command("start", {"task": "t", "text": "keep scrolling down", "mode": "act"}))
+        async with asyncio.timeout(2):
+            while not page.scrolled and not said.planner.queries:
+                await asyncio.sleep(0)
+        assert len(page.scrolled) == 1
+        if word in {"stop", "停止"}:
+            await said.session.handle(Command("follow_up", {"task": "t", "text": word, "steer": True}))
+        elif word == "private_mode":
+            await said.session.handle(Command("private_mode", {"on": True}))
+        else:
+            await said.session.handle(Command("pause", {"task": "t"}))
+            await said.session.handle(Command("resume", {"task": "t"}))
+        await _wait_for(said.events, "done", "stopped", "failed")
+        assert len(page.scrolled) == 1 and not said.planner.queries
+    finally:
+        await said.session.close()
+
+
+@pytest.mark.asyncio
+async def test_speed_controls_and_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    delays: list[float] = []
+    now = [5.0]
+    monkeypatch.setattr(scroll, "monotonic", lambda: now[0])
+
+    async def record(wait: Awaitable[bool], timeout: float) -> None:
+        delays.append(timeout)
+        task = asyncio.ensure_future(wait)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        raise TimeoutError
+
+    monkeypatch.setattr(scroll.asyncio, "wait_for", record)
+    run = scroll.Scrolling()
+    assert not run.steer("faster then close") and await run.again()
+    for words in ("faster", "快点", "慢一点", "slower", "慢点", "快一点"):
+        assert run.steer(words) and await run.again()
+    assert delays == [0.6, 0.25, 0.25, 0.6, 1.2, 1.2, 0.6]
+    now[0] = 34.99
+    assert run.active()
+    now[0] = 35
+    assert not run.active() and not run.steer("faster") and not await run.again()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", ["stop scrolling", "停", "停止滚动"])
+async def test_stopping_does_not_wait_for_the_next_turn(words: str) -> None:
+    run = scroll.Scrolling()
+    assert run.steer(words)
+    assert not run.active() and not run.steer("faster")
+    assert not await asyncio.wait_for(run.again(), 0.2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["dry", "guide"])
+async def test_previews_show_the_limit_without_input(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    page = Browser()
+    said = Conversation(monkeypatch, "darwin", Desktop(page))
+    try:
+        done = await said.say("keep scrolling", mode)
+        assert not said.desktop.calls and not said.planner.queries
+        assert "30" in done.fields["summary"]
+    finally:
+        await said.session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_changed_target_ends_repetition_without_planning(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser()
+    said = Conversation(monkeypatch, "darwin", Desktop(page), instant_target=lambda: replace(CHROME, window=8) if page.scrolled else CHROME)
+    try:
+        done = await said.say("keep scrolling")
+        assert done.type == "done" and not said.planner.queries
+        assert len(page.scrolled) == 1
+    finally:
+        await said.session.close()
+
+
+@pytest.mark.asyncio
+async def test_no_second_attempt_at_the_middle_or_handoff_when_the_edge_stays_still(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = Browser(moves_at=())
+    said = Conversation(monkeypatch, "darwin", Desktop(page))
+    try:
+        result = await said.say("继续向下滚动")
+        assert result.fields["summary"].code == "done.notMoved"
+        assert not said.planner.queries and len(page.scrolled) == 1
+    finally:
+        await said.session.close()
+
+
+@pytest.mark.asyncio
+async def test_steering_while_scrolling_with_one_shared_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = Browser()
+    said = Conversation(monkeypatch, "darwin", Desktop(page), scope=OneApp(CHROME.app))
+    try:
+        await said.session.handle(Command("start", {"task": "t", "text": "keep scrolling", "mode": "act"}))
+        async with asyncio.timeout(2):
+            while not page.scrolled and not said.planner.queries:
+                await asyncio.sleep(0)
+        for word in ("faster", "慢点", "stop"):
+            await said.session.handle(Command("follow_up", {"task": "t", "text": word, "steer": True}))
+            assert [event.fields["state"] for event in said.events if event.type == "steer"][-1] == "taken"
+        await _wait_for(said.events, "done")
+        assert len(page.scrolled) == 1 and not said.planner.queries
+    finally:
+        await said.session.close()

@@ -190,6 +190,8 @@ STEPS = (
     Step("scroll up", scrolls("up")),
     Step("滚动到底部", scrolls("bottom")),
     Step("scroll to the top", scrolls("top")),
+    Step("keep scrolling", scrolls("bottom")),
+    Step("继续向上滚动", scrolls("top")),
     Step("What is 12 times 7?", nothing, says="84."),
     Step("80的百分之15是多少", nothing, says="12。"),
     Step("5 miles in km", nothing, says="8.04672 km."),
@@ -249,6 +251,8 @@ def scrolling(platform: str) -> tuple[Step, ...]:
     for control in (*TAKES_HOME_AND_END, "radio"):
         steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in=control))
         steps.append(Step("往上一点", scrolls("up"), keyboard_in=control))
+    steps.append(Step("keep scrolling up", scrolls("top"), keyboard_in="slider"))
+    steps.append(Step("继续向下滚动", scrolls("bottom"), keyboard_in="number"))
     steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in="number at right"))
     to_write_in = platform == "win32"
     steps.append(Step("scroll to the top", nothing if to_write_in else scrolls("top"), asks_model=to_write_in, keyboard_in="a page to write in"))
@@ -262,7 +266,7 @@ def scrolling(platform: str) -> tuple[Step, ...]:
 def steps_for(platform: str) -> tuple[Step, ...]:
     if platform != "linux":
         return (*scrolling(platform), *STEPS)
-    wheel = {"scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top"}
+    wheel = {"keep scrolling", "继续向上滚动", "scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top"}
     steps = [replace(step, change=nothing, asks_model=True) if step.words in wheel else step for step in STEPS[:-1]]
     return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
 

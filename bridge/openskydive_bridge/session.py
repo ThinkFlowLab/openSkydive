@@ -1012,7 +1012,10 @@ class Session:
         if self._desktop_timers and timers.reminder(now_said(command.text.strip())):
             self._run.say("steer", state="not_taken")
             return False
-        instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
+        if isinstance(self._instant_agent, InstantAgent) and self._instant_agent.scrolling:
+            instruction = command.text
+        else:
+            instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()
             self._change_checks(command.text)
@@ -1222,6 +1225,8 @@ class Session:
         self._clear_instant_cache()
         self._forget_typing()
         self._privacy_changes += int(command.on)
+        if command.on and isinstance(self._instant_agent, InstantAgent):
+            self._instant_agent.stop_scrolling()
         self._private = command.on or any(ahead.command.type == "private_mode" for ahead in self._ahead)
         if command.on and self.live is not None and self.live.on:
             await self.live.turn_off(PRIVATE_REFUSAL)

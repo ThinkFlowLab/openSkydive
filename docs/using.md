@@ -437,8 +437,13 @@ On Linux, instant browser commands require X11 and a window title the driver can
 After you type a command, the bar requests focus for the last active window on this workspace. The window must still be visible and belong to the same process.
 The model receives the request in Private mode or when openSkydive cannot identify the active window. Background mode asks before sending the keys.
 
-For scrolling on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. If the page stays still, openSkydive tries the middle once. It skips that turn when it detects a focused number field. A wheel turn could change its value.
+For a single scroll on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. If the page stays still, openSkydive tries the middle once. It skips that turn when it detects a focused number field. A wheel turn could change its value.
 openSkydive compares pictures of the window on your computer to check for movement. A playing video can look like scrolling.
+
+On Windows and macOS, use `keep scrolling`, `keep scrolling up`, `继续向下滚动` or `继续向上滚动`.
+The wheel turns at the right edge for up to 30 seconds. It stops when the picture stays still.
+During the task, say `faster`, `slower` or `stop` (`快点`, `慢点`, `停止`). You can also use Stop or press Esc twice.
+A pause ends automatic scrolling. Start a new request to scroll again.
 
 On Windows, `scroll to the top` and `scroll to the bottom` use Home and End when the page, a button, a link, a check box or a radio button has focus. In lists, sliders and text fields, openSkydive leaves these commands to the model.
 Home and End can move playback in a media player or the cursor in a full-page editor.
