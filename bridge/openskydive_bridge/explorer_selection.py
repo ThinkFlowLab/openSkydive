@@ -29,11 +29,14 @@ def show(app: CDispatch, image: Path, permit: Callable[[str], bool]) -> bool:
         time.sleep(0.04)
     if len(views) != 1:
         return False
-    view = views[0]
+    return _select(views[0], image, permit)
+
+
+def _select(view: CDispatch, image: Path, permit: Callable[[str], bool]) -> bool:
     item = view.Folder.ParseName(image.name)
     if item is None or item.Path != str(image) or not permit("select"):
         return False
-    if view.Folder.Self.Path != folder:
+    if view.Folder.Self.Path != str(image.parent):
         return False
     view.SelectItem(item, 29)
     selected = view.SelectedItems()

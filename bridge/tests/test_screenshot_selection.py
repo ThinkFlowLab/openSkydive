@@ -1,5 +1,6 @@
 import io
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, Mock
 
@@ -88,6 +89,8 @@ def test_verify_the_exact_item_in_a_unique_folder_view(case: str) -> None:
 
     assert explorer_selection.show(app, IMAGE, permit) == (case == "ok")
     assert view.SelectItem.call_count == int(case in ("ok", "empty", "extra", "another"))
+    if case == "ok":
+        view.SelectedItems.return_value.Item.assert_called_once_with(0)
 
 
 def test_unknown_window_and_timeout_never_select(monkeypatch) -> None:
@@ -102,3 +105,13 @@ def test_permission_required_before_opening_the_folder() -> None:
     app = MagicMock()
     assert not explorer_selection.show(app, IMAGE, lambda _: False)
     app.Open.assert_not_called()
+
+
+@pytest.mark.parametrize("reply,yes", [("go\n", True), ("stop\n", False), ("", False)])
+def test_child_flushes_each_permission_request_before_waiting(monkeypatch, reply: str, yes: bool) -> None:
+    output = MagicMock()
+    monkeypatch.setattr(sys, "stdout", output)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(reply))
+    assert explorer_selection._permit("select") is yes
+    output.flush.assert_called_once()
+    assert "".join(c.args[0] for c in output.write.call_args_list) == "select\n"
