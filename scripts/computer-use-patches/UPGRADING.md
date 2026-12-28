@@ -42,8 +42,8 @@ Right after a release, so that the new driver has the longest time on `main` bef
    description stops them. First replay them on `main` in the same environment, then compare the first request that
    differs, then record all five again. Replay each new recording eight times: on 2026-12-28 a reply that searched the
    window for "84" also matched the application's random ID in 2 of 8 replays.
-10. The pull request runs `driver-patches`, `bridge-jiuwen`, `demo-replay`, `instant-browser`, `background-mode` and
-   `slow-click`. Also start `instant-browser` and `Build installers` by hand on the branch, for all three systems.
+10. The pull request runs `driver-patches`, `bridge-jiuwen`, `demo-replay`, `background-mode` and `slow-click`.
+   Also start `instant-browser` and `Build installers` by hand on the branch, for all three systems.
 11. Compare the release check's task runs step by step with the old driver, and not only how many were right. On 2026-12-28
     all calculator runs were right, but on Linux the first read failed in each task after the first, and the model spent more
     steps to recover (patch 0096). A system that gets a patch for the first time needs this most: 0057 was new there.

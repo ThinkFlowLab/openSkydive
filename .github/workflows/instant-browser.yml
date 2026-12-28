@@ -3,29 +3,10 @@
 # windows-keys: the driver's keys and pastes for two windows of Chrome, Edge and Firefox (qa/live/browser_keys.py), and an
 # approved shortcut for Notepad (bridge/tests/live_notepad_keys.py), and the command behind a published shortcut
 # (bridge/tests/live_menu_command.py).
-# Pull requests run windows-keys. Daily and manual runs also test Instant commands.
+# Runs daily, by hand, and from release-check on the commit to release.
 name: instant-browser
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - .github/workflows/instant-browser.yml
-      - bridge/openskydive_bridge/**
-      - bridge/pyproject.toml
-      - bridge/tests/jiuwen_stand_ins.py
-      - qa/live/anthropic_proxy.py
-      - qa/live/browser_keys.py
-      - bridge/tests/live_menu_command.py
-      - bridge/tests/live_notepad_keys.py
-      - qa/live/bridge_task.py
-      - qa/live/run_profile.py
-      - qa/live/instant_*
-      - qa/live/win_clipboard.py
-      - scripts/computer-use*
-      - scripts/linux-packages.txt
-      - scripts/computer-use-patches/**
-      - scripts/setup-agent.*
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
@@ -49,7 +30,7 @@ on:
   workflow_call:
     inputs:
       candidate:
-        description: Verified release commit for the two Instant checks
+        description: Verified release commit for the Windows and macOS checks
         required: true
         type: string
 
@@ -68,7 +49,7 @@ jobs:
   linux:
     env:
       OPENSKYDIVE_TEST_BROWSER: ${{ inputs.brave && 'brave' || 'chrome' }}
-    if: github.event_name != 'pull_request' && !inputs.layouts && !inputs.edge && !inputs.candidate
+    if: ${{ !inputs.layouts && !inputs.edge && !inputs.candidate }}
     strategy:
       fail-fast: false
       matrix:
@@ -110,7 +91,7 @@ jobs:
   windows:
     env:
       OPENSKYDIVE_TEST_BROWSER: ${{ inputs.edge && 'edge' || 'chrome' }}
-    if: github.event_name != 'pull_request' && !inputs.layouts && (!inputs.brave || inputs.edge)
+    if: ${{ !inputs.layouts && (!inputs.brave || inputs.edge) }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -137,12 +118,13 @@ jobs:
           path: ${{ runner.temp }}/instant
 
   windows-keys:
-    if: inputs.candidate == '' && (github.event_name != 'workflow_dispatch' || (!inputs.layouts && !inputs.edge && !inputs.brave && !inputs.named))
+    if: ${{ !inputs.layouts && !inputs.edge && !inputs.brave && !inputs.named }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
@@ -159,7 +141,7 @@ jobs:
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:
-    if: github.event_name != 'pull_request' && (inputs.layouts || (!inputs.edge && !inputs.brave))
+    if: ${{ inputs.layouts || (!inputs.edge && !inputs.brave) }}
     runs-on: macos-latest
     timeout-minutes: 30
     env:
