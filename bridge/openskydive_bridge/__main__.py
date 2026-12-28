@@ -18,6 +18,7 @@ from .app_switch import for_platform as app_switch_for
 from .window_pair import for_platform as window_pair_for
 from .window_size import for_platform as window_size_for
 from .computer_appearance import appearance_control
+from .computer_brightness import for_platform as dimmer_for
 from .computer_browser import page_opener
 from .computer_capture import capture_for
 from .computer_folders import download_revealer, folder_creator, folder_opener
@@ -312,6 +313,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_capture(capture_for(sys.platform, os.environ))
     session.use_appearance(appearance_control(sys.platform, os.environ))
     session.use_settings(outputs_for(sys.platform))
+    session.use_dimmer(dimmer_for(sys.platform))
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))

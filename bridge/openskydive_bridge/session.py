@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, TypeVar
 from uuid import uuid4
 
 from .agent_port import AgentPort, OnEvent
@@ -43,9 +43,10 @@ from . import commands, instant as instant_mod, live_openai, voice_screen, weath
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
-from .commands import timers
+from .commands import brightness, timers
 from .commands.media import Media
 from .computer_appearance import Appearance
+from .computer_brightness import Dimmer
 from .computer_capture import Capture
 from .computer_lock import LockScreen
 from .commands.settings import Setting, requested as setting_requested
@@ -69,6 +70,7 @@ from .runs_commands import Reader
 
 SOUND_READ_TIMEOUT_S = 2.0
 SETTING_READ_TIMEOUT_S = 5.0
+_Found = TypeVar("_Found")
 TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
 BRAIN_PRIVATE = Message("failed.privateMode")
 
@@ -218,6 +220,14 @@ class _Closing:
     let_go: bool = False  # the sentence ended meanwhile: the speaking hold goes once the window is gone
 
 
+async def _in_time(look: Callable[[], _Found]) -> _Found | None:
+    """What the system says of a setting. None: it did not say, so the request is the model's."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(look), SETTING_READ_TIMEOUT_S)
+    except TimeoutError:
+        return None
+
+
 class Session:
     def __init__(
         self,
@@ -344,6 +354,7 @@ class Session:
         self._capture: Capture | None = None
         self._appearance: Appearance | None = None
         self._settings: Mapping[str, app_switch.Resolver] = {}
+        self._dimmer: Dimmer | None = None
         self._mac_music = False
         self._player: Media | None = None
         self._hide: app_switch.Resolver | None = None
@@ -498,7 +509,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._setting, self._window_size, self._window_pair, self._switch_app, self._typed_close):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._window_size, self._window_pair, self._switch_app, self._typed_close):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -628,19 +639,31 @@ class Session:
     async def _setting(self, command: Command) -> bool:
         if (setting := self._asked_setting(command)) is None:
             return False
-        change = await self._setting_change(setting.key) if self._mode == "act" else None
+        change = await _in_time(partial(self._settings[setting.key], setting.key)) if self._mode == "act" else None
         if change is None and self._mode == "act":
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         page = Page(setting.key, setting.title.spoken(chinese), setting.result.spoken(chinese), chinese)
         return await self._send_destination(command, page, lambda _, allowed: change is not None and change(allowed))
 
-    async def _setting_change(self, key: str) -> app_switch.Switch | None:
-        """None: the system does not say that it can, so the request is the model's."""
-        try:
-            return await asyncio.wait_for(asyncio.to_thread(self._settings[key], key), SETTING_READ_TIMEOUT_S)
-        except TimeoutError:
-            return None
+    def use_dimmer(self, dimmer: Dimmer | None) -> None:
+        if self._answers:
+            self._dimmer = dimmer
+
+    async def _brightness(self, command: Command) -> bool:
+        if self._dimmer is None or not self._remote_request_allowed(command):
+            return False
+        wish = instant_mod.brightness_wish(command.text)
+        if wish is None:
+            return False
+        dimming = await _in_time(partial(self._dimmer, wish)) if self._mode == "act" else None
+        if dimming is None and self._mode == "act":
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        title = brightness.title(wish).spoken(chinese)
+        result = title if dimming is None else brightness.result(dimming.percent).spoken(chinese)
+        page = Page("brightness", title, result, chinese)
+        return await self._send_destination(command, page, lambda _, allowed: dimming is not None and dimming.change(allowed))
 
     def _local_access(self, command: Command) -> LocalAccess:
         return LocalAccess(self._desktop_epoch, partial(self._hand_over, command), getattr(self._agent, "steer", None),

@@ -14,6 +14,9 @@ on:
       - bridge/tests/live_output.py
       - bridge/openskydive_bridge/commands/settings.py
       - bridge/openskydive_bridge/computer_output.py
+      - bridge/openskydive_bridge/commands/brightness.py
+      - bridge/openskydive_bridge/computer_brightness.py
+      - bridge/tests/test_brightness.py
       - bridge/tests/live_settings.py
       - bridge/tests/test_settings_commands.py
       - bridge/tests/test_computer_output.py

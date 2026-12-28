@@ -6575,10 +6575,31 @@ data-chip: Expand · K1
 + title: Use the speakers for sound
 + Use the speakers for sound
 
-## step.screenshot
+## step.brighter
 (as before, but)
 - title: Use the speakers for sound
 - Use the speakers for sound
++ title: Turn the screen brightness up
++ Turn the screen brightness up
+
+## step.dimmer
+(as before, but)
+- title: Turn the screen brightness up
+- Turn the screen brightness up
++ title: Turn the screen brightness down
++ Turn the screen brightness down
+
+## step.brightness
+(as before, but)
+- title: Turn the screen brightness down
+- Turn the screen brightness down
++ title: Set the screen brightness
++ Set the screen brightness
+
+## step.screenshot
+(as before, but)
+- title: Set the screen brightness
+- Set the screen brightness
 + title: Take a screenshot of all displays
 + Take a screenshot of all displays
 
@@ -7431,9 +7452,14 @@ data-chip: Collapse · K1
 - The sound output is set to the headphones.
 + The sound output is set to the speakers.
 
-## done.screenshot
+## done.brightness
 (as before, but)
 - The sound output is set to the speakers.
++ The screen brightness is at E1%.
+
+## done.screenshot
+(as before, but)
+- The screen brightness is at E1%.
 + Saved E1 in E1.
 
 ## done.scheduleTimer

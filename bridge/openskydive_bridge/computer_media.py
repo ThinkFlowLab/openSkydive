@@ -136,11 +136,15 @@ def windows_reply(command: list[str], allowed: Callable[[], bool]) -> bool:
         raise MediaError("Windows media session unavailable") from error
 
 
+def powershell(script: str) -> list[str]:
+    program = Path(environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return [str(program), "-NoProfile", "-NonInteractive", "-Command", script]
+
+
 class WindowsMedia:
     def ask(self, wish: Wish, allowed: Callable[[], bool]) -> bool:
-        powershell = Path(environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
         script = f"$method = '{_WINDOWS_METHOD[wish]}'; $wanted = '{_STATE.get(wish, '')}'\n{_ASK_WINDOWS}"
-        return allowed() and windows_reply([str(powershell), "-NoProfile", "-NonInteractive", "-Command", script], allowed)
+        return allowed() and windows_reply(powershell(script), allowed)
 
 
 def computer_media(platform: str) -> Media | None:

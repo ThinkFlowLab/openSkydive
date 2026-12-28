@@ -28,6 +28,7 @@ from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches, x11
 from .chords import RISKY_CHORDS, normalize_chord
+from .commands import brightness
 from .commands.aimed import Aimed
 from .commands.shortcut import Shortcut, Way, Wheel, chord_of, sentence, shown_keys
 from .commands.scroll import turns_in
@@ -433,6 +434,11 @@ def unavailable_answer(first: Message, text: str, language: str | None) -> Messa
     else:
         message, chinese = Message("done.timeUnavailable"), "无法重新查询时间。"
     return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
+
+
+def brightness_wish(text: str) -> brightness.Wish | None:
+    said = _numeric_command(text)
+    return brightness.requested(said.casefold()) if said else None
 
 
 _LOCK_SCREEN = sentence(r"lock (?:the |my )?(?:screen|computer|pc|laptop)", r"锁屏|锁定(?:屏幕|电脑)|(?:把)?(?:屏幕|电脑)锁(?:上|定|起来)")

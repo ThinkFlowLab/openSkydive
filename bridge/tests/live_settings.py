@@ -4,9 +4,12 @@ import asyncio
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
+from openskydive_bridge import computer_brightness
+from openskydive_bridge.computer_media import powershell
 from openskydive_bridge.computer_output import for_platform
 from tests.test_local_answers import Told
 
@@ -20,6 +23,7 @@ OUTPUTS = (("use my headphones", "headphones"), ("use the speakers", "speakers")
 def ask(words: str, settings: dict) -> Told:
     told = Told()
     told.session.use_settings(settings)
+    told.session.use_dimmer(computer_brightness.for_platform(sys.platform))
     return asyncio.run(told.says(words))
 
 
@@ -56,3 +60,37 @@ def test_an_output_that_is_not_certain_is_for_the_model(words: str, kind: str) -
     told = ask(words, settings)
     assert len(told.planner.queries) == int(not certain) and told.kinds[-1] == "done", told.said
     print(words, "changed and confirmed the default output" if certain else "reached the model stand-in")
+
+
+@pytest.mark.parametrize("words", ("make the screen brighter", "屏幕亮度调到40"))
+def test_a_machine_without_a_built_in_screen_leaves_its_brightness_to_the_model(words: str) -> None:
+    started = time.monotonic()
+    told = ask(words, {})
+    assert len(told.planner.queries) == 1 and told.kinds[-1] == "done"
+    print(words, f"reached the model stand-in after {time.monotonic() - started:.1f} s")
+
+
+# A panel in place of the two WMI classes: PowerShell itself runs the scripts that openSkydive sends.
+PANEL = r"""
+$global:level = 50
+function Get-WmiObject { param([string]$Namespace, [string]$Class)
+  if ($Namespace -ne 'root\wmi') { throw 'namespace' }
+  if ($Class -eq 'WmiMonitorBrightness') {
+    [pscustomobject]@{ Active = $true; InstanceName = 'panel'; CurrentBrightness = [byte]$global:level; Level = [byte[]](0, 25, 50, 75, 100, 0, 0); Levels = 5 }
+    [pscustomobject]@{ Active = $false; InstanceName = 'other' }
+  } else {
+    [pscustomobject]@{ InstanceName = 'panel' } | Add-Member -PassThru ScriptMethod WmiSetBrightness { param($timeout, $percent) if ('TAKES') { $global:level = $percent }; 0 }
+  }
+}
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 5.1")
+@pytest.mark.parametrize("takes, kind", (("yes", "done"), ("", "failed")))
+def test_powershell_runs_the_brightness_scripts(monkeypatch: pytest.MonkeyPatch, takes: str, kind: str) -> None:
+    monkeypatch.setattr(computer_brightness, "powershell", lambda script: powershell(PANEL.replace("TAKES", takes) + script))
+    started = time.monotonic()
+    told = ask("make the screen brighter", {})
+    assert told.kinds[-1] == kind and not told.planner.queries, told.said
+    assert ("75%" in told.said[0]) is (kind == "done")
+    print(told.said, f"after {time.monotonic() - started:.1f} s with a simulated panel")
