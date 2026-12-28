@@ -26,6 +26,7 @@ def desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     ])
     helper = MagicMock()
     frame = helper.return_value.__enter__.return_value.wait_newer.return_value
+    helper.return_value.__enter__.return_value.wait_newer.side_effect = lambda seq, timeout: frame if seq < 1 else None
     frame.image.side_effect = lambda: Image.new("RGB", (60, 40), "red")
     monkeypatch.setattr(screen, "ScreenStream", helper)
     monkeypatch.setattr(capture.ImageGrab, "grab", Mock(side_effect=AssertionError("unexpected screen read")))
@@ -54,7 +55,7 @@ def test_denial_never_writes_or_uses_another_capture_method(desktop: MagicMock, 
 
 
 def test_no_frame_cannot_create_a_file(desktop: MagicMock, tmp_path: Path) -> None:
-    desktop.return_value.__enter__.return_value.wait_newer.return_value = None
+    desktop.return_value.__enter__.return_value.wait_newer.side_effect = lambda seq, timeout: None
     with pytest.raises(TimeoutError):
         capture.save_mac_screen(lambda: True)
     assert not list((tmp_path / "Desktop").iterdir())
@@ -130,7 +131,9 @@ async def test_queued_capture_expires_on_interruption(desktop: MagicMock, interr
         else:
             for action in ("pause", "resume"):
                 await told.session.handle(Command(action, {"task": "t"}))
-        await _wait_for(told._events, "done", "failed")
+        result = await _wait_for(told._events, "done", "failed")
+        assert result.type == "done" and result.fields["summary"].code == "done.interrupted"
+        assert not any(event.type == "acted" for event in told._events)
         desktop.assert_not_called()
         assert not told.planner.queries
     finally:
