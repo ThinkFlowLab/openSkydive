@@ -302,3 +302,35 @@ async def test_private_request_cancels_the_wheel_before_the_handler_runs(monkeyp
     finally:
         release.set()
         await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["stop", "pause"])
+@pytest.mark.parametrize("missing", [False, True])
+async def test_halt_during_the_first_target_lookup_cancels_the_scroll(
+    monkeypatch: pytest.MonkeyPatch, kind: str, missing: bool
+) -> None:
+    page = Browser()
+    if missing:
+        page.windows.clear()
+    said = Conversation(monkeypatch, "darwin", Desktop(page))
+    session = said.session
+    halt = Command(kind, {"task": "t"})
+    lookup = session._instant_step
+
+    async def delayed(command: Command) -> tuple[InstantStep, float, float] | None:
+        result = await lookup(command)
+        session.arrived(halt)
+        return result
+
+    monkeypatch.setattr(session, "_instant_step", delayed)
+    try:
+        await session.handle(Command("start", {"task": "t", "text": "keep scrolling", "mode": "act"}))
+        assert not session._arbiter.free
+        await session.handle(halt)
+        if kind == "pause":
+            await session.handle(Command("resume", {"task": "t"}))
+        await _wait_for(said.events, "done", "stopped", "failed")
+        assert not page.scrolled and not said.planner.queries
+    finally:
+        await session.close()
