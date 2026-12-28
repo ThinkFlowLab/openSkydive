@@ -62,7 +62,9 @@ def selected(platform: str, expected: Path) -> bool:
         wanted = expected.as_uri()
     try:
         encoding = "utf-16-le" if platform == "win32" else "utf-8"
-        return subprocess.check_output(command, encoding=encoding, timeout=2).splitlines() == [wanted]
+        reply = subprocess.check_output(command, encoding=encoding, timeout=2).splitlines()
+        print("Rows", len(reply), "same path", [Path(path) == expected for path in reply], "BOM", any(path.startswith("\ufeff") for path in reply))
+        return reply == [wanted]
     except subprocess.CalledProcessError:
         return False
 
