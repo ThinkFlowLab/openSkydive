@@ -1,0 +1,216 @@
+"""Runs scripts/runtime_sizes.py on small fake runtimes in the Windows and the POSIX layout."""
+
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "runtime_sizes.py"
+sys.path.insert(0, str(SCRIPT.parent))
+
+from prune_runtime import MIB, Layout  # noqa: E402
+from runtime_sizes import ROOT_FILES, SHOWN, STDLIB, Row, measure, text_table  # noqa: E402
+
+SP_WINDOWS = "Lib/site-packages"
+SP_POSIX = "lib/python3.12/site-packages"
+
+# Sizes in bytes; each test runtime is built from such a map.
+WINDOWS_FILES = {
+    f"{SP_WINDOWS}/numpy/__init__.py": 300,
+    f"{SP_WINDOWS}/numpy/_core/multiarray.pyd": 5000,
+    f"{SP_WINDOWS}/numpy-2.3.0.dist-info/RECORD": 40,
+    f"{SP_WINDOWS}/six.py": 70,
+    f"{SP_WINDOWS}/certifi/cacert.pem": 900,
+    "Lib/json/__init__.py": 200,
+    "Lib/os.py": 100,
+    "Lib/__pycache__/os.cpython-312.pyc": 150,
+    "DLLs/_ssl.pyd": 1200,
+    "DLLs/libssl-3.dll": 800,
+    "python.exe": 60,
+    "python312.dll": 4000,
+    "LICENSE.txt": 10,
+}
+POSIX_FILES = {
+    f"{SP_POSIX}/numpy/__init__.py": 300,
+    f"{SP_POSIX}/pandas/core/frame.py": 2000,
+    "lib/python3.12/json/__init__.py": 200,
+    "lib/python3.12/lib-dynload/_ssl.cpython-312-x86_64-linux-gnu.so": 700,
+    "lib/libncursesw.so.6": 400,
+    "bin/python3.12": 3000,
+    "share/man/man1/python3.12.1": 30,
+}
+
+
+def write_sized(root: Path, files: dict[str, int]) -> None:
+    for rel, size in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+
+
+def by_name(rows: list[Row]) -> dict[str, Row]:
+    return {row.name: row for row in rows}
+
+
+class FakeRuntime(unittest.TestCase):
+    windows = True
+
+    def setUp(self) -> None:
+        self.base = Path(tempfile.mkdtemp(prefix="runtime-sizes-"))
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.root = self.base / "runtime"
+        if self.windows:
+            self.files = dict(WINDOWS_FILES)
+            self.sp = self.root / SP_WINDOWS
+            self.layout = Layout(
+                root=self.root,
+                stdlib=self.root / "Lib",
+                site_packages=self.sp,
+                include=self.root / "include",
+                scripts=self.root / "Scripts",
+                python=self.root / "python.exe",
+                windows=True,
+            )
+        else:
+            self.files = dict(POSIX_FILES)
+            self.sp = self.root / SP_POSIX
+            self.layout = Layout(
+                root=self.root,
+                stdlib=self.root / "lib/python3.12",
+                site_packages=self.sp,
+                include=self.root / "include/python3.12",
+                scripts=self.root / "bin",
+                python=self.root / "bin/python3",
+                windows=False,
+            )
+        write_sized(self.root, self.files)
+
+    def add(self, files: dict[str, int]) -> None:
+        self.files.update(files)
+        write_sized(self.root, files)
+
+    def link(self, path: Path, target: Path) -> None:
+        try:
+            path.symlink_to(target, target_is_directory=target.is_dir())
+        except OSError as error:
+            self.skipTest(f"this system cannot make symlinks: {error}")
+
+    def total(self, prefix: str) -> int:
+        return sum(size for rel, size in self.files.items() if rel.startswith(prefix))
+
+
+class WindowsLayout(FakeRuntime):
+    windows = True
+
+    def test_each_site_packages_entry_is_one_row(self) -> None:
+        rows = by_name(measure(self.layout))
+        self.assertEqual(rows["numpy"], Row("numpy", 5300, 2))
+        self.assertEqual(rows["numpy-2.3.0.dist-info"], Row("numpy-2.3.0.dist-info", 40, 1))
+        self.assertEqual(rows["six.py"], Row("six.py", 70, 1))
+        self.assertEqual(rows["certifi"], Row("certifi", 900, 1))
+
+    def test_the_standard_library_is_one_row_without_site_packages(self) -> None:
+        rows = by_name(measure(self.layout))
+        self.assertEqual(rows[STDLIB], Row(STDLIB, 450, 3))
+
+    def test_other_folders_and_root_files_have_their_own_rows(self) -> None:
+        rows = by_name(measure(self.layout))
+        self.assertEqual(rows["DLLs/"], Row("DLLs/", 2000, 2))
+        self.assertEqual(rows[ROOT_FILES], Row(ROOT_FILES, 4070, 3))
+
+    def test_rows_are_ordered_largest_first(self) -> None:
+        sizes = [row.size for row in measure(self.layout)]
+        self.assertEqual(sizes, sorted(sizes, reverse=True))
+        self.assertEqual(measure(self.layout)[0].name, "numpy")
+
+    def test_every_file_is_in_one_row_and_the_rows_add_up_to_the_total(self) -> None:
+        rows = measure(self.layout)
+        self.assertEqual(sum(row.size for row in rows), sum(self.files.values()))
+        self.assertEqual(sum(row.files for row in rows), len(self.files))
+        self.assertEqual(len({row.name for row in rows}), len(rows))
+
+    def test_the_table_shows_twenty_rows_then_the_rest_and_the_total(self) -> None:
+        self.add({f"{SP_WINDOWS}/pkg{i:02d}/__init__.py": 10 + i for i in range(25)})
+        rows = measure(self.layout)
+        lines = text_table(rows).splitlines()
+        body = lines[1:]
+        self.assertEqual(len(body), SHOWN + 2)
+        shown_names = [line.split(maxsplit=2)[2] for line in body[:SHOWN]]
+        self.assertEqual(shown_names, [row.name for row in rows[:SHOWN]])
+        rest = rows[SHOWN:]
+        rest_mib, rest_files, rest_name = body[SHOWN].split(maxsplit=2)
+        self.assertEqual(rest_name, f"{len(rest)} more rows")
+        self.assertEqual(int(rest_files), sum(row.files for row in rest))
+        self.assertAlmostEqual(float(rest_mib), sum(row.size for row in rest) / MIB, places=2)
+        total_mib, total_files, total_name = body[SHOWN + 1].split(maxsplit=2)
+        self.assertEqual(total_name, "total")
+        self.assertEqual(int(total_files), len(self.files))
+        self.assertAlmostEqual(float(total_mib), sum(self.files.values()) / MIB, places=2)
+
+    def test_a_short_table_says_no_rows_are_left(self) -> None:
+        body = text_table(measure(self.layout)).splitlines()[1:]
+        self.assertEqual(body[-2].split(maxsplit=2)[1:], ["0", "0 more rows"])
+
+
+class PosixLayout(FakeRuntime):
+    windows = False
+
+    def test_lib_outside_the_standard_library_is_its_own_row(self) -> None:
+        rows = by_name(measure(self.layout))
+        self.assertEqual(rows[STDLIB], Row(STDLIB, 900, 2))
+        self.assertEqual(rows["lib/"], Row("lib/", 400, 1))
+        self.assertEqual(rows["bin/"], Row("bin/", 3000, 1))
+        self.assertEqual(rows["share/"], Row("share/", 30, 1))
+        self.assertEqual(rows["pandas"], Row("pandas", 2000, 1))
+        self.assertNotIn(ROOT_FILES, rows)
+
+    def test_a_link_to_a_folder_is_counted_as_a_link_and_not_walked_into(self) -> None:
+        outside = self.base / "outside"
+        write_sized(outside, {"big.bin": 50_000})
+        self.link(self.sp / "pandas/vendor", outside)
+        self.link(self.root / "bin/python3", self.root / "bin/python3.12")
+        rows = by_name(measure(self.layout))
+        self.assertEqual(rows["pandas"].files, 2)
+        self.assertLess(rows["pandas"].size, 2000 + 50_000)
+        self.assertEqual(rows["bin/"].files, 2)
+        self.assertLess(rows["bin/"].size, 2 * 3000)
+
+
+class Script(unittest.TestCase):
+    """The script run as the build runs it, on the runtime of the Python running these tests."""
+
+    def setUp(self) -> None:
+        self.base = Path(tempfile.mkdtemp(prefix="runtime-sizes-script-"))
+        self.addCleanup(shutil.rmtree, self.base, True)
+
+    def run_script(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-B", "-s", str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8"
+        )
+
+    def test_summary_appends_a_markdown_table_and_keeps_what_the_file_held(self) -> None:
+        summary = self.base / "summary.md"
+        summary.write_text("# Earlier step\n\nkept line\n", encoding="utf-8")
+        for _ in range(2):
+            result = self.run_script(sys.prefix, "--summary", str(summary))
+            self.assertEqual(result.returncode, 0, result.stderr)
+        text = summary.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# Earlier step\n\nkept line\n"))
+        headings = [line for line in text.splitlines() if line.startswith("### ")]
+        self.assertEqual(len(headings), 2)
+        self.assertIn(f"{platform.system()} {platform.machine()}", headings[0])
+        self.assertIn("| MiB | Files | Part |", text)
+        self.assertRegex(text, r"\| \*\*[\d.]+\*\* \| \*\*\d+\*\* \| \*\*total\*\* \|")
+        self.assertRegex(result.stdout, r"\n +[\d.]+ +\d+  total\n")
+
+    def test_a_root_that_is_not_its_own_runtime_is_refused(self) -> None:
+        result = self.run_script(str(self.base))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Run this with the python of", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

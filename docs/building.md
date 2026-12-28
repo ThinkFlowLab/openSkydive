@@ -5,7 +5,9 @@
 Installers use the same computer-use commit as local setup on every platform: `ref` in `scripts/computer-use.ref`,
 with the patches in `scripts/computer-use-patches` applied. A patch that does not apply stops the build. How to add a
 patch: [README.md](../scripts/computer-use-patches/README.md). How to move to a newer commit:
-[UPGRADING.md](../scripts/computer-use-patches/UPGRADING.md).
+[UPGRADING.md](../scripts/computer-use-patches/UPGRADING.md). The agent's runtime build (`scripts/bundle-runtime.sh`,
+`scripts\bundle-runtime.ps1`) ends with a table of the runtime's 20 largest packages and folders
+(`scripts/runtime_sizes.py`), and a run of the Build installers workflow shows that table for each system in its summary.
 
 ## macOS app and DMG
 
