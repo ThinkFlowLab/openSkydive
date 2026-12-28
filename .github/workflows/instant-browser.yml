@@ -1,7 +1,8 @@
 # The instant commands (no model) in a real Chrome on a real Linux, Windows and macOS desktop: qa/live/instant_browser.py.
 # The bridge runs as the app starts it. A stand-in takes the model's place and counts requests: no key, no paid call.
 # windows-keys: the driver's keys and pastes for two windows of Chrome, Edge and Firefox (qa/live/browser_keys.py), and an
-# approved shortcut for Notepad (bridge/tests/live_notepad_keys.py).
+# approved shortcut for Notepad (bridge/tests/live_notepad_keys.py), and the command behind a published shortcut
+# (bridge/tests/live_menu_command.py).
 # Pull requests run windows-keys. Daily and manual runs also test Instant commands.
 name: instant-browser
 
@@ -15,6 +16,7 @@ on:
       - bridge/tests/jiuwen_stand_ins.py
       - qa/live/anthropic_proxy.py
       - qa/live/browser_keys.py
+      - bridge/tests/live_menu_command.py
       - bridge/tests/live_notepad_keys.py
       - qa/live/bridge_task.py
       - qa/live/run_profile.py
@@ -148,6 +150,8 @@ jobs:
         run: bridge\.venv\Scripts\python.exe "$env:RUNNER_TEMP\computer-use\tests\manual\windows_keyboard_handoff.py" "$env:RUNNER_TEMP\key-handoff" --shortcuts
       - name: Check that an approved shortcut reaches Notepad whole or not at all
         run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_notepad_keys.py
+      - name: Check that no published command runs in front without an approval
+        run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_menu_command.py
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:

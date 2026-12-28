@@ -248,6 +248,8 @@ Each patch's note says what it does in full. In short:
 - `0094-send-an-approved-shortcut-to-ordinary-programs-in-front-on-windows.patch`: a shortcut that the host approved for one
   window also reaches Notepad and other ordinary desktop programs. Before, only a browser or a Windows app got it. Consoles,
   remote desktops, virtual machines, Windows prompts and windows that cannot be identified get none. Needs 0087.
+- `0095-ask-before-a-published-command-in-front-on-windows.patch`: without an approval, a shortcut with Ctrl, Alt or Win does not
+  run the button or menu item behind it in the window in front. Windows at the back keep it. Needs 0094.
 
 ## Adding a patch
 
