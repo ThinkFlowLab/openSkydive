@@ -488,7 +488,7 @@ During the task, say `faster`, `slower` or `stop` (`快点`, `慢点`, `停止`)
 A pause ends automatic scrolling. Start a new request to scroll again.
 
 On Windows and macOS, `scroll to` with a text asks the browser to bring that text into view. It clicks nothing, types nothing and leaves the focus where it is.
-Say all the words of one heading, link, button or paragraph, in quotes when they contain `and`, a comma or a place such as `top`. The model receives the request when no element or several elements have exactly these words, when they are a link or button and other text on the page contains them, when openSkydive cannot read the whole window and when you ask for something else in the same sentence.
+Say all the words of one heading, link, button or paragraph, in quotes when they contain `and`, `&` between words, a comma, or a place such as `top` or `chapter 3`. The model receives the request when no element or several elements have exactly these words, when they are a link or button and other text on the page contains them, when openSkydive cannot read the whole window and when you ask for something else in the same sentence.
 On Windows, openSkydive then checks that the text is in view. macOS does not report this, so openSkydive says that it asked the browser. A text inside a folded part of the page can stay hidden.
 
 On Windows, `scroll to the top` and `scroll to the bottom` use Home and End when the page, a button, a link, a check box or a radio button has focus. In lists, sliders, text fields and a page that is one large editor, openSkydive leaves these commands to the model.

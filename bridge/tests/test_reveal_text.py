@@ -41,7 +41,10 @@ def found(tree: str, name: str) -> Control | None:
     ("scroll to Delivery dates", "delivery dates"), ("Please scroll down to the delivery dates.", "delivery dates"),
     ("scroll back up to “Delivery dates”", "delivery dates"), ('scroll to "Terms and conditions"', "terms and conditions"),
     ("scroll to “Top”", "top"), ("scroll to “Where is my order?”", "where is my order?"), ("scroll to next steps", "next steps"),
-    ("scroll to chapter 3", "chapter 3"), ("滚动到运费说明", "运费说明"), ("请滚动到“运费说明”。", "运费说明"), ("向下滚动到 运费说明", "运费说明"),
+    ("scroll to “Chapter 3”", "chapter 3"), ("scroll to chapter 3 overview", "chapter 3 overview"), ("scroll to page layout", "page layout"),
+    ("scroll to Q&A", "q&a"), ("scroll to “Terms & Conditions”", "terms & conditions"), ("scroll to version 2.0", "version 2.0"), ("scroll to Next.js", "next.js"),
+    ("滚动到“售后点评”", "售后点评"), ("滚动到合并报表", "合并报表"), ("滚动到售后服务", "售后服务"),
+    ("滚动到运费说明", "运费说明"), ("请滚动到“运费说明”。", "运费说明"), ("向下滚动到 运费说明", "运费说明"),
     ("滚动到「第二页」", "第二页"), ("滚动到再生能源", "再生能源"), ("滚到上海", "上海"), ("滚动到中国", "中国"), ("滚动到左右为难", "左右为难"),
 ))
 def test_what_is_heard_as_a_text_to_scroll_to(words: str, name: str) -> None:
@@ -52,7 +55,10 @@ def test_what_is_heard_as_a_text_to_scroll_to(words: str, name: str) -> None:
 @pytest.mark.parametrize("words", (
     "scroll to Shipping and click it", "scroll to Shipping, then pay", "scroll to Shipping; pay", "scroll to Shipping or Returns",
     "scroll to “Shipping” and click it", "do not scroll to Shipping", "how do I scroll to Shipping", "scroll to Shipping?",
-    "scroll to Shipping after login", "滚动到运费然后关闭", "滚动到“运费”并点击它", "滚动到运费，点击它", "滚动到运费并点击", "滚动到运费再点一下",
+    "scroll to Shipping after login", "scroll to Shipping. Click it", "scroll to Shipping & click Buy", "scroll to Shipping &click Buy", "scroll to Shipping& click Buy",
+    "滚动到运费说明后点击", "滚动到运费说明并打开", "滚动到运费说明再打开", "滚动到运费说明并按下", "滚动到运费说明后选择",
+    "scroll to page 3", "scroll to the page 3 of 10", "scroll to line 40", "scroll to slide 2", "scroll to chapter 3", "scroll to section 2.1", "scroll to page number 3",
+    "scroll to page three", "滚动到第3页", "滚动到运费然后关闭", "滚动到“运费”并点击它", "滚动到运费，点击它", "滚动到运费并点击", "滚动到运费再点一下",
     "scroll to", "scroll to it", "scroll to here", "scroll to the first", "滚动到这里", "滚动到", "scroll to “ ”", "scroll to “”",
     'scroll to "FAQ', "scroll to FAQ”", 'scroll to “FAQ"', "滚动到“FAQ", "scroll to “FAQ” “Pay”",
     "scroll to top", "scroll to the middle", "scroll to the bottom of the list", "scroll to the right", "scroll to the left side", "scroll to 50%", "scroll to halfway down",
