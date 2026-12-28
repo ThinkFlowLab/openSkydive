@@ -1,4 +1,4 @@
-"""Switch to a uniquely named running app on macOS."""
+"""Switch to a uniquely named running app."""
 
 import re
 import subprocess
@@ -97,5 +97,26 @@ def resolve(name: str) -> Switch | None:
     return show
 
 
+def _windows(name: str) -> Switch | None:
+    view = foreground.app_shower("win32")
+    if not isinstance(view, foreground.WindowsShow):
+        return None
+    target = view.named_window(name)
+    if target is None:
+        return None
+
+    def show(allowed: Callable[[], bool]) -> bool:
+        def current() -> bool:
+            return allowed() and view.named_window(name) == target and allowed()
+
+        if view.active() != target and not view.bring(target[1], current):
+            return False
+        return current() and view.active() == target
+
+    return show
+
+
 def for_platform(platform: str) -> Resolver | None:
+    if platform == "win32":
+        return _windows
     return resolve if platform == "darwin" else None

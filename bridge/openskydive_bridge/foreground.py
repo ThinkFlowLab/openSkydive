@@ -468,6 +468,31 @@ class WindowsShow:
             return False
         return window is not None and self.bring(window, wanted)
 
+    def _matches(self, name: str, window: int, program: str) -> bool:
+        if program.casefold() == "openskydive":
+            return False
+        return name == program.casefold() or any(name == alias.casefold() for alias in self._names_of(window))
+
+    def named_window(self, name: str) -> tuple[int, int] | None:
+        key = name.casefold()
+        if key in {"", "applicationframehost", "openskydive"}:
+            return None
+        try:
+            matches = [handle for handle, _, program in self._windows() if self._matches(key, handle, program)]
+            if len(matches) != 1:
+                return None
+            window = matches[0]
+            if is_cloaked(window) or not self._user32.IsWindowEnabled(window):
+                return None
+            pid = ctypes.c_ulong(0)
+            self._user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+            return (pid.value, window) if pid.value else None
+        except (OSError, ValueError):
+            return None
+
+    def active(self) -> tuple[int, int] | None:
+        return WindowsFront(self._user32).identity()
+
     def bring(self, window: int, wanted: Wanted = lambda: True) -> bool:
         try:
             if not wanted():
