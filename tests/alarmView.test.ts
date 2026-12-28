@@ -235,6 +235,31 @@ describe("the tone", () => {
     }
   });
 
+  it("reports a permission timeout on the alarm that remains after another timer disappears", async () => {
+    vi.useFakeTimers();
+    try {
+      const root = document.createElement("div");
+      const pending = { ...audio, state: "suspended", resume: () => new Promise<void>(() => {}) } as unknown as AudioContext;
+      const tone = new Tone(() => pending);
+      const show = createAlarmView(root, { answer: async () => {}, tone, locale: () => "en", now: () => NOON });
+      const alarm = due({ id: "b", kind: "alarm" });
+      show(ringing(due(), alarm));
+      show({ ...ringing(alarm), revision: 2 });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(root.querySelector(".alarm-note")?.textContent).toContain("sound");
+      show({ ...ringing(alarm), revision: 3 });
+      expect(root.querySelector(".alarm-note")?.textContent).toContain("sound");
+      show({ ...ringing(alarm, due()), revision: 4 });
+      expect(root.querySelector(".alarm-note")?.textContent).toBe("");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(root.querySelector(".alarm-note")?.textContent).toContain("sound");
+      show({ ...ringing(), revision: 5 });
+      expect(root.querySelector(".alarm-note")?.textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reports blocked playback and releases the audio device", async () => {
     const blocked = { ...audio, state: "suspended", resume: () => Promise.reject(new Error("blocked")) } as unknown as AudioContext;
     const tone = new Tone(() => blocked);
