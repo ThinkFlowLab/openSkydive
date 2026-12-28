@@ -78,3 +78,10 @@ async def test_trial_requires_a_completed_local_request(accepted: bool) -> None:
     else:
         with pytest.raises(AssertionError, match="failed"):
             await live_folders.request_selection(trial, "显示我最近下载的文件")
+
+
+def test_trial_files_are_closed_before_explorer_reads_them(tmp_path: Path) -> None:
+    with live_folders.download_sample(tmp_path) as item:
+        assert item.parent == tmp_path
+        assert item.read_bytes() == b"selection"
+    assert not item.exists()

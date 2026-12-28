@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -92,14 +94,25 @@ async def request_selection(trial: Told, words: str) -> None:
         await trial.session.close()
 
 
+@contextmanager
+def download_sample(folder: Path) -> Iterator[Path]:
+    member = tempfile.NamedTemporaryFile(dir=folder, prefix="selection ", suffix=".txt", delete=False)
+    path = Path(member.name)
+    try:
+        with member:
+            member.write(b"selection")
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+
+
 @pytest.mark.asyncio
 async def test_latest_download() -> None:
     _require_hosted()
     reveal = download_revealer(sys.platform)
     assert reveal is not None
     for words in ("show my latest download", "显示我最近下载的文件"):
-        with tempfile.NamedTemporaryFile(dir=Path.home() / "Downloads", prefix="selection ", suffix=".txt") as member:
-            expected = Path(member.name)
+        with download_sample(Path.home() / "Downloads") as expected:
             trial = Told()
             trial.session.use_downloads(reveal)
             await request_selection(trial, words)
