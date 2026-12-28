@@ -19,6 +19,7 @@ starts the bridge with --no-confirm so it never asks. Each run records how many 
 import argparse, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
+import driver_actions
 import run_profile
 from anthropic_proxy import wants_proxy
 
@@ -256,6 +257,7 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
             kept = {k: v for k, v in e.items() if k != "preview"} if isinstance(e, dict) else e
             f.write(json.dumps(kept, ensure_ascii=False) + "\n")
     rec["profile"] = run_profile.save(bridge.logs, logs_before, f"{label} r{n}", events, t0, Path(f"{base}.profile.svg"))
+    rec["driver_calls"] = driver_actions.read(driver_actions.log_folder(os.environ), t0, t_end)
     if TASK_RUNS.exists():  # the fast agent's own record of why it went back to the cloud
         for p in set(TASK_RUNS.glob("*")) - runs_before:
             if p.is_file():
