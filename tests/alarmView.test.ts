@@ -168,7 +168,9 @@ describe("the tone", () => {
     expect(started).toHaveLength(2);
     started.length = 0;
     tone.play(true);
-    expect(Math.max(...started) - Math.min(...started)).toBeGreaterThan(55);
+    expect(started).toHaveLength(60);
+    expect(started[2]).toBeCloseTo(12.05);
+    expect(started.at(-1)).toBeCloseTo(68.3);
     expect(Math.max(...started) - Math.min(...started)).toBeLessThan(60);
   });
 
