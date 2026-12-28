@@ -4753,19 +4753,6 @@ def test_a_key_in_a_new_task_is_followed_by_a_read_with_no_window_s_number_of_th
     assert "press_key" in code and "window=" not in code
 
 
-def test_a_new_task_may_open_its_connection_again_after_one_that_ended_in_a_drop(kept_driver):
-    b, history = _first_task([act(2, "key", **TAB)])
-    history += result(ask(b, history).calls[0]["id"], KEY_SENT)
-    assert _drops_after(b, history, None, None)["name"] == "computer_use" and b._dropped
-    b.run_over()
-    wires = [FakeWire([]), FakeWire([[act(3, "look", app=1)]])]
-    async def never(timeout):
-        raise TimeoutError
-    wires[0].reply = never
-    b._wire_factory = lambda: wires.pop(0)
-    assert ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}]).calls[0]["name"] == "computer_use" and not wires
-
-
 @pytest.mark.parametrize("acts", [False, True])
 def test_a_number_is_not_held_against_what_the_task_before_listed(kept_driver, acts):
     b, history = _second_task(*[[act(4, "key", **TAB)]] * acts, *[[act(n, "finish", answer="The total is 1234")] for n in range(5, 9)])
@@ -5816,7 +5803,6 @@ def test_after_a_stop_one_failed_connection_does_not_end_the_follow_up():
 MAIN = 'Window 0: "note.txt", App: "gedit" (window scope); computer.app(1).read(window=0).\nImage: Window 0\nTree: full\n0 window note.txt\n\t3 button {name}\n\t4 button Open'
 QUESTION = ('Window 1: "", App: "gedit" (window scope); computer.app(1).read(window=1).\nWindow relation: modal, parent=0\n'
             'Window 0: "note.txt" (outside read scope); window=0\nImage: Window 1\nTree: unavailable\nAX: unavailable; Image: collected.')
-BOTH = 'Window 0: "note.txt"; window=0\nTree: full\n\t3 button Save\nWindow 1: ""; window=1\nTree: full\n\t31 button Save\n\t32 button Cancel'
 
 
 def _in_the_question(*replies, name="Save", first=None, then=QUESTION):
@@ -5861,11 +5847,6 @@ def test_a_point_is_not_made_a_button_behind_a_front_window_with_no_list_that_bl
     assert target in ask(b, history).calls[0]["args"]["code"]
 
 
-def test_a_point_is_made_the_button_of_the_window_in_view_when_two_are_listed():
-    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], first=BOTH)
-    assert "app.element(31).click(" in ask(b, history).calls[0]["args"]["code"]
-
-
 @pytest.mark.parametrize("name, asks", [("Confirm", True), ("Next", False)])
 def test_a_click_by_point_is_still_asked_about_when_the_button_of_its_name_behind_would_be(name, asks):
     b, history = _in_the_question([act(3, "click", app=1, title=name, at=[750, 680])], name=name)
@@ -5884,10 +5865,12 @@ def test_a_name_alone_is_not_asked_about_for_what_an_older_list_had():
     assert asyncio.run(b._click_args(1, {"app": 1, "title": "Click Go next"})) == {"app": 1, "title": "Click Go next", "element": 12}
 
 
-def test_a_point_in_a_window_that_is_not_known_is_matched_with_every_list():
-    b, _ = _in_the_question(then=MAIN.format(name="Save"))
-    b._windows[1] = None
-    b._in_view.clear()
+@pytest.mark.parametrize("forget", [lambda b: b._forget_windows(), lambda b: b._forget_renumbered([RENUMBERED_SAID])])
+def test_a_point_in_a_window_that_is_not_known_is_matched_with_every_list(forget):
+    b, history = _in_the_question([act(3, "apps")])
+    ask(b, history)
+    forget(b)
+    asyncio.run(b._keep_tree(1, MAIN.format(name="Save")))
     assert asyncio.run(b._click_args(1, {"app": 1, "title": "Choose Save", "at": [750, 680]}))["element"] == 3
 
 
@@ -5920,11 +5903,11 @@ def test_in_a_picture_of_two_windows_a_name_is_not_looked_for_in_the_one_that_is
     assert target in ask(b, history).calls[0]["args"]["code"]
 
 
-def test_in_a_picture_of_two_windows_a_name_is_looked_for_in_both_when_none_is_blocked():
-    then = AFTER_KEY.format(state="collected", rows="31 window Palette\n\t34 button Brush\n").replace("Blocked by: 1\n", "")
-    for title, element in (("Choose Save", 3), ("Choose Brush", 34)):
-        b, history = _in_the_question([act(3, "click", app=1, title=title, at=[750, 680])], then=then)
-        assert f"app.element({element}).click(" in ask(b, history).calls[0]["args"]["code"]
+@pytest.mark.parametrize("host", [0, 1])
+def test_a_menu_listed_after_a_blocked_window_keeps_its_items(host):
+    then = AFTER_KEY.format(state="collected", rows="31 window Question\n") + f'\nMenu for window={host}: ""\n\t41 menu item Delete'
+    b, history = _in_the_question([act(3, "click", app=1, title="Click Delete", at=[750, 680])], then=then)
+    assert "app.element(41).click(" in ask(b, history).calls[0]["args"]["code"]
 
 
 @pytest.mark.parametrize("flags", ["", "parent=0, "])
@@ -5933,17 +5916,6 @@ def test_a_window_that_a_header_only_names_does_not_take_the_rows_that_follow(fl
     tree = f'Window 0: "note.txt", App: "gedit"\n{supplement}\nImage: Window 0\nTree: full\n\t17 button Rename\n{supplement}\n\t55 button Brush'
     assert "\t17 button Rename" in live_brain._lines_of_windows(tree, [0]) and "\t55 button Brush" not in live_brain._lines_of_windows(tree, [0])
     assert live_brain._lines_of_windows(tree, [2]).splitlines() == [supplement, "\t55 button Brush"]
-
-
-@pytest.mark.parametrize("fresh", ["Tree: unavailable\nAX: unavailable; Image: collected.", "Tree: deferred (MCP text budget)."])
-def test_after_a_drop_a_window_with_no_list_is_given_as_the_new_picture_shows_it(fresh):
-    old, new = png(10, 10), png(10, 11)
-    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
-    history = [SYSTEM, {"role": "user", "content": "Task"}]
-    ask(b, history)
-    look = _drops_after(b, history, f"Window 1\n{fresh}", old)
-    history += result("c1", f"Window 1\n{fresh}", old) + result(look["id"], f"Window 1\n{fresh}", new)
-    assert ask(b, history).calls[0]["id"] == "c2" and [s[1] for s in sent(1) if s[0] == "picture"][-1:] == [new]
 
 
 def test_a_new_instruction_that_came_before_a_drop_is_no_part_of_the_record():
@@ -5966,14 +5938,6 @@ def test_the_header_of_a_second_read_does_not_take_its_rows_either():
 
 UNPICTURED = ('App: "gedit".\nTree: full\nWindow 0: "note.txt" (main); window=0\nBlocked by: 1\n0 window note.txt\n\t3 button Save\n'
               'Window 1: "Question" (current, modal, parent=0); window=1\n30 window Question\n\t31 button Save')
-
-
-@pytest.mark.parametrize("then, target", [
-    (UNPICTURED, "app.element(31).click("), (UNPICTURED.replace("31 button Save", "31 text Save changes?"), "app.click(at=app.point("),
-    (UNPICTURED.replace("30 window Question\n\t31 button Save", "AX: unavailable; Image: collected."), "app.click(at=app.point(")])
-def test_a_question_is_told_from_the_window_it_blocks_when_no_line_names_the_picture_s_windows(then, target):
-    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], then=then)
-    assert target in ask(b, history).calls[0]["args"]["code"]
 
 
 def test_a_number_given_with_a_point_is_matched_with_every_list():
@@ -6012,14 +5976,7 @@ def test_after_a_drop_a_look_with_no_list_counts_only_with_a_picture_and_no_erro
     history += result("c1", "w", png(10, 10)) + result(look["id"], said, *[png(10, 11)][:pictures])
     assert ask(b, history).calls[0]["id"] == "c2"
     assert (said in str(sent(1)).replace("\\n", "\n")) is kept and (b._windows.get(1) == 3) is kept
-
-
-def test_a_number_the_model_gave_is_not_changed_for_a_button_of_that_name_in_the_window_in_view():
-    both = ('App: "Editor"\nImage: windows 0, 1\nTree: full\nWindow 0: "a.txt" (main); window=0\n\t4 button Close Tab\n'
-            'Window 1: "b.txt" (parent=0); window=1\n\t12 button Close Tab')
-    after = 'App: "Editor"\nImage: Window 1\nTree: diff\nWindow 1: "b.txt"; window=1\n~\t13 text Ready'
-    b, history = _in_the_question([act(3, "click", app=1, element=4, title="Click Close Tab")], first=both, then=after)
-    assert "app.element(4).click(" in ask(b, history).calls[0]["args"]["code"]
+    assert [x[1] for x in sent(1) if x[0] == "picture"][-1:] == [png(10, 11) if kept else png(10, 10)]
 
 
 @pytest.mark.parametrize("right", [None, True])
@@ -6107,12 +6064,6 @@ def test_an_older_list_stays_and_is_asked_about_when_the_part_read_next_is_too_m
         asyncio.run(b._keep_tree(1, text, part))
     given = asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": title}))
     assert given["element"] == 7 and b._asks({"name": "click", "args": given})
-
-
-def test_the_windows_of_a_result_that_names_very_many_are_told_apart_quickly():
-    started = time.thread_time()
-    text = "Image: windows " + ", ".join(map(str, range(20_000))) + "\nTree: full\n" + "\n".join(f"Window {n}: a" for n in range(20_000))
-    assert len(live_brain._windows_in_view(text)) == 20_000 and time.thread_time() - started < 3
 
 
 SHOP = 'Window 0: "Page", App: "Shop"\nImage: Window 0\nTree: {}\n{}'

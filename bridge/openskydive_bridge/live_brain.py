@@ -58,7 +58,7 @@ from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .element_labels import _HEADER_START, _SUPPLEMENT, NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
+from .element_labels import _HEADER_START, _HOSTED_MENU, _SUPPLEMENT, NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .late_answer import OWN_LOOK, READ_AGAIN_AT, changed_part, controls, lists_news, worth_showing
@@ -894,7 +894,7 @@ def _by_window(tree: str) -> tuple[list[str], dict[int, list[str]]]:
     for line in tree.splitlines():
         body = line.startswith("Tree:") or body and not _HEADER_START.match(line)
         headed = None if not body and _SUPPLEMENT.search(line) else _PART.match(line)
-        lines = parts.setdefault(int(headed[1]), []) if headed else lines
+        lines = parts.setdefault(int(headed[1]), []) if headed else first if body and _HOSTED_MENU.match(line) else lines
         lines.append(line)
     return first, parts
 
@@ -2245,14 +2245,14 @@ class LiveBrain:
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
             for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                         self._windows, self._chosen, self._numbers, self._known, self._earlier):
+                         self._windows, self._in_view, self._chosen, self._numbers, self._known, self._earlier):
                 kept.clear()
 
     def _forget_windows(self) -> None:
         self._earlier.update(self._trees_given)
         self._memo, self._queue = "", []
         for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                     self._chosen, self._sizes, self._looks):
+                     self._in_view, self._chosen, self._sizes, self._looks):
             kept.clear()
         self._windows = dict.fromkeys(self._windows)
         self._last_result, self._shown_app, self._scrolled_any = "", None, False
@@ -2809,10 +2809,9 @@ class LiveBrain:
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
         aimed = args.get("element") is not None or args.get("at") is not None
-        lists, seen = self._lists(app)[:2 if aimed else None], self._windows.get(app, 0)
-        view = self._in_view.get(app, [seen])
-        by_point = args.get("at") is not None and args.get("element") is None
-        of_seen = lists if not by_point or seen is None else [await aside(_lines_of_windows, tree, view) for tree in lists]
+        lists = self._lists(app)[:2 if aimed else None]
+        view = self._in_view.get(app) if args.get("at") is not None and args.get("element") is None else None
+        of_seen = lists if view is None else [await aside(_lines_of_windows, tree, view) for tree in lists]
         found = args
         for tree in of_seen:
             found = await aside(_as_titled, args, tree)
