@@ -96,3 +96,11 @@ def test_redirected_downloads_outside_home(explorer: Mock, tmp_path: Path, monke
     show = download_revealer("win32")
     assert show is not None and not show("downloads", lambda: True)
     explorer.shell32.SHParseDisplayName.assert_not_called()
+
+
+def test_interrupted_while_initializing_explorer_never_parses_file(explorer: Mock) -> None:
+    show = download_revealer("win32")
+    assert show is not None and not show("downloads", lambda: not explorer.ole32.CoInitializeEx.called)
+    explorer.shell32.SHParseDisplayName.assert_not_called()
+    explorer.shell32.SHOpenFolderAndSelectItems.assert_not_called()
+    explorer.ole32.CoUninitialize.assert_called_once_with()

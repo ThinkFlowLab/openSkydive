@@ -38,6 +38,8 @@ def select_item(path: Path, allowed: Callable[[], bool]) -> bool:
         return False
     item = ctypes.c_void_p()
     try:
+        if not allowed():
+            return False
         if shell.SHParseDisplayName(str(path), None, ctypes.byref(item), 0, None) != 0 or not item.value:
             return False
         return allowed() and shell.SHOpenFolderAndSelectItems(item, 0, None, 0) == 0
