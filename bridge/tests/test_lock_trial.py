@@ -1,4 +1,6 @@
-from unittest.mock import Mock
+import time
+from collections.abc import Callable
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -38,3 +40,26 @@ def test_process_pointer_and_session_must_agree(monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setattr(trial.subprocess, "run", running)
     assert trial.confirmed(display, 57) is passed
     assert running.call_args.args[0] == ["pgrep", "-P", "57", "-x", "i3lock"]
+
+
+@pytest.mark.asyncio
+async def test_trial_waits_through_the_lock_confirmation() -> None:
+    def late_lock(allowed: Callable[[], bool]) -> bool:
+        time.sleep(2.1)
+        return allowed()
+
+    app = trial.Told()
+    app.session.use_lock(late_lock)
+    await app.says("lock the screen")
+    assert app.said == ["Screen locked."] and not app.planner.queries
+
+
+@pytest.mark.asyncio
+async def test_failed_trial_closes_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = trial.Told()
+    close = AsyncMock(wraps=app.session.close)
+    monkeypatch.setattr(app.session, "close", close)
+    monkeypatch.setattr(app.session, "handle", AsyncMock(side_effect=RuntimeError("test failure")))
+    with pytest.raises(RuntimeError, match="test failure"):
+        await app.says("锁屏")
+    close.assert_awaited_once()
