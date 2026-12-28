@@ -21,20 +21,20 @@ def sink(name: str, *ports: dict[str, str], form: str = "") -> dict[str, object]
 
 
 class Pulse:
-    """pactl over a list of outputs. ``ignores`` names a change that it accepts and does not make."""
+    """pactl over a list of outputs. ``ignores`` names a change that it accepts and does not make; ``unplugs``: the port goes with the change."""
 
-    def __init__(self, *sinks: dict[str, object], ignores: str = "", fails: str = "") -> None:
+    def __init__(self, *sinks: dict[str, object], ignores: str = "", fails: str = "", garbled: bool = False, unplugs: bool = False) -> None:
         self.sinks, self.default, self.calls = deepcopy(sinks), "elsewhere", []
-        self._ignores, self._fails = ignores, fails
+        self._ignores, self.fails, self._garbled, self._unplugs = ignores, fails, garbled, unplugs
 
     def run(self, command: tuple[str, ...], **options: object) -> SimpleNamespace:
         assert options["env"]["LC_ALL"] == "C" and options["timeout"] == 2.0
         what = list(command[1:])
-        if self._fails and self._fails in what:
+        if self.fails and self.fails in what:
             raise subprocess.CalledProcessError(1, command)
         match what:
             case ["--format=json", "list", "sinks"]:
-                return SimpleNamespace(stdout=json.dumps(self.sinks))
+                return SimpleNamespace(stdout="?" if self._garbled and self.calls else json.dumps(self.sinks))
             case ["get-default-sink"]:
                 return SimpleNamespace(stdout=self.default + "\n")
         self.calls.append(what)
@@ -43,6 +43,8 @@ class Pulse:
                 self.default = what[1]
             else:
                 next(one for one in self.sinks if one["name"] == what[1])["active_port"] = what[2]
+        if self._unplugs:
+            self.sinks[0]["ports"][1]["availability"] = "not available"
         return SimpleNamespace(stdout="")
 
 
@@ -93,25 +95,54 @@ def test_linux_without_an_answer_leaves_it_to_the_model(linux):
     assert linux(Pulse(fails="sinks"))["speakers"]("speakers") is None
 
 
-@pytest.mark.parametrize("trouble", ({"ignores": "set-default-sink"}, {"ignores": "set-sink-port"}, {"fails": "set-sink-port"}, {"fails": "set-default-sink"}))
-def test_linux_reports_no_change_that_did_not_happen(linux, trouble):
+@pytest.mark.parametrize("trouble", ({"ignores": "set-default-sink"}, {"ignores": "set-sink-port"}, {"fails": "set-sink-port"}, {"fails": "set-default-sink"},
+                                     {"fails": "get-default-sink"}, {"garbled": True}, {"unplugs": True}))
+def test_linux_is_unsure_of_a_change_that_nothing_confirms(linux, trouble):
     pulse = Pulse(sink("card", *LAPTOP), **trouble)
-    assert linux(pulse)["headphones"]("headphones")(lambda: True) is False
+    change = linux(pulse)["headphones"]("headphones")
+    with pytest.raises(TimeoutError):
+        change(lambda: True)
 
 
-@pytest.mark.parametrize("answers, calls", (([False], []), ([True, False], ["set-sink-port"])))
-def test_linux_asks_for_permission_before_each_change(linux, answers, calls):
+@pytest.mark.parametrize("later", ((sink("card", LAPTOP[0], port("socket", "Headphones", "not available")),), (sink("card", *LAPTOP), sink("bt", form="headphone")), ()))
+def test_linux_changes_nothing_once_the_choice_is_no_longer_certain(linux, later):
+    pulse = Pulse(sink("card", *LAPTOP))
+    change = linux(pulse)["headphones"]("headphones")
+    pulse.sinks = later
+    assert change(lambda: True) is False and not pulse.calls
+
+
+def test_linux_without_a_second_answer_changes_nothing(linux):
+    pulse = Pulse(sink("card", *LAPTOP))
+    change = linux(pulse)["headphones"]("headphones")
+    pulse.fails = "sinks"
+    assert change(lambda: True) is False and not pulse.calls
+
+
+@pytest.mark.parametrize("answers", ([False], [True, False]))
+def test_linux_asks_for_permission_before_the_change(linux, answers):
     pulse, asked = Pulse(sink("card", *LAPTOP)), iter(answers)
-    assert linux(pulse)["headphones"]("headphones")(lambda: next(asked)) is False
-    assert [call[0] for call in pulse.calls] == calls
+    change = linux(pulse)["headphones"]("headphones")
+    assert change(lambda: next(asked)) is False and not pulse.calls
+
+
+def test_linux_leaves_the_default_when_permission_ends_after_the_port(linux):
+    pulse, asked = Pulse(sink("card", *LAPTOP)), iter((True, True, False))
+    change = linux(pulse)["headphones"]("headphones")
+    with pytest.raises(TimeoutError):
+        change(lambda: next(asked))
+    assert [call[0] for call in pulse.calls] == ["set-sink-port"]
 
 
 class CoreAudio:
     """Devices by number: the terminal type of each output stream, and whether it can be the default."""
 
     def __init__(self, devices: dict[int, tuple[list[int], int]], *, takes: bool = True, fails: bytes = b"") -> None:
-        self.devices, self.default, self.set = devices, 1000, []
-        self._takes, self._fails = takes, fails
+        self.default, self.set, self._takes, self._fails = 1000, [], takes, fails
+        self.connect(devices)
+
+    def connect(self, devices: dict[int, tuple[list[int], int]]) -> None:
+        self.devices = devices
         self._terms = {device * 100 + n: term for device, (terms, _) in devices.items() for n, term in enumerate(terms)}
 
     def _values(self, thing: int, where: object) -> list[int]:
@@ -183,14 +214,28 @@ def test_mac_without_an_answer_leaves_it_to_the_model(mac, trouble):
     assert mac(CoreAudio({8: ([HEADPHONES], 1)}, fails=trouble))["headphones"]("headphones") is None
 
 
-@pytest.mark.parametrize("trouble", ({"takes": False}, {"fails": b"set"}, {"fails": b"dOut"}))
-def test_mac_reports_no_change_that_did_not_happen(mac, trouble):
-    assert mac(CoreAudio({8: ([HEADPHONES], 1)}, **trouble))["headphones"]("headphones")(lambda: True) is False
+@pytest.mark.parametrize("trouble", ({"takes": False}, {"fails": b"dOut"}))
+def test_mac_is_unsure_of_a_change_that_nothing_confirms(mac, trouble):
+    change = mac(CoreAudio({8: ([HEADPHONES], 1)}, **trouble))["headphones"]("headphones")
+    with pytest.raises(TimeoutError):
+        change(lambda: True)
+
+
+def test_mac_reports_a_refused_change(mac):
+    assert mac(CoreAudio({8: ([HEADPHONES], 1)}, fails=b"set"))["headphones"]("headphones")(lambda: True) is False
+
+
+@pytest.mark.parametrize("later", ({}, {8: ([HEADPHONES], 1), 9: ([HEADPHONES], 1)}))
+def test_mac_changes_nothing_once_the_choice_is_no_longer_certain(mac, later):
+    audio = CoreAudio({8: ([HEADPHONES], 1)})
+    change = mac(audio)["headphones"]("headphones")
+    audio.connect(later)
+    assert change(lambda: True) is False and not audio.set
 
 
 def test_mac_asks_for_permission_before_the_change(mac):
-    audio = CoreAudio({8: ([HEADPHONES], 1)})
-    assert mac(audio)["headphones"]("headphones")(lambda: False) is False and not audio.set
+    audio, asked = CoreAudio({8: ([HEADPHONES], 1)}), iter((True, False))
+    assert mac(audio)["headphones"]("headphones")(lambda: next(asked)) is False and not audio.set
 
 
 def test_windows_and_a_linux_without_pactl_have_no_documented_way(monkeypatch):

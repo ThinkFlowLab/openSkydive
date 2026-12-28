@@ -13,8 +13,8 @@ from tests.test_local_answers import Told, _wait_for
 
 
 @pytest.mark.parametrize("words, key", (
-    ("use my headphones", "headphones"), ("use headphones", "headphones"), ("switch to the headset", "headphones"),
-    ("change the sound output to my earbuds", "headphones"), ("play sound through my headphones", "headphones"),
+    ("use my headphones", "headphones"), ("use headphones", "headphones"), ("switch to the headphones", "headphones"),
+    ("change the sound output to my earbuds", "headphones"),
     ("使用耳机", "headphones"), ("切换到耳机", "headphones"), ("把声音切换到耳机", "headphones"),
     ("use the speakers", "speakers"), ("switch audio to the speakers", "speakers"), ("使用扬声器", "speakers"), ("用音箱", "speakers"),
 ))
@@ -24,6 +24,7 @@ def test_what_each_sentence_changes(words, key):
 
 @pytest.mark.parametrize("words", (
     "headphones", "use my headphones and play music", "use my airpods", "connect my headphones", "don't use my headphones", "switch to speaker view",
+    "play the audio through my headphones", "play sound through my headphones", "use my headset", "switch to the headset", "用耳麦",
     "switch to speaker", "use the laptop speakers", "耳机", "不要使用耳机", "使用耳机播放音乐", "连接耳机",
 ))
 def test_what_is_for_the_model(words):
@@ -85,6 +86,14 @@ async def test_a_change_that_the_computer_did_not_take_is_a_failure():
     told.session.use_settings({"headphones": lambda key: lambda allowed: False})
     await told.says("use my headphones")
     assert told.kinds[-1] == "failed" and "Use the headphones for sound" in told.said[0] and not told.planner.queries
+
+
+@pytest.mark.asyncio
+async def test_a_change_that_nothing_confirms_is_told_as_unsure():
+    told = Told()
+    told.session.use_settings({"headphones": lambda key: Mock(side_effect=TimeoutError("sent, not confirmed"))})
+    await told.says("use my headphones")
+    assert told.said == ["This command may or may not have run: Use the headphones for sound."] and not told.planner.queries
 
 
 @pytest.mark.asyncio

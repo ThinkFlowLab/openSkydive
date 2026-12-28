@@ -18,6 +18,8 @@ _FORM_FACTORS = {"headphones": {"headphone", "headset"}, "speakers": {"speaker"}
 # Core Audio's own codes, and the USB terminal types of IOAudioTypes.h that drivers report in the same place.
 _TERMINALS = {"headphones": {int.from_bytes(b"hdph"), 0x0302, 0x0402}, "speakers": {int.from_bytes(b"spkr"), 0x0301, 0x0304}}
 _SYSTEM = 1
+_UNREADABLE = (NoSound, ValueError, KeyError, TypeError)
+UNCONFIRMED = "sent, and nothing confirms it"  # of a TimeoutError, which the person reads as "may or may not have run"
 
 
 def _sinks() -> list[dict]:
@@ -36,32 +38,44 @@ def _matching(sink: dict, kind: str) -> list[tuple[str, str | None]]:
     return [(sink["name"], None)] if sink["properties"].get("device.form_factor") in _FORM_FACTORS[kind] else []
 
 
-def _plays_on(name: str, port: str | None) -> bool:
-    if _asked("pactl", "get-default-sink").strip() != name:
-        return False
-    return port is None or any(sink["name"] == name and sink["active_port"] == port for sink in _sinks())
-
-
-def _use_sink(name: str, port: str | None, allowed: Callable[[], bool]) -> bool:
+def _certain(kind: str) -> tuple[str, str | None] | None:
     try:
-        if port is not None:
-            if not allowed():
-                return False
-            _asked("pactl", "set-sink-port", name, port)
+        found = [place for sink in _sinks() for place in _matching(sink, kind)]
+    except _UNREADABLE:
+        return None
+    return found[0] if len(found) == 1 else None
+
+
+def _plays_on(kind: str, place: tuple[str, str | None]) -> bool:
+    name, port = place
+    return _asked("pactl", "get-default-sink").strip() == name and any(
+        place in _matching(sink, kind) and (port is None or sink["active_port"] == port) for sink in _sinks())
+
+
+def _send(place: tuple[str, str | None], allowed: Callable[[], bool]) -> None:
+    name, port = place
+    if port is not None:
+        _asked("pactl", "set-sink-port", name, port)
         if not allowed():
-            return False
-        _asked("pactl", "set-default-sink", name)
-        return settled(lambda: _plays_on(name, port))
-    except NoSound:
+            raise NoSound("interrupted after the port")
+    _asked("pactl", "set-default-sink", name)
+
+
+def _use_sink(kind: str, place: tuple[str, str | None], allowed: Callable[[], bool]) -> bool:
+    if not allowed() or _certain(kind) != place or not allowed():
         return False
+    try:
+        _send(place, allowed)
+        if settled(lambda: _plays_on(kind, place)):
+            return True
+    except _UNREADABLE as error:
+        raise TimeoutError(UNCONFIRMED) from error
+    raise TimeoutError(UNCONFIRMED)
 
 
 def _linux(kind: str) -> Switch | None:
-    try:
-        found = [place for sink in _sinks() for place in _matching(sink, kind)]
-    except (NoSound, ValueError, KeyError, TypeError):
-        return None
-    return partial(_use_sink, *found[0]) if len(found) == 1 else None
+    place = _certain(kind)
+    return None if place is None else partial(_use_sink, kind, place)
 
 
 def _core_audio() -> CDLL:
@@ -85,23 +99,32 @@ def _is_of(api: CDLL, device: int, kind: str) -> bool:
     return all(_TERMINALS[kind].issuperset(_numbers(api, stream, b"term", b"glob")) for stream in streams)
 
 
-def _use_device(api: CDLL, device: int, allowed: Callable[[], bool]) -> bool:
-    chosen = c_uint(device)
-    if not allowed() or api.AudioObjectSetPropertyData(_SYSTEM, byref(_address(b"dOut", b"glob")), 0, None, sizeof(chosen), byref(chosen)):
-        return False
-    try:
-        return settled(lambda: _numbers(api, _SYSTEM, b"dOut", b"glob") == [device])
-    except NoSound:
-        return False
-
-
-def _mac(kind: str) -> Switch | None:
-    api = _core_audio()
+def _certain_device(api: CDLL, kind: str) -> int | None:
     try:
         found = [device for device in _numbers(api, _SYSTEM, b"dev#", b"glob") if _is_of(api, device, kind)]
     except NoSound:
         return None
-    return partial(_use_device, api, found[0]) if len(found) == 1 else None
+    return found[0] if len(found) == 1 else None
+
+
+def _use_device(api: CDLL, kind: str, device: int, allowed: Callable[[], bool]) -> bool:
+    chosen = c_uint(device)
+    if not allowed() or _certain_device(api, kind) != device or not allowed():
+        return False
+    if api.AudioObjectSetPropertyData(_SYSTEM, byref(_address(b"dOut", b"glob")), 0, None, sizeof(chosen), byref(chosen)):
+        return False
+    try:
+        if settled(lambda: _numbers(api, _SYSTEM, b"dOut", b"glob") == [device]):
+            return True
+    except NoSound as error:
+        raise TimeoutError(UNCONFIRMED) from error
+    raise TimeoutError(UNCONFIRMED)
+
+
+def _mac(kind: str) -> Switch | None:
+    api = _core_audio()
+    device = _certain_device(api, kind)
+    return None if device is None else partial(_use_device, api, kind, device)
 
 
 def for_platform(platform: str) -> dict[str, Resolver]:
