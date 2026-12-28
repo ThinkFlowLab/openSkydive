@@ -2,6 +2,8 @@
 
 import os
 import sys
+import time
+from unittest.mock import patch
 
 import pytest
 
@@ -47,8 +49,21 @@ async def verify(connection: Driver, app: str, words: str) -> None:
     agent = agent_with(Folders(connection), sent)
     marks = []
     agent._mark = lambda event, **fields: marks.append(fields) if event == "first_look" else None
-    answer = await agent.run(act(words), "c", lambda kind, data: None, first_request(asked, words))
-    active = settled(lambda: in_front(app))
+    start = time.monotonic()
+    original = app_switch._linux_window
+    def observed(name: str) -> app_switch.LinuxSwitch | None:
+        match = original(name)
+        display = app_switch.x11.open_display()
+        if display:
+            try:
+                print("Focus probe", time.monotonic() - start, "lookup", match, "active", display.cardinals(display.root, "_NET_ACTIVE_WINDOW"), "windows", display.cardinals(display.root, "_NET_CLIENT_LIST"))
+            finally:
+                display.close()
+        return match
+    with patch.object(app_switch, "_linux_window", observed):
+        answer = await agent.run(act(words), "c", lambda kind, data: None, first_request(asked, words))
+        print("Ended at", time.monotonic() - start)
+        active = settled(lambda: in_front(app))
     if sent:
         print("First look", marks, "foreground", active, "driver category", category(agent.given))
     assert (len(sent), len(asked)) == (0, 1)
