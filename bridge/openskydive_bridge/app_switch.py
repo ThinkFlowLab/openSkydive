@@ -78,12 +78,12 @@ def activate(name: str, target: MacTarget, allowed: Callable[[], bool]) -> bool:
     if not allowed() or lookup(name) != target or not allowed():
         return False
     if active == target.pid:
-        return True
+        return front.front() == target.pid and allowed()
     try:
         subprocess.run(["/usr/bin/open", "-a", target.path], check=True, capture_output=True, timeout=1)
     except subprocess.SubprocessError as error:
         raise OSError("cannot confirm activation") from error
-    return settled(lambda: front.front() == target.pid)
+    return settled(lambda: front.front() == target.pid) and allowed()
 
 
 def resolve(name: str) -> Switch | None:

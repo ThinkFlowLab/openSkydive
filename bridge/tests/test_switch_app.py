@@ -182,3 +182,20 @@ def test_quit_during_foreground_read_must_not_reopen_the_app(monkeypatch) -> Non
     monkeypatch.setattr(app_switch.subprocess, "run", Mock(side_effect=AssertionError("app quit")))
     show = app_switch.resolve("Notes")
     assert show is not None and not show(lambda: True)
+
+
+@pytest.mark.parametrize("final_pid", [NOTES.pid, 882, None])
+def test_already_active_needs_current_focus_and_permission(monkeypatch, final_pid: int | None) -> None:
+    monkeypatch.setattr(app_switch, "lookup", lambda name: NOTES)
+    front = Mock(side_effect=[NOTES.pid, final_pid])
+    monkeypatch.setattr(app_switch.foreground.MacForeground, "front", front)
+    monkeypatch.setattr(app_switch.subprocess, "run", Mock(side_effect=AssertionError("unexpected launch")))
+    assert not app_switch.activate("Notes", NOTES, lambda: final_pid != NOTES.pid or front.call_count < 2)
+
+
+def test_permission_lost_while_confirming_activation_does_not_report_success(monkeypatch) -> None:
+    monkeypatch.setattr(app_switch, "lookup", lambda name: NOTES)
+    front = Mock(side_effect=[882, NOTES.pid])
+    monkeypatch.setattr(app_switch.foreground.MacForeground, "front", front)
+    monkeypatch.setattr(app_switch.subprocess, "run", Mock())
+    assert not app_switch.activate("Notes", NOTES, lambda: front.call_count < 2)
