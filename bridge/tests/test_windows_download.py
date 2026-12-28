@@ -26,7 +26,7 @@ def explorer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
     def parse(path, context, result, flags, attributes) -> int:
         assert path == str(folder / "test, file.exe")
         assert context is None and flags == 0 and attributes is None
-        ctypes.cast(result, ctypes.POINTER(ctypes.c_void_p))[0] = 1234
+        ctypes.cast(result, ctypes.POINTER(ctypes.c_void_p))[0] = 0x1000004D2
         return 0
 
     api.shell32.SHGetKnownFolderPath.side_effect = locate
@@ -42,7 +42,7 @@ def test_explorer_selects_the_exact_download(explorer: Mock, initialized: int) -
     show = download_revealer("win32")
     assert show is not None and show("downloads", lambda: True)
     item, count, children, flags = explorer.shell32.SHOpenFolderAndSelectItems.call_args.args
-    assert (item.value, count, children, flags) == (1234, 0, None, 0)
+    assert (item.value, count, children, flags) == (0x1000004D2, 0, None, 0)
     explorer.ole32.CoInitializeEx.assert_called_once_with(None, 2)
     explorer.ole32.CoUninitialize.assert_called_once_with()
     assert explorer.ole32.CoTaskMemFree.call_count == 2
@@ -81,8 +81,8 @@ def test_interrupted_while_resolving_an_item(explorer: Mock) -> None:
     assert explorer.ole32.CoTaskMemFree.call_count == 2
 
 
-@pytest.mark.parametrize("attributes", [2, 4, 1024, 4096])
-def test_hidden_system_reparse_and_offline_files_are_skipped(attributes: int) -> None:
+@pytest.mark.parametrize("attributes", [2, 4, 256, 288, 1024, 4096])
+def test_files_with_excluded_attributes_are_skipped(attributes: int) -> None:
     entry = Mock(name="download")
     entry.name = "file.txt"
     entry.stat.return_value.st_mode = 0o100644
