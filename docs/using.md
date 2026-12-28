@@ -443,6 +443,18 @@ After the keys it says `Shortcut sent.` It does not check what the app did with 
 with Ctrl only after you agree: the question names the keys and the program, and the answer counts for one press in that window. In Background
 mode the model gets these requests there.
 
+Select a text and say `read this to me`, `read it aloud`, `read the selected text out loud`, `读给我听` or `朗读选中的文字`. A voice of your
+computer reads it: `say` on macOS, and `spd-say` on Linux with X11, when it is installed. Nothing leaves the computer and the clipboard
+stays as it is. On Windows the request goes to the model.
+
+- **Stop**, **Pause** and **Esc Esc** end the sound at once. Resume does not go on with it: ask again. Your mouse and keyboard do not
+  pause it, so you can scroll along.
+- It reads at most the first 20,000 characters, and says so.
+- With no text selected it says so. On Linux it reads only what is selected in the window in front.
+- While Cloud voice or another voice listens, openSkydive does not read, because the microphone would hear it. Turn voice off first.
+- The request goes to the model when the app does not say what is selected, in a field for a password, when one app is shared, when every
+  step is asked about, and right after an answer, where `this` can mean the answer.
+
 openSkydive answers these questions on your computer in all modes, including when you share one app. The panel displays the result without sending it to cloud speech. A paused question waits for Resume. Time and date answers use the clock at resume.
 
 - Time and date examples include `what time is it?`, `what day is it?`, `现在几点了` and `今天星期几`.

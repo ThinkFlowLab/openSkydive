@@ -31,6 +31,7 @@ from .chords import RISKY_CHORDS, normalize_chord
 from .commands.aimed import Aimed
 from .commands.shortcut import Shortcut, Way, Wheel, chord_of, sentence, shown_keys
 from .commands.media import Request, request
+from .commands.speech import READ_ALOUD
 from .commands.websites import Page, destination
 from .commands.sound import Change
 from .driver_options import background_input
@@ -480,6 +481,11 @@ def theme_request(text: str, language: str | None) -> tuple[bool, bool] | None:
     if dark is None:
         return None
     return dark, _speaks_chinese(language, bool(_CJK.search(text)))
+
+
+def wants_reading(text: str) -> bool:
+    said = whole_command(text)
+    return bool(said and READ_ALOUD.fullmatch(said.casefold()))
 
 
 def media_request(text: str, language: str | None) -> Request | None:
@@ -1152,7 +1158,7 @@ def _excluded(target: Target, command: Aimed) -> bool:
     return target.app.casefold() == OWN_PROGRAM or target.small_window is not None or command.only_browsers and not is_browser(target.app)
 
 
-def _look_code(command: Shortcut | Aimed, target: Target, platform: str) -> str | None:
+def look_code(command: Shortcut | Aimed, target: Target, platform: str) -> str | None:
     if platform == "linux":
         return _build_linux_code(target, target.clean_title, None, command)
     return _build_every_app_code(target.listed_as, None, target.clean_title, mac_rows=target.mac_rows,
@@ -1161,7 +1167,7 @@ def _look_code(command: Shortcut | Aimed, target: Target, platform: str) -> str 
 
 
 def _text_step(command: Shortcut, target: Target, scope: Scope, platform: str, zh: bool) -> InstantStep | None:
-    code, chord = _look_code(command, target, platform), command.keys[platform]
+    code, chord = look_code(command, target, platform), command.keys[platform]
     if code is None or not _only_to_the_app(code, scope):
         return None
     assert isinstance(chord, str), "a text command is a shortcut"
@@ -1185,7 +1191,7 @@ def _named(command: Shortcut, zh: bool) -> tuple[Message, Message]:
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
     if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command):
         return None
-    code = _look_code(command, target, platform)
+    code = look_code(command, target, platform)
     if code is None or not _only_to_the_app(code, scope):
         return None
     zh = _speaks_chinese(language, intent.cjk)

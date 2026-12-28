@@ -38,6 +38,7 @@ from .keys import READY_TIMEOUT
 from .openjiuwen_shapes import AgentFailed
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
+from .read_aloud import ReadAloudAgent, Speech
 from . import commands, instant as instant_mod, live_openai, voice_screen, weather
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
@@ -342,6 +343,7 @@ class Session:
         self._appearance: Appearance | None = None
         self._mac_music = False
         self._player: Media | None = None
+        self._speech: Speech | None = None
         self._hide: app_switch.Resolver | None = None
         self._size_window: app_switch.Resolver | None = None
         self._switch: app_switch.Resolver | None = None
@@ -492,7 +494,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app, self._typed_close, self._window_size):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._read_aloud, self._screenshot, self._lock_requested, self._switch_app, self._typed_close, self._window_size):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -645,6 +647,21 @@ class Session:
         else:
             return False
         self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, agent)
+        return True
+
+    def use_speech(self, speech: Speech | None) -> None:
+        if self._answers:
+            self._speech = speech
+
+    async def _read_aloud(self, command: Command) -> bool:
+        if self._speech is None or not self._instant or not self._local_change_allowed() or self._follows_an_answer(command):
+            return False
+        if not instant_mod.wants_reading(command.text) or (target := await self._window_now(command)) is None:
+            return False
+        self._last_without_model, self._last_answered = command.task, None
+        agent = ReadAloudAgent(self._speech, target, self._local_access(command), self._preview(), lambda: self.live is not None and self.live.on,
+                               instant_mod.answer_in_chinese(command.text, _language_name(command)))
         await self._run_local(command, agent)
         return True
 
@@ -951,16 +968,18 @@ class Session:
             return None
         return read.for_request(command.x11_target)
 
+    async def _window_now(self, command: Command) -> Target | None:
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
+        except Exception:  # noqa: BLE001 - a window that cannot be read is for the agent
+            return None
+
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
         """Match a finalized request and bind its concrete target window; None falls back to the planner."""
         if (intent := self._instant_intent(command)) is None:
             return None
         t_lookup = time.perf_counter()
-        try:
-            target = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
-        except (TimeoutError, Exception):
-            target = None
-        target = instant_mod.target_of(intent.command, target)
+        target = instant_mod.target_of(intent.command, await self._window_now(command))
         lookup_ms = (time.perf_counter() - t_lookup) * 1000.0
         t_build = time.perf_counter()
         cached_binding: tuple[int, int] | None = None
@@ -1872,9 +1891,13 @@ class Session:
     def _hands_pause(self) -> bool:
         """Whether your mouse and keyboard pause the task now: always in Act; in Background only while a step that
         took them over runs (your decision, 2026-12-21); never in Guide or Dry run, where your hands do the work."""
-        if self._mode != "act" or self._task_hands_off is None:
+        if self._mode != "act" or self._task_hands_off is None or self._only_reads_aloud():
             return False
         return not self._background or (self._authorize is not None and self._authorize.taking_over_now)
+
+    def _only_reads_aloud(self) -> bool:
+        """It sends no input, so scrolling along does not pause it. Once the agent has the request, your hands count again."""
+        return isinstance(self._instant_agent, ReadAloudAgent) and self._instant_agent.sends_nothing
 
     def _running(self) -> bool:
         return self._run is not None and not self._run.ended
