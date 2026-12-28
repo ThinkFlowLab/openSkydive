@@ -19,6 +19,7 @@ from tests.test_session import CLICK, READ, Overlay, Steerable
 
 SECRET = "Meet Mina"
 REMIND = "remind me in two hours to " + SECRET
+TRANSLATE = "请把“十分钟后提醒我”翻译成英文"
 pytestmark = pytest.mark.asyncio
 
 
@@ -81,7 +82,7 @@ async def test_local_timer_lifecycle(tmp_path: Path) -> None:
     assert not path.exists() and not trial.planner.queries and not trial.desktop.calls
 
 
-@pytest.mark.parametrize("words", ["remind me in zero hundred seconds to ", "三四万秒后提醒我", "remind me in 8 days to "])
+@pytest.mark.parametrize("words", ["remind me in zero hundred seconds to ", "三四万秒后提醒我", "半小时后提醒我", "请在 20 分钟后 提醒 我", "remind me in 8 days to "])
 async def test_invalid_reminder_stays_local(tmp_path: Path, words: str) -> None:
     trial = Told()
     path = tmp_path / "timers.json"
@@ -101,7 +102,7 @@ async def test_unreadable_schedule_stays_intact(tmp_path: Path) -> None:
     assert path.read_text() == SECRET and not trial.planner.queries
 
 
-@pytest.mark.parametrize("text,taken", [(REMIND, False), ("Use the PDF format", True)])
+@pytest.mark.parametrize("text,taken", [(REMIND, False), ("Use the PDF format", True), (TRANSLATE, True)])
 async def test_steering_only_sends_ordinary_instructions(tmp_path: Path, text: str, taken: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     agent = Steerable([READ, CLICK], step_delay=0.02)
     overlay = Overlay(agent)
@@ -268,4 +269,22 @@ async def test_delayed_reminder_and_unusual_spacing_stay_local(tmp_path: Path, w
     assert not trial.planner.queries and timer_file.load(path).timers[0].text == SECRET
     await _said(trial.session, trial._events, "follow_up", "describe the active page", previous_request=words)
     assert len(trial.planner.queries) == 1 and SECRET not in trial.planner.queries[0]
+    await trial.session.close()
+
+@pytest.mark.parametrize("words", [TRANSLATE, "解释一下‘五秒后提醒我’的意思", "第十段写着十分钟后提醒我，请打开它"])
+@pytest.mark.parametrize("kind", ["start", "follow_up"])
+async def test_quoted_reminder_is_an_ordinary_request(tmp_path: Path, words: str, kind: str) -> None:
+    trial = Told()
+    path = tmp_path / "timers.json"
+    trial.session.use_timers(path)
+    await _said(trial.session, trial._events, kind, words)
+    assert len(trial.planner.queries) == 1 and words in trial.planner.queries[0]
+    assert not path.exists()
+    await trial.session.close()
+
+
+async def test_recap_keeps_quoted_reminder_without_a_schedule() -> None:
+    trial = Told()
+    await _said(trial.session, trial._events, "follow_up", "describe it", previous_request=TRANSLATE, previous_summary="Translation")
+    assert TRANSLATE in trial.planner.queries[0] and "Translation" in trial.planner.queries[0]
     await trial.session.close()

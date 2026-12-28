@@ -92,4 +92,9 @@ def parse(words: str) -> Request | None:
 def reminder(words: str) -> bool:
     """Recognize a reminder even when its duration cannot be parsed."""
     text = words.lstrip()
-    return re.match(r"remind\s+me\s+in\b", text, re.I) is not None or re.search(r"后\s*提醒\s*我", text) is not None
+    if re.match(r"remind\s+me\s+in\b", text, re.I):
+        return True
+    return re.match(
+        r"(?:请\s*)?(?:在\s*)?[\d零一二两三四五六七八九十百千万半几多点个分秒钟小时天周星期月年刻.\s+-]+后\s*提醒\s*我",
+        text,
+    ) is not None
