@@ -377,3 +377,11 @@ def test_keep_scrolling_reaches_the_edge_or_runs_to_the_limit(words: str, start:
     assert (not problems) == accepted
     assert faults(step, START, now(bottom=4495, scroll=start), replace(result, model_calls=1))
     assert faults(step, START, now(bottom=4495, scroll=start), replace(result, window=now(bottom=4495, scroll=end, values="changed")))
+
+
+@pytest.mark.parametrize("view,accepted", [(0, False), (1, True)])
+def test_time_limit_requires_a_measured_viewport(view: int, accepted: bool) -> None:
+    step = next(s for s in steps_for("darwin") if s.words == "keep scrolling")
+    result = seen(now(view=view, scroll=1800), seconds=31)
+    problems = faults(step, START, now(view=view, scroll=0), result)
+    assert (not problems) == accepted
