@@ -42,6 +42,7 @@ pub mod ring;
 pub mod running_apps;
 pub mod settings;
 pub mod shortcuts;
+pub mod timers;
 pub mod tracker;
 pub mod update;
 pub mod voice;

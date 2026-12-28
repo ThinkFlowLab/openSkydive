@@ -2639,6 +2639,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "windows",
  "windows-core",
  "windows-numerics",
