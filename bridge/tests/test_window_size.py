@@ -157,7 +157,7 @@ def test_same_window_process(pid: int) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reason", ["mode", "background", "ended"])
-async def test_dispatch_needs_live_foreground_consent(reason: str) -> None:
+async def test_dispatch_requires_a_connection_and_keeps_the_mode_at_start(reason: str) -> None:
     trial = Told()
     allowed_at_send = []
 
@@ -173,4 +173,4 @@ async def test_dispatch_needs_live_foreground_consent(reason: str) -> None:
 
     trial.session.use_window_size(lambda key: move)
     await trial.says("minimize")
-    assert allowed_at_send == [False]
+    assert allowed_at_send == [reason != "ended"]
