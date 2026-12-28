@@ -134,6 +134,18 @@ describe("the window that rings", () => {
     expect(answer).toHaveBeenCalledWith("stop", 1);
   });
 
+  it("dismisses a read warning without silencing a ringing timer", () => {
+    const { show, press, tone, answer } = setUp();
+    show({ revision: 1, rings: [due()], unread: "/tmp/timers.json" });
+    press("close");
+    expect(answer.mock.calls).toEqual([["close", 1]]);
+    expect(tone.stop).not.toHaveBeenCalled();
+    show({ ...ringing(due()), revision: 2 });
+    expect(tone.play).toHaveBeenCalledTimes(1);
+    press("stop");
+    expect(tone.stop).toHaveBeenCalledTimes(1);
+  });
+
   it("names an unreadable schedule and lets the user dismiss the notice", () => {
     const { show, press, answer, names, details, tone, root } = setUp();
     show({ revision: 7, rings: [], unread: "/data/timers.json" });

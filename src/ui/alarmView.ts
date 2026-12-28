@@ -77,7 +77,7 @@ function button(root: HTMLElement, deps: AlarmDeps, label: string, answer: Alarm
     if (!root.contains(made)) return;
     const buttons = root.querySelectorAll("button");
     buttons.forEach((button) => { button.disabled = true; });
-    deps.tone.stop();
+    if (answer !== "close") deps.tone.stop();
     deps.answer(answer, revision).catch((error: unknown) => {
       buttons.forEach((button) => { button.disabled = false; });
       note.textContent = fill(textIn(deps.locale()).alarm.notChanged, { error: String(error) });
