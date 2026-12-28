@@ -415,6 +415,11 @@ To rename a file under the same conditions, select it in Explorer and say
 For example, `Plans.txt` becomes `Trip Notes.txt`. To undo the change, select the renamed file and say
 `rename the selected file to Plans`. Windows refuses a name already in use.
 
+Say `again`, `do it again`, `once more` or `再来一次` to run the last of these commands once more, for example after
+`scroll down` or `next track`. It runs as if you had said its words again, in the window that is in front now. A command that asks first
+asks each time, whatever you answered before. This works in the same task, also when the command failed or you skipped it.
+After a stop, or a request that the model carried out, `again` goes to the model. So does it when the command cannot run at that moment. It does so after `undo that` and `put it back` too, where it could mean either of two things.
+
 Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.
 The command uses the latest modification time in Downloads. A file can retain its original date after download.
 The command skips dotfiles, symbolic links, directories and common temporary download extensions.

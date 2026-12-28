@@ -1833,14 +1833,14 @@ async def test_p1_first_follow_up_after_instant_includes_recap_exactly_once():
     assert len(desktop.calls) == 1
     assert done1.fields["summary"] == "已发送快捷键。"
 
-    # 2. First follow-up ("再来一次") -> planner gets recap containing original request & outcome once
+    # 2. First follow-up ("再来三次") -> planner gets recap containing original request & outcome once
     events.clear()
     await session.handle(
         Command(
             "follow_up",
             {
                 "task": "t-zoom",
-                "text": "再来一次",
+                "text": "再来三次",
                 "mode": "act",
                 "previous_request": "放大",
                 "previous_summary": "已发送快捷键。",
@@ -1853,7 +1853,7 @@ async def test_p1_first_follow_up_after_instant_includes_recap_exactly_once():
     first_query = planner.queries[0]
     assert first_query.count("放大") == 1
     assert first_query.count("已发送快捷键。") == 1
-    assert "再来一次" in first_query
+    assert "再来三次" in first_query
 
     # 3. Second follow-up on the same task -> planner already has conversation memory, no duplicate recap
     events.clear()
