@@ -221,9 +221,8 @@ def offered(env, platform: str | None = None) -> bool:
 
 
 CARRY_S = 300.0  # a follow-up after this long is a new start: the open is not carried to it
-CARRIED_NOTE = ("(Earlier in this conversation openSkydive opened {app} and read its window before the model's first "
-                "call; opening it was the whole request, and that task ended. The window may have changed since, and "
-                "the element numbers of that read are not current: read {app} again before acting on it.)")
+CARRIED_NOTE = ("(openSkydive opened {app} at the user's request. That task ended. "
+                "Read the current {app} window before acting on it.)")
 
 
 def foreground_code(app: str) -> str:

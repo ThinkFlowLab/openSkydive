@@ -170,6 +170,13 @@ def _linux_window(name: str) -> LinuxSwitch | None:
         display.close()
 
 
+def linux_in_front(name: str) -> bool:
+    if x11.session_problem() is not None:
+        return False
+    window = _linux_window(name.casefold())
+    return window is not None and window.original == (window.target.window, window.target.pid)
+
+
 def _ask_linux(display: x11.Display, request: LinuxSwitch, allowed: Callable[[], bool]) -> bool:
     target = request.target
     if not allowed() or _named(display, request.name) != target:

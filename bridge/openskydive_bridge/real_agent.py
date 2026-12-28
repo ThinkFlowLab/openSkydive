@@ -13,7 +13,7 @@ import sys
 import time
 from typing import Any, Awaitable, Callable, Mapping, NamedTuple
 
-from . import code_loop, point_labels
+from . import app_switch, code_loop, point_labels
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
@@ -369,7 +369,13 @@ class RealAgent:
             return False
         try:
             async with asyncio.timeout(left):
-                reply = await self._bridge_look(open_first.foreground_code(app))
+                code = open_first.foreground_code(app)
+                if sys.platform == "linux":
+                    if await self._may_look(code) is not None:
+                        return False
+                    active = await asyncio.to_thread(app_switch.linux_in_front, app)
+                    return active and await self._may_look(code) is None
+                reply = await self._bridge_look(code)
         except (OSError, TimeoutError):
             return False
         return not isinstance(reply, str) and reply.ok and reply.text.strip() == "True"
