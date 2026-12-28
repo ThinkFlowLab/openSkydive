@@ -65,3 +65,15 @@ def test_explorer_reads_the_selection_without_sending_keys(monkeypatch, tmp_path
     monkeypatch.setattr(live_folders.subprocess, "run", Mock(side_effect=AssertionError("unexpected input")))
     assert live_folders.selected("win32", expected)
     assert run.call_args.args[0][0] == "powershell.exe"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_trial_requires_a_completed_local_request(accepted: bool) -> None:
+    trial = live_folders.Told()
+    trial.session.use_downloads(lambda name, allowed: accepted and allowed())
+    if accepted:
+        await live_folders.request_selection(trial, "show my latest download")
+    else:
+        with pytest.raises(AssertionError, match="failed"):
+            await live_folders.request_selection(trial, "显示我最近下载的文件")
