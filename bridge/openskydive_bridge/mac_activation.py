@@ -8,7 +8,7 @@ from collections.abc import Callable
 log = logging.getLogger(__name__)
 
 _WINDOW_WITHIN_S = 1.0  # a hidden app or one on another Space needs a moment to show its window
-_FIRST_SCRIPT_S = 8.0  # the first osascript after a login took up to 3.5 s to start on GitHub's Macs
+FIRST_SCRIPT_S = 8.0  # the first osascript after a login took up to 3.5 s to start on GitHub's Macs
 _AT_ONCE_S = 1.0
 _OPEN_S = 2.0
 
@@ -42,10 +42,10 @@ function run(argv) {
 """
 
 
-def bring_forward(path: str, wanted: Callable[[], bool]) -> None:
+def bring_forward(path: str, wanted: Callable[[], bool], script_within: float) -> None:
     """Bring the running app with this bundle forward and show a window of it, which can take seconds: call it in a
     thread. Not ``wanted`` any longer, it does nothing more, but the app may be in front by then."""
-    if _activated(path, _WINDOW_WITHIN_S, _FIRST_SCRIPT_S, wanted) or not wanted():
+    if _activated(path, _WINDOW_WITHIN_S, script_within, wanted) or not wanted():
         return
     _open(path, _OPEN_S)
 

@@ -322,7 +322,7 @@ class MacShow:
             path = running_bundle(_lsappinfo("list"), name)
             if path is None or not wanted():
                 return False
-            mac_activation.bring_forward(path, wanted)
+            mac_activation.bring_forward(path, wanted, mac_activation.FIRST_SCRIPT_S)
         except (OSError, subprocess.SubprocessError):
             return False
         return True  # also when no longer wanted: the app may be in front, and the caller then brings yours back

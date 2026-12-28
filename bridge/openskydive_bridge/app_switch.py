@@ -12,6 +12,7 @@ from .computer_media import TAKES_WITHIN_S, settled
 
 Switch = Callable[[Callable[[], bool]], bool]
 Resolver = Callable[[str], Switch | None]
+_SCRIPT_WITHIN_S = 1.5  # a switch is given up after 3 s (local_agent.ANSWERS_WITHIN_S)
 _SWITCH = re.compile(r"(?:switch to |切换到 *)([\w][\w .+&'()-]*)", re.I)
 
 
@@ -81,7 +82,7 @@ def activate(name: str, target: MacTarget, allowed: Callable[[], bool]) -> bool:
     if active == target.pid:
         return front.front() == target.pid and allowed()
     try:
-        mac_activation.bring_forward(target.path, allowed)
+        mac_activation.bring_forward(target.path, allowed, _SCRIPT_WITHIN_S)
     except subprocess.SubprocessError as error:
         raise OSError("cannot confirm activation") from error
     return settled(lambda: front.front() == target.pid) and allowed()

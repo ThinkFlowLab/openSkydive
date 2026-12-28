@@ -13,6 +13,7 @@ import pytest
 from openskydive_bridge import app_switch, foreground, mac_activation
 from openskydive_bridge.app_switch import MacTarget
 from openskydive_bridge.arbiter import Action, Signal
+from tests.test_local_answers import Told
 from tests.test_show_app import LISTING, authorizer_for
 
 PATH = "/System/Applications/Notes.app"
@@ -112,7 +113,7 @@ def mac(monkeypatch) -> Callable[[list[str], str | None], Mac]:
         monkeypatch.setattr(foreground.MacForeground, "front", lambda self: 4242 if desk.in_front else 99)
         monkeypatch.setattr(mac_activation.subprocess, "run", desk.run)
         monkeypatch.setattr(mac_activation.subprocess, "Popen", desk.popen)
-        monkeypatch.setattr(mac_activation, "_FIRST_SCRIPT_S", 0.05)
+        monkeypatch.setattr(mac_activation, "FIRST_SCRIPT_S", 0.05)
         monkeypatch.setattr(mac_activation, "_AT_ONCE_S", 0.05)
         return desk
 
@@ -162,10 +163,19 @@ def test_a_slow_script_is_ended_at_its_limit(mac, monkeypatch) -> None:
     assert desk.scripts[0].killed and desk.reopened == 1
 
 
+async def test_a_switch_succeeds_in_time_when_the_script_does_not_start(mac) -> None:
+    """"switch to X" is given up after ``ANSWERS_WITHIN_S``: the app must be opened from the Dock before that."""
+    desk, app = mac(["osd-demo export"], "slow"), Told()
+    app.session.use_switch(app_switch.resolve)
+    await app.says("switch to Notes")
+    assert app.kinds[-1] == "done" and desk.in_front and not app.planner.queries
+
+
 @pytest.mark.parametrize("way", [show, switch])
 def test_a_script_that_is_still_starting_when_the_task_stops_is_ended(mac, way, monkeypatch) -> None:
     """The first one after a login takes seconds: it must not bring the app forward after the stop."""
-    monkeypatch.setattr(mac_activation, "_FIRST_SCRIPT_S", 60.0)
+    monkeypatch.setattr(mac_activation, "FIRST_SCRIPT_S", 60.0)
+    monkeypatch.setattr(app_switch, "_SCRIPT_WITHIN_S", 60.0)
     desk = mac(["osd-demo export"], "slow")
     way(lambda: not desk.scripts)
     assert desk.scripts[0].killed and desk.reopened == 0
