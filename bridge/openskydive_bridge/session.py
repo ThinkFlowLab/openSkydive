@@ -50,7 +50,7 @@ from .computer_lock import LockScreen
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener, portable_name
-from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAccess, LocalAgent, LockAgent, MacMusicAgent, MediaAgent, PermissionAgent, SoundAgent, ThemeAgent
+from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAccess, LocalAgent, LockAgent, MacMusicAgent, MediaAgent, MusicDialog, PermissionAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said
 from .run_log import RunLog
 from .timer_agent import TimerAgent
@@ -616,8 +616,8 @@ class Session:
         if self._answers:
             self._player = player
 
-    def use_mac_music(self) -> None:
-        self._mac_music = self._answers
+    def use_mac_music(self, platform: str) -> None:
+        self._mac_music = self._answers and platform == "darwin"
 
     async def _playback(self, command: Command) -> bool:
         if not self._local_change_allowed() or self._follows_the_model(command):
@@ -626,7 +626,8 @@ class Session:
         if request is None:
             return False
         if self._mac_music and mac_player.addresses_music(command.text):
-            agent = MacMusicAgent(request, self._local_access(command), self._preview(), self._confirm_local, self._after_theme_dialog)
+            dialog = MusicDialog(self._confirm_local, self._after_theme_dialog)
+            agent = MacMusicAgent(request, self._local_access(command), self._preview(), dialog)
         elif self._player is not None:
             agent = MediaAgent(request, self._player, self._desktop_epoch, self._preview())
         else:

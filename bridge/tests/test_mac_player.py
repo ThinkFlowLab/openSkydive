@@ -49,7 +49,7 @@ def send(monkeypatch: pytest.MonkeyPatch) -> Mock:
 
 def trial(mode: str) -> Told:
     app = Told(mode=mode)
-    app.session.use_mac_music()
+    app.session.use_mac_music("darwin")
     return app
 
 
@@ -188,3 +188,51 @@ async def test_cutoff_during_consent(monkeypatch: pytest.MonkeyPatch, player: ma
         assert len(app.planner.queries) == int(cause == "denied")
     finally:
         await app.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["disabled", "private", "model", "win32", "linux", "unregistered"])
+async def test_only_local_mac_requests_reach_the_player(reason: str, player: mac_player.Player, consent: Mock, send: Mock) -> None:
+    app = Told(instant=reason != "disabled")
+    if reason != "unregistered":
+        app.session.use_mac_music(reason if reason in {"win32", "linux"} else "darwin")
+    if reason == "private":
+        await app.session.handle(Command("private_mode", {"on": True}))
+    if reason == "model":
+        await app.says("what is on screen?", "pause the music")
+    else:
+        await app.says("pause the music")
+    assert not consent.called and not send.called
+
+
+@pytest.mark.asyncio
+async def test_stop_before_start_neither_reads_apps_nor_hands_off(monkeypatch: pytest.MonkeyPatch, consent: Mock, send: Mock) -> None:
+    find = Mock(return_value=None)
+    monkeypatch.setattr(mac_player, "running", find)
+    app = trial("act")
+    try:
+        await app.session.handle(Command("start", {"task": "t", "text": "pause music", "mode": "act"}))
+        for value in (True, False):
+            change = Command("private_mode", {"on": value})
+            app.session.arrived(change)
+            await app.session.handle(change)
+        await _wait_for(app._events, "done", "failed")
+        assert not find.called and not app.planner.queries and not send.called
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.asyncio
+async def test_pending_player_request_checks_privacy_after_approval(monkeypatch: pytest.MonkeyPatch, player: mac_player.Player,
+                                                                    consent: Mock, send: Mock) -> None:
+    app = trial("act")
+
+    def permission(bundle: str, ask: bool) -> mac.Consent:
+        if consent.called:
+            for value in (True, False):
+                app.session.arrived(Command("private_mode", {"on": value}))
+        return consent(bundle, ask)
+
+    monkeypatch.setattr(mac, "permission", permission)
+    await app.says("pause the music")
+    assert consent.call_count == 2 and not send.called and not app.planner.queries

@@ -228,11 +228,16 @@ class PermissionAgent(PreviewAgent):
         return Message("done.and", summary=summary, note=note)
 
 
+@dataclass(frozen=True)
+class MusicDialog:
+    confirm: Callable[[Message], Awaitable[bool]]
+    after: Callable[[int], Awaitable[int]]
+
+
 class MacMusicAgent(PermissionAgent):
-    def __init__(self, request: Request, access: LocalAccess, preview: CommandPreview,
-                 confirm: Callable[[Message], Awaitable[bool]], after_dialog: Callable[[int], Awaitable[int]]) -> None:
+    def __init__(self, request: Request, access: LocalAccess, preview: CommandPreview, dialog: MusicDialog) -> None:
         super().__init__(access, preview)
-        self._request, self._confirm, self._after_dialog = request, confirm, after_dialog
+        self._request, self._dialog = request, dialog
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         title = self._request.title
@@ -254,10 +259,10 @@ class MacMusicAgent(PermissionAgent):
     async def _play(self, player: mac_player.Player, epoch: int, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         status = await _in_time(mac.permission, player.bundle, False)
         if status is mac.Consent.PROMPT:
-            if self._epoch() != epoch or not await self._confirm(Message("step.macMusic", app=player.name, title=self._request.title)):
+            if self._epoch() != epoch or not await self._dialog.confirm(Message("step.macMusic", app=player.name, title=self._request.title)):
                 return Message("done.interrupted")
             status = await asyncio.to_thread(self._prompt, player, epoch)
-            epoch = await self._after_dialog(epoch)
+            epoch = await self._dialog.after(epoch)
         if status is None or self._epoch() != epoch:
             return Message("done.interrupted")
         try:
