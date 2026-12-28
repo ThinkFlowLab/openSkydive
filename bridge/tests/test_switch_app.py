@@ -36,7 +36,7 @@ def test_incomplete_candidate(absent: str) -> None:
     assert named_mac(LISTING.replace(absent, ""), "Notes") is None
 
 
-@pytest.mark.parametrize("words", ["switch to Notes", "切换到 Notes", "Switch to Notes.", "请切换到Notes"])
+@pytest.mark.parametrize("words", ["switch to Notes", "切换到 Notes", "Switch to Notes", "请切换到Notes"])
 def test_full_request_matches(words: str) -> None:
     assert switch_name(words) == "Notes"
 
@@ -79,7 +79,8 @@ async def test_preview_never_changes_focus(mode: str) -> None:
 def test_recheck_identity_before_switch(monkeypatch, other: MacTarget | None) -> None:
     monkeypatch.setattr(app_switch, "lookup", Mock(side_effect=[NOTES, other]))
     launch = Mock(side_effect=AssertionError("target changed"))
-    monkeypatch.setattr(app_switch, "activate", launch)
+    monkeypatch.setattr(app_switch.foreground.MacForeground, "front", Mock(return_value=100))
+    monkeypatch.setattr(app_switch.subprocess, "run", launch)
     show = app_switch.resolve("Notes")
     assert show is not None and not show(lambda: True)
     launch.assert_not_called()
@@ -162,7 +163,22 @@ def test_unavailable_launch_services_returns_no_target(monkeypatch, fault) -> No
 
 
 def test_a_failed_activation_is_reported(monkeypatch) -> None:
+    monkeypatch.setattr(app_switch, "lookup", lambda name: NOTES)
     monkeypatch.setattr(app_switch.foreground.MacForeground, "front", Mock(return_value=99))
     monkeypatch.setattr(app_switch.subprocess, "run", Mock(side_effect=subprocess.CalledProcessError(1, "open")))
     with pytest.raises(OSError):
-        app_switch.activate(NOTES, lambda: True)
+        app_switch.activate("Notes", NOTES, lambda: True)
+
+
+@pytest.mark.parametrize("words", ["switch to Notes Please", "切换到备忘录一下", "switch to Notes.", "switch to ＡBC"])
+def test_never_turn_a_literal_name_into_a_different_app(words: str) -> None:
+    assert switch_name(words) is None
+
+
+def test_quit_during_foreground_read_must_not_reopen_the_app(monkeypatch) -> None:
+    front = Mock(return_value=99)
+    monkeypatch.setattr(app_switch.foreground.MacForeground, "front", front)
+    monkeypatch.setattr(app_switch, "lookup", lambda name: None if front.called else NOTES)
+    monkeypatch.setattr(app_switch.subprocess, "run", Mock(side_effect=AssertionError("app quit")))
+    show = app_switch.resolve("Notes")
+    assert show is not None and not show(lambda: True)

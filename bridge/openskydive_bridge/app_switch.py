@@ -19,6 +19,8 @@ def switch_name(text: str) -> str | None:
     if not match or instant.match(text) is not None:
         return None
     name = match[1]
+    if not text.strip().endswith(name):
+        return None
     if re.search(r"\b(?:and|then)\b|然后|接着|标签页", name, re.I):
         return None
     return name
@@ -70,12 +72,13 @@ def lookup(name: str) -> MacTarget | None:
     return named_mac(listing.stdout, name)
 
 
-def activate(target: MacTarget, allowed: Callable[[], bool]) -> bool:
+def activate(name: str, target: MacTarget, allowed: Callable[[], bool]) -> bool:
     front = foreground.MacForeground()
-    if front.front() == target.pid:
-        return True
-    if not allowed():
+    active = front.front()
+    if not allowed() or lookup(name) != target or not allowed():
         return False
+    if active == target.pid:
+        return True
     try:
         subprocess.run(["/usr/bin/open", "-a", target.path], check=True, capture_output=True, timeout=1)
     except subprocess.SubprocessError as error:
@@ -89,7 +92,7 @@ def resolve(name: str) -> Switch | None:
         return None
 
     def show(allowed: Callable[[], bool]) -> bool:
-        return allowed() and lookup(name) == target and activate(target, allowed)
+        return allowed() and activate(name, target, allowed)
 
     return show
 
