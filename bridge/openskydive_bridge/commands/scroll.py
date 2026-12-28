@@ -31,6 +31,7 @@ class Scrolling:
         self._quiet.set()
         self._until = monotonic() + 30
         self._speed = 1
+        self.voice_epoch = 0
 
     def stop(self) -> None:
         self._stop.set()
@@ -38,13 +39,14 @@ class Scrolling:
 
     def speaking(self, paused: bool) -> None:
         if paused:
+            self.voice_epoch += 1
             self._quiet.clear()
         else:
             self._quiet.set()
 
-    async def waited_for_voice(self) -> bool:
-        if self._quiet.is_set() or not self.active():
-            return False
+    async def ready_to_scroll(self) -> bool:
+        if self._quiet.is_set():
+            return self.active()
         try:
             await asyncio.wait_for(self._quiet.wait(), self._until - monotonic())
         except TimeoutError:

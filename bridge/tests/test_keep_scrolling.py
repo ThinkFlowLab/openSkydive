@@ -448,7 +448,7 @@ async def test_a_withdrawn_scroll_or_an_explicit_cancellation_gives_back_control
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("system,words", [("win32", "faster"), ("darwin", "慢点")])
-@pytest.mark.parametrize("change", ["resume", "target", "stop"])
+@pytest.mark.parametrize("change", ["resume", "target", "stop", "early_release", "button", "voice"])
 async def test_speed_request_overlapping_a_recheck(monkeypatch: pytest.MonkeyPatch, system: str, words: str, change: str) -> None:
     monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
     page = Browser()
@@ -475,6 +475,9 @@ async def test_speed_request_overlapping_a_recheck(monkeypatch: pytest.MonkeyPat
         await _wait_for(said.events, "voice_steer")
         await session.handle(Command("follow_up", {"task": "t", "text": words, "steer": True}))
         assert await steer
+        if change == "early_release":
+            current = replace(CHROME, title="Another page")
+            assert hands.release_soft_hold()
         finish.set()
         await asyncio.wait_for(checked.wait(), 2)
         assert len(page.scrolled) == 1
@@ -482,10 +485,14 @@ async def test_speed_request_overlapping_a_recheck(monkeypatch: pytest.MonkeyPat
             current = replace(CHROME, title="Another page")
         if change == "stop":
             await session.handle(Command("follow_up", {"task": "t", "text": "stop", "steer": True}))
-        else:
+        elif change == "button":
+            await session.handle(Command("resume", {"task": "t"}))
+        elif change == "voice":
+            assert hands.resume()
+        elif change != "early_release":
             assert hands.release_soft_hold()
         await _wait_for(said.events, "done")
-        assert (len(page.scrolled) > 1) == (change == "resume") and not said.planner.queries
+        assert (len(page.scrolled) > 1) == (change in {"resume", "button", "voice"}) and not said.planner.queries
     finally:
         finish.set()
         await session.close()
@@ -498,5 +505,5 @@ async def test_speaking_cannot_extend_the_scroll_deadline(monkeypatch: pytest.Mo
     active.speaking(True)
     monkeypatch.setattr(scroll, "monotonic", lambda: 39.99)
     async with asyncio.timeout(0.25):
-        assert not await active.waited_for_voice()
+        assert not await active.ready_to_scroll()
     assert not active.active()
