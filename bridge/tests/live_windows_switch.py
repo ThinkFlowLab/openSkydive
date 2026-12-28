@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from openskydive_bridge import app_switch, foreground
+from openskydive_bridge import app_switch, driver_patches, foreground
 from openskydive_bridge.computer_media import settled
 from tests.live_desktop import hosted
 from tests.live_switch import request_switch
@@ -30,6 +30,7 @@ def activation_report(view: foreground.WindowsShow, app: str) -> str:
 async def test_windows_switch() -> None:
     if PLATFORM != "win32" or not hosted(os.environ):
         raise RuntimeError("requires a manual hosted Windows session")
+    assert driver_patches.offers_bring_forward(), "requires the Windows activation helper"
     view = foreground.app_shower(PLATFORM)
     assert isinstance(view, foreground.WindowsShow)
     resolve_windows = app_switch.for_platform(PLATFORM)
