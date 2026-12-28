@@ -64,7 +64,7 @@ impl Alarm {
             }
             Err(error) => {
                 self.failures = self.failures.saturating_add(1);
-                if self.failures == UNREAD_AFTER {
+                if !warned && self.warning() {
                     eprintln!("openSkydive: cannot read the timer schedule: {}", error.kind());
                 }
                 false
@@ -114,6 +114,20 @@ mod tests {
 
     fn now(seconds: u64) -> Now {
         Now::at(Duration::from_secs(seconds)).unwrap()
+    }
+
+    #[test]
+    fn unreadable_at_startup_waits_for_three_consecutive_failures() {
+        let (_dir, mut alarm) = alarm("broken");
+        assert!(!alarm.look(&now(1000)));
+        assert!(!alarm.look(&now(1001)));
+        assert!(alarm.look(&now(1002)));
+        assert!(alarm.shown().unread.is_some());
+        assert!(alarm.answer(Answer::Stop, 1, &now(1003)).is_err());
+        assert!(alarm.answer(Answer::Snooze, 1, &now(1003)).is_err());
+        alarm.answer(Answer::Close, 1, &now(1003)).unwrap();
+        assert!(!alarm.look(&now(1004)));
+        assert!(alarm.answer(Answer::Close, 2, &now(1004)).is_err());
     }
 
     #[test]
