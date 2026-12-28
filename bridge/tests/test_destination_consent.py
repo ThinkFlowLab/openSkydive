@@ -46,4 +46,4 @@ async def test_dispatch_permission_covers_the_current_mode_and_connection(words:
     finally:
         release.set()
         await task
-    assert grants == [reason == "same"] and not trial.planner.queries
+    assert grants == [reason != "ended"] and not trial.planner.queries

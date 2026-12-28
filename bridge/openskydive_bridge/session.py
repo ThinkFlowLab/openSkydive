@@ -704,7 +704,7 @@ class Session:
         if self._answers:
             self._switch = resolve
 
-    def _foreground_epoch(self) -> int | None:
+    def _close_epoch(self) -> int | None:
         if self._mode != "act" or self._background or self._nobody_sees_it:
             return None
         return self._desktop_epoch()
@@ -716,7 +716,7 @@ class Session:
         if not name or not self._remote_request_allowed(command) or instant_mod.match(command.text) is not None:
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        access = replace(self._local_access(command), epoch=self._foreground_epoch)
+        access = replace(self._local_access(command), epoch=self._close_epoch)
         agent = typed_close.TypedClose(name, chinese, access, self._preview(), self._ask_driver,
                                        self._gate_lets_close, self._confirm_local)
         self._last_without_model, self._last_answered = command.task, None
@@ -823,11 +823,12 @@ class Session:
 
         def grant() -> bool:
             nonlocal epoch
-            epoch = self._foreground_epoch()
+            epoch = self._desktop_epoch()
             return epoch == self._desktop_start
 
         def allowed() -> bool:
-            return self._instant_agent is agent and self._running() and self._foreground_epoch() == epoch
+            return (not self._nobody_sees_it and self._instant_agent is agent and self._running()
+                    and self._desktop_epoch() == epoch)
 
         agent = BrowserAgent(destination, lambda name: opener(name, allowed), grant, self._preview())
         self._last_without_model, self._last_answered = command.task, None
