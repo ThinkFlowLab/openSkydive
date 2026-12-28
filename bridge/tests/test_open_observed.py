@@ -147,7 +147,7 @@ async def test_verified_open_requires_a_fresh_read_on_the_next_turn(monkeypatch:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["active", "unknown", "wrong pid", "other window", "private", "wayland", "revoked"])
+@pytest.mark.parametrize("change", ["active", "unknown", "wrong pid", "other window", "private", "wayland", "revoked", "restored", "no focus", "during", "late"])
 async def test_x11_confirms_identity_without_a_driver_foreground_flag(monkeypatch: pytest.MonkeyPatch, change: str) -> None:
     monkeypatch.setattr(real_agent.sys, "platform", "linux")
     monkeypatch.setattr(app_switch.x11, "session_problem", lambda: "wayland" if change == "wayland" else None)
@@ -157,9 +157,18 @@ async def test_x11_confirms_identity_without_a_driver_foreground_flag(monkeypatc
     agent = agent_with(toolkit, sent)
     check = authorizing(asked, words=words)
 
+    permissions = []
+
     async def allowed(code: str) -> str | None:
         if code != open_first.foreground_code("Mousepad"):
             return None
+        permissions.append(code)
+        if change == "during" and len(permissions) == 2:
+            return "denied"
+        if change == "late" and len(permissions) == 3:
+            return "denied"
+        if change == "restored" and len(permissions) == 1:
+            return "denied"
         return "denied" if change == "private" or (change == "revoked" and checked) else None
 
     check.may_look = allowed
@@ -170,10 +179,11 @@ async def test_x11_confirms_identity_without_a_driver_foreground_flag(monkeypatc
         front = {"wrong pid": (10, 6), "other window": (7, 4)}.get(change, (10, 4))
         return None if change == "unknown" else app_switch.LinuxSwitch(name, target, front)
 
+    monkeypatch.setattr(app_switch, "first_focus", lambda: change != "no focus")
     monkeypatch.setattr(app_switch, "_linux_window", lookup)
     answer = await agent.run(act(words), "c", lambda kind, data: None, check)
     assert len(asked) == len(toolkit.calls) == 1
-    assert checked == ([] if change in ("private", "wayland") else ["mousepad"])
+    assert checked == ([] if change in ("private", "wayland", "restored", "no focus", "during") else ["mousepad"])
     assert len(sent) == int(change != "active")
     if change == "active":
         assert answer.startswith(open_first.only_answer("Mousepad", words))

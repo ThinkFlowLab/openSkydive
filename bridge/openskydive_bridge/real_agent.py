@@ -382,6 +382,8 @@ class RealAgent:
         if sys.platform == "linux":
             if await self._may_look(code) is not None:
                 return False
+            if not await asyncio.to_thread(app_switch.first_focus) or await self._may_look(code) is not None:
+                return False
             return await asyncio.to_thread(app_switch.linux_in_front, app)
         reply = await self._bridge_look(code)
         return not isinstance(reply, str) and reply.ok and reply.text.strip() == "True"

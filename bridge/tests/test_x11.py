@@ -218,3 +218,17 @@ def test_focus_change_expires_at_the_deadline(monkeypatch: pytest.MonkeyPatch, t
     monkeypatch.setattr(x11.select, "select", lambda *args: pytest.fail("wait began after the deadline"))
     assert not display.wait_for_switch(WINDOW, 0.2)
     assert bool(lib.freed) == (times[1] < 0.2)
+
+
+def test_first_focus_can_arrive_after_the_window_manager_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    lib = Switch()
+    del lib.props[ROOT, 330]
+    display = x11.Display(lib)
+
+    def publish(read, write, errors, remaining):
+        lib.props[ROOT, 330] = (33, 32, [88])
+        return read, [], []
+
+    monkeypatch.setattr(x11.select, "select", publish)
+    assert display.wait_for_switch(0, 0.2)
+    assert lib.masks == [1 << 22, 0]

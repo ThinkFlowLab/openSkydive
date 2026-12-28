@@ -228,7 +228,7 @@ class Display:
         return list((ctypes.c_ulong * count).from_buffer_copy(raw))
 
     def wait_for_switch(self, window: int, seconds: float) -> bool:
-        """Observe changes on this property reader's private connection while the bar gives up focus."""
+        """Wait for focus to leave a window, or for the first active window when the ID is zero."""
         end = time.monotonic() + seconds
         with _lock:
             fd = self._lib.XConnectionNumber(self._display)
@@ -236,7 +236,7 @@ class Display:
         try:
             while time.monotonic() < end:
                 active = self.cardinals(self.root, "_NET_ACTIVE_WINDOW")
-                if active not in ([window], [0]):
+                if active not in ([window], [0]) and (window or active):
                     return bool(active)
                 with _lock:
                     if self._lib.XPending(self._display):

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import foreground, instant, x11
-from .computer_media import settled
+from .computer_media import TAKES_WITHIN_S, settled
 
 Switch = Callable[[Callable[[], bool]], bool]
 Resolver = Callable[[str], Switch | None]
@@ -166,6 +166,18 @@ def _linux_window(name: str) -> LinuxSwitch | None:
         return LinuxSwitch(name, target, original) if target and original else None
     except (OSError, ValueError):
         return None
+    finally:
+        display.close()
+
+
+def first_focus() -> bool:
+    if x11.session_problem() is not None:
+        return False
+    display = x11.open_display()
+    if display is None:
+        return False
+    try:
+        return display.wait_for_switch(0, TAKES_WITHIN_S)
     finally:
         display.close()
 
