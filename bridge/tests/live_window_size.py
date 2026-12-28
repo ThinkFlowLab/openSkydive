@@ -50,3 +50,10 @@ async def test_window_size() -> None:
             assert not trial.planner.queries and not trial.desktop.calls
             assert verified(view, target, case[0])
             print("Verified window, process, size and zero planner calls for", case[language])
+        restore = ("restore the window", "还原窗口")[language - 1]
+        trial = Told()
+        trial.session.use_window_size(resize)
+        await request_switch(trial, restore)
+        assert len(trial.planner.queries) == 1 and trial.planner.queries[0].endswith(restore)
+        assert view._user32.IsIconic(target[1])
+        print("Verified one planner handoff for a minimized window and", restore)
