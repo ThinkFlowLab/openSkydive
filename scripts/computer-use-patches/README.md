@@ -250,6 +250,8 @@ Each patch's note says what it does in full. In short:
   remote desktops, virtual machines, Windows prompts and windows that cannot be identified get none. Needs 0087.
 - `0095-ask-before-a-published-command-in-front-on-windows.patch`: without an approval, a shortcut with Ctrl, Alt or Win does not
   run the button or menu item behind it in the window in front. Windows at the back keep it. Needs 0094.
+- `0096-say-when-a-key-came-between-a-shortcut-on-windows.patch`: while another program hooks the keyboard, a key that the
+  user types can come between the keys of a shortcut. The driver then says that the result is unknown. Needs 0095.
 
 ## Adding a patch
 
