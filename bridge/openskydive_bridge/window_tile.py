@@ -1,7 +1,8 @@
 """Move one foreground window inside a Windows work area."""
 
 import ctypes
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
 from functools import partial
@@ -13,6 +14,9 @@ from .computer_media import settled
 Box = tuple[int, int, int, int]
 Layout = tuple[Box, ...]
 _SW_FLAGS = 0x4000 | 0x0200 | 0x0010 | 0x0004  # Queue without activating or reordering windows.
+_PER_MONITOR_V2 = -4
+_VISIBLE_FRAME = 9  # DWMWA_EXTENDED_FRAME_BOUNDS leaves out the invisible resize borders that GetWindowRect counts.
+_SLACK = 2  # Windows rounds the pixels of an app that does not scale itself.
 
 
 class _Monitor(ctypes.Structure):
@@ -24,16 +28,29 @@ def declare(user: ctypes.CDLL) -> None:
     user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Monitor)]
     user.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.c_void_p, ctypes.c_void_p, wintypes.LPARAM]
     user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *([ctypes.c_int] * 4), wintypes.UINT]
+    user.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
+    user.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
+
+
+@contextmanager
+def physical_pixels(user: ctypes.CDLL) -> Iterator[None]:
+    """Without this, Windows gives this process the coordinates of an unscaled screen."""
+    before = user.SetThreadDpiAwarenessContext(_PER_MONITOR_V2)
+    if not before:
+        raise OSError("Cannot read physical pixels")
+    try:
+        yield
+    finally:
+        user.SetThreadDpiAwarenessContext(before)
 
 
 def _box(rect: wintypes.RECT) -> Box:
     return rect.left, rect.top, rect.right, rect.bottom
 
 
-def bounds(user: ctypes.CDLL, handle: int) -> Box:
+def bounds(handle: int) -> Box:
     rect = wintypes.RECT()
-    if not user.GetWindowRect(handle, ctypes.byref(rect)):
-        raise OSError("Cannot locate the window")
+    foreground.window_attribute(handle, _VISIBLE_FRAME, rect)
     return _box(rect)
 
 
@@ -54,21 +71,30 @@ def workspaces(user: ctypes.CDLL) -> Layout:
 
 
 def place(user: ctypes.CDLL, handle: int, box: Box) -> bool:
-    x, y, right, bottom = box
+    """Put the visible frame at ``box``."""
+    rect = wintypes.RECT()
+    if not user.GetWindowRect(handle, ctypes.byref(rect)):
+        raise OSError("Cannot locate the window")
+    x, y, right, bottom = (edge + outer - seen for edge, outer, seen in zip(box, _box(rect), bounds(handle), strict=True))
     return bool(user.SetWindowPos(handle, None, x, y, right - x, bottom - y, _SW_FLAGS))
 
 
-def _contains(area: Box, box: Box) -> bool:
-    x, y, right, bottom = area
-    return x <= box[0] < box[2] <= right and y <= box[1] < box[3] <= bottom
+def _near(box: Box, target: Box) -> bool:
+    return all(abs(edge - wanted) <= _SLACK for edge, wanted in zip(box, target, strict=True))
 
 
-def _across(area: Box, other: Box, box: Box) -> Box | None:
-    width, height = box[2] - box[0], box[3] - box[1]
-    x = min(other[2] - width, other[0] + box[0] - area[0])
-    y = min(other[3] - height, other[1] + box[1] - area[1])
-    target = x, y, x + width, y + height
-    return target if _contains(other, target) else None
+def _holds_middle(area: Box, box: Box) -> bool:
+    x, y = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+    return area[0] <= x < area[2] and area[1] <= y < area[3]
+
+
+def _across(area: Box, other: Box, box: Box) -> Box:
+    """The same share of the other work area."""
+    def edge(index: int) -> int:
+        start, end = index % 2, index % 2 + 2
+        return other[start] + (box[index] - area[start]) * (other[end] - other[start]) // (area[end] - area[start])
+
+    return edge(0), edge(1), edge(2), edge(3)
 
 
 @dataclass(frozen=True)
@@ -79,18 +105,19 @@ class Position:
     layout: Layout
 
     def destination(self, kind: str) -> Box | None:
-        matches = [area for area in self.layout if _contains(area, self.box)]
+        matches = [area for area in self.layout if _holds_middle(area, self.box)]
         if len(matches) != 1:
             return None
         area = matches[0]
         x, y, right, bottom = area
         middle = (x + right) // 2
-        if kind == "left":
-            return x, y, middle, bottom
-        if kind == "right":
-            return middle, y, right, bottom
-        if kind == "other" and len(self.layout) == 2:
-            return _across(area, next(a for a in self.layout if a != area), self.box)
+        match kind:
+            case "left":
+                return x, y, middle, bottom
+            case "right":
+                return middle, y, right, bottom
+            case "other" if len(self.layout) == 2:
+                return _across(area, next(a for a in self.layout if a != area), self.box)
         return None
 
 
@@ -108,39 +135,65 @@ class Moves:
         handle = int(active[1].split(":")[1])
         if self._user.IsZoomed(handle) or not self._eligible(handle):
             return None
-        return Position(active, handle, bounds(self._user, handle), workspaces(self._user))
+        return Position(active, handle, bounds(handle), workspaces(self._user))
 
-    def resolve(self, kind: str) -> app_switch.Switch | None:
+    def resolve(self, kind: str, there: bool) -> app_switch.Switch | None:
+        """The move, or with ``there`` the check that the window is in that half already."""
         try:
-            before = self._read()
+            with physical_pixels(self._user):
+                before = self._read()
         except OSError:
             return None
         if before is None:
             return None
         undo = self._undo
-        target = undo[1] if kind == "back" and undo and undo[0] == before else before.destination(kind)
-        if target is None or target == before.box:
+        if kind == "back":
+            return partial(self._move, before, undo[1], True) if undo and undo[0] == before else None
+        target = before.destination(kind)
+        if target is None or _near(before.box, target) != there:
             return None
-        return partial(self._move, before, target, kind == "back")
+        return partial(self._stays, before) if there else partial(self._move, before, target, False)
+
+    def _stays(self, before: Position, allowed: Callable[[], bool]) -> bool:
+        with physical_pixels(self._user):
+            return allowed() and self._read() == before
 
     def _current(self, before: Position, target: Box, undo: bool) -> bool:
         if undo and self._undo != (before, target):
             return False
         return self._read() == before and foreground.shortcut_window() == before.active
 
+    def _arrives(self, handle: int, target: Box, allowed: Callable[[], bool]) -> bool:
+        """A screen with other scaling makes the app resize itself once it is there, so it may need a second request."""
+        asked_at = last = bounds(handle)
+        if not place(self._user, handle, target):
+            return False
+
+        def look() -> bool:
+            nonlocal asked_at, last
+            box = bounds(handle)
+            if _near(box, target):
+                return True
+            if box == last != asked_at and allowed():
+                asked_at = box
+                place(self._user, handle, target)
+            last = box
+            return False
+
+        return settled(look)
+
     def _move(self, before: Position, target: Box, undo: bool, allowed: Callable[[], bool]) -> bool:
         with self._lock:
             try:
-                if not allowed() or not self._current(before, target, undo) or not allowed():
-                    return False
-                self._undo = None
-                if not place(self._user, before.handle, target):
-                    return False
-                after = Position(before.active, before.handle, target, before.layout)
-                if not settled(lambda: bounds(self._user, before.handle) == target) or self._read() != after:
-                    return False
-                if not undo:
-                    self._undo = after, before.box
-                return True
+                with physical_pixels(self._user):
+                    if not allowed() or not self._current(before, target, undo) or not allowed():
+                        return False
+                    self._undo = None
+                    arrived = self._arrives(before.handle, target, allowed) and self._read()
             except OSError:
                 return False
+            if not arrived or (arrived.active, arrived.layout) != (before.active, before.layout) or not _near(arrived.box, target):
+                return False
+            if not undo:
+                self._undo = arrived, before.box
+            return True

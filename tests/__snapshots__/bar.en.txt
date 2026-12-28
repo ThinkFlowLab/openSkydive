@@ -7544,9 +7544,29 @@ data-chip: Collapse · K1
 - Returned the window to its previous position.
 + Moved the window to the other screen.
 
-## done.switchedApp
+## done.maximizeAlready
 (as before, but)
 - Moved the window to the other screen.
++ The window is already maximized.
+
+## done.restoreAlready
+(as before, but)
+- The window is already maximized.
++ The window is already at its normal size.
+
+## done.leftAlready
+(as before, but)
+- The window is already at its normal size.
++ The window is already on the left half.
+
+## done.rightAlready
+(as before, but)
+- The window is already on the left half.
++ The window is already on the right half.
+
+## done.switchedApp
+(as before, but)
+- The window is already on the right half.
 + Switched to “E1”.
 
 ## done.hiddenApp

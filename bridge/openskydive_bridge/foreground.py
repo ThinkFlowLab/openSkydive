@@ -388,16 +388,18 @@ def instant_window(user32, window: int, cloaked: Callable[[int], bool]) -> bool:
     return not (user32.IsIconic(window) or user32.GetWindowLongW(window, -20) & 0x80 or cloaked(window))
 
 
-def is_cloaked(window: int) -> bool:
-    import ctypes
-    from ctypes import wintypes
-
+def window_attribute(window: int, number: int, value: wintypes.DWORD | wintypes.RECT) -> None:
+    """Fill ``value`` with what the compositor says about this window."""
     query = ctypes.windll.dwmapi.DwmGetWindowAttribute
     query.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
     query.restype = ctypes.c_long
+    if query(window, number, ctypes.byref(value), ctypes.sizeof(value)) != 0:
+        raise OSError(f"Could not read window attribute {number}")
+
+
+def is_cloaked(window: int) -> bool:
     value = wintypes.DWORD()
-    if query(window, 14, ctypes.byref(value), ctypes.sizeof(value)) != 0:  # DWMWA_CLOAKED
-        raise OSError("Could not check the window's desktop")
+    window_attribute(window, 14, value)  # DWMWA_CLOAKED: the window is on another desktop
     return bool(value.value)
 
 

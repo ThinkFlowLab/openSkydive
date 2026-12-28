@@ -72,7 +72,7 @@ def test_verify_the_foreground_window_before_the_request(monkeypatch: pytest.Mon
     monkeypatch.setattr(window_size, "settled", lambda test: test())
     same = Mock(return_value=True)
     monkeypatch.setattr(window_size, "_same_process", same)
-    move = window_size.resolve(user, kind)
+    move = window_size.resolve(user, kind, False)
     assert move is not None
     front.return_value = {"focus": ("notepad", "5:41"), "pid": ("notepad", "7:42")}.get(change, active)
 
@@ -108,23 +108,24 @@ def test_unavailable_or_unsuitable_window(monkeypatch: pytest.MonkeyPatch, reaso
         user.GetWindow.side_effect = OSError
     monkeypatch.setattr(window_size.foreground, "shortcut_window", lambda: None if reason == "unknown" else ("editor", "44:80"))
     monkeypatch.setattr(window_size.foreground, "is_cloaked", lambda handle: reason == "cloaked")
-    assert window_size.resolve(user, "restore" if reason == "normal" else "maximize") is None
+    assert window_size.resolve(user, "restore" if reason == "normal" else "maximize", False) is None
     user.ShowWindowAsync.assert_not_called()
 
 
-@pytest.mark.parametrize("change", ["permission", "hidden", "ok"])
+@pytest.mark.parametrize("change", ["permission", "hidden", "same", "ok"])
 def test_recheck_at_dispatch(monkeypatch: pytest.MonkeyPatch, change: str) -> None:
     user = Mock()
     user.IsWindowEnabled.return_value = True
     user.IsWindowVisible.side_effect = [True, change != "hidden"]
     user.GetWindow.return_value = 0
     user.IsIconic.return_value = False
-    user.IsZoomed.return_value = True
+    user.IsZoomed.side_effect = [False, change == "same"]
     user.GetWindowLongW.side_effect = lambda handle, index: {-16: 0x10000, -20: 0}[index]
     monkeypatch.setattr(window_size.foreground, "shortcut_window", lambda: ("editor", "44:80"))
     monkeypatch.setattr(window_size.foreground, "is_cloaked", lambda handle: False)
     monkeypatch.setattr(window_size, "_same_process", lambda u, h, p: (h, p) == (80, 44))
-    move = window_size.resolve(user, "maximize")
+    user.ShowWindowAsync.side_effect = lambda handle, how: setattr(user.IsZoomed, "side_effect", lambda handle: True) or True
+    move = window_size.resolve(user, "maximize", False)
     assert move is not None
     allowed = Mock(side_effect=[True, change != "permission"])
     assert move(allowed) == (change == "ok")
@@ -174,3 +175,39 @@ async def test_dispatch_requires_a_connection_and_keeps_the_mode_at_start(reason
     trial.session.use_window_size(lambda key: move)
     await trial.says("minimize")
     assert allowed_at_send == [reason != "ended"]
+
+
+@pytest.fixture
+def still(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    user = Mock()
+    user.IsWindowVisible.return_value = user.IsWindowEnabled.return_value = True
+    user.GetWindow.return_value = 0
+    user.IsIconic.return_value = False
+    user.GetWindowLongW.side_effect = lambda handle, index: 0x00CF0000 if index == -16 else 0
+    user.front = ("editor", "44:80")
+    monkeypatch.setattr(window_size.foreground, "is_cloaked", lambda handle: False)
+    monkeypatch.setattr(window_size.foreground, "shortcut_window", lambda: user.front)
+    return user
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("zoomed,words,said", [
+    (True, "maximize", "The window is already maximized."), (True, "最大化", "窗口已经是最大化状态。"),
+    (False, "restore this window", "The window is already at its normal size."), (False, "还原窗口", "窗口已经是正常大小。"),
+])
+async def test_say_that_the_window_has_the_size_already(still: Mock, zoomed: bool, words: str, said: str) -> None:
+    still.IsZoomed.return_value = zoomed
+    trial = Told()
+    trial.session.use_window_size(window_size.for_user(still))
+    await trial.says(words)
+    assert trial.said == [said] and not trial.planner.queries
+    still.ShowWindowAsync.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["permission", "focus", "size"])
+def test_what_was_so_already_is_checked_again(still: Mock, change: str) -> None:
+    still.IsZoomed.return_value = True
+    answer = window_size.for_user(still)("already maximize")
+    still.front = ("editor", "44:81" if change == "focus" else "44:80")
+    still.IsZoomed.return_value = change != "size"
+    assert not answer(lambda: change != "permission")

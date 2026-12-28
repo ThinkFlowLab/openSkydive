@@ -7,7 +7,9 @@ from ctypes import wintypes
 from functools import partial
 
 from . import app_switch, foreground, instant, window_tile
+from .commands.websites import Page
 from .computer_media import settled
+from .messages import Message
 
 _REQUESTS = {
     "left": re.compile(r"(?:put this window on the )?left half|(?:把当前窗口放到)?左半屏"),
@@ -27,6 +29,12 @@ CHINESE = {
     "back": ("撤销上次窗口移动", "已把窗口放回原位。"),
     "other": ("把当前窗口移到另一个屏幕", "已把窗口移到另一个屏幕。"),
 }
+ALREADY = {
+    "maximize": "窗口已经是最大化状态。",
+    "restore": "窗口已经是正常大小。",
+    "left": "窗口已经在左半屏。",
+    "right": "窗口已经在右半屏。",
+}
 _SHOW = {"minimize": 6, "maximize": 3, "restore": foreground.SW_RESTORE}
 _BOX = {"move": 0x40000, "minimize": 0x20000, "maximize": 0x10000, "restore": 0x10000}
 
@@ -34,6 +42,18 @@ _BOX = {"move": 0x40000, "minimize": 0x20000, "maximize": 0x10000, "restore": 0x
 def requested(text: str) -> str | None:
     command = (instant.whole_command(text) or "").casefold()
     return next((kind for kind, pattern in _REQUESTS.items() if pattern.fullmatch(command)), None)
+
+
+def pages(kind: str, chinese: bool) -> list[Page]:
+    """The change, and for some the answer that the window is so already. The resolver takes the one that is true."""
+    heading, summary = CHINESE[kind]
+    title = Message(f"step.{kind}Window")
+    results = {kind: (Message(f"done.{kind}Window"), summary)}
+    if kind in ALREADY:
+        results[f"already {kind}"] = Message(f"done.{kind}Already"), ALREADY[kind]
+    if chinese:
+        title = title.worded(heading)
+    return [Page(key, title, result.worded(words) if chinese else result, chinese) for key, (result, words) in results.items()]
 
 
 def _same_process(user: ctypes.CDLL, handle: int, pid: int) -> bool:
@@ -48,7 +68,7 @@ def _eligible(user: ctypes.CDLL, handle: int, kind: str) -> bool:
     if not foreground.instant_window(user, handle, foreground.is_cloaked):
         return False
     style = user.GetWindowLongW(handle, -16)
-    return style & _BOX[kind] != 0 and (kind != "restore" or bool(user.IsZoomed(handle)))
+    return style & _BOX[kind] != 0
 
 
 def _reached(user: ctypes.CDLL, handle: int, kind: str) -> bool:
@@ -57,23 +77,24 @@ def _reached(user: ctypes.CDLL, handle: int, kind: str) -> bool:
     return not user.IsIconic(handle) and bool(user.IsZoomed(handle)) == (kind == "maximize")
 
 
-def resolve(user: ctypes.CDLL, kind: str) -> app_switch.Switch | None:
+def resolve(user: ctypes.CDLL, kind: str, there: bool) -> app_switch.Switch | None:
     active = foreground.shortcut_window()
     if not active:
         return None
     pid, handle = map(int, active[1].split(":"))
     try:
-        if not _eligible(user, handle, kind):
+        if not _eligible(user, handle, kind) or _reached(user, handle, kind) != there:
             return None
     except OSError:
         return None
-
+    if there:
+        return lambda allowed: allowed() and foreground.shortcut_window() == active and _reached(user, handle, kind)
     return partial(_change, user, kind, active, pid, handle)
 
 
 def _change(user: ctypes.CDLL, kind: str, active: tuple[str, str], pid: int, handle: int, allowed: Callable[[], bool]) -> bool:
     try:
-        if not allowed() or not _eligible(user, handle, kind):
+        if not allowed() or not _eligible(user, handle, kind) or _reached(user, handle, kind):
             return False
         if foreground.shortcut_window() != active or not allowed():
             return False
@@ -101,4 +122,10 @@ def for_platform(system: str) -> app_switch.Resolver | None:
 
 def for_user(user: ctypes.CDLL) -> app_switch.Resolver:
     moves = window_tile.Moves(user, lambda handle: _eligible(user, handle, "move"))
-    return lambda kind: resolve(user, kind) if kind in _SHOW else moves.resolve(kind)
+
+    def either(key: str) -> app_switch.Switch | None:
+        kind = key.removeprefix("already ")
+        there = kind != key
+        return resolve(user, kind, there) if kind in _SHOW else moves.resolve(kind, there)
+
+    return either
