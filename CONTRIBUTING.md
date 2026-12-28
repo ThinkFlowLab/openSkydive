@@ -74,7 +74,7 @@ button leaves its window. Run it yourself on a Mac when you change a page, its s
 
 `driver-patches` checks on Ubuntu and Windows that the patches in `scripts/computer-use-patches` apply to the pinned
 computer-use commit, and runs the driver tests that they add or change (`scripts/ci_patch_tests.py` lists them).
-`driver-patches-macos` runs them on macOS when the pin or a patch changes. See that folder's README.md.
+`driver-patches-macos` runs all but the Linux driver's tests on macOS when the pin or a patch changes. See that folder's README.md.
 
 A pull request runs only the jobs that read a file it changes; a push to `main` runs all of them. The list is in
 `scripts/ci_jobs.py`. When a job starts to read another file or folder, add it there. A file the list does not name

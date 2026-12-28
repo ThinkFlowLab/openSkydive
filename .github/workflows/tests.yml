@@ -539,7 +539,7 @@ jobs:
           [ "$RUNNER_OS" != Linux ] || desktop=(xvfb-run -a dbus-run-session --)
           "${desktop[@]}" python -m pytest -o addopts= -o asyncio_mode=auto -q -rfs $(cat "$RUNNER_TEMP/patch-tests")
 
-  # The same on macOS, with the Swift test of the patch that changes the app catalog. Only for a change to the driver.
+  # The same on macOS without the Linux driver's tests, and with the Swift test of the patch that changes the app catalog. Only for a change to the driver.
   driver-patches-macos:
     needs: changes
     if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"driver-patches-macos"') }}
@@ -560,7 +560,7 @@ jobs:
           python -m pip install --quiet -e "bridge[dev]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common filelock python-xlib==0.33
           cd "$RUNNER_TEMP/computer-use"
           python -c "from pathlib import Path; from computer_use_native_tools.read_engine_build import build_read_engine; build_read_engine(Path.cwd())"
-      - name: Run the tests of every patch
+      - name: Run the patches' tests that are not for Linux
         run: |
           python scripts/ci_patch_tests.py >"$RUNNER_TEMP/patch-tests"
           cd "$RUNNER_TEMP/computer-use"
