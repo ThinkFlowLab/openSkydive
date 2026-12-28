@@ -298,6 +298,8 @@ async def test_private_request_cancels_the_wheel_before_the_handler_runs(monkeyp
         assert not said.planner.queries and len(page.scrolled) == turns
         if turns:
             assert result.fields["summary"].code == "done.keptDown"
+        else:
+            assert result.fields["summary"].code == "done.interrupted"
         await session.handle(switch)
     finally:
         release.set()

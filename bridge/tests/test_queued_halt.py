@@ -148,7 +148,8 @@ async def test_handling_pause_for_a_different_task_keeps_the_current_task_runnin
 
 
 @pytest.mark.asyncio
-async def test_stop_with_the_missing_window_result_prevents_planner_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("request_text", ["scroll down", "keep scrolling"])
+async def test_stop_with_the_missing_window_result_prevents_planner_handoff(monkeypatch: pytest.MonkeyPatch, request_text: str) -> None:
     page = Browser()
     page.windows.clear()
     said = Conversation(monkeypatch, "darwin", Desktop(page))
@@ -163,7 +164,7 @@ async def test_stop_with_the_missing_window_result_prevents_planner_handoff(monk
 
     monkeypatch.setattr(said.desktop, "call", ending)
     try:
-        await session.handle(Command("start", {"task": "t", "text": "scroll down", "mode": "act"}))
+        await session.handle(Command("start", {"task": "t", "text": request_text, "mode": "act"}))
         await asyncio.wait_for(asyncio.shield(session._worker), timeout=2)
         assert not said.planner.queries and not page.scrolled
         await session.handle(halt)
