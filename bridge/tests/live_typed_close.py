@@ -38,7 +38,7 @@ def launch(app: str) -> None:
 async def confirm(trial: Told, app: str, words: str) -> None:
     await trial.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
     prompt = await _wait_for(trial._events, "confirm", "failed", "done", timeout=12)
-    assert prompt.type == "confirm" and app in prompt.fields["question"]
+    assert prompt.type == "confirm" and f"“{app}”" in prompt.fields["question"]
     await trial.session.handle(Command("answer", {"id": prompt.fields["id"], "allow": True}))
     result = await _wait_for(trial._events, "done", "failed", "incomplete", timeout=12)
     assert result.type == "done" and app.casefold() in result.fields["summary"].casefold()

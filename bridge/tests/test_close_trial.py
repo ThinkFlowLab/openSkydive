@@ -46,3 +46,17 @@ async def test_empty_list_proof_with_a_driver_notice(change: str) -> None:
         return answer
 
     assert await trial.empty(SimpleNamespace(call=call), "Notepad") == (change == "closed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", ["en", "zh"])
+async def test_similar_app_name_cannot_receive_confirmation(monkeypatch: pytest.MonkeyPatch, language: str) -> None:
+    desk = Desk(("one", "Notepad", 7, 3))
+    told = ready(monkeypatch, desk, "win32")
+    monkeypatch.setattr("openskydive_bridge.session.question_for", lambda title: "Close the window of “Notepad++”?")
+    try:
+        with pytest.raises(AssertionError):
+            await trial.confirm(told, "Notepad", trial.request("win32", language))
+        assert desk.closes == 0
+    finally:
+        await told.session.close()
