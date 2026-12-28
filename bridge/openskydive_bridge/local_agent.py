@@ -192,16 +192,20 @@ class MediaAgent(PreviewAgent):
         return self._request.result
 
 
-class ThemeAgent(PreviewAgent):
-    def __init__(self, dark: bool, chinese: bool, change: Appearance, epoch: Callable[[], int | None], preview: CommandPreview,
-                 confirm: Callable[[Message], Awaitable[bool]], after_dialog: Callable[[int], Awaitable[int]],
-                 hand_over: Callable[[str, OnEvent, Authorize], Awaitable[str]],
-                 steer: Callable[[str], bool] | None, hold_changed: Callable[[str, str], None] | None) -> None:
-        self._steer, self._tell_hold = steer, hold_changed
+@dataclass(frozen=True)
+class LocalAccess:
+    epoch: Callable[[], int | None]
+    hand_over: Callable[[str, OnEvent, Authorize], Awaitable[str]]
+    steer: Callable[[str], bool] | None
+    hold_changed: Callable[[str, str], None] | None
+
+
+class PermissionAgent(PreviewAgent):
+    def __init__(self, access: LocalAccess, preview: CommandPreview) -> None:
+        self._preview, self._epoch, self._hand_over = preview, access.epoch, access.hand_over
+        self._steer, self._tell_hold = access.steer, access.hold_changed
         self._initial: int | None = None
         self._handed_over = False
-        self._confirm, self._after_dialog, self._hand_over = confirm, after_dialog, hand_over
-        self._dark, self._chinese, self._change, self._epoch, self._preview = dark, chinese, change, epoch, preview
 
     def bind(self, epoch: int) -> None:
         self._initial = epoch
@@ -215,6 +219,21 @@ class ThemeAgent(PreviewAgent):
 
     def aloud(self, answer: str, failure: str) -> str:
         return answer if self._handed_over else super().aloud(answer, failure)
+
+    async def _denied(self, epoch: int, conversation_id: str, on_event: OnEvent, authorize: Authorize, note: Message) -> str:
+        if self._epoch() != epoch:
+            return Message("done.interrupted")
+        self._handed_over = True
+        summary = await self._hand_over(conversation_id, on_event, authorize)
+        return Message("done.and", summary=summary, note=note)
+
+
+class ThemeAgent(PermissionAgent):
+    def __init__(self, dark: bool, chinese: bool, change: Appearance, access: LocalAccess, preview: CommandPreview,
+                 confirm: Callable[[Message], Awaitable[bool]], after_dialog: Callable[[int], Awaitable[int]]) -> None:
+        super().__init__(access, preview)
+        self._confirm, self._after_dialog = confirm, after_dialog
+        self._dark, self._chinese, self._change = dark, chinese, change
 
     def _label(self, kind: str, on: str, off: str) -> Message:
         action = "darkOn" if self._dark else "darkOff"
@@ -241,11 +260,7 @@ class ThemeAgent(PreviewAgent):
                 raise mac.AccessDenied
             return await self._apply(title, on_event, epoch)
         except mac.AccessDenied:
-            if self._epoch() != epoch:
-                return Message("done.interrupted")
-            self._handed_over = True
-            summary = await self._hand_over(conversation_id, on_event, authorize)
-            return Message("done.and", summary=summary, note=Message("done.noThemeAccess"))
+            return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noThemeAccess"))
 
     async def _apply(self, title: Message, on_event: OnEvent, epoch: int) -> Message:
         on_event("acted", {})

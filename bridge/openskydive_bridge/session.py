@@ -50,7 +50,7 @@ from .computer_lock import LockScreen
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener, portable_name
-from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAgent, LockAgent, MediaAgent, SoundAgent, ThemeAgent
+from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAccess, LocalAgent, LockAgent, MediaAgent, PermissionAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said
 from .run_log import RunLog
 from .timer_agent import TimerAgent
@@ -591,14 +591,17 @@ class Session:
         if request is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        agent = ThemeAgent(*request, self._appearance, self._desktop_epoch, self._preview(),
-                           self._confirm_local, self._after_theme_dialog, partial(self._hand_over, command), getattr(self._agent, "steer", None),
-                           getattr(self._agent, "hold_changed", None))
+        agent = ThemeAgent(*request, self._appearance, self._local_access(command), self._preview(),
+                           self._confirm_local, self._after_theme_dialog)
         await self._run_local(command, agent)
         return True
 
-    def _bind_theme(self, agent: AgentPort) -> None:
-        if isinstance(agent, ThemeAgent):
+    def _local_access(self, command: Command) -> LocalAccess:
+        return LocalAccess(self._desktop_epoch, partial(self._hand_over, command), getattr(self._agent, "steer", None),
+                           getattr(self._agent, "hold_changed", None))
+
+    def _bind_permission(self, agent: AgentPort) -> None:
+        if isinstance(agent, PermissionAgent):
             agent.bind(self._desktop_start)
 
     async def _after_theme_dialog(self, epoch: int) -> int:
@@ -1840,7 +1843,7 @@ class Session:
             return  # saying so found the app gone: no worker, no model call
         self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step
         self._desktop_start = self._arbiter.epoch + privacy
-        self._bind_theme(agent)
+        self._bind_permission(agent)
         self._start_worker(agent, run, request, authorize)
 
     def _start_worker(self, agent: AgentPort, run: Run, request: str, authorize: Authorizer) -> None:
