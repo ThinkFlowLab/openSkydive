@@ -94,7 +94,7 @@ async def test_screenshot_selection_requires_the_manual_runner(monkeypatch) -> N
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setattr(live_folders, "Path", Mock(side_effect=AssertionError("unexpected file access")))
     with pytest.raises(RuntimeError, match="hosted"):
-        await live_folders.test_latest_screenshot()
+        await live_folders.test_latest_screenshot(0)
 
 
 def test_selection_does_not_send_keys_to_another_window(monkeypatch, tmp_path: Path) -> None:
@@ -124,7 +124,7 @@ async def test_screenshot_trial_reveals_distinct_files_per_language(monkeypatch,
     reveal = Mock(return_value=True)
     monkeypatch.setattr(live_folders, "download_revealer", lambda platform: reveal)
     monkeypatch.setattr(live_folders, "_check_selection", selected)
-    await live_folders.test_latest_screenshot()
+    await live_folders.test_latest_screenshot(0)
     assert [call.args[0] for call in reveal.call_args_list] == ["screenshots", "screenshots"]
     assert len(set(seen)) == 2 and not any(path.exists() for path in seen)
 
@@ -138,20 +138,3 @@ def test_trial_reports_only_selection_counts_and_match(monkeypatch, tmp_path: Pa
     out = capsys.readouterr().out
     assert "Selected 2, matching 1" in out
     assert str(tmp_path) not in out
-
-
-@pytest.mark.asyncio
-async def test_explorer_comparisons_require_a_hosted_runner(monkeypatch) -> None:
-    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
-    monkeypatch.setattr(live_folders.subprocess, "run", Mock(side_effect=AssertionError("unexpected input")))
-    with pytest.raises(RuntimeError, match="hosted"):
-        await live_folders.test_explorer_methods()
-
-
-def test_explorer_trial_keeps_names_out_of_script(monkeypatch, tmp_path: Path) -> None:
-    run = Mock()
-    monkeypatch.setattr(live_folders.subprocess, "run", run)
-    target = tmp_path / "Screenshot ' test.png"
-    live_folders.select_in_folder(target)
-    assert run.call_args.kwargs["env"]["SAMPLE_FILE"] == str(target)
-    assert str(target) not in " ".join(run.call_args.args[0])

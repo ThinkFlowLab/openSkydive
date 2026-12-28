@@ -128,3 +128,12 @@ def test_wait_for_explorer_to_replace_the_previous_selection(monkeypatch) -> Non
     monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 0.1, 0.2])))
     assert explorer_selection.show(app, IMAGE, lambda _: True)
     view.SelectItem.assert_called_once()
+
+
+def test_timed_out_verification_reports_item_counts_only(monkeypatch, capsys) -> None:
+    view = view_for(IMAGE)
+    view.Folder.Items.return_value.Count = 2
+    view.SelectedItems.return_value.Count = 0
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(return_value=4)))
+    assert not explorer_selection._confirmed(view, IMAGE, 2)
+    assert capsys.readouterr().err == "Selection timed out. Directory entries 2, selected 0.\n"

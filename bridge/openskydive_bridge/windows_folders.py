@@ -58,7 +58,7 @@ def select_screenshot(path: Path, allowed: Callable[[], bool]) -> bool:
         return False
     command = [sys.executable, "-I", str(Path(__file__).with_name("explorer_selection.py"))]
     with subprocess.Popen(command, env=dict(os.environ, OPENSKYDIVE_IMAGE=str(path)), stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as task:
+                          stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as task:
         deadline = threading.Timer(2.9, task.kill)
         deadline.start()
         try:

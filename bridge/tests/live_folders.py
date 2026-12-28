@@ -55,7 +55,6 @@ _EXPLORER = """
 $ErrorActionPreference = 'Stop'
 foreach ($window in (New-Object -ComObject Shell.Application).Windows()) {
     if ($window.FullName -like '*\\explorer.exe') {
-        [Console]::Error.WriteLine("Explorer folder: " + $window.Document.Folder.Self.Name + " items: " + $window.Document.Folder.Items().Count)
         foreach ($item in $window.Document.SelectedItems()) { $item.Path }
     }
 }
@@ -139,7 +138,8 @@ async def test_latest_download() -> None:
 
 
 @pytest.mark.asyncio
-async def test_latest_screenshot() -> None:
+@pytest.mark.parametrize("trial", range(6))
+async def test_latest_screenshot(trial: int) -> None:
     _require_hosted()
     if sys.platform == "win32":
         folder = windows_screenshots(0x8000)
@@ -148,5 +148,6 @@ async def test_latest_screenshot() -> None:
     else:
         folder = Path.home() / "Pictures" / "Screenshots"
     folder.mkdir(parents=True, exist_ok=True)
+    print("Trial", trial)
     for words in ("show my latest screenshot", "显示我最近的截图"):
         await verify_selection(folder, words, "Screenshot ", ".png")
