@@ -2,12 +2,15 @@
 
 import logging
 import subprocess
+import time
 from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
 _WINDOW_WITHIN_S = 1.0  # a hidden app or one on another Space needs a moment to show its window
-_CALL_TIMEOUT_S = 1.0
+_FIRST_SCRIPT_S = 8.0  # the first osascript after a login took up to 3.5 s to start on GitHub's Macs
+_AT_ONCE_S = 1.0
+_OPEN_S = 2.0
 
 # Launch Services sends a running app the event given here (misc/actv, activate). `open -a` sends "reopen", as a click
 # in the Dock does, and Chrome answers that with a New Tab window over its app-style windows (issue 1060).
@@ -39,32 +42,50 @@ function run(argv) {
 
 
 def bring_forward(path: str, wanted: Callable[[], bool]) -> None:
-    """Bring the running app with this bundle forward and show a window of it, which takes over a second if it shows none
-    yet: call it in a thread. Not ``wanted`` any longer, it opens nothing more, but the app may be in front by then."""
-    if _activated(path, _WINDOW_WITHIN_S) or not wanted():
+    """Bring the running app with this bundle forward and show a window of it, which can take seconds: call it in a
+    thread. Not ``wanted`` any longer, it does nothing more, but the app may be in front by then."""
+    if _activated(path, _WINDOW_WITHIN_S, _FIRST_SCRIPT_S, wanted) or not wanted():
         return
-    _open(path)
+    _open(path, _OPEN_S)
 
 
 def bring_back(path: str) -> None:
     """Bring an app that was in front there again, as it is: its minimized windows stay so. It never waits for a window,
     as the bridge hears no Pause or Stop during the call."""
-    if not _activated(path, 0.0):
-        _open(path)
+    if not _activated(path, 0.0, _AT_ONCE_S, lambda: True):
+        _open(path, _AT_ONCE_S)
 
 
-def _open(path: str) -> None:
-    subprocess.run(["/usr/bin/open", "-a", path], check=True, capture_output=True, timeout=_CALL_TIMEOUT_S)
+def _open(path: str, limit: float) -> None:
+    subprocess.run(["/usr/bin/open", "-a", path], check=True, capture_output=True, timeout=limit)
 
 
-def _activated(path: str, seconds: float) -> bool:
-    """Whether macOS activated the app and, unless ``seconds`` is 0, a window of it was in front within that time."""
+def _activated(path: str, window_within: float, limit: float, wanted: Callable[[], bool]) -> bool:
+    """Whether macOS activated the app and, unless ``window_within`` is 0, a window of it was in front within that time."""
     try:
-        said = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", _ACTIVATE, path, str(seconds)], check=True,
-                              capture_output=True, text=True, timeout=seconds + _CALL_TIMEOUT_S)
+        answer = _script_says([path, str(window_within)], limit, wanted)
     except (OSError, subprocess.SubprocessError) as error:
-        log.warning("Could not activate the app, so it is opened as from the Dock: %s", type(error).__name__)
+        log.warning("The app did not come forward by itself: %s", type(error).__name__)
         return False
-    if (answer := said.stdout.strip()) != "shown":
-        log.info("The app did not come forward by itself (%s): opened as from the Dock, it may open a new window", answer)
+    if answer != "shown":
+        log.info("The app did not come forward by itself: %s", answer)
     return answer == "shown"
+
+
+def _script_says(args: list[str], limit: float, wanted: Callable[[], bool]) -> str:
+    """The script's answer. It is ended when it is no longer wanted, so that it cannot bring the app forward later."""
+    command = ["/usr/bin/osascript", "-l", "JavaScript", "-e", _ACTIVATE, *args]
+    deadline = time.monotonic() + limit
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as script:
+        try:
+            while script.poll() is None:
+                if not wanted():
+                    return "no longer wanted"
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired("osascript", limit)
+                time.sleep(0.01)
+            if script.returncode != 0:
+                raise subprocess.CalledProcessError(script.returncode, "osascript")
+            return script.communicate()[0].strip()
+        finally:
+            script.kill()

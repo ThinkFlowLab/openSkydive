@@ -6,6 +6,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,48 +19,69 @@ PATH = "/System/Applications/Notes.app"
 NOTES = MacTarget("Notes", 4242, PATH, "com.apple.Notes")
 
 
+class Script:
+    """An ``osascript`` that is still running, has failed, or has answered."""
+
+    def __init__(self, returncode: int | None, said: str):
+        self.returncode, self._said, self.killed = returncode, said, False
+
+    def __enter__(self) -> "Script":
+        return self
+
+    def __exit__(self, *raised: object) -> None:
+        assert self.returncode is not None or self.killed, "waits for ever"
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def communicate(self) -> tuple[str, None]:
+        return self._said, None
+
+    def kill(self) -> None:
+        self.killed = True
+
+
 class Mac:
     """An app that answers a Dock click with a new window, as Chrome does while it has only app-style windows."""
 
-    def __init__(self, windows: list[str], script_error: Exception | None):
-        self.windows, self.script_error = windows, script_error
+    def __init__(self, windows: list[str], fault: str | None):
+        self.windows, self.fault = windows, fault
         self.in_front, self.reopened, self.refuses, self.waited = False, 0, False, 0.0
         self.brought: Callable[[], None] = lambda: None
-        self.activates = True
+        self.scripts: list[Script] = []
 
-    def run(self, command: list[str], **options: object) -> subprocess.CompletedProcess:
+    def popen(self, command: list[str], **options: object) -> Script:
+        assert command[0] == "/usr/bin/osascript" and command[-2] == PATH
+        assert options["stdout"] == subprocess.PIPE and options["stderr"] == subprocess.DEVNULL and options["text"]
+        script = self._script(float(command[-1]))
+        self.scripts.append(script)
+        return script
+
+    def _script(self, window_within: float) -> Script:
+        match self.fault:
+            case "missing":
+                raise FileNotFoundError("osascript")
+            case "slow":
+                return Script(None, "")
+            case "failed":
+                return Script(1, "")
+            case "refused":
+                return Script(0, "not activated\n")
+        self.in_front = True
+        self.brought()
+        if self.windows or not window_within:
+            return Script(0, "shown\n")
+        self.waited += window_within
+        return Script(0, "no window\n")
+
+    def run(self, command: list[str], **options: object) -> subprocess.CompletedProcess[bytes]:
+        assert command == ["/usr/bin/open", "-a", PATH]
         assert options["capture_output"] and options["timeout"]  # nothing reaches the bridge's stdout or waits for ever
-        match command[0]:
-            case "/usr/bin/osascript":
-                path, seconds = command[-2:]
-                assert path == PATH
-                if isinstance(self.script_error, subprocess.CalledProcessError):
-                    return self._ended(command, self.script_error.returncode, "", options)
-                if self.script_error is not None:
-                    raise self.script_error
-                if not self.activates:
-                    return self._ended(command, 0, "not activated\n", options)
-                self.in_front = True
-                self.brought()
-                if not self.windows:
-                    self.waited += float(seconds)
-                return self._ended(command, 0, "shown\n" if self.windows or not float(seconds) else "no window\n", options)
-            case "/usr/bin/open":
-                assert command[1:] == ["-a", PATH]
-                if self.refuses:
-                    return self._ended(command, 1, "", options)
-                self.in_front, self.reopened = True, self.reopened + 1
-                self.windows.append("New Tab")
-                return self._ended(command, 0, "", options)
-            case _:
-                raise AssertionError(command)
-
-    @staticmethod
-    def _ended(command: list[str], code: int, said: str, options: dict[str, object]) -> subprocess.CompletedProcess:
-        """As ``subprocess.run`` ends: bytes unless text is asked for, and an exit code raises only with ``check``."""
-        ended = subprocess.CompletedProcess(command, code, said if options.get("text") else said.encode())
-        if options.get("check"):
+        ended = subprocess.CompletedProcess(command, int(self.refuses), b"")
+        if options["check"]:
             ended.check_returncode()
+        self.in_front, self.reopened = True, self.reopened + 1
+        self.windows.append("New Tab")
         return ended
 
 
@@ -76,9 +98,9 @@ def switch(wanted: Callable[[], bool]) -> bool:
 
 
 @pytest.fixture
-def mac(monkeypatch) -> Callable[[list[str], Exception | None], Mac]:
-    def start(windows: list[str], script_error: Exception | None) -> Mac:
-        desk = Mac(windows, script_error)
+def mac(monkeypatch) -> Callable[[list[str], str | None], Mac]:
+    def start(windows: list[str], fault: str | None) -> Mac:
+        desk = Mac(windows, fault)
 
         def lsappinfo(*args: str) -> str:
             if args == ("list",):
@@ -89,6 +111,9 @@ def mac(monkeypatch) -> Callable[[list[str], Exception | None], Mac]:
         monkeypatch.setattr(app_switch, "lookup", lambda name: NOTES)
         monkeypatch.setattr(foreground.MacForeground, "front", lambda self: 4242 if desk.in_front else 99)
         monkeypatch.setattr(mac_activation.subprocess, "run", desk.run)
+        monkeypatch.setattr(mac_activation.subprocess, "Popen", desk.popen)
+        monkeypatch.setattr(mac_activation, "_FIRST_SCRIPT_S", 0.05)
+        monkeypatch.setattr(mac_activation, "_AT_ONCE_S", 0.05)
         return desk
 
     return start
@@ -120,26 +145,35 @@ def test_an_app_without_a_window_comes_back_at_once_and_without_a_new_one(mac) -
 
 
 @WAYS
-@pytest.mark.parametrize("error", [subprocess.TimeoutExpired("osascript", 2), subprocess.CalledProcessError(1, "osascript"),
-                                   OSError("no osascript")], ids=["slow", "failed", "missing"])
-def test_an_app_is_still_brought_forward_when_the_script_fails(mac, way, error, caplog) -> None:
-    desk = mac(["osd-demo export"], error)
-    assert way(lambda: True) and desk.in_front
-    assert type(error).__name__ in caplog.text  # the failure is told, as the fallback can open a window
-
-
-@WAYS
-def test_an_app_macos_does_not_activate_is_opened_and_the_log_says_so(mac, way, caplog) -> None:
+@pytest.mark.parametrize(("fault", "told"), [("slow", "TimeoutExpired"), ("failed", "CalledProcessError"),
+                                             ("missing", "FileNotFoundError"), ("refused", "not activated")])
+def test_an_app_the_script_does_not_bring_forward_is_opened_and_the_log_says_so(mac, way, fault, told, caplog) -> None:
     caplog.set_level("INFO")
-    desk = mac(["osd-demo export"], None)
-    desk.activates = False
-    assert way(lambda: True) and desk.reopened == 1
-    assert "not activated" in caplog.text
+    desk = mac(["osd-demo export"], fault)
+    assert way(lambda: True) and desk.in_front and desk.reopened == 1
+    assert told in caplog.text
+
+
+def test_a_slow_script_is_ended_at_its_limit(mac, monkeypatch) -> None:
+    desk = mac(["osd-demo export"], "slow")
+    clock = iter([0.0, mac_activation._AT_ONCE_S])
+    monkeypatch.setattr(mac_activation, "time", SimpleNamespace(monotonic=clock.__next__, sleep=lambda seconds: None))
+    assert bring_back(lambda: True)
+    assert desk.scripts[0].killed and desk.reopened == 1
+
+
+@pytest.mark.parametrize("way", [show, switch])
+def test_a_script_that_is_still_starting_when_the_task_stops_is_ended(mac, way, monkeypatch) -> None:
+    """The first one after a login takes seconds: it must not bring the app forward after the stop."""
+    monkeypatch.setattr(mac_activation, "_FIRST_SCRIPT_S", 60.0)
+    desk = mac(["osd-demo export"], "slow")
+    way(lambda: not desk.scripts)
+    assert desk.scripts[0].killed and desk.reopened == 0
 
 
 @pytest.mark.parametrize("way", [show, bring_back])
 def test_an_app_macos_refuses_to_open_is_not_in_front(mac, way) -> None:
-    desk = mac([], OSError("no osascript"))
+    desk = mac([], "missing")
     desk.refuses = True
     assert not way(lambda: True)
 
@@ -174,8 +208,9 @@ async def test_your_app_comes_back_when_the_task_is_paused_while_its_app_comes_f
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="osascript is macOS only")
 def test_the_real_script_runs_and_finds_no_window_of_an_app_that_is_not_running(tmp_path: Path, caplog) -> None:
+    caplog.set_level("INFO")
     bundle = tmp_path / "Not Running.app"
     (bundle / "Contents").mkdir(parents=True)
     (bundle / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "dev.openskydive.test.not-running"}))
-    assert not mac_activation._activated(str(bundle), 1.0)
-    assert not caplog.records  # the script ended without an error
+    assert not mac_activation._activated(str(bundle), 1.0, 10.0, lambda: True)
+    assert "itself: no window" in caplog.text  # the script's own answer
