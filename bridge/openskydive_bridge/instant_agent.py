@@ -348,12 +348,15 @@ class InstantAgent:
     def _desktop_for_the_step(self) -> Desktop | _WithRealKeys:
         return self._desktop if self._step.real_keys is None else _WithRealKeys(self._desktop, self._step.real_keys)
 
+    def _wheel_check(self) -> Callable[[], Awaitable[str | None]] | None:
+        if self._scroll:
+            return self._still_scrolling
+        return self._target_refused if _sideways(self._step) else None
+
     def _recheck(self, authorize: Authorize) -> Callable[[], Awaitable[str | None] | str | None] | WhenReady | None:
         """The last look at the target before the step is sent; for real keys, once the bar gave the keyboard back."""
-        if self._scroll:
-            return WhenReady(self._still_scrolling, getattr(authorize, "before_dispatch", None))
-        if _sideways(self._step):
-            return WhenReady(self._target_refused, getattr(authorize, "before_dispatch", None))
+        if check := self._wheel_check():
+            return WhenReady(check, getattr(authorize, "before_dispatch", None))
         if _turned_once(self._step) and self._focus is not None:
             return self._before_middle
         if self._step.real_keys is None:
