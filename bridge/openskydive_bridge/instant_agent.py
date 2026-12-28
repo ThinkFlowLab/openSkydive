@@ -516,6 +516,7 @@ class InstantAgent:
             authorize,
             known=None,
             risky=step.risky,
+            always_ask=step.always_ask,
             recheck_target=self._recheck(authorize),
             timings=step_timings,
             bridge_owned=step.skip_postwrite_observe,

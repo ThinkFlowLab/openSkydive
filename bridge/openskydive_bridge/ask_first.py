@@ -670,6 +670,12 @@ class AskFirst:
             self._said.append(words)
         self.begin()
 
+    def by_its_control(self) -> None:
+        """The user's words name a control by a number: what it does is told by the control alone, for each step."""
+        self._whole = False
+        self.ended()
+        self._task = None
+
     def without_model(self) -> None:
         """From here on nothing of the task is sent to the model, and what it is being asked is taken back."""
         self.judge = None

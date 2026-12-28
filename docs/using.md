@@ -399,6 +399,13 @@ Windows or Linux leaves them where they were. The numbers take no click and no k
 them. Screenshots leave them out on macOS and Windows. On Linux a screenshot shows them. Without a compositor, X11 cannot draw them. A window that openSkydive cannot read in full, a terminal,
 Private mode and an app shared alone hand the request to your model. Guide and Dry run draw nothing.
 
+While the numbers show, say `click 14` or `点击14` to press the control with that number, once. openSkydive reads the
+window again and presses only when the same control, with the same name, is still in the same place. Otherwise it says so,
+presses nothing and does not ask your model. In Safe mode a control whose name looks risky asks first, and the question
+has the name. A control without a name asks first in both modes, with a frame around it. For 10 seconds after the numbers
+went, openSkydive says that a number is gone, and presses nothing. After `hide numbers` it is a name again at once. A plain
+`14`, `press 14` and a number that was not shown keep the meaning they have without numbers.
+
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
 The local command asks before closing the app's only window. It checks the app and window again
 after confirmation. If the app asks whether to save changes, answer that question yourself.

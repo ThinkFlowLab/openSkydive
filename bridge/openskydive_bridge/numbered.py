@@ -3,7 +3,7 @@
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 
 from .controls import PRESSED, Control, controls, in_full, out_of_view
 
@@ -11,6 +11,8 @@ MOST = 99  # numbers of two digits; the controls after these have none
 READ_WITHIN_S = 1.5  # for the places of a window's controls, one after the other
 PLACES = "INSTANT_PLACES "
 _DETAILS = re.escape("Captured details (same observation):")  # the driver shows each page that is asked for
+SAME_PLACE = 2.0  # of the desktop's units, for a place that the system rounds
+_WINDOW = r"(?m)^\d+(?= )"
 _ROLES = "|".join(sorted((re.escape(role) for roles in PRESSED.values() for role in roles), key=len, reverse=True))
 _NUMBERS = rf"(?im)^\d+(?= )|(?<![^\s|:])\d+(?= (?:[\[(][ x*-][\])] )?(?:{_ROLES})(?! \([^)]*disabled)(?: |$))"
 _BOUNDS = r'(?m)^\s*"geometry\.bounds": (\{.*\})$'
@@ -30,15 +32,24 @@ class Box:
         x, y = other.x + other.w / 2, other.y + other.h / 2
         return self.x <= x < self.x + self.w and self.y <= y < self.y + self.h
 
+    def near(self, other: "Box") -> bool:
+        return all(abs(mine - its) <= SAME_PLACE for mine, its in zip(astuple(self), astuple(other)))
+
 
 @dataclass(frozen=True)
 class Numbered:
     control: Control
     box: Box
 
+    def is_still(self, now: "Numbered") -> bool:
+        """Whether this is the same control with the same name in the same place."""
+        before, after = self.control, now.control
+        return (before.number, before.kind, before.name) == (after.number, after.kind, after.name) and self.box.near(now.box)
 
-def look_lines(app: str, window: str) -> list[str]:
-    """Code that reads the window and prints where it and its controls are."""
+
+def look_lines(app: str, window: str, only: int | None) -> list[str]:
+    """Code that reads the window and prints where it and its controls are, or where it and one of them are."""
+    asked = f"re.findall({_NUMBERS!r}, seen.text)" if only is None else f"[*re.findall({_WINDOW!r}, seen.text)[:1], {only}]"
     return [
         "import json",
         "import re",
@@ -46,7 +57,7 @@ def look_lines(app: str, window: str) -> list[str]:
         f"seen = {app}.read(view='tree', window={window}, full=True)",
         "places, unread = [], 0",
         f"until = time.perf_counter() + {READ_WITHIN_S}",
-        f"for number in sorted(set(map(int, re.findall({_NUMBERS!r}, seen.text)))):",
+        f"for number in sorted(set(map(int, {asked}))):",
         "    if time.perf_counter() > until:",
         "        unread += 1",
         "        continue",

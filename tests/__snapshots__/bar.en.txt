@@ -6923,10 +6923,17 @@ data-chip: Expand · K1
 + title: Show numbers on the controls
 + Show numbers on the controls
 
-## step.switchApp
+## step.unnamedControl
 (as before, but)
 - title: Show numbers on the controls
 - Show numbers on the controls
++ title: control E1, which has no name
++ control E1, which has no name
+
+## step.switchApp
+(as before, but)
+- title: control E1, which has no name
+- control E1, which has no name
 + title: Switch to “E1”
 + Switch to “E1”
 
@@ -7130,21 +7137,26 @@ data-chip: Collapse · K1
 ## done.numbersShown
 (as before, but)
 - “E1” is greyed out in the menu now. Nothing was chosen.
-+ The controls have numbers up to E1. Esc takes the numbers away.
++ The controls have numbers up to E1. Say or type “click” and a number to press one. Esc takes the numbers away.
 
 ## done.someNumbersShown
 (as before, but)
-- The controls have numbers up to E1. Esc takes the numbers away.
-+ The first E1 controls have a number, and E1 more have none. Esc takes the numbers away.
+- The controls have numbers up to E1. Say or type “click” and a number to press one. Esc takes the numbers away.
++ The first E1 controls have a number, and E1 more have none. Say or type “click” and a number to press one. Esc takes the numbers away.
 
 ## done.numbersHidden
 (as before, but)
-- The first E1 controls have a number, and E1 more have none. Esc takes the numbers away.
+- The first E1 controls have a number, and E1 more have none. Say or type “click” and a number to press one. Esc takes the numbers away.
 + There are no numbers on the screen.
+
+## done.numberGone
+(as before, but)
+- There are no numbers on the screen.
++ Not run: the control with number E1 is no longer there, or cannot be pressed now. Say “show numbers” again.
 
 ## done.controlChanged
 (as before, but)
-- There are no numbers on the screen.
+- Not run: the control with number E1 is no longer there, or cannot be pressed now. Say “show numbers” again.
 + Not run: “E1” changed before it was pressed.
 
 ## done.ticked

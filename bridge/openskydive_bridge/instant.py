@@ -318,6 +318,7 @@ class InstantStep:
     cjk: bool = False
     risky: bool = False
     harmless: bool = False  # its name alone says that it can lose nothing
+    always_ask: bool = False  # in Normal mode too
     skip_postwrite_observe: bool = False
     bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
     turn: Turn | None = None  # this step only looks at the window, and the wheel turns next

@@ -41,7 +41,7 @@ from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen, weather, window_place
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
-from .numbers_agent import agent_for, asked
+from .numbers_agent import PressNumber, PressNumberAgent, agent_for, asked, gone_number, number_gone
 from .numbers_board import Desk, NumbersBoard
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands import brightness, timers
@@ -518,7 +518,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._video, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._full_screen, self._window_size, self._window_pair, self._switch_app, self._typed_close, self._numbers_hidden):
+        for attempt in (self._shown_numbers_hidden, self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._video, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._full_screen, self._window_size, self._window_pair, self._switch_app, self._typed_close, self._numbers_hidden, self._number_just_gone):
             if await attempt(command):
                 return True
         return self._instant and await self._in_the_window(command, partial(self._hand_over, command))
@@ -528,7 +528,7 @@ class Session:
         started_at = time.perf_counter()
         planned = await self._instant_step(command)
         if planned is None:
-            return False
+            return await self._number_gone(command)
         step, lookup_ms, build_ms = planned
         await self._run_instant(command, step, hand_over, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
         return True
@@ -798,8 +798,30 @@ class Session:
         if self._numbers is not None:
             self._numbers.hide()
 
+    def _hide_numbers_before(self, agent: AgentPort) -> None:
+        if not isinstance(agent, PressNumberAgent):
+            self._hide_numbers()
+
     def _numbers_intent(self, command: Command) -> instant_mod.Intent | None:
         return None if self._numbers is None else asked(command.text, self._numbers)
+
+    async def _number_gone(self, command: Command) -> bool:
+        """A number on screen means nothing to the model, also when the window it is on cannot be read."""
+        intent = self._numbers_intent(command)
+        if intent is None or not isinstance(intent.command, PressNumber):
+            return False
+        await self._say_number_gone(command, intent.command.number)
+        return True
+
+    async def _number_just_gone(self, command: Command) -> bool:
+        number = gone_number(command.text, self._numbers) if self._numbers is not None else None
+        if number is None:
+            return False
+        await self._say_number_gone(command, number)
+        return True
+
+    async def _say_number_gone(self, command: Command, number: int) -> None:
+        await self._say_locally(command, number_gone(number, instant_mod.answer_in_chinese(command.text, _language_name(command))))
 
     async def _say_locally(self, command: Command, said: Message) -> None:
         async def deliver() -> Message:
@@ -808,11 +830,15 @@ class Session:
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, LocalAgent(deliver))
 
+    async def _shown_numbers_hidden(self, command: Command) -> bool:
+        """Comes before the apps: Apple has one called Numbers, which is meant only while no number shows."""
+        return self._numbers is not None and self._numbers.shown is not None and await self._numbers_hidden(command)
+
     async def _numbers_hidden(self, command: Command) -> bool:
         if self._numbers is None or not instant_mod.hides_numbers(command.text):
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        self._numbers.hide()
+        self._numbers.dismiss()
         said = Message("done.numbersHidden")
         await self._say_locally(command, said.worded("屏幕上没有编号。") if chinese else said)
         return True
@@ -2070,7 +2096,7 @@ class Session:
                      save: TextEditSave | None = None) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         privacy = self._privacy_changes
-        self._hide_numbers()
+        self._hide_numbers_before(agent)
         await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
         spoken, request = _voice_and_task_text(agent, request, asked_for)

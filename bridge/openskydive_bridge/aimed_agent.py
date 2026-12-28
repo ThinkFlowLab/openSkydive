@@ -58,7 +58,7 @@ class AimedAgent(InstantAgent):
         except AgentFailed as error:  # in the driver's words, which are for a model
             if self._control is None:
                 raise
-            raise AgentFailed(Message("failed.pressUnsure", name=self._control.name)) from error
+            raise AgentFailed(Message("failed.pressUnsure", name=self._called(False))) from error
         authorize.outcome = None  # it checks what a model says it did; this looked at the control itself
         return said
 
@@ -103,9 +103,13 @@ class AimedAgent(InstantAgent):
             return super()._aborted(code, step)
         return self._worded("done.menuOff", "菜单中的“{name}”现在不可用，没有选择任何菜单项。", step.cjk)
 
+    def _called(self, zh: bool) -> str:
+        return self._control.name
+
     def _worded(self, code: str, chinese: str, zh: bool) -> Message:
-        message = Message(code, name=self._control.name)
-        return message.worded(chinese.format(name=self._control.name)) if zh else message
+        name = self._called(zh)
+        message = Message(code, name=name)
+        return message.worded(chinese.format(name=name)) if zh else message
 
     def _click(self, step: InstantStep, command: Aimed, control: Control) -> InstantStep:
         title = self._worded(f"step.{command.step}", command.step_zh, step.cjk)
@@ -134,10 +138,10 @@ class AimedAgent(InstantAgent):
             return why
         seen, now, read_from, words = await self._match()
         if read_from is None or (read_from[0], seen.partition("\n")[0]) != self._window or words != self._words:
-            return Message("done.controlChanged", name=self._control.name)
+            return Message("done.controlChanged", name=self._called(False))
         target = self._step.target
         if now != self._control or await self._authorize.is_command_line(target.app, target.program or target.app):
-            return Message("done.controlChanged", name=self._control.name)
+            return Message("done.controlChanged", name=self._called(False))
         return await self._still_in_front()
 
     async def _match(self) -> tuple[str, Control | None, re.Match[str] | None, list[str]]:

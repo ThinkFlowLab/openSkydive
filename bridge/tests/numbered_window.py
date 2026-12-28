@@ -64,9 +64,11 @@ class Bar:
     """The app's side: it draws every number, but for those in ``unseen``, or none when it cannot."""
 
     def __init__(self, desktop: Shop, *, scope: Scope | None = None, front=lambda: FRONT, place=lambda window: AT, wheel=None,
-                 bar_in_front=None, draws: bool = True, unseen: frozenset[int] = frozenset(), confirm_all: bool = False, instant: bool = True) -> None:
+                 bar_in_front=None, draws: bool = True, unseen: frozenset[int] = frozenset(), confirm_all: bool = False, instant: bool = True, confirm: bool = True, judge=None) -> None:
         self.desktop, self.planner, self.events = desktop, RecordingPlanner(), []
-        self.session = Session(self.planner, lambda _: None, confirm=True, confirm_all=confirm_all, driving=Driving(desktop, lambda _: None),
+        if judge is not None:
+            self.planner.judge = judge
+        self.session = Session(self.planner, lambda _: None, confirm=confirm, confirm_all=confirm_all, driving=Driving(desktop, lambda _: None),
                                scope=scope or EveryApp(), instant=instant, instant_target=front, bar_in_front=bar_in_front)
         self.session.use_numbers(place, wheel)
         self._draws, self._unseen = draws, unseen

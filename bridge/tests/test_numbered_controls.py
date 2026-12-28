@@ -23,7 +23,7 @@ from tests.test_press_by_name import FRONT, TREES, tree
 LINES = ("4 button Save", "5 button Save", "6 button", "7 text Hello", "8 text field Name", "9 link More")
 BOXES = {4: (110, 120, 80, 24), 5: (210, 120, 80, 24), 6: (310, 120, 24, 24), 7: (110, 160, 80, 24), 8: (110, 200, 80, 24), 9: (110, 240, 80, 24)}
 NO_PLACES = 'INSTANT_PLACES {"places": [], "unread": 0}'
-SHOWN = "The controls have numbers up to 4. Esc takes the numbers away."
+SHOWN = "The controls have numbers up to 4. Say or type “click” and a number to press one. Esc takes the numbers away."
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +46,7 @@ async def _until(there) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("words, said", (
     ("show numbers", SHOWN), ("Please show me the numbers.", SHOWN), ("Show the numbers", SHOWN),
-    ("显示数字", "控件上已显示编号，最大为 4。按 Esc 可隐藏编号。"), ("请显示编号。", "控件上已显示编号，最大为 4。按 Esc 可隐藏编号。"),
+    ("显示数字", "控件上已显示编号，最大为 4。说或输入“点击”加编号即可按下；按 Esc 可隐藏编号。"), ("请显示编号。", "控件上已显示编号，最大为 4。说或输入“点击”加编号即可按下；按 Esc 可隐藏编号。"),
 ))
 async def test_every_control_that_can_be_pressed_has_a_number_at_its_place(words, said):
     bar = Bar(Window(*LINES, boxes=BOXES))
@@ -344,7 +344,7 @@ def test_a_slow_driver_is_asked_for_a_while_only(monkeypatch):
 
     monkeypatch.setattr("time.perf_counter", lambda: now[0])
     app = SimpleNamespace(read=lambda **options: SimpleNamespace(text=tree(*(f"{number} button B" for number in range(4, 9))), read_details=read_details))
-    exec("\n".join(look_lines("app", "0")), {"app": app, "ComputerUseError": LookupError, "print": printed.append})
+    exec("\n".join(look_lines("app", "0", None)), {"app": app, "ComputerUseError": LookupError, "print": printed.append})
     assert asked == [0, 4, 5] and json.loads(printed[-1].removeprefix("INSTANT_PLACES ")) == {"places": [], "unread": 3}
 
 
@@ -381,7 +381,7 @@ def test_the_places_of_a_real_browser_are_asked_for_by_the_controls_it_shows(sys
             return Seen()
 
     printed: list[str] = []
-    exec("\n".join(look_lines("app", "0")), {"app": App(), "ComputerUseError": LookupError, "print": printed.append})
+    exec("\n".join(look_lines("app", "0", None)), {"app": App(), "ComputerUseError": LookupError, "print": printed.append})
     wanted = {control.number for control in number_controls(shown) if control.enabled}
     assert 0 in asked and wanted <= set(asked) and printed == [NO_PLACES] and asked == sorted(set(asked))
 
