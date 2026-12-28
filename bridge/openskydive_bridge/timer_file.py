@@ -1,0 +1,173 @@
+"""Local schedules shared with the desktop alarm window."""
+
+import os
+import tempfile
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Literal, Self
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from .commands.timers import Request
+from .voice_models import _hold
+
+CAPACITY = 20
+MAX_BYTES = 65536
+SNOOZE_SECONDS = 540
+STAMP = "%Y-%m-%dT%H:%M"
+Allowed = Callable[[], bool]
+
+
+class Unreadable(Exception):
+    """The schedule cannot be changed without risking existing entries."""
+
+
+class Entry(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid", hide_input_in_errors=True)
+    id: str = Field(min_length=1, max_length=64)
+    kind: Literal["timer", "alarm", "reminder"]
+    due: int | None = Field(default=None, ge=0, le=253402300799)
+    at: str | None = None
+    text: str = Field(default="", max_length=160, repr=False)
+
+    @model_validator(mode="after")
+    def valid_time(self) -> Self:
+        if (self.due is None) == (self.at is None):
+            raise ValueError("one time required")
+        if self.at is not None and datetime.strptime(self.at, STAMP).strftime(STAMP) != self.at:
+            raise ValueError("invalid wall time")
+        return self
+
+    def remaining(self, now: datetime) -> int:
+        if self.due is not None:
+            return self.due - int(now.timestamp())
+        assert self.at is not None
+        return int(datetime.strptime(self.at, STAMP).timestamp() - now.timestamp())
+
+
+class Schedule(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+    version: Literal[1]
+    timers: list[Entry] = Field(max_length=CAPACITY)
+
+    @model_validator(mode="after")
+    def unique(self) -> Self:
+        if len({item.id for item in self.timers}) != len(self.timers):
+            raise ValueError("duplicate timer ID")
+        return self
+
+
+class Result(BaseModel):
+    status: Literal["ok", "missing", "ambiguous", "full", "not_ringing"]
+    count: int
+    seconds: int | None = None
+
+
+def load(path: Path) -> Schedule:
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_BYTES + 1)
+    except FileNotFoundError:
+        return Schedule(version=1, timers=[])
+    if len(raw) > MAX_BYTES:
+        raise Unreadable("schedule exceeds size limit")
+    try:
+        return Schedule.model_validate_json(raw)
+    except ValidationError:
+        raise Unreadable("unrecognized schedule") from None
+
+
+def _check(allowed: Allowed) -> None:
+    if not allowed():
+        raise InterruptedError("timer operation stopped")
+
+
+@contextmanager
+def _locked(path: Path, allowed: Allowed) -> Iterator[None]:
+    deadline = time.monotonic() + 2
+    with path.with_suffix(".lock").open("a+b") as lock:
+        while True:
+            _check(allowed)
+            try:
+                release = _hold(lock)
+                break
+            except (BlockingIOError, PermissionError):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("timer schedule busy") from None
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            release()
+
+
+def _save(path: Path, schedule: Schedule, allowed: Allowed) -> None:
+    _check(allowed)
+    if not schedule.timers:
+        path.unlink()
+        return
+    file = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    staged = Path(file.name)
+    try:
+        with file:
+            file.write(schedule.model_dump_json(exclude_none=True).encode())
+            file.flush()
+            os.fsync(file.fileno())
+        _check(allowed)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _new(request: Request, now: datetime) -> Entry:
+    key = uuid4().hex
+    if request.kind == "alarm":
+        assert request.at is not None
+        at = datetime.combine(now.date(), request.at)
+        if at <= now:
+            at += timedelta(days=1)
+        return Entry(id=key, kind="alarm", at=at.strftime(STAMP))
+    assert request.seconds is not None and request.kind in ("timer", "reminder")
+    return Entry(id=key, kind=request.kind, due=int(now.timestamp()) + request.seconds, text=request.text)
+
+
+def _existing(items: list[Entry], request: Request, now: datetime) -> Result:
+    wanted = "alarm" if request.kind == "snooze" else "timer"
+    matches = [item for item in items if item.kind == wanted]
+    if len(matches) != 1:
+        return Result(status="ambiguous" if matches else "missing", count=len(items))
+    item = matches[0]
+    if request.kind == "remaining":
+        return Result(status="ok", count=len(items), seconds=max(0, item.remaining(now)))
+    if request.kind == "stop":
+        items.remove(item)
+    elif item.remaining(now) > 0:
+        return Result(status="not_ringing", count=len(items))
+    else:
+        items[items.index(item)] = item.model_copy(update={"due": int(now.timestamp()) + SNOOZE_SECONDS, "at": None})
+    return Result(status="ok", count=len(items))
+
+
+def _apply(items: list[Entry], request: Request, now: datetime) -> Result:
+    if request.kind in ("remaining", "stop", "snooze"):
+        return _existing(items, request, now)
+    if request.kind == "list":
+        return Result(status="ok", count=len(items))
+    if len(items) >= CAPACITY:
+        return Result(status="full", count=len(items))
+    items.append(_new(request, now))
+    return Result(status="ok", count=len(items))
+
+
+def execute(path: Path, request: Request, now: datetime, allowed: Allowed) -> Result:
+    _check(allowed)
+    with _locked(path, allowed):
+        schedule = load(path)
+        outcome = _apply(schedule.timers, request, now)
+        if outcome.status == "ok" and request.kind not in ("list", "remaining"):
+            _save(path, schedule, allowed)
+        return outcome
