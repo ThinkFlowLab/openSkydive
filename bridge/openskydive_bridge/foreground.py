@@ -550,7 +550,10 @@ class WindowsShow:
                 if not u.IsWindowVisible(window) or u.GetWindow(window, GW_OWNER):
                     return True
                 if apps:
-                    found.append((window, "", self._program(window)))
+                    program = self._program(window)
+                    if not program:
+                        return False
+                    found.append((window, "", program))
                     return True
                 length = u.GetWindowTextLengthW(window)
                 if length <= 0:

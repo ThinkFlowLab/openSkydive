@@ -305,3 +305,32 @@ def test_real_window_enumerator_finds_browser_under_command_bar(monkeypatch: pyt
     monkeypatch.setattr(foreground.WindowsShow, "_program", lambda self, hwnd: instant.OWN_PROGRAM if hwnd == 1 else "chrome")
     read = instant._win_target_reader()
     assert read and read() == instant.Target("Google Chrome", window=42, title="Docs", program="chrome")
+
+
+@pytest.mark.parametrize("failure", ["open", "query"])
+@pytest.mark.parametrize("same_pid", [True, False])
+def test_unidentified_window_prevents_named_activation(desktop: Desktop, monkeypatch: pytest.MonkeyPatch, failure: str, same_pid: bool) -> None:
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
+    if same_pid:
+        desktop.pids[33] = desktop.pids[21]
+    api = Mock()
+    api.GetWindowThreadProcessId.side_effect = desktop.GetWindowThreadProcessId
+    api.EnumWindows.side_effect = lambda visit, data: visit(21, data) and visit(33, data)
+    api.IsWindowVisible.return_value = True
+    api.GetWindow.return_value = 0
+    api.GetWindowTextLengthW.return_value = 5
+    api.GetWindowTextW.side_effect = lambda hwnd, buf, size: setattr(buf, "value", "Notes")
+    kernel = Mock()
+    kernel.OpenProcess.side_effect = [1, 0 if failure == "open" else 2] * 2
+
+    def query(process: int, flags: int, path: ctypes.Array, size: object) -> bool:
+        if process == 2:
+            return False
+        path.value = "Notes.exe"
+        return True
+
+    kernel.QueryFullProcessImageNameW.side_effect = query
+    view = foreground.WindowsShow(api, kernel, names_of=lambda hwnd: ())
+    assert view.named_window("Notes") is None
+    assert view._windows() == [(21, "Notes", "Notes"), (33, "Notes", "")]
+    assert not desktop.calls
