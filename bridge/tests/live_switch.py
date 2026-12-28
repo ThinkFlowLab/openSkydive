@@ -17,6 +17,11 @@ from tests.test_local_answers import Told
 PLATFORM = sys.platform
 
 
+def prepared(front: int | None) -> bool:
+    editor = lookup("TextEdit")
+    return editor is not None and front == editor.pid and lookup("Finder") is not None
+
+
 @pytest.mark.asyncio
 async def test_switch_between_apps() -> None:
     if PLATFORM != "darwin" or not hosted(os.environ):
@@ -27,7 +32,7 @@ async def test_switch_between_apps() -> None:
         subprocess.run(["/usr/bin/open", "-a", "Finder", folder], check=True, timeout=5)
         subprocess.run(["/usr/bin/open", "-a", "TextEdit", str(note)], check=True, timeout=5)
         front = MacForeground()
-        assert settled(lambda: (editor := lookup("TextEdit")) is not None and front.front() == editor.pid)
+        assert settled(lambda: prepared(front.front()))
         for words, app in (("switch to Finder", "Finder"), ("切换到TextEdit", "TextEdit")):
             target = lookup(app)
             assert target is not None and front.front() != target.pid
