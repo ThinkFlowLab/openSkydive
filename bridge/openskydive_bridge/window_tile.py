@@ -70,17 +70,18 @@ def workspaces(user: ctypes.CDLL) -> Layout:
     return tuple(sorted(areas))
 
 
-def place(user: ctypes.CDLL, handle: int, box: Box) -> bool:
+def place(user: ctypes.CDLL, handle: int, box: Box) -> None:
     """Put the visible frame at ``box``."""
     rect = wintypes.RECT()
     if not user.GetWindowRect(handle, ctypes.byref(rect)):
         raise OSError("Cannot locate the window")
-    x, y, right, bottom = (edge + outer - seen for edge, outer, seen in zip(box, _box(rect), bounds(handle), strict=True))
-    return bool(user.SetWindowPos(handle, None, x, y, right - x, bottom - y, _SW_FLAGS))
+    x, y, right, bottom = (edge + outer - seen for edge, outer, seen in zip(box, _box(rect), bounds(handle)))
+    if not user.SetWindowPos(handle, None, x, y, right - x, bottom - y, _SW_FLAGS):
+        raise OSError("Cannot move the window")
 
 
 def _near(box: Box, target: Box) -> bool:
-    return all(abs(edge - wanted) <= _SLACK for edge, wanted in zip(box, target, strict=True))
+    return all(abs(edge - wanted) <= _SLACK for edge, wanted in zip(box, target))
 
 
 def _holds_middle(area: Box, box: Box) -> bool:
@@ -91,8 +92,8 @@ def _holds_middle(area: Box, box: Box) -> bool:
 def _across(area: Box, other: Box, box: Box) -> Box:
     """The same share of the other work area."""
     def edge(index: int) -> int:
-        start, end = index % 2, index % 2 + 2
-        return other[start] + (box[index] - area[start]) * (other[end] - other[start]) // (area[end] - area[start])
+        (start, end), (new_start, new_end) = area[index % 2::2], other[index % 2::2]
+        return new_start + (box[index] - start) * (new_end - new_start) // (end - start)
 
     return edge(0), edge(1), edge(2), edge(3)
 
@@ -166,8 +167,7 @@ class Moves:
     def _arrives(self, handle: int, target: Box, allowed: Callable[[], bool]) -> bool:
         """A screen with other scaling makes the app resize itself once it is there, so it may need a second request."""
         asked_at = last = bounds(handle)
-        if not place(self._user, handle, target):
-            return False
+        place(self._user, handle, target)
 
         def look() -> bool:
             nonlocal asked_at, last
@@ -182,18 +182,22 @@ class Moves:
 
         return settled(look)
 
+    def _request(self, before: Position, target: Box, undo: bool, allowed: Callable[[], bool]) -> Position | None:
+        """Where the window is afterwards, or None when it did not get to ``target``."""
+        with physical_pixels(self._user):
+            if not allowed() or not self._current(before, target, undo) or not allowed():
+                return None
+            self._undo = None
+            after = self._read() if self._arrives(before.handle, target, allowed) else None
+        same = after and (after.active, after.layout) == (before.active, before.layout) and _near(after.box, target)
+        return after if same else None
+
     def _move(self, before: Position, target: Box, undo: bool, allowed: Callable[[], bool]) -> bool:
         with self._lock:
             try:
-                with physical_pixels(self._user):
-                    if not allowed() or not self._current(before, target, undo) or not allowed():
-                        return False
-                    self._undo = None
-                    arrived = self._arrives(before.handle, target, allowed) and self._read()
+                after = self._request(before, target, undo, allowed)
             except OSError:
                 return False
-            if not arrived or (arrived.active, arrived.layout) != (before.active, before.layout) or not _near(arrived.box, target):
-                return False
-            if not undo:
-                self._undo = arrived, before.box
-            return True
+            if after and not undo:
+                self._undo = after, before.box
+            return after is not None

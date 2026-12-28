@@ -115,7 +115,7 @@ def test_the_screen_is_the_one_with_the_middle_of_the_window(desk: Desk, start: 
 
 @pytest.mark.parametrize("middle,wanted", [((0, 0), (0, 0, 650, 800)), ((-1, 25), LEFT), ((-1601, 25), LEFT),
                                            ((1299, 799), (0, 0, 650, 800)), ((1300, 9), None), ((9, 800), None),
-                                           ((-1602, 25), None), ((-1601, 24), None)])
+                                           ((-1602, 25), None), ((-1601, 24), None), ((9, 55), (0, 0, 650, 800))])
 def test_the_edges_of_a_screen(desk: Desk, middle: tuple[int, int], wanted: window_tile.Box | None) -> None:
     x, y = middle
     desk.box = x - 100, y - 50, x + 100, y + 50
@@ -175,10 +175,10 @@ def test_an_undo_is_for_the_move_it_was_asked_after(desk: Desk) -> None:
     move = window_size.for_user(desk)
     assert move("left")(lambda: True)
     first = move("back")
-    assert first(lambda: True)
+    assert move("right")(lambda: True)
     assert move("left")(lambda: True)
-    desk.box = OLD
     assert not first(lambda: True)
+    assert desk.box == LEFT
 
 
 @pytest.mark.parametrize("areas", [(), (AREA,), (AREA, SECOND, (2200, 0, 3300, 880)), (AREA, AREA)])
