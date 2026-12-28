@@ -530,7 +530,7 @@
     "scheduleTimer": "Timer set.",
     "scheduleReminder": "Reminder set.",
     "scheduleAlarm": "Alarm set.",
-    "scheduleDetails": "Timers {timers}.\nAlarms {alarms}.\nReminders {reminders}.",
+    "scheduleDetails": "Scheduled items {count}.\nTimers {timers}.\nAlarms {alarms}.\nReminders {reminders}.",
     "scheduleList": "You have {count} scheduled items.",
     "scheduleRemaining": "Time left in seconds is {seconds}.",
     "scheduleStop": "Timer stopped.",

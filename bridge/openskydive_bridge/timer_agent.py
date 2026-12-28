@@ -23,7 +23,7 @@ _CHINESE = {
     "done.scheduleTimer": "已设置计时器。",
     "done.scheduleReminder": "已设置提醒。",
     "done.scheduleAlarm": "已设置闹钟。",
-    "done.scheduleDetails": "计时器 {timers}。\n闹钟 {alarms}。\n提醒 {reminders}。",
+    "done.scheduleDetails": "共 {count} 项。\n计时器 {timers}。\n闹钟 {alarms}。\n提醒 {reminders}。",
     "done.scheduleList": "共有 {count} 项计时、闹钟或提醒。",
     "done.scheduleRemaining": "还剩 {seconds} 秒。",
     "done.scheduleStop": "计时器已停止。",
@@ -85,7 +85,7 @@ class TimerAgent(PreviewAgent):
             def group(name: str) -> str:
                 return ", ".join(row.local for row in result.deadlines if row.kind == name) or "0"
 
-            return self._label("done", "details", timers=group("timer"), alarms=group("alarm"), reminders=group("reminder"))
+            return self._label("done", "details", count=result.count, timers=group("timer"), alarms=group("alarm"), reminders=group("reminder"))
         if kind == "list":
             return self._label("done", "list", count=result.count)
         return self._label("done", kind)

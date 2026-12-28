@@ -1436,7 +1436,7 @@
       "scheduleTimer": "已设置计时器。",
       "scheduleReminder": "已设置提醒。",
       "scheduleAlarm": "已设置闹钟。",
-      "scheduleDetails": "计时器 {timers}。\n闹钟 {alarms}。\n提醒 {reminders}。",
+      "scheduleDetails": "共 {count} 项。\n计时器 {timers}。\n闹钟 {alarms}。\n提醒 {reminders}。",
       "scheduleList": "共有 {count} 项计时、闹钟或提醒。",
       "scheduleRemaining": "还剩 {seconds} 秒。",
       "scheduleStop": "计时器已停止。",

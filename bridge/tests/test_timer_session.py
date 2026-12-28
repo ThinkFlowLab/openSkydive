@@ -302,8 +302,8 @@ async def test_list_shows_each_local_deadline_without_reminder_text(tmp_path: Pa
     trial.session.use_timers(path)
     await trial.says(words)
     answer = trial.said[0]
-    assert len(answer.splitlines()) == 3
-    for line, label in zip(answer.splitlines(), labels, strict=True):
+    assert len(answer.splitlines()) == 4 and "3" in answer.splitlines()[0]
+    for line, label in zip(answer.splitlines()[1:], labels, strict=True):
         assert line.startswith(label)
     for stamp in (1798304400, 1798305600):
         assert datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S") in answer
@@ -321,7 +321,7 @@ async def test_list_keeps_multiple_timers_in_one_group(tmp_path: Path) -> None:
     entries = timer_file.load(path).timers
     times = [datetime.fromtimestamp(row.due).strftime("%Y-%m-%d %H:%M:%S") for row in entries if row.due is not None]
     assert len(times) == 2
-    assert trial.said[-1] == f"Timers {times[0]}, {times[1]}.\nAlarms 0.\nReminders 0."
+    assert trial.said[-1] == f"Scheduled items 2.\nTimers {times[0]}, {times[1]}.\nAlarms 0.\nReminders 0."
     assert not trial.planner.queries
 
 
@@ -332,3 +332,10 @@ async def test_schedule_details_stay_out_of_follow_up_recaps(words: str) -> None
     await _said(trial.session, trial._events, "follow_up", "describe it", previous_request=words, previous_summary=summary)
     assert len(trial.planner.queries) == 1 and summary not in trial.planner.queries[0]
     await trial.session.close()
+
+@pytest.mark.parametrize("words", ["list timers", "查看计时器"])
+async def test_collapsed_summary_counts_alarms_without_timers(tmp_path: Path, words: str) -> None:
+    trial = Told()
+    trial.session.use_timers(tmp_path / "timers.json")
+    await trial.says("set an alarm for 12:45", words)
+    assert "1" in trial.said[-1].splitlines()[0]
