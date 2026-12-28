@@ -551,7 +551,7 @@ scripts/test.sh          # 全部测试：TypeScript、Rust 和 Python
              Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.3.3},
+  version = {0.3.4},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```
