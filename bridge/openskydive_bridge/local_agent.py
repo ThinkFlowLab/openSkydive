@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from threading import Event
 from typing import ParamSpec, TypeVar
 
-from . import mac_automation as mac
+from . import mac_automation as mac, mac_player
 from .agent_port import Authorize, OnEvent
 from .commands.media import Media, MediaError, Request
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
@@ -227,6 +227,76 @@ class PermissionAgent(PreviewAgent):
         self._handed_over = True
         summary = await self._hand_over(conversation_id, on_event, authorize)
         return Message("done.and", summary=summary, note=note)
+
+
+@dataclass(frozen=True)
+class MusicDialog:
+    confirm: Callable[[Message], Awaitable[bool]]
+    after: Callable[[int], Awaitable[int]]
+
+
+class MacMusicAgent(PermissionAgent):
+    def __init__(self, request: Request, access: LocalAccess, preview: CommandPreview, dialog: MusicDialog) -> None:
+        super().__init__(access, preview)
+        self._request, self._dialog = request, dialog
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        title = self._request.title
+        if (preview := await self._preview.before(title, self._request.chinese)) is not None:
+            return preview
+        if (note := await authorize(str(title), "")) is not None:
+            return note
+        epoch = self._initial
+        if epoch is None or self._epoch() != epoch:
+            return Message("done.interrupted")
+        try:
+            player = await _in_time(mac_player.running)
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            player = None
+        if player is None:
+            return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noMacPlayer"))
+        return await self._play(player, epoch, conversation_id, on_event, authorize)
+
+    async def _access(self, player: mac_player.Player, epoch: int) -> tuple[mac.Consent | None, int]:
+        try:
+            status = await _in_time(mac.permission, player.bundle, False)
+            if status is not mac.Consent.PROMPT:
+                return status, epoch
+            question = Message("step.macMusic", app=player.name, title=self._request.title)
+            if self._epoch() != epoch or not await self._dialog.confirm(question):
+                return None, epoch
+            status = await asyncio.to_thread(self._prompt, player, epoch)
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            return mac.Consent.UNAVAILABLE, epoch
+        return status, await self._dialog.after(epoch)
+
+    async def _play(self, player: mac_player.Player, epoch: int, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        status, epoch = await self._access(player, epoch)
+        if status is None or self._epoch() != epoch:
+            return Message("done.interrupted")
+        try:
+            if status is not mac.Consent.GRANTED:
+                raise mac.AccessDenied
+            on_event("acted", {})
+            return await self._apply(player, epoch)
+        except mac.AccessDenied:
+            return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noMusicAccess", app=player.name))
+
+    def _prompt(self, player: mac_player.Player, epoch: int) -> mac.Consent | None:
+        if self._epoch() != epoch or mac_player.running() != player or self._epoch() != epoch:
+            return None
+        return mac.permission(player.bundle, True)
+
+    async def _apply(self, player: mac_player.Player, epoch: int) -> Message:
+        expired = Event()
+        try:
+            if await _in_time(mac_player.apply, player, self._request.wish, lambda: self._epoch() == epoch and not expired.is_set()):
+                return self._request.result
+        except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=self._request.title)) from error
+        finally:
+            expired.set()
+        raise AgentFailed(Message("failed.instantFailed", title=self._request.title))
 
 
 class ThemeAgent(PermissionAgent):

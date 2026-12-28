@@ -6610,10 +6610,17 @@ data-chip: Expand · K1
 + title: Allow System Events to change the Mac appearance (E1) when macOS asks next
 + Allow System Events to change the Mac appearance (E1) when macOS asks next
 
-## step.darkOn
+## step.macMusic
 (as before, but)
 - title: Allow System Events to change the Mac appearance (E1) when macOS asks next
 - Allow System Events to change the Mac appearance (E1) when macOS asks next
++ title: Allow openSkydive to control E1 for “E1” when macOS asks next
++ Allow openSkydive to control E1 for “E1” when macOS asks next
+
+## step.darkOn
+(as before, but)
+- title: Allow openSkydive to control E1 for “E1” when macOS asks next
+- Allow openSkydive to control E1 for “E1” when macOS asks next
 + title: Turn dark mode on
 + Turn dark mode on
 
@@ -7313,9 +7320,19 @@ data-chip: Collapse · K1
 - System Events is unavailable. Check System Settings → Privacy & Security → Automation.
 + The screen helper is unavailable. Check Screen Recording in System Settings.
 
-## done.darkOn
+## done.noMacPlayer
 (as before, but)
 - The screen helper is unavailable. Check Screen Recording in System Settings.
++ Open just one player, Music or Spotify.
+
+## done.noMusicAccess
+(as before, but)
+- Open just one player, Music or Spotify.
++ Check access to E1 in System Settings → Privacy & Security → Automation.
+
+## done.darkOn
+(as before, but)
+- Check access to E1 in System Settings → Privacy & Security → Automation.
 + Dark mode is on.
 
 ## done.darkOff
