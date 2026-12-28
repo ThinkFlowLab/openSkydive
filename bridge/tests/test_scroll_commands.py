@@ -11,7 +11,7 @@ from PIL import Image
 
 from openskydive_bridge import driver_patches, session as session_mod
 from openskydive_bridge.gate import keys_to_front, takes_over_input
-from openskydive_bridge.instant import Target, _only_to_the_app, build_step, match
+from openskydive_bridge.instant import Target, _only_to_the_app, build_step, match, plan
 from openskydive_bridge.page_focus import PageFocus
 from openskydive_bridge.page_wheel import page_moved, picture_in
 from openskydive_bridge.protocol import Command, Event
@@ -145,6 +145,21 @@ async def test_the_wheel_turns_at_the_right_edge_of_that_window_and_no_key_is_pr
     for _, code in said.desktop.calls:
         assert not takes_over_input(code) and not keys_to_front(code)
     await said.session.close()
+
+
+@pytest.mark.parametrize("app, platform, words, pages", (
+    ("Firefox", "win32", "scroll down", 1.35), ("Mozilla Firefox", "win32", "往上一点", 0.45), ("firefox", "win32", "keep scrolling", 0.45),
+    ("Firefox", "darwin", "scroll down", 0.65), ("Opera", "win32", "scroll down", 0.9),
+    ("Firefox", "win32", "scroll right", 1),
+))
+def test_firefox_on_windows_gets_more_turns(app, platform, words, pages):
+    step = plan(words, target=replace(CHROME, app=app), scope=EveryApp(), platform=platform)
+    assert step.turn.wheel.pages == pytest.approx(pages)
+
+
+@pytest.mark.parametrize("words, keys", (("scroll to the bottom", "end"), ("tab 2", "ctrl+2")))
+def test_the_keys_in_firefox_are_the_same(words, keys):
+    assert plan(words, target=replace(CHROME, app="Firefox"), scope=EveryApp(), platform="win32").real_keys == keys
 
 
 async def test_each_turn_has_a_picture_of_its_own(monkeypatch):

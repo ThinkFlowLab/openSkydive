@@ -1,15 +1,24 @@
 """Scrolling, with the wheel where it goes far enough: Page Down and the arrows would change a list or a slider that has the keyboard."""
 
 import asyncio
+from dataclasses import replace
 from time import monotonic
 
-from .shortcut import Shortcut, Wheel, sentence
+from .shortcut import Shortcut, Way, Wheel, sentence
 
 _PAGE = {"darwin": 0.65, "win32": 0.9}  # Mac page height includes the browser bars.
 _LITTLE = {"darwin": 0.25, "win32": 0.3}
 # Fractional Windows UI Automation scrolls can reset the other axis in Chromium.
 _SIDEWAYS = {"darwin": _LITTLE["darwin"], "win32": 1}
 _FARTHER_THAN_ANY_PAGE = 10_000  # the driver counts in 32 bits: a window of 2000 px could turn a million
+
+
+def turns_in(browser: str, platform: str, way: Way) -> Way:
+    """Firefox on Windows goes by lines of text: half as far as Chrome in 16 px. With twice the turns, 20 px goes past a page."""
+    if browser.casefold() in ("firefox", "mozilla firefox") and platform == "win32" and isinstance(way, Wheel) and way.direction in ("up", "down"):
+        return replace(way, pages=way.pages * 1.5)
+    return way
+
 
 CONTINUOUS = (
     Shortcut(

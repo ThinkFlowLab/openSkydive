@@ -30,6 +30,7 @@ from . import code_check, commands, driver_patches, x11
 from .chords import RISKY_CHORDS, normalize_chord
 from .commands.aimed import Aimed
 from .commands.shortcut import Shortcut, Way, Wheel, chord_of, sentence, shown_keys
+from .commands.scroll import turns_in
 from .commands.media import Request, request
 from .commands.websites import Page, destination
 from .commands.sound import Change
@@ -1243,7 +1244,7 @@ def build_step(
         bound_app=None if cached is None else cached[0],
         real_keys=_on_the_keyboard(chord, plat),
     )
-    return _with_wheel_look(step, way, shared_app)
+    return _with_wheel_look(step, turns_in(app_name, plat, way), shared_app)
 
 
 def _guide_summary(title: Message, way: Way, zh: bool, menu: str | None) -> Message:
