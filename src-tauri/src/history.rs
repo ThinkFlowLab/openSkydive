@@ -70,9 +70,7 @@ fn schedule_request(text: &str) -> bool {
 }
 
 fn schedule_command(line: &str) -> bool {
-    let Ok(command) = serde_json::from_str::<serde_json::Value>(line) else {
-        return true;
-    };
+    let command = serde_json::from_str::<serde_json::Value>(line).expect("started_by parsed this command");
     ["text", "previous_request"].into_iter().any(|key| {
         command
             .get(key)
@@ -259,6 +257,17 @@ mod tests {
             history.record("c", &entry(3, "retry")).unwrap();
             assert!(history.list(10).is_empty(), "{words}");
         }
+    }
+
+    #[test]
+    fn a_follow_up_after_restart_excludes_the_schedule_recap() {
+        let (_dir, history) = history();
+        let follow = serde_json::json!({
+            "type": "follow_up", "task": "b", "text": "read it", "previous_request": "查看计时器",
+        });
+        history.begun(&follow.to_string(), false, None);
+        history.record("b", &entry(1, "read it")).unwrap();
+        assert!(history.list(10).is_empty());
     }
 
     #[test]
