@@ -47,6 +47,7 @@ jobs:
       - run: ../scripts/build-screen-stream.sh
       - run: DESKTOP_LANGUAGE=en python -m pytest -q -s tests/live_mac_capture.py
       - run: DESKTOP_LANGUAGE=zh python -m pytest -q -s tests/live_mac_capture.py
+      - run: python -m pytest -q -s tests/live_mac_playback.py
 
   folders:
     if: github.event_name == 'workflow_dispatch'
