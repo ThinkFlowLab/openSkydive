@@ -45,7 +45,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: |
           New-Item -ItemType Directory -Force -Path "$HOME/Downloads" | Out-Null
-          python -m pytest -q -s tests/live_folders.py::test_explorer_methods
+          python -m pytest -q -s tests/live_folders.py::test_latest_screenshot
       - if: runner.os != 'Windows'
         run: mkdir -p "$HOME/Downloads" "$HOME/Documents"
       - if: runner.os == 'macOS'
