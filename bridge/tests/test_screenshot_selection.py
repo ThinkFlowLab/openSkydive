@@ -71,7 +71,7 @@ def view_for(image: Path) -> MagicMock:
 
 @pytest.mark.parametrize("case", ["ok", "missing", "ambiguous", "wrong", "gone", "denied", "empty", "extra", "another"])
 def test_verify_the_exact_item_in_a_unique_folder_view(case: str, monkeypatch) -> None:
-    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 2])))
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 0, 0, 2])))
     view = view_for(IMAGE)
     explorer = MagicMock(FullName=str(Path("System") / "explorer.exe"), Document=view, Busy=False)
     app = MagicMock()
@@ -127,7 +127,7 @@ def test_wait_for_explorer_to_replace_the_previous_selection(monkeypatch) -> Non
     stale = view_for(Path("Screenshot previous.png")).SelectedItems()
     current = view.SelectedItems()
     view.SelectedItems.side_effect = [stale, current]
-    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 0.1, 0.2])))
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 0, 0, 0.1, 0.2])))
     assert explorer_selection.show(app, IMAGE, lambda _: True)
     view.SelectItem.assert_called_once()
 
@@ -171,7 +171,7 @@ def test_busy_explorer_at_the_deadline_cannot_receive_a_selection(monkeypatch: p
     explorer = MagicMock(FullName="explorer.exe", Document=view, Busy=True)
     app = MagicMock()
     app.Windows.return_value = [explorer]
-    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 1, 2])))
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 0, 1, 2])))
     assert not explorer_selection.show(app, IMAGE, lambda _: True)
     view.SelectItem.assert_not_called()
 
@@ -192,4 +192,30 @@ def test_refresh_requires_both_permission_and_the_requested_folder(change: str) 
 
     assert not explorer_selection.show(app, IMAGE, grant)
     explorer.Refresh.assert_not_called()
+    view.SelectItem.assert_not_called()
+
+
+@pytest.mark.parametrize("expire", ["refresh", "select", "busy"])
+def test_elapsed_time_while_waiting_for_permission_or_a_view(expire: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    view = view_for(IMAGE)
+    explorer = MagicMock(FullName="explorer.exe", Document=view, Busy=False)
+    app = MagicMock()
+    app.Windows.return_value = [explorer]
+    clock = [0.0]
+
+    def grant(stage: str) -> bool:
+        if stage == expire:
+            clock[0] = 2
+        if stage == "refresh" and expire == "busy":
+            explorer.Busy = True
+            clock[0] = 1.99
+        return True
+
+    def finish(seconds: float) -> None:
+        clock[0] += seconds
+        explorer.Busy = False
+
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=lambda: clock[0], sleep=finish))
+    assert not explorer_selection.show(app, IMAGE, grant)
+    assert explorer.Refresh.call_count == int(expire != "refresh")
     view.SelectItem.assert_not_called()

@@ -29,8 +29,12 @@ def show(app: CDispatch, image: Path, permit: Callable[[str], bool]) -> bool:
         time.sleep(0.04)
     if len(views) != 1:
         return False
-    window = views[0]
-    if not permit("refresh") or window.Document.Folder.Self.Path != folder:
+    return _refresh(views[0], image, permit, deadline)
+
+
+def _refresh(window: CDispatch, image: Path, permit: Callable[[str], bool], deadline: float) -> bool:
+    folder = str(image.parent)
+    if not permit("refresh") or window.Document.Folder.Self.Path != folder or time.monotonic() >= deadline:
         return False
     window.Refresh()
     while window.Busy:
@@ -44,7 +48,7 @@ def _select(view: CDispatch, image: Path, permit: Callable[[str], bool], deadlin
     item = view.Folder.ParseName(image.name)
     if item is None or item.Path != str(image) or not permit("select"):
         return False
-    if view.Folder.Self.Path != str(image.parent):
+    if view.Folder.Self.Path != str(image.parent) or time.monotonic() >= deadline:
         return False
     view.SelectItem(item, 29)
     return _confirmed(view, image, deadline)
