@@ -48,7 +48,7 @@ from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener
 from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAgent, LockAgent, MediaAgent, SoundAgent, ThemeAgent
-from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said
 from .run_log import RunLog
 from .timer_agent import TimerAgent
 from .undo_agent import UndoAgent
@@ -97,7 +97,7 @@ def _recap(command: Command) -> str:
     """What the app says the turn before this one asked for and how it ended; "" when it does not say."""
     request = command.fields.get("previous_request")
     summary = command.fields.get("previous_summary")
-    if not isinstance(request, str) or not request.strip() or timers.reminder(request):
+    if not isinstance(request, str) or not request.strip() or timers.reminder(now_said(request.strip())):
         return ""
     summary = summary.strip() if isinstance(summary, str) and summary.strip() else "no summary"
     return RECAP.format(request=request.strip(), summary=summary)
@@ -468,8 +468,9 @@ class Session:
         self._timer_path = path
 
     async def _schedule(self, command: Command, path: Path) -> bool:
-        request = timers.parse(command.text) if self._answers else None
-        if request is None and not timers.reminder(command.text):
+        words = now_said(command.text.strip())
+        request = timers.parse(words) if self._answers else None
+        if request is None and not timers.reminder(words):
             return False
         if not self._answers or command.fields.get("early") is True:
             self._emit(Event("failed", {"task": command.task, "reason": Message("done.interrupted"), "detail": NOTHING_CHANGED}))
@@ -483,8 +484,7 @@ class Session:
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         agent = TimerAgent(path, request, chinese, self._preview(), epoch, self._confirm_schedule)
         self._last_without_model, self._last_answered = command.task, None
-        safe = Command(command.type, {**command.fields, "text": str(agent.title())})
-        await self._run_local(safe, agent)
+        await self._run_local(command, agent)
         return True
 
     async def _confirm_schedule(self, title: Message) -> bool:
@@ -719,7 +719,7 @@ class Session:
             return None
 
     async def _run_local(self, command: Command, agent: LocalAgent) -> None:
-        self._asked_for = command.text
+        self._asked_for = str(agent.title()) if isinstance(agent, TimerAgent) else command.text
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
         await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
 
@@ -951,7 +951,7 @@ class Session:
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
-        if self._timer_path is not None and timers.reminder(command.text):
+        if self._timer_path is not None and timers.reminder(now_said(command.text.strip())):
             self._run.say("steer", state="not_taken")
             return False
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
@@ -1677,6 +1677,9 @@ class Session:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
+        spoken = asked_for
+        if isinstance(agent, TimerAgent):
+            spoken, request = request, asked_for
         first_task, self._first_task = self._first_task == task, None
         if self.live is not None:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
@@ -1724,7 +1727,7 @@ class Session:
         authorize.undo = self._undo_for(agent)
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         authorize.first_task = first_task
-        said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
+        said_before = self.live.held_at_start(spoken) if self.live is not None else None  # as said, no preamble
         if said_before == "stop":  # the user cancelled it before it began: it ends as it begins
             await self._end_at_start()
             return

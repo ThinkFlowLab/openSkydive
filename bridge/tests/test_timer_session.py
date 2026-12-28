@@ -9,8 +9,11 @@ import pytest
 from openskydive_bridge import __main__, timer_file
 from openskydive_bridge.arbiter import voice_soft_hold
 from openskydive_bridge.commands.timers import Request
+from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import follows
 from openskydive_bridge.protocol import Command
 from tests.test_instant import _said, _wait_for
+from tests.test_live_voice import App, call
 from tests.test_local_answers import Told
 from tests.test_session import CLICK, READ, Overlay, Steerable
 
@@ -229,4 +232,40 @@ async def test_pause_cancels_pending_write(tmp_path: Path, monkeypatch: pytest.M
     if trial.session._worker is not None:
         await trial.session._worker
     assert not path.exists()
+    await trial.session.close()
+
+
+@pytest.mark.parametrize("said,action", [("停", "pause"), ("取消", "stop")])
+async def test_reminder_honors_voice_pause_before_start(tmp_path: Path, said: str, action: str) -> None:
+    app = App()
+    path = tmp_path / "timers.json"
+    app.session._answers = True
+    app.session.use_timers(path)
+    words = "十分钟后提醒我去散步"
+    try:
+        await app.voice_on()
+        await app.speak(words)
+        await app.backend.says(call("start_task", text=words), LiveEvent("turn_done"))
+        assert app.of("voice_request")[-1].fields["text"] == words
+        await app.speak(said)
+        await app.backend.says(call(action), LiveEvent("turn_done"))
+        await app.send("start", task="t1", text=words, mode="act")
+        assert app.session._arbiter.holder == "voice"
+    finally:
+        await app.session.close()
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("words", [
+    follows("read a document", REMIND), follows("read a document", "十分钟后提醒我" + SECRET),
+    "remind  me in two hours to " + SECRET,
+])
+async def test_delayed_reminder_and_unusual_spacing_stay_local(tmp_path: Path, words: str) -> None:
+    trial = Told()
+    path = tmp_path / "timers.json"
+    trial.session.use_timers(path)
+    await _said(trial.session, trial._events, "start", words)
+    assert not trial.planner.queries and timer_file.load(path).timers[0].text == SECRET
+    await _said(trial.session, trial._events, "follow_up", "describe the active page", previous_request=words)
+    assert len(trial.planner.queries) == 1 and SECRET not in trial.planner.queries[0]
     await trial.session.close()
