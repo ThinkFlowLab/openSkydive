@@ -22,6 +22,7 @@ from .computer_capture import capture_for
 from .computer_folders import download_revealer, folder_creator, folder_opener
 from .computer_lock import lock_for
 from .computer_media import computer_media
+from .computer_output import for_platform as outputs_for
 from .computer_sound import output_for
 from .desk_input import desk_pointer, desk_presses, own_devices
 from .driver import Desktop, Driving
@@ -308,6 +309,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_lock(lock_for(sys.platform, os.environ))
     session.use_capture(capture_for(sys.platform, os.environ))
     session.use_appearance(appearance_control(sys.platform, os.environ))
+    session.use_settings(outputs_for(sys.platform))
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))

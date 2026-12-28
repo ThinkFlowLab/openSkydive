@@ -1,0 +1,95 @@
+"""A whole request changes one setting of the computer, or it goes to the model."""
+
+import threading
+from unittest.mock import Mock
+
+import pytest
+
+from openskydive_bridge import session as session_mod
+from openskydive_bridge.commands.settings import requested
+from openskydive_bridge.protocol import Command
+from openskydive_bridge.scope import EveryApp, OneApp
+from tests.test_local_answers import Told, _wait_for
+
+
+@pytest.mark.parametrize("words, key", (
+    ("use my headphones", "headphones"), ("use headphones", "headphones"), ("switch to the headset", "headphones"),
+    ("change the sound output to my earbuds", "headphones"), ("play sound through my headphones", "headphones"),
+    ("使用耳机", "headphones"), ("切换到耳机", "headphones"), ("把声音切换到耳机", "headphones"),
+    ("use the speakers", "speakers"), ("switch audio to the speakers", "speakers"), ("使用扬声器", "speakers"), ("用音箱", "speakers"),
+))
+def test_what_each_sentence_changes(words, key):
+    assert requested(words).key == key
+
+
+@pytest.mark.parametrize("words", (
+    "headphones", "use my headphones and play music", "use my airpods", "connect my headphones", "don't use my headphones", "switch to speaker view",
+    "switch to speaker", "use the laptop speakers", "耳机", "不要使用耳机", "使用耳机播放音乐", "连接耳机",
+))
+def test_what_is_for_the_model(words):
+    assert requested(words) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, key, said", (
+    ("Use my headphones.", "headphones", "The sound output is set to the headphones."), ("请使用耳机", "headphones", "声音输出已设为耳机。"),
+    ("use the speakers", "speakers", "The sound output is set to the speakers."), ("切换到扬声器", "speakers", "声音输出已设为扬声器。")))
+async def test_a_change_needs_no_model_and_no_question(words, key, said):
+    told, change = Told(), Mock(side_effect=lambda allowed: allowed())
+    told.session.use_settings({key: Mock(side_effect=lambda asked: change if asked == key else None)})
+    await told.says(words)
+    assert (told.said, told.planner.queries, told.desktop.calls) == ([said], [], [])
+    change.assert_called_once()
+    assert not {"confirm", "task_model"} & set(told.kinds)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ("background", "scope", "all", "off", "private", "unsure", "other", "none"))
+async def test_what_may_not_or_cannot_be_changed_goes_to_the_model_once(why):
+    told = Told(scope=OneApp("Notes") if why == "scope" else EveryApp(), confirm_all=why == "all", instant=why != "off")
+    told.session._private = why == "private"
+    resolve = Mock(return_value=None)
+    told.session.use_settings({} if why == "none" else {"speakers" if why == "other" else "headphones": resolve})
+    try:
+        await told.session.handle(Command("start", {"task": "t", "text": "use my headphones", "mode": "act", "background": why == "background"}))
+        await _wait_for(told._events, "done", "failed")
+    finally:
+        await told.session.close()
+    assert [query.count("use my headphones") for query in told.planner.queries] == [1]
+    assert resolve.call_count == (why == "unsure")
+
+
+@pytest.mark.asyncio
+async def test_a_computer_that_does_not_answer_leaves_it_to_the_model(monkeypatch):
+    monkeypatch.setattr(session_mod, "SETTING_READ_TIMEOUT_S", 0.05)
+    told, goes = Told(), threading.Event()
+    told.session.use_settings({"headphones": lambda key: goes.wait(2)})
+    await told.says("use my headphones")
+    goes.set()
+    assert len(told.planner.queries) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, said", (("dry", "Dry run: Use the headphones for sound (nothing clicked or pressed)."), ("guide", "Use the headphones for sound")))
+async def test_a_preview_reads_and_changes_nothing(mode, said):
+    told, resolve = Told(mode=mode), Mock()
+    told.session.use_settings({"headphones": resolve})
+    await told.says("use my headphones")
+    assert told.said == [said] and not told.planner.queries
+    resolve.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_change_that_the_computer_did_not_take_is_a_failure():
+    told = Told()
+    told.session.use_settings({"headphones": lambda key: lambda allowed: False})
+    await told.says("use my headphones")
+    assert told.kinds[-1] == "failed" and "Use the headphones for sound" in told.said[0] and not told.planner.queries
+
+
+@pytest.mark.asyncio
+async def test_right_after_the_models_turn_it_is_for_the_model():
+    told = Told()
+    told.session.use_settings({"headphones": lambda key: pytest.fail("changed the sound output")})
+    await told.says("which speakers do I have?", "use my headphones")
+    assert len(told.planner.queries) == 2

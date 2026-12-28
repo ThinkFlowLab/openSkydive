@@ -6561,10 +6561,24 @@ data-chip: Expand · K1
 + title: Lock the screen
 + Lock the screen
 
-## step.screenshot
+## step.useHeadphones
 (as before, but)
 - title: Lock the screen
 - Lock the screen
++ title: Use the headphones for sound
++ Use the headphones for sound
+
+## step.useSpeakers
+(as before, but)
+- title: Use the headphones for sound
+- Use the headphones for sound
++ title: Use the speakers for sound
++ Use the speakers for sound
+
+## step.screenshot
+(as before, but)
+- title: Use the speakers for sound
+- Use the speakers for sound
 + title: Take a screenshot of all displays
 + Take a screenshot of all displays
 
@@ -7351,9 +7365,19 @@ data-chip: Collapse · K1
 - E1.
 + Screen locked.
 
-## done.screenshot
+## done.useHeadphones
 (as before, but)
 - Screen locked.
++ The sound output is set to the headphones.
+
+## done.useSpeakers
+(as before, but)
+- The sound output is set to the headphones.
++ The sound output is set to the speakers.
+
+## done.screenshot
+(as before, but)
+- The sound output is set to the speakers.
 + Saved E1 in E1.
 
 ## done.scheduleTimer

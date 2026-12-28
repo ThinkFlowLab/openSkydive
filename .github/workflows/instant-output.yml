@@ -12,6 +12,11 @@ on:
       - bridge/openskydive_bridge/native_output.py
       - bridge/openskydive_bridge/local_agent.py
       - bridge/tests/live_output.py
+      - bridge/openskydive_bridge/commands/settings.py
+      - bridge/openskydive_bridge/computer_output.py
+      - bridge/tests/live_settings.py
+      - bridge/tests/test_settings_commands.py
+      - bridge/tests/test_computer_output.py
       - bridge/tests/live_timers.py
       - bridge/openskydive_bridge/commands/timers.py
       - bridge/openskydive_bridge/timer_file.py
@@ -169,9 +174,10 @@ jobs:
         run: python -m pytest -q -s tests/live_timers.py
       - name: Check both weather languages with a simulated HTTP response
         run: python -m pytest -q tests/test_weather.py
-      - run: python -m pytest -q -s tests/live_output.py
+      - run: python -m pytest -q -s tests/live_output.py tests/live_settings.py
         env:
           OSD_OUTPUT_TEST_RUNNER: ${{ runner.environment }}
+          PYTHONUTF8: "1"
 
   sites:
     if: github.event_name == 'workflow_dispatch'

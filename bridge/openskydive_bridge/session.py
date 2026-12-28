@@ -9,6 +9,7 @@ import logging
 import sys
 import time
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
@@ -47,6 +48,7 @@ from .commands.media import Media
 from .computer_appearance import Appearance
 from .computer_capture import Capture
 from .computer_lock import LockScreen
+from .commands.settings import Setting, requested as setting_requested
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener, portable_name
@@ -66,6 +68,7 @@ from .run import CALL_ENDED, NOTHING_CHANGED, Run
 from .runs_commands import Reader
 
 SOUND_READ_TIMEOUT_S = 2.0
+SETTING_READ_TIMEOUT_S = 5.0
 TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
 BRAIN_PRIVATE = Message("failed.privateMode")
 
@@ -340,6 +343,7 @@ class Session:
         self._lock_screen: LockScreen | None = None
         self._capture: Capture | None = None
         self._appearance: Appearance | None = None
+        self._settings: Mapping[str, app_switch.Resolver] = {}
         self._mac_music = False
         self._player: Media | None = None
         self._hide: app_switch.Resolver | None = None
@@ -492,7 +496,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app, self._typed_close, self._window_size):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._setting, self._switch_app, self._typed_close, self._window_size):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -608,6 +612,33 @@ class Session:
                            self._confirm_local, self._after_theme_dialog)
         await self._run_local(command, agent)
         return True
+
+    def use_settings(self, settings: Mapping[str, app_switch.Resolver]) -> None:
+        if self._answers:
+            self._settings = settings
+
+    def _asked_setting(self, command: Command) -> Setting | None:
+        if not self._settings or not self._remote_request_allowed(command):
+            return None
+        setting = setting_requested((instant_mod.whole_command(command.text) or "").casefold())
+        return setting if setting is not None and setting.key in self._settings else None
+
+    async def _setting(self, command: Command) -> bool:
+        if (setting := self._asked_setting(command)) is None:
+            return False
+        change = await self._setting_change(setting.key) if self._mode == "act" else None
+        if change is None and self._mode == "act":
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        page = Page(setting.key, setting.title.spoken(chinese), setting.result.spoken(chinese), chinese)
+        return await self._send_destination(command, page, lambda _, allowed: change is not None and change(allowed))
+
+    async def _setting_change(self, key: str) -> app_switch.Switch | None:
+        """None: the system does not say that it can, so the request is the model's."""
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(self._settings[key], key), SETTING_READ_TIMEOUT_S)
+        except TimeoutError:
+            return None
 
     def _local_access(self, command: Command) -> LocalAccess:
         return LocalAccess(self._desktop_epoch, partial(self._hand_over, command), getattr(self._agent, "steer", None),

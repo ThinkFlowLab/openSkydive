@@ -463,6 +463,8 @@ Each command uses the output selected at the first read. The microphone stays un
 The model receives the request when you share one app, require confirmation for every step or have no readable output level. Linux needs `pactl` from `pulseaudio-utils`.
 After a model task, phrases like `turn it up` and `volume 3` can refer to that task. Use `volume to 3` to set the output directly.
 
+On macOS and Linux, use `use my headphones`, `使用耳机`, `use the speakers` or `使用扬声器` to choose the sound output. openSkydive does this when one connected output identifies itself as headphones or as speakers, and reports it after the system names that output as the default. With none, or with two, the model receives the request. On Linux this needs `pactl` 16 or later. Windows documents no way for a program to change the default output, so the model receives the request there. Private mode, Background, sharing one app or confirming every step also leaves the request to the model.
+
 After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`. If openSkydive can undo its last typing step, `undo` reverses that step first.
 
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
