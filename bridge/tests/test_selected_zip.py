@@ -203,3 +203,11 @@ def test_a_second_link_created_before_read_blocks_the_open_stream(chosen: Path) 
     original = chosen.stat()
     (chosen.parent / "other.txt").hardlink_to(chosen)
     assert archive._read(chosen, original, lambda: True) is None
+
+
+def test_a_withdrawn_grant_prevents_opening_the_file(chosen: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = chosen.stat()
+    opened = Mock(side_effect=AssertionError("file opened after cancellation"))
+    monkeypatch.setattr(Path, "open", opened)
+    assert archive._read(chosen, original, lambda: False) is None
+    opened.assert_not_called()
