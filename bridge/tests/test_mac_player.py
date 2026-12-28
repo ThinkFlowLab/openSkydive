@@ -240,11 +240,15 @@ async def test_pending_player_request_checks_privacy_after_approval(monkeypatch:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error", [FileNotFoundError(), subprocess.TimeoutExpired("lsappinfo", 1)])
-@pytest.mark.parametrize("stage", ["lookup", "permission"])
+@pytest.mark.parametrize("stage", ["lookup", "permission", "final_lookup", "final_permission"])
 async def test_failure_before_playback_goes_to_the_planner_once(monkeypatch: pytest.MonkeyPatch, player: mac_player.Player,
                                                                 consent: Mock, send: Mock, error: Exception, stage: str) -> None:
     if stage == "lookup":
         monkeypatch.setattr(mac_player, "running", Mock(side_effect=error))
+    elif stage == "final_lookup":
+        monkeypatch.setattr(mac_player, "running", Mock(side_effect=[player, error]))
+    elif stage == "final_permission":
+        consent.side_effect = [mac.Consent.GRANTED, error]
     else:
         consent.side_effect = error
     app = await trial("act").says("pause the music")

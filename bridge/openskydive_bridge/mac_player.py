@@ -60,8 +60,11 @@ tell application id "{player.bundle}"
 
 
 def apply(player: Player, wish: Wish, allowed: Callable[[], bool]) -> bool:
-    if mac.permission(player.bundle, False) is not mac.Consent.GRANTED:
-        raise mac.AccessDenied
-    if not allowed() or running() != player or not allowed():
-        return False
+    try:
+        if mac.permission(player.bundle, False) is not mac.Consent.GRANTED:
+            raise mac.AccessDenied
+        if not allowed() or running() != player or not allowed():
+            return False
+    except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+        raise mac.AccessDenied from error
     return send(player, wish).stdout.strip() == "yes"
