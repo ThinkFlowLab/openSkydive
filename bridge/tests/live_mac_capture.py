@@ -9,6 +9,9 @@ from PIL import Image
 
 from openskydive_bridge import screen_stream
 from openskydive_bridge.computer_capture import capture_for
+from openskydive_bridge.local_agent import ANSWERS_WITHIN_S
+from openskydive_bridge.protocol import Command
+from tests.test_instant import _wait_for
 from tests.live_desktop import hosted, pictures, prompts
 from tests.test_local_answers import Told
 
@@ -33,14 +36,19 @@ async def test_mac_capture() -> None:
     told = Told()
     told.session.use_capture(capture)
     words = prompts(os.environ["DESKTOP_LANGUAGE"])[2]
-    await told.says(words)
-    assert told.kinds[-1] == "done", told.said
+    try:
+        await told.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
+        ended = await _wait_for(told._events, "done", "failed", "incomplete", timeout=ANSWERS_WITHIN_S + 1)
+        assert ended.type == "done", ended.fields
+        summary = ended.fields["summary"]
+    finally:
+        await told.session.close()
     if told.planner.queries:
-        assert len(told.planner.queries) == 1 and "Screen Recording" in told.said[0]
+        assert len(told.planner.queries) == 1 and "Screen Recording" in summary
         assert pictures(folder) == before
         print("Verified a single handoff without a local image for", words)
         return
     picture, = pictures(folder) - before
-    assert picture.name in told.said[0]
+    assert picture.name in summary
     verify_picture(picture, size)
     print("Verified the main display PNG without a model call for", words, size)
