@@ -30,7 +30,8 @@ Right after a release, so that the new driver has the longest time on `main` bef
    (`point_check.parse`, `window_frames`, `app_selector`, `tree_lines`).
 9. Replay the [desktop demos](../../qa/demo/README.md). They compare the model's input word for word, so a new tool
    description stops them. First replay them on `main` in the same environment, then compare the first request that
-   differs, then record all five again.
+   differs, then record all five again. Replay each new recording eight times: on 2026-12-28 a reply that searched the
+   window for "84" also matched the application's random ID in 2 of 8 replays.
 10. The pull request runs `driver-patches`, `bridge-jiuwen`, `demo-replay`, `instant-browser`, `background-mode` and
    `slow-click`. Also start `instant-browser` and `Build installers` by hand on the branch, for all three systems.
 11. After the merge and before a tag, run `release-check` on `main` for all systems and compare it with step 1. If it is
