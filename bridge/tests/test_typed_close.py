@@ -9,6 +9,7 @@ from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import EveryApp, OneApp
 from tests.test_close_window import Desk
 from tests.test_local_answers import Told, _wait_for
+from tests.test_mac_theme import WaitingPlanner
 
 
 def ready(monkeypatch: pytest.MonkeyPatch, desk: Desk, system: str) -> Told:
@@ -132,14 +133,18 @@ async def test_a_queued_driver_call_cannot_outlive_the_request(monkeypatch: pyte
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["private", "pause", "mode"])
+@pytest.mark.parametrize("change", ["private", "pause", "mode", "background", "ended"])
 async def test_interrupted_first_lookup_never_prompts_or_closes(monkeypatch: pytest.MonkeyPatch, change: str) -> None:
     desk = Desk(("one", "Calculator", 7, 3), wait_at=close_app.FIND_TITLE)
     trial = ready(monkeypatch, desk, "darwin")
     try:
         await trial.session.handle(Command("start", {"task": "t", "text": "close Calculator", "mode": "act"}))
         await asyncio.wait_for(desk.at.wait(), 2)
-        if change == "mode":
+        if change == "ended":
+            trial.session.input_ended()
+        elif change == "background":
+            await trial.session.handle(Command("set_mode", {"mode": "act", "background": True}))
+        elif change == "mode":
             await trial.session.handle(Command("set_mode", {"mode": "dry"}))
         elif change == "pause":
             await trial.session.handle(Command("pause", {"task": "t"}))
@@ -151,4 +156,27 @@ async def test_interrupted_first_lookup_never_prompts_or_closes(monkeypatch: pyt
         assert not desk.closes and event.type != "confirm" and not trial.planner.queries
     finally:
         desk.go.set()
+        await trial.session.close()
+
+
+@pytest.mark.asyncio
+async def test_window_without_an_app_name_never_reads_the_app_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    trial = ready(monkeypatch, desk := Desk(), "darwin")
+    await trial.says("close window")
+    assert not desk.calls and len(trial.planner.queries) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_change_reaches_the_planner_after_an_ambiguous_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    trial = ready(monkeypatch, desk := Desk(("several", "", 0, 0)), "darwin")
+    planner = WaitingPlanner()
+    trial.session._agent = planner
+    try:
+        await trial.session.handle(Command("start", {"task": "t", "text": "close Calculator", "mode": "act"}))
+        await asyncio.wait_for(planner.started.wait(), 2)
+        await trial.session.handle(Command("follow_up", {"task": "t", "text": "Leave it alone", "steer": True}))
+        assert (await _wait_for(trial._events, "steer")).fields["state"] == "taken"
+        assert len(planner.steered) == 1 and not desk.closes
+    finally:
+        planner.release.set()
         await trial.session.close()
