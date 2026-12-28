@@ -53,3 +53,18 @@ async def test_switch_trial_requires_a_terminal_result_from_the_worker(found: bo
     else:
         with pytest.raises(AssertionError, match="failed"):
             await live_switch.request_switch(trial, "switch to Finder")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pid", [None, 42, 1])
+async def test_trial_requires_textedit_before_switching_to_finder(monkeypatch, pid: int | None) -> None:
+    monkeypatch.setattr(live_switch, "PLATFORM", "darwin")
+    monkeypatch.setattr(live_switch, "hosted", lambda env: True)
+    monkeypatch.setattr(live_switch, "prepare_apps", Mock())
+    monkeypatch.setattr(live_switch, "MacForeground", lambda: Mock(front=Mock(return_value=pid)))
+    monkeypatch.setattr(live_switch, "lookup", {"Finder": Mock(pid=1), "TextEdit": Mock(pid=2)}.get)
+    run = Mock(side_effect=RuntimeError("unexpected command"))
+    monkeypatch.setattr(live_switch, "request_switch", run)
+    with pytest.raises(AssertionError, match="TextEdit"):
+        await live_switch.test_switch_between_apps()
+    run.assert_not_called()

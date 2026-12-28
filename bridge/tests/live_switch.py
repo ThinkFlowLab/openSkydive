@@ -50,9 +50,11 @@ async def test_switch_between_apps() -> None:
     with tempfile.TemporaryDirectory() as folder:
         front = MacForeground()
         prepare_apps(Path(folder), front)
-        for words, app in (("switch to Finder", "Finder"), ("切换到TextEdit", "TextEdit")):
+        for words, app, start in (("switch to Finder", "Finder", "TextEdit"), ("切换到TextEdit", "TextEdit", "Finder")):
+            initial = lookup(start)
+            assert initial is not None and front.front() == initial.pid, f"Expected {start} in front"
             target = lookup(app)
-            assert target is not None and front.front() != target.pid
+            assert target is not None and initial.pid != target.pid
             trial = Told()
             trial.session.use_switch(resolve)
             await request_switch(trial, words)
