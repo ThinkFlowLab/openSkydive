@@ -800,9 +800,9 @@ class Authorizer:
         looked_at = self.holds
         self._renewed()
         pressed = await self._pressed(code)
-        named = always_ask  # asked about for what it is said to do: the question then names the command, if it is one
-        reading, command = await self._runs_command(code, named) if repeat is None or begins else (None, None)
         close = await self._window_close(code)
+        named = any((always_ask, close.risky))
+        reading, command = await self._runs_command(code, named) if repeat is None or begins else (None, None)
         if self.holds != looked_at:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
         untold, command = (command, None) if isinstance(command, str) else (None, command)
