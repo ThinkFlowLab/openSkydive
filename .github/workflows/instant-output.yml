@@ -153,12 +153,14 @@ jobs:
 
   desktop:
     env:
+      DESKTOP_LANGUAGE: ${{ matrix.language }}
       PYTHONUTF8: "1"
     if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
+        language: [en, zh]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:

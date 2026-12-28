@@ -23,6 +23,13 @@ def hosted(env: Mapping[str, str]) -> bool:
             and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch")
 
 
+def prompts(language: str) -> tuple[str, str, str, str]:
+    return {
+        "en": ("dark mode on", "dark mode off", "take a screenshot", "lock the screen"),
+        "zh": ("打开深色模式", "关闭深色模式", "截图", "锁屏"),
+    }[language]
+
+
 def check_theme(dark: bool) -> None:
     if sys.platform == "win32":
         key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
@@ -44,7 +51,8 @@ async def test_desktop_commands() -> None:
     assert sys.platform in {"win32", "linux"}
     theme = appearance_control(sys.platform, os.environ)
     assert theme is not None
-    for words, dark in (("dark mode on", True), ("关闭深色模式", False)):
+    enable, disable, screenshot, lock_words = prompts(os.environ["DESKTOP_LANGUAGE"])
+    for words, dark in ((enable, True), (disable, False)):
         told = Told()
         told.session.use_appearance(theme)
         await told.says(words)
@@ -57,7 +65,7 @@ async def test_desktop_commands() -> None:
     assert capture is not None
     told = Told()
     told.session.use_capture(capture)
-    await told.says("take a screenshot")
+    await told.says(screenshot)
     assert not told.planner.queries and told.kinds[-1] == "done", told.said
     picture, = pictures(folder) - before
     assert picture.name in told.said[0]
@@ -70,12 +78,12 @@ async def test_desktop_commands() -> None:
     told.session.use_lock(lock)
     if sys.platform == "linux":
         assert lock is None
-        await told.says("lock the screen")
+        await told.says(lock_words)
         assert len(told.planner.queries) == 1
         print("No login session in Xvfb. Lock request reached the model stand-in.")
         return
     assert lock is not None and not _windows_locked()
-    await told.says("锁屏")
+    await told.says(lock_words)
     assert not told.planner.queries and told.kinds[-1] == "done", told.said
     assert _windows_locked()
     print("Verified Windows session changed from unlocked to locked.")
