@@ -77,6 +77,9 @@ NAMED = """<style>button, input, label, a {font: 24px sans-serif; margin: 0 8px}
 <a href="#here">More news</a></div><div style="padding:20px 32px;font:24px sans-serif">
 <label><input type="checkbox">Rush order</label><label><input type="checkbox" checked>Gift wrap</label>
 <input type="password" aria-label="Secret code" size="8"></div>
+<style>[data-far] {position:absolute;left:32px;margin:0;font:24px sans-serif}</style>
+<h2 data-far style="top:3600px">Delivery dates</h2><p data-far style="top:2400px">运费说明</p>
+<div style="position:absolute;top:3000px;height:0;overflow:hidden"><p>Folded words</p></div>
 <script>window.pressed = []; document.addEventListener('click', event => {
   const el = event.target;
   if (el.matches('button, a, [type=password], [type=checkbox]')) pressed.push(el.labels?.[0]?.textContent || el.textContent || el.ariaLabel) })</script>"""
@@ -86,6 +89,8 @@ LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: 
  side: Math.round(scrollX), scroll: Math.round(typeof area === 'undefined' || area.hidden ? scrollY : area.scrollTop),
  bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
  loaded: performance.timeOrigin, ready: document.readyState === 'complete', focused: document.hasFocus(),
+ active: !window.pressed ? '' : document.activeElement.ariaLabel || document.activeElement.labels?.[0]?.textContent || document.activeElement.tagName,
+ texts: [...document.querySelectorAll('[data-far]')].filter(el => { const at = el.getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight }).map(el => el.textContent),
  pressed: window.pressed || [], ticked: [...document.querySelectorAll('label input:checked')].map(el => el.parentElement.textContent),
  text: (document.querySelector('textarea') || {value: ''}).value})"""
 Found = TypeVar("Found")
@@ -171,7 +176,8 @@ def window_in(looks: list[dict], others: set[int]) -> Window | None:
         return None
     look = front[0]
     tab = Tab(look["title"], look["width"], look["scroll"], look["bottom"], look["loaded"], look["text"], look["focused"],
-              look["values"], look["view"], tuple(look["pressed"]), tuple(look["ticked"]), look["side"])
+              look["values"], look["view"], tuple(look["pressed"]), tuple(look["ticked"]), look["side"],
+              look["active"], tuple(look["texts"]))
     return Window(tuple(sorted(look["id"] for look in mine)), tab)
 
 

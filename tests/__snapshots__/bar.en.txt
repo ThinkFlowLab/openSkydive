@@ -3642,6 +3642,11 @@ data-chip: Collapse · K1
 - Could not verify the exact text. Check the content and capitalization.
 + openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
 
+## failed.scrollToUnsure, panel
+(as before, but)
+- openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
++ openSkydive cannot tell whether the browser scrolled to “E1”. Look at the page before you try again.
+
 ## failed.agentStopped, pill
 title: The agent stopped unexpectedly
 The agent stopped unexpectedly
@@ -4153,6 +4158,13 @@ data-chip: Expand · K1
 - Could not verify the exact text. Check the content and capitalization.
 + title: openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
 + openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
+
+## failed.scrollToUnsure, pill
+(as before, but)
+- title: openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
+- openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
++ title: openSkydive cannot tell whether the browser scrolled to “E1”. Look at the page before you try again.
++ openSkydive cannot tell whether the browser scrolled to “E1”. Look at the page before you try again.
 
 ## nothing changed
 Failed
@@ -6246,10 +6258,17 @@ data-chip: Expand · K1
 + title: Press “E1”
 + Press “E1”
 
-## step.tick
+## step.scrollTo
 (as before, but)
 - title: Press “E1”
 - Press “E1”
++ title: Scroll to “E1”
++ Scroll to “E1”
+
+## step.tick
+(as before, but)
+- title: Scroll to “E1”
+- Scroll to “E1”
 + title: Tick “E1”
 + Tick “E1”
 
@@ -6916,9 +6935,24 @@ data-chip: Collapse · K1
 - Pressed “E1”.
 + Not run: “E1” changed before it was pressed.
 
-## done.ticked
+## done.scrolledTo
 (as before, but)
 - Not run: “E1” changed before it was pressed.
++ “E1” is in view.
+
+## done.scrollToAsked
+(as before, but)
+- “E1” is in view.
++ Asked the browser to scroll to “E1”. openSkydive did not confirm that it is in view.
+
+## done.scrollToChanged
+(as before, but)
+- Asked the browser to scroll to “E1”. openSkydive did not confirm that it is in view.
++ Not scrolled: “E1” changed before the request.
+
+## done.ticked
+(as before, but)
+- Not scrolled: “E1” changed before the request.
 + “E1” is ticked.
 
 ## done.unticked

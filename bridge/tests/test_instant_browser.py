@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    BY_NAME, OTHERS, SIDEWAYS, STEPS, brave_steps, edge_steps, named_steps, other_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
+    BY_NAME, OTHERS, SIDEWAYS, STEPS, brave_steps, edge_steps, named_steps, other_steps, reveal_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands, weather  # noqa: E402
@@ -345,13 +345,40 @@ def test_fallback_keeps_the_page_unchanged(words: str) -> None:
 
 @pytest.mark.parametrize("platform, flags", [("linux", ("--force-renderer-accessibility",)), ("win32", ()), ("darwin", ())])
 def test_accessible_named_checks_require_direct_clicks(platform, flags):
-    assert named_steps(platform, flags) == BY_NAME
+    assert named_steps(platform, flags)[:len(BY_NAME)] == BY_NAME
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+def test_a_far_text_must_come_into_view_and_nothing_else_may_change(platform: str) -> None:
+    english, chinese, _, folded, *_ = reveal_steps(platform)
+    told = "“Delivery dates” is in view." if platform == "win32" else "openSkydive did not confirm that it is in view."
+    shown = now(scroll=3400, texts=("Delivery dates",))
+    assert not faults(english, START, START, seen(shown, said=told))
+    assert faults(english, START, START, seen(shown, said="Done.")) and faults(english, START, START, seen(shown, said=told, model_calls=1))
+    for wrong in (now(scroll=3400), now(texts=("Delivery dates",)), now(scroll=3400, texts=("运费说明",)), now(scroll=3400, texts=("Delivery dates",), focused=False),
+                  now(scroll=3400, texts=("Delivery dates",), active="INPUT"), now(scroll=3400, texts=("Delivery dates",), ticked=("Gift wrap",)),
+                  now(scroll=3400, texts=("Delivery dates",), pressed=("Twin",))):
+        assert faults(english, START, START, seen(wrong, said=told))
+    assert faults(chinese, START, START, seen(shown, said="“运费说明”已在可见区域。"))
+    assert not faults(folded, START, START, seen(now(scroll=2800), said="It did not confirm it."))
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_a_text_that_is_there_twice_or_a_second_request_asks_the_model(platform: str) -> None:
+    for step in named_steps(platform, ())[-2:]:
+        assert not faults(step, START, START, seen(START, model_calls=1)) and faults(step, START, START, seen(START))
+        assert faults(step, START, START, seen(now(scroll=3400), model_calls=1))
+
+
+def test_linux_leaves_a_text_to_the_model() -> None:
+    steps = named_steps("linux", ("--force-renderer-accessibility",))[len(BY_NAME):]
+    assert [step.words for step in steps] == [step.words for step in reveal_steps("linux")] and all(step.asks_model and step.change is nothing for step in steps)
 
 
 def test_linux_without_an_accessibility_tree_must_leave_every_control_alone():
     first, *steps = named_steps("linux", ("--no-sandbox",))
-    assert first == BY_NAME[0] and len(steps) == len(BY_NAME) - 1
-    for step, original in zip(steps, BY_NAME[1:], strict=True):
+    assert first == BY_NAME[0]
+    for step, original in zip(steps, (*BY_NAME[1:], *reveal_steps("linux")), strict=True):
         assert (step.words, step.mode, step.asks) == (original.words, original.mode, False)
         assert not faults(step, START, START, seen(START, model_calls=1))
         assert faults(step, START, START, seen(START))
