@@ -237,8 +237,9 @@ Forecasts come from the Norwegian Meteorological Institute (MET Norway) under
 - **Accessibility and Screen Recording on macOS** go to **Jiuwen CUA** (`com.openjiuwen.cua`), the computer-use helper
   that the agent works through. Accessibility lets it read the text and controls of your apps, and click and type in
   them. Screen Recording lets it take pictures of windows and of the screen.
-- **Automation on macOS** lets openSkydive change the appearance through System Events. If macOS denies access,
-  the selected model receives the appearance request. Declining openSkydive’s preliminary question cancels the request.
+- **Automation on macOS** lets openSkydive change the appearance through System Events and control playback
+  in Music or Spotify. Each app has a separate permission. If macOS denies access,
+  the selected model receives the request. Declining openSkydive’s preliminary question cancels the request.
 - **Screen Recording for the screen stream on macOS** is a second, separate permission. macOS lists it as
   `OpenSkydiveScreenStream`. It is asked for only when the area mode of `watch_and_click` first needs it
   ([the screen stream](local-model.md#the-screen-stream-macos)).

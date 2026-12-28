@@ -7,7 +7,7 @@
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>openSkydive turns what you say into a task.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>openSkydive switches dark mode through System Events when you ask for it.</string>
+  <string>openSkydive uses System Events for appearance and Music or Spotify for playback when you ask.</string>
   <key>LSUIElement</key>
   <true/>
 </dict>

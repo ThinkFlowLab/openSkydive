@@ -422,6 +422,10 @@ If MET Norway times out, the app reports that the forecast is unavailable.
 The normal model settings apply when the service is off or the city is outside the clock's list of 22 cities.
 They also apply in Background or Private mode, when sharing one app or when every step requires confirmation.
 
+On macOS, keep one player open, either Music or Spotify. Say `pause the music`, `播放音乐`, `next song` or `上一首`.
+openSkydive explains the Automation prompt for that player. Skip cancels the command.
+If both players are open or neither is running, the request goes to the model.
+
 On Windows and Linux, try `pause the music`, `play music`, `next song` or `previous song`. Windows uses the current media session. Linux checks up to four MPRIS players and gives priority to the one playing. A tie stops the command.
 Play and pause check playback status. Next and previous report that the player received the request. Use a separate task after a model reply.
 

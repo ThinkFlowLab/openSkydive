@@ -21,7 +21,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_switch, close_app, open_first
+from . import app_switch, close_app, mac_player, open_first
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -50,7 +50,7 @@ from .computer_lock import LockScreen
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener, portable_name
-from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAccess, LocalAgent, LockAgent, MediaAgent, PermissionAgent, SoundAgent, ThemeAgent
+from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAccess, LocalAgent, LockAgent, MacMusicAgent, MediaAgent, PermissionAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said
 from .run_log import RunLog
 from .timer_agent import TimerAgent
@@ -332,6 +332,7 @@ class Session:
         self._lock_screen: LockScreen | None = None
         self._capture: Capture | None = None
         self._appearance: Appearance | None = None
+        self._mac_music = False
         self._player: Media | None = None
         self._switch: app_switch.Resolver | None = None
         self._create_folder: FolderOpener | None = None
@@ -615,14 +616,23 @@ class Session:
         if self._answers:
             self._player = player
 
+    def use_mac_music(self) -> None:
+        self._mac_music = self._answers
+
     async def _playback(self, command: Command) -> bool:
-        if self._player is None or not self._local_change_allowed() or self._follows_the_model(command):
+        if not self._local_change_allowed() or self._follows_the_model(command):
             return False
         request = instant_mod.media_request(command.text, _language_name(command))
         if request is None:
             return False
+        if self._mac_music and mac_player.addresses_music(command.text):
+            agent = MacMusicAgent(request, self._local_access(command), self._preview(), self._confirm_local, self._after_theme_dialog)
+        elif self._player is not None:
+            agent = MediaAgent(request, self._player, self._desktop_epoch, self._preview())
+        else:
+            return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, MediaAgent(request, self._player, self._desktop_epoch, self._preview()))
+        await self._run_local(command, agent)
         return True
 
     def _desktop_epoch(self) -> int | None:

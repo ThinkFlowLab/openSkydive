@@ -292,7 +292,10 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_browser(page_opener(sys.platform))
     session.use_switch(app_switch_for(sys.platform))
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
-    session.use_media(computer_media(sys.platform))
+    if sys.platform == "darwin":
+        session.use_mac_music()
+    else:
+        session.use_media(computer_media(sys.platform))
     session.use_folders(folder_opener(sys.platform))
     session.use_create_folder(folder_creator(sys.platform))
     session.use_downloads(download_revealer(sys.platform))
