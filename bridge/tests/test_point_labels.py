@@ -612,14 +612,16 @@ class SlowDriver(Page):
 
 
 @pytest.mark.parametrize("paused_at", [1, 3])
-async def test_a_long_pause_before_the_read_is_no_slow_read(monkeypatch, paused_at):
-    monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
+async def test_a_long_pause_before_the_read_is_no_slow_read(pass_time, paused_at):
     page = Page("+ 1", "Rush +$30")
     agent = PageAgent(page, LOOK, CLICK, LOOK, CLICK, between=lambda number: number == paused_at and
                       agent._authorize._arbiter.signal(pause_button("you")))  # noqa: SLF001
     overlay = Overlay(agent)
     await overlay.start()
-    await asyncio.sleep(0.2)
+    await overlay.until("paused")
+    await overlay.quiet()
+    pass_time(point_labels.READ_TIMEOUT)
+    await overlay.quiet()
     await overlay.send("resume", task="t1")
     await overlay.until("confirm")
     assert page.pressed == ["+ 1"]

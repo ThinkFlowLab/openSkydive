@@ -270,7 +270,8 @@ async def test_an_explicit_pause_during_the_native_dialog_cancels_the_change(mon
 
 
 @pytest.mark.parametrize("interrupt", ["stop", "timeout"])
-async def test_no_late_launch_after_a_permission_probe(monkeypatch: pytest.MonkeyPatch, interrupt: str) -> None:
+async def test_no_late_launch_after_a_permission_probe(
+        monkeypatch: pytest.MonkeyPatch, pass_time: Callable[[float], None], interrupt: str) -> None:
     told = Told()
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
     launches = Mock()
@@ -290,8 +291,6 @@ async def test_no_late_launch_after_a_permission_probe(monkeypatch: pytest.Monke
     monkeypatch.setattr(mac, "permission", delayed)
     monkeypatch.setattr(mac, "theme_permission", watched)
     monkeypatch.setattr(subprocess, "run", launches)
-    if interrupt == "timeout":
-        monkeypatch.setattr(local_agent, "ANSWERS_WITHIN_S", 0.1)
     told.session.use_appearance(appearance_control("darwin", {}))
     try:
         await told.session.handle(Command("start", {"task": "t", "text": "dark mode on", "mode": "act"}))
@@ -300,6 +299,7 @@ async def test_no_late_launch_after_a_permission_probe(monkeypatch: pytest.Monke
             await told.session.handle(Command("stop", {"task": "t"}))
             await _wait_for(told._events, "stopped")
         else:
+            pass_time(local_agent.ANSWERS_WITHIN_S)
             await _wait_for(told._events, "done", "failed")
         release.set()
         assert await asyncio.to_thread(finished.wait, 2)

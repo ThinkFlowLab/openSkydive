@@ -1,10 +1,11 @@
 """A stand-in model server for tests that run the real agent."""
 
+import asyncio
 import json
 import re
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -46,6 +47,17 @@ def model_server() -> Iterator[tuple[str, list[dict]]]:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}/v1", _StandInModel.requests
     server.shutdown()
+
+
+@pytest.fixture
+def pass_time(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Moves the running loop's clock forward, so that a limit ends exactly when the test says."""
+    def forward(seconds: float) -> None:
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        monkeypatch.setattr(loop, "time", lambda: clock() + seconds)
+
+    return forward
 
 
 @pytest.fixture(autouse=True)
