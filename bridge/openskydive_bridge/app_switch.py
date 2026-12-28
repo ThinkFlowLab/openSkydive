@@ -115,7 +115,7 @@ def _candidate(display: x11.Display, front: foreground.X11Front, window: int) ->
     if not program or not pid or program.casefold() == foreground.OWN_PROGRAM:
         return None
     classes = display.texts(window, "WM_CLASS")
-    return LinuxTarget(window, pid, program, classes[-1] if classes else "")
+    return LinuxTarget(window, pid, program, next(reversed(classes), ""))
 
 
 def _named(display: x11.Display, name: str) -> LinuxTarget | None:
@@ -150,24 +150,21 @@ def _ask_linux(display: x11.Display, name: str, target: LinuxTarget, allowed: Ca
     if not allowed() or _named(display, name) != target or not allowed():
         return False
     subprocess.run([_XDOTOOL, "windowactivate", str(target.window)], check=True, timeout=1, capture_output=True)
-    return True
+    return settled(lambda: not allowed() or _in_front(display, target))
+
+
+def _in_front(display: x11.Display, target: LinuxTarget) -> bool:
+    return display.cardinals(display.root, "_NET_ACTIVE_WINDOW") == [target.window]
 
 
 def _activate_linux(name: str, target: LinuxTarget, allowed: Callable[[], bool]) -> bool:
     display = x11.open_display()
     if display is None:
         return False
-
-    def active() -> bool:
-        return display.cardinals(display.root, "_NET_ACTIVE_WINDOW") == [target.window]
-
     try:
-        if not active():
-            if not _ask_linux(display, name, target, allowed):
-                return False
-            if not settled(lambda: not allowed() or active()):
-                return False
-        return allowed() and _named(display, name) == target and active() and allowed()
+        if not _in_front(display, target) and not _ask_linux(display, name, target, allowed):
+            return False
+        return allowed() and _named(display, name) == target and _in_front(display, target) and allowed()
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
     finally:
