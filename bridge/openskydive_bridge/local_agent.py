@@ -250,19 +250,27 @@ class MacMusicAgent(PermissionAgent):
             return Message("done.interrupted")
         try:
             player = await _in_time(mac_player.running)
-            if player is None:
-                return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noMacPlayer"))
-            return await self._play(player, epoch, conversation_id, on_event, authorize)
-        except (OSError, subprocess.SubprocessError) as error:
-            raise AgentFailed(Message("failed.instantUnsure", title=title)) from error
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            player = None
+        if player is None:
+            return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noMacPlayer"))
+        return await self._play(player, epoch, conversation_id, on_event, authorize)
+
+    async def _access(self, player: mac_player.Player, epoch: int) -> tuple[mac.Consent | None, int]:
+        try:
+            status = await _in_time(mac.permission, player.bundle, False)
+            if status is not mac.Consent.PROMPT:
+                return status, epoch
+            question = Message("step.macMusic", app=player.name, title=self._request.title)
+            if self._epoch() != epoch or not await self._dialog.confirm(question):
+                return None, epoch
+            status = await asyncio.to_thread(self._prompt, player, epoch)
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            return mac.Consent.UNAVAILABLE, epoch
+        return status, await self._dialog.after(epoch)
 
     async def _play(self, player: mac_player.Player, epoch: int, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
-        status = await _in_time(mac.permission, player.bundle, False)
-        if status is mac.Consent.PROMPT:
-            if self._epoch() != epoch or not await self._dialog.confirm(Message("step.macMusic", app=player.name, title=self._request.title)):
-                return Message("done.interrupted")
-            status = await asyncio.to_thread(self._prompt, player, epoch)
-            epoch = await self._dialog.after(epoch)
+        status, epoch = await self._access(player, epoch)
         if status is None or self._epoch() != epoch:
             return Message("done.interrupted")
         try:
@@ -283,6 +291,8 @@ class MacMusicAgent(PermissionAgent):
         try:
             if await _in_time(mac_player.apply, player, self._request.wish, lambda: self._epoch() == epoch and not expired.is_set()):
                 return self._request.result
+        except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=self._request.title)) from error
         finally:
             expired.set()
         raise AgentFailed(Message("failed.instantFailed", title=self._request.title))

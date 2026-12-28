@@ -72,7 +72,7 @@ async def test_preview_requires_no_player_information(mode: str, monkeypatch: py
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("words", ["pause the video", "play the podcast", "play music and next song", "pause the audio"])
+@pytest.mark.parametrize("words", ["play the podcast一下", "pause the ｖｉｄｅｏ", "ｐｌａｙ ｔｈｅ ｐｏｄｃａｓｔ", "pause the video", "play the podcast", "play music and next song", "pause the audio"])
 async def test_other_media_never_address_the_music_player(player: mac_player.Player, words: str, consent: Mock, send: Mock) -> None:
     app = await trial("act").says(words)
     assert len(app.planner.queries) == 1 and not consent.called and not send.called
@@ -236,3 +236,16 @@ async def test_pending_player_request_checks_privacy_after_approval(monkeypatch:
     monkeypatch.setattr(mac, "permission", permission)
     await app.says("pause the music")
     assert consent.call_count == 2 and not send.called and not app.planner.queries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [FileNotFoundError(), subprocess.TimeoutExpired("lsappinfo", 1)])
+@pytest.mark.parametrize("stage", ["lookup", "permission"])
+async def test_failure_before_playback_goes_to_the_planner_once(monkeypatch: pytest.MonkeyPatch, player: mac_player.Player,
+                                                                consent: Mock, send: Mock, error: Exception, stage: str) -> None:
+    if stage == "lookup":
+        monkeypatch.setattr(mac_player, "running", Mock(side_effect=error))
+    else:
+        consent.side_effect = error
+    app = await trial("act").says("pause the music")
+    assert len(app.planner.queries) == 1 and not send.called

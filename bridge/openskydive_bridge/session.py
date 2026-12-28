@@ -625,7 +625,7 @@ class Session:
         request = instant_mod.media_request(command.text, _language_name(command))
         if request is None:
             return False
-        if self._mac_music and mac_player.addresses_music(command.text):
+        if self._mac_music and mac_player.addresses_music(instant_mod.whole_command(command.text) or ""):
             dialog = MusicDialog(self._confirm_local, self._after_theme_dialog)
             agent = MacMusicAgent(request, self._local_access(command), self._preview(), dialog)
         elif self._player is not None:
