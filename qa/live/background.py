@@ -272,6 +272,8 @@ def through_bridge(place: Desk, case: str, brain: str, timeout: float, out: Path
     if brain == "scripted":
         steps = [("List the running apps", "print(computer.list_apps())"),  # Act brings a window forward by its listed title
                  *scripted_code(place.app, place.star, sys.platform)]
+        if sys.platform == "darwin":
+            steps.insert(1, ("Read the form", f"computer.app({json.dumps(place.app)}).read(full=True)"))
         model = ScriptedModel([*(tool_reply(("computer_use", {"title": t, "code": c})) for t, c in steps), text_reply("Done.")])
         os.environ.update(model.env)
     bridge = Bridge(out, label, private_app=place.app if brain == "live" else None)  # it refuses the list
