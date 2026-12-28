@@ -57,7 +57,7 @@ def _linux(wish: Wish) -> Dimming | None:
 _SCREEN = r"""
 $ErrorActionPreference = 'Stop'
 function Read-Screens { @(Get-WmiObject -Namespace root\wmi -Class WmiMonitorBrightness | Where-Object { $_.Active }) }
-$screens = Read-Screens
+$screens = @(Read-Screens)
 if ($screens.Count -ne 1) { exit }
 $screen = $screens[0]
 """
