@@ -247,14 +247,19 @@ def next_window() -> Switch | None:
     original, target = view.active(), view.next_window()
     if target is None:
         return None
-    return _windows_switch(view, lambda: view.active() == target or view.next_window() == target, original, target)
+
+    def still_next() -> bool:
+        return view.active() in (target, None) or view.next_window() == target
+
+    return _windows_switch(view, still_next, original, target)
 
 
 def _windows_switch(view: foreground.WindowsShow, found: Callable[[], bool], original: tuple[int, int] | None, target: tuple[int, int]) -> Switch:
+    expected = original, target, None  # no window is in front while the focus changes hands
+
     def show(allowed: Callable[[], bool]) -> bool:
         def current() -> bool:
-            return (allowed() and found() and original is not None
-                    and view.active() in (original, target) and allowed())
+            return allowed() and found() and original is not None and view.active() in expected and allowed()
 
         if view.active() != target and not view.bring(target[1], current):
             return False

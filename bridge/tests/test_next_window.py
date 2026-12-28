@@ -124,6 +124,23 @@ def test_the_next_window_is_checked_again(desk: Desk, change: str) -> None:
     assert not desk.calls
 
 
+def test_no_window_in_front_for_a_moment_is_no_other_window(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    def slowly(window: int) -> bool:
+        desk.front = 0
+        return False
+
+    def asks(target: int, front: int, wanted: foreground.Wanted) -> None:
+        if wanted():
+            desk.front = target
+
+    view = foreground.app_shower("win32")
+    assert isinstance(view, foreground.WindowsShow)
+    monkeypatch.setattr(view, "_ask", asks)
+    monkeypatch.setattr(desk, "SetForegroundWindow", slowly)
+    show = app_switch.next_window()
+    assert show and show(lambda: True) and desk.front == NOTES
+
+
 def test_the_process_behind_the_window_is_the_same_afterwards(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     def replaced(window: int) -> bool:
         desk.front, desk.pids[window] = window, 7

@@ -102,6 +102,22 @@ def _maximizes_on(screen: Box, box: Box, layout: Layout) -> Box:
     return box if all(mine > _shared(area, box) for area in layout if area != screen) else _inside(screen, box)
 
 
+def _screen_of(box: Box, layout: Layout) -> Box | None:
+    matches = [area for area in layout if _holds_middle(area, box)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def on_one_screen(user: ctypes.CDLL, handles: tuple[int, int]) -> bool:
+    declare(user)
+    try:
+        with physical_pixels(user):
+            layout = workspaces(user)
+            first, second = (_screen_of(bounds(handle), layout) for handle in handles)
+    except OSError:
+        return False
+    return first is not None and first == second
+
+
 def _across(area: Box, other: Box, box: Box) -> Box:
     """The same share of the other work area."""
     def edge(index: int) -> int:
@@ -135,8 +151,7 @@ class Position:
 
     @property
     def screen(self) -> Box | None:
-        matches = [area for area in self.layout if _holds_middle(area, self.box)]
-        return matches[0] if len(matches) == 1 else None
+        return _screen_of(self.box, self.layout)
 
     def destination(self, kind: str, box: Box) -> Box | None:
         """Where ``box``, the place of this window or the one it has once restored, goes from this window's screen."""

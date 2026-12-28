@@ -336,3 +336,24 @@ def test_unidentified_window_prevents_named_activation(desktop: Desktop, monkeyp
     assert view.named_window("Notes") is None
     assert view._windows() == [(21, "Notes", "Notes"), (33, "Notes", "")]
     assert not desktop.calls
+
+
+@pytest.mark.parametrize("between,shown", [(0, True), (77, False)])
+def test_no_window_in_front_for_a_moment_is_not_another_window(desktop: Desktop, monkeypatch: pytest.MonkeyPatch, between: int, shown: bool) -> None:
+    """Windows has no foreground window while the focus changes hands."""
+    desktop.pids[77] = 7
+
+    def slowly(window: int) -> bool:
+        desktop.front = between
+        return False
+
+    def asks(target: int, front: int, wanted: foreground.Wanted) -> None:
+        if wanted():
+            desktop.front = target
+
+    monkeypatch.setattr(desktop, "SetForegroundWindow", slowly)
+    view = foreground.app_shower("win32")
+    assert isinstance(view, foreground.WindowsShow)
+    monkeypatch.setattr(view, "_ask", asks)
+    show = app_switch.for_platform("win32")("Notes")
+    assert show and show(lambda: True) == shown

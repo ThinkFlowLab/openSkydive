@@ -34,7 +34,8 @@ class TextUndo(session.UndoAgent):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("before,back", [("left half", True), ("move to the other screen", True), ("minimize", False)])
+@pytest.mark.parametrize("before,back", [("left half", True), ("move to the other screen", True), ("minimize", False),
+                                         ("Notepad left, Explorer right", True), ("Notepad放左边，Explorer放右边", True)])
 async def test_put_it_back_is_about_the_window_when_that_was_moved_last(before: str, back: bool) -> None:
     trial = Told()
     asked: list[str] = []
@@ -45,6 +46,7 @@ async def test_put_it_back_is_about_the_window_when_that_was_moved_last(before: 
         return True
 
     trial.session.use_window_size(lambda key: asked.append(key) or (lambda allowed: typed_before(key)))
+    trial.session.use_window_pair(lambda pair: lambda allowed: typed_before(pair[0]))
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(session, "UndoAgent", TextUndo)
         if back:
