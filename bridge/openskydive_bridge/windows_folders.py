@@ -63,7 +63,7 @@ def select_screenshot(path: Path, allowed: Callable[[], bool]) -> bool:
         deadline.start()
         try:
             assert task.stdin is not None and task.stdout is not None
-            for stage in (b"open", b"select"):
+            for stage in (b"open", b"refresh", b"select"):
                 if task.stdout.readline().strip() != stage or not allowed():
                     task.kill()
                     return False
