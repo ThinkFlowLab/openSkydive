@@ -133,9 +133,12 @@ Every release comparison also runs Instant commands in Chrome on Windows and mac
 These jobs use a stand-in model and save the instant-windows and instant-macos artifacts even on test failure.
 After each browser check, Instant Bench measures one cold command and 20 warm samples per action for five actions.
 The artifacts include the reports under `bench/`. Benchmark failures produce warnings.
-The `windows-keys` job checks shortcuts and pastes in Chrome, Edge, Firefox and Notepad on Windows at the same commit.
+The `windows-keys` job checks shortcuts and pastes in Chrome, Edge and Firefox on Windows at the same commit, and shortcuts
+in Notepad and test windows.
 The system selector applies only to the six-task comparison. A failure in any of these three jobs fails the release check.
-A candidate without `qa/live/instant_browser.py` (including v0.3.3) fails both Instant jobs. The paid comparison can still run.
+A candidate without `qa/live/instant_browser.py` (including v0.3.3) fails both Instant jobs.
+A candidate without `bridge/tests/live_notepad_keys.py` or `bridge/tests/live_menu_command.py` (including v0.3.4) fails
+`windows-keys`. The paid comparison can still run in both cases.
 
 For a manual comparison run `gh workflow run release-check.yml --ref main`. Add `-f commit=<commit>` for an earlier
 commit or `-f items=calc` for one task.
