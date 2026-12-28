@@ -342,9 +342,7 @@ class RealAgent:
                    **({"opened": True, "only": hint.only} if opening else {}),
                    **({"cut": True} if preparing.cut else {}), **seen)
         content = _content(output)
-        opened = ok and (sys.platform != "win32" or names_a_window(content))
-        if not ok and opening and hinted == "typed" and hint.only:
-            opened = await self._verified_launch(opening, preparing)
+        opened = await self._opened_after_read(ok, content, opening, hinted, preparing)
         behind = opened and sys.platform == "win32" and kept_behind(content)
         if opening and content.strip():
             note = (open_first.BEHIND_NOTE if behind else open_first.OPENED_NOTE if opened else
@@ -356,11 +354,21 @@ class RealAgent:
         # A reply with nothing in it is not given: some providers refuse an empty tool result.
         return exchange(call.code, call.title, content) if content.strip() else None
 
+    async def _opened_after_read(self, ok: bool, content: str, opening: str | None, hinted: str, preparing: _Preparing) -> bool:
+        if ok:
+            return sys.platform != "win32" or names_a_window(content)
+        if not opening or hinted != "typed":
+            return False
+        return await self._verified_launch(opening, preparing)
+
     async def _verified_launch(self, app: str, preparing: _Preparing) -> bool:
         if sys.platform not in ("darwin", "linux") or preparing.cut or open_first.is_place(app):
             return False
+        left = preparing.until - time.monotonic()
+        if left <= 0:
+            return False
         try:
-            async with asyncio.timeout(preparing.until - time.monotonic()):
+            async with asyncio.timeout(left):
                 reply = await self._bridge_look(open_first.foreground_code(app))
         except (OSError, TimeoutError):
             return False

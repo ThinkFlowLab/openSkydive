@@ -93,3 +93,17 @@ async def test_a_real_verification_checks_permission_for_the_read(monkeypatch: p
     await agent.run(act(words), "c", lambda kind, data: None, check)
     assert verified == ([] if change == "decline" else [code])
     assert len(sent) == int(change != "grant")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["cut", "budget", "place"])
+async def test_verification_respects_the_original_deadline_and_request(monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
+    monkeypatch.setattr(real_agent.sys, "platform", "linux")
+    agent = agent_with(Toolkit(), [])
+    check = AsyncMock(return_value=SimpleNamespace(ok=True, text="True"))
+    monkeypatch.setattr(agent, "_bridge_look", check)
+    preparation = real_agent._Preparing(0 if reason == "budget" else 3)
+    preparation.cut = reason == "cut"
+    name = "place:downloads" if reason == "place" else "Mousepad"
+    assert not await agent._verified_launch(name, preparation)
+    check.assert_not_awaited()
