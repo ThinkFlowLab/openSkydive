@@ -57,7 +57,8 @@ Pick one in Settings → Privacy and safety. A choice you saved before stays as 
   the Trash or the Recycle Bin, or **runs a command in a terminal or the Run dialog**. It still asks before it deletes
   something for good, before it pays when you did not say both how much and to whom, and before it types a password. On
   Windows it also asks once before the agent presses a shortcut with Ctrl or Alt, such as Ctrl+S, on your keyboard in the
-  app in front; Background and Private mode do not. openSkydive knows the shortcuts
+  app in front; Background and Private mode do not. It presses none in a terminal, a developer tool with a terminal pane open, a remote desktop, a
+  virtual machine, a Windows prompt for a password or a permission, or a program it cannot identify. openSkydive knows the shortcuts
   that delete files for good, such as Shift+Delete. For the rest it asks the task's own model: once about the task, while
   the agent plans its first step, and, unless the answer is that the task would never do either, again before each step
   that clicks or types. A payment goes without a question only when the amount, with its currency, and the whole name of
@@ -497,6 +498,8 @@ Before dispatching, openSkydive binds the exact target app and window to a live 
 On Windows, Chrome and Edge show a small window of their own after `bookmark this page`, and Edge also for `find on this page`. The next command brings the browser's window back to the front first; the bookmark stays. While such a window is in front, `select all`, `copy that`, `cut that`, `paste`, `undo` and `redo` go to the model, because they can mean its text field. While a dialog waits for an answer, such as `Leave site?`, every command goes to the model.
 
 On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window comes to the front just before it is sent, nothing is pressed and the request goes to the model. openSkydive allows exactly that shortcut for that one step, outside the step's code, so a step that a model writes cannot ask for it. In Private mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` these requests go to the model.
+
+Windows keeps the keys of one shortcut together, so that a letter you type at the same moment stays a letter. This ends while another program watches the whole keyboard through a low-level hook, as some key remappers, game tools and input methods do. A letter typed within about a thousandth of a second of the shortcut can then join it: `x` becomes Ctrl+X. That holds for browsers and for every other program.
 
 A Windows app such as Calculator does not take Enter, Esc, the arrow keys or shortcuts that are sent to its window either. When a step of the agent presses one there while the app is in front, it goes through the real keyboard in the same way, in Private mode too: it is pressed once, after a last look that the app is still in front. For Enter, Esc and the arrow keys this changes nothing about what is asked first. A shortcut with Ctrl or Alt is asked about first, in [both modes](#normal-and-safe-mode). Letters and digits are still sent to the window. In Background mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` every key is, so such an app still does nothing with Enter or Esc there.
 

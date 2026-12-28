@@ -47,7 +47,7 @@ from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .app_question import LEFT, AppQuestion
 from .ask_first import AskFirst, Step, described
-from .password_fields import Field, sign_in_field, typed_text
+from .password_fields import Field, _of_system, sign_in_field, typed_text
 from .plan_steps import WINDOW_GONE, read_code
 from .read_ahead import ahead
 from .undo_log import UndoLog
@@ -238,6 +238,9 @@ NAME_THE_FIELD = ("Not run: the app shows a field for a password or a code, and 
 WRITE_THE_KEY = ('Not run: this call does not show which key it presses. Write each key out in the call, such as '
                  'app.press_key("Tab"), with no variable, loop or method kept from an earlier call.')
 SHORTCUT_REFUSED = "The approved window must be in front. No shortcut was sent. Use its menu or button."
+SHORTCUT_WITHHELD = ("Not run: openSkydive presses no shortcut in a terminal, a developer tool with a terminal pane open, a remote desktop, "
+                     "a virtual machine, a Windows prompt for a password or a permission, or a program it cannot identify. Nothing was sent. "
+                     "Use a menu or a button there, or leave this step to the user.")
 INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
 
 # Driver options openSkydive's own code passes, through the driver patches (scripts/computer-use-patches): a click
@@ -1040,13 +1043,27 @@ class Authorizer:
         moment = self._moment
         if not await self._bar_let_go() or not (window := foreground.shortcut_window()):
             return SHORTCUT_REFUSED
-        return _Shortcut(chord, window) if self._moment == moment else INTERRUPTED
+        withheld = await self._withheld(window[0])
+        if self._moment != moment:
+            return INTERRUPTED
+        return SHORTCUT_WITHHELD if withheld else _Shortcut(chord, window)
+
+    async def _withheld(self, program: str) -> bool:
+        """Whether this program gets no shortcut, whoever agreed. Yes too when it cannot be told in time what it is."""
+        if self._commands is None or _of_system(plain(program)):
+            return True
+        try:
+            return await self._unless_held(asyncio.to_thread(self._commands.takes_no_shortcut, program), READ_APPS_S)
+        except TimeoutError:
+            return True
 
     async def _keys_ready(self, code: str, bridge_owned: bool, shortcut: _Shortcut | None) -> bool:
         if bridge_owned or not self._allows_front(code):
             return shortcut is None
         released = await self._bar_let_go()
-        return shortcut is None or released and foreground.shortcut_window() == shortcut.window
+        if shortcut is None:
+            return True
+        return released and foreground.shortcut_window() == shortcut.window and not await self._withheld(shortcut.window[0])
 
     def _permission(self, code: str, shortcut: _Shortcut | None) -> tuple[str, tuple[int, int], dict[str, str]] | None:
         if shortcut is None:
