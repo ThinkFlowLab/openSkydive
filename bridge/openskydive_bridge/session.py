@@ -104,7 +104,10 @@ def _recap(command: Command) -> str:
     """What the app says the turn before this one asked for and how it ended; "" when it does not say."""
     request = command.fields.get("previous_request")
     summary = command.fields.get("previous_summary")
-    if not isinstance(request, str) or not request.strip() or timers.reminder(now_said(request.strip())):
+    if not isinstance(request, str) or not request.strip():
+        return ""
+    previous = now_said(request.strip())
+    if timers.reminder(previous) or timers.lists_schedule(previous):
         return ""
     summary = summary.strip() if isinstance(summary, str) and summary.strip() else "no summary"
     return RECAP.format(request=request.strip(), summary=summary)

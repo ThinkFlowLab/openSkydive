@@ -63,10 +63,27 @@ class Schedule(BaseModel):
         return self
 
 
+class Deadline(BaseModel):
+    kind: Literal["timer", "alarm", "reminder"]
+    local: str
+
+
+def _deadline(item: Entry) -> Deadline:
+    if item.at is not None:
+        return Deadline(kind=item.kind, local=item.at.replace("T", " "))
+    assert item.due is not None
+    try:
+        local = datetime.fromtimestamp(item.due).strftime("%Y-%m-%d %H:%M:%S")
+    except (ValueError, OSError, OverflowError) as error:
+        raise Unreadable("deadline outside local clock range") from error
+    return Deadline(kind=item.kind, local=local)
+
+
 class Result(BaseModel):
     status: Literal["ok", "missing", "ambiguous", "full", "not_ringing"]
     count: int
     seconds: int | None = None
+    deadlines: tuple[Deadline, ...] = ()
 
 
 def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -175,7 +192,7 @@ def _apply(items: list[Entry], request: Request, now: datetime) -> Result:
     if request.kind in ("remaining", "stop", "snooze"):
         return _existing(items, request, now)
     if request.kind == "list":
-        return Result(status="ok", count=len(items))
+        return Result(status="ok", count=len(items), deadlines=tuple(map(_deadline, items)))
     if len(items) >= CAPACITY:
         return Result(status="full", count=len(items))
     items.append(_new(request, now))

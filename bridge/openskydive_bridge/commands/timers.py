@@ -77,7 +77,7 @@ def parse(words: str) -> Request | None:
     said = words.strip()
     if len(said) > 160 or not said.isprintable():
         return None
-    if operation := _OPERATIONS.get(said.lower().rstrip("?？")):
+    if operation := _operation(said):
         return Request(kind=operation)
     for pattern in (*_TIMER, *_REMINDER):
         if match := pattern.fullmatch(said):
@@ -87,6 +87,14 @@ def parse(words: str) -> Request | None:
             at = _clock(match[1])
             return Request(kind="alarm", at=at) if at else None
     return None
+
+
+def _operation(words: str) -> Operation | None:
+    return _OPERATIONS.get(words.strip().lower().rstrip("?？"))
+
+
+def lists_schedule(words: str) -> bool:
+    return _operation(words) == "list"
 
 
 def reminder(words: str) -> bool:

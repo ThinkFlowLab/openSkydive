@@ -6553,13 +6553,13 @@ data-chip: Expand · K1
 (as before, but)
 - title: Set an alarm for E1
 - Set an alarm for E1
-+ title: Count scheduled timers, alarms and reminders
-+ Count scheduled timers, alarms and reminders
++ title: List timers, alarms and reminders
++ List timers, alarms and reminders
 
 ## step.scheduleRemaining
 (as before, but)
-- title: Count scheduled timers, alarms and reminders
-- Count scheduled timers, alarms and reminders
+- title: List timers, alarms and reminders
+- List timers, alarms and reminders
 + title: Check the remaining time
 + Check the remaining time
 
@@ -7222,9 +7222,14 @@ data-chip: Collapse · K1
 - Reminder set.
 + Alarm set.
 
-## done.scheduleList
+## done.scheduleDetails
 (as before, but)
 - Alarm set.
++ Timers E1. Alarms E1. Reminders E1.
+
+## done.scheduleList
+(as before, but)
+- Timers E1. Alarms E1. Reminders E1.
 + You have E1 scheduled items.
 
 ## done.scheduleRemaining

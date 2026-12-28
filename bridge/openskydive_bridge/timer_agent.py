@@ -16,13 +16,14 @@ _CHINESE = {
     "step.scheduleTimer": "设置 {seconds} 秒的计时器",
     "step.scheduleReminder": "设置 {seconds} 秒后的提醒",
     "step.scheduleAlarm": "设置 {clock} 的闹钟",
-    "step.scheduleList": "查看计时器、闹钟和提醒的总数",
+    "step.scheduleList": "查看计时器、闹钟和提醒",
     "step.scheduleRemaining": "查看计时器还剩多久",
     "step.scheduleStop": "停止计时器",
     "step.scheduleSnooze": "九分钟后再次响铃",
     "done.scheduleTimer": "已设置计时器。",
     "done.scheduleReminder": "已设置提醒。",
     "done.scheduleAlarm": "已设置闹钟。",
+    "done.scheduleDetails": "计时器 {timers}。闹钟 {alarms}。提醒 {reminders}。",
     "done.scheduleList": "共有 {count} 项计时、闹钟或提醒。",
     "done.scheduleRemaining": "还剩 {seconds} 秒。",
     "done.scheduleStop": "计时器已停止。",
@@ -80,6 +81,11 @@ class TimerAgent(PreviewAgent):
             raise AgentFailed(self._label("failed", result.status))
         if result.seconds is not None:
             return self._label("done", "remaining", seconds=result.seconds)
+        if result.deadlines:
+            def group(name: str) -> str:
+                return ", ".join(row.local for row in result.deadlines if row.kind == name) or "0"
+
+            return self._label("done", "details", timers=group("timer"), alarms=group("alarm"), reminders=group("reminder"))
         if kind == "list":
             return self._label("done", "list", count=result.count)
         return self._label("done", kind)
