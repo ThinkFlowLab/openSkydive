@@ -85,9 +85,9 @@ async def test_a_question_where_a_command_is_changes_nothing(words, place):
     assert (desktop.pressed, window.looked, window.done) == ([], [], [])
 
 
-NUMBER_WORDS = ("show numbers", "显示数字", "hide numbers", "隐藏数字", "click 14", "点击14")
+NUMBER_WORDS = ("show numbers", "显示数字", "hide numbers", "隐藏数字", "click 14", "点击14", "double-click 14", "右击14")
 OTHER_WORDS = (
-    "menu Show Numbers", "菜单 显示数字", "menu 14", "菜单 14", "menu Click 14", "where is 14?", "where is Show Numbers?", "14在哪里？",
+    "menu Show Numbers", "菜单 显示数字", "menu 14", "菜单 14", "menu Click 14", "menu Double-click 14", "where is 14?", "where is Show Numbers?", "14在哪里？",
     "full screen", "全屏", "exit full screen", "退出全屏", "skip the ad", "跳过广告", "skip 14 seconds", "go to 2:30", "快进14秒", "start over",
     "click save", "点击保存", "tick rush", "next tab", "pause the music",
 )
@@ -113,7 +113,7 @@ async def test_no_other_command_is_taken_for_a_number():
 @pytest.mark.parametrize("words", NUMBER_WORDS)
 def test_the_words_for_numbers_belong_to_no_menu_no_player_and_no_video(words):
     fits = [command.action for command in commands.AIMED.values() if command.heard(words)]
-    assert fits == (["press"] if clicked(words) else [])  # without numbers, a control named 14
+    assert fits == (["press"] if words in ("click 14", "点击14") else [])  # without numbers, a control named 14
     assert video_request(words, None) is None and media_request(words, None) is None
 
 

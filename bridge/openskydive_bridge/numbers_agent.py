@@ -7,7 +7,7 @@ from .agent_port import OnEvent
 from .aimed_agent import AimedAgent, source_of
 from .authorizer import Authorizer
 from .commands.aimed import Aimed
-from .commands.numbers import CLICK, SHOW, clicked
+from .commands.numbers import SHOW, Way, clicked
 from .controls import Control, named
 from .instant import InstantStep, Intent, intent_of, whole_command
 from .instant_agent import InstantAgent, WindowNotFound
@@ -100,26 +100,26 @@ class PressNumber(Aimed):
         return now.control if now is not None and self.item.is_still(now) else None
 
 
-def press_number(board: NumbersBoard, number: int) -> PressNumber | None:
+def press_number(board: NumbersBoard, way: Way, number: int) -> PressNumber | None:
     """The press of the control that has this number on it now."""
     shown = board.shown
     if shown is None or number not in shown.controls:
         return None
-    return PressNumber("press_number", CLICK, named, step="press", step_zh="按下“{name}”", done="pressed", done_zh="已按下“{name}”。",
+    return PressNumber("press_number", way.words, named, way.step, way.step_zh, way.done, way.done_zh, option=way.option,
                        board=board, number=number, source=shown.source, item=shown.controls[number])
 
 
 def asked(text: str, board: NumbersBoard) -> Intent | None:
     """The request to show the numbers, or to press the control that has the number in it."""
-    number = clicked((whole_command(text) or "").casefold())
-    command = show_numbers(board) if number is None else press_number(board, number)
+    heard = clicked((whole_command(text) or "").casefold())
+    command = show_numbers(board) if heard is None else press_number(board, *heard)
     return None if command is None else intent_of(command, text)
 
 
 def gone_number(text: str, board: NumbersBoard) -> int | None:
     """The number that is asked to be clicked, when it went just now."""
-    number = clicked((whole_command(text) or "").casefold())
-    return number if number is not None and board.just_gone(number) else None
+    heard = clicked((whole_command(text) or "").casefold())
+    return heard[1] if heard is not None and board.just_gone(heard[1]) else None
 
 
 def number_gone(number: int, zh: bool) -> Message:

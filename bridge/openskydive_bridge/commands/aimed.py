@@ -42,6 +42,7 @@ class Aimed:
     press: Callable[[Control, str, int, tuple[str, str, str]], str] | None = None  # the code, where one click on an element is not enough
     can_lose: Callable[[str], bool] = lambda label: False  # whether what the app writes on it asks first
     on: Mapping[str, "Aimed"] = field(default_factory=dict)  # the same command where a system does it another way
+    option: str = ""  # the driver's, for a click that is no plain one
 
     @property
     def may_mean_the_answer(self) -> bool:

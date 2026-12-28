@@ -116,14 +116,7 @@ class AimedAgent(InstantAgent):
         done = self._worded(f"done.{command.done}", command.done_zh, step.cjk)
         sent = done if command.satisfied is None else self._worded("done.notSeen", "已按下“{name}”，但 openSkydive 没能看到它发生变化。", step.cjk)
         dry, skipped = not_done(title, step.cjk)
-        quick = ""
-        if control.jumps:
-            press = 'perform_action("jump")'
-        elif control.kind == "menu" or sys.platform == "darwin" and control.kind == "checkbox":
-            press = 'perform_action("AXPress")'
-        else:
-            quick = unseen_click()
-            press = f"click({quick})"
+        press, quick = self._press(command, control)
         app = json.dumps(self._app)
         return replace(
             step, title=title, guide_summary=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,
@@ -132,6 +125,16 @@ class AimedAgent(InstantAgent):
             code=f"computer.app({app}).element({control.number}).{press}\nprint({json.dumps(MARKER_PRESSED)})\nprint({json.dumps(MARKER_SENT)})"
             if command.press is None else command.press(control, self._app, self._window_ref, (MARKER_PRESSED, MARKER_SENT, ABORT_PREFIX)),
             skip_postwrite_observe=bool(quick))
+
+    @staticmethod
+    def _press(command: Aimed, control: Control) -> tuple[str, str]:
+        """The driver's call, and what makes it a click that the driver does not look at afterwards."""
+        if control.jumps and not command.option:
+            return 'perform_action("jump")', ""
+        if control.kind == "menu" or sys.platform == "darwin" and control.kind == "checkbox" and not command.option:
+            return 'perform_action("AXPress")', ""
+        quick = unseen_click()
+        return f"click({', '.join(filter(None, (command.option, quick)))})", quick
 
     async def _still_there(self) -> str | None:
         if (why := await self._still_in_front()) is not None:

@@ -6930,10 +6930,24 @@ data-chip: Expand · K1
 + title: control E1, which has no name
 + control E1, which has no name
 
-## step.switchApp
+## step.doubleClick
 (as before, but)
 - title: control E1, which has no name
 - control E1, which has no name
++ title: Double-click “E1”
++ Double-click “E1”
+
+## step.rightClick
+(as before, but)
+- title: Double-click “E1”
+- Double-click “E1”
++ title: Right-click “E1”
++ Right-click “E1”
+
+## step.switchApp
+(as before, but)
+- title: Right-click “E1”
+- Right-click “E1”
 + title: Switch to “E1”
 + Switch to “E1”
 
@@ -7154,9 +7168,19 @@ data-chip: Collapse · K1
 - There are no numbers on the screen.
 + Not run: the control with number E1 is no longer there, or cannot be pressed now. Say “show numbers” again.
 
-## done.controlChanged
+## done.doubleClicked
 (as before, but)
 - Not run: the control with number E1 is no longer there, or cannot be pressed now. Say “show numbers” again.
++ Double-clicked “E1”.
+
+## done.rightClicked
+(as before, but)
+- Double-clicked “E1”.
++ Right-clicked “E1”.
+
+## done.controlChanged
+(as before, but)
+- Right-clicked “E1”.
 + Not run: “E1” changed before it was pressed.
 
 ## done.ticked

@@ -37,10 +37,11 @@ async def numbered(**given) -> Bar:
 @pytest.mark.parametrize("words, number", (
     ("click 14", 14), ("click on 1", 1), ("click number 7", 7), ("click on number 99", 99), ("点击14", 14), ("点击 14", 14), ("单击3", 3), ("点一下3号", 3),
     ("14", None), ("click 0", None), ("click 100", None), ("click 014", None), ("press 14", None), ("tap 5", None), ("click 14 times", None),
-    ("click fourteen", None), ("click 14 and 15", None), ("double-click 14", None), ("点击14次", None), ("点击", None), ("14号", None), ("点5", None),
+    ("click fourteen", None), ("click 14 and 15", None), ("triple-click 14", None), ("点击14次", None), ("点击", None), ("14号", None), ("点5", None),
 ))
 def test_the_words_that_name_a_number(words, number):
-    assert clicked(words) == number
+    heard = clicked(words)
+    assert (None if heard is None else (heard[0].step, heard[1])) == (None if number is None else ("press", number))
 
 
 @pytest.mark.asyncio
@@ -209,6 +210,7 @@ async def test_a_number_that_went_just_now_does_not_press_a_button_with_that_nam
     pressed = list(bar.desktop.pressed)
     clock[0] += numbers_board.LATELY_S - 0.1
     assert await bar.says("click 2") == GONE and await bar.says("点击2") == GONE_ZH
+    assert await bar.says("double-click 2") == GONE and await bar.says("右击2") == GONE_ZH
     ended = sum(event.type in ("done", "failed") for event in bar.events)
     await asyncio.sleep(0.2)
     assert sum(event.type in ("done", "failed") for event in bar.events) == ended, "one answer and nothing after it"
@@ -372,4 +374,49 @@ async def test_only_the_window_and_that_control_are_looked_at_again():
     bar.desktop.asked.clear()
     await bar.says("click 2")
     assert bar.desktop.asked == [0, 5, 0, 5] and HEAD.startswith("Window 0")
+    await bar.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, option, said", (
+    ("double-click 2", "ClickOption(count=2)", "Double-clicked “Save”."), ("double click on number 2", "ClickOption(count=2)", "Double-clicked “Save”."),
+    ("双击2", "ClickOption(count=2)", "已双击“Save”。"), ("right-click 2", 'ClickOption(button="right")', "Right-clicked “Save”."),
+    ("右击2号", 'ClickOption(button="right")', "已右键点击“Save”。"), ("右键点击2", 'ClickOption(button="right")', "已右键点击“Save”。"),
+))
+async def test_a_double_and_a_right_click_go_to_the_control_with_the_number(words, option, said):
+    bar = await numbered()
+    assert await bar.says(words) == said and bar.desktop.pressed == [5] and bar.planner.queries == []
+    assert f".element(5).click({option}" in bar.desktop.codes[-1]
+    await bar.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, asked", (("double-click 4", "Double-click “Delete draft”?"), ("right-click 3", "Right-click “control 3, which has no name”?")))
+async def test_they_ask_first_as_a_click_does(words, asked):
+    bar = await numbered()
+    await bar.says(words, allow=False)
+    assert bar.desktop.pressed == [] and [event.fields["question"] for event in bar.events if event.type == "confirm"] == [asked]
+    await bar.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", ("double-click 2", "右击2"))
+async def test_they_need_a_number_that_shows(words):
+    bar = Bar(Window("4 button 2", boxes={4: (110, 120, 80, 24)}))
+    assert await bar.says(words) == "Planner handled it." and bar.desktop.pressed == []
+    await bar.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line, words, press", (
+    ("4 link News, Secondary Actions: jump", "click 1", 'perform_action("jump")'), ("4 link News, Secondary Actions: jump", "right-click 1", "click(ClickOption("),
+    ("4 [ ] checkbox Gift", "double-click 1", "click(ClickOption("),
+    ("4 [ ] checkbox Gift", "click 1", 'perform_action("AXPress")'), ("4 button Save", "click 1", "click("),
+))
+async def test_an_action_of_a_links_own_is_for_a_plain_click(line, words, press, monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.aimed_agent.sys.platform", "darwin")
+    bar = Bar(Window(line, boxes={4: (110, 120, 80, 24)}))
+    await bar.says("show numbers")
+    await bar.says(words)
+    assert f".element(4).{press}" in bar.desktop.codes[-1]
     await bar.session.close()
