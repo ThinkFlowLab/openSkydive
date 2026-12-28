@@ -389,7 +389,7 @@ index 2f78548..a5cd6e0 100644
 +                   (lastChange == null || !NativeInputSettle.Reported(Wire.Now, lastChange())))
                  r.Wait(Math.Max(1, Math.Min(10, (int)Math.Ceiling(500 - (Wire.Now - changed)))));
 diff --git a/tests/native/windows/HeldDragTests.cs b/tests/native/windows/HeldDragTests.cs
-index d876b1c..63053c7 100644
+index d876b1c..27e5390 100644
 --- a/tests/native/windows/HeldDragTests.cs
 +++ b/tests/native/windows/HeldDragTests.cs
 @@ -234,3 +234,3 @@ namespace ComputerUse.Windows
@@ -414,6 +414,11 @@ index d876b1c..63053c7 100644
 -                    Require(input.Entered.Wait(1000), "fixture did not block the owner's active move");
 +                    Require(input.Entered.Wait(5000), "fixture did not block the owner's active move");
                      using (var connection = new System.IO.Pipes.NamedPipeClientStream(".", bridge.Name,
+@@ -352,3 +352,3 @@ namespace ComputerUse.Windows
+                         writer.WriteLine(Wire.Json(Wire.Obj("session", "s", "request", 0, "method", method,
+-                            "parameters", parameters, "timeoutMs", 4000)));
++                            "parameters", parameters, "timeoutMs", 10000)));
+                         // The actual bridge has parsed and queued this RPC. Close
 @@ -365,3 +365,3 @@ namespace ComputerUse.Windows
                      input.Continue.Set();
 -                    Require(moving.Join(1500) && movementError == null, "original movement did not complete");
@@ -434,7 +439,7 @@ index d876b1c..63053c7 100644
                      }) { IsBackground = true };
                      query.Start();
 -                    Require(query.Join(1500) && queryError == null,
-+                    // Below the 4000 ms of the disconnected request: the bridge does not wait for it.
++                    // Below the 10000 ms of the disconnected request: the bridge does not wait for it.
 +                    Require(query.Join(3500) && queryError == null,
                          "bridge could not serve the next request; release count=" + input.Releases);
 @@ -393,3 +400,3 @@ namespace ComputerUse.Windows
