@@ -20,6 +20,11 @@ on:
       - bridge/tests/test_sound.py
       - bridge/tests/test_native_output.py
   workflow_dispatch:
+    inputs:
+      open_apps:
+        type: boolean
+        description: Check opening one closed app per fresh login
+        default: false
 
 permissions:
   contents: read
@@ -250,3 +255,38 @@ jobs:
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s --log-level=INFO bridge/tests/live_windows_switch.py
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_windows_places.py
+
+  opening:
+    if: github.event_name == 'workflow_dispatch' && inputs.open_apps
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+        language: [en, zh]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      DESKTOP_LANGUAGE: ${{ matrix.language }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - if: runner.os == 'Windows'
+        run: |
+          scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+          bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_open.py
+      - if: runner.os == 'macOS'
+        env:
+          COMPUTER_USE_MACOS_DRIVER: parent
+        run: |
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+          bridge/.venv/bin/python -m pytest -q -s bridge/tests/live_open.py
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6 mousepad
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+          xvfb-run -a dbus-run-session -- sh -ec 'openbox & bridge/.venv/bin/python -m pytest -q -s bridge/tests/live_open.py'

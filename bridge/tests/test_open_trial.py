@@ -1,0 +1,47 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from openskydive_bridge.agent_port import Authorize
+from tests import live_open as trial
+
+
+@pytest.mark.asyncio
+async def test_personal_desktop_refuses_the_open_trial(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(RuntimeError, match="manual hosted"):
+        await trial.test_open_app()
+
+
+@pytest.mark.parametrize("system,app", [("linux", "Mousepad"), ("darwin", "Calculator"), ("win32", "Notepad")])
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_open_request(system: str, app: str, language: str) -> None:
+    assert trial.request(system, language) == (app, ("open " if language == "en" else "打开") + app)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("problem", ["planner", "behind", "already open", "wrong reply", "no permission", "ok"])
+async def test_only_a_new_foreground_window_counts(monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
+    async def open_now(query: str, conversation_id: str, event: object, check: Authorize) -> str:
+        if problem != "no permission":
+            await check("Open Calculator", "open")
+        return "Opened Notes." if problem == "wrong reply" else "Opened Calculator."
+
+    run = AsyncMock(side_effect=open_now)
+
+    def fake_agent(driver: object, sent: list[str]) -> SimpleNamespace:
+        if problem == "planner":
+            sent.append("open Calculator")
+        return SimpleNamespace(run=run)
+
+    states = iter([problem == "already open", problem != "behind"])
+    monkeypatch.setattr(trial, "in_front", lambda app: next(states))
+    monkeypatch.setattr(trial, "agent_with", fake_agent)
+    monkeypatch.setattr(trial, "settled", lambda check: check())
+    if problem == "ok":
+        await trial.verify(object(), "Calculator", "open Calculator")
+    else:
+        with pytest.raises(AssertionError):
+            await trial.verify(object(), "Calculator", "open Calculator")
+    assert run.await_count == int(problem != "already open")
