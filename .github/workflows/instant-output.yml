@@ -106,6 +106,7 @@ jobs:
             gdbus wait --session --timeout 15 org.freedesktop.FileManager1
             gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.DBus.Peer.Ping
             python -m pytest -q -s tests/live_x11_switch.py
+            python -m pytest -q -s tests/live_x11_windows.py
             python -m pytest -q -s tests/live_folders.py'
 
   volume:
