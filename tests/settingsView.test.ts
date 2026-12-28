@@ -1699,9 +1699,29 @@ describe("shortcuts", () => {
 });
 
 describe("privacy and safety", () => {
-  it("asks before risky steps by default", async () => {
+  const asking = () => ["Normal mode", "Safe mode"].map((label) => byLabel<HTMLInputElement>(label));
+
+  it("starts in Normal mode, and Safe mode can be picked and left again", async () => {
     await open("privacy");
-    expect(byLabel<HTMLInputElement>("Ask before sending, deleting or paying").checked).toBe(true);
+    const [normal, safe] = asking() as [HTMLInputElement, HTMLInputElement];
+    expect([normal.checked, safe.checked]).toEqual([true, false]);
+    change(safe, true);
+    await flush();
+    expect(api.saved.at(-1)).toMatchObject({ confirmRisky: true });
+    expect([normal.checked, safe.checked]).toEqual([false, true]);
+    change(normal, true);
+    await flush();
+    expect(api.saved.at(-1)).toMatchObject({ confirmRisky: false });
+  });
+
+  it("shows the mode that is in effect, and why, when the other one cannot be saved", async () => {
+    await open("privacy");
+    api.rejectWith = "No space left on device (os error 28)";
+    const [normal, safe] = asking() as [HTMLInputElement, HTMLInputElement];
+    change(safe, true);
+    await flush();
+    expect([normal.checked, safe.checked]).toEqual([true, false]);
+    expect(root.querySelector("[data-part=asking] + .alert")?.textContent).toBe("No space left on device (os error 28)");
   });
 
   it("asks before every step only when chosen", async () => {

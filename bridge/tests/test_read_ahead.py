@@ -12,6 +12,7 @@ from openskydive_bridge.code_loop import Worker
 from openskydive_bridge.driver import run_step
 from openskydive_bridge.element_labels import ElementLabels, tree_labels
 from openskydive_bridge.read_ahead import LONG, GivenUp, aside, read_ahead, read_answers_ahead, while_wanted
+from openskydive_bridge.secret_fields import SecretFields
 from openskydive_bridge.task_outcome import app_blocker
 
 from .test_element_labels import TOO_MUCH
@@ -167,6 +168,15 @@ async def test_what_was_read_ahead_is_what_a_plain_read_gives(monkeypatch):
     assert after.of(code) == plain.of(code) != ""
     monkeypatch.undo()
     assert dict(tree_labels(TREE)) == dict(labels)
+
+
+async def test_the_fields_for_a_password_are_read_ahead_too(monkeypatch):
+    page = TREE + "\t5 secure text field Password\n"
+    await read_ahead(page)
+    monkeypatch.setattr("openskydive_bridge.secret_fields.shows_a_secret", lambda text: pytest.fail("read a second time"))
+    fields = SecretFields(lambda number: ())
+    fields.saw(page)
+    assert fields._pages["mail"].secret == {"0"}
 
 
 async def test_a_text_that_only_begins_the_same_is_read_for_itself():

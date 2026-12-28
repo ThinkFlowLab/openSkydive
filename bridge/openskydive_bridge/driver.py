@@ -12,10 +12,11 @@ from typing import Any, Awaitable, Callable, Mapping, Protocol
 from .agent_port import Authorize, OnEvent
 from .app_bindings import Bindings
 from .code_check import KNOWN, check
-from .code_loop import Cut, Worker, begin_run, kept_may_send, limited, reset_when_held
+from .code_loop import Cut, WhenReady, Worker, begin_run, kept_may_send, limited, reset_when_held
 from .element_labels import result_text
 from .messages import Message, sentence_of
 from .openjiuwen_shapes import AgentFailed
+from .plan_runner import Reply
 from .protocol import Outcome, StepAnswer
 from .read_ahead import read_ahead
 from .redact import Redactor
@@ -26,6 +27,9 @@ TOOL = "computer_use"
 STOPPED = "The user stopped the task. Steps already taken are not undone."
 FAILED = "The desktop helper failed. Something may have changed; look before going on."
 NO_TASK = "No task is being driven. Call begin first."
+READ_FIRST = "openSkydive read the app before this step. A later read says only what changed since:"
+LOOK_TITLE = "Check the app"
+LOOK_TIMEOUT = 120.0
 
 
 class Desktop(Protocol):
@@ -147,6 +151,16 @@ def _key_options(authorize: Authorize, code: str) -> dict[str, bool | dict[str, 
     return allowed
 
 
+_TargetCheck = Callable[[], Awaitable[str | None] | str | None]
+_DispatchCheck = Callable[..., str | None] | WhenReady
+
+
+def _checks(authorize: Authorize, target: _TargetCheck | WhenReady | None) -> tuple[_DispatchCheck | None, _TargetCheck | None]:
+    if isinstance(target, WhenReady):
+        return target, None
+    return getattr(authorize, "before_dispatch", None), target
+
+
 async def run_step(
     desktop: Desktop,
     worker: Worker,
@@ -158,15 +172,17 @@ async def run_step(
     known: dict[str, str] | None = None,
     risky: bool = False,
     always_ask: bool = False,
-    recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
+    recheck_target: _TargetCheck | WhenReady | None = None,
     on_error: Callable[[], None] | None = None,
     timings: dict[str, float] | None = None,
     bridge_owned: bool = False,
+    as_said: bool = False,
     bindings: Bindings | None = None,
     failed: Message | None = None,
 ) -> StepExecution:
     """Shared single-step desktop execution for Driver, InstantAgent and UndoAgent.
 
+    ``bridge_owned`` and ``as_said``: see ``Authorizer.__call__``; told only to an ``authorize`` that knows them.
     ``bindings``: the names earlier steps left in the worker, told to ``authorize`` and kept up to date here.
     ``failed``: what the person is told in place of the driver's words when the call raises.
     """
@@ -175,11 +191,10 @@ async def run_step(
         note = check(code, known=known)
         if note is None:
             auth_kwargs = _set(risky=risky, always_ask=always_ask)
-            if bridge_owned:
+            if own := _set(bridge_owned=bridge_owned, as_said=as_said):
                 try:
-                    sig = inspect.signature(authorize)
-                    if "bridge_owned" in sig.parameters:
-                        auth_kwargs["bridge_owned"] = True
+                    taken = inspect.signature(authorize).parameters
+                    auth_kwargs |= {name: True for name in own if name in taken}
                 except (TypeError, ValueError):
                     pass
             if bindings is not None and (names := bindings.names(None)):
@@ -191,7 +206,7 @@ async def run_step(
     if note is not None:
         return StepExecution("not_run", note=note)
 
-    check_step = getattr(authorize, "before_dispatch", None)
+    check_step, recheck_target = _checks(authorize, recheck_target)
     held = getattr(authorize, "held", None)
 
     if recheck_target is not None:
@@ -280,6 +295,10 @@ class Driver:
     driving: Driving
     _queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     _current: _Step | None = None
+    # What the bridge read for the step under way. The driver gives a later read as what changed since the last one, so
+    # the other agent is given these too, or it would miss what changed before them.
+    _read: list[str] = field(default_factory=list)
+    _numbered: bool = False  # the other agent was shown an app since the driver last began to number its elements anew
 
     def step(self, step_id: str, title: str, code: str, *, holds: int = 0) -> None:
         self._queue.put_nowait(_Step(step_id, title, code, holds))
@@ -290,13 +309,15 @@ class Driver:
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self.driving.worker.set_reset(getattr(self.driving.desktop, "reset", None))
         begin_run(authorize, self.driving.worker)
+        if (reads_with := getattr(authorize, "reads_with", None)) is not None:
+            reads_with(lambda code: self._look(authorize, code), finds_apps=False)
         # Code a step left running (a thread, another program) ends at a pause or a stop between steps too.
         watching = asyncio.ensure_future(reset_when_held(authorize, self.driving.worker))
         try:
             async with self.driving.desktop.turn():
                 summary = await self._follow(on_event, authorize)
         except asyncio.CancelledError:
-            self._answer_rest("stopped", STOPPED)
+            self.cancel_pending()
             self.driving.worker.clear_soon()  # a stop, which may have come before the watch above saw it
             raise
         except Exception:
@@ -324,11 +345,31 @@ class Driver:
                     self._current = None
                     self.driving.answer(answer)
 
+    async def _look(self, authorize: Any, code: str) -> Reply | str | None:
+        """The bridge's own read of the app a step works in, for the model that judges the step."""
+        if self.driving.worker.fresh or not self._numbered:
+            return None  # the read would number the elements anew, and the step names one by its old number
+        if (note := await authorize.may_look(code)) is not None:
+            return note
+        try:
+            result = dict(await asyncio.wait_for(self.driving.desktop.call(LOOK_TITLE, code), LOOK_TIMEOUT))
+        except BaseException:
+            self._numbered = False  # a call given up has the connection begin a new driver session
+            raise
+        text, ok = result_text(result), result.get("isError") is False
+        await read_ahead(text)
+        if ok:
+            self._read.append(text)
+        return Reply(ok, text)
+
     async def _carry_out(self, step: _Step, on_event: OnEvent, authorize: Authorize) -> StepAnswer:
         # A queued click may target the old screen. Only a fresh step can send input
         # after an interruption. Observations still wait for the usual admission.
         if step.holds != getattr(authorize, "holds", 0) and kept_may_send(step.code, self.driving.worker.kept):
             return StepAnswer(step.id, "not_run", note="Not run: interrupted while queued. Observe again before acting.")
+
+        self._read = []
+        self._numbered = self._numbered and not self.driving.worker.fresh
 
         def report_failed() -> None:
             # Answered here: the failure event cancels this task, which may land in the turn's cleanup.
@@ -346,13 +387,18 @@ class Driver:
             on_error=report_failed,
             bindings=self.driving.bindings,
         )
+        self._numbered = self._numbered or any("Tree:" in str(block.get("text", "")) for block in execution.content)
+        read = tuple({"type": "text", "text": f"{READ_FIRST}\n{text}"} for text in self._read)
         return StepAnswer(
             step.id,
             execution.outcome,
-            execution.content,
+            (*read, *execution.content),
             is_error=execution.is_error,
             note=execution.note,
         )
+
+    def cancel_pending(self) -> None:
+        self._answer_rest("stopped", STOPPED)
 
     def _answer_rest(self, outcome: Outcome, note: str) -> None:
         """Every step not yet answered, the one under way first, gets this outcome."""

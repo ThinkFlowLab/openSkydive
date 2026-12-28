@@ -442,6 +442,22 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return field(named, input);
   };
 
+  /** Normal or Safe mode: one saved switch, shown as the two things it chooses between. */
+  const askingModes = (text: SettingsText["privacy"]["asking"]): HTMLElement => {
+    const rows = ([["normal", false], ["safe", true]] as const).map(([mode, asks]) => {
+      const hintId = `asking-${mode}-hint`;
+      const input = el("input", { type: "radio", name: "asking", value: mode, "aria-describedby": hintId });
+      follow((now) => (input.checked = now.confirmRisky === asks));
+      input.addEventListener("change", () => void save(() => ({ confirmRisky: asks }), group));
+      return el("div", { class: "mode-row" }, [
+        el("label", {}, [input, el("span", { class: "mode-name" }, [text[mode].label])]),
+        el("span", { class: "hint", id: hintId }, [text[mode].help]),
+      ]);
+    });
+    const group = el("div", { role: "radiogroup", "aria-label": text.title, "data-part": "asking" }, rows);
+    return group;
+  };
+
   const dictationToggle = (named: Named, key: Switch) => (voice ? toggle(named, key) : unavailableToggle(named.label, voiceUnavailable()));
 
   /** A switch shown off and greyed out, which saves nothing. */
@@ -719,7 +735,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     async privacy(into) {
       const text = settingsText().privacy;
       into.append(
-        toggle(text.risky, "confirmRisky"),
+        el("h3", {}, [text.asking.title]),
+        askingModes(text.asking),
         toggle(text.all, "confirmAll"),
         toggle(text.pause, "pauseOnInput"),
         toggle(text.byVoice, "voiceApprovals"),

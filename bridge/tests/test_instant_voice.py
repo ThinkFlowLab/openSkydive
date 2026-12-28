@@ -267,7 +267,7 @@ async def test_voice_pause_before_sound(words: str, decision: str, mode: str) ->
 
 @pytest.mark.parametrize("decision", ["stop", "resume"])
 @pytest.mark.parametrize("mode", ["act", "guide", "dry"])
-@pytest.mark.parametrize("words", ["take a screenshot", "open example.com", "pause the music", "dark mode on"])
+@pytest.mark.parametrize("words", ["lock the screen", "take a screenshot", "open example.com", "pause the music", "dark mode on", "make a folder named Travel in Downloads", "open Downloads folder"])
 async def test_pause_other_local_commands(words: str, decision: str, mode: str) -> None:
     app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
     effect = Mock(return_value=Path("image.png") if words == "take a screenshot" else True)
@@ -277,6 +277,9 @@ async def test_pause_other_local_commands(words: str, decision: str, mode: str) 
     app.session.use_browser(effect)
     app.session.use_appearance(effect)
     app.session.use_capture(effect)
+    app.session.use_create_folder(effect)
+    app.session.use_folders(effect)
+    app.session.use_lock(effect)
     try:
         await app.voice_on()
         await app.speak(words)
@@ -313,7 +316,7 @@ async def test_website_voice_only_reads_the_generic_preview(request_text: str, m
         assert not opened and len(words) == 1
         assert app.of("done")[0].fields["summary"] in words[0] and "SkyDive" not in words[0]
 
-@pytest.mark.parametrize("request_text", ["pause the music", "下一首", "dark mode on", "关闭深色模式", "take a screenshot", "截图"])
+@pytest.mark.parametrize("request_text", ["pause the music", "下一首", "dark mode on", "关闭深色模式", "take a screenshot", "截图", "lock the screen", "锁屏"])
 @pytest.mark.parametrize("mode, success", [("guide", True), ("dry", True), ("act", True), ("act", False)])
 async def test_device_voice_previews_and_failures(request_text: str, mode: str, success: bool) -> None:
     app = Commands(FakeDesktop(), FailIfCalledPlanner(), False, ())
@@ -326,6 +329,7 @@ async def test_device_voice_previews_and_failures(request_text: str, mode: str, 
     app.session.use_media(player)
     app.session.use_appearance(effect)
     app.session.use_capture(effect)
+    app.session.use_lock(effect)
     await app.voice_on()
     await app.live._connect()
     await app.send("start", task="t1", text=request_text, mode=mode)

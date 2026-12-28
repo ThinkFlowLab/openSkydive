@@ -170,7 +170,7 @@ async def play(game, aim=None, *, think=THINK_S, max_clicks=200, max_seconds=30,
                preview=area_preview,
                during=None, region=AREA):
     """One watch_and_click(region=AREA) on the game, with the bridge's own Authorizer answering the question yes."""
-    authorizer, _, questions = authorizer_for()
+    authorizer, _, questions = authorizer_for(confirm=True)
     agreements, seen_during, confirms = [], [], []
     shown_to = authorizer._run._emit  # noqa: SLF001 - see what the overlay is sent, and still answer it
 

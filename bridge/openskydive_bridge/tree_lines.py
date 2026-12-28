@@ -120,6 +120,23 @@ def columns_of(line: str) -> Columns | None:
     return Columns([_STATES.sub("", role[1]) if role else "" for role in roles], 2)
 
 
+def pieces_on(line: str) -> tuple[str, list[tuple[int, str]]]:
+    """The heading of a line, and each element that it shows by itself with all that stands from there to the next one:
+    ``Row 1: ``, ``9 checkbox Rush | none``, ``(column unknown) 10 button Delete``."""
+    line = line.rstrip()
+    elements = by_themselves_on(line)
+    if starts_with_number(line) or _ITEM.match(line):
+        head = 0
+    else:
+        head = (_ROW.match(line) or _START.match(line)).end()
+    starts = []
+    for one in elements:
+        split = -1 if one.at is None else line.rfind(" | ", head, one.at)
+        starts.append(0 if one.at is None else head if split < 0 else split + len(" | "))
+    return line[:head], [(one.number, line[start:end].strip().removesuffix(" |")) for one, start, end in zip(
+        elements, starts, [*(start - len(" | ") for start in starts[1:]), len(line)])]
+
+
 def by_themselves_on(line: str) -> list[Element]:
     """The elements that a line does not only name together with others."""
     return [] if alike_on(line) else elements_on(line)

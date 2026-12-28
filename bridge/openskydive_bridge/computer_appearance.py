@@ -1,4 +1,4 @@
-"""Desktop appearance settings for GNOME and Windows."""
+"""Desktop appearance settings for GNOME, macOS and Windows."""
 
 import ctypes
 import shutil
@@ -6,6 +6,8 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from threading import Lock
+
+from . import mac_automation
 
 if sys.platform == "win32":
     import winreg
@@ -73,6 +75,8 @@ def _set_preferences(dark: bool, allowed: Callable[[], bool]) -> bool:
 
 
 def appearance_control(platform: str, env: Mapping[str, str]) -> Appearance | None:
+    if platform == "darwin":
+        return mac_automation.change_theme
     if platform == "win32":
         return _windows
     if platform == "linux" and "GNOME" in env.get("XDG_CURRENT_DESKTOP", "").upper().split(":") and shutil.which("gsettings"):

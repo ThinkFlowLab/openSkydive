@@ -104,6 +104,7 @@ struct Options {
     var cursor = false
     var slots = 3
     var synthetic: (Int, Int)? = nil  // generate frames without ScreenCaptureKit (tests)
+    var requireAccess = false
     var listDisplays = false
     var listWindows = false
     var frontOwn: String? = nil  // publish the app in front; this bundle id is flagged as openSkydive's own
@@ -152,6 +153,7 @@ func parseArgs() -> Options {
             let p = next(a).split(separator: "x").compactMap { Int($0) }
             guard p.count == 2, p[0] > 0, p[1] > 0 else { fail(2, "usage", "--synthetic wants WxH") }
             o.synthetic = (p[0], p[1])
+        case "--require-access": o.requireAccess = true
         case "--list-displays": o.listDisplays = true
         case "--list-windows": o.listWindows = true
         case "--front-own": o.frontOwn = next(a)
@@ -807,10 +809,15 @@ func grantTarget() -> String {
     return URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
 }
 
-func permissionFailure(_ what: String, _ error: Error) -> Never {
-    // Adds this app to System Settings > Privacy & Security > Screen Recording (and shows the
-    // system prompt the first time). The user grants it there; nothing here can.
-    _ = CGRequestScreenCaptureAccess()
+func permissionFailure(_ what: String, _ error: Error, _ options: Options) -> Never {
+    switch captureFailure(requireAccess: options.requireAccess, permitted: CGPreflightScreenCaptureAccess) {
+    case .stream:
+        fail(4, "stream", "\(what) (\(error.localizedDescription))")
+    case .permission:
+        fail(3, "permission", "The screen helper needs Screen Recording access.")
+    case .prompt:
+        _ = CGRequestScreenCaptureAccess()
+    }
     fail(3, "permission",
          "\(what) (\(error.localizedDescription)). Grant Screen Recording to \(grantTarget()) in System Settings > Privacy & Security > Screen & System Audio Recording, then retry.")
 }
@@ -819,11 +826,14 @@ func runCapture(_ o: Options) async {
     // Window filters need CoreGraphics' connection set up first (else CGS_REQUIRE_INIT aborts); any CG
     // display call does it, which the region path makes anyway.
     _ = CGMainDisplayID()
+    if o.requireAccess && !CGPreflightScreenCaptureAccess() {
+        fail(3, "permission", "The screen helper needs Screen Recording access.")
+    }
     let content: SCShareableContent
     do {
         content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: o.window == nil)
     } catch {
-        permissionFailure("ScreenCaptureKit refused", error)
+        permissionFailure("ScreenCaptureKit refused", error, o)
     }
     let filter: SCContentFilter
     var region: CGRect
@@ -846,6 +856,9 @@ func runCapture(_ o: Options) async {
             fail(2, "usage", "display \(displayID) not offered by ScreenCaptureKit")
         }
         let bounds = CGDisplayBounds(displayID)  // global points, top-left origin
+        if o.requireAccess && (displayID != CGMainDisplayID() || o.rect != bounds) {
+            fail(4, "stream", "Main display changed")
+        }
         region = bounds
         if let r = o.rect {
             region = r.intersection(bounds)
@@ -886,7 +899,7 @@ func runCapture(_ o: Options) async {
         try stream.addStreamOutput(out, type: .screen, sampleHandlerQueue: q)
         try await stream.startCapture()
     } catch {
-        permissionFailure("startCapture failed", error)
+        permissionFailure("startCapture failed", error, o)
     }
     keep.append(stream)
     keep.append(out)
@@ -953,6 +966,11 @@ func printJSON(_ obj: Any) -> Never {
     let d = try! JSONSerialization.data(withJSONObject: obj)
     FileHandle.standardOutput.write(d)
     FileHandle.standardOutput.write("\n".data(using: .utf8)!)
+    exit(0)
+}
+
+if CommandLine.arguments.dropFirst().first == "--hide-app" {
+    print(hideApp(CommandLine.arguments))
     exit(0)
 }
 

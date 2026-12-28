@@ -82,6 +82,8 @@ class Overlay:
 class Scripted:
     """An agent whose run is whatever each test needs it to be."""
 
+    judge = FakeAgent.judge  # a model that finds nothing hard to take back; without one Normal mode asks as Safe mode
+
     def __init__(self, *runs):
         self._runs = list(runs)
         self.conversations = []

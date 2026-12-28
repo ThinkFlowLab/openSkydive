@@ -257,8 +257,12 @@ Updates
 Interface language
 English
 Privacy and safety
-Ask before sending, deleting or paying
-The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.
+When the agent asks
+aria-label: When the agent asks
+Normal mode
+Does what you asked without asking again, and runs commands in a terminal directly. It still asks before typing a password, before deleting for good, and before paying when you did not say how much and to whom. The agent has to recognize these steps, so it can miss one.
+Safe mode
+Also asks before steps that look like sending, deleting or paying, and before commands unless the agent says they are harmless. This is best effort: it goes by how the agent describes each step.
 Ask before every click or keystroke
 The sure way: the agent asks before each step that changes anything.
 Pause when I use the mouse or keyboard
@@ -2114,8 +2118,12 @@ Updates
 Interface language
 English
 Privacy and safety
-Ask before sending, deleting or paying
-The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.
+When the agent asks
+aria-label: When the agent asks
+Normal mode
+Does what you asked without asking again, and runs commands in a terminal directly. It still asks before typing a password, before deleting for good, and before paying when you did not say how much and to whom. The agent has to recognize these steps, so it can miss one.
+Safe mode
+Also asks before steps that look like sending, deleting or paying, and before commands unless the agent says they are harmless. This is best effort: it goes by how the agent describes each step.
 Ask before every click or keystroke
 The sure way: the agent asks before each step that changes anything.
 Pause when I use the mouse or keyboard
@@ -2492,11 +2500,15 @@ Star on GitHub
 - Asks GitHub once a day for the latest release. Nothing is installed until you click.
 - Star on GitHub
 + Privacy and safety
-+ Ask before sending, deleting or paying
-+ The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.
-+ another voice is saved. Pick this one again under Voice.
++ When the agent asks
++ aria-label: When the agent asks
++ Normal mode
++ Does what you asked without asking again, and runs commands in a terminal directly. It still asks before typing a password, before deleting for good, and before paying when you did not say how much and to whom. The agent has to recognize these steps, so it can miss one.
++ Safe mode
++ Also asks before steps that look like sending, deleting or paying, and before commands unless the agent says they are harmless. This is best effort: it goes by how the agent describes each step.
 + Ask before every click or keystroke
 + The sure way: the agent asks before each step that changes anything.
++ another voice is saved. Pick this one again under Voice.
 + Pause when I use the mouse or keyboard
 + Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. In Background mode they pause it only during a step that takes over the mouse and keyboard.
 + Approve confirmations by voice

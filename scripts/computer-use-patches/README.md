@@ -44,9 +44,9 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
-- `0010-name-running-linux-apps-as-the-desktop-does.patch`: on Linux a running app also has the names of the one
-  installed entry whose program it runs (gnome-calculator is also Calculator and 计算器), and the MCP server gets the
-  desktop's language (`LANG`, `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`), so that it lists apps by the names the menu shows.
+- `0010-name-running-linux-apps-as-the-desktop-does.patch` lets Linux users find a running app by its desktop entry
+  or a common X11 class that adds a suffix to the displayed name or verified executable name. For example,
+  windows of the brave executable can report Brave-browser. The MCP server uses the desktop locale to list translated names.
 - `0011-find-a-closed-app-by-name.patch`: `computer.list_apps(closed=name)` also gives the closed app of exactly that
   name on Linux and Windows, for the bridge to open the app a spoken request names before the model's first call. On
   Windows a running app that is listed by its file (win32calc) then also has the name of its Start-menu entry.

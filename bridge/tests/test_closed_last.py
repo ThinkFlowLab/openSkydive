@@ -9,6 +9,7 @@ from openskydive_bridge.closed_last import CLOSED_LAST, ClosedLast
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
+from .test_always_ask import authorizer_for
 from .test_jiuwen_agent import _agent, _messages, _until, needs_computer_use  # noqa: F401
 
 # As the driver writes them (Notepad, Windows): the read that opened it, and the click on its close button.
@@ -276,6 +277,17 @@ def test_typing_in_a_window_that_was_open_counts_as_work(code):
     last.ran(code)
     last.saw(_raw(CLOSED))
     assert last.note(WRITE) == CLOSED_LAST
+
+
+@pytest.mark.parametrize(("asked", "told"), [("notepad", True), (None, False)])
+def test_a_read_of_the_bridges_own_is_no_look_of_the_brains(asked, told):
+    """The check of a step may read an app first (``asked``), and the brain is not given what that shows."""
+    authorize, _arbiter, _questions = authorizer_for()
+    authorize.asked_for = WRITE
+    authorize.saw(_raw(OPENED))
+    authorize.saw(_raw(CLOSED))
+    authorize.saw(OPEN, asked=asked)
+    assert (authorize.closed_last() is not None) is told
 
 
 def test_the_note_names_nothing_of_the_screen_or_the_request():

@@ -11,6 +11,7 @@ from .mapping import MAY_HAVE_CHANGED, EventMapper
 from .messages import Message
 from .pointer import Box, Pointer, point_in
 from .protocol import Event
+from .redact import scrub_tree
 from .request_language import LATIN, language_of
 
 NOTHING_CHANGED = Message("after.nothingChanged")
@@ -35,7 +36,8 @@ class Run:
         desktop: Callable[[], Box | None] = lambda: None,
     ):
         self.task = task
-        self._emit = emit
+        self.hides: Callable[[str], str] | None = None  # takes out what was typed as a password: the Authorizer's
+        self._emit = lambda event: emit(self._hidden(event))
         self.keys = KeyHold("keys", self.say, keys_timeout)
         self.bar = KeyHold("pointer", self.say, keys_timeout)
         self.hands = HandsHold(task, lambda event: self._emit(event), lambda: not self.ended, hands_timeout)
@@ -49,7 +51,19 @@ class Run:
         self._last_spot: tuple[float, float] | None = None
         self.ended = False
         self.failure = ""  # why it failed, as the person was told
+        self.note: Message | None = None  # what the person is to know at the end besides the result
         self.asked_for = ""  # the user's own words; "" for a task another agent drives
+
+    def hidden(self, text: str) -> str:
+        return text if self.hides is None else self.hides(text)
+
+    def _hidden(self, event: Event) -> Event:
+        """The event as it is shown and logged; its ids are the bridge's own."""
+        if self.hides is None:
+            return event
+        return Event(event.type, {
+            name: value if name in ("task", "id", "preview") else scrub_tree(value, self.hides)
+            for name, value in event.fields.items()})
 
     def say(self, kind: str, **fields: Any) -> None:
         if not self.ended:
@@ -109,7 +123,7 @@ class Run:
             self.step_over()
         for event in self._mapper.map(kind, data):
             if event.type == "step":
-                self.last_step = (event.fields.get("n", 0), event.fields.get("title", ""))
+                self.last_step = (event.fields.get("n", 0), self.hidden(event.fields.get("title", "")))
             self._emit(event)
             if event.type == "failed":
                 self.ended, self.failure = True, event.fields["reason"]
@@ -120,14 +134,18 @@ class Run:
         return kind == "acted" or (kind == "tool_call" and self.sends_input(data))
 
     def done(self, summary: str) -> None:
-        self._end("done", summary=summary, steps=self._mapper.steps)
+        self._end("done", summary=self.noted(summary), steps=self._mapper.steps)
+
+    def noted(self, text: str) -> str:
+        """With what the person is to know of this run besides its result, where there is something."""
+        return text if self.note is None else Message("done.and", summary=text, note=self.note)
 
     def failed(self, error: BaseException) -> None:
         self.incomplete(reason_for(error))
 
     def incomplete(self, reason: str) -> None:
         detail = MAY_HAVE_CHANGED if self._acted else NOTHING_CHANGED
-        self._end("failed", reason=reason, detail=detail)
+        self._end("failed", reason=reason, detail=self.noted(detail))
 
     def stopped(self) -> None:
         self._end("stopped")

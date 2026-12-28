@@ -356,7 +356,7 @@ def test_a_click_the_bridge_holds_stops_it():
 def test_with_the_real_authorizer_it_asks_once_shows_the_thumbnail_and_holds_clicks_to_the_area():
     from .test_always_ask import authorizer_for
 
-    authorizer, _, questions = authorizer_for()
+    authorizer, _, questions = authorizer_for(confirm=True)
     events = []
     shown_to = authorizer._run._emit  # noqa: SLF001 - see what the overlay is sent, and still answer it
 
@@ -1281,7 +1281,7 @@ def test_the_area_question_reaches_the_bridges_authorizer_through_the_agent_with
     arbiter = Arbiter(lambda: confirmations.waiting)
     arbiter.begin(run.say)
     agent = JiuwenAgent({})
-    agent._authorize = Authorizer(run, Gate("act", EveryApp(), confirm=False), confirmations, arbiter,  # noqa: SLF001
+    agent._authorize = Authorizer(run, Gate("act", EveryApp(), confirm=True), confirmations, arbiter,  # noqa: SLF001
                                   on_refused=lambda title, code: None, pictures=True)
     desk = Desk([{"lit": (2, 3), "lines": [("Lives left", 140, 410)]}])
     made = []

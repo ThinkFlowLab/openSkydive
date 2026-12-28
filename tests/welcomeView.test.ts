@@ -823,14 +823,14 @@ describe("getting started polish", () => {
     expect(title()).toBe("You're set");
     expect(root.textContent).toContain("In Act mode, moving your mouse or typing pauses it");
     expect(root.textContent).toContain("in Background mode, only during steps that take over input");
-    expect(root.textContent).toContain("best effort");
+    expect(root.textContent).toContain("pick Safe mode in Settings");
     expect(root.textContent).toContain("Dry run or Guide");
     await click("Open the panel");
     expect(api.closed).toBe(true);
     expect(api.openedBar).toBe(true);
   });
 
-  it("matches Mac safety tips to disabled pauseOnInput, disabled confirmRisky, and confirmAll", async () => {
+  it("matches Mac safety tips to disabled pauseOnInput, Normal mode, and confirmAll", async () => {
     api.granted = { ...ALL };
     api.keyFound = true;
     api.pauseOnInput = false;
@@ -840,7 +840,7 @@ describe("getting started polish", () => {
     expect(tips()).toContain("Esc twice to stop");
     expect(tips()).toContain("Pause on mouse or keyboard is off");
     expect(tips()).not.toContain("moving your mouse or typing pauses it");
-    expect(tips()).toContain("Risky-step confirmations are off");
+    expect(tips()).toContain("Does what you asked without asking again");
     expect(tips()).not.toContain("Tries to ask before risky steps");
     api.confirmAll = true;
     api.settingsChanged();
@@ -856,7 +856,7 @@ describe("getting started polish", () => {
     expect(api.openedBar).toBeUndefined();
   });
 
-  it.each(["windows", "linux"] as const)("matches %s safety summary to disabled pauseOnInput, disabled confirmRisky, and confirmAll", async (platform) => {
+  it.each(["windows", "linux"] as const)("matches %s safety summary to disabled pauseOnInput, Normal mode, and confirmAll", async (platform) => {
     api.platform = () => platform;
     api.pauseOnInput = false;
     api.confirmRisky = false;
@@ -868,7 +868,7 @@ describe("getting started polish", () => {
     expect(how()).toContain("Pause on mouse or keyboard is off");
     expect(how()).not.toContain("Use them yourself, and it pauses");
     expect(how()).not.toContain("moving your mouse or typing pauses it");
-    expect(how()).toContain("Risky-step confirmations are off");
+    expect(how()).toContain("Does what you asked without asking again");
     expect(how()).not.toContain("asks before steps that look risky");
     api.confirmAll = true;
     api.settingsChanged();

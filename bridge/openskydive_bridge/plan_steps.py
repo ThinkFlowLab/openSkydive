@@ -82,7 +82,9 @@ STEP_SCHEMA = {
         "direction": {"type": "string", "enum": list(DIRECTIONS)},
         "pages": {"type": "number", "description": f"scroll: pages, at most {MAX_PAGES:g}; default 1."},
         "seconds": {"type": "number", "description": f"wait: seconds, at most {MAX_WAIT:g}."},
-        "risky": {"type": "boolean", "description": "True if it sends, submits, deletes, pays or is hard to undo."},
+        "risky": {"type": "boolean", "description": "True if it sends, submits, deletes, pays or is hard to undo. In a terminal or a "
+                                                    "box that runs commands always give it: true if the command changes or "
+                                                    "deletes something that is hard to undo, false if not."},
         "expect": {
             "type": "object",
             "additionalProperties": False,
@@ -160,7 +162,9 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   turn into another as you click (a stock running out turns "add one" into a paid rush), give each click
   a `tree_text` or `screen_change` check, which reads the app again before the next step.
 - Mark a step `risky` when it sends, submits, deletes, pays or is otherwise hard to undo: the user is
-  asked before it runs, and a "no" ends the plan. Typing where a password field is shown, and every
+  asked before it runs, and a "no" ends the plan. When a step types into a terminal or a box that runs
+  commands, always write `risky`: `true` if the command changes or deletes something that is hard to undo,
+  or you cannot tell, `false` if it only shows something or is easy to undo. Typing where a password field is shown, and every
   shortcut other than cmd's copy, cut, paste, undo, redo, select all and find, and moving the cursor,
   are asked about without the mark.
 - When the last step's `tree_text` check proves the task is complete, always set `done: true` and a
@@ -200,6 +204,7 @@ class Step:
     pages: float = 1.0
     seconds: float = 0.0
     risky: bool = False
+    harmless: bool = False  # the model wrote ``risky: false``; left out, nothing is known
     window: int | None = None  # where typing or a key with no element goes, as the tree numbers it
     corrected: str = ""  # what the report says when the step presses another key than the model wrote (_digit_key)
 
@@ -1443,7 +1448,8 @@ def read_step(data: object, tree: str | None) -> Step:
                           "showing its new state")
     if kind in ("type", "key") and tree is not None and is_secret_field(tree, element):
         risky = True  # the user's policy: a password is typed only after the user said yes (gate.py)
-    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky, window, corrected)
+    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky,
+                data.get("risky") is False and not risky, window, corrected)
 
 
 def _expect(data: object) -> Expect:
@@ -1716,8 +1722,15 @@ def is_element_read(code: str) -> bool:
     return bool(_ELEMENT_READ_CODE.fullmatch(code))
 
 
-def read_code(app: Selector) -> str:
-    """A read of the whole tree.
+# A line by which the driver says that a read of the whole tree leaves something out.
+LEFT_OUT = re.compile(r"^[+~]?[\t ]*(?:(?:Element \d+: )?Children\b(?![^:\n]*: 0/)[^\n]*(?:partial|offsets? [1-9])|"
+                      r"(?:Window|Captured|Application)[^:\n]* tree partial:)", re.M)
+# What the driver's error says of a read of a window that is no more.
+WINDOW_GONE = ("Window identity no longer exists", "working window lifetime ended")
+
+
+def read_code(app: Selector, window: int | None = None) -> str:
+    """A read of the whole tree, of this window or of the one in front.
 
     On one connection the driver delivers a later read only as what changed since it last gave that
     scope ("Tree: diff") or "Tree: unchanged", and every action's reply carries an observation that
@@ -1725,4 +1738,5 @@ def read_code(app: Selector) -> str:
     it is the same capture, delivered whole (computer-use 8f79c0b, views/pipeline.py; its contract
     test test_mcp_default_diff_delivery.py).
     """
-    return f"{app_handle(app)}.read(view=\"tree\", full=True)"
+    of_window = "" if window is None else f", window={window}"
+    return f"{app_handle(app)}.read(view=\"tree\", full=True{of_window})"

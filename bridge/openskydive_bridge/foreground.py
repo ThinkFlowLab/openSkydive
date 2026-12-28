@@ -19,6 +19,7 @@ back on either.
 
 import asyncio
 import ctypes
+from ctypes import wintypes
 import logging
 import os
 import re
@@ -27,8 +28,10 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Callable, Iterable, Protocol, TypeVar, runtime_checkable
 
+from . import driver_patches
 from .window_app import names_of_window
 
 log = logging.getLogger(__name__)
@@ -399,14 +402,12 @@ def is_cloaked(window: int) -> bool:
 
 
 def _helper_command(target: int, front: int) -> list[str] | None:
-    """The driver's own short program for a refused window (patch 0075); None where the driver does not have it."""
-    from . import driver_patches
-
     if not driver_patches.offers_bring_forward():
         return None
-    from computer_use.native import bring_forward
+    # End the executable itself on cancellation, without a virtual environment launcher in between.
+    python = os.path.join(sys.base_prefix, "python.exe")
+    return [python, "-I", "-S", str(Path(__file__).with_name("windows_activation.py")), str(target), str(front)]
 
-    return bring_forward.command(target, front)
 
 
 def ask_a_new_process(target: int, front: int, wanted: Wanted) -> None:
@@ -416,6 +417,8 @@ def ask_a_new_process(target: int, front: int, wanted: Wanted) -> None:
         command = _helper_command(target, front)
         if command is None:
             log.info("The driver cannot bring a window forward for the bridge (patch 0075 is not there)")
+            return
+        if not wanted():
             return
         until = time.monotonic() + _HELPER_SECONDS
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -445,8 +448,8 @@ class WindowsShow:
     """Restores the app's window if it is minimized and makes it the foreground window (user32, through ctypes).
 
     Windows lets a process that has not had the last input take the foreground only in some cases. When
-    ``SetForegroundWindow`` is refused, ``ask`` has a process that has just started make the call, the same way and
-    with the same program as the driver. Joining the input of the window in front (``AttachThreadInput``) does not
+    ``SetForegroundWindow`` is refused, ``ask`` has a process that has just started make the call, with the same
+    foreground check as the driver. Joining the input of the window in front (``AttachThreadInput``) does not
     do: Windows denies it for a Store app such as Settings or Calculator. No key or click is sent, and nothing is
     asked when another window came forward since, as the person may have gone there, or once ``wanted`` says no.
     ``windows`` lists the top-level windows, front-most first (given for tests, as the others are).
@@ -458,6 +461,7 @@ class WindowsShow:
         self._user32 = user32 if user32 is not None else _user32()
         self._kernel32 = kernel32 if kernel32 is not None else _kernel32()
         self._windows = windows if windows is not None else self._listed
+        self._apps = windows if windows is not None else lambda: self._enumerate(True)
         self._ask = ask
         self._names_of = names_of
 
@@ -468,14 +472,52 @@ class WindowsShow:
             return False
         return window is not None and self.bring(window, wanted)
 
+    def _matches(self, name: str, window: int, program: str) -> bool:
+        if program.casefold() == "explorer":
+            kind = _class_name(self._user32, window)
+            if not kind:
+                raise ValueError("Explorer window class unavailable")
+            if kind not in {"CabinetWClass", "ExploreWClass"}:
+                return False
+        if program.casefold() == "openskydive":
+            return False
+        return name == program.casefold() or any(name == alias.casefold() for alias in self._names_of(window))
+
+    def named_window(self, name: str) -> tuple[int, int] | None:
+        key = name.casefold()
+        if key in {"", "applicationframehost", "openskydive"}:
+            return None
+        try:
+            matches = [handle for handle, _, program in self._apps() if self._matches(key, handle, program)]
+            if len(matches) != 1:
+                return None
+            window = matches[0]
+            if is_cloaked(window) or not self._user32.IsWindowEnabled(window):
+                return None
+            pid = ctypes.c_ulong(0)
+            self._user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+            return (pid.value, window) if pid.value else None
+        except (OSError, ValueError):
+            return None
+
+    def active(self) -> tuple[int, int] | None:
+        return WindowsFront(self._user32).identity()
+
+    def _restore(self, window: int, wanted: Wanted) -> bool:
+        if self._user32.IsIconic(window):
+            if not wanted():
+                return False
+            self._user32.ShowWindow(window, SW_RESTORE)
+        return wanted()
+
     def bring(self, window: int, wanted: Wanted = lambda: True) -> bool:
         try:
             if not wanted():
                 return False
             u = self._user32
             before = u.GetForegroundWindow() or 0
-            if u.IsIconic(window):
-                u.ShowWindow(window, SW_RESTORE)
+            if not self._restore(window, wanted):
+                return False
             granted = u.SetForegroundWindow(window)
             front = self._settled(window, before, wanted) if granted else u.GetForegroundWindow() or 0
             if front == window:
@@ -502,14 +544,20 @@ class WindowsShow:
         return now
 
     def _listed(self) -> list[Window]:
-        import ctypes
-        from ctypes import wintypes
+        return self._enumerate(False)
 
+    def _enumerate(self, apps: bool) -> list[Window]:
         u, found = self._user32, []
 
         def each(window, _):
             try:
                 if not u.IsWindowVisible(window) or u.GetWindow(window, GW_OWNER):
+                    return True
+                if apps:
+                    program = self._program(window)
+                    if not program:
+                        return False
+                    found.append((window, "", program))
                     return True
                 length = u.GetWindowTextLengthW(window)
                 if length <= 0:
@@ -518,13 +566,14 @@ class WindowsShow:
                 u.GetWindowTextW(window, text, length + 1)
                 found.append((window, text.value, self._program(window)))
             except (OSError, ValueError, TypeError):
-                pass
+                return not apps
             return True
 
         callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         u.EnumWindows.argtypes = [callback, wintypes.LPARAM]
         u.EnumWindows.restype = wintypes.BOOL
-        u.EnumWindows(callback(each), 0)
+        if not u.EnumWindows(callback(each), wintypes.LPARAM()) and apps:
+            return []
         return found
 
     def _program(self, window) -> str:

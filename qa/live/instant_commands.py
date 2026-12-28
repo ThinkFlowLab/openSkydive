@@ -25,6 +25,8 @@ class Tab:
     focused: bool = True  # whether keys reach the page, and not the browser's own fields
     values: str = ""  # of the page's controls: its lists, number, slider and buttons
     view: int = 0  # the height that is seen of the page
+    pressed: tuple[str, ...] = ()
+    ticked: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,7 @@ class Seen:
     said: str  # what the bar says at the end
     others_changed: bool  # another window of the browser shows something else than before
     moments: tuple[datetime, ...] = ()
+    seconds: float = 0
 
 
 # (at the start of the run, before the command, after it) -> what is wrong, or ""
@@ -136,12 +139,14 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
+    contains: str = ""
     keyboard_in: str = ""  # the control of the page Two that gets the keyboard first (instant_pages.CONTROLS)
     alone: bool = False
     says: str = ""  # A trailing space marks the prefix of a time or date.
     calendar: Callable[[datetime], str] | None = None
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
+    continuous: Literal["up", "down"] | None = None
 
 
 def december(now: datetime) -> tuple[str, int]:
@@ -187,6 +192,8 @@ STEPS = (
     Step("scroll up", scrolls("up")),
     Step("滚动到底部", scrolls("bottom")),
     Step("scroll to the top", scrolls("top")),
+    Step("keep scrolling", scrolls("bottom"), continuous="down"),
+    Step("继续向上滚动", scrolls("top"), continuous="up"),
     Step("What is 12 times 7?", nothing, says="84."),
     Step("80的百分之15是多少", nothing, says="12。"),
     Step("5 miles in km", nothing, says="8.04672 km."),
@@ -246,6 +253,8 @@ def scrolling(platform: str) -> tuple[Step, ...]:
     for control in (*TAKES_HOME_AND_END, "radio"):
         steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in=control))
         steps.append(Step("往上一点", scrolls("up"), keyboard_in=control))
+    steps.append(Step("keep scrolling up", scrolls("top"), continuous="up", keyboard_in="slider"))
+    steps.append(Step("继续向下滚动", scrolls("bottom"), continuous="down", keyboard_in="number"))
     steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in="number at right"))
     to_write_in = platform == "win32"
     steps.append(Step("scroll to the top", nothing if to_write_in else scrolls("top"), asks_model=to_write_in, keyboard_in="a page to write in"))
@@ -259,8 +268,8 @@ def scrolling(platform: str) -> tuple[Step, ...]:
 def steps_for(platform: str) -> tuple[Step, ...]:
     if platform != "linux":
         return (*scrolling(platform), *STEPS)
-    wheel = {"scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top"}
-    steps = [replace(step, change=nothing, asks_model=True) if step.words in wheel else step for step in STEPS[:-1]]
+    wheel = {"keep scrolling", "继续向上滚动", "scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top"}
+    steps = [replace(step, change=nothing, asks_model=True, continuous=None) if step.words in wheel else step for step in STEPS[:-1]]
     return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
 
 
@@ -286,12 +295,23 @@ def _reply_matches(step: Step, now: Seen) -> bool:
     return now.said.startswith(step.says) if step.says.endswith(" ") else not step.says or step.says == now.said
 
 
+def _movement(step: Step, first: Window, before: Window, now: Seen) -> str:
+    problem = step.change(first, before, now.window)
+    if problem and step.continuous and now.seconds >= 30:
+        moved = now.window.front.scroll - before.front.scroll
+        distance = moved if step.continuous == "down" else -moved
+        if distance >= before.front.view > 0:
+            return scrolls(step.continuous)(first, before, now.window)
+    return problem
+
+
 def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     """What is wrong after ``step``; ``first``: the window as the run began."""
     correct = _reply_matches(step, now)
     found = [
         _said(now.ending == "done", f"it ended with {now.ending}"),
-        step.change(first, before, now.window),
+        _said(step.contains in now.said, f"unexpected reply: {now.said!r}"),
+        _movement(step, first, before, now),
         _said(not now.others_changed, "another window changed"),
         _said(correct, f"unexpected calendar answer: {now.said!r}" if step.calendar else f"it said {now.said!r}, not {step.says!r}"),
     ]
@@ -306,3 +326,47 @@ def lost_bookmarks(steps: Iterable[Step], kept: int) -> list[str]:
     """The words that were to make a bookmark, unless Chrome's file has one for each."""
     said = [step.words for step in steps if step.bookmarks]
     return said if kept != len(said) else []
+
+def presses(name: str, *, ticked: tuple[str, ...] | None = None) -> Change:
+    def change(first: Window, before: Window, now: Window) -> str:
+        checked = before.front.ticked if ticked is None else ticked
+        expected = replace(before.front, pressed=(*before.front.pressed, name), ticked=checked, focused=now.front.focused)
+        return nothing(first, replace(before, front=expected), now)
+    return change
+
+
+def selects_existing(name: str) -> Change:
+    def change(first: Window, before: Window, now: Window) -> str:
+        return _said(before.tabs == now.tabs, "the tabs changed") or shows(name)(first, before, now)
+    return change
+
+
+BY_NAME = (
+    Step("next tab", shows("Two")),
+    Step("click count up", presses("Count up")),
+    Step("点击“Count up”按钮", presses("Count up")),
+    Step("press the more news link", presses("More news")),
+    Step("click delete draft", presses("Delete draft"), asks=True),
+    Step("click twin", nothing, asks_model=True),
+    Step("click locked", nothing, asks_model=True),
+    Step("click secret code", nothing, asks_model=True),
+    Step("click home", nothing, asks_model=True),  # a hidden button of the browser, not on the page
+    Step("click count up", nothing, mode="dry", contains="Count up"),
+    Step("tick rush order", presses("Rush order", ticked=("Rush order", "Gift wrap")), contains="is ticked"),
+    Step("勾选“Rush order”", nothing, contains="本来就已勾选"),
+    Step("untick the gift wrap checkbox", presses("Gift wrap", ticked=("Rush order",)), contains="not ticked any more"),
+    Step("取消勾选 Gift wrap", nothing, contains="没有勾选"),
+    Step("勾选 Gift wrap", presses("Gift wrap", ticked=("Rush order", "Gift wrap")), says="“Gift wrap”已勾选。"),
+    Step("取消勾选“Gift wrap”", presses("Gift wrap", ticked=("Rush order",)), says="“Gift wrap”已取消勾选。"),
+    Step("tick count up", nothing, asks_model=True),  # it is no checkbox
+    Step("go to the three tab", selects_existing("Three")),
+    Step("切换到 Two 标签页", selects_existing("Two")),
+    Step("go to the two tab", nothing, contains="already showing"),
+    Step("go to the four tab", nothing, asks_model=True),
+)
+
+
+def named_steps(platform: str, flags: tuple[str, ...]) -> tuple[Step, ...]:
+    if platform != "linux" or "--force-renderer-accessibility" in flags:
+        return BY_NAME
+    return (BY_NAME[0], *(Step(step.words, nothing, asks_model=True, mode=step.mode) for step in BY_NAME[1:]))

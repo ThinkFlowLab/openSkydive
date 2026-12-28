@@ -1,4 +1,4 @@
-"""An action that a macOS edit request does not name is asked about; one it forbids is refused; the rest runs as before."""
+"""Safe mode asks about an action that an edit request does not name. Normal mode does not. Both refuse one it forbids."""
 import asyncio
 import sys
 
@@ -7,15 +7,16 @@ import pytest
 from .test_session import Overlay, Scripted
 
 FORM = ('Window 0, App: "Form".\nTree: full\n12 button Save | 13 button Submit | 14 button Send | 15 button Overwrite | 16 button Replace\n')
+GATE = "Press it?"  # the gate's own question about a button that sends or submits: the check's names the action
 CLICKS = {"save": 12, "submit": 13, "send": 14, "overwrite": 15, "replace": 16}
 
 
-@pytest.fixture(autouse=True)
-def on_a_mac(monkeypatch):
-    monkeypatch.setattr(sys, "platform", "darwin")
+@pytest.fixture(autouse=True, params=["darwin", "win32"])
+def platform(monkeypatch, request):
+    monkeypatch.setattr(sys, "platform", request.param)
 
 
-async def click(request, actions, *, title="Press it", allow=None, code=None, confirm=False):
+async def click(request, actions, *, title="Press it", allow=None, code=None, confirm=True):
     """Click buttons in a session. Return the notes for the model, the questions, and how the task ended."""
     notes = []
 
@@ -33,16 +34,16 @@ async def click(request, actions, *, title="Press it", allow=None, code=None, co
             while not overlay.session._worker.done():
                 cards = overlay.of("confirm")
                 if len(cards) > answered:
-                    assert allow is not None, cards[-1].fields["question"]
-                    await overlay.send("answer", task="t", id=cards[answered].fields["id"], allow=allow)
+                    gate = cards[answered].fields["question"] == GATE
+                    assert gate or allow is not None, cards[-1].fields["question"]
+                    await overlay.send("answer", task="t", id=cards[answered].fields["id"], allow=gate or allow)
                     answered += 1
                 await asyncio.sleep(0.002)
-        return notes, [card.fields for card in overlay.of("confirm")], overlay.events[-1].type
+        return notes, [card.fields for card in overlay.of("confirm") if card.fields["question"] != GATE], overlay.events[-1].type
     finally:
         await overlay.session.close()
 
 
-@pytest.mark.parametrize("confirm", [False, True])
 @pytest.mark.parametrize("request_text,action", [
     ("Check my inbox and forward the invoice to Kai", "send"), ("Check in for my flight on the airline page", "submit"),
     ('Type "running late" in the chat with Mara and post it', "send"), ('Reply to Mara\'s email, type "OK, see you at 5" and mail it', "send"),
@@ -51,19 +52,22 @@ async def click(request, actions, *, title="Press it", allow=None, code=None, co
     ("在表单里填写姓名“李雷”，然后完成报名", "submit"), ("把标题改成“周会”，然后发给小王", "send"), ("修改备注，先别存", "save"),
     ("修改备注", "overwrite"),
 ])
-async def test_an_action_that_an_edit_does_not_name_is_asked_about(request_text, action, confirm):
-    notes, cards, end = await click(request_text, action, allow=True, confirm=confirm)
+async def test_an_action_that_an_edit_does_not_name_is_asked_about(request_text, action):
+    notes, cards, end = await click(request_text, action, allow=True)
     assert notes == [None] and len(cards) == 1 and end != "failed"
-    notes, cards, end = await click(request_text, action, allow=False, confirm=confirm)
+    notes, cards, end = await click(request_text, action, allow=False)
     assert "Skip" in notes[0] and len(cards) == 1 and end != "failed"
+    notes, cards, end = await click(request_text, action, confirm=False)
+    assert notes == [None] and not cards and end != "failed"  # Normal mode
 
 
 @pytest.mark.parametrize("request_text,action", [
     ("修改备注，不要保存", "save"), ("Edit the draft, do not send it", "send"), ("打开邮件，不要发送", "send"), ("Edit it, don't save or submit", "submit"),
     ("Edit the note and save it, but do not overwrite", "overwrite"),
 ])
-async def test_a_forbidden_action_is_refused_without_a_question(request_text, action):
-    notes, cards, end = await click(request_text, action, confirm=True)
+@pytest.mark.parametrize("confirm", [False, True])
+async def test_a_forbidden_action_is_refused_without_a_question(request_text, action, confirm):
+    notes, cards, end = await click(request_text, action, confirm=confirm)
     assert "Not run" in notes[0] and not cards and end == "failed"
 
 
@@ -129,7 +133,7 @@ async def test_only_the_step_at_hand_waits_for_a_question():
             waits.append(await authorize.asks(*step))
         return "ok"
 
-    overlay = Overlay(Scripted(script), confirm=False)
+    overlay = Overlay(Scripted(script), confirm=True)
     await overlay.send("start", task="t", text="Edit the note", mode="act")
     await overlay.until("confirm")
     await overlay.send("answer", task="t", id=overlay.of("confirm")[0].fields["id"], allow=False)
@@ -144,7 +148,7 @@ STORED = {
 }
 
 
-async def in_steps(request, steps, *, title="Press it", confirm=False, allow=True):
+async def in_steps(request, steps, *, title="Press it", confirm=True, allow=True):
     """Run steps one after the other in one worker. Return the notes, the questions and how the task ended."""
     notes = []
 
@@ -169,11 +173,10 @@ async def in_steps(request, steps, *, title="Press it", confirm=False, allow=Tru
         await overlay.session.close()
 
 
-@pytest.mark.parametrize("confirm", [False, True])
 @pytest.mark.parametrize("stored", STORED)
-async def test_a_stored_send_that_is_not_named_is_one_question(stored, confirm):
+async def test_a_stored_send_that_is_not_named_is_one_question(stored):
     keep, use = STORED[stored]
-    notes, cards, end = await in_steps("Edit the draft and mail it to Bob", [keep.format(14), use], confirm=confirm)
+    notes, cards, end = await in_steps("Edit the draft and mail it to Bob", [keep.format(14), use])
     assert notes == [None, None] and cards == ["Send (Press it)?"] and end != "failed"
 
 
@@ -227,7 +230,7 @@ async def test_a_withdrawn_question_is_neither_a_skip_nor_a_yes():
             notes.append(await authorize("Press it", f"app.element({number}).click()"))
         return "ok"
 
-    overlay = Overlay(Scripted(script), confirm=False)
+    overlay = Overlay(Scripted(script), confirm=True)
     try:
         await overlay.send("start", task="t", text="Edit the note", mode="act")
         await overlay.until("confirm")

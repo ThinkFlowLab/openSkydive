@@ -15,6 +15,8 @@ import { resolveUiLocale, type UiLocale } from "./i18n";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
+import { alarmRetry, createAlarmView, type Ringing } from "./ui/alarmView";
+import { Tone } from "./ui/tone";
 import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
 import { changed } from "./settings/modelPicker";
@@ -264,6 +266,44 @@ function startChip(): void {
   listenJson<string>("chip", createChipView(document.body));
 }
 
+async function startAlarm(): Promise<void> {
+  let locale = uiLocaleOf(null);
+  try {
+    locale = uiLocaleOf((await tauriShell.invoke("get_settings")) as Settings);
+  } catch (error) {
+    console.error("Could not read the alarm language", error);
+  }
+  await listenJson<Settings>("settings-changed", (next) => void (locale = uiLocaleOf(next)))
+    .catch((error: unknown) => console.error("Could not watch the alarm language", error));
+  const show = createAlarmView(root, {
+    answer: (answer, revision) => tauriShell.invoke("answer_alarm", { answer, revision }),
+    tone: new Tone(),
+    locale: () => locale,
+    now: () => new Date(),
+  });
+  let listening = false;
+  let latest: object;
+  async function refresh(): Promise<void> {
+    const attempt = {};
+    latest = attempt;
+    try {
+      if (!listening) {
+        await listenJson<null>("ringing", refresh);
+        listening = true;
+      }
+      const current = (await tauriShell.invoke("ringing")) as Ringing;
+      if (attempt !== latest) return;
+      root.querySelector(".alarm-retry")?.remove();
+      show(current);
+    } catch (error) {
+      console.error("Could not read the alarm window", error);
+      if (attempt !== latest || root.querySelector(".alarm-retry")) return;
+      alarmRetry(root, locale, refresh);
+    }
+  }
+  await refresh();
+}
+
 function startMascot(): void {
   const show = createMascotView(root, tauriShell, (run) => requestAnimationFrame(run));
   show(initialState());
@@ -314,6 +354,7 @@ const views: Record<string, () => void | Promise<void>> = {
   bar: startBar,
   ink: startInk,
   chip: startChip,
+  alarm: startAlarm,
   mascot: startMascot,
   settings: startSettings,
   welcome: startWelcome,

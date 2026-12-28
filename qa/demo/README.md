@@ -186,7 +186,9 @@ The fingerprint covers the model, tools and schemas, tool choice, streaming flag
 prompt and ordered messages. Message IDs, tool call IDs and message timestamps are omitted.
 UTC timestamps ending in Z and temporary /tmp/qa-demo-*/ directory names in messages are
 normalized, as are the 32 random hex digits in Linux driver application selectors in tool results
-and image captions, and a held drag's `gestureId`, `remainingMs` and `sampledAtUptimeMs` there. A recorded browser selector uses a placeholder. Replay resolves it only
+and image captions, and a held drag's `gestureId`, `remainingMs` and `sampledAtUptimeMs` there. The driver
+numbers a picture by its count of calls, which depends on the machine's speed, so pictures are numbered by first
+appearance in the request. A recorded browser selector uses a placeholder. Replay resolves it only
 when the driver's window headers identify a single Chrome for Testing instance. The caller's
 tool name, code, target and arguments still matter. Inline images contribute their position
 and pixel dimensions only. A picture of one colour, such as a black window, stops the replay and discards the recording. A changed

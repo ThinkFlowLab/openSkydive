@@ -1,8 +1,10 @@
 """Checks the installed app on a GitHub runner using its bundled Python from the installed bridge folder."""
 
 import asyncio
+import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -176,6 +178,18 @@ def run(command: list[str], home: Path, key: str) -> None:
                 app.wait()
 
 
+def remove_profile(home: Path) -> None:
+    """Chrome helpers may finish writing the disposable profile just after the browser exits."""
+    for attempt in range(11):
+        try:
+            shutil.rmtree(home)
+            return
+        except OSError as error:
+            if error.errno != errno.ENOTEMPTY or attempt == 10:
+                raise
+            time.sleep(0.2)
+
+
 def main() -> None:
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("Run only on a GitHub-hosted desktop")
@@ -185,12 +199,14 @@ def main() -> None:
         raise SystemExit("Missing OpenRouter key")
     if sys.platform != "darwin":
         demo_platform.install_calc(bridge_task)
-    with tempfile.TemporaryDirectory() as folder:
-        home = Path(folder)
+    home = Path(tempfile.mkdtemp())
+    try:
         before, _, _ = bridge_task.prepare("calc", home)
         if not before["reset_ok"]:
             raise RuntimeError("Calculator did not reset")
         run([sys.argv[1]], home, key)
+    finally:
+        remove_profile(home)
 
 
 if __name__ == "__main__":

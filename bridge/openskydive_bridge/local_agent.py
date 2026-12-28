@@ -8,12 +8,15 @@ from dataclasses import dataclass
 from threading import Event
 from typing import ParamSpec, TypeVar
 
+from . import mac_automation as mac, mac_player
 from .agent_port import Authorize, OnEvent
 from .commands.media import Media, MediaError, Request
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
 from .commands.websites import Page
 from .computer_appearance import Appearance
-from .computer_capture import Capture
+from .computer_capture import Capture, save_mac_screen
+from .screen_stream import ScreenRecordingPermission, ScreenStreamError, ScreenStreamUnavailable
+from .computer_lock import LockScreen
 from .driver import plain_failure
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -190,9 +193,118 @@ class MediaAgent(PreviewAgent):
         return self._request.result
 
 
-class ThemeAgent(PreviewAgent):
-    def __init__(self, dark: bool, chinese: bool, change: Appearance, epoch: Callable[[], int | None], preview: CommandPreview) -> None:
-        self._dark, self._chinese, self._change, self._epoch, self._preview = dark, chinese, change, epoch, preview
+@dataclass(frozen=True)
+class LocalAccess:
+    epoch: Callable[[], int | None]
+    hand_over: Callable[[str, OnEvent, Authorize], Awaitable[str]]
+    steer: Callable[[str], bool] | None
+    hold_changed: Callable[[str, str], None] | None
+
+
+class PermissionAgent(PreviewAgent):
+    def __init__(self, access: LocalAccess, preview: CommandPreview) -> None:
+        self._preview, self._epoch, self._hand_over = preview, access.epoch, access.hand_over
+        self._steer, self._tell_hold = access.steer, access.hold_changed
+        self._initial: int | None = None
+        self._handed_over = False
+
+    def bind(self, epoch: int) -> None:
+        self._initial = epoch
+
+    def steer(self, text: str) -> bool:
+        return self._handed_over and self._steer is not None and self._steer(text)
+
+    def hold_changed(self, event: str, by: str) -> None:
+        if self._handed_over and self._tell_hold is not None:
+            self._tell_hold(event, by)
+
+    def aloud(self, answer: str, failure: str) -> str:
+        return answer if self._handed_over else super().aloud(answer, failure)
+
+    async def _denied(self, epoch: int, conversation_id: str, on_event: OnEvent, authorize: Authorize, note: Message) -> str:
+        if self._epoch() != epoch:
+            return Message("done.interrupted")
+        self._handed_over = True
+        summary = await self._hand_over(conversation_id, on_event, authorize)
+        return Message("done.and", summary=summary, note=note)
+
+
+@dataclass(frozen=True)
+class MusicDialog:
+    confirm: Callable[[Message], Awaitable[bool]]
+    after: Callable[[int], Awaitable[int]]
+
+
+class MacMusicAgent(PermissionAgent):
+    def __init__(self, request: Request, access: LocalAccess, preview: CommandPreview, dialog: MusicDialog) -> None:
+        super().__init__(access, preview)
+        self._request, self._dialog = request, dialog
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        title = self._request.title
+        if (preview := await self._preview.before(title, self._request.chinese)) is not None:
+            return preview
+        if (note := await authorize(str(title), "")) is not None:
+            return note
+        epoch = self._initial
+        if epoch is None or self._epoch() != epoch:
+            return Message("done.interrupted")
+        try:
+            player = await _in_time(mac_player.running)
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            player = None
+        if player is None:
+            return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noMacPlayer"))
+        return await self._play(player, epoch, conversation_id, on_event, authorize)
+
+    async def _access(self, player: mac_player.Player, epoch: int) -> tuple[mac.Consent | None, int]:
+        try:
+            status = await _in_time(mac.permission, player.bundle, False)
+            if status is not mac.Consent.PROMPT:
+                return status, epoch
+            question = Message("step.macMusic", app=player.name, title=self._request.title)
+            if self._epoch() != epoch or not await self._dialog.confirm(question):
+                return None, epoch
+            status = await asyncio.to_thread(self._prompt, player, epoch)
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            return mac.Consent.UNAVAILABLE, epoch
+        return status, await self._dialog.after(epoch)
+
+    async def _play(self, player: mac_player.Player, epoch: int, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        status, epoch = await self._access(player, epoch)
+        if status is None or self._epoch() != epoch:
+            return Message("done.interrupted")
+        try:
+            if status is not mac.Consent.GRANTED:
+                raise mac.AccessDenied
+            on_event("acted", {})
+            return await self._apply(player, epoch)
+        except mac.AccessDenied:
+            return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noMusicAccess", app=player.name))
+
+    def _prompt(self, player: mac_player.Player, epoch: int) -> mac.Consent | None:
+        if self._epoch() != epoch or mac_player.running() != player or self._epoch() != epoch:
+            return None
+        return mac.permission(player.bundle, True)
+
+    async def _apply(self, player: mac_player.Player, epoch: int) -> Message:
+        expired = Event()
+        try:
+            if await _in_time(mac_player.apply, player, self._request.wish, lambda: self._epoch() == epoch and not expired.is_set()):
+                return self._request.result
+        except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=self._request.title)) from error
+        finally:
+            expired.set()
+        raise AgentFailed(Message("failed.instantFailed", title=self._request.title))
+
+
+class ThemeAgent(PermissionAgent):
+    def __init__(self, dark: bool, chinese: bool, change: Appearance, access: LocalAccess, preview: CommandPreview,
+                 confirm: Callable[[Message], Awaitable[bool]], after_dialog: Callable[[int], Awaitable[int]]) -> None:
+        super().__init__(access, preview)
+        self._confirm, self._after_dialog = confirm, after_dialog
+        self._dark, self._chinese, self._change = dark, chinese, change
 
     def _label(self, kind: str, on: str, off: str) -> Message:
         action = "darkOn" if self._dark else "darkOff"
@@ -205,9 +317,23 @@ class ThemeAgent(PreviewAgent):
             return preview
         if (note := await authorize(str(title), "")) is not None:
             return note
-        epoch = self._epoch()
-        if epoch is None:
+        epoch = self._initial
+        if epoch is None or self._epoch() != epoch:
             return Message("done.interrupted")
+        return await self._with_permission(title, epoch, conversation_id, on_event, authorize)
+
+    async def _with_permission(self, title: Message, epoch: int, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        consent, epoch = await self._permission(title, epoch)
+        if self._epoch() != epoch or consent is None:
+            return Message("done.interrupted")
+        try:
+            if consent is not mac.Consent.GRANTED:
+                raise mac.AccessDenied
+            return await self._apply(title, on_event, epoch)
+        except mac.AccessDenied:
+            return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noThemeAccess"))
+
+    async def _apply(self, title: Message, on_event: OnEvent, epoch: int) -> Message:
         on_event("acted", {})
         expired = Event()
         try:
@@ -219,34 +345,102 @@ class ThemeAgent(PreviewAgent):
             expired.set()
         raise AgentFailed(Message("failed.instantFailed", title=title))
 
+    def _prompt(self, epoch: int) -> mac.Consent | None:
+        if self._epoch() != epoch:
+            return None
+        return mac.permission(mac.SYSTEM_EVENTS, True)
 
-class CaptureAgent(PreviewAgent):
-    def __init__(self, save: Capture, epoch: Callable[[], int | None], preview: CommandPreview, chinese: bool) -> None:
-        self._save, self._epoch, self._preview, self._chinese = save, epoch, preview, chinese
+    async def _permission(self, title: Message, epoch: int) -> tuple[mac.Consent | None, int]:
+        if self._change is not mac.change_theme:
+            return mac.Consent.GRANTED, epoch
+        try:
+            expired = Event()
+            try:
+                status = await _in_time(mac.theme_permission, lambda: self._epoch() == epoch and not expired.is_set())
+            finally:
+                expired.set()
+            if status is not mac.Consent.PROMPT:
+                return status, epoch
+            if self._epoch() != epoch or not await self._confirm(Message("step.macTheme", title=title)):
+                return None, epoch
+            if self._epoch() != epoch:
+                return None, epoch
+            status = await asyncio.to_thread(self._prompt, epoch)
+        except (OSError, subprocess.SubprocessError):
+            return mac.Consent.UNAVAILABLE, epoch
+        return status, await self._after_dialog(epoch)
+
+
+class CaptureAgent(PermissionAgent):
+    def __init__(self, save: Capture, access: LocalAccess, preview: CommandPreview, chinese: bool) -> None:
+        super().__init__(access, preview)
+        self._save, self._chinese = save, chinese
+
+    def _title(self) -> Message:
+        main = self._save is save_mac_screen
+        title = Message("step.macScreenshot" if main else "step.screenshot")
+        if self._chinese:
+            return title.worded("截取主屏幕" if main else "截取所有屏幕")
+        return title
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
-        title = Message("step.screenshot")
-        if self._chinese:
-            title = title.worded("截取所有屏幕")
+        title = self._title()
         if (preview := await self._preview.before(title, self._chinese)) is not None:
             return preview
-        return await self._save_picture(title, on_event, authorize)
-
-    async def _save_picture(self, title: Message, on_event: OnEvent, authorize: Authorize) -> str:
         if (note := await authorize(str(title), "")) is not None:
             return note
-        epoch = self._epoch()
-        if epoch is None:
+        epoch = self._initial
+        if epoch is None or self._epoch() != epoch:
             return Message("done.interrupted")
+        try:
+            return await self._save_picture(title, on_event, epoch)
+        except (ScreenRecordingPermission, ScreenStreamUnavailable):
+            return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noCaptureAccess"))
+
+    async def _save_picture(self, title: Message, on_event: OnEvent, epoch: int) -> str:
         on_event("acted", {})
         expired = Event()
         try:
             saved = await _in_time(self._save, lambda: self._epoch() == epoch and not expired.is_set())
         except TimeoutError as error:
             raise AgentFailed(Message("failed.instantUnsure", title=title)) from error
-        except (OSError, subprocess.SubprocessError) as error:
+        except (ScreenRecordingPermission, ScreenStreamUnavailable):
+            raise
+        except (OSError, subprocess.SubprocessError, ScreenStreamError) as error:
             raise AgentFailed(Message("failed.instantFailed", title=title)) from error
         finally:
             expired.set()
         result = Message("done.screenshot", file=saved.name, folder=saved.parent.name)
         return result.worded(f"已将 {saved.name} 保存到 {saved.parent.name}。") if self._chinese else result
+
+
+class LockAgent(PreviewAgent):
+    def __init__(self, lock: LockScreen, epoch: Callable[[], int | None], preview: CommandPreview, chinese: bool) -> None:
+        self._lock, self._epoch, self._preview, self._chinese = lock, epoch, preview, chinese
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        title = Message("step.lock")
+        if self._chinese:
+            title = title.worded("锁定屏幕")
+        if (preview := await self._preview.before(title, self._chinese)) is not None:
+            return preview
+        if (note := await authorize(str(title), "")) is not None:
+            return note
+        epoch = self._epoch()
+        if epoch is None:
+            return Message("done.interrupted")
+        on_event("acted", {})
+        await self._confirmed(epoch, title)
+        result = Message("done.lock")
+        return result.worded("屏幕已锁定。") if self._chinese else result
+
+    async def _confirmed(self, epoch: int, title: Message) -> None:
+        expired = Event()
+        unsure = Message("failed.instantUnsure", title=title)
+        try:
+            if not await _in_time(self._lock, lambda: self._epoch() == epoch and not expired.is_set()):
+                raise AgentFailed(unsure)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise AgentFailed(unsure) from error
+        finally:
+            expired.set()

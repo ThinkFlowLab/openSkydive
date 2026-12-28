@@ -2,6 +2,7 @@
 pub mod said;
 pub mod agent;
 mod app;
+pub mod alarm_window;
 pub mod backend;
 pub mod bar_spot;
 pub mod brain;
@@ -42,6 +43,7 @@ pub mod ring;
 pub mod running_apps;
 pub mod settings;
 pub mod shortcuts;
+pub mod timers;
 pub mod tracker;
 pub mod update;
 pub mod voice;

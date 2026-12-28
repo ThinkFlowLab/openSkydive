@@ -7,11 +7,16 @@ import pytest
 
 from openskydive_bridge import authorizer as authorizer_module
 from openskydive_bridge.arbiter import Arbiter, voice_soft_hold
-from openskydive_bridge.authorizer import Authorizer
+from openskydive_bridge.ask_first import AskFirst
+from openskydive_bridge.authorizer import NAME_THE_FIELD, NOT_RUN, THEIRS_UNLESS_ASKED, Authorizer
 from openskydive_bridge.confirmation import Confirmations
+from openskydive_bridge.driver import Worker, run_step
+from openskydive_bridge.fake_agent import DemoDesktop
 from openskydive_bridge.gate import Gate
 from openskydive_bridge.run import Run
 from openskydive_bridge.scope import EveryApp
+
+from .test_normal_mode import CHAT, EXPLORER, LOGIN
 
 BAR, WORD = "bar", "word"
 CLICK = ("Click the field", "computer.click(target=(100, 100))")
@@ -165,3 +170,88 @@ async def test_background_mode_takes_a_checked_key_for_a_missed_takeover(monkeyp
     assert await authorize(*PRESS) is None
     authorize.step_ended("tool_result", {"result": {"effects": [CHECKED]}})
     assert authorize._missed is True  # noqa: SLF001
+
+
+# A key on the person's keyboard is asked about as any other: Normal and Safe mode differ in the question, not in the key.
+class Pressed(DemoDesktop):
+    """The calls that reached the driver: whether it may use the person's keyboard, and what was in front then."""
+
+    def __init__(self, desk):
+        super().__init__()
+        self.desk, self.calls = desk, []
+
+    async def call(self, title, code, *, front_keys=False):
+        self.calls.append((front_keys, self.desk.front))
+        return await super().call(title, code)
+
+
+async def press(monkeypatch, code, *, safe, title="Press it", answer=True, apps=CHAT, page="", deletes=False, background=False):
+    """One step by a model, right after a command typed in the bar, which gives the keyboard back after one look."""
+    monkeypatch.setattr(authorizer_module.sys, "platform", "win32")
+    desk, confirmations, questions = Desk(), Confirmations(), []
+    desk.front, desk.gives_back_after = BAR, 1
+
+    def emit(event):
+        if event.type == "confirm":
+            questions.append(desk.front)
+            desk.front, desk.gives_back_after = BAR, 1
+            confirmations.answer(event.fields["id"], answer)
+        elif event.type == "keys" and event.fields["active"]:
+            run.keys.ready()
+
+    async def judge(question):
+        return '{"step": "deletes_for_good"}' if "The assistant's next step:" in question else "might"
+
+    run = Run("t1", emit)
+    arbiter = Arbiter(lambda: confirmations.waiting)
+    arbiter.begin(run.say)
+    authorize = Authorizer(run, Gate("act", EveryApp(), confirm=safe), confirmations, arbiter,
+                           on_refused=lambda title, code: None, bar_in_front=desk.bar_in_front,
+                           hands_only_taking_over=background, runs_commands=lambda: apps)
+    if deletes:
+        authorize.ask_first = AskFirst(judge, "Go on", (), authorize.scrub)
+    if page:
+        authorize.saw(page)
+    desktop = Pressed(desk)
+    done = await asyncio.wait_for(run_step(desktop, Worker(), title, code, lambda kind, data: None, authorize), 5)
+    return done, len(questions), desktop.calls, desk
+
+
+SENDING = "Send the message"
+ENTER = 'computer.app("Chat").press_key("Return")'
+FOR_GOOD = 'computer.app("Explorer").press_key("shift+Delete")'
+
+
+async def test_a_key_on_the_real_keyboard_brings_no_question_in_normal_mode(monkeypatch):
+    _, questions, calls, _ = await press(monkeypatch, ENTER, safe=False, title=SENDING)
+    assert questions == 0 and calls == [(True, WORD)]
+
+
+@pytest.mark.parametrize("code, apps, safe, deletes", [
+    pytest.param(ENTER, CHAT, True, False, id="a sending, in safe mode"),
+    pytest.param(FOR_GOOD, EXPLORER, True, False, id="deleting for good, in safe mode"),
+    pytest.param(FOR_GOOD, EXPLORER, False, False, id="deleting for good, in normal mode"),
+    pytest.param(ENTER, CHAT, False, True, id="what the model says deletes for good, in normal mode"),
+])
+@pytest.mark.parametrize("answer", [True, False])
+async def test_a_key_that_is_asked_about_is_pressed_only_after_a_yes(monkeypatch, code, apps, safe, deletes, answer):
+    done, questions, calls, _ = await press(monkeypatch, code, safe=safe, answer=answer, apps=apps, deletes=deletes,
+                                             title=SENDING if safe else "Press it")
+    assert questions == 1
+    assert calls == ([(True, WORD)] if answer else [])
+    assert answer or done.note == NOT_RUN["act"]
+
+
+@pytest.mark.parametrize("code, note", [
+    ('computer.app("Chat").element(4).press_key("ctrl+v")', THEIRS_UNLESS_ASKED),
+    ('app = computer.app("Chat")\napp.press_key("Tab")\napp.type_text("x1")', NAME_THE_FIELD),
+])
+async def test_a_step_left_to_the_person_does_not_wait_for_the_keyboard(monkeypatch, code, note):
+    done, questions, calls, desk = await press(monkeypatch, code, safe=False, page=LOGIN)
+    assert (done.note, questions, calls, desk.front) == (note, 0, [], BAR)
+
+
+@pytest.mark.parametrize("safe", [False, True])
+async def test_background_mode_keeps_its_keys_off_the_real_keyboard_in_both_modes(monkeypatch, safe):
+    _, questions, calls, _ = await press(monkeypatch, ENTER, safe=safe, title=SENDING, background=True)
+    assert questions == safe and [allowed for allowed, _ in calls] == [False]

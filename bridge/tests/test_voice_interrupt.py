@@ -36,12 +36,19 @@ async def begin(monkeypatch, provider="gpt-live", desk=None, *, confirm=False):
     return driven
 
 
+async def allow(driven):
+    """Say yes to the step: with no model to judge it, a step that takes over the mouse is asked about."""
+    await driven.until(lambda: driven.of("confirm"))
+    await driven.send("answer", task="t1", id=driven.of("confirm")[0].fields["id"], allow=True)
+
+
 @pytest.mark.parametrize("provider", ["gpt-live", "gemini", "qwen"])
 @pytest.mark.parametrize("resume", [False, True])
 async def test_speech_while_releasing_esc_invalidates_the_key_step(monkeypatch, provider, resume):
     driven = await begin(monkeypatch, provider)
     try:
         await driven.step(PRESS_ESC)
+        await allow(driven)
         await driven.until(lambda: driven.of("keys") or driven.answer(1))
         assert driven.of("keys")
         await microphone(driven, LOUD, LOUD)
@@ -116,6 +123,7 @@ async def test_interrupting_again_during_a_reset_neither_restarts_it_nor_claims_
         await driven.until(lambda: driven.desk.resets)
         assert hands.resume()
         await driven.step(PRESS_ESC)
+        await allow(driven)
         await driven.until(lambda: driven.of("keys"))
         await driven.send("keys_ready", task="t1")
         # Let the pending step enter the worker while the old reset is still in flight.

@@ -269,7 +269,7 @@ def test_control_is_what_the_tree_says():
 
 @pytest.mark.asyncio
 async def test_a_step_that_only_an_agent_can_put_another_way_goes_to_it(monkeypatch):
-    async def unread(self, code):
+    async def unread(self, code, asked=False):
         return None, authorizer.APPS_NOT_READ
 
     monkeypatch.setattr(authorizer.Authorizer, "_runs_command", unread)
@@ -706,3 +706,13 @@ async def test_linux_displayed_directory_never_supplies_the_click(monkeypatch, d
     desktop._answer = answer
     await said("click save", desktop, front=lambda: front)
     assert desktop.pressed == expect
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["click", "tap", "press"])
+async def test_an_article_can_be_part_of_a_button_label(verb: str) -> None:
+    words = f"{verb} the guardian button"
+    ambiguous = Shop("3 button Guardian", "4 button The Guardian")
+    assert (await said(words, ambiguous))[2] and not ambiguous.pressed
+    literal = Shop("4 button The Guardian")
+    assert not (await said(words, literal))[2] and literal.pressed == [4]

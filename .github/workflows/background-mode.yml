@@ -1,7 +1,5 @@
-# Background mode on a real Linux and a real Windows desktop: qa/live/background.py with scripted steps, no model, no key.
-# It also runs on drafts, which is where a change to Background mode is tried out.
-# macOS is not here yet: run it on a Mac by hand. Its hosted runners can be given Accessibility and Screen Recording, as
-# qa/update/macos.sh does.
+# Scripted background input on disposable GitHub-hosted desktops. No model or credentials.
+# Keep the macOS driver and Chrome selection in sync with release-check.
 name: background-mode
 
 on:
@@ -73,3 +71,23 @@ jobs:
         with:
           name: background-windows
           path: ${{ runner.temp }}/background
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: bash qa/release/desktop.sh scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+      - run: bash qa/release/desktop.sh bridge/.venv/bin/python -u qa/live/background.py --out "$RUNNER_TEMP/background"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: background-macos
+          path: |
+            ${{ runner.temp }}/background/*.steps.json
+            ${{ runner.temp }}/background/*.events.jsonl
+            ${{ runner.temp }}/background/runs.jsonl
+          retention-days: 3

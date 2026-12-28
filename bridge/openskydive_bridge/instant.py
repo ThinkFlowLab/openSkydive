@@ -434,6 +434,16 @@ def unavailable_answer(first: Message, text: str, language: str | None) -> Messa
     return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
 
 
+_LOCK_SCREEN = sentence(r"lock (?:the |my )?(?:screen|computer|pc|laptop)", r"锁屏|锁定(?:屏幕|电脑)|(?:把)?(?:屏幕|电脑)锁(?:上|定|起来)")
+
+
+def lock_request(text: str, language: str | None) -> bool | None:
+    said = whole_command(text)
+    if not said or not _LOCK_SCREEN.fullmatch(said.casefold()):
+        return None
+    return answer_in_chinese(text, language)
+
+
 _SCREENSHOT = sentence(r"(?:(?:take|make|grab) a )?screen ?shot(?: of (?:the|my) (?:whole |entire )?screen)?",
                        r"截(?:个|一?张)?(?:屏|图)|截取屏幕|屏幕截图")
 
@@ -829,13 +839,24 @@ def _linux_action(chord: str | None, recheck: list[str]) -> list[str]:
     return _retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck)
 
 
+def _linux_names(target: Target, chord: str | None) -> tuple[str, str] | None:
+    program = target.program
+    if not program or program != program.strip() or "\x00" in program or len(program) > 4000:
+        return None
+    # Several browser channels can share a process name and window title.
+    if chord is not None and program.casefold().startswith(target.app.strip().casefold() + "-"):
+        return (program, program) if driver_patches.checks_linux_classes() else None
+    return program, program.replace("-", " ").title()
+
+
 def _build_linux_code(target: Target, title: str | None, chord: str | None, command: Shortcut | Aimed) -> str | None:
     """For Linux, whose driver has no list of windows: a read of the app names them, and the keys go to the one with ``title``."""
-    if not (target.program and target.program.strip()) or title is None:
+    names = _linux_names(target, chord)
+    if names is None or title is None:
         return None
     strict = _requires_linux_focus(chord)
     sent = json.dumps(MARKER_SENT)
-    accessible = target.program.replace("-", " ").title()
+    program, accessible = names
     root = linux_window_root(title)
     # The input guard treats function parameters as possible app selectors.
     def matching(rows: str) -> str:
@@ -852,7 +873,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str | None, comm
         "import re",
         "import time",
         f"wanted = {json.dumps(json.dumps(title, ensure_ascii=False), ensure_ascii=False)}",
-        f"called = {json.dumps(target.program, ensure_ascii=False)}", "app = computer.app(called)",
+        f"called = {json.dumps(program, ensure_ascii=False)}", "app = computer.app(called)",
         "def windows():",
         "    try:",
         "        lines = app.read(view='tree', full=True).text.split(chr(10))",
@@ -911,7 +932,7 @@ def _build_linux_code(target: Target, title: str | None, chord: str | None, comm
         "t0 = time.perf_counter()",
         "before, active = windows()",
         *(["if before == {}:", f"    called = {json.dumps(accessible, ensure_ascii=False)}", "    app = computer.app(called)", "    before, active = windows()"]
-          if accessible != target.program else []),
+          if accessible != program else []),
         f"found = {matching('before')}",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "if len(found) != 1 or active.difference(found):",
@@ -1113,12 +1134,12 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
     return dry, skipped
 
 
-def _excluded(target: Target) -> bool:
-    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None
+def _excluded(target: Target, command: Aimed) -> bool:
+    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None or command.only_browsers and not is_browser(target.app)
 
 
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
-    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target):
+    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command):
         return None
     if platform == "linux":
         code = _build_linux_code(target, target.clean_title, None, command)

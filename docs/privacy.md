@@ -83,6 +83,24 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (3 dollars by default) per bridge run.
+- **The check for deleting and paying** asks the task model's provider beside the work, in both modes. It sends your
+  words for the task and the last ones before it in the conversation, and for a step that clicks or types also its
+  title, its code, the code of earlier steps that it uses, the text of the app it works in and what was typed just
+  before. Where that app is not on record, it is read once more. Nothing of a step that may type into a password or
+  code field is sent, nor of a later step that uses such a step's code, and what was typed there is taken out of later
+  titles, code, screen text, questions and logs while the task runs; it is kept in memory only. A password that
+  openSkydive recognizes in your words ("the password is ...") is taken out of them before they are sent for this
+  check; one said in another way ("X is my password") may not be recognized. In Private mode none of this is sent. The
+  steps of a task that another agent drives through MCP are sent in the same way, without what that agent said of the
+  task, and only in Act and Background: in Private mode none is, and turning it on during such a task ends the sending
+  for the rest of that task and takes back a question that waits for its answer. Nothing is sent when no such model is
+  set up.
+- **A password that you give in a request** is part of your words. openSkydive types it for you only
+  after you agreed, in both modes ([more](using.md#normal-and-safe-mode)). Said with Cloud voice on, it goes as sound to the voice
+  provider. Said or typed, it goes to the task model's provider, with your request, with the code of the step that
+  types it, and again with later requests in the same conversation. On your computer it stays in plain text in the
+  history, unless that is off or the task ran in Private mode, and in the computer-use driver's own log, in Private
+  mode too. Both are described below. To keep it out of all of these, do not give it: type it yourself.
 - **My language**, when you pick one in Settings → Appearance, goes only to providers you already use: its name with
   each request to the task model's provider (and to the Qwen brain), and a language hint to GPT Realtime, OpenRouter
   or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes
@@ -155,9 +173,21 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Switching and hiding apps on macOS
+
+In Act mode, the local command reads the list of running apps from Launch Services. It checks the name, bundle path,
+bundle identifier and process ID before switching. macOS can reopen a window when it brings an app forward.
+To hide an app, openSkydive passes the process ID, bundle identifier and path to its bundled Mac helper.
+The helper checks the identifiers again and asks AppKit to hide the windows. It checks visibility without taking a screenshot. Other people
+can see the identifiers in the helper's command line if they can inspect local processes.
+
+## Screen lock
+
+The local lock command asks Windows or Linux to lock the current session. It reads the session's lock status. The command sends no session information to a model.
+
 ## Screenshots by request
 
-A local screenshot includes all displays. Windows saves the PNG in your Screenshots folder. Linux uses Screenshots inside your Pictures folder. Your folder settings may sync the image to another device or service. The command reports the filename and the last folder name. It sends no image to a model.
+On macOS, the screen helper uses existing Screen Recording permission to save the main display to your Desktop. If access or the helper is missing, the request goes to the model. On Windows and Linux with X11, a local screenshot includes all displays. Windows saves the PNG in your Screenshots folder. Linux uses Screenshots inside your Pictures folder. Your folder settings may sync the image to another device or service. The command reports the filename and the last folder name. It sends no image to a model.
 
 ## Desktop appearance
 
@@ -169,11 +199,27 @@ Personalize registry key. GNOME saves the color scheme in its desktop settings. 
 Windows uses the current system media session through Windows PowerShell. Linux lists media players on the local
 session bus and reads their playback status. The command can ask a player to start, pause or skip a track. The player
 may contact its streaming service. The command does not send song names to a model.
+
 ## Opening folders
 
 On macOS and Linux, a local folder command checks the location of a standard directory under your home folder.
 In Act mode it sends the directory path to Finder or the Linux file manager. The file manager may record the folder in its history.
-The command does not list the files inside the folder.
+Opening a folder does not list the files inside it.
+
+In Act mode, the local folder creation command writes one new directory under Downloads.
+It displays the requested name and leaves existing files and folders untouched. Guide and Dry run skip the write.
+
+On Windows, the ZIP command reads the selected file in Downloads. It checks the active Explorer window
+and selection again before saving the ZIP beside the original. The archive contains the file name and contents.
+Guide and Dry run leave the selection unread. A service that syncs Downloads can copy the ZIP elsewhere.
+
+On Windows, the rename command reads the active Explorer selection twice. It opens the selected
+download to verify its identity and requests permission to rename it. Guide and Dry run skip these checks.
+The selection can change after the last check. Sync services can copy the new name to other devices.
+
+In Act mode, “show my latest download” reads names, file types and modification times directly inside Downloads.
+It sends the selected path to Finder, Windows Explorer or the Linux file manager. The file manager may remember the selection.
+The command leaves the file unopened. Guide and Dry run do not scan Downloads.
 
 ## Websites and searches
 
@@ -202,6 +248,9 @@ Forecasts come from the Norwegian Meteorological Institute (MET Norway) under
 - **Accessibility and Screen Recording on macOS** go to **Jiuwen CUA** (`com.openjiuwen.cua`), the computer-use helper
   that the agent works through. Accessibility lets it read the text and controls of your apps, and click and type in
   them. Screen Recording lets it take pictures of windows and of the screen.
+- **Automation on macOS** lets openSkydive change the appearance through System Events and control playback
+  in Music or Spotify. Each app has a separate permission. If macOS denies access,
+  the selected model receives the request. Declining openSkydive’s preliminary question cancels the request.
 - **Screen Recording for the screen stream on macOS** is a second, separate permission. macOS lists it as
   `OpenSkydiveScreenStream`. It is asked for only when the area mode of `watch_and_click` first needs it
   ([the screen stream](local-model.md#the-screen-stream-macos)).
@@ -210,7 +259,8 @@ Forecasts come from the Norwegian Meteorological Institute (MET Norway) under
 - **Windows and Linux** have no permission for openSkydive to request for reading the screen, clicking or typing. On
   Windows, voice depends on the microphone settings of the system.
 
-To ask before a command runs, openSkydive reads on your computer which apps are installed and running, and which of
+To ask before a command runs (in Safe mode, and in Normal mode only for a step the agent marks as deleting for good or
+paying), openSkydive reads on your computer which apps are installed and running, and which of
 them have a command-line session: once when it starts, and before each step that sends input. That list is not kept or
 sent. The question shows the app's name and the command, with known keys removed. With Cloud voice on, its provider can
 get these words as it does any other question's: to read them out, and to let you answer by voice.
@@ -233,6 +283,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
 | `app-notes.json` | The notes you wrote for each app. |
 | `history.jsonl` | Your history, described below. |
+| `timers.json` | Scheduled times, identifiers and local reminder text. The timer writer removes the file when the last entry is dismissed. |
+| `timers.lock` | The desktop app and bridge use this empty file to take turns updating the schedule. |
+| `.timers-*` | A temporary copy beside `timers.json` during a write. A crash can leave a copy with reminder text in this folder. |
 | `mcp.json` | The port and token for other agents, described below. |
 | `running.lock`, `running.json` | Windows and Linux only: an empty file that is locked while openSkydive runs, and the port and token with which a second start opens the bar of the running app, described below. |
 | `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |
@@ -240,8 +293,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | `chatgpt.mark` | A random text that each ChatGPT sign-in and sign-out replaces, so that another running copy of openSkydive reads the keychain again. It is written as `chatgpt.mark.new` first. It has nothing of your account. |
 | `runs` | The run logs, described below. |
 
+- The alarm window uses Tauri's `core:event:allow-listen` permission to receive settings updates and a signal
+  when reminders change. The signal has no reminder text. The desktop checks the window label before returning
+  reminders or applying a button press.
 - **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your
   request in full, the mode, how the task ended, the agent's summary, the number of steps, the time and the duration.
+  The desktop skips reminder requests and timer lists in English and Chinese. It also skips retries and follow-ups
+  to those requests. A phrase that looks like a reminder can stay out of history even if the command fails.
   The summary can name what was on your screen. The file is plain text and has no size limit; Settings shows
   the latest 200 tasks. Private mode writes nothing to it, and a task begun in Private mode is never written, whatever is
   switched later. Turning off **Settings → Privacy and safety → Keep history** stops new entries and keeps the old ones.
@@ -372,7 +430,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   through a socket on 127.0.0.1. Whatever they get also goes to their own model provider. Of a task any agent
   started, every connected agent gets the step titles, the question a step waits on, why the task paused, and the
   summary or failure. Step titles and reasons are written from what is on your screen, so they can name what is
-  there. An agent that drives also gets the screenshots and text its own steps return. openSkydive's MCP server
+  there. An agent that drives also gets the screenshots and text its own steps return, and the text that openSkydive
+  read of the same app right before a step to check it. Those checks go to your own task model's provider, as said above.
+  openSkydive's MCP server
   takes keys and paths out of those titles, questions, reasons, summaries and failures, but only the paths: a
   path in your user folder becomes `~` plus the rest (`~/Documents/Q3 report.pdf` still names the folder and
   file), and any other path keeps its last part (`…/plan.txt`). Your name anywhere else, such as in a window
