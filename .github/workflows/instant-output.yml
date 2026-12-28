@@ -250,4 +250,5 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s --log-level=INFO bridge/tests/live_windows_switch.py
+      - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_window_size.py
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_windows_places.py
