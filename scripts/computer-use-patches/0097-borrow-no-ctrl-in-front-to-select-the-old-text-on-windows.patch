@@ -1,0 +1,103 @@
+What: to replace the text of a field that takes no text range and no selection message, the driver sends Ctrl+A to it and
+  borrows Ctrl in the queue of its window. Patch 0088 refuses that for a shortcut, but not for this selection. In the
+  window in front the person types into the same queue. A letter typed meanwhile became a shortcut: x cut the whole text
+  that Ctrl+A had just selected. No keyboard hook is needed for that. In front the driver now borrows no Ctrl for the
+  selection. It answers that the old text could not be selected and nothing was typed, and how to go on.
+Default behaviour changed: yes. type_text(replace=True) for such a field in the window in front is refused. A window at the
+  back is as before: the person's keys do not go there. The driver's own paste still borrows Ctrl, also in front.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patch 0096)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (no Windows directed keyboard)
+Upstream: TODO
+Remove when: the driver selects the old text in front without a modifier in the person's queue.
+Test: the replace cases of WindowKeyboardTests (dotnet run --project tests/native/windows/IntentTests.csproj), and
+  bridge/tests/live_own_field.py on a desktop.
+
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 483ddcd..a4ec2b5 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -712,7 +712,7 @@ namespace ComputerUse.Windows
+                     try
+                     {
+                         state = DirectedQueueState.Start(original, thread, neutral ? 0 : StateKey, modifiers, Deadline,
+-                                                         button: !neutral && !key);
++                                                         button: !neutral && !key, pasting: Pasting);
+                     }
+                     catch (Failure error)
+                     {
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs b/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
+index 53a17e9..331ce30 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
+@@ -39,7 +39,7 @@ namespace ComputerUse.Windows
+         readonly int key, modifiers;
+         readonly Window target;
+         readonly double deadline;
+-        readonly bool recovery, button;
++        readonly bool recovery, button, pasting;
+         AutoResetEvent nextButton;
+         ManualResetEventSlim foregroundEnded;
+         Exception buttonError;
+@@ -72,8 +72,9 @@ namespace ComputerUse.Windows
+ 
+         DirectedQueueState(Window target, uint thread, int key, int modifiers, double deadline,
+                            bool recovery = false, bool enter = false,
+-                           bool button = false, bool standby = false)
++                           bool button = false, bool standby = false, bool pasting = false)
+         {
++            this.pasting = pasting;
+             this.target = target;
+             this.recovery = recovery;
+             this.button = button;
+@@ -111,7 +112,7 @@ namespace ComputerUse.Windows
+             uint pid;
+             info = new Native.GUI { Size = Marshal.SizeOf(typeof(Native.GUI)) };
+             var foreground = Native.GetForegroundWindow();
+-            return !button && !standby && key != 0 && modifiers != 0 && foreground != IntPtr.Zero &&
++            return QueueModifiers.BorrowInFront(pasting, recovery) && !button && !standby && key != 0 && modifiers != 0 && foreground != IntPtr.Zero &&
+                 Native.GetAncestor(target.Handle, 2) == foreground &&
+                 Native.GetWindowThreadProcessId(target.Handle, out pid) == thread && pid == target.Pid &&
+                 Native.GetGUIThreadInfo(thread, ref info) && info.Active == foreground;
+@@ -203,10 +204,10 @@ namespace ComputerUse.Windows
+ 
+         internal static DirectedQueueState Start(Window target, uint thread, int key, int modifiers, double deadline,
+                                                  Action approach = null,
+-                                                 bool button = false, bool standby = false, Action capturing = null)
++                                                 bool button = false, bool standby = false, Action capturing = null, bool pasting = false)
+         {
+             var lease = new DirectedQueueState(target, thread, key, modifiers, deadline,
+-                                               enter: approach != null, button: button, standby: standby);
++                                               enter: approach != null, button: button, standby: standby, pasting: pasting);
+             if (!lease.CanAssociate()) return null;
+             lease.capturing = capturing;
+             if (button && !standby)
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/QueueModifiers.cs b/os_adapter/windows/Sources/Control/VirtualInput/QueueModifiers.cs
+index aef6195..d723a8a 100644
+--- a/os_adapter/windows/Sources/Control/VirtualInput/QueueModifiers.cs
++++ b/os_adapter/windows/Sources/Control/VirtualInput/QueueModifiers.cs
+@@ -12,6 +12,10 @@ namespace ComputerUse.Windows
+         // Ctrl+Alt uses the ordinary key path (including AltGr layouts).
+         internal static bool SystemKey(int mask) { return (mask & (Control | Alt)) == Alt; }
+ 
++        // The person types into the queue of the window in front. A modifier set there joins what they type: after Ctrl+A for a
++        // replacement, an x cuts the whole text. The driver's paste still borrows Ctrl there.
++        internal static bool BorrowInFront(bool pasting, bool recovery) { return pasting || recovery; }
++
+         static bool Set(byte[] state, int code, bool down)
+         {
+             byte previous = state[code];
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index 220757f..b58abe7 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -927,6 +927,9 @@ namespace ComputerUse.Windows
+                 kept.Expect(0x100, 0x101);
+                 Check(kept.opened == kept.closed);
+ 
++                // In front no Ctrl is borrowed to select the old text, so the selection is not delivered.
++                Check(!QueueModifiers.BorrowInFront(pasting: false, recovery: false) && QueueModifiers.BorrowInFront(true, false) &&
++                      QueueModifiers.BorrowInFront(false, true));
+                 var refused = new WindowKeyboardTests { activation = "range", fullSelection = false, undelivered = true };
+                 refused.Dispatch("replace", text);
+                 refused.Expect();
