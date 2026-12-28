@@ -99,6 +99,7 @@ FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engin
 PROGRAMS = {
     "brave": ("brave-browser",),
     "edge": ("${ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe",),
+    "firefox": ("${ProgramFiles}/Mozilla Firefox/firefox.exe", "/Applications/Firefox.app/Contents/MacOS/firefox"),
     "opera": ("${LOCALAPPDATA}/Programs/Opera/opera.exe", "${ProgramFiles}/Opera/opera.exe", "/Applications/Opera.app/Contents/MacOS/Opera"),
 }
 
@@ -212,19 +213,35 @@ class Browser:
         threading.Thread(target=self._server.serve_forever, name="instant-pages", daemon=True).start()
         self._folder = tempfile.TemporaryDirectory(prefix="openskydive-instant-", ignore_cleanup_errors=True)
         self._profile = Path(self._folder.name)
-        self._chrome = [program, f"--user-data-dir={self._profile}", *FLAGS, *chrome_flags, "--new-window"]
-        self._process = self._open("--window-position=40,60", "--window-size=700,600", self._url("Other", "localhost"))
+        self._program = self._command(program, chrome_flags)
+        self._process = self._open_first(self._url("Other", "localhost"))
         try:
             self._open_pages()
         except BaseException:
             self.close()
             raise
 
-    def _open_pages(self) -> None:
-        self._devtools = DevTools(self._until(lambda: port_in(self._profile), "The browser opened no debugging port"))
-        self._others = self._until(lambda: {look["window"] for look in self._devtools.looks()}, "the first window did not open")
+    def _command(self, program: str, flags: tuple[str, ...]) -> list[str]:
+        return [program, f"--user-data-dir={self._profile}", *FLAGS, *flags, "--new-window"]
+
+    def _open_first(self, url: str) -> subprocess.Popen[bytes]:
+        return self._open("--window-position=40,60", "--window-size=700,600", url)
+
+    def _open_tested(self, *urls: str) -> None:
         # Started as a person would: Windows gives the front to a window of a program that was just started.
-        self._open("--window-position=200,120", "--window-size=1000,700", *map(self._url, ("Before", "Two", "Three")))
+        self._open("--window-position=200,120", "--window-size=1000,700", *urls)
+
+    def _reader(self) -> DevTools | None:
+        port = port_in(self._profile)
+        return DevTools(port) if port else None
+
+    def _bookmarks(self) -> int:
+        return bookmarks_in(self._profile)
+
+    def _open_pages(self) -> None:
+        self._devtools = self._until(self._reader, "The browser opened no debugging port")
+        self._others = self._until(lambda: {look["window"] for look in self._devtools.looks()}, "the first window did not open")
+        self._open_tested(*map(self._url, ("Before", "Two", "Three")))
         self._until_titles(["Before", "Three", "Two"])
         first = next(target for target in self._devtools.targets() if target["title"] == "Before")
         self._devtools.ask(first, "Page.navigate", {"url": self._url("One")})
@@ -249,7 +266,7 @@ class Browser:
         return f"http://{host}:{self._server.server_port}/{name}"
 
     def _open(self, *rest: str) -> subprocess.Popen[bytes]:
-        return subprocess.Popen([*self._chrome, *rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return subprocess.Popen([*self._program, *rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def addresses(self) -> dict[str, str]:
         return {page["id"]: page["url"] for page in self._devtools.targets()}
@@ -346,7 +363,7 @@ class Browser:
         with contextlib.suppress(ConnectionClosed, TimeoutError):  # it can be gone before it answers, or slow: the wait tells
             self._devtools.ask(any_page, "Browser.close", {})
         self._process.wait(timeout=QUITS_WITHIN_S)
-        return bookmarks_in(self._profile)
+        return self._bookmarks()
 
     def close(self) -> None:
         self._process.kill()

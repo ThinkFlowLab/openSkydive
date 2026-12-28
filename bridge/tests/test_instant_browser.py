@@ -291,12 +291,19 @@ def test_another_browser_leaves_to_the_model_what_the_bridge_leaves_to_it(browse
         intent = match(step.words)
         if intent is None or original.asks_model or isinstance(intent.command, Aimed):
             assert step == original
-        else:
+        elif step.contains != "unconfirmed":
             assert step.asks_model == (intent.command.way(browser, platform) is None), step.words
             assert not (step.asks_model and (step.opens_a_bubble or step.bookmarks)), step.words
     new_tab = next(step for step in other if step.words == "open a new tab")
     assert not faults(new_tab, START, START, seen(Window(("a", "b", "c", "d"), Tab(OTHERS[browser].new_tab))))
     assert faults(new_tab, START, START, seen(Window(("a", "b", "c", "d"), Tab("Elsewhere"))))
+
+
+@pytest.mark.parametrize("platform", ("darwin", "win32"))
+def test_firefox_does_not_move_beside_a_strip_and_the_bar_says_so(platform: str) -> None:
+    beside = [step for step in other_steps(steps_for(platform), "firefox", platform) if step.keyboard_in == "the page beside a strip"]
+    assert beside and not any(faults(step, START, START, seen(START, said="Scroll sent. Movement unconfirmed.")) for step in beside)
+    assert all(faults(step, START, START, seen(START, said="Scrolled down.")) for step in beside)
 
 
 def test_a_search_bar_may_take_some_of_the_page() -> None:

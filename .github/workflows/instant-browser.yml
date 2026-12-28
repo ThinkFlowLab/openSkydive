@@ -29,7 +29,7 @@ on:
       browser:
         description: The browser to check, on each system that has it here
         type: choice
-        options: [chrome, brave, edge, opera]
+        options: [chrome, brave, edge, firefox, opera]
         default: chrome
       layouts:
         description: Run just the Mac history and numbered tab checks across keyboard layouts

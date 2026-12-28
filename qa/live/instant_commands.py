@@ -306,10 +306,14 @@ class Differs:
     new_tab: str
     to_the_model: frozenset[str]
     on_a_mac: frozenset[str] = frozenset()  # and there these too
+    unmoved: str = ""  # where a turn of the wheel moves nothing, and the bar says that it is not sure
 
 
 _NOT_KNOWN = frozenset({"bookmark this page", "show the downloads page", "open the history"})
 OTHERS = {
+    # It gives a second turn soon after the first to the same part of the page.
+    "firefox": Differs("New Tab", _NOT_KNOWN - {"bookmark this page"}, on_a_mac=frozenset({"scroll to the top", "scroll to the bottom", "滚动到底部"}),
+                       unmoved="the page beside a strip"),
     "opera": Differs("Speed Dial", _NOT_KNOWN | {"go to the last tab"}, on_a_mac=frozenset({"find on this page"})),
 }
 
@@ -321,6 +325,8 @@ def other_steps(steps: tuple[Step, ...], browser: str, platform: str) -> tuple[S
     def adapted(step: Step) -> Step:
         if step.words in to_the_model:
             return replace(step, change=nothing, asks_model=True, opens_a_bubble=False, bookmarks=False)
+        if step.keyboard_in and step.keyboard_in == differs.unmoved:
+            return replace(step, change=nothing, contains="unconfirmed")
         return replace(step, change=tabs(+1, differs.new_tab)) if step.words == "open a new tab" else step
 
     return tuple(map(adapted, steps))
