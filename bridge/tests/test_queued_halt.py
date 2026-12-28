@@ -170,3 +170,43 @@ async def test_stop_with_the_missing_window_result_prevents_planner_handoff(monk
         assert any(event.type == "stopped" for event in said.events)
     finally:
         await session.close()
+
+
+@pytest.mark.asyncio
+async def test_pause_with_missing_window_defers_the_planner_until_resume(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = Browser()
+    page.windows.clear()
+    said = Conversation(monkeypatch, "darwin", Desktop(page))
+    session = said.session
+    halt = Command("pause", {"task": "t"})
+    call = said.desktop.call
+    arrived = asyncio.Event()
+    entered = asyncio.Event()
+    admit = session._arbiter.admit
+
+    async def delayed(title: str, code: str, **flags: str) -> object:
+        result = await call(title, code, **flags)
+        session.arrived(halt)
+        arrived.set()
+        return result
+
+    async def waiting() -> None:
+        if arrived.is_set():
+            entered.set()
+        await admit()
+
+    monkeypatch.setattr(said.desktop, "call", delayed)
+    monkeypatch.setattr(session._arbiter, "admit", waiting)
+    try:
+        await session.handle(Command("start", {"task": "t", "text": "scroll down", "mode": "act"}))
+        await asyncio.wait_for(arrived.wait(), 2)
+        async with asyncio.timeout(2):
+            while not entered.is_set() and not said.planner.queries:
+                await asyncio.sleep(0)
+        assert not said.planner.queries
+        await session.handle(halt)
+        await session.handle(Command("resume", {"task": "t"}))
+        await asyncio.wait_for(asyncio.shield(session._worker), timeout=2)
+        assert len(said.planner.queries) == 1 and not page.scrolled
+    finally:
+        await session.close()

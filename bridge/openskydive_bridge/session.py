@@ -882,6 +882,14 @@ class Session:
         look = instant_mod.build_step(intent, target=current, scope=self._scope, platform=PLATFORM)
         return Reobserve(look) if look is not None else changed
 
+    async def _handoff_block(self) -> Message | None:
+        if self._arbiter.stopped:
+            return Message("done.interrupted")
+        await self._arbiter.admit()
+        if self._brain_stopped:
+            raise AgentFailed(BRAIN_PRIVATE)
+        return Message("done.privateNow") if self._private else None
+
     async def _run_instant(
         self,
         command: Command,
@@ -938,12 +946,8 @@ class Session:
 
         async def hand_over(conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
             """The agent does the request in this same run, so a pause, a stop and the questions stay as they are."""
-            if self._arbiter.stopped:
-                return Message("done.interrupted")
-            if self._brain_stopped:
-                raise AgentFailed(BRAIN_PRIVATE)
-            if self._private:
-                return Message("done.privateNow")
+            if blocked := await self._handoff_block():
+                return blocked
             if self._mode == "act" and not self._background:
                 authorize.bring_forward_with(self._show)
             self._say_model()
