@@ -164,8 +164,6 @@ def _new(request: Request, now: datetime) -> Entry:
 
 
 def _existing(items: list[Entry], request: Request, now: datetime) -> Result:
-    if request.kind == "snooze":
-        return _snooze(items, now)
     matches = [item for item in items if item.kind == "timer"]
     if len(matches) != 1:
         return Result(status="ambiguous" if matches else "missing", count=len(items))
@@ -176,11 +174,11 @@ def _existing(items: list[Entry], request: Request, now: datetime) -> Result:
     return Result(status="ok", count=len(items))
 
 
-def _snooze(items: list[Entry], now: datetime) -> Result:
-    alarms = [item for item in items if item.kind == "alarm"]
-    due = [item for item in alarms if item.remaining(now) <= 0]
+def _snooze(items: list[Entry], now: datetime, kind: Literal["timer", "alarm"]) -> Result:
+    matches = [item for item in items if item.kind == kind]
+    due = [item for item in matches if item.remaining(now) <= 0]
     if not due:
-        return Result(status="not_ringing" if alarms else "missing", count=len(items))
+        return Result(status="not_ringing" if matches else "missing", count=len(items))
     if len(due) != 1:
         return Result(status="ambiguous", count=len(items))
     item = due[0]
@@ -189,7 +187,9 @@ def _snooze(items: list[Entry], now: datetime) -> Result:
 
 
 def _apply(items: list[Entry], request: Request, now: datetime) -> Result:
-    if request.kind in ("remaining", "stop", "snooze"):
+    if request.kind in ("snooze", "snooze_timer"):
+        return _snooze(items, now, "alarm" if request.kind == "snooze" else "timer")
+    if request.kind in ("remaining", "stop"):
         return _existing(items, request, now)
     if request.kind == "list":
         return Result(status="ok", count=len(items), deadlines=tuple(map(_deadline, items)))

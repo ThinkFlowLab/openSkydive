@@ -143,7 +143,7 @@ async def test_scheduling_in_both_languages(tmp_path: Path, words: str, answer: 
     assert trial.said == [answer] and not trial.planner.queries
 
 
-@pytest.mark.parametrize("words", ["stop the timer", "how long is left?", "闹钟稍后提醒"])
+@pytest.mark.parametrize("words", ["stop the timer", "how long is left?", "闹钟稍后提醒", "snooze the timer", "计时器稍后提醒"])
 async def test_missing_entry_reports_failure_locally(tmp_path: Path, words: str) -> None:
     trial = Told()
     trial.session.use_timers(tmp_path / "timers.json")

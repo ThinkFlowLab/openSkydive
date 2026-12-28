@@ -3540,11 +3540,11 @@ data-chip: Collapse · K1
 ## failed.scheduleNotRinging, panel
 (as before, but)
 - The schedule already has 20 entries.
-+ No alarm is ringing.
++ No matching timer or alarm is due by the current clock. If one is on screen, select Snooze there.
 
 ## failed.scheduleUnavailable, panel
 (as before, but)
-- No alarm is ringing.
+- No matching timer or alarm is due by the current clock. If one is on screen, select Snooze there.
 + I could not access the local schedule.
 
 ## failed.scheduleInvalid, panel
@@ -4011,13 +4011,13 @@ data-chip: Expand · K1
 (as before, but)
 - title: The schedule already has 20 entries.
 - The schedule already has 20 entries.
-+ title: No alarm is ringing.
-+ No alarm is ringing.
++ title: No matching timer or alarm is due by the current clock. If one is on screen, select Snooze there.
++ No matching timer or alarm is due by the current clock. If one is on screen, select Snooze there.
 
 ## failed.scheduleUnavailable, pill
 (as before, but)
-- title: No alarm is ringing.
-- No alarm is ringing.
+- title: No matching timer or alarm is due by the current clock. If one is on screen, select Snooze there.
+- No matching timer or alarm is due by the current clock. If one is on screen, select Snooze there.
 + title: I could not access the local schedule.
 + I could not access the local schedule.
 
@@ -6570,10 +6570,17 @@ data-chip: Expand · K1
 + title: Stop the timer
 + Stop the timer
 
-## step.scheduleSnooze
+## step.scheduleSnoozeTimer
 (as before, but)
 - title: Stop the timer
 - Stop the timer
++ title: Snooze the timer for nine minutes
++ Snooze the timer for nine minutes
+
+## step.scheduleSnooze
+(as before, but)
+- title: Snooze the timer for nine minutes
+- Snooze the timer for nine minutes
 + title: Snooze the alarm for nine minutes
 + Snooze the alarm for nine minutes
 
@@ -7248,9 +7255,14 @@ data-chip: Collapse · K1
 - Time left in seconds is E1.
 + Timer stopped.
 
-## done.scheduleSnooze
+## done.scheduleSnoozeTimer
 (as before, but)
 - Timer stopped.
++ The timer will ring again in nine minutes.
+
+## done.scheduleSnooze
+(as before, but)
+- The timer will ring again in nine minutes.
 + The alarm will ring again in nine minutes.
 
 ## done.darkOn

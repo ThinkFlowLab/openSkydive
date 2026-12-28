@@ -274,3 +274,18 @@ def test_relative_deadlines_never_round_down(tmp_path: Path, words: str, delay: 
     result = timer_file.execute(path, request, now, lambda: True)
     assert result.status == "ok"
     assert timer_file.load(path).timers[0].due == int(now.timestamp()) + 1 + delay
+
+
+@pytest.mark.parametrize("offsets,status", [
+    ([], "missing"), ([1], "not_ringing"), ([-1, 0], "ambiguous"), ([0, 1], "ok"),
+])
+def test_snooze_timer_excludes_ringing_alarms_and_future_timers(tmp_path: Path, offsets: list[int], status: str) -> None:
+    path = tmp_path / "timers.json"
+    epoch = int(NOW.timestamp())
+    items = [timer_file.Entry(id="a", kind="alarm", due=epoch)]
+    items.extend(timer_file.Entry(id=str(n), kind="timer", due=epoch + n) for n in offsets)
+    path.write_text(timer_file.Schedule(version=1, timers=items).model_dump_json(exclude_none=True))
+    assert run(path, "snooze the timer").status == status
+    if status == "ok":
+        items[1] = items[1].model_copy(update={"due": epoch + 540})
+    assert timer_file.load(path).timers == items

@@ -9,11 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..voice_numbers import one_form, reads_two_ways
 
 MAX_DELAY = 7 * 86400
-Operation = Literal["list", "remaining", "stop", "snooze"]
+Operation = Literal["list", "remaining", "stop", "snooze", "snooze_timer"]
 _OPERATIONS: dict[str, Operation] = {
     "list timers": "list", "list my timers": "list", "查看计时器": "list",
     "how long is left": "remaining", "how long is left on the timer": "remaining", "计时器还剩多久": "remaining",
     "stop the timer": "stop", "cancel the timer": "stop", "取消计时器": "stop", "停止计时器": "stop",
+    "snooze the timer": "snooze_timer", "计时器稍后提醒": "snooze_timer",
     "snooze the alarm": "snooze", "闹钟稍后提醒": "snooze",
 }
 _SCALE = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "秒": 1, "分钟": 60, "小时": 3600, "天": 86400}

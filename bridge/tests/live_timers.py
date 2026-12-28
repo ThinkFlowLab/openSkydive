@@ -11,11 +11,11 @@ from tests.test_local_answers import Told
 
 _EN = (
     "set a timer for ten minutes", "list timers", "how long is left?", "stop the timer",
-    "set an alarm for 06:30", "remind me in two hours to Call Mia", "snooze the alarm",
+    "set an alarm for 06:30", "remind me in two hours to Call Mia", "snooze the alarm", "snooze the timer",
 )
 _ZH = (
     "设置十分钟的计时器", "查看计时器", "计时器还剩多久", "取消计时器",
-    "设置上午六点半的闹钟", "两小时后提醒我给小米打电话", "闹钟稍后提醒",
+    "设置上午六点半的闹钟", "两小时后提醒我给小米打电话", "闹钟稍后提醒", "计时器稍后提醒",
 )
 
 
@@ -63,4 +63,11 @@ async def test_local_schedule(tmp_path: Path, language: str, words: tuple[str, .
     assert first.kind == "timer" and last.kind == "reminder"
     assert snoozed.kind == "alarm" and snoozed.at is None and snoozed.due is not None
     assert before + 540 <= snoozed.due <= time.time() + 541
-    print(language, "seven local schedule requests, zero planner calls")
+    before = time.time()
+    trial = await _commands(path, words[7])
+    delayed, unchanged, note_row = timer_file.load(path).timers
+    assert trial.said[0].code == "done.scheduleSnoozeTimer"
+    assert delayed.id == first.id and delayed.kind == "timer" and delayed.due is not None
+    assert before + 540 <= delayed.due <= time.time() + 541
+    assert unchanged == snoozed and note_row == last
+    print(language, "eight local schedule requests, zero planner calls")
