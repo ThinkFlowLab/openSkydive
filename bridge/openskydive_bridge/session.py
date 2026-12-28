@@ -938,6 +938,8 @@ class Session:
 
         async def hand_over(conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
             """The agent does the request in this same run, so a pause, a stop and the questions stay as they are."""
+            if self._arbiter.stopped:
+                return Message("done.interrupted")
             if self._brain_stopped:
                 raise AgentFailed(BRAIN_PRIVATE)
             if self._private:
