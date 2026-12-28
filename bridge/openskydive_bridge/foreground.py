@@ -19,6 +19,7 @@ back on either.
 
 import asyncio
 import ctypes
+from ctypes import wintypes
 import logging
 import os
 import re
@@ -459,7 +460,8 @@ class WindowsShow:
                  names_of: Callable[[int], tuple[str, ...]] = names_of_window):
         self._user32 = user32 if user32 is not None else _user32()
         self._kernel32 = kernel32 if kernel32 is not None else _kernel32()
-        self._windows = windows if windows is not None else self._listed
+        self._windows = windows if windows is not None else lambda: self._listed(False)
+        self._apps = windows if windows is not None else lambda: self._listed(True)
         self._ask = ask
         self._names_of = names_of
 
@@ -482,7 +484,7 @@ class WindowsShow:
         if key in {"", "applicationframehost", "openskydive"}:
             return None
         try:
-            matches = [handle for handle, _, program in self._windows() if self._matches(key, handle, program)]
+            matches = [handle for handle, _, program in self._apps() if self._matches(key, handle, program)]
             if len(matches) != 1:
                 return None
             window = matches[0]
@@ -537,15 +539,15 @@ class WindowsShow:
             time.sleep(_LOOK_SECONDS)
         return now
 
-    def _listed(self) -> list[Window]:
-        import ctypes
-        from ctypes import wintypes
-
+    def _listed(self, apps: bool) -> list[Window]:
         u, found = self._user32, []
 
         def each(window, _):
             try:
                 if not u.IsWindowVisible(window) or u.GetWindow(window, GW_OWNER):
+                    return True
+                if apps:
+                    found.append((window, "", self._program(window)))
                     return True
                 length = u.GetWindowTextLengthW(window)
                 if length <= 0:
@@ -554,13 +556,14 @@ class WindowsShow:
                 u.GetWindowTextW(window, text, length + 1)
                 found.append((window, text.value, self._program(window)))
             except (OSError, ValueError, TypeError):
-                pass
+                return not apps
             return True
 
         callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         u.EnumWindows.argtypes = [callback, wintypes.LPARAM]
         u.EnumWindows.restype = wintypes.BOOL
-        u.EnumWindows(callback(each), 0)
+        if not u.EnumWindows(callback(each), 0) and apps:
+            return []
         return found
 
     def _program(self, window) -> str:

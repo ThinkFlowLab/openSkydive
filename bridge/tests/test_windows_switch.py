@@ -225,3 +225,64 @@ def test_explorer_selects_one_folder_without_the_desktop_or_taskbar(
         assert show is None
     else:
         assert show and show(lambda: True) and desktop.front == expected
+
+
+@pytest.mark.parametrize("stage", ["first", "alias", "restore", "normal", "reused"])
+def test_focus_drift_aborts_before_activation(desktop: Desktop, monkeypatch: pytest.MonkeyPatch, stage: str) -> None:
+    resolve = app_switch.for_platform("win32")
+    assert resolve
+    armed = stage == "first"
+
+    def aliases(handle: int) -> bool:
+        if armed and stage in {"first", "alias"}:
+            desktop.front = 21
+        return False
+
+    def minimized(handle: int) -> bool:
+        if stage in {"restore", "normal"}:
+            desktop.front = 21
+        if stage == "reused":
+            desktop.pids[desktop.front] += 1
+        return stage == "restore"
+
+    monkeypatch.setattr(foreground, "is_cloaked", aliases)
+    monkeypatch.setattr(desktop, "IsIconic", minimized)
+    show = resolve("Notes")
+    armed = True
+    assert show and not show(lambda: True)
+    assert not desktop.calls
+
+
+@pytest.mark.parametrize("case", ["untitled", "incomplete", "error", "distinct"])
+def test_name_matching_needs_a_complete_list_even_without_titles(desktop: Desktop, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
+
+    def visit(each, param):
+        if not each(21, param) or case == "incomplete":
+            return False
+        return each(33, param)
+
+    def program(window: int) -> str:
+        if window == 33 and case == "error":
+            raise OSError("listing failed")
+        return "Other" if window == 33 and case == "distinct" else "Notes"
+
+    api = Mock(wraps=desktop)
+    api.EnumWindows = Mock(side_effect=visit)
+    api.IsWindowVisible = Mock(return_value=True)
+    api.GetWindow = Mock(return_value=0)
+    api.GetWindowTextLengthW = Mock(side_effect=lambda window: int(window == 21))
+    api.GetWindowTextW = Mock(return_value=1)
+    view = foreground.WindowsShow(api, object(), names_of=lambda hwnd: ())
+    monkeypatch.setattr(view, "_program", program)
+    assert view.named_window("Notes") == ((101, 21) if case == "distinct" else None)
+    if case == "untitled":
+        assert view._windows() == [(21, "", "Notes")]
+
+
+def test_an_unknown_initial_foreground_cannot_grant_a_switch(desktop: Desktop) -> None:
+    desktop.front = 0
+    resolve = app_switch.for_platform("win32")
+    assert resolve
+    show = resolve("Notes")
+    assert show and not show(lambda: True) and not desktop.calls

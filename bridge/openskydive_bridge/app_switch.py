@@ -101,13 +101,15 @@ def _windows(name: str) -> Switch | None:
     view = foreground.app_shower("win32")
     if not isinstance(view, foreground.WindowsShow):
         return None
+    original = view.active()
     target = view.named_window(name)
     if target is None:
         return None
 
     def show(allowed: Callable[[], bool]) -> bool:
         def current() -> bool:
-            return allowed() and view.named_window(name) == target and allowed()
+            return (allowed() and view.named_window(name) == target and original is not None
+                    and view.active() in (original, target) and allowed())
 
         if view.active() != target and not view.bring(target[1], current):
             return False
