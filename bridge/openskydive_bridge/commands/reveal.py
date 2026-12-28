@@ -9,9 +9,10 @@ from .aimed import ARTICLE, Aimed, Native
 _PLACES = re.compile(
     r"(?:very )?(?:top|bottom|start|beginning|end|middle|center|centre|half|halfway|left|right|up|down)(?: (?:of|side|edge|down|up)\b.*)?|\d+ ?%.*"
     r"|(?:next|previous|first|second|third|last|other) (?:one|section|page|heading|paragraph|part|chapter|link|button|image|picture|result|comment|item|entry)"
+    r"|(?:page|line|slide|chapter|section) (?:number )?(?:\d[\d.]*|one|two|three|four|five|six|seven|eight|nine|ten)(?: of .*)?"
     r"|(?:see|find|show|view|read|load|get|look|check|reveal|make)\b.*"
     r"|(?:页面)?的?最?(?:顶|底|左|右|上|下|中|开头|结尾|末尾|最后|一半)(?:部|边|面|方|侧|端|间)?|[上下]一?[页节章段个].*|第.{1,3}[页节章段个].*|(?:能?看|出现|直到).*")
-_MORE = re.compile(r"[,;?、。]|\b(?:and|or|then|after|before|while|until|unless|if)\b|然后|接着|并且|如果|之后|以后|再点|并点|再按|再打开")
+_MORE = re.compile(r"[,;?、。]|\. |& | &|\b(?:and|or|then|after|before|while|until|unless|if)\b|然后|接着|并且|如果|之后|以后|[再并后](?:点|按|打开|选)")
 
 
 def _says_more(heard: re.Match[str]) -> bool:
