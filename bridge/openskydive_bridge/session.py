@@ -11,6 +11,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Awaitable, Callable
 from uuid import uuid4
@@ -523,6 +524,9 @@ class Session:
     async def _confirm_schedule(self, title: Message) -> bool:
         if not self._confirm_all:
             return True
+        return await self._confirm_local(title)
+
+    async def _confirm_local(self, title: Message) -> bool:
         request_id, answer = self._confirmations.open()
         self._run.say("confirm", id=request_id, question=question_for(title), allow=PLAIN_ALLOW)
         return await answer
@@ -587,8 +591,22 @@ class Session:
         if request is None:
             return False
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, ThemeAgent(*request, self._appearance, self._desktop_epoch, self._preview()))
+        agent = ThemeAgent(*request, self._appearance, self._desktop_epoch, self._preview(),
+                           self._confirm_local, self._after_theme_dialog, partial(self._hand_over, command), getattr(self._agent, "steer", None),
+                           getattr(self._agent, "hold_changed", None))
+        await self._run_local(command, agent)
         return True
+
+    def _bind_theme(self, agent: AgentPort) -> None:
+        if isinstance(agent, ThemeAgent):
+            agent.bind(self._desktop_start)
+
+    async def _after_theme_dialog(self, epoch: int) -> int:
+        # A click in the macOS prompt can pause Act. Resume covers just that one pause.
+        if self._arbiter.held_by_hands_alone and self._arbiter.epoch + self._privacy_changes == epoch + 1:
+            await self._arbiter.admit()
+            return epoch + 1
+        return epoch
 
     def use_media(self, player: Media | None) -> None:
         if self._answers:
@@ -913,6 +931,17 @@ class Session:
             raise AgentFailed(BRAIN_PRIVATE)
         return Message("done.privateNow") if self._private else None
 
+    async def _hand_over(self, command: Command, conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
+        if blocked := await self._handoff_block():
+            return blocked
+        if self._mode == "act" and not self._background:
+            authorize.bring_forward_with(self._show)
+        self._say_model()
+        if authorize.ask_first is not None:
+            authorize.ask_first.begin()
+        authorize.undo = self._undo_for(self._agent)  # from here it is the agent's request
+        return await self._agent.run(self._request(command, self._with_recaps(command)), conversation_id, on_event, authorize)
+
     async def _run_instant(
         self,
         command: Command,
@@ -967,18 +996,6 @@ class Session:
                 match_title=not tab_switch,
             )
 
-        async def hand_over(conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
-            """The agent does the request in this same run, so a pause, a stop and the questions stay as they are."""
-            if blocked := await self._handoff_block():
-                return blocked
-            if self._mode == "act" and not self._background:
-                authorize.bring_forward_with(self._show)
-            self._say_model()
-            if authorize.ask_first is not None:
-                authorize.ask_first.begin()
-            authorize.undo = self._undo_for(self._agent)  # from here it is the agent's request
-            return await self._agent.run(self._request(command, self._with_recaps(command)), conversation_id, on_event, authorize)
-
         run_log = (
             RunLog.start(self._run_log_folder, clock=time.perf_counter)
             if self._run_log_folder is not None
@@ -1000,7 +1017,7 @@ class Session:
             on_binding=save_binding,
             on_invalidate_binding=self._clear_instant_cache,
             holds_epoch=lambda: self._arbiter.epoch,
-            hand_over=hand_over,
+            hand_over=partial(self._hand_over, command),
             steer=getattr(self._agent, "steer", None),
             hold_changed=getattr(self._agent, "hold_changed", None),
         )
@@ -1821,8 +1838,9 @@ class Session:
             self._say_model()
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
-        self._desktop_start = self._arbiter.epoch + privacy
         self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step
+        self._desktop_start = self._arbiter.epoch + privacy
+        self._bind_theme(agent)
         self._start_worker(agent, run, request, authorize)
 
     def _start_worker(self, agent: AgentPort, run: Run, request: str, authorize: Authorizer) -> None:

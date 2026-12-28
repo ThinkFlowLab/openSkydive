@@ -6,6 +6,8 @@
   <string>Use local dictation or speak to your chosen Cloud voice provider. The optional GPT-Live preview streams your microphone continuously to OpenAI while enabled.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>openSkydive turns what you say into a task.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>openSkydive switches dark mode through System Events when you ask for it.</string>
   <key>LSUIElement</key>
   <true/>
 </dict>

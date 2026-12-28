@@ -1,2 +1,3 @@
 NSMicrophoneUsageDescription = "用于本机听写，或与你选择的云端语音服务商通话。可选的 GPT-Live 预览开启时，会将麦克风音频持续发送给 OpenAI。";
+NSAppleEventsUsageDescription = "当你提出要求时，openSkydive 会通过“System Events”切换深色模式。";
 NSSpeechRecognitionUsageDescription = "openSkydive 会将你说的话转成任务。";

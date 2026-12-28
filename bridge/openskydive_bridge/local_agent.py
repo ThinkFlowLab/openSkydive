@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from threading import Event
 from typing import ParamSpec, TypeVar
 
+from . import mac_automation as mac
 from .agent_port import Authorize, OnEvent
 from .commands.media import Media, MediaError, Request
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
@@ -192,8 +193,28 @@ class MediaAgent(PreviewAgent):
 
 
 class ThemeAgent(PreviewAgent):
-    def __init__(self, dark: bool, chinese: bool, change: Appearance, epoch: Callable[[], int | None], preview: CommandPreview) -> None:
+    def __init__(self, dark: bool, chinese: bool, change: Appearance, epoch: Callable[[], int | None], preview: CommandPreview,
+                 confirm: Callable[[Message], Awaitable[bool]], after_dialog: Callable[[int], Awaitable[int]],
+                 hand_over: Callable[[str, OnEvent, Authorize], Awaitable[str]],
+                 steer: Callable[[str], bool] | None, hold_changed: Callable[[str, str], None] | None) -> None:
+        self._steer, self._tell_hold = steer, hold_changed
+        self._initial: int | None = None
+        self._handed_over = False
+        self._confirm, self._after_dialog, self._hand_over = confirm, after_dialog, hand_over
         self._dark, self._chinese, self._change, self._epoch, self._preview = dark, chinese, change, epoch, preview
+
+    def bind(self, epoch: int) -> None:
+        self._initial = epoch
+
+    def steer(self, text: str) -> bool:
+        return self._handed_over and self._steer is not None and self._steer(text)
+
+    def hold_changed(self, event: str, by: str) -> None:
+        if self._handed_over and self._tell_hold is not None:
+            self._tell_hold(event, by)
+
+    def aloud(self, answer: str, failure: str) -> str:
+        return answer if self._handed_over else super().aloud(answer, failure)
 
     def _label(self, kind: str, on: str, off: str) -> Message:
         action = "darkOn" if self._dark else "darkOff"
@@ -206,9 +227,27 @@ class ThemeAgent(PreviewAgent):
             return preview
         if (note := await authorize(str(title), "")) is not None:
             return note
-        epoch = self._epoch()
-        if epoch is None:
+        epoch = self._initial
+        if epoch is None or self._epoch() != epoch:
             return Message("done.interrupted")
+        return await self._with_permission(title, epoch, conversation_id, on_event, authorize)
+
+    async def _with_permission(self, title: Message, epoch: int, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        consent, epoch = await self._permission(title, epoch)
+        if self._epoch() != epoch or consent is None:
+            return Message("done.interrupted")
+        try:
+            if consent is not mac.Consent.GRANTED:
+                raise mac.AccessDenied
+            return await self._apply(title, on_event, epoch)
+        except mac.AccessDenied:
+            if self._epoch() != epoch:
+                return Message("done.interrupted")
+            self._handed_over = True
+            summary = await self._hand_over(conversation_id, on_event, authorize)
+            return Message("done.and", summary=summary, note=Message("done.noThemeAccess"))
+
+    async def _apply(self, title: Message, on_event: OnEvent, epoch: int) -> Message:
         on_event("acted", {})
         expired = Event()
         try:
@@ -219,6 +258,31 @@ class ThemeAgent(PreviewAgent):
         finally:
             expired.set()
         raise AgentFailed(Message("failed.instantFailed", title=title))
+
+    def _prompt(self, epoch: int) -> mac.Consent | None:
+        if self._epoch() != epoch:
+            return None
+        return mac.permission(mac.SYSTEM_EVENTS, True)
+
+    async def _permission(self, title: Message, epoch: int) -> tuple[mac.Consent | None, int]:
+        if self._change is not mac.change_theme:
+            return mac.Consent.GRANTED, epoch
+        try:
+            expired = Event()
+            try:
+                status = await _in_time(mac.theme_permission, lambda: self._epoch() == epoch and not expired.is_set())
+            finally:
+                expired.set()
+            if status is not mac.Consent.PROMPT:
+                return status, epoch
+            if self._epoch() != epoch or not await self._confirm(Message("step.macTheme", title=title)):
+                return None, epoch
+            if self._epoch() != epoch:
+                return None, epoch
+            status = await asyncio.to_thread(self._prompt, epoch)
+        except (OSError, subprocess.SubprocessError):
+            return mac.Consent.UNAVAILABLE, epoch
+        return status, await self._after_dialog(epoch)
 
 
 class CaptureAgent(PreviewAgent):
