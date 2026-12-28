@@ -1112,6 +1112,8 @@ class Session:
                 await cleared
 
     async def _pause(self, command: Command) -> None:
+        if not self._running() or self._run.task != command.task:
+            return
         self._clear_instant_cache()
         self._pause_by_button()
 
@@ -1120,7 +1122,8 @@ class Session:
             self._authorize.paused(by_your_input=False)
 
     async def _resume(self, command: Command) -> None:
-        self._resume_run()
+        if self._running() and self._run.task == command.task:
+            self._resume_run()
 
     def _resume_run(self) -> None:
         if not self._arbiter.signal(resume_button(), running=self._running()):
@@ -1793,12 +1796,11 @@ class Session:
     def _start_worker(self, agent: AgentPort, run: Run, request: str, authorize: Authorizer) -> None:
         if any(ahead.command.type == "stop" and ahead.command.task == run.task for ahead in self._ahead):
             self._arbiter.signal(stop())
-            return
         paused = self._pause_ahead()
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[run.task], authorize, paused))
 
     async def _admit_start(self, authorize: Authorizer, paused: bool) -> None:
-        if paused or self._arbiter.stopped:
+        if paused or self._arbiter.stopped or self._pause_ahead():
             await self._arbiter.admit()
         if authorize.ask_first is not None and self._instant_agent is None:
             authorize.ask_first.begin()
@@ -1887,6 +1889,8 @@ class Session:
                 worker.add_done_callback(lambda _: let_go())
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
+                if self._driver is not None:
+                    self._driver.cancel_pending()
                 if self.live is not None:  # also when the worker was cancelled before it began: nothing queued starts
                     self.live.task_ended(False)
 

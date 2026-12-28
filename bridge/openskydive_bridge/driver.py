@@ -307,7 +307,7 @@ class Driver:
             async with self.driving.desktop.turn():
                 summary = await self._follow(on_event, authorize)
         except asyncio.CancelledError:
-            self._answer_rest("stopped", STOPPED)
+            self.cancel_pending()
             self.driving.worker.clear_soon()  # a stop, which may have come before the watch above saw it
             raise
         except Exception:
@@ -386,6 +386,9 @@ class Driver:
             is_error=execution.is_error,
             note=execution.note,
         )
+
+    def cancel_pending(self) -> None:
+        self._answer_rest("stopped", STOPPED)
 
     def _answer_rest(self, outcome: Outcome, note: str) -> None:
         """Every step not yet answered, the one under way first, gets this outcome."""

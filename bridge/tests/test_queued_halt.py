@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.protocol import Command
+from tests.test_driving import READ, Driven
 from tests.test_instant import RecordingPlanner
 from tests.test_session import Overlay
 from tests.test_scroll_commands import Browser, Conversation, Desktop
@@ -87,5 +88,60 @@ async def test_stop_after_start_but_before_the_worker_receives_the_request() -> 
         await overlay.session.handle(halt)
         await overlay.until("failed")
         assert overlay.of("failed")[0].fields["reason"] == "The other agent left."
+    finally:
+        await overlay.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["stop", "pause"])
+@pytest.mark.parametrize("deferred", [False, True])
+async def test_stopped_driver_answers_every_queued_step_once(kind: str, deferred: bool) -> None:
+    driven = Driven()
+    halt = Command(kind, {"task": "t1"})
+    try:
+        driven.session.arrived(halt)
+        await driven.begin()
+        await driven.step(READ)
+        if deferred:
+            await asyncio.sleep(0)
+        await driven.session.handle(halt)
+        if kind == "pause":
+            await driven.send("stop", task="t1")
+        assert [(a.id, a.outcome) for a in driven.answers] == [("s1", "stopped")]
+    finally:
+        await driven.session.close()
+
+
+@pytest.mark.asyncio
+async def test_pause_arriving_between_start_and_dispatch_blocks_the_planner() -> None:
+    agent = RecordingPlanner()
+    overlay = Overlay(agent)
+    halt = Command("pause", {"task": "t1"})
+    try:
+        await overlay.start()
+        overlay.session.arrived(halt)
+        await asyncio.sleep(0)
+        assert not agent.queries
+        await overlay.session.handle(halt)
+        await overlay.send("resume", task="t2")
+        await asyncio.sleep(0)
+        assert not agent.queries and overlay.session._arbiter.paused
+        await overlay.send("resume", task="t1")
+        await overlay.until("done")
+    finally:
+        await overlay.session.close()
+
+
+@pytest.mark.asyncio
+async def test_handling_pause_for_a_different_task_keeps_the_current_task_running() -> None:
+    agent = RecordingPlanner()
+    overlay = Overlay(agent)
+    pause = Command("pause", {"task": "t2"})
+    try:
+        overlay.session.arrived(pause)
+        await overlay.start()
+        await overlay.session.handle(pause)
+        assert overlay.session._arbiter.free
+        await overlay.until("done")
     finally:
         await overlay.session.close()
