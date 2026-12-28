@@ -44,6 +44,10 @@ on:
         type: boolean
         description: Check a confirmed close in an empty hosted login
         default: false
+      menus:
+        type: boolean
+        description: Check menu commands by name in TextEdit, Notepad and Mousepad
+        default: false
 
 permissions:
   contents: read
@@ -355,3 +359,36 @@ jobs:
           sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6 mousepad
           scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
           xvfb-run -a dbus-run-session -- sh -ec 'openbox & bridge/.venv/bin/python -m pytest -q -s bridge/tests/live_open.py'
+
+  menus:
+    if: github.event_name == 'workflow_dispatch' && inputs.menus
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+      COMPUTER_USE_MACOS_DRIVER: parent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - if: runner.os == 'macOS'
+        run: |
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+          bridge/.venv/bin/python -u qa/live/instant_menus.py "$RUNNER_TEMP/menus"
+      - if: runner.os == 'Windows'
+        run: |
+          scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+          bridge\.venv\Scripts\python.exe -u qa\live\instant_menus.py "$env:RUNNER_TEMP\menus"
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6 mousepad xdotool x11-utils
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+          xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
+            'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/instant_menus.py "$RUNNER_TEMP/menus"'
