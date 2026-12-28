@@ -76,6 +76,8 @@ jobs:
           python -m pytest -q -s tests/live_folders.py::test_latest_download tests/live_folders.py::test_latest_screenshot tests/live_folders.py::test_create_download_folder tests/live_zip.py
       - if: runner.os != 'Windows'
         run: mkdir -p "$HOME/Downloads" "$HOME/Documents"
+      - if: runner.os == 'Windows'
+        run: python -m pytest -q -s tests/test_selected_rename.py tests/live_rename.py
       - if: runner.os == 'macOS'
         run: python -m pytest -q -s tests/live_folders.py
       - if: runner.os == 'Linux'
