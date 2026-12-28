@@ -19,23 +19,26 @@ from tests.test_local_answers import Told, _wait_for
 
 
 @pytest.mark.parametrize("words, wish", (
-    ("Make the screen brighter", "up"), ("make my screen a bit brighter", "up"), ("brighten the display", "up"), ("turn the brightness up", "up"),
-    ("turn up the screen brightness a little", "up"), ("increase the brightness", "up"), ("brightness up", "up"),
-    ("调高亮度", "up"), ("提高屏幕亮度", "up"), ("亮度调高一点", "up"), ("把屏幕亮度调高", "up"), ("亮度高一点", "up"), ("把屏幕调亮", "up"), ("屏幕亮一点", "up"), ("请调亮屏幕", "up"),
-    ("dim the screen", "down"), ("make the screen dimmer", "down"), ("turn down the brightness", "down"), ("turn the brightness down a bit", "down"),
-    ("lower the screen brightness", "down"), ("brightness down", "down"),
-    ("调低亮度", "down"), ("降低屏幕亮度", "down"), ("亮度调低点", "down"), ("把亮度调低一些", "down"), ("屏幕亮度低一点", "down"), ("把屏幕调暗一点", "down"), ("屏幕暗一点", "down"), ("调暗屏幕", "down"),
-    ("set the brightness to 40%", 40), ("brightness to forty", 40), ("turn the brightness down to 20", 20), ("set brightness 70", 70), ("screen brightness 35%", 35),
-    ("brightness to max", 100), ("亮度调到40", 40), ("把屏幕亮度调到百分之三十", 30), ("屏幕的亮度调到一半", 50),
+    ("Make the screen brighter", "up"), ("make my screen a bit brighter", "up"), ("brighten the display", "up"), ("turn the screen brightness up", "up"),
+    ("turn up the screen brightness a little", "up"), ("increase the screen brightness", "up"), ("screen brightness up", "up"), ("raise the brightness of the screen", "up"),
+    ("调高屏幕亮度", "up"), ("提高屏幕亮度", "up"), ("屏幕亮度调高一点", "up"), ("把屏幕亮度调高", "up"), ("屏幕亮度高一点", "up"), ("把屏幕调亮", "up"), ("屏幕亮一点", "up"), ("请调亮屏幕", "up"),
+    ("dim the screen", "down"), ("make the screen dimmer", "down"), ("turn down the display brightness", "down"), ("turn my screen brightness down a bit", "down"),
+    ("lower the screen brightness", "down"), ("screen brightness down", "down"),
+    ("调低屏幕亮度", "down"), ("降低屏幕亮度", "down"), ("屏幕亮度调低点", "down"), ("把屏幕亮度调低一些", "down"), ("屏幕亮度低一点", "down"), ("把屏幕调暗一点", "down"), ("屏幕暗一点", "down"), ("调暗屏幕", "down"),
+    ("set the screen brightness to 40%", 40), ("screen brightness to forty", 40), ("turn the brightness of my display down to 20", 20), ("set screen brightness 70", 70),
+    ("screen brightness 35%", 35), ("screen brightness to max", 100), ("屏幕亮度调到40", 40), ("把屏幕亮度调到百分之三十", 30), ("屏幕的亮度调到一半", 50),
 ))
 def test_what_each_sentence_asks_for(words, wish):
     assert brightness_wish(words) == wish
 
 
 @pytest.mark.parametrize("words", (
-    "brighter", "dimmer", "make it brighter", "make the screen darker", "brightness", "brightness 40", "brightness to 0", "brightness to 101", "亮度调到零",
+    "increase the brightness", "raise brightness", "turn the brightness up", "turn up the brightness", "brightness up", "lower the brightness", "reduce the brightness",
+    "decrease brightness", "turn the brightness down", "brightness down", "set the brightness to 40%", "brightness to 40", "brightness 40%",
+    "提高亮度", "调高亮度", "亮度调高一点", "把亮度调高", "亮度高一点", "降低亮度", "调低亮度", "亮度调低点", "把亮度调低", "亮度低一点", "亮度调到40",
+    "brighter", "dimmer", "make it brighter", "make the screen darker", "brightness", "screen brightness", "screen brightness 40", "screen brightness to 0", "screen brightness to 101", "屏幕亮度调到零",
     "turn the keyboard brightness up", "make the photo brighter", "how bright is the screen", "don't dim the screen", "dim the screen and lock it",
-    "屏幕亮", "亮度高", "亮度", "不要调暗屏幕", "调高图片亮度", "brightness to ②0",
+    "屏幕亮", "屏幕亮度高", "屏幕亮度", "亮度", "不要调暗屏幕", "调高图片亮度", "screen brightness to ②0",
 ))
 def test_what_is_for_the_model(words):
     assert brightness_wish(words) is None
@@ -108,7 +111,7 @@ async def test_a_screen_that_does_not_answer_leaves_it_to_the_model(monkeypatch)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode, words, said", (
     ("dry", "dim the screen", "Dry run: Turn the screen brightness down (nothing clicked or pressed)."),
-    ("guide", "make the screen brighter", "Turn the screen brightness up"), ("guide", "亮度调到40", "调整屏幕亮度")))
+    ("guide", "make the screen brighter", "Turn the screen brightness up"), ("guide", "屏幕亮度调到40", "调整屏幕亮度")))
 async def test_a_preview_reads_and_changes_nothing(mode, words, said):
     told, dimmer = Told(mode=mode), Mock()
     told.session.use_dimmer(dimmer)
