@@ -42,7 +42,17 @@ const held = document.getElementById('held'), area = held.querySelector('.area')
 const lists = held.querySelectorAll('select');
 const strip = area.nextElementSibling;
 const background = document.body.style.backgroundImage;
+let sequence = 0;
+const movement = [];
+function logMotion(e) {
+  movement.push([Math.round(performance.now()), e.type, scrollX, scrollY, e.deltaX, e.deltaY, e.clientX, e.clientY, document.activeElement.title]);
+}
+for (const kind of ['scroll', 'wheel', 'focusin', 'scrollend']) document.addEventListener(kind, logMotion, {passive:true});
 function give(title) {
+  sequence += 1;
+  document.documentElement.style.scrollbarWidth = sequence > 4 ? 'none' : '';
+  movement.length = 0;
+  logMotion({type:'prepare'});
   const wide = title.startsWith('wide ');
   document.body.style.width = wide ? '6000px' : '';
   document.body.style.backgroundImage = wide ? 'repeating-linear-gradient(90deg, #fff 0 59px, #9cf 59px 137px)' : background;
