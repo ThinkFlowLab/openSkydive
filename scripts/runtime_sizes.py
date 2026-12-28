@@ -71,6 +71,15 @@ def markdown_table(rows: list[Row], system: str) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+def system_name(system: str) -> str:
+    """The system as the docs name it, from platform.system()."""
+    match system:
+        case "Darwin":
+            return "macOS"
+        case _:
+            return system
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -80,13 +89,15 @@ def main() -> None:
     asked = args.root.resolve()
     if asked != layout.root:
         sys.exit(f"Run this with the python of {asked}; this one belongs to {layout.root}.")
+    if sys.prefix != sys.base_prefix:
+        sys.exit(f"{layout.root} is a virtual environment, not a bundled runtime.")
     rows = measure(layout)
     print(text_table(rows), end="")
     summary: Path | None = args.summary
     match summary:
         case Path():
             with summary.open("a", encoding="utf-8") as out:
-                out.write(markdown_table(rows, f"{platform.system()} {platform.machine()}"))
+                out.write(markdown_table(rows, f"{system_name(platform.system())} {platform.machine()}"))
         case None:
             pass
 

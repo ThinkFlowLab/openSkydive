@@ -1,5 +1,7 @@
 """Runs scripts/runtime_sizes.py on small fake runtimes in the Windows and the POSIX layout."""
 
+import importlib.util
+import os
 import platform
 import shutil
 import subprocess
@@ -12,7 +14,19 @@ SCRIPT = Path(__file__).resolve().parents[1] / "runtime_sizes.py"
 sys.path.insert(0, str(SCRIPT.parent))
 
 from prune_runtime import MIB, Layout  # noqa: E402
-from runtime_sizes import ROOT_FILES, SHOWN, STDLIB, Row, measure, text_table  # noqa: E402
+from runtime_sizes import (  # noqa: E402
+    ROOT_FILES,
+    SHOWN,
+    STDLIB,
+    Row,
+    markdown_table,
+    measure,
+    system_name,
+    text_table,
+)
+
+# The base install, never a virtual environment, so the script measures its own runtime.
+BASE_PYTHON = Path(sys.base_prefix) / ("python.exe" if os.name == "nt" else "bin/python3")
 
 SP_WINDOWS = "Lib/site-packages"
 SP_POSIX = "lib/python3.12/site-packages"
@@ -150,9 +164,33 @@ class WindowsLayout(FakeRuntime):
         self.assertEqual(int(total_files), len(self.files))
         self.assertAlmostEqual(float(total_mib), sum(self.files.values()) / MIB, places=2)
 
+    def test_the_markdown_table_shows_twenty_rows_then_the_rest_and_the_bold_total(self) -> None:
+        self.add({f"{SP_WINDOWS}/pkg{i:02d}/__init__.py": 10 + i for i in range(25)})
+        lines = markdown_table(measure(self.layout), "Windows AMD64").splitlines()
+        heading = ["### Agent runtime sizes on Windows AMD64", "", "| MiB | Files | Part |", "| ---: | ---: | :--- |"]
+        self.assertEqual(lines[:4], heading)
+        body = lines[4:]
+        names = [line.split(" | ")[2].removesuffix(" |") for line in body[:SHOWN]]
+        expected = [ROOT_FILES, "DLLs/", "certifi", STDLIB, "six.py", "numpy-2.3.0.dist-info"]
+        self.assertEqual(names, ["numpy", *expected, *[f"pkg{i:02d}" for i in range(24, 11, -1)]])
+        self.assertEqual(body[0], "| 0.01 | 2 | numpy |")
+        self.assertEqual(body[SHOWN], "| 0.00 | 12 | 12 more rows |")
+        total = sum(self.files.values()) / MIB
+        self.assertEqual(body[SHOWN + 1], f"| **{total:.2f}** | **{len(self.files)}** | **total** |")
+        self.assertEqual(body[SHOWN + 2 :], [""])
+
     def test_a_short_table_says_no_rows_are_left(self) -> None:
         body = text_table(measure(self.layout)).splitlines()[1:]
         self.assertEqual(body[-2].split(maxsplit=2)[1:], ["0", "0 more rows"])
+
+
+class SystemName(unittest.TestCase):
+    def test_darwin_is_called_macos(self) -> None:
+        self.assertEqual(system_name("Darwin"), "macOS")
+
+    def test_other_systems_keep_their_name(self) -> None:
+        self.assertEqual(system_name("Windows"), "Windows")
+        self.assertEqual(system_name("Linux"), "Linux")
 
 
 class PosixLayout(FakeRuntime):
@@ -180,36 +218,47 @@ class PosixLayout(FakeRuntime):
 
 
 class Script(unittest.TestCase):
-    """The script run as the build runs it, on the runtime of the Python running these tests."""
+    """The script run as the build runs it, by the base Python on its own runtime."""
 
     def setUp(self) -> None:
         self.base = Path(tempfile.mkdtemp(prefix="runtime-sizes-script-"))
         self.addCleanup(shutil.rmtree, self.base, True)
 
-    def run_script(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_script(self, python: Path, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-B", "-s", str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8"
+            [str(python), "-B", "-s", str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8"
         )
 
     def test_summary_appends_a_markdown_table_and_keeps_what_the_file_held(self) -> None:
         summary = self.base / "summary.md"
         summary.write_text("# Earlier step\n\nkept line\n", encoding="utf-8")
         for _ in range(2):
-            result = self.run_script(sys.prefix, "--summary", str(summary))
+            result = self.run_script(BASE_PYTHON, sys.base_prefix, "--summary", str(summary))
             self.assertEqual(result.returncode, 0, result.stderr)
         text = summary.read_text(encoding="utf-8")
         self.assertTrue(text.startswith("# Earlier step\n\nkept line\n"))
         headings = [line for line in text.splitlines() if line.startswith("### ")]
         self.assertEqual(len(headings), 2)
-        self.assertIn(f"{platform.system()} {platform.machine()}", headings[0])
+        self.assertIn(f"{system_name(platform.system())} {platform.machine()}", headings[0])
         self.assertIn("| MiB | Files | Part |", text)
         self.assertRegex(text, r"\| \*\*[\d.]+\*\* \| \*\*\d+\*\* \| \*\*total\*\* \|")
         self.assertRegex(result.stdout, r"\n +[\d.]+ +\d+  total\n")
 
     def test_a_root_that_is_not_its_own_runtime_is_refused(self) -> None:
-        result = self.run_script(str(self.base))
+        result = self.run_script(BASE_PYTHON, str(self.base))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Run this with the python of", result.stderr)
+
+    def test_a_virtual_environment_is_refused_without_a_traceback(self) -> None:
+        if importlib.util.find_spec("venv") is None:
+            self.skipTest("this python has no venv module (a pruned runtime)")
+        venv = self.base / "venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+        python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        result = self.run_script(python, str(venv))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is a virtual environment, not a bundled runtime", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":
