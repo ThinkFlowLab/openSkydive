@@ -6510,17 +6510,31 @@ data-chip: Expand · K1
 + title: Previous song
 + Previous song
 
-## step.openFolder
+## step.switchApp
 (as before, but)
 - title: Previous song
 - Previous song
++ title: Switch to “E1”
++ Switch to “E1”
+
+## step.openFolder
+(as before, but)
+- title: Switch to “E1”
+- Switch to “E1”
 + title: Open “E1”
 + Open “E1”
 
-## step.openSite
+## step.showDownload
 (as before, but)
 - title: Open “E1”
 - Open “E1”
++ title: Show the latest download
++ Show the latest download
+
+## step.openSite
+(as before, but)
+- title: Show the latest download
+- Show the latest download
 + title: Open a website
 + Open a website
 
@@ -7112,14 +7126,24 @@ data-chip: Collapse · K1
 - Requested the next song.
 + Requested the previous song.
 
-## done.folderOpened
+## done.switchedApp
 (as before, but)
 - Requested the previous song.
++ Switched to “E1”.
+
+## done.folderOpened
+(as before, but)
+- Switched to “E1”.
 + Opening “E1”.
+
+## done.showDownload
+(as before, but)
+- Opening “E1”.
++ Showing the latest download.
 
 ## done.siteOpened
 (as before, but)
-- Opening “E1”.
+- Showing the latest download.
 + Opening E1 in your browser.
 
 ## done.siteSearched

@@ -343,10 +343,19 @@ It goes through the same safety gate, Private mode, Pause and **Esc Esc** as eve
 
 ## Instant commands (no model call)
 
+On macOS, say `switch to Notes` or `切换到备忘录`. Use the name of one running app.
+If several apps match, the request goes to the model. Guide and Dry run leave the current app in front.
+
 On macOS and Linux, say `open Downloads`, `open the Pictures folder` or `打开文档文件夹`.
 Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. On macOS, Videos opens Movies.
 Linux needs `xdg-user-dir` and `xdg-open`. The local command skips symbolic links and locations outside your home folder.
 Guide and Dry run preview the command without opening a folder.
+
+Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.
+The command uses the latest modification time in Downloads. A file can retain its original date after download.
+The command skips dotfiles, symbolic links, directories and common temporary download extensions.
+If two files share the latest time, the command selects neither. Linux needs `xdg-user-dir`, `gdbus` and a file manager
+that provides `org.freedesktop.FileManager1.ShowItems`.
 
 These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 

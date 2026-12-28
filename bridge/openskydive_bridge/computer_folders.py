@@ -1,11 +1,14 @@
-"""Open one standard directory in Finder or the XDG file manager."""
+"""Open a standard directory or select a download in the file manager."""
 
+import os
 import shutil
+import stat
 import subprocess
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
+from . import windows_folders
 from .computer_browser import launch
 
 FolderOpener = Callable[[str, Callable[[], bool]], bool]
@@ -43,7 +46,73 @@ def _open(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
     return allowed() and launch([*command, str(folder) + "/"])
 
 
+def _available(platform: str, linux_tool: str) -> bool:
+    return platform == "darwin" or platform == "linux" and all(shutil.which(tool) for tool in ("xdg-user-dir", linux_tool))
+
+
 def folder_opener(platform: str) -> FolderOpener | None:
-    if platform == "darwin" or platform == "linux" and shutil.which("xdg-user-dir") and shutil.which("xdg-open"):
-        return partial(_open, platform)
+    return partial(_open, platform) if _available(platform, "xdg-open") else None
+
+
+def _completed(entry: os.DirEntry[str]) -> int | None:
+    if entry.name.startswith(".") or entry.name.casefold().endswith((".part", ".crdownload", ".download", ".tmp")):
+        return None
+    info = entry.stat(follow_symlinks=False)
+    attributes = getattr(info, "st_file_attributes", None)
+    if attributes and attributes & windows_folders.SKIP_ATTRIBUTES:
+        return None
+    return info.st_mtime_ns if stat.S_ISREG(info.st_mode) else None
+
+
+def latest_download(folder: Path, allowed: Callable[[], bool]) -> Path | None:
+    newest: Path | None = None
+    modified: int | None = None
+    if not allowed():
+        return None
+    with os.scandir(folder) as entries:
+        while allowed():
+            entry = next(entries, None)
+            if entry is None:
+                return newest
+            if not allowed():
+                return None
+            stamp = _completed(entry)
+            if stamp is None:
+                continue
+            if modified is None or stamp > modified:
+                newest, modified = Path(entry.path), stamp
+            elif stamp == modified:
+                newest = None
     return None
+
+
+def _reveal(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
+    if key != "downloads" or not allowed():
+        return False
+    folder = windows_folders.downloads() if platform == "win32" else _directory(platform, key)
+    home = Path.home()
+    if folder is None or folder.resolve() != home.resolve() / folder.relative_to(home):
+        return False
+    item = latest_download(folder, allowed)
+    if item is None or not allowed():
+        return False
+    return _select_item(platform, item, allowed)
+
+
+def _select_item(platform: str, item: Path, allowed: Callable[[], bool]) -> bool:
+    if platform == "win32":
+        return windows_folders.select_item(item, allowed)
+    command = ["/usr/bin/open", "-R", str(item)] if platform == "darwin" else [
+        "gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
+        "--object-path", "/org/freedesktop/FileManager1", "--method", "org.freedesktop.FileManager1.ShowItems",
+        f"['{item.as_uri()}']", "",
+    ]
+    try:
+        subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=2)
+    except subprocess.SubprocessError as error:
+        raise OSError("file manager did not confirm selection") from error
+    return True
+
+
+def download_revealer(platform: str) -> FolderOpener | None:
+    return partial(_reveal, platform) if platform == "win32" or _available(platform, "gdbus") else None

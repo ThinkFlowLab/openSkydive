@@ -173,6 +173,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Switching apps on macOS
+
+In Act mode, the local command reads the list of running apps from Launch Services. It checks the name, bundle path,
+bundle identifier and process ID before switching. macOS can reopen a window when it brings an app forward.
+
 ## Screen lock
 
 The local lock command asks Windows or Linux to lock the current session. It reads the session's lock status. The command sends no session information to a model.
@@ -191,11 +196,16 @@ Personalize registry key. GNOME saves the color scheme in its desktop settings. 
 Windows uses the current system media session through Windows PowerShell. Linux lists media players on the local
 session bus and reads their playback status. The command can ask a player to start, pause or skip a track. The player
 may contact its streaming service. The command does not send song names to a model.
+
 ## Opening folders
 
 On macOS and Linux, a local folder command checks the location of a standard directory under your home folder.
 In Act mode it sends the directory path to Finder or the Linux file manager. The file manager may record the folder in its history.
-The command does not list the files inside the folder.
+Opening a folder does not list the files inside it.
+
+In Act mode, “show my latest download” reads names, file types and modification times directly inside Downloads.
+It sends the selected path to Finder, Windows Explorer or the Linux file manager. The file manager may remember the selection.
+The command leaves the file unopened. Guide and Dry run do not scan Downloads.
 
 ## Websites and searches
 
