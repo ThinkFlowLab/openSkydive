@@ -1013,9 +1013,12 @@ class Session:
             self._run.say("steer", state="not_taken")
             return False
         if isinstance(self._instant_agent, InstantAgent) and self._instant_agent.scrolling:
-            instruction = command.text
-        else:
-            instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
+            taken = self._arbiter.signal(new_instruction(command.text))
+            if taken and not self._instant_agent.scroll_current():
+                self._confirmations.withdraw()
+            self._run.say("steer", state="taken" if taken else "not_taken")
+            return taken
+        instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()
             self._change_checks(command.text)
@@ -1799,6 +1802,8 @@ class Session:
         self._requests = [asked_for]
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
+        if isinstance(agent, InstantAgent):
+            authorize.dispatch_allowed = agent.scroll_current
         authorize.undo = self._undo_for(agent)
         if self._mode == "act":
             authorize.ask_first = self._ask_first(self._conversations[task], asked_for, authorize)

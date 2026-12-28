@@ -618,6 +618,7 @@ class Authorizer:
         self._gate = gate
         self._confirmations = confirmations
         self._arbiter = arbiter
+        self.dispatch_allowed: Callable[[], bool] = lambda: True
         self._admission = (arbiter.epoch, confirmations.withdrawals)
         self._on_refused = on_refused
         self._on_allowed = on_allowed
@@ -1326,7 +1327,7 @@ class Authorizer:
         """Check the current step again after the last wait, immediately before sending it."""
         epoch, withdrawn = self._admission
         steered = withdrawn != self._confirmations.withdrawals
-        if not cancelled and not steered and self._arbiter.free and self.holds == epoch:
+        if not cancelled and not steered and self._arbiter.free and self.holds == epoch and self.dispatch_allowed():
             return None
         # No tool result will arrive to return Esc for a step we never dispatched.
         self._run.step_over()

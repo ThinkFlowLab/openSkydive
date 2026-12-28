@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -8,7 +8,7 @@ import pytest
 from openskydive_bridge import driver_patches
 from openskydive_bridge.arbiter import VOICE_SOFT
 from openskydive_bridge.commands import scroll
-from openskydive_bridge.instant import build_step, match
+from openskydive_bridge.instant import InstantStep, Target, build_step, match
 from openskydive_bridge.instant_agent import InstantAgent
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import EveryApp, OneApp
@@ -149,6 +149,8 @@ async def test_steering_while_scrolling_with_one_shared_app(monkeypatch: pytest.
             while not page.scrolled and not said.planner.queries:
                 await asyncio.sleep(0)
         await said.session.handle(Command("private_mode", {"on": False}))
+        await said.session.handle(Command("follow_up", {"task": "t", "text": "faster and quit", "steer": True}))
+        assert [event.fields["state"] for event in said.events if event.type == "steer"][-1] == "not_taken"
         for word in ("faster", "慢点", "stop"):
             await said.session.handle(Command("follow_up", {"task": "t", "text": word, "steer": True}))
             assert [event.fields["state"] for event in said.events if event.type == "steer"][-1] == "taken"
@@ -216,3 +218,52 @@ async def test_window_loss_after_moving_never_retargets(monkeypatch: pytest.Monk
         assert not said.planner.queries
     finally:
         await said.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["faster", "慢点", "expired", "private", "stop"])
+async def test_controls_during_lookup_and_dispatch(monkeypatch: pytest.MonkeyPatch, signal: str) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser()
+    said = Conversation(monkeypatch, "darwin", Desktop(page))
+    session = said.session
+    saved = session._ready_for
+    worker = session._driving.worker
+    original = worker.running
+    entered, release = asyncio.Event(), asyncio.Event()
+    speed = signal in {"faster", "慢点"}
+
+    async def delayed(step: InstantStep, current: Target | None) -> str | None:
+        if speed and step.seen is not None and len(page.scrolled) == 1:
+            entered.set()
+            await release.wait()
+        return await saved(step, current)
+
+    async def blocked(start: Callable[[], Awaitable[object]]) -> object:
+        if not speed and len(page.scrolled) == 1:
+            entered.set()
+            await release.wait()
+        return await original(start)
+
+    monkeypatch.setattr(session, "_ready_for", delayed)
+    monkeypatch.setattr(worker, "running", blocked)
+    try:
+        await session.handle(Command("start", {"task": "t", "text": "keep scrolling", "mode": "act"}))
+        await asyncio.wait_for(entered.wait(), 3)
+        if signal == "private":
+            await session.handle(Command("private_mode", {"on": True}))
+        elif signal == "expired":
+            monkeypatch.setattr(scroll, "monotonic", lambda: float("inf"))
+        else:
+            await session.handle(Command("follow_up", {"task": "t", "text": signal, "steer": True}))
+            assert (await _wait_for(said.events, "steer")).fields["state"] == "taken"
+        release.set()
+        await _wait_for(said.events, "done", "stopped", "failed")
+        assert not said.planner.queries
+        if speed:
+            assert len(page.scrolled) > 1
+        else:
+            assert len(page.scrolled) == 1
+    finally:
+        release.set()
+        await session.close()

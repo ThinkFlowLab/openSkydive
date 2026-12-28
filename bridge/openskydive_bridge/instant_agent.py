@@ -253,6 +253,12 @@ class InstantAgent:
     def scrolling(self) -> bool:
         return self._scroll is not None and not self._handed_over
 
+    def scroll_current(self) -> bool:
+        if not self.scrolling:
+            return True
+        assert self._scroll is not None
+        return self._scroll.active()
+
     def steer(self, text: str) -> bool:
         if self.scrolling:
             assert self._scroll is not None
