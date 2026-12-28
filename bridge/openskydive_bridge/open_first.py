@@ -351,6 +351,14 @@ def new_folder(words: str) -> str | None:
     return None
 
 
+def selected_name(words: str) -> str | None:
+    match = re.fullmatch(r'(?:please )?rename the selected file to (?:"([\w -]+)"|([\w-]+))[.]?', words, re.I)
+    if match:
+        return match[1] or match[2]
+    chinese = re.fullmatch(r"请?把选中的文件重命名为“([\w -]+)”。?", words)
+    return chinese[1] if chinese else None
+
+
 def zip_selected(words: str) -> bool:
     request = (whole_command(words) or "").casefold()
     return request in {"zip the selected file", "compress this file into a zip", "压缩选中的文件", "把选中的文件压缩成zip"}

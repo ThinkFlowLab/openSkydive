@@ -6687,10 +6687,17 @@ data-chip: Expand · K1
 + title: Zip the selected file in Downloads
 + Zip the selected file in Downloads
 
-## step.showDownload
+## step.renameSelected
 (as before, but)
 - title: Zip the selected file in Downloads
 - Zip the selected file in Downloads
++ title: Rename the selected download to “E1”
++ Rename the selected download to “E1”
+
+## step.showDownload
+(as before, but)
+- title: Rename the selected download to “E1”
+- Rename the selected download to “E1”
 + title: Show the latest download
 + Show the latest download
 
@@ -7387,9 +7394,14 @@ data-chip: Collapse · K1
 - Opening “E1”.
 + Created a ZIP in Downloads.
 
-## done.showDownload
+## done.renameSelected
 (as before, but)
 - Created a ZIP in Downloads.
++ Renamed to “E1” and kept the extension.
+
+## done.showDownload
+(as before, but)
+- Renamed to “E1” and kept the extension.
 + Showing the latest download.
 
 ## done.showScreenshot

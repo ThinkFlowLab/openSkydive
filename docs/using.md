@@ -379,6 +379,11 @@ It skips links, hidden files, temporary downloads and ZIP archives. A changed se
 The ZIP contains the bytes read at the start. The final check compares file identity, size and modification time.
 An edit that preserves all three can go undetected.
 
+To rename a file under the same conditions, select it in Explorer and say
+`rename the selected file to "Trip Notes"` or `把选中的文件重命名为“旅行”`. Leave out the extension.
+For example, `Plans.txt` becomes `Trip Notes.txt`. To undo the change, select the renamed file and say
+`rename the selected file to Plans`. Windows refuses a name already in use.
+
 Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.
 The command uses the latest modification time in Downloads. A file can retain its original date after download.
 The command skips dotfiles, symbolic links, directories and common temporary download extensions.

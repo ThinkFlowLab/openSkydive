@@ -335,6 +335,7 @@ class Session:
         self._mac_music = False
         self._player: Media | None = None
         self._switch: app_switch.Resolver | None = None
+        self._rename: FolderOpener | None = None
         self._zip: FolderOpener | None = None
         self._create_folder: FolderOpener | None = None
         self._open_folder: FolderOpener | None = None
@@ -480,7 +481,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -710,6 +711,10 @@ class Session:
         if self._answers:
             self._open_folder = opener
 
+    def use_rename(self, rename: FolderOpener | None) -> None:
+        if self._answers:
+            self._rename = rename
+
     def use_zip(self, pack: FolderOpener | None) -> None:
         if self._answers:
             self._zip = pack
@@ -734,6 +739,19 @@ class Session:
         if chinese:
             title, result = title.worded(f"在下载文件夹里新建“{name}”"), result.worded(f"已在下载文件夹里新建“{name}”。")
         return await self._send_destination(command, Page(name, title, result, chinese), self._create_folder)
+
+    async def _rename_selected(self, command: Command) -> bool:
+        if self._rename is None or not self._remote_request_allowed(command):
+            return False
+        name = open_first.selected_name(command.text)
+        if not name or not portable_name(name):
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        title = Message("step.renameSelected", name=name)
+        result = Message("done.renameSelected", name=name)
+        if chinese:
+            title, result = title.worded(f"将下载文件夹里选中的文件重命名为“{name}”"), result.worded(f"已重命名为“{name}”，保留原扩展名。")
+        return await self._send_destination(command, Page(name, title, result, chinese), self._rename)
 
     async def _zip_selected(self, command: Command) -> bool:
         if self._zip is None or not self._remote_request_allowed(command) or not open_first.zip_selected(command.text):

@@ -210,6 +210,10 @@ On Windows, the ZIP command reads the selected file in Downloads. It checks the 
 and selection again before saving the ZIP beside the original. The archive contains the file name and contents.
 Guide and Dry run leave the selection unread. A service that syncs Downloads can copy the ZIP elsewhere.
 
+On Windows, the rename command reads the active Explorer selection twice. It opens the selected
+download to verify its identity and requests permission to rename it. Guide and Dry run skip these checks.
+The selection can change after the last check. Sync services can copy the new name to other devices.
+
 In Act mode, “show my latest download” reads names, file types and modification times directly inside Downloads.
 It sends the selected path to Finder, Windows Explorer or the Linux file manager. The file manager may remember the selection.
 The command leaves the file unopened. Guide and Dry run do not scan Downloads.
