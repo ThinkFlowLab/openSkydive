@@ -17,7 +17,15 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $window = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HANDLE)
 $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document)
-$docs = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$focus = [Windows.Automation.AutomationElement]::FocusedElement
+Write-Output "Focus type $($focus.Current.ControlType.ProgrammaticName)"
+do {
+    $docs = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($docs.Count -gt 0) { break }
+    Write-Output "Provider $($window.Current.ClassName) descendants $($window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition).Count)"
+} while ($clock.ElapsedMilliseconds -lt 1500)
+Write-Output "Elapsed $($clock.ElapsedMilliseconds)"
 Write-Output "Documents $($docs.Count)"
 foreach ($doc in $docs) {
     $pattern = $null
