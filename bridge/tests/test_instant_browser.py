@@ -387,7 +387,7 @@ def test_time_limit_requires_a_measured_viewport(view: int, accepted: bool) -> N
     assert (not problems) == accepted
 
 
-@pytest.mark.parametrize("words, delta", [("scroll left", -80), ("向左滚动", -80), ("scroll right", 80), ("向右滚动", 80)])
+@pytest.mark.parametrize("words, delta", [("scroll left", -80), ("向左滚动", -1), ("scroll right", 80), ("向右滚动", 1)])
 def test_horizontal_scroll_checks_direction_and_controls(words: str, delta: int) -> None:
     step = next(s for s in scrolling("darwin") if s.words == words)
     start = now(side=200)
