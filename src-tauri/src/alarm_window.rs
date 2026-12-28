@@ -53,7 +53,7 @@ impl Delivery {
         &mut self,
         desktop: &Desktop,
         now: &Now,
-        show: impl FnOnce(&Shown) -> Result<(), String>,
+        show: impl FnOnce(Option<f64>) -> Result<bool, String>,
     ) -> Result<(), String> {
         let visible = {
             let mut alarm = desktop.access(WINDOW)?;
@@ -61,8 +61,10 @@ impl Delivery {
             alarm.shown()
         };
         if self.sent != visible.revision {
-            show(&visible)?;
-            self.sent = visible.revision;
+            let size = height(&visible);
+            if show(size)? == size.is_some() {
+                self.sent = visible.revision;
+            }
         }
         Ok(())
     }
@@ -77,11 +79,13 @@ fn corner(area: Area) -> (f64, f64) {
     (area.x + area.w - WIDTH - MARGIN, area.y + MARGIN)
 }
 
-fn show(app: &AppHandle, shown: &Shown) -> tauri::Result<()> {
+fn show(app: &AppHandle, size: Option<f64>) -> tauri::Result<bool> {
     let window = app.get_webview_window(WINDOW).ok_or(tauri::Error::WindowNotFound)?;
-    window.emit_to(WINDOW, "ringing", shown)?;
-    let Some(size) = height(shown) else {
-        return window.hide();
+    // Other webviews can register global listeners. Only the caller-checked command returns reminder text.
+    window.emit_to(WINDOW, "ringing", ())?;
+    let Some(size) = size else {
+        window.hide()?;
+        return window.is_visible();
     };
     window.set_size(LogicalSize::new(WIDTH, size))?;
     if let Some(monitor) = window.primary_monitor()? {
@@ -89,7 +93,8 @@ fn show(app: &AppHandle, shown: &Shown) -> tauri::Result<()> {
         let (x, y) = corner(area);
         window.set_position(desktop_position(area, x, y))?;
     }
-    overlay_window::show(&window.as_ref().window())
+    overlay_window::show(&window.as_ref().window())?;
+    window.is_visible()
 }
 
 fn watch(app: AppHandle) {
@@ -97,8 +102,8 @@ fn watch(app: AppHandle) {
     let desktop = app.state::<Desktop>();
     while app.get_webview_window(WINDOW).is_some() {
         let result = Now::read().map_err(|error| error.kind().to_string()).and_then(|now| {
-            delivery.send(&desktop, &now, |shown| {
-                show(&app, shown).map_err(|error| error.to_string())
+            delivery.send(&desktop, &now, |size| {
+                show(&app, size).map_err(|error| error.to_string())
             })
         });
         if let Err(error) = result {
@@ -208,12 +213,45 @@ mod tests {
     fn only_the_alarm_window_can_read_or_change_a_schedule() {
         let (_dir, desk) = alarm();
         let mut delivery = Delivery::default();
-        delivery.send(&desk, &clock(1000), |_| Ok(())).unwrap();
+        delivery.send(&desk, &clock(1000), |_| Ok(true)).unwrap();
         for other in ["bar", "settings", "alarm-other", ""] {
             assert!(desk.snapshot(other).is_err());
             assert!(desk.answer(other, Answer::Stop, 1, &clock(1000)).is_err());
         }
         assert_eq!(desk.snapshot("alarm").unwrap().rings.len(), 1);
+    }
+
+    #[test]
+    fn queued_display_retries_until_the_window_is_visible_without_forwarding_reminders() {
+        let (dir, desk) = alarm();
+        fs::write(
+            dir.path().join("timers.json"),
+            r#"{"version":1,"timers":[{"id":"a","kind":"reminder","text":"private note","due":1000}]}"#,
+        )
+        .unwrap();
+        let mut delivery = Delivery::default();
+        for visible in [false, true] {
+            delivery
+                .send(&desk, &clock(1000), |size| {
+                    assert_eq!(size, Some(156.0));
+                    Ok(visible)
+                })
+                .unwrap();
+            assert_eq!(delivery.sent, u64::from(visible));
+        }
+        delivery
+            .send(&desk, &clock(1001), |_| panic!("already visible"))
+            .unwrap();
+        desk.answer("alarm", Answer::Stop, 1, &clock(1002)).unwrap();
+        delivery
+            .send(&desk, &clock(1003), |size| {
+                assert_eq!(size, None);
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(delivery.sent, 1);
+        delivery.send(&desk, &clock(1004), |_| Ok(false)).unwrap();
+        assert_eq!(delivery.sent, 2);
     }
 
     #[test]
@@ -225,10 +263,10 @@ mod tests {
         assert!(failed.is_err());
         let mut displayed = Vec::new();
         delivery
-            .send(&desk, &clock(1001), |visible| {
-                displayed.push(visible.clone());
-                assert_eq!(desk.snapshot("alarm").unwrap(), *visible);
-                Ok(())
+            .send(&desk, &clock(1001), |size| {
+                assert_eq!(size, Some(156.0));
+                displayed.push(desk.snapshot("alarm").unwrap());
+                Ok(true)
             })
             .unwrap();
         assert_eq!(displayed.len(), 1);
@@ -236,10 +274,10 @@ mod tests {
         delivery.send(&desk, &clock(1002), |_| panic!("duplicate")).unwrap();
         desk.answer("alarm", Answer::Stop, 1, &clock(1002)).unwrap();
         delivery
-            .send(&desk, &clock(1003), |visible| {
-                assert!(visible.rings.is_empty());
-                displayed.push(visible.clone());
-                Ok(())
+            .send(&desk, &clock(1003), |size| {
+                assert_eq!(size, None);
+                displayed.push(desk.snapshot("alarm").unwrap());
+                Ok(false)
             })
             .unwrap();
         assert_eq!(displayed.len(), 2);
@@ -248,7 +286,7 @@ mod tests {
     #[test]
     fn stale_answers_and_unreadable_schedules_report_failure_without_reminder_text() {
         let (dir, desk) = alarm();
-        Delivery::default().send(&desk, &clock(1000), |_| Ok(())).unwrap();
+        Delivery::default().send(&desk, &clock(1000), |_| Ok(true)).unwrap();
         assert!(desk.answer("alarm", Answer::Snooze, 0, &clock(1000)).is_err());
         let path = dir.path().join("timers.json");
         fs::write(&path, "private note").unwrap();
@@ -265,7 +303,7 @@ mod tests {
         assert_eq!(height(&visible), None);
         visible.unread = Some("path".to_owned());
         assert_eq!(height(&visible), Some(156.0));
-        Delivery::default().send(&desk, &clock(1000), |_| Ok(())).unwrap();
+        Delivery::default().send(&desk, &clock(1000), |_| Ok(true)).unwrap();
         let ring = desk.snapshot("alarm").unwrap().rings[0].clone();
         visible.rings = vec![ring.clone(); 4];
         assert_eq!(height(&visible), Some(364.0));
