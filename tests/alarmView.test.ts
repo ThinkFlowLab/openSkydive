@@ -60,7 +60,8 @@ describe("the window that rings", () => {
     expect(tone.stop).toHaveBeenCalledTimes(1);
     expect(answer.mock.calls).toEqual([["stop", 1]]);
     await expect.poll(() => root.querySelector(".alarm-note")?.textContent).toContain("timed out");
-    expect(root.querySelector("[data-answer=stop]")).not.toBeNull();
+    press("stop");
+    expect(answer).toHaveBeenCalledTimes(2);
   });
 
   it("ignores an older initial snapshot and answers only for the displayed revision", () => {
@@ -71,6 +72,27 @@ describe("the window that rings", () => {
     press("snooze");
     press("stop");
     expect(answer.mock.calls).toEqual([["snooze", 9]]);
+  });
+
+  it("shows revision zero and stops a repeating alarm when only a late reminder remains", () => {
+    const { names, show, tone } = setUp();
+    const late = due({ id: "other", late: true, text: "missed" });
+    show({ ...ringing(late, due()), revision: 0 });
+    expect(names()).toEqual(["missed", "Timer"]);
+    show({ ...ringing(late, due()), revision: 1 });
+    expect(tone.stop).not.toHaveBeenCalled();
+    show({ ...ringing(late), revision: 2 });
+    expect(tone.stop).toHaveBeenCalledTimes(1);
+    expect(tone.play.mock.calls).toEqual([[true]]);
+  });
+
+  it("chirps for two separate late reminders and stops after the last one", () => {
+    const { show, tone } = setUp();
+    show(ringing(due({ late: true })));
+    show(ringing(due({ late: true, id: "b" })));
+    show(ringing());
+    expect(tone.play.mock.calls).toEqual([[false], [false]]);
+    expect(tone.stop).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the active alarm audible when a late reminder arrives", () => {
@@ -114,6 +136,24 @@ describe("the tone", () => {
   } as unknown as AudioContext;
   beforeEach(() => void (started.length = 0));
   afterEach(() => close.mockClear());
+
+  it("schedules a rising and falling gain for each beep before it stops", async () => {
+    const stop = vi.fn();
+    const envelope = vi.fn();
+    const output = {
+      ...audio,
+      createOscillator: () => ({ ...audio.createOscillator(), stop }),
+      createGain: () => ({ ...node(), gain: { setValueAtTime: envelope, linearRampToValueAtTime: envelope } }),
+    } as unknown as AudioContext;
+    await new Tone(() => output).play(false);
+    expect(started).toEqual([10.05, 10.3]);
+    expect(stop.mock.calls).toEqual([[10.25], [10.5]]);
+    for (const [i, start] of started.entries()) {
+      expect(envelope.mock.calls.slice(i * 4, i * 4 + 4)).toEqual([
+        [0, start], [0.4, start + 0.02], [0.4, start + 0.14], [0, start + 0.18],
+      ]);
+    }
+  });
 
   it("reports blocked playback and releases the audio device", async () => {
     const blocked = { ...audio, state: "suspended", resume: () => Promise.reject(new Error("blocked")) } as unknown as AudioContext;

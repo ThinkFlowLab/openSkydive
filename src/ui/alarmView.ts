@@ -39,45 +39,12 @@ function row(name: string, detail: string): HTMLElement {
 
 /** Draws what rings, and sounds when something begins to. */
 export function createAlarmView(root: HTMLElement, deps: AlarmDeps): (ringing: Ringing) => void {
-  let known = new Set<string>();
-  let latest = -1;
-  let repeating = false;
+  let latest = Number.NEGATIVE_INFINITY;
 
   const ringRow = (ring: Ring, text: UiText["alarm"]): HTMLElement =>
     row(ring.text || text[ring.kind], ring.late ? fill(text.wasDue, { time: clock(ring, deps) }) : clock(ring, deps));
 
-  const button = (label: string, answer: AlarmAnswer, note: HTMLElement, revision: number, look = "btn"): HTMLButtonElement => {
-    const made = el("button", { class: look, type: "button", "data-answer": answer }, [label]);
-    made.addEventListener("click", () => {
-      if (revision !== latest) return;
-      const buttons = root.querySelectorAll("button");
-      buttons.forEach((button) => { button.disabled = true; });
-      deps.tone.stop();
-      deps.answer(answer, revision).catch((error: unknown) => {
-        buttons.forEach((button) => { button.disabled = false; });
-        note.textContent = fill(textIn(deps.locale()).alarm.notChanged, { error: String(error) });
-      });
-    });
-    return made;
-  };
-
-  const sound = async (rings: Ring[], unread: boolean, note: HTMLElement): Promise<void> => {
-    const keys = rings.map(({ id, due, at }) => JSON.stringify([id, due, at]));
-    const active = rings.some((ring, n) => !ring.late && known.has(keys[n]!));
-    const repeat = rings.some((ring, n) => !ring.late && !known.has(keys[n]!));
-    if (unread) keys.push("unread");
-    const fresh = keys.some((key) => !known.has(key));
-    known = new Set(keys);
-    if (!keys.length || (repeating && !active && !repeat)) deps.tone.stop();
-    repeating = active || repeat;
-    if (repeat || (fresh && !active)) {
-      try {
-        await deps.tone.play(repeat);
-      } catch {
-        note.textContent = textIn(deps.locale()).alarm.silent;
-      }
-    }
-  };
+  const sound = alarmSound(deps);
 
   return ({ revision, rings, unread }) => {
     if (revision < latest) return;
@@ -87,10 +54,50 @@ export function createAlarmView(root: HTMLElement, deps: AlarmDeps): (ringing: R
     const rows = rings.map((ring) => ringRow(ring, text));
     if (unread !== null) rows.push(row(text.unread, fill(text.unreadDetail, { path: unread })));
     const buttons = [
-      ...(rings.length > 0 ? [button(text.stop, "stop", note, revision, "btn primary"), button(text.snooze, "snooze", note, revision)] : []),
-      ...(unread === null ? [] : [button(text.close, "close", note, revision)]),
+      ...(rings.length > 0 ? [button(root, deps, text.stop, "stop", note, revision, "btn primary"), button(root, deps, text.snooze, "snooze", note, revision)] : []),
+      ...(unread === null ? [] : [button(root, deps, text.close, "close", note, revision)]),
     ];
     root.replaceChildren(el("div", { class: "glass alarm", role: "alertdialog", "aria-label": "openSkydive" }, [el("div", { class: "alarm-rows" }, rows), note, el("div", { class: "alarm-buttons" }, buttons)]));
     void sound(rings, unread !== null, note);
+  };
+}
+
+function button(root: HTMLElement, deps: AlarmDeps, label: string, answer: AlarmAnswer, note: HTMLElement, revision: number, look = "btn"): HTMLButtonElement {
+  const made = el("button", { class: look, type: "button", "data-answer": answer }, [label]);
+  made.addEventListener("click", () => {
+    if (!root.contains(made)) return;
+    const buttons = root.querySelectorAll("button");
+    buttons.forEach((button) => { button.disabled = true; });
+    deps.tone.stop();
+    deps.answer(answer, revision).catch((error: unknown) => {
+      buttons.forEach((button) => { button.disabled = false; });
+      note.textContent = fill(textIn(deps.locale()).alarm.notChanged, { error: String(error) });
+    });
+  });
+  return made;
+}
+
+function alarmSound(deps: AlarmDeps) {
+  let known = new Set<string>();
+  let repeating = false;
+
+  return async (rings: Ring[], unread: boolean, note: HTMLElement): Promise<void> => {
+    const keys = rings.map(({ id, due, at }) => JSON.stringify([id, due, at]));
+    const onTime = keys.filter((_, n) => !rings[n]!.late);
+    const active = onTime.some((key) => known.has(key));
+    const repeat = onTime.some((key) => !known.has(key));
+    if (unread) keys.push("unread");
+    const fresh = keys.some((key) => !known.has(key));
+    known = new Set(keys);
+    const finished = repeating && !onTime.length;
+    if (!keys.length || finished) deps.tone.stop();
+    repeating = Boolean(onTime.length);
+    if (repeat || (fresh && !active)) {
+      try {
+        await deps.tone.play(repeat);
+      } catch {
+        note.textContent = textIn(deps.locale()).alarm.silent;
+      }
+    }
   };
 }
