@@ -21,7 +21,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, mac_player, open_first, typed_close, window_size
+from . import app_hide, app_switch, close_app, mac_player, mac_window, open_first, typed_close, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -345,6 +345,7 @@ class Session:
         self._hide: app_switch.Resolver | None = None
         self._size_window: app_switch.Resolver | None = None
         self._switch: app_switch.Resolver | None = None
+        self._mac_desk: mac_window.Desk | None = None
         self._rename: FolderOpener | None = None
         self._zip: FolderOpener | None = None
         self._create_folder: FolderOpener | None = None
@@ -492,7 +493,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app, self._typed_close, self._window_size):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._window_size, self._mac_window, self._switch_app, self._typed_close):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -716,6 +717,22 @@ class Session:
                 return True
         return False
 
+    def use_mac_windows(self, desk: mac_window.Desk | None) -> None:
+        if self._answers:
+            self._mac_desk = desk
+
+    async def _mac_window(self, command: Command) -> bool:
+        if self._mac_desk is None or self._driving is None or not self._remote_request_allowed(command):
+            return False
+        kind = mac_window.requested(command.text)
+        if not kind:
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        agent = mac_window.MacWindow(kind, chinese, self._mac_desk, self._local_access(command), self._preview(), self._ask_driver)
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, agent)
+        return True
+
     def use_switch(self, resolve: app_switch.Resolver | None) -> None:
         if self._answers:
             self._switch = resolve
@@ -907,6 +924,8 @@ class Session:
         if self._driving is None or self._private or command.fields.get("early") is True:
             return False
         if self._mode != "act" or not self._undo.typed or not asks_undo(command.text):
+            return False
+        if window_size.moves(self._asked_for) and window_size.requested(command.text) == "back":
             return False
         self._asked_for = command.text
         self._clear_instant_cache()

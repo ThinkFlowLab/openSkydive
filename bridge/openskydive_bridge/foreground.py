@@ -359,7 +359,7 @@ def _as_shown(title: str) -> str:
 SW_RESTORE = 9
 GW_OWNER = 4
 GWL_EXSTYLE = -20
-WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW = 0x1, 0x80
+WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x1, 0x8, 0x80, 0x08000000
 CHROMIUM_CLASS = "Chrome_WidgetWin_"
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
@@ -474,14 +474,43 @@ class WindowsShow:
             return False
         return window is not None and self.bring(window, wanted)
 
+    def _shows_an_app(self, window: int, program: str) -> bool:
+        """False for the desktop and the taskbar, which are File Explorer's too."""
+        if program.casefold() != "explorer":
+            return True
+        kind = _class_name(self._user32, window)
+        if not kind:
+            raise ValueError("Explorer window class unavailable")
+        return kind in {"CabinetWClass", "ExploreWClass"}
+
+    def _in_alt_tab(self, window: int, program: str) -> bool:
+        user = self._user32
+        if user.GetWindowLongW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) or is_cloaked(window):
+            return False
+        return (program.casefold() != OWN_PROGRAM and user.GetWindowTextLengthW(window) > 0
+                and self._shows_an_app(window, program))
+
+    def next_window(self) -> tuple[int, int] | None:
+        """The window behind the one in front, where the order on screen is the order in which they were used."""
+        user = self._user32
+        try:
+            order = [window for window, _, program in self._apps() if self._in_alt_tab(window, program)]
+            if len(order) < 2 or order[0] != user.GetForegroundWindow():
+                return None
+            if any(user.GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOPMOST for window in order):
+                return None
+            behind = order[1]
+            return self._owned(behind) if user.IsWindowEnabled(behind) and not user.IsIconic(behind) else None
+        except (OSError, ValueError):
+            return None
+
+    def _owned(self, window: int) -> tuple[int, int] | None:
+        pid = ctypes.c_ulong(0)
+        self._user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+        return (pid.value, window) if pid.value else None
+
     def _matches(self, name: str, window: int, program: str) -> bool:
-        if program.casefold() == "explorer":
-            kind = _class_name(self._user32, window)
-            if not kind:
-                raise ValueError("Explorer window class unavailable")
-            if kind not in {"CabinetWClass", "ExploreWClass"}:
-                return False
-        if program.casefold() == "openskydive":
+        if program.casefold() == OWN_PROGRAM or not self._shows_an_app(window, program):
             return False
         return name == program.casefold() or any(name == alias.casefold() for alias in self._names_of(window))
 
@@ -496,9 +525,7 @@ class WindowsShow:
             window = matches[0]
             if is_cloaked(window) or not self._user32.IsWindowEnabled(window):
                 return None
-            pid = ctypes.c_ulong(0)
-            self._user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
-            return (pid.value, window) if pid.value else None
+            return self._owned(window)
         except (OSError, ValueError):
             return None
 

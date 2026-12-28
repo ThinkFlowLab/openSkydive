@@ -1,4 +1,4 @@
-"""Change the size of one ordinary foreground window on Windows."""
+"""Size, move or leave the ordinary window in front on Windows."""
 
 import ctypes
 import re
@@ -12,6 +12,7 @@ from .computer_media import settled
 from .messages import Message
 
 _REQUESTS = {
+    "next": re.compile(r"(?:(?:switch|go) to )?(?:the )?next window|(?:切换到)?下一个窗口"),
     "left": re.compile(r"(?:put this window on the )?left half|(?:把当前窗口放到)?左半屏"),
     "right": re.compile(r"(?:put this window on the )?right half|(?:把当前窗口放到)?右半屏"),
     "back": re.compile(r"put (?:it|this window) back|把(?:当前)?窗口放回原位"),
@@ -21,6 +22,7 @@ _REQUESTS = {
     "restore": re.compile(r"restore (?:the|this) window|还原(?:当前)?窗口"),
 }
 CHINESE = {
+    "next": ("切换到下一个窗口", "已切换到下一个窗口。"),
     "minimize": ("最小化当前窗口", "已最小化窗口。"),
     "maximize": ("最大化当前窗口", "已最大化窗口。"),
     "restore": ("还原当前窗口", "已还原窗口。"),
@@ -28,6 +30,8 @@ CHINESE = {
     "right": ("把当前窗口移到右半屏", "已把窗口移到右半屏。"),
     "back": ("撤销上次窗口移动", "已把窗口放回原位。"),
     "other": ("把当前窗口移到另一个屏幕", "已把窗口移到另一个屏幕。"),
+    "fullScreen": ("全屏显示当前窗口", "窗口已全屏显示。"),
+    "leaveFullScreen": ("退出全屏", "已退出全屏。"),
 }
 ALREADY = {
     "maximize": "窗口已经是最大化状态。",
@@ -42,6 +46,10 @@ _BOX = {"move": 0x40000, "minimize": 0x20000, "maximize": 0x10000, "restore": 0x
 def requested(text: str) -> str | None:
     command = (instant.whole_command(text) or "").casefold()
     return next((kind for kind, pattern in _REQUESTS.items() if pattern.fullmatch(command)), None)
+
+
+def moves(text: str) -> bool:
+    return requested(text) in ("left", "right", "other")
 
 
 def pages(kind: str, chinese: bool) -> list[Page]:
@@ -117,7 +125,8 @@ def for_platform(system: str) -> app_switch.Resolver | None:
     user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
     user.ShowWindowAsync.restype = wintypes.BOOL
     window_tile.declare(user)
-    return for_user(user)
+    sizes = for_user(user)
+    return lambda key: app_switch.next_window() if key == "next" else sizes(key)
 
 
 def for_user(user: ctypes.CDLL) -> app_switch.Resolver:
