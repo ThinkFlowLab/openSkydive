@@ -29,6 +29,10 @@ class Tab:
     ticked: tuple[str, ...] = ()
     side: int = 0
 
+    @property
+    def position(self) -> tuple[int, int]:
+        return self.side, self.scroll
+
 
 @dataclass(frozen=True)
 class Window:
