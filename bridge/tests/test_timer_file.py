@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -6,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from openskydive_bridge import timer_file
-from openskydive_bridge.commands.timers import parse
+from openskydive_bridge.commands.timers import Request, parse
 
 NOW = datetime(2026, 12, 27, 21, 0)
 NOTE = "Call Mia"
@@ -162,3 +163,28 @@ def test_alarm_for_current_minute_means_tomorrow(tmp_path: Path) -> None:
     run(path, "set an alarm for 21:00")
     run(path, "set an alarm for 21:01")
     assert [timer.at for timer in timer_file.load(path).timers] == ["2026-12-28T21:00", "2026-12-27T21:01"]
+
+
+def test_desktop_receives_one_time_field_per_entry(tmp_path: Path) -> None:
+    path = tmp_path / "timers.json"
+    run(path, "timer for one second")
+    run(path, "set an alarm for 6 am")
+    first, second = json.loads(path.read_text())["timers"]
+    assert set(first) == {"id", "kind", "due", "text"}
+    assert set(second) == {"id", "kind", "at", "text"}
+
+
+def test_incomplete_duration_request_cannot_write_a_schedule(tmp_path: Path) -> None:
+    path = tmp_path / "timers.json"
+    with pytest.raises(ValueError):
+        timer_file.execute(path, Request(kind="timer"), NOW, lambda: True)
+    assert not path.exists()
+
+
+def test_last_second_before_alarm_cannot_snooze_it(tmp_path: Path) -> None:
+    path = tmp_path / "timers.json"
+    run(path, "set an alarm for 21:01")
+    request = parse("snooze the alarm")
+    assert request is not None
+    outcome = timer_file.execute(path, request, NOW.replace(second=59), lambda: True)
+    assert outcome.status == "not_ringing"

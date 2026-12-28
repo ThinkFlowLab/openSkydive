@@ -131,7 +131,8 @@ def _new(request: Request, now: datetime) -> Entry:
         if at <= now:
             at += timedelta(days=1)
         return Entry(id=key, kind="alarm", at=at.strftime(STAMP))
-    assert request.seconds is not None and request.kind in ("timer", "reminder")
+    if request.seconds is None or request.kind not in ("timer", "reminder"):
+        raise ValueError("expected a timer or reminder with a duration")
     return Entry(id=key, kind=request.kind, due=int(now.timestamp()) + request.seconds, text=request.text)
 
 

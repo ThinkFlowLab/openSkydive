@@ -31,7 +31,7 @@ _ALARM = (re.compile(r"set an alarm for (.+)", re.I), re.compile(r"设置(.+?)�
 class Request(BaseModel):
     model_config = ConfigDict(frozen=True)
     kind: Literal["timer", "alarm", "reminder"] | Operation
-    seconds: int | None = None
+    seconds: int | None = Field(default=None, gt=0, le=MAX_DELAY)
     at: time | None = None
     text: str = Field(default="", repr=False)
 
