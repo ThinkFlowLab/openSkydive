@@ -71,7 +71,7 @@ def view_for(image: Path) -> MagicMock:
 def test_verify_the_exact_item_in_a_unique_folder_view(case: str, monkeypatch) -> None:
     monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 2])))
     view = view_for(IMAGE)
-    explorer = MagicMock(FullName=str(Path("System") / "explorer.exe"), Document=view)
+    explorer = MagicMock(FullName=str(Path("System") / "explorer.exe"), Document=view, Busy=False)
     app = MagicMock()
     app.Windows.return_value = [explorer] * (2 if case == "ambiguous" else 1)
     if case == "missing":
@@ -121,7 +121,7 @@ def test_child_flushes_each_permission_request_before_waiting(monkeypatch, reply
 def test_wait_for_explorer_to_replace_the_previous_selection(monkeypatch) -> None:
     view = view_for(IMAGE)
     app = MagicMock()
-    app.Windows.return_value = [MagicMock(FullName="explorer.exe", Document=view)]
+    app.Windows.return_value = [MagicMock(FullName="explorer.exe", Document=view, Busy=False)]
     stale = view_for(Path("Screenshot previous.png")).SelectedItems()
     current = view.SelectedItems()
     view.SelectedItems.side_effect = [stale, current]
@@ -130,10 +130,35 @@ def test_wait_for_explorer_to_replace_the_previous_selection(monkeypatch) -> Non
     view.SelectItem.assert_called_once()
 
 
-def test_timed_out_verification_reports_item_counts_only(monkeypatch, capsys) -> None:
+def test_navigation_during_selection_cannot_confirm_the_previous_view() -> None:
     view = view_for(IMAGE)
-    view.Folder.Items.return_value.Count = 2
-    view.SelectedItems.return_value.Count = 0
-    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(return_value=4)))
-    assert not explorer_selection._confirmed(view, IMAGE, 2)
-    assert capsys.readouterr().err == "Selection timed out. Directory entries 2, selected 0.\n"
+    app = MagicMock()
+    app.Windows.return_value = [MagicMock(FullName="explorer.exe", Document=view, Busy=False)]
+    view.SelectItem.side_effect = lambda item, flags: setattr(view.Folder.Self, "Path", "another")
+    assert not explorer_selection.show(app, IMAGE, lambda _: True)
+    view.SelectedItems.assert_not_called()
+
+
+def test_removed_selection_during_a_folder_update(monkeypatch: pytest.MonkeyPatch) -> None:
+    view = view_for(IMAGE)
+    vanished = MagicMock(Count=1)
+    vanished.Item.return_value = None
+    view.SelectedItems.side_effect = [vanished, view.SelectedItems.return_value]
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(return_value=1)))
+    assert explorer_selection._confirmed(view, IMAGE, 2)
+    assert view.SelectedItems.call_count == 2
+
+
+@pytest.mark.parametrize("stage", ["open", "select"])
+def test_reused_explorer_view_has_to_refresh_before_selection(monkeypatch: pytest.MonkeyPatch, stage: str) -> None:
+    view = view_for(IMAGE)
+    explorer = MagicMock(FullName="explorer.exe", Document=view, Busy=False)
+    app = MagicMock()
+    app.Windows.return_value = [explorer]
+    calls: list[str] = []
+    explorer.Refresh.side_effect = lambda: calls.append("refresh")
+    view.SelectItem.side_effect = lambda *_: calls.append("select")
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(return_value=1)))
+    allowed = stage == "select"
+    assert explorer_selection.show(app, IMAGE, lambda step: step == "open" or allowed) == allowed
+    assert calls == (["refresh", "select"] if allowed else ["refresh"])
