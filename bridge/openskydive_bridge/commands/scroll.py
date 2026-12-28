@@ -45,12 +45,11 @@ class Scrolling:
             self._quiet.set()
 
     async def ready_to_scroll(self) -> bool:
-        if self._quiet.is_set():
-            return self.active()
-        try:
-            await asyncio.wait_for(self._quiet.wait(), self._until - monotonic())
-        except TimeoutError:
-            self.stop()
+        while not self._quiet.is_set() and self.active():
+            try:
+                await asyncio.wait_for(self._quiet.wait(), self._until - monotonic())
+            except TimeoutError:
+                self.stop()
         return self.active()
 
     def active(self) -> bool:

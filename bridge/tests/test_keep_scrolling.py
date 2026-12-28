@@ -507,3 +507,32 @@ async def test_speaking_cannot_extend_the_scroll_deadline(monkeypatch: pytest.Mo
     async with asyncio.timeout(0.25):
         assert not await active.ready_to_scroll()
     assert not active.active()
+
+
+@pytest.mark.asyncio
+async def test_two_voice_interruptions_must_both_finish_before_rechecking(monkeypatch: pytest.MonkeyPatch) -> None:
+    active = scroll.Scrolling()
+    active.speaking(True)
+    waiting = asyncio.Event()
+    wait = active._quiet.wait
+
+    async def observed() -> bool:
+        waiting.set()
+        return await wait()
+
+    monkeypatch.setattr(active._quiet, "wait", observed)
+    ready = asyncio.create_task(active.ready_to_scroll())
+    try:
+        await asyncio.wait_for(waiting.wait(), 1)
+        waiting.clear()
+        active.speaking(False)
+        active.speaking(True)
+        second_wait = asyncio.create_task(waiting.wait())
+        done, _ = await asyncio.wait((second_wait, ready), timeout=1, return_when=asyncio.FIRST_COMPLETED)
+        second_wait.cancel()
+        assert done == {second_wait}
+        active.speaking(False)
+        assert await asyncio.wait_for(ready, 1)
+    finally:
+        active.stop()
+        await ready
