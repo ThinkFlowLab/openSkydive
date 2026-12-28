@@ -11,7 +11,7 @@ from tests.test_switch_app import NOTES
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("words", ["hide Notes", "隐藏Notes", "请隐藏 Notes"])
+@pytest.mark.parametrize("words", ["hide Notes", "隐藏Notes", "请隐藏 Notes", "Hide Notes"])
 async def test_hide_checks_identity_and_result(monkeypatch: pytest.MonkeyPatch, words: str) -> None:
     lookup = Mock(return_value=NOTES)
     send = Mock(return_value=subprocess.CompletedProcess([], 0, stdout="true\n"))
@@ -22,7 +22,9 @@ async def test_hide_checks_identity_and_result(monkeypatch: pytest.MonkeyPatch, 
     await app.says(words)
     assert app.kinds[-1] == "done" and not app.planner.queries and not app.desktop.calls
     assert lookup.call_count >= 2
+    assert lookup.call_args.args == ("Notes",)
     assert send.call_count == 1
+    assert send.call_args.kwargs == {"capture_output": True, "check": True, "text": True, "timeout": 2}
     assert send.call_args.args[0][-3:] == ["4242", NOTES.bundle, NOTES.path]
 
 

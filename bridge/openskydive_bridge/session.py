@@ -710,11 +710,13 @@ class Session:
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         if chinese:
             title, result = title.worded(heading), result.worded(summary)
-        destination = Page(name, title, result, chinese)
-        show = await asyncio.to_thread(resolve, name) if self._mode == "act" else None
-        if show is None and self._mode == "act":
+        return await self._run_app_command(command, Page(name, title, result, chinese), resolve)
+
+    async def _run_app_command(self, command: Command, destination: Page, resolve: app_switch.Resolver) -> bool:
+        apply = await asyncio.to_thread(resolve, destination.address) if self._mode == "act" else None
+        if apply is None and self._mode == "act":
             return False
-        return await self._send_destination(command, destination, lambda _, allowed: show is not None and show(allowed))
+        return await self._send_destination(command, destination, lambda _, allowed: apply is not None and apply(allowed))
 
     def use_folders(self, opener: FolderOpener | None) -> None:
         if self._answers:
