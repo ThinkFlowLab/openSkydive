@@ -44,6 +44,7 @@ from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, Ta
 from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands import brightness, timers
+from .commands.again import asks_again
 from .commands.media import Media
 from .computer_appearance import Appearance
 from .computer_brightness import Dimmer
@@ -381,6 +382,7 @@ class Session:
         self._unheard: dict[str, deque[str]] = {}
         self._last_without_model: str | None = None  # the task whose last turn ran without the model
         self._last_answered: str | None = None  # the task whose last turn was an answer of the bridge's own
+        self._repeatable: str | None = None  # the words of the last request, if "again" may say them once more
         self._came_with = ("", "")  # the last follow-up's task and the recap that came with it
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
@@ -501,8 +503,28 @@ class Session:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
         self._first_task = command.task
-        if not await self._without_model(command):
+        if not await self._done_here(command):
             await self._ask(command, command.text)
+
+    async def _done_here(self, command: Command) -> bool:
+        """Whether the request runs without the model; "again" can then say its words once more, unless it took something back:
+        after that, "again" can mean either of the two."""
+        done = await self._without_model(command)
+        took_back = isinstance(self._instant_agent, UndoAgent) or window_size.requested(command.text) == "back"
+        self._repeatable = command.text if done and not took_back else None
+        return done
+
+    def _said_again(self, command: Command) -> Command:
+        if self._repeatable is None or self._follows_the_model(command) or not asks_again(command.text):
+            return command
+        return replace(command, fields={**command.fields, "text": self._repeatable})
+
+    def _with_words_before(self, command: Command) -> Command:
+        """With the words that an "again" before this request stood for, by which the recap tells what no model may hear."""
+        previous = command.fields.get("previous_request")
+        if not isinstance(previous, str) or not asks_again(previous):
+            return command
+        return replace(command, fields={**command.fields, "previous_request": self._repeatable or ""})
 
     async def _without_model(self, command: Command) -> bool:
         if await self._local_request(command):
@@ -1284,13 +1306,13 @@ class Session:
         if command.task not in self._conversations:  # a bridge started since, for example after a model change
             self._conversations[command.task] = uuid4().hex
             self._unheard[command.task] = deque(maxlen=UNHEARD_MOST)
-        recap = _recap(command)
+        recap = _recap(self._with_words_before(command))
         came_with = command.task, recap
         again = came_with == self._came_with and not self._last_request  # Retry: the failed request, with the recap it had
         self._came_with = came_with
         if recap and not again and command.task in self._unheard:
             self._unheard[command.task].append(recap)
-        if await self._without_model(command):
+        if await self._done_here(self._said_again(command)):
             return
         await self._ask(command, self._with_recaps(command))
 
@@ -1357,6 +1379,7 @@ class Session:
         if "task" in command.fields and self._running() and self._run.task != command.task:
             return
         self._clear_instant_cache()
+        self._repeatable = None
         reason = command.said("reason")
         await self._end_run(Run.stopped if reason is None else lambda run: run.incomplete(reason))
         # With no task going too: what an earlier task's code left running in the driver's worker ends.
