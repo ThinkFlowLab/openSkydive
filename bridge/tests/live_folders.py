@@ -72,7 +72,9 @@ def selected(platform: str, expected: Path) -> bool:
         command = ["xclip", "-selection", "clipboard", "-o", "-t", "text/uri-list"]
         wanted = expected.as_uri()
     try:
-        return subprocess.check_output(command, encoding="utf-8", timeout=2).splitlines() == [wanted]
+        paths = subprocess.check_output(command, encoding="utf-8", timeout=2).splitlines()
+        print(f"Selected {len(paths)}, matching {paths.count(wanted)}")
+        return paths == [wanted]
     except subprocess.CalledProcessError:
         return False
 

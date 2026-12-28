@@ -126,3 +126,14 @@ async def test_screenshot_trial_reveals_distinct_files_per_language(monkeypatch,
     await live_folders.test_latest_screenshot()
     assert [call.args[0] for call in reveal.call_args_list] == ["screenshots", "screenshots"]
     assert len(set(seen)) == 2 and not any(path.exists() for path in seen)
+
+
+def test_trial_reports_only_selection_counts_and_match(monkeypatch, tmp_path: Path, capsys) -> None:
+    expected = tmp_path / "Screenshot 1.png"
+    other = tmp_path / "report.docx"
+    reply = Mock(return_value=f"{other}\n{expected}\n")
+    monkeypatch.setattr(live_folders.subprocess, "check_output", reply)
+    assert not live_folders.selected("win32", expected)
+    out = capsys.readouterr().out
+    assert "Selected 2, matching 1" in out
+    assert str(tmp_path) not in out
