@@ -297,6 +297,7 @@ mod tests {
     fn ordinary_commands_can_still_mention_reminders() {
         for words in [
             "open Reminders",
+            "open mail\n\nChanged while it ran: read the next message",
             "Remind me instead",
             "translate 'remind me in a minute'",
             "解释一下‘五秒后提醒我’的意思",
