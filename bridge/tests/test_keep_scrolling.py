@@ -2,6 +2,7 @@ import asyncio
 import io
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -568,5 +569,32 @@ async def test_confirm_motion_before_another_turn(monkeypatch: pytest.MonkeyPatc
             assert pictures == [0, 1, 1, 2, 2]
         if change == "still":
             assert pictures == [0, 1, 1]
+    finally:
+        await said.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["badge", "replacement", "stop"])
+async def test_verification_after_a_turn_cannot_restart_it(monkeypatch: pytest.MonkeyPatch, change: str) -> None:
+    page = Browser(moves_at=())
+    original = page.windows[0]
+    extra = SimpleNamespace(app_id=5, window_ref=42, title="Sharing", app_is_foreground=True)
+
+    def target() -> Target:
+        if not page.scrolled:
+            return CHROME
+        if change == "stop":
+            said.session._instant_agent.steer("stop")
+            return CHROME
+        if change == "replacement":
+            original.window_ref = 17
+        page.windows = [extra, original]
+        return replace(CHROME, mac_rows=(False, True))
+
+    said = Conversation(monkeypatch, "darwin", Desktop(page), instant_target=target)
+    try:
+        done = await said.say("keep scrolling")
+        assert len(page.scrolled) == 1 and not said.planner.queries
+        assert done.fields["summary"].code == "done.notMoved"
     finally:
         await said.session.close()

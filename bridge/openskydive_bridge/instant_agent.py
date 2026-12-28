@@ -146,7 +146,7 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
 
 
 def _turned_once(step: InstantStep) -> bool:
-    return step.seen is not None and step.seen.place > 0
+    return step.seen is not None and (step.turn is not None or step.seen.place > 0)
 
 
 def _not_sent(step: InstantStep, note: str) -> str:
@@ -406,11 +406,11 @@ class InstantAgent:
             self._step = ended
 
     def _after_window_loss(self) -> str:
-        if self._step.turn is not None and self._step.seen is not None:
+        if _turned_once(self._step):
             return self._seen or self._step.sent_summary
         if self._scroll and (self._seen or not self._scroll.active()):
             return self._seen or Message("done.interrupted")
-        return self._step.sent_summary if _turned_once(self._step) else ""
+        return ""
 
     async def _observe_again(self, note: Reobserve, on_event: OnEvent, authorize: Authorize, looked_again: bool) -> str | InstantStep:
         if looked_again:
