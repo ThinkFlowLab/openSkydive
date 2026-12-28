@@ -34,7 +34,8 @@ def _safe_file(info: os.stat_result) -> bool:
 
 
 def _same(before: os.stat_result, after: os.stat_result) -> bool:
-    return os.path.samestat(before, after) and before.st_mtime_ns == after.st_mtime_ns and before.st_size == after.st_size
+    return (_safe_file(after) and os.path.samestat(before, after)
+            and before.st_mtime_ns == after.st_mtime_ns and before.st_size == after.st_size)
 
 
 def _read(item: Path, original: os.stat_result, allowed: Callable[[], bool]) -> bytes | None:

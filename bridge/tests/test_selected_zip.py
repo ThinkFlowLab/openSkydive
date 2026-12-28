@@ -183,3 +183,23 @@ def test_selection_or_content_changed_before_publish(chosen: Path, change: str, 
     command = archive.for_platform("win32")
     assert command and not command("downloads", lambda: True)
     assert not chosen.with_suffix(".zip").exists()
+
+
+def test_a_second_link_created_during_compression_blocks_publication(chosen: Path) -> None:
+    reads = 0
+
+    def select() -> tuple[int, Path]:
+        nonlocal reads
+        reads += 1
+        if reads > 1:
+            (chosen.parent / "other.txt").hardlink_to(chosen)
+        return 42, chosen
+
+    assert not archive.archiver(chosen.parent, select)("", lambda: True)
+    assert not chosen.with_suffix(".zip").exists()
+
+
+def test_a_second_link_created_before_read_blocks_the_open_stream(chosen: Path) -> None:
+    original = chosen.stat()
+    (chosen.parent / "other.txt").hardlink_to(chosen)
+    assert archive._read(chosen, original, lambda: True) is None

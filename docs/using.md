@@ -374,6 +374,8 @@ On Windows, select one file in Downloads with Explorer in front. Say `zip the se
 For example, `Travel Plans.txt` produces `Travel Plans.zip` beside the original. An existing ZIP stays intact.
 The local command accepts files up to 16 MiB with a simple name and at most one extension.
 It skips links, hidden files, temporary downloads and ZIP archives. A changed selection cancels the command.
+The ZIP contains the bytes read at the start. The final check compares file identity, size and modification time.
+An edit that preserves all three can go undetected.
 
 Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.
 The command uses the latest modification time in Downloads. A file can retain its original date after download.
