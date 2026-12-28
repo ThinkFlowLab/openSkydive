@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .app_switch import Switch
 from .commands.brightness import Wish, target
-from .computer_media import MediaError, asked, powershell, settled, windows_reply
+from .computer_media import asked, confirmed, powershell, settled, windows_reply
 
 _BACKLIGHTS = Path("/sys/class/backlight")
 WINDOWS_ANSWERS_WITHIN_S = 4.0  # PowerShell takes a second to start
@@ -28,9 +28,15 @@ def _raw(light: Path, name: str) -> int:
     return int((light / name).read_text(encoding="ascii"))
 
 
-def _set_backlight(light: Path, raw: int, allowed: Callable[[], bool]) -> bool:
-    if not allowed():
+def _light() -> tuple[Path, int, int]:
+    light, = _BACKLIGHTS.iterdir()
+    return light, _raw(light, "brightness"), _raw(light, "max_brightness")
+
+
+def _set_backlight(seen: tuple[Path, int, int], raw: int, allowed: Callable[[], bool]) -> bool:
+    if _light() != seen or not allowed():
         return False
+    light = seen[0]
     asked("busctl", "call", "--system", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
           "SetBrightness", "ssu", "backlight", light.name, str(raw))
     return settled(lambda: _raw(light, "brightness") == raw)
@@ -38,21 +44,14 @@ def _set_backlight(light: Path, raw: int, allowed: Callable[[], bool]) -> bool:
 
 def _linux(wish: Wish) -> Dimming | None:
     try:
-        light, = _BACKLIGHTS.iterdir()
-        most, now = _raw(light, "max_brightness"), _raw(light, "brightness")
+        seen = _light()
     except (OSError, ValueError):
         return None
+    _, now, most = seen
     if most < 1:
         return None
     percent = target(wish, round(100 * now / most), {round(100 * raw / most) for raw in range(most + 1)})
-    return Dimming(percent, partial(_reported, partial(_set_backlight, light, round(percent * most / 100))))
-
-
-def _reported(change: Switch, allowed: Callable[[], bool]) -> bool:
-    try:
-        return change(allowed)
-    except MediaError as error:
-        raise OSError("the screen did not answer") from error
+    return Dimming(percent, partial(confirmed, partial(_set_backlight, seen, round(percent * most / 100))))
 
 
 _SCREEN = r"""
@@ -65,6 +64,7 @@ $screen = $screens[0]
 _READ = _SCREEN + r"""'{0}:{1}' -f $screen.CurrentBrightness, (@($screen.Level | Select-Object -First $screen.Levels) -join ',')"""
 _SET = _SCREEN + r"""
 $methods = Get-WmiObject -Namespace root\wmi -Class WmiMonitorBrightnessMethods | Where-Object { $_.InstanceName -eq $screen.InstanceName }
+if ($screen.CurrentBrightness -ne $now) { exit }
 [Console]::WriteLine('ready')
 if ([Console]::ReadLine() -ne 'send') { exit }
 $null = $methods.WmiSetBrightness(1, $wanted)
@@ -85,8 +85,8 @@ def _windows(wish: Wish) -> Dimming | None:
         percent = target(wish, int(now), map(int, levels.split(",")))
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
-    command = powershell(f"$wanted = {percent}\n{_SET}")
-    return Dimming(percent, partial(_reported, partial(windows_reply, command)))
+    command = powershell(f"$wanted = {percent}; $now = {int(now)}\n{_SET}")
+    return Dimming(percent, partial(confirmed, partial(windows_reply, command)))
 
 
 def for_platform(platform: str) -> Dimmer | None:

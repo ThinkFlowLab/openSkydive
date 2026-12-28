@@ -2,6 +2,7 @@
 
 import subprocess
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -164,9 +165,11 @@ def test_linux_sets_the_level_and_reads_it_back(linux, now, most, wish, percent,
     assert dimming.change(lambda: True) is True and light.calls == [raw]
 
 
-def test_linux_reports_no_change_that_did_not_happen(linux):
+def test_linux_is_unsure_of_a_change_that_nothing_confirms(linux):
     light, dimmer = linux(ignores=True)
-    assert dimmer("up").change(lambda: True) is False and light.calls == [600]
+    with pytest.raises(TimeoutError):
+        dimmer("up").change(lambda: True)
+    assert light.calls == [600]
 
 
 def test_linux_asks_for_permission_before_the_change(linux):
@@ -174,10 +177,31 @@ def test_linux_asks_for_permission_before_the_change(linux):
     assert dimmer("up").change(lambda: False) is False and not light.calls
 
 
-def test_linux_tells_a_failure_of_logind(linux, monkeypatch):
+@pytest.mark.parametrize("trouble", ("set", "second light", "gone"))
+def test_linux_does_not_go_on_from_an_older_level(linux, tmp_path, trouble):
+    light, dimmer = linux()
+    dimming = dimmer("up")
+    match trouble:
+        case "set":
+            (light.light / "brightness").write_text("900")
+        case "second light":
+            (tmp_path / "acpi_video0").mkdir()
+        case "gone":
+            (light.light / "brightness").unlink()
+    assert dimming.change(lambda: True) is False and not light.calls
+
+
+def test_linux_is_unsure_after_a_failure_of_logind(linux, monkeypatch):
     _, dimmer = linux()
     monkeypatch.setattr(computer_brightness, "asked", Mock(side_effect=computer_media.MediaError("busctl")))
-    with pytest.raises(OSError):
+    with pytest.raises(TimeoutError):
+        dimmer("up").change(lambda: True)
+
+
+def test_linux_is_unsure_when_the_light_goes_with_the_change(linux, monkeypatch):
+    light, dimmer = linux()
+    monkeypatch.setattr(computer_brightness, "asked", lambda *command: (light.light / "brightness").unlink())
+    with pytest.raises(TimeoutError):
         dimmer("up").change(lambda: True)
 
 
@@ -199,11 +223,19 @@ def test_linux_without_the_one_light_leaves_it_to_the_model(linux, tmp_path, mon
 
 @pytest.fixture
 def windows(monkeypatch):
-    def with_(said: str = "50:0,25,50,75,100\n", error: Exception | None = None, took: bool | Exception = True):
+    def with_(said: str = "50:0,25,50,75,100\n", error: Exception | None = None, took: bool | Exception = True, ready: bool = True):
         monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
         read = Mock(return_value=SimpleNamespace(stdout=said), side_effect=error)
         monkeypatch.setattr(computer_brightness.subprocess, "run", read)
-        reply = Mock(return_value=took, side_effect=took if isinstance(took, Exception) else None)
+
+        def answers(command: list[str], allowed: Callable[[], bool]) -> bool:
+            if not ready or not allowed():
+                return False
+            if isinstance(took, Exception):
+                raise took
+            return took
+
+        reply = Mock(side_effect=answers)
         monkeypatch.setattr(computer_brightness, "windows_reply", reply)
         return read, reply, for_platform("win32")
     return with_
@@ -211,13 +243,13 @@ def windows(monkeypatch):
 
 def test_windows_takes_a_level_of_the_screen(windows):
     read, reply, dimmer = windows()
-    dimming, allowed = dimmer("up"), lambda: True
+    dimming = dimmer("up")
     assert dimming.percent == 75 and not reply.called
     assert "WmiMonitorBrightness" in read.call_args.args[0][-1]
     assert read.call_args.kwargs == {"stdin": subprocess.DEVNULL, "capture_output": True, "text": True, "check": True, "timeout": 4.0, "creationflags": 0x08000000}
-    assert dimming.change(allowed) is True
+    assert dimming.change(lambda: True) is True
     command, given = reply.call_args.args
-    assert command[-1].startswith("$wanted = 75\n") and "WmiSetBrightness(1, $wanted)" in command[-1] and given is allowed
+    assert command[-1].startswith("$wanted = 75; $now = 50\n") and "WmiSetBrightness(1, $wanted)" in command[-1] and given() is True
 
 
 def test_the_window_flag_is_only_for_windows(windows, monkeypatch):
@@ -233,10 +265,21 @@ def test_windows_without_the_one_screen_leaves_it_to_the_model(windows, trouble)
     assert windows(**trouble)[2]("up") is None
 
 
-def test_windows_tells_what_the_screen_did(windows):
-    assert windows(took=False)[2]("up").change(lambda: True) is False
-    with pytest.raises(OSError):
-        windows(took=computer_media.MediaError("gone"))[2]("up").change(lambda: True)
+@pytest.mark.parametrize("trouble, allowed", (({"ready": False}, True), ({}, False)))
+def test_windows_reports_a_change_that_was_not_sent(windows, trouble, allowed):
+    assert windows(**trouble)[2]("up").change(lambda: allowed) is False
+
+
+def test_windows_without_powershell_sends_nothing(windows):
+    _, reply, dimmer = windows()
+    reply.side_effect = computer_media.MediaError("no such program")
+    assert dimmer("up").change(lambda: True) is False
+
+
+@pytest.mark.parametrize("took", (False, computer_media.MediaError("gone")))
+def test_windows_is_unsure_of_a_change_that_nothing_confirms(windows, took):
+    with pytest.raises(TimeoutError):
+        windows(took=took)[2]("up").change(lambda: True)
 
 
 def test_a_mac_and_a_linux_without_busctl_have_no_documented_way(monkeypatch):

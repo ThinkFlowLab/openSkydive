@@ -34,6 +34,26 @@ def settled(look: Callable[[], bool]) -> bool:
     return True
 
 
+def confirmed(change: Callable[[Callable[[], bool]], bool], allowed: Callable[[], bool]) -> bool:
+    """Whether the change happened. TimeoutError: it was sent, which is after the change asked for permission, and nothing confirms it."""
+    sent = False
+
+    def may_send() -> bool:
+        nonlocal sent
+        sent = allowed()
+        return sent
+
+    try:
+        done = change(may_send)
+    except (OSError, subprocess.SubprocessError, MediaError, ValueError) as error:
+        if sent:
+            raise TimeoutError("sent, and nothing confirms it") from error
+        return False
+    if sent and not done:
+        raise TimeoutError("sent, and nothing confirms it")
+    return done
+
+
 _PLAYER = "org.mpris.MediaPlayer2"
 _STATE = {"play": "Playing", "pause": "Paused"}
 _METHOD = {"play": "Play", "pause": "Pause", "next": "Next", "previous": "Previous"}
