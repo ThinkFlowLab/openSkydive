@@ -42,8 +42,9 @@ fn scheduled(words: &str) -> bool {
         return true;
     }
     let mut parts = words.split_whitespace();
-    if parts.next() == Some("remind") && parts.next() == Some("me") && parts.next() == Some("in") {
-        return true;
+    if parts.next() == Some("remind") && parts.next() == Some("me") {
+        return parts.next().and_then(|word| word.strip_prefix("in"))
+            .is_some_and(|tail| !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
     }
     let compact: String = words.split_whitespace().collect();
     let Some((delay, _)) = compact.split_once("后提醒我") else {
@@ -55,18 +56,22 @@ fn scheduled(words: &str) -> bool {
         .all(|c| c.is_numeric() || "零一二两三四五六七八九十百千万半几多点个分秒钟小时天周星期月年刻.+-".contains(c))
 }
 
-fn schedule_request(text: &str) -> bool {
-    text.lines().any(|line| {
-        let line = line.strip_prefix("Changed while it ran: ").unwrap_or(line).trim();
-        let pair = line
-            .strip_prefix("After the last task (\"")
-            .and_then(|s| s.split_once("\"): "))
-            .or_else(|| line.strip_prefix("接着上一个任务（").and_then(|s| s.split_once("）：")));
-        match pair {
-            Some((before, now)) => scheduled(before) || scheduled(now),
-            None => scheduled(line),
+fn schedule_turn(text: &str) -> bool {
+    let mut words = text.trim();
+    for (start, end) in [("接着上一个任务（", "）："), ("After the last task (\"", "\"): ")] {
+        if let Some((before, now)) = words.strip_prefix(start).and_then(|s| s.split_once(end)) {
+            if scheduled(before) {
+                return true;
+            }
+            words = now;
         }
-    })
+    }
+    scheduled(words)
+}
+
+fn schedule_request(text: &str) -> bool {
+    const CHANGED: &str = "\n\nChanged while it ran: ";
+    schedule_turn(text) || (text.contains(CHANGED) && text.split(CHANGED).any(schedule_turn))
 }
 
 fn schedule_command(line: &str) -> bool {
@@ -242,7 +247,12 @@ mod tests {
             "三分钟后提醒我去取药",
             "After the last task (\"open mail\"): Remind me in 8 days to call the clinic",
             "接着上一个任务（发邮件）：请在半小时后 提醒 我去取药",
+            "After the last task (\"read mail\nheader\"): remind me in ten minutes to call Anne",
+            "接着上一个任务（发\n邮件）：十分钟后提醒我去取药",
+            "remind me in... ten minutes to call Anne",
+            "remind me\nin ten minutes to call Anne",
             "list my timers?",
+            "list timers\n\nChanged while it ran: show it",
             "After the last task (\"Remind me in an hour to call Anne\"): next",
             "List timers",
             "查看计时器？",
