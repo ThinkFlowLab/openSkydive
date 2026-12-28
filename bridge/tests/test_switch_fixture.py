@@ -29,3 +29,14 @@ def test_both_apps_must_be_running_with_the_editor_in_front(monkeypatch, finder,
     apps = {"Finder": Mock(pid=1) if finder else None, "TextEdit": Mock(pid=2) if editor else None}
     monkeypatch.setattr(live_switch, "lookup", apps.get)
     assert live_switch.prepared(front) is ready
+
+
+def test_editor_waits_for_finder_activation(tmp_path, monkeypatch) -> None:
+    launch = Mock()
+    monkeypatch.setattr(live_switch.subprocess, "run", launch)
+    finder = Mock(pid=17)
+    monkeypatch.setattr(live_switch, "lookup", lambda name: finder if name == "Finder" else None)
+    monkeypatch.setattr(live_switch, "settled", lambda ready: ready())
+    with pytest.raises(AssertionError, match="Finder"):
+        live_switch.prepare_apps(tmp_path, Mock(front=Mock(return_value=4)))
+    launch.assert_called_once_with(["/usr/bin/open", "-a", "Finder", str(tmp_path)], check=True, timeout=5)

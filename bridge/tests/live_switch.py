@@ -22,17 +22,22 @@ def prepared(front: int | None) -> bool:
     return editor is not None and front == editor.pid and lookup("Finder") is not None
 
 
+def prepare_apps(folder: Path, front: MacForeground) -> None:
+    note = folder / "switch.txt"
+    note.write_text("test")
+    subprocess.run(["/usr/bin/open", "-a", "Finder", str(folder)], check=True, timeout=5)
+    assert settled(lambda: (finder := lookup("Finder")) is not None and front.front() == finder.pid), "Finder did not activate"
+    subprocess.run(["/usr/bin/open", "-a", "TextEdit", str(note)], check=True, timeout=5)
+    assert settled(lambda: prepared(front.front())), "TextEdit did not activate with Finder running"
+
+
 @pytest.mark.asyncio
 async def test_switch_between_apps() -> None:
     if PLATFORM != "darwin" or not hosted(os.environ):
         raise RuntimeError("requires a manual hosted Mac session")
     with tempfile.TemporaryDirectory() as folder:
-        note = Path(folder) / "switch.txt"
-        note.write_text("test")
-        subprocess.run(["/usr/bin/open", "-a", "Finder", folder], check=True, timeout=5)
-        subprocess.run(["/usr/bin/open", "-a", "TextEdit", str(note)], check=True, timeout=5)
         front = MacForeground()
-        assert settled(lambda: prepared(front.front()))
+        prepare_apps(Path(folder), front)
         for words, app in (("switch to Finder", "Finder"), ("切换到TextEdit", "TextEdit")):
             target = lookup(app)
             assert target is not None and front.front() != target.pid
