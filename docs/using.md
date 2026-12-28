@@ -300,6 +300,11 @@ The command skips dotfiles, symbolic links, directories and common temporary dow
 If two files share the latest time, the command selects neither. Linux needs `xdg-user-dir`, `gdbus` and a file manager
 that provides `org.freedesktop.FileManager1.ShowItems`.
 
+Say `show my latest screenshot` or `显示我最近的截图` to select the most recently modified screenshot.
+The command looks on the Desktop on macOS and in the Screenshots folder on Windows and Linux.
+It checks common English and Chinese screenshot names with PNG or JPEG extensions. It skips links and files outside
+your home folder. It leaves the image unopened. Custom screenshot locations and names may give incomplete results.
+
 These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 
 - **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first), `reopen the closed tab`,

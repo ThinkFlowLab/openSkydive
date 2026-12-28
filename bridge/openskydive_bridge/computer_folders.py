@@ -1,4 +1,4 @@
-"""Open a standard directory or select a download in the file manager."""
+"""Open a standard directory or select a recent file in the file manager."""
 
 import os
 import shutil
@@ -8,7 +8,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-from . import windows_folders
+from . import computer_capture, windows_folders
 from .computer_browser import launch
 
 FolderOpener = Callable[[str, Callable[[], bool]], bool]
@@ -64,7 +64,12 @@ def _completed(entry: os.DirEntry[str]) -> int | None:
     return info.st_mtime_ns if stat.S_ISREG(info.st_mode) else None
 
 
-def latest_download(folder: Path, allowed: Callable[[], bool]) -> Path | None:
+def _screenshot(name: str) -> bool:
+    folded = name.casefold()
+    return folded.startswith(("screenshot ", "screenshot_", "screen shot ", "截图", "截屏", "屏幕截图")) and folded.endswith((".png", ".jpg", ".jpeg"))
+
+
+def latest_file(folder: Path, allowed: Callable[[], bool], key: str) -> Path | None:
     newest: Path | None = None
     modified: int | None = None
     if not allowed():
@@ -76,6 +81,8 @@ def latest_download(folder: Path, allowed: Callable[[], bool]) -> Path | None:
                 return newest
             if not allowed():
                 return None
+            if key == "screenshots" and not _screenshot(entry.name):
+                continue
             stamp = _completed(entry)
             if stamp is None:
                 continue
@@ -86,14 +93,29 @@ def latest_download(folder: Path, allowed: Callable[[], bool]) -> Path | None:
     return None
 
 
+def _recent_location(platform: str, key: str) -> Path | None:
+    if key == "downloads":
+        return windows_folders.downloads() if platform == "win32" else _directory(platform, key)
+    if key != "screenshots":
+        return None
+    if platform == "win32":
+        return computer_capture.windows_screenshots(0)
+    if platform == "darwin":
+        return _directory(platform, "desktop-folder")
+    pictures = _directory(platform, "pictures")
+    return pictures / "Screenshots" if pictures else None
+
+
 def _reveal(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
-    if key != "downloads" or not allowed():
+    if not allowed():
         return False
-    folder = windows_folders.downloads() if platform == "win32" else _directory(platform, key)
+    folder = _recent_location(platform, key)
     home = Path.home()
-    if folder is None or folder.resolve() != home.resolve() / folder.relative_to(home):
+    if folder is None or folder == home or not folder.is_relative_to(home) or ".." in folder.parts:
         return False
-    item = latest_download(folder, allowed)
+    if folder.resolve() != home.resolve() / folder.relative_to(home):
+        return False
+    item = latest_file(folder, allowed, key)
     if item is None or not allowed():
         return False
     return _select_item(platform, item, allowed)

@@ -109,6 +109,18 @@ def _shows_pictures(command: Command) -> bool:
     return isinstance(ui, list) and UI_PICTURES in ui
 
 
+def _recent_page(key: str, chinese: bool) -> Page:
+    if key == "downloads":
+        title, result = Message("step.showDownload"), Message("done.showDownload")
+        if chinese:
+            title, result = title.worded("显示最近下载的文件"), result.worded("正在显示最近下载的文件。")
+    else:
+        title, result = Message("step.showScreenshot"), Message("done.showScreenshot")
+        if chinese:
+            title, result = title.worded("显示最近的截图"), result.worded("正在显示最近的截图。")
+    return Page(key, title, result, chinese)
+
+
 def _language_name(command: Command) -> str | None:
     """The language the person picked as "My language" in Settings, as the preamble names it; None for Automatic."""
     picked = picked_language(command.fields.get("language"))
@@ -614,11 +626,8 @@ class Session:
         if not self._remote_request_allowed(command):
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        if self._downloads is not None and open_first.show_download(command.text):
-            title, result = Message("step.showDownload"), Message("done.showDownload")
-            if chinese:
-                title, result = title.worded("显示最近下载的文件"), result.worded("正在显示最近下载的文件。")
-            return await self._send_destination(command, Page("downloads", title, result, chinese), self._downloads)
+        if self._downloads is not None and (recent := open_first.recent_item(command.text)):
+            return await self._send_destination(command, _recent_page(recent, chinese), self._downloads)
         opener = self._open_folder
         if opener is None:
             return False

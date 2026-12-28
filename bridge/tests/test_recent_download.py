@@ -51,20 +51,20 @@ def test_reveal_selects_only_completed_visible_regular_files(tmp_path: Path) -> 
         (tmp_path / name).touch()
     (tmp_path / "folder").mkdir()
     (tmp_path / "link").symlink_to(item)
-    assert computer_folders.latest_download(tmp_path, lambda: True) == item
+    assert computer_folders.latest_file(tmp_path, lambda: True, "downloads") == item
 
 
 def test_reveal_rejects_ties_and_honors_cancellation(tmp_path: Path) -> None:
-    assert computer_folders.latest_download(tmp_path, lambda: True) is None
+    assert computer_folders.latest_file(tmp_path, lambda: True, "downloads") is None
     for name in ("one", "two"):
         path = tmp_path / name
         path.touch()
         os.utime(path, (2, 2))
-    assert computer_folders.latest_download(tmp_path, lambda: True) is None
+    assert computer_folders.latest_file(tmp_path, lambda: True, "downloads") is None
     latest = tmp_path / "new"
     latest.touch()
-    assert computer_folders.latest_download(tmp_path, lambda: True) == latest
-    assert computer_folders.latest_download(tmp_path, lambda: False) is None
+    assert computer_folders.latest_file(tmp_path, lambda: True, "downloads") == latest
+    assert computer_folders.latest_file(tmp_path, lambda: False, "downloads") is None
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
@@ -177,4 +177,4 @@ def test_stopping_a_scan_prevents_fetching_another_name(tmp_path: Path, monkeypa
     listing.__exit__ = Mock(return_value=False)
     with monkeypatch.context() as patches:
         patches.setattr(os, "scandir", Mock(return_value=listing))
-        assert computer_folders.latest_download(tmp_path, lambda: allowed) is None
+        assert computer_folders.latest_file(tmp_path, lambda: allowed, "downloads") is None
