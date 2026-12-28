@@ -562,7 +562,7 @@ class WindowsShow:
         callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         u.EnumWindows.argtypes = [callback, wintypes.LPARAM]
         u.EnumWindows.restype = wintypes.BOOL
-        if not u.EnumWindows(callback(each), 0) and apps:
+        if not u.EnumWindows(callback(each), wintypes.LPARAM()) and apps:
             return []
         return found
 

@@ -106,6 +106,10 @@ def _windows(name: str) -> Switch | None:
     if target is None:
         return None
 
+    return _windows_switch(view, name, original, target)
+
+
+def _windows_switch(view: foreground.WindowsShow, name: str, original: tuple[int, int] | None, target: tuple[int, int]) -> Switch:
     def show(allowed: Callable[[], bool]) -> bool:
         def current() -> bool:
             return (allowed() and view.named_window(name) == target and original is not None
