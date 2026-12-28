@@ -15,7 +15,12 @@ One line per request in LOGFILE: time, path, status, bytes, and why it was refus
 """
 from __future__ import annotations
 
-import hmac, http.client, http.server, json, os, socketserver, ssl, sys, threading, time
+import hmac, http.client, http.server, json, os, ssl, sys, threading, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
+
+from local_server import LocalServer  # noqa: E402
 
 UP = "openrouter.ai"
 TEST_UPSTREAM = os.environ.get("DEMO_RELAY_TEST_UPSTREAM")  # host:port of a plain-HTTP stand-in, self-test only
@@ -83,8 +88,7 @@ def handler(token: str, key: str, want: str, log: str | None):
     return H
 
 
-class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
-    daemon_threads = True
+S = LocalServer
 
 
 if __name__ == "__main__":

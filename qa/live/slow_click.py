@@ -27,7 +27,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from itertools import takewhile
 from pathlib import Path
 
@@ -40,6 +40,7 @@ import demo_platform  # noqa: E402
 from bridge_task import ENDINGS, Bridge, answer_for, belongs  # noqa: E402
 from form_page import DryPage  # noqa: E402
 from instant_bench import _activate_pid_macos, _find_chrome  # noqa: E402
+from local_server import LocalServer  # noqa: E402
 
 TITLE = "Slow mug shop"
 BUTTON = "Add a mug"
@@ -106,7 +107,7 @@ def _reply(name: str, args: dict, number: int) -> str:
     return f"data: {json.dumps(answer)}\n\ndata: [DONE]\n\n"
 
 
-class Shopper(ThreadingHTTPServer):
+class Shopper(LocalServer):
     """A chat-completions server on this computer that answers with ``decide``."""
 
     def __init__(self) -> None:

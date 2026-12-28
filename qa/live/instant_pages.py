@@ -22,6 +22,7 @@ from websockets.sync.client import connect
 from instant_bench import _activate_pid_macos, _find_chrome
 from instant_commands import Tab, Window
 from instant_live import Clock
+from local_server import LocalServer as _Server
 from openskydive_bridge import instant
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>{name}</title>
@@ -120,14 +121,6 @@ class _Pages(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         return
-
-
-class _Server(http.server.ThreadingHTTPServer):
-    def server_bind(self) -> None:
-        """Without HTTPServer's look for the computer's full name, for which macOS asks about the local network."""
-        self.socket.bind(self.server_address)
-        self.server_address = self.socket.getsockname()
-        self.server_name, self.server_port = self.server_address[:2]
 
 
 class DevTools:

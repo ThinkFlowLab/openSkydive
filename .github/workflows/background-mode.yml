@@ -11,6 +11,7 @@ on:
       - qa/live/background*
       - qa/live/bridge_task.py
       - qa/live/form_page.*
+      - qa/live/local_server.py
       - scripts/computer-use*
       - scripts/computer-use-patches/**
       - scripts/setup-agent.*

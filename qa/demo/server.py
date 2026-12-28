@@ -17,9 +17,13 @@ import argparse
 import json
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
+
+from local_server import LocalServer  # noqa: E402
 
 PAGES = Path(__file__).resolve().with_name("pages")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css"}
@@ -78,7 +82,7 @@ class DemoServer:
                     server.results[task] = data
                 self._send(204, b"")
 
-        self.server = ThreadingHTTPServer((host, port), Handler)
+        self.server = LocalServer((host, port), Handler)
         self.url = f"http://{host}:{self.server.server_address[1]}/"
         self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
