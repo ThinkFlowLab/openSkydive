@@ -151,6 +151,8 @@ export class VoiceChecklist {
     this.title, this.keyItem, this.modelsItem,
   ]);
   private source: CloudSource | null = null;
+  /** Even a return to the same voice starts a new selection. */
+  private selection = 0;
   private key: Checked<VoiceKey> = null;
   private workspace: QwenWorkspace | null = null;
   private chat: { address: string; model: string } | null = null;
@@ -179,6 +181,7 @@ export class VoiceChecklist {
 
   /** Checks again for this provider; `null` needs nothing from here. */
   show(source: CloudSource | null): void {
+    this.selection++;
     this.source = source;
     setShown(this.modelsItem, source?.id !== "gpt-live"); // `scripts/start.sh --gpt-live` gets what it uses
     this.key = null;
@@ -214,7 +217,7 @@ export class VoiceChecklist {
   }
 
   private async checkKey(): Promise<void> {
-    const asked = this.source;
+    const { source: asked, selection } = this;
     if (asked === null) return;
     const looked = Promise.all([
       this.api.key(asked.id as VoiceSource, false),
@@ -222,7 +225,7 @@ export class VoiceChecklist {
       asked.id === "asr-chat" ? this.api.chatServer() : null,
     ]);
     const key = await looked.then(([is, workspace, chat]) => ({ is, workspace, chat }), (error: unknown) => ({ failed: reasonOf(error, this.locale) }));
-    if (this.source !== asked) return;
+    if (this.selection !== selection) return;
     this.key = key;
     this.workspace = "workspace" in key ? key.workspace : null;
     this.chat = "chat" in key ? key.chat : null;
@@ -359,10 +362,13 @@ export class VoiceChecklist {
 
   /** Stores what the voice needs and picks it. For the voice in use already this is no new pick, so it ends no stop. */
   private async choose(source: VoiceSource, store = async (): Promise<void> => {}): Promise<void> {
+    const { selection } = this;
     const inUse = (await this.api.chosen()) === source; // asked first: a stored key can make Gemini the voice by itself
     await store();
+    // Keep the saved settings but never override a more recent pick or undo its stop.
+    if (selection !== this.selection || this.source?.id !== source) return;
     if (!inUse) await this.api.choose(source);
-    this.chose(source);
+    if (selection === this.selection) this.chose(source);
   }
 
   private async changeKey(make: () => Promise<void>): Promise<void> {
@@ -373,16 +379,16 @@ export class VoiceChecklist {
   /** Makes one change to the key, its boxes off meanwhile, and shows what is true after. Returns why it was refused,
    *  or "", also when another voice was picked meanwhile. */
   private async change(make: () => Promise<void>): Promise<string> {
-    const asked = this.source;
+    const { selection } = this;
     const boxes = [...this.keyItem.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("button, input, select")];
     for (const box of boxes) box.disabled = true;
     try {
       await make();
     } catch (error) {
       for (const box of boxes) box.disabled = false;
-      return this.source === asked ? reasonOf(error, this.locale) : "";
+      return this.selection === selection ? reasonOf(error, this.locale) : "";
     }
-    if (this.source === asked) await this.checkKey();
+    if (this.selection === selection) await this.checkKey();
     return "";
   }
 

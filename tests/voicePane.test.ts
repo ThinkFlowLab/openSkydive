@@ -467,6 +467,29 @@ describe("a voice unlike the others", () => {
     expect(button("Test connection").disabled).toBe(true);
   });
 
+  it("a delayed server save cannot switch back to chat after another voice was picked", async () => {
+    setup.keys["asr-chat"] = { state: "missing", variables: [], demo: false };
+    const store = setup.saveChatServer;
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    setup.saveChatServer = async (...values) => {
+      await held;
+      await store(...values);
+    };
+    await open();
+    await pick("asr-chat");
+    fill("Chat server address", "http://localhost:8000/v1");
+    fill("Chat model", "local");
+    button("Save and use this server").click();
+    await settle();
+    await pick("openrouter");
+    expect(setup.source).toBe("openrouter");
+    finish();
+    await settle();
+    expect(setup.chat?.model).toBe("local");
+    expect([setup.source, select().value, setup.picks]).toEqual(["openrouter", "openrouter", 1]);
+  });
+
   it("clears a pasted key on address changes and on refused saves without picking the voice", async () => {
     setup.keys["asr-chat"] = { state: "missing", variables: [], demo: false };
     await open();
