@@ -19,10 +19,7 @@ pub struct Now {
 impl Now {
     pub fn at(since: Duration) -> io::Result<Self> {
         let epoch = i64::try_from(since.as_secs()).map_err(|_| io::ErrorKind::InvalidInput)?;
-        if epoch > 253402300799 - SNOOZE_S - 1 {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let snooze = epoch + SNOOZE_S + i64::from(since.subsec_nanos() != 0);
+        let snooze = snooze_deadline(epoch, since.subsec_nanos() != 0)?;
         Ok(Self {
             epoch,
             minute: local_minute(epoch)?,
@@ -101,57 +98,27 @@ impl Ringing {
     }
 }
 
-/// The time on this computer's clock, with the time zone of this moment.
-#[cfg(unix)]
-fn local_minute(epoch: i64) -> io::Result<String> {
-    extern "C" {
-        fn tzset();
+fn snooze_deadline(epoch: i64, fractional: bool) -> io::Result<i64> {
+    if epoch > 253402300799 - SNOOZE_S - 1 {
+        return Err(io::ErrorKind::InvalidInput.into());
     }
-    let at = epoch as libc::time_t;
-    // SAFETY: a zeroed `tm` is a valid one, and both pointers live through the call. `tzset` reads the zone again.
-    let local = unsafe {
-        let mut local: libc::tm = std::mem::zeroed();
-        tzset();
-        if libc::localtime_r(&at, &mut local).is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        local
-    };
+    Ok(epoch + SNOOZE_S + i64::from(fractional))
+}
+
+fn local_minute(epoch: i64) -> io::Result<String> {
+    let utc = time::OffsetDateTime::from_unix_timestamp(epoch).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let offset = time::UtcOffset::local_offset_at(utc).map_err(io::Error::other)?;
+    let local = utc.checked_to_offset(offset).ok_or(io::ErrorKind::InvalidInput)?;
     Ok(format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}",
-        local.tm_year + 1900,
-        local.tm_mon + 1,
-        local.tm_mday,
-        local.tm_hour,
-        local.tm_min
+        local.year(),
+        u8::from(local.month()),
+        local.day(),
+        local.hour(),
+        local.minute()
     ))
 }
 
-#[cfg(windows)]
-fn local_minute(epoch: i64) -> io::Result<String> {
-    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-    const FROM_1601: i64 = 11_644_473_600;
-    let ticks = (epoch + FROM_1601) as u64 * 10_000_000;
-    let file = FILETIME {
-        dwLowDateTime: ticks as u32,
-        dwHighDateTime: (ticks >> 32) as u32,
-    };
-    // SAFETY: zeroed SYSTEMTIMEs are valid, every pointer lives through its call, and no zone means the present one.
-    let local = unsafe {
-        let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = std::mem::zeroed();
-        if FileTimeToSystemTime(&file, &mut utc) == 0
-            || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        local
-    };
-    Ok(format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}",
-        local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
-    ))
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,7 +206,8 @@ mod tests {
         assert_eq!(clock.snooze, 1601);
         assert_eq!(Now::at(Duration::from_secs(1060)).unwrap().snooze, 1600);
         assert_eq!(clock.minute.len(), 16);
-        assert_ne!(clock.late_before, clock.minute);
+        assert_eq!(clock.late_before, local_minute(1000).unwrap());
+        assert_eq!(clock.minute, local_minute(1060).unwrap());
         assert!(Now::read().is_ok());
     }
 
@@ -256,8 +224,8 @@ mod tests {
     fn rejects_clocks_that_cannot_produce_a_valid_snooze() {
         assert!(Now::at(Duration::MAX).is_err());
         assert!(Now::at(Duration::from_secs(253402300799 - 540)).is_err());
-        let last = Now::at(Duration::new(253402300799 - 541, 1)).unwrap();
-        assert_eq!(last.snooze, 253402300799);
+        let last = snooze_deadline(253402300799 - 541, true).unwrap();
+        assert_eq!(last, 253402300799);
     }
 
     #[test]
