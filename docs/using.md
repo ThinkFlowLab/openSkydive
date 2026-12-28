@@ -494,7 +494,7 @@ Say `turn wifi off`, `turn wifi on`, `关闭wifi`, `打开蓝牙` or `turn bluet
 
 After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`. If openSkydive can undo its last typing step, `undo` reverses that step first.
 
-`bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
+`bookmark this page` runs in Chrome, Edge, Brave, Chromium and Firefox. In Safari it goes to the model, because Safari first asks where to put the bookmark. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
 
 On Linux, instant browser commands require X11 and a window title the driver can match. Scrolling goes to the model.

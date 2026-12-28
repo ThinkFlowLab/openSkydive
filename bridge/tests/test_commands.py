@@ -530,3 +530,10 @@ def test_private_shortcut_recognizes_escaped_accessibility_titles(separator):
     assert private_keys(tree, target, "zoom in") == [("cmd+=", 3)]
     literal = Target("Google Chrome", 7, title=json.dumps(title)[1:-1], visible_count=1)
     assert private_keys(tree, literal, "close this tab") == []
+
+
+@pytest.mark.parametrize("app, keys", (("Safari", None), ("Safari浏览器", None), ("Safari Technology Preview", None), ("Firefox", "cmd+d"), ("Google Chrome", "cmd+d")))
+def test_a_bookmark_that_only_opens_a_dialog_is_for_the_model(app, keys):
+    """Safari asks where to put it, and has no bookmark until someone presses Add."""
+    step = plan("bookmark this page", target=replace(CHROME, app=app), scope=EveryApp(), platform="darwin")
+    assert step is None if keys is None else f'press_key("{keys}"' in step.code
