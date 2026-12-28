@@ -1328,9 +1328,9 @@ class Session:
         if self.live is not None and self.live.on:
             await self.live.turn_off(device_failure(command.said("reason"), command.fields.get("denied")))
 
-    def _bind_scroll_check(self, authorize: Authorizer) -> None:
-        if isinstance(self._instant_agent, InstantAgent):
-            authorize.dispatch_allowed = self._instant_agent.scroll_current
+    def _bind_dispatch_check(self, authorize: Authorizer) -> None:
+        current = self._instant_agent.scroll_current if isinstance(self._instant_agent, InstantAgent) else lambda: True
+        authorize.dispatch_allowed = lambda: not self._nobody_sees_it and current()
 
     def _stop_scrolling_for_privacy(self, on: bool) -> None:
         if on and isinstance(self._instant_agent, InstantAgent):
@@ -1913,7 +1913,7 @@ class Session:
         self._requests = [asked_for]
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
-        self._bind_scroll_check(authorize)
+        self._bind_dispatch_check(authorize)
         authorize.undo = self._undo_for(agent)
         if self._mode == "act":
             authorize.ask_first = self._ask_first(self._conversations[task], asked_for, authorize)
