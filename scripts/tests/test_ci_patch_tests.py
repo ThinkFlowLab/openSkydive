@@ -38,10 +38,11 @@ class TestsOfThePatches(unittest.TestCase):
         self.assertEqual(self.listed("computer_use_engine/client/app.py", "tests/conftest.py", "tests/manual/test_by_hand.py",
                                      "tests/native/windows/IntentTests.cs"), [])
 
-    def test_windows_leaves_out_the_tests_of_the_linux_driver(self):
+    def test_only_linux_runs_the_tests_of_the_linux_driver(self):
         paths = ("tests/regression/test_linux_cells.py", "tests/unit_tests/test_b.py")
-        self.assertEqual(self.listed(*paths, platform="win32"), ["tests/unit_tests/test_b.py"])
-        self.assertEqual(self.listed(*paths, platform="darwin"), list(paths))
+        for platform in ("win32", "darwin"):
+            self.assertEqual(self.listed(*paths, platform=platform), ["tests/unit_tests/test_b.py"])
+        self.assertEqual(self.listed(*paths, platform="linux"), list(paths))
 
     def test_a_deleted_test_is_left_out(self):
         with tempfile.TemporaryDirectory() as folder:
