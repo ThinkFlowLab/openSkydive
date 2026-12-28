@@ -1,6 +1,7 @@
 """A command that the user said and openSkydive wrote the step for: Normal mode sends it without asking the user or a model.
 
-A button pressed by its name is still judged: what it does is told by the app, not by the command.
+A button pressed by its name is still judged: what it does is told by the app, not by the command. The buttons of a video
+player are not: openSkydive looks for names whose meaning it knows.
 """
 
 import pytest
@@ -86,6 +87,14 @@ async def test_what_is_pressed_by_its_name_is_judged_however_the_driver_clicks(m
     judge, desktop = Judge(answer), Shop(*lines)
     questions, _ = await command(words, judge, desktop, front=front, apps=lambda: Apps(open=False))
     assert len(judge.steps) == 1 and len(questions) == asks and desktop.pressed == ([] if asks else [number])
+
+
+@pytest.mark.parametrize("words, line", [("skip the ad", "4 button Skip Ad"), ("全屏", "4 button Full screen (f)"), ("exit full screen", "4 button Exit full screen")])
+async def test_a_button_of_a_player_is_known_by_name_and_asks_no_model(monkeypatch, words, line):
+    monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+    judge, desktop = Judge(SILENT, SILENT), Shop(line, "5 button Pause (k)")
+    assert await command(words, judge, desktop, front=CHROME_FRONT, apps=lambda: Apps(open=False)) == ([], [])
+    assert desktop.pressed == [4]
 
 
 async def test_an_undo_that_the_user_said_asks_no_model():

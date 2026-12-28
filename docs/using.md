@@ -384,7 +384,7 @@ Each name needs exactly one open window, as for `switch to`, and both windows ha
 
 On Windows, say `next window` or `下一个窗口` to bring the window behind the one in front forward, as Alt+Tab does once.
 The model gets the request when that window is minimized or waits for a dialog, or when a window is kept on top of the others.
-`Full screen` also goes to the model on Windows. Each app has its own way to fill the whole screen.
+`Full screen` also goes to the model on Windows, except for a video in a browser. Each app has its own way to fill the whole screen.
 
 On Linux with X11, say `maximize`, `restore this window`, `full screen`, `exit full screen`, `minimize` or `next window`,
 or `最大化`, `还原窗口`, `全屏`, `退出全屏`, `最小化` or `下一个窗口`. The bridge asks the window manager and then reads the result.
@@ -476,6 +476,9 @@ Play and pause check playback status. Next and previous report that the player r
 
 With a video in the browser window in front, say `skip 30 seconds`, `go back 10 seconds`, `go to 2:30` or `start over` (`快进30秒`, `后退10秒`, `跳到2:30`, `从头播放`). On Windows and Linux, openSkydive finds the video that the browser reports to the system, moves it there and tells you the time it is at then.
 The window's title must begin with the name of that video. The model receives the request when it does not, when two videos play in one page, when the time lies past the end, for a live stream, in a private window and on macOS. A second video in the page that never played does not count.
+
+`full screen`, `exit full screen` and `skip the ad` (`全屏`, `退出全屏`, `跳过广告`) press the player's own button in the page, found by its name. openSkydive presses a button only, never a link, and only when there is one with such a name. Full screen also needs a button to play or pause in the page, because a map can have a full screen button too. A button that says just `Skip` is for the model. Otherwise the model receives the request. The browser's own player hides its buttons while a video plays, and in full screen. A player with buttons of its own can keep them readable. In a browser that does not show its pages to screen readers, no player is found.
+`Full screen` means the video when the page in front has a player, on every system. Otherwise it means the window on Linux with X11, and the model receives the request on Windows and macOS. `Exit full screen` presses the player's button when the page shows one. In a browser without it, the model receives the request, also after openSkydive made that window full screen, because a video can fill the page while its buttons are hidden. In other apps on Linux it is about the window. `make the video full screen` and `全屏播放` are only about the video.
 
 Use `open GitHub`, `open example.org` or `search YouTube for night trains` to open the default browser. The browser sends the search words to the named site. A request to search the web uses Google. Search words keep their capitalization. Say `search Google for trains` to search directly. The planner receives requests such as `Google trains` because Google also names apps and services.
 In Background or Private mode, with one shared app or with confirmation required for every step, the local command does not open the browser. Guide and Dry run leave the browser unchanged.

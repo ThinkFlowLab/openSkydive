@@ -90,6 +90,7 @@ def manager(monkeypatch: pytest.MonkeyPatch) -> Manager:
 async def asks(*words: str) -> Told:
     trial = Told()
     trial.session.use_window_size(window_size.for_platform("linux"))
+    trial.session._instant_target = lambda: instant.Target("editor", EDITOR, "Notes", x11_pid=501)
     return await trial.says(*words)
 
 

@@ -7,6 +7,7 @@ from ctypes import wintypes
 from functools import partial
 
 from . import app_switch, foreground, instant, linux_window, window_tile
+from .commands.player import FULL_SCREEN, LEAVE_FULL_SCREEN
 from .commands.websites import Page
 from .computer_media import settled
 from .messages import Message
@@ -17,8 +18,8 @@ _REQUESTS = {
     "right": re.compile(r"(?:put this window on the )?right half|(?:把当前窗口放到)?右半屏"),
     "back": re.compile(r"put (?:it|this window) back|把(?:当前)?窗口放回原位"),
     "other": re.compile(r"(?:move|put)(?: it| this window)? (?:on|to) the other screen|(?:把当前窗口)?移到另一个屏幕"),
-    "fullScreen": re.compile(r"(?:(?:go|enter|make (?:it|this window)) )?full ?screen|(?:当前窗口)?(?:进入)?全屏(?:显示(?:当前窗口)?)?"),
-    "leaveFullScreen": re.compile(r"(?:exit|leave) full ?screen|退出全屏(?:模式)?"),
+    "fullScreen": re.compile(rf"{FULL_SCREEN}|make this window full ?screen|当前窗口(?:进入)?全屏(?:显示)?|全屏显示当前窗口"),
+    "leaveFullScreen": re.compile(LEAVE_FULL_SCREEN),
     "minimize": re.compile(r"minimi[sz]e(?: this| this window| the window)?|最小化(?:当前窗口|窗口)?"),
     "maximize": re.compile(r"maximi[sz]e(?: this| this window| the window)?|最大化(?:当前窗口|窗口)?"),
     "restore": re.compile(r"restore (?:the|this) window|还原(?:当前)?窗口"),

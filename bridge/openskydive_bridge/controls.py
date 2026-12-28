@@ -191,7 +191,12 @@ def _incomplete(words: str) -> bool:
     if _UNAVAILABLE.search(omitted) or _JUMPS.search(omitted):
         return True
     field = _FIELD.search(rest)
-    return len(words) >= MAX_LABEL or field is not None and not _ATTRIBUTES.match(rest, field.start())
+    return _cut(words, line["role"], rest) or field is not None and not _ATTRIBUTES.match(rest, field.start())
+
+
+def _cut(words: str, role: str, rest: str) -> bool:
+    """What is no button competes by its name alone, which ends at the first attribute."""
+    return len(words) >= MAX_LABEL and (KINDS.get(role.casefold()) in PRESSED or not _ATTRIBUTES.search(rest))
 
 
 def scoped_tree(tree: str) -> str:
@@ -266,6 +271,12 @@ def named(tree: str, name: str, kind: str | None, *aliases: str) -> Control | No
     """Return one enabled control from a complete window observation."""
     names = {plain(label) for label in (name, *aliases)} - {""}
     return _the_one(tree, lambda c: c.enabled and c.kind != "shown" and any(_has_name(c, wanted, kind) for wanted in names))
+
+
+def button(tree: str, names: re.Pattern[str]) -> Control | None:
+    """The one enabled button with one of these names, as ``plain`` has them. A link with such a name makes it uncertain."""
+    found = _the_one(tree, lambda c: c.enabled and c.kind != "shown" and names.fullmatch(plain(c.name)) is not None)
+    return found if found is not None and found.kind == "button" else None
 
 
 def checkbox(tree: str, name: str, suffix: str | None, *aliases: str) -> Control | None:

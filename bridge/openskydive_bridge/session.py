@@ -45,6 +45,7 @@ from .aimed_agent import agent_for
 from .instant_agent import InstantAgent, LeftToTheAgent, Reobserve
 from .commands import brightness, timers
 from .commands.media import Media
+from .commands.player import FULL_SCREEN_ACTIONS
 from .computer_appearance import Appearance
 from .computer_brightness import Dimmer
 from .computer_capture import Capture
@@ -77,6 +78,7 @@ TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the acti
 BRAIN_PRIVATE = Message("failed.privateMode")
 
 log = logging.getLogger(__name__)
+HandOver = Callable[[str, OnEvent, Authorizer], Awaitable[str]]
 
 WATCH_EVERY = 0.25  # how often to look for your mouse and keyboard while the agent works
 
@@ -512,17 +514,19 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._video, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._window_size, self._window_pair, self._switch_app, self._typed_close):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._video, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._full_screen, self._window_size, self._window_pair, self._switch_app, self._typed_close):
             if await attempt(command):
                 return True
-        if not self._instant:
-            return False
+        return self._instant and await self._in_the_window(command, partial(self._hand_over, command))
+
+    async def _in_the_window(self, command: Command, hand_over: HandOver) -> bool:
+        """An instant command for the window in front. ``hand_over`` gets it when the step finds nothing to act on."""
         started_at = time.perf_counter()
         planned = await self._instant_step(command)
         if planned is None:
             return False
         step, lookup_ms, build_ms = planned
-        await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
+        await self._run_instant(command, step, hand_over, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
         return True
 
     async def _local_request(self, command: Command) -> bool:
@@ -781,12 +785,51 @@ class Session:
         if self._answers:
             self._size_window = resolve
 
+    async def _full_screen(self, command: Command) -> bool:
+        """The player's in a page that has one. Otherwise the window's, or the model's where the window cannot."""
+        intent = instant_mod.match(command.text) if self._instant else None
+        if intent is None or intent.action not in FULL_SCREEN_ACTIONS:
+            return False
+        window = intent.action == "full_screen" and self._remote_request_allowed(command)
+        return await self._in_the_window(command, partial(self._window_or_model, command, self._size_window if window else None))
+
+    async def _window_or_model(self, command: Command, resolve: app_switch.Resolver | None, conversation_id: str, on_event: OnEvent,
+                               authorize: Authorizer) -> str:
+        start, kind, asked_in = self._desktop_start, window_size.asked(command.text, self._window_kind), self._instant_agent
+        if resolve is None or kind is None:
+            return await self._hand_over(command, conversation_id, on_event, authorize)
+        assert isinstance(asked_in, InstantAgent)
+        page, = window_size.pages(kind, instant_mod.answer_in_chinese(command.text, _language_name(command)))
+        apply = await asyncio.to_thread(resolve, page.address) if self._mode == "act" else None
+        if (changed := instant_mod.target_matches(asked_in.current_step.target, await self._front_now(command), self._scope)) is not None:
+            return changed
+        if apply is None and self._mode == "act":
+            return await self._hand_over(command, conversation_id, on_event, authorize)
+
+        def allowed() -> bool:
+            return self._running() and self._desktop_epoch() == start
+
+        self._window_kind = kind
+        agent = BrowserAgent(page, lambda _: apply is not None and apply(allowed), allowed, self._preview())
+        return await agent.run("", conversation_id, on_event, authorize)
+
+    async def _front_now(self, command: Command) -> Target | None:
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
+        except OSError:  # a TimeoutError is one
+            return None
+
     async def _window_size(self, command: Command) -> bool:
         if not self._size_window or not self._remote_request_allowed(command):
             return False
         kind = window_size.asked(command.text, self._window_kind)
         if not kind:
             return False
+        if kind == "leaveFullScreen":
+            # A browser's window is full screen too while a video in it is, and leaving only the window's keeps the video over the page.
+            target = await self._front_now(command)
+            if target is None or instant_mod.is_browser(target.app):
+                return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         for page in window_size.pages(kind, chinese):
             if await self._run_app_command(command, page, self._size_window):
@@ -1157,6 +1200,7 @@ class Session:
         self,
         command: Command,
         step: InstantStep,
+        hand_over: HandOver,
         *,
         started_at: float | None = None,
         target_lookup_ms: float = 0.0,
@@ -1228,7 +1272,7 @@ class Session:
             on_binding=save_binding,
             on_invalidate_binding=self._clear_instant_cache,
             holds_epoch=lambda: self._arbiter.epoch,
-            hand_over=partial(self._hand_over, command),
+            hand_over=hand_over,
             steer=getattr(self._agent, "steer", None),
             hold_changed=getattr(self._agent, "hold_changed", None),
         )

@@ -33,6 +33,7 @@ class Aimed:
     already_zh: str = ""
     unless: Callable[[re.Match[str]], bool] = lambda heard: False  # words that fit and mean something else
     only_browsers: bool = False
+    known_names: bool = False  # it finds the control by names of openSkydive's own, which say what a press does
 
     def locate(self, tree: str, heard: re.Match[str]) -> Control | None:
         article = heard.groupdict().get("article") or ""
