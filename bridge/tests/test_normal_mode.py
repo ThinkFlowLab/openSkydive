@@ -125,9 +125,9 @@ async def closing(monkeypatch, code, answer, *, safe=False, before=()):
 
 @pytest.mark.parametrize("answer", ["might", None])
 @pytest.mark.parametrize("code", CLOSES)
-async def test_normal_mode_closes_windows_without_a_question_whatever_the_model_that_judges_says(monkeypatch, code, answer):
+async def test_normal_mode_checks_unmatched_closes_independently_of_the_judge(monkeypatch, code, answer):
     asked, agent, judged = await closing(monkeypatch, code, answer)
-    assert asked == 0 and agent.note is None and len(agent.ran) == 1
+    assert asked == 1 and not agent.ran
     assert not any("next step" in question for question in judged)
 
 

@@ -108,10 +108,9 @@ only Replace does not, as in find and replace. For a hard guarantee, turn on Set
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS and Windows, a save,
 submit or send that an edit request does not name asks as well.
 
-In Safe mode, openSkydive asks before a direct window close. A request such as “Close Calculator” or
-“关闭计算器” permits one direct close of that app. If openSkydive cannot match the app to your request, it asks.
-In Normal mode it closes the window without asking, and a question that the app itself then shows is left to you as
-described above. The setting to ask before every step still applies.
+In both modes, “Close Calculator” or “关闭计算器” permits one direct close of that app. openSkydive asks
+before closing a different window, repeating the close or closing a window it cannot match to your request.
+The setting to ask before every step still applies.
 
 In Safe mode, openSkydive also asks before each step that uses a shortcut in
 [`RISKY_CHORDS`](../bridge/openskydive_bridge/chords.py). Examples include Ctrl+Enter to send, Cmd+W to close a tab,

@@ -811,9 +811,9 @@ class Authorizer:
         apps = self._apps_of(code, names)
         asks_about = command is not None and not (harmless and _all_told(command, reading))
         not_read = self._labels.not_read(code, numbers.possible, numbers.known)
-        decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, close.risky, pressed.known, pressed.unread)),
+        decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, pressed.known, pressed.unread)),
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
-                                    always_ask=always_ask or asks_about, kept=self._kept.used_by(code))
+                                    always_ask=always_ask or asks_about or close.risky, kept=self._kept.used_by(code))
         match decision:
             case OutOfScope(note=note):
                 return note
@@ -1080,7 +1080,7 @@ class Authorizer:
         return text if command and pastes[0] in command.sites and command.question and not command.unsure else None
 
     async def _window_close(self, code: str) -> WindowClose:
-        if not self._gate.checks_risk:
+        if self._gate.mode != "act":
             return NO_CLOSE
         target = close_target(code, self._kept)
         if target is Close.ABSENT:
@@ -1397,9 +1397,10 @@ class Authorizer:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         unsure = bool(self._gate.safe_mode and self.outcome and self.outcome.asking)
+        close = await self._window_close(code)
         pressed = await self._pressed(code)
-        if self._gate.check(title, code, taking_over, risky=any((self._labels.not_read(code), (await self._window_close(code)).risky, pressed.known, pressed.unread)),
-                            label=self._labels.to_ask_about(code), always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
+        if self._gate.check(title, code, taking_over, risky=any((self._labels.not_read(code), pressed.known, pressed.unread)),
+                            label=self._labels.to_ask_about(code), always_ask=unsure or close.risky, kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True
         reading, command = await self._runs_command(code)
         if command is not None or _for_good(pressed, reading):
@@ -1476,8 +1477,7 @@ class Authorizer:
         return await self._unless_held(judged())
 
     def _only_closes(self, step: Step) -> bool:
-        """Normal mode closes windows without a question: that alone deletes and pays nothing, and the app asks about what
-        is not saved. So no model is asked either, whose failure would open one."""
+        """The direct close check already matched the request or required confirmation."""
         return step.closes and not self._gate.safe_mode
 
     async def _unjudged(self, step: Step) -> bool:

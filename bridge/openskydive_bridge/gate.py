@@ -765,10 +765,6 @@ class Gate:
     def allows_foreground_shortcut(self) -> bool:
         return isinstance(self._scope, EveryApp) and not background_input()
 
-    @property
-    def checks_risk(self) -> bool:
-        return self._mode == "act" and self.safe_mode
-
     def check(self, title: str, code: str, takes_over: bool = False, *, risky: bool = False,
               label: str = "", always_ask: bool = False, kept: bool = False) -> Decision | OutOfScope:
         """``always_ask``: ask in Normal mode too (a shortcut that deletes for good).
