@@ -52,7 +52,9 @@ export function alarmRetry(root: HTMLElement, locale: UiLocale, refresh: () => v
     button.remove();
     refresh();
   };
-  (root.querySelector(".alarm-note") ?? root).append(button);
+  const note = root.querySelector(".alarm-note");
+  if (note) note.append(button);
+  else root.append(button);
 }
 
 /** Draws what rings, and sounds when something begins to. */

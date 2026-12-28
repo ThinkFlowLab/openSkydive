@@ -60,7 +60,12 @@ it("listens before fetching reminders, ignores event payloads and answers the vi
   listeners.get("ringing")?.(null);
   await expect.poll(() => document.querySelector(".alarm-note .alarm-retry")?.textContent).toContain("重试");
   expect(name()).toBe("定时器");
+  await listeners.get("ringing")?.(null);
+  expect(document.querySelectorAll(".alarm-retry")).toHaveLength(1);
   fail = false;
+  await listeners.get("ringing")?.(null);
+  expect(document.querySelector(".alarm-retry")).toBeNull();
+  expect(shell.listen.mock.calls.map(([name]) => name)).toEqual(["settings-changed", "ringing"]);
   document.querySelector<HTMLButtonElement>('[data-answer="snooze"]')?.click();
   expect(shell.invoke).toHaveBeenCalledWith("answer_alarm", { answer: "snooze", revision: 2 });
   snapshot = { ...snapshot, revision: 3, rings: [] };
