@@ -138,3 +138,11 @@ def test_trial_reports_only_selection_counts_and_match(monkeypatch, tmp_path: Pa
     out = capsys.readouterr().out
     assert "Selected 2, matching 1" in out
     assert str(tmp_path) not in out
+
+
+@pytest.mark.asyncio
+async def test_explorer_comparisons_require_a_hosted_runner(monkeypatch) -> None:
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
+    monkeypatch.setattr(live_folders.subprocess, "run", Mock(side_effect=AssertionError("unexpected input")))
+    with pytest.raises(RuntimeError, match="hosted"):
+        await live_folders.test_explorer_methods()

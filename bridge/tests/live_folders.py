@@ -15,6 +15,7 @@ from openskydive_bridge.computer_capture import windows_screenshots
 from openskydive_bridge.computer_folders import download_revealer, folder_opener
 from openskydive_bridge.computer_media import settled
 from openskydive_bridge.protocol import Command
+from openskydive_bridge.windows_folders import select_item
 from tests.test_local_answers import Told
 
 _FINDER = 'tell application "Finder" to get POSIX path of (target of front Finder window as alias)'
@@ -150,3 +151,21 @@ async def test_latest_screenshot() -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for words in ("show my latest screenshot", "显示我最近的截图"):
         await verify_selection(folder, words, "Screenshot ", ".png")
+
+
+@pytest.mark.asyncio
+async def test_explorer_methods() -> None:
+    _require_hosted()
+    assert sys.platform == "win32"
+    screenshots = windows_screenshots(0x8000)
+    downloads = Path.home() / "Downloads"
+    other = screenshots.parent / "Trial"
+    other.mkdir()
+    for folder, suffix in ((screenshots, ".png"), (screenshots, ".txt"), (other, ".png"), (downloads, ".png")):
+        for method in ("native", "select"):
+            with selection_sample(folder, "Screenshot ", suffix) as sample:
+                if method == "native":
+                    assert select_item(sample, lambda: True)
+                else:
+                    subprocess.run([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), "/select,", str(sample)], timeout=5)
+                print("Observed", folder.name, suffix, method, settled(lambda: _check_selection(sample)))
