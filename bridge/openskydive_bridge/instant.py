@@ -1346,6 +1346,7 @@ def _mac_cg_handles() -> dict[str, Any] | None:
         "k_alpha": cf.CFStringCreateWithCString(None, b"kCGWindowAlpha", utf8),
         "k_layer": cf.CFStringCreateWithCString(None, b"kCGWindowLayer", utf8),
         "k_bounds": cf.CFStringCreateWithCString(None, b"kCGWindowBounds", utf8),
+        "k_onscreen": cf.CFStringCreateWithCString(None, b"kCGWindowIsOnscreen", utf8),
         "k_width": cf.CFStringCreateWithCString(None, b"Width", utf8),
         "k_height": cf.CFStringCreateWithCString(None, b"Height", utf8),
     }
