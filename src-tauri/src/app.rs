@@ -199,6 +199,10 @@ fn configured_task_key(settings: &Settings) -> Option<&'static str> {
     key_variable(&settings.model.provider)
 }
 
+fn schedule_path(data: &std::path::Path) -> Option<String> {
+    std::path::absolute(data.join("timers.json")).ok()?.into_os_string().into_string().ok()
+}
+
 fn desktop_environment(invocation: &mut Invocation, timers: &str) {
     invocation.env.push(("OPENSKYDIVE_BAR".into(), "1".into()));
     invocation.env.push(("OPENSKYDIVE_TIMERS_FILE".into(), timers.into()));
@@ -2128,9 +2132,13 @@ fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn build_desktop(app: &AppHandle, timers: PathBuf) -> tauri::Result<()> {
+fn build_desktop(app: &AppHandle, timers: Option<String>) -> tauri::Result<()> {
     build_overlay_windows(app)?;
-    crate::alarm_window::start(app, timers)?;
+    if let Some(path) = timers {
+        crate::alarm_window::start(app, PathBuf::from(path))?;
+    } else {
+        eprintln!("openSkydive: timers are unavailable because the profile path cannot be passed to the bridge");
+    }
     build_tray(app)
 }
 
@@ -2959,7 +2967,7 @@ pub fn run() {
             store.move_work_in_background();
             store.note_unnamed_entry(&login_env::lookup);
             let in_force = InForce::new(store.load());
-            let timers = data.join("timers.json");
+            let timers = schedule_path(&data);
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -2998,7 +3006,7 @@ pub fn run() {
                 installer: Installer::default(),
                 ready_update: Mutex::new(None),
                 update_nudge: nudge,
-                timers_file: timers.to_str().ok_or("The timer path must be valid Unicode")?.to_owned(),
+                timers_file: timers.clone().unwrap_or_default(),
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
                     .map(PathBuf::from)
                     .unwrap_or(data.join("mcp.json")),
@@ -3219,6 +3227,23 @@ mod tests {
         let alpha = |x: usize, y: usize| rgba[(y * w + x) * 4 + 3];
         let corners = [alpha(0, 0), alpha(w - 1, 0), alpha(0, h - 1), alpha(w - 1, h - 1)];
         (corners.into_iter().max().unwrap(), rgba.chunks(4).any(|pixel| pixel[3] == 255))
+    }
+
+    #[test]
+    fn desktop_schedule_is_absolute_when_the_bridge_changes_directory() {
+        let path = schedule_path(std::path::Path::new("profile")).unwrap();
+        let mut invocation = invocation_for(&Settings::default(), std::path::Path::new("bridge"), false, false);
+        desktop_environment(&mut invocation, &path);
+        let variable = invocation.env.iter().find(|(k, _)| k == "OPENSKYDIVE_TIMERS_FILE").unwrap();
+        assert_eq!(invocation.cwd.join(&variable.1), std::env::current_dir().unwrap().join("profile/timers.json"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_schedule_disables_timers_for_an_unrepresentable_folder() {
+        use std::os::unix::ffi::OsStrExt;
+        let home = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/profile/\xff"));
+        assert!(schedule_path(home).is_none());
     }
 
     #[test]

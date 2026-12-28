@@ -58,7 +58,7 @@ READS = {
     "qa-demo": ("qa/demo/", "qa/live/", "bridge/openskydive_bridge/watch_click.py",
                 "bridge/openskydive_bridge/watch_area.py", "bridge/openskydive_bridge/agent_choice.py",
                 "bridge/openskydive_bridge/jiuwen_agent.py"),
-    "ui-linux-smoke": (*APP, "qa/linux-smoke/"),
+    "ui-linux-smoke": (*APP, "qa/linux-smoke/", "qa/isolated_x11.py"),
     "driver-patches": (*DRIVER, "scripts/tests/test_computer_use_patches.py", *BRIDGE_CODE,
                        "bridge/tests/__init__.py", "bridge/tests/conftest.py", "bridge/tests/test_background_input.py",
                        "bridge/tests/test_instant.py", "bridge/tests/test_id_ledger.py", "bridge/tests/test_warm_on_speech.py"),
