@@ -488,6 +488,8 @@ On Windows and Linux, say `make the screen brighter`, `dim the screen`, `screen 
 
 On GNOME, say `turn on do not disturb`, `turn off do not disturb`, `打开勿扰模式` or `关闭勿扰模式`. The command sets the same setting as the switch in GNOME's menu and reads it back. macOS and Windows document no way for an ordinary program to turn it on. On those systems and on other Linux desktops, the model receives the request.
 
+Say `put the computer to sleep` or `让电脑进入睡眠`. openSkydive always asks first. After a yes it reports that the computer was asked to sleep, because the system can still wait for another program. The model receives the request when Linux wants a password for it or a program holds it back, and on a Windows computer that has only Modern Standby. `go to sleep` and `休眠` also go to the model.
+
 After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`. If openSkydive can undo its last typing step, `undo` reverses that step first.
 
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what

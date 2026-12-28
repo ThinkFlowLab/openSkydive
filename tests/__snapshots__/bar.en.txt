@@ -6589,10 +6589,17 @@ data-chip: Expand · K1
 + title: Turn Do Not Disturb off
 + Turn Do Not Disturb off
 
-## step.brighter
+## step.sleep
 (as before, but)
 - title: Turn Do Not Disturb off
 - Turn Do Not Disturb off
++ title: Put the computer to sleep
++ Put the computer to sleep
+
+## step.brighter
+(as before, but)
+- title: Put the computer to sleep
+- Put the computer to sleep
 + title: Turn the screen brightness up
 + Turn the screen brightness up
 
@@ -7476,9 +7483,14 @@ data-chip: Collapse · K1
 - Do Not Disturb is on.
 + Do Not Disturb is off.
 
-## done.brightness
+## done.sleep
 (as before, but)
 - Do Not Disturb is off.
++ The computer was asked to sleep.
+
+## done.brightness
+(as before, but)
+- The computer was asked to sleep.
 + The screen brightness is at E1%.
 
 ## done.screenshot

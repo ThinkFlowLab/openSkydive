@@ -53,7 +53,7 @@ from .commands.settings import Setting, requested as setting_requested
 from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener, portable_name
-from .local_agent import BrowserAgent, CaptureAgent, CommandPreview, LocalAccess, LocalAgent, LockAgent, MacMusicAgent, MediaAgent, MusicDialog, PermissionAgent, SoundAgent, ThemeAgent
+from .local_agent import AskingAgent, BrowserAgent, CaptureAgent, CommandPreview, LocalAccess, LocalAgent, LockAgent, MacMusicAgent, MediaAgent, MusicDialog, PermissionAgent, SoundAgent, ThemeAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said
 from .run_log import RunLog
 from .timer_agent import TimerAgent
@@ -644,7 +644,10 @@ class Session:
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         page = Page(setting.key, setting.title.spoken(chinese), setting.result.spoken(chinese), chinese)
-        return await self._send_destination(command, page, lambda _, allowed: change is not None and change(allowed))
+        make = partial(BrowserAgent, page)
+        if setting.question is not None:
+            make = partial(AskingAgent, setting.question.spoken(chinese), self._confirm_local, page)
+        return await self._send_through(make, command, lambda _, allowed: change is not None and change(allowed))
 
     def use_dimmer(self, dimmer: Dimmer | None) -> None:
         if self._answers:
@@ -906,6 +909,10 @@ class Session:
         return await self._send_destination(command, Page(key, title, result, chinese), opener)
 
     async def _send_destination(self, command: Command, destination: Page, opener: FolderOpener) -> bool:
+        return await self._send_through(partial(BrowserAgent, destination), command, opener)
+
+    async def _send_through(self, make: Callable[[Callable[[str], bool], Callable[[], bool], CommandPreview], BrowserAgent], command: Command,
+                            opener: FolderOpener) -> bool:
         epoch: int | None = None
 
         def grant() -> bool:
@@ -916,7 +923,7 @@ class Session:
         def allowed() -> bool:
             return self._instant_agent is agent and self._running() and self._desktop_epoch() == epoch
 
-        agent = BrowserAgent(destination, lambda name: opener(name, allowed), grant, self._preview())
+        agent = make(lambda name: opener(name, allowed), grant, self._preview())
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True

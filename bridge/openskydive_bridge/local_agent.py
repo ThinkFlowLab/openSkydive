@@ -160,6 +160,23 @@ class BrowserAgent(LocalAgent):
         raise AgentFailed(Message("failed.instantFailed", title=page.title))
 
 
+class AskingAgent(BrowserAgent):
+    """Asks before the change, whatever the person has allowed before."""
+
+    def __init__(self, question: Message, confirm: Callable[[Message], Awaitable[bool]], page: Page, opener: Callable[[str], bool],
+                 allowed: Callable[[], bool], preview: CommandPreview) -> None:
+        super().__init__(page, opener, allowed, preview)
+        self._question, self._confirm = question, confirm
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        async def asked(title: str, code: str) -> str | None:
+            if (note := await authorize(title, code)) is not None:
+                return note
+            return None if await self._confirm(self._question) else Message("done.skipped", title=self._page.title)
+
+        return await super().run(query, conversation_id, on_event, asked)
+
+
 class PreviewAgent(LocalAgent):
     _preview: CommandPreview
 

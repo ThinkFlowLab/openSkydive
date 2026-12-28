@@ -8,11 +8,13 @@ import time
 
 import pytest
 
-from openskydive_bridge import computer_brightness, computer_media
+from openskydive_bridge import computer_brightness, computer_media, computer_sleep
+from openskydive_bridge.app_switch import Resolver
 from openskydive_bridge.computer_media import powershell
 from openskydive_bridge.computer_output import for_platform
 from openskydive_bridge.do_not_disturb import for_platform as do_not_disturb_for
-from tests.test_local_answers import Told
+from openskydive_bridge.protocol import Command
+from tests.test_local_answers import Told, _wait_for
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("OSD_OUTPUT_TEST_RUNNER") != "github-hosted",
@@ -116,3 +118,38 @@ def test_powershell_runs_the_brightness_scripts(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(TimeoutError):
         dimming.change(lambda: True)
     print(f"A simulated panel that ignores the change is told as unsure after {time.monotonic() - started:.1f} s")
+
+
+def never(resolve: Resolver) -> Resolver:
+    """The system's own answer whether it can, with a change that fails the trial in place of the real one."""
+    return lambda key: None if resolve(key) is None else lambda allowed: pytest.fail(f"{key} went on without a yes")
+
+
+async def answered_no(words: str, settings: dict[str, Resolver]) -> str:
+    """The question that is asked, or "" when the model stand-in receives the request."""
+    told = Told()
+    told.session.use_settings({key: never(resolve) for key, resolve in settings.items()})
+    try:
+        await told.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
+        first = await _wait_for(told._events, "confirm", "done", "failed")
+        if first.type != "confirm":
+            assert first.type == "done" and len(told.planner.queries) == 1
+            return ""
+        await told.session.handle(Command("answer", {"id": first.fields["id"], "allow": False}))
+        ended = await _wait_for(told._events, "done", "failed")
+        assert ended.type == "done" and ended.fields["summary"].startswith("Skipped") and not told.planner.queries
+        return str(first.fields["question"])
+    finally:
+        await told.session.close()
+
+
+@pytest.mark.parametrize("words", ("put the computer to sleep", "让电脑进入睡眠"))
+def test_sleep_is_asked_first_and_no_leaves_the_machine_awake(words: str) -> None:
+    question = asyncio.run(answered_no(words, computer_sleep.for_platform(sys.platform)))
+    print(words, f"asked {question!r} and took no for an answer" if question else "reached the model stand-in: this machine cannot sleep")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows")
+def test_windows_lets_this_user_switch_the_privilege_on() -> None:
+    assert computer_sleep._enable_shutdown()
+    print("Switched SeShutdownPrivilege on. Sleep states from S1 to S3:", computer_sleep._windows_can())
