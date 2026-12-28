@@ -342,6 +342,22 @@ It goes through the same safety gate, Private mode, Pause and **Esc Esc** as eve
 
 ## Instant commands (no model call)
 
+For a local timer, type `set a timer for ten minutes` or `设置十分钟的计时器`. Use `how long is left?` or
+`计时器还剩多久` to check a single timer. Use `stop the timer` or `停止计时器` to cancel it.
+
+For an alarm, use `set an alarm for 06:30` or `设置上午六点半的闹钟`. For a reminder, use
+`remind me in two hours to call Mia` or `两小时后提醒我给小米打电话`. Use `list timers` or `查看计时器` for the
+deadlines. The list omits reminder text. The alarm window displays that text when the reminder is due.
+
+Keep openSkydive running to hear an alarm. After a restart, the window shows overdue entries with their
+original times. Stop dismisses all entries on display. Snooze delays them by nine minutes.
+To delay one due alarm, use `snooze the alarm` or `闹钟稍后提醒`. If you turn the clock back while an alarm
+is on screen, use the button. The command checks the current clock.
+
+The [local schedule](privacy.md) can contain 20 entries. Use a duration of at most seven days.
+The app deletes the schedule when you dismiss the last entry. Cloud voice still sends speech to the
+provider you chose. Type a reminder to avoid transmitting it as speech.
+
 On macOS, say `switch to Notes` or `切换到备忘录`. Use the name of one running app.
 If several apps match, the request goes to the model. Guide and Dry run leave the current app in front.
 
