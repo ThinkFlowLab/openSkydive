@@ -221,7 +221,7 @@ Each patch's note says what it does in full. In short:
   window. A different process ID or window handle stops the press.
 - `0088-refuse-unsafe-windows-shortcuts.patch`: Windows refuses shortcuts that would post a key with temporary
   modifiers. Ctrl and Alt shortcuts require a separate permission to use the keyboard. It also
-  keeps the driver from opening an app's closed menus to run the command of a shortcut that nobody was asked about. Needs 0087.
+  keeps the driver from opening an app's closed menus to run the command of a shortcut that nobody was asked about, and from taking that command from an open one. Needs 0087.
 - `0089-leave-empty-store-app-frames-out-of-the-windows.patch`: on Windows a Store app such as Calculator can show an empty
   frame before its real window. That frame is no window of the app when the app also has another one, and opening an app
   waits up to a second for the content.

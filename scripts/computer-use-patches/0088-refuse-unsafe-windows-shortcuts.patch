@@ -2,7 +2,7 @@ What: While the driver marked Ctrl as down, a test window received Ctrl+X in thr
   key in three delayed delivery cases. Refuse these shortcuts before changing keyboard state.
   The driver could also open the closed menus of the window in front, find the command with that shortcut and run it
   (KeyboardPreparation.PrepareCommand). A host that asks before a shortcut was not told, so Ctrl+S could save a file with no
-  question. That route is switched off for shortcuts.
+  question. That route is switched off for shortcuts. The driver's direct lookup also finds no command in an open menu's popup.
 Default behaviour changed: the driver refuses a shortcut that would require posting a key with temporary
   modifiers. Commands with a direct menu binding and approved foreground input retain their existing paths.
 Systems: Windows.
@@ -102,6 +102,47 @@ index 30ca7ea..9654bcc 100644
                          }
                          finally { trace.Finish(result); }
                      }
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowCommands.cs b/os_adapter/windows/Sources/Control/NativeWindowCommands.cs
+index 776fe19..ffd08a2 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowCommands.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowCommands.cs
+@@ -11,7 +11,7 @@ namespace ComputerUse.Windows
+     internal sealed partial class NativeUiaKeyboard : INativeWindowCommands, INativeMenuAccelerator
+     {
+         // A shortcut advertised by web content is not a frame binding.
+-        static bool FrameControl(UiaElement element, Window frame, Request r, bool menuBar = false)
++        static bool FrameControl(UiaElement element, Window frame, Request r, bool menuBar = false, bool popupMenu = false)
+         {
+             bool menu = element != null && element.Native.CurrentControlType == ControlType.MenuItem.Id;
+             bool flyout = false;
+@@ -31,7 +31,7 @@ namespace ComputerUse.Windows
+                 var popup = Native.GetAncestor(handle, 2);
+                 // A XAML bar can be hosted on a child site of the frame.
+                 if (menuBar && popup == frame.Handle) continue;
+-                if (!flyout || !Native.IsWindowVisible(popup) || Native.GetWindow(popup, 4) != frame.Handle)
++                if (!popupMenu || !flyout || !Native.IsWindowVisible(popup) || Native.GetWindow(popup, 4) != frame.Handle)
+                     return false;
+             }
+             return false;
+@@ -287,7 +287,8 @@ namespace ComputerUse.Windows
+                 AutomationElement.AcceleratorKeyProperty.Id, accelerator));
+             var matches = UiaClient.Call(() => root.Native.FindAll((UIA.TreeScope)4, condition));
+             r.Check();
+-            if (matches == null || matches.Length == 0) return null;
++            // A shortcut that the host did not allow gets no command from an open menu.
++            if (matches == null || matches.Length == 0 || !menuOnly && matches.Length != 1) return null;
+             var element = UiaClient.Wrap(UiaClient.Call(() => matches.GetElement(0)));
+             // WPF can expose the same item through the frame and the open
+             // popup. Distinct objects with the same accelerator stay ambiguous.
+@@ -298,7 +299,7 @@ namespace ComputerUse.Windows
+                 if (element == null || peer == null || NativeReadStore.Runtime(element) != NativeReadStore.Runtime(peer) ||
+                     UiaClient.Call(() => UiaClient.Current.CompareElements(element.Native, peer.Native)) == 0) return null;
+             }
+-            if (element == null || !store.Within(element, window, r) || !FrameControl(element, window.Native, r)) return null;
++            if (element == null || !store.Within(element, window, r) || !FrameControl(element, window.Native, r, popupMenu: menuOnly)) return null;
+             var role = NativeUiaBoundary.Property(element, AutomationElement.ControlTypeProperty, r);
+             if (!Equals(role, ControlType.MenuItem) && (menuOnly || !Equals(role, ControlType.Button))) return null;
+             if (Equals(role, ControlType.MenuItem) && NativeMenuBarHit.UsesDesktopKeys(window.Native.Handle, element, r))
 diff --git a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
 index 26f0b2e..399da74 100644
 --- a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
@@ -287,10 +328,10 @@ index e872336..48a5f02 100644
          }
      }
 diff --git a/tests/manual/windows_background_matrix.py b/tests/manual/windows_background_matrix.py
-index ed61986..f85ad6b 100644
+index ed61986..4dfea38 100644
 --- a/tests/manual/windows_background_matrix.py
 +++ b/tests/manual/windows_background_matrix.py
-@@ -371,34 +371,11 @@ def lazy_menu(matrix):
+@@ -371,23 +371,17 @@ def lazy_menu(matrix):
      wait_until(lambda: desktop()[0] == hwnd and editor.CurrentHasKeyboardFocus)
      app = matrix.computer.app(window_title=matrix.title)
      app.read(view="tree")
@@ -308,24 +349,28 @@ index ed61986..f85ad6b 100644
 -    matrix.call("ambiguous", lambda: app.press_key("ctrl+j"), foreground_window=hwnd)
 -    events = path.read_text().splitlines()
 -    assert events[-4:] == ["open Workspace", "close Workspace", "open Tools", "close Tools"]
--    header = root.FindFirst(
--        uia.TreeScope_Descendants,
--        client.CreateAndCondition(
--            client.CreatePropertyCondition(uia.UIA_ControlTypePropertyId, uia.UIA_MenuItemControlTypeId),
++        matrix.call(chord, lambda key=chord: app.press_key(key), refusal=True, foreground_window=hwnd)
++    assert path.read_text().splitlines() == ["ready"]
++    # The same with the menu open that has the command.
+     header = root.FindFirst(
+         uia.TreeScope_Descendants,
+         client.CreateAndCondition(
+             client.CreatePropertyCondition(uia.UIA_ControlTypePropertyId, uia.UIA_MenuItemControlTypeId),
 -            client.CreatePropertyCondition(uia.UIA_NamePropertyId, "Tools"),
--        ),
--    )
--    menu = header.GetCurrentPattern(uia.UIA_ExpandCollapsePatternId).QueryInterface(
--        uia.IUIAutomationExpandCollapsePattern
--    )
--    menu.Expand()
--    wait_until(lambda: menu.CurrentExpandCollapseState == 1)
++            client.CreatePropertyCondition(uia.UIA_NamePropertyId, "Workspace"),
+         ),
+     )
+     menu = header.GetCurrentPattern(uia.UIA_ExpandCollapsePatternId).QueryInterface(
+@@ -395,10 +389,8 @@ def lazy_menu(matrix):
+     )
+     menu.Expand()
+     wait_until(lambda: menu.CurrentExpandCollapseState == 1)
 -    matrix.call("already-open", lambda: app.press_key("ctrl+s"), foreground_window=hwnd)
 -    assert menu.CurrentExpandCollapseState == 1
 -    assert path.read_text().splitlines() == [*events, "open Tools"]
 -    assert [e for e in events if e.startswith("execute ")] == ["execute Ctrl+Shift+K", "execute Ctrl+S"]
-+        matrix.call(chord, lambda key=chord: app.press_key(key), refusal=True, foreground_window=hwnd)
-+    assert path.read_text().splitlines() == ["ready"]
++    matrix.call("open-menu", lambda: app.press_key("ctrl+s"), refusal=True, foreground_window=hwnd)
++    assert not [line for line in path.read_text().splitlines() if line.startswith("execute ")]
  
  
  def wpf(matrix):

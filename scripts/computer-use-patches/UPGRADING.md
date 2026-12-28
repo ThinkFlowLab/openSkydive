@@ -19,13 +19,15 @@ Right after a release, so that the new driver has the longest time on `main` bef
    - They fail: the patch is still needed.
    - They pass: upstream may have fixed it. Read the upstream change, then delete the patch or write a test that shows the
      need.
-   - Windows tests in C# need a Windows machine. A test that only fails to compile proves that upstream has not added the
-     same code, not that the problem is still there: read the upstream change too.
+   - They fail to import or to compile: upstream has not added the same code. That does not prove that the problem is
+     still there, so read the upstream change too.
+   - Tests in C# need a Windows machine.
 4. Write each patch out again with its note. Set its `Driver commit:` line to the new commit.
 5. Change `ref` in `scripts/computer-use.ref` and raise `SETUP_VERSION` in `scripts/start.sh`.
 6. Update the table below, and the commit above it.
 7. Read what upstream added for keys, clicks and menus, and check that nothing acts without the bridge's question. On
-   2026-12-28 `develop` had a route that ran a shortcut's command from a closed menu; patch 0088 switches it off.
+   2026-12-28 `develop` had two routes that ran a shortcut's command from a closed or an open menu; patch 0088 switches
+   both off.
 8. Check what openSkydive reads from the driver's output: the bridge parses read results and captions as text
    (`point_check.parse`, `window_frames`, `app_selector`, `tree_lines`).
 9. Replay the [desktop demos](../../qa/demo/README.md). They compare the model's input word for word, so a new tool
@@ -44,21 +46,21 @@ Issue: the upstream issue that reports the problem.
 
 | Patch | Systems | Test that shows it | Verdict | Issue |
 | --- | --- | --- | --- | --- |
-| `0002-click-and-read-without-waits` | all | `test_capture_settle_scope.py` | Keep: its tests fail without it | TODO |
-| `0003-end-what-a-call-leaves-running` | all | `test_mcp_worker_failures.py` | Keep: its tests fail without it | TODO |
-| `0004-start-the-helper-outside-the-worker` | all | `test_helper_broker.py` | Keep: its tests fail without it | TODO |
+| `0002-click-and-read-without-waits` | all | `test_capture_settle_scope.py` | Keep: its tests need code that develop does not have | TODO |
+| `0003-end-what-a-call-leaves-running` | all | `test_mcp_worker_failures.py` | Keep: its tests need code that develop does not have | TODO |
+| `0004-start-the-helper-outside-the-worker` | all | `test_helper_broker.py` | Keep: its tests need code that develop does not have | TODO |
 | `0005-pass-the-desktops-application-directories` | all | `test_connection_desktop_env.py` | Keep: its tests fail without it | TODO |
 | `0006-use-pillow-13` | all | `pyproject.toml` (no test) | Keep: develop still allows Pillow 12 only, and pins 11.3 on Linux | TODO |
 | `0007-list-installed-apps-by-their-localized-name` | macOS | `ApplicationCatalogLocalizedNameTests.swift` | Keep: develop did not change these Swift files; the test was not run without the patch | TODO |
 | `0008-prestart-a-clean-worker-after-reset` | all | `test_worker_prepare_native.py` | Keep: its tests fail without it | TODO |
-| `0009-check-an-element-before-acting-on-it-by-number` | all | `test_element_baseline.py` | Keep: its tests fail without it | TODO |
+| `0009-check-an-element-before-acting-on-it-by-number` | all | `test_element_baseline.py` | Keep: its tests need code that develop does not have | TODO |
 | `0010-name-running-linux-apps-as-the-desktop-does` | Linux | `test_linux_running_app_names.py` | Keep: its tests fail without it | TODO |
-| `0011-find-a-closed-app-by-name` | all | `test_closed_apps_by_name.py` | Keep: its tests fail without it | TODO |
+| `0011-find-a-closed-app-by-name` | all | `test_closed_apps_by_name.py` | Keep: its tests need code that develop does not have | TODO |
 | `0012-wait-for-a-linux-app-s-elements-after-opening-it` | Linux | `test_linux_startup_elements.py` | Keep: its tests fail without it | TODO |
-| `0013-let-a-click-end-the-wait-on-the-windows-report-on-windows` | Windows | `test_element_click_settle.py` | Keep: its tests fail without it | TODO |
+| `0013-let-a-click-end-the-wait-on-the-windows-report-on-windows` | Windows | `test_element_click_settle.py` | Keep: its tests need code that develop does not have | TODO |
 | `0015-prestart-only-the-python-worker-on-windows` | Windows | `test_prestart_python_worker.py` | Keep: its tests fail without it | TODO |
 | `0016-read-many-unread-nodes-in-one-request` | all | `test_fill_reads_in_batches.py` | Keep: its tests fail without it | TODO |
-| `0017-wait-in-a-read-until-text-appears` | all | `test_read_until_text.py` | Keep: its tests fail without it | TODO |
+| `0017-wait-in-a-read-until-text-appears` | all | `test_read_until_text.py` | Keep: its tests need code that develop does not have | TODO |
 | `0020-say-why-the-keyboard-cannot-type-a-text-on-linux` | Linux | `test_linux_unmapped_text_reason.py` | Keep: its tests fail without it | TODO |
 | `0021-find-and-place-the-controls-of-gtk4-windows` | Linux | `test_linux_click_hit_geometry.py` | Keep: its tests fail without it | https://github.com/openJiuwen-ai/computer-use/issues/179 |
 | `0023-compare-the-name-again-when-a-search-ends` | all | `test_main_read_transport_compat.py` | Keep: 28 more tests fail without it | TODO |
@@ -79,30 +81,30 @@ Issue: the upstream issue that reports the problem.
 | `0044-do-not-take-a-clock-for-the-answer-to-an-action-on-linux` | Linux | `test_linux_action_reaction.py` | Keep: its tests fail without it | TODO |
 | `0045-keep-a-click-in-the-window-in-front-from-becoming-a-drag-on-windows` | Windows | `DirectedInputTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
 | `0046-show-the-folder-window-or-the-desktop-at-once-on-windows` | Windows | `test_compat_d34_read_contracts.py` | Keep: its tests fail without it | TODO |
-| `0047-paste-into-a-terminal-on-linux` | Linux | `test_linux_paste_into_a_terminal.py` | Keep: its tests fail without it | TODO |
+| `0047-paste-into-a-terminal-on-linux` | Linux | `test_linux_paste_into_a_terminal.py` | Keep: its tests need code that develop does not have | TODO |
 | `0048-select-the-old-text-of-an-address-bar-before-replacing-it-on-windows` | Windows | `WindowKeyboardTests.cs` | Keep: its tests fail without it | TODO |
 | `0049-list-the-shells-own-windows-without-ui-automation-on-windows` | Windows | `WindowWalkTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
-| `0050-tell-a-closed-store-app-that-windows-keeps-suspended` | Windows | `test_closed_apps_by_name.py` | Keep: its tests fail without it. Goes together with 0011 | TODO |
+| `0050-tell-a-closed-store-app-that-windows-keeps-suspended` | Windows | `test_closed_apps_by_name.py` | Keep: its tests need code that develop does not have. Goes together with 0011 | TODO |
 | `0051-open-a-desktop-icon-that-another-window-covers-on-windows` | Windows | `DirectedInputTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
 | `0052-take-window-pictures-from-the-compositor-on-windows` | Windows | `CaptureSourceTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
 | `0055-take-the-place-of-an-app-click-first` | all | `test_background_interface_parity.py` | Keep: 10 more tests fail without it | TODO |
 | `0056-read-the-names-of-installed-apps-in-one-pass-on-windows` | Windows | `LaunchNameTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
-| `0057-forget-between-calls-without-ending-the-worker` | all | `test_forget_between_calls.py` | Keep: its tests fail without it | TODO |
+| `0057-forget-between-calls-without-ending-the-worker` | all | `test_forget_between_calls.py` | Keep: its tests need code that develop does not have | TODO |
 | `0058-build-without-downloading-the-unicode-tables` | all | `test_read_engine_unicode.py` | Keep: its tests fail without it | TODO |
 | `0059-open-a-closed-app-again-by-its-name-on-windows` | Windows | `test_windows_closed_apps.py` | Keep: its tests fail without it | TODO |
 | `0060-give-long-changes-as-the-window` | all | `test_text_after_an_action.py` | Keep: its tests fail without it | TODO |
 | `0060-read-what-changed-after-an-action` | all | `test_instructions.py` | Keep: its tests fail without it | TODO |
 | `0061-read-a-list-of-icons-without-the-fallback` | all | `patterns/tests.rs` in the Rust reader | Keep: develop did not change the reader; the test was not run without the patch | TODO |
 | `0062-say-when-a-key-changed-nothing-in-a-uwp-window` | Windows | `WindowKeyboardTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
-| `0063-let-a-host-allow-one-shortcut-on-the-real-keyboard-on-windows` | Windows | `test_real_keys.py` | Keep: its tests fail without it | TODO |
+| `0063-let-a-host-allow-one-shortcut-on-the-real-keyboard-on-windows` | Windows | `test_real_keys.py` | Keep: its tests need code that develop does not have | TODO |
 | `0065-press-a-shortcut-in-the-app-in-front-on-windows` | Windows | `qa/live/browser_keys.py` (pastes) | Keep: since 0088 only the driver's own Ctrl+V needs it; look at this one first at the next upgrade | TODO |
 | `0066-refuse-a-shortcut-that-would-arrive-as-its-plain-key-on-windows` | Windows | `WindowKeyboardTests.cs` | Keep: develop now runs some shortcuts through the app's menu, but still sends the others without checking | TODO |
 | `0067-send-a-browser-window-no-keys-that-another-takes-on-windows` | Windows | `IntentTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
 | `0068-keep-the-text-of-a-paste-out-of-the-clipboard-history-on-windows` | Windows | `qa/live/browser_keys.py` | Keep: develop does not mark its temporary clipboard text | TODO |
 | `0069-press-keys-in-a-windows-app-in-front-on-windows` | Windows | `test_real_keys.py` | Keep: develop sends such a window only messages, which it ignores | TODO |
 | `0070-find-an-app-at-once-on-windows` | Windows | `LaunchNameTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
-| `0071-check-shortcuts-before-dispatch` | all | `test_ask_first.py` | Keep: its tests fail without it | TODO |
-| `0072-open-a-folder-or-settings-page-by-a-fixed-name-on-windows` | Windows | `test_opening_reads_a_window_once.py` | Keep: its tests fail without it | TODO |
+| `0071-check-shortcuts-before-dispatch` | all | `test_ask_first.py` | Keep: its tests need code that develop does not have | TODO |
+| `0072-open-a-folder-or-settings-page-by-a-fixed-name-on-windows` | Windows | `test_opening_reads_a_window_once.py` | Keep: its tests need code that develop does not have | TODO |
 | `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows` | Windows | `qa/live/browser_keys.py` | Keep: develop did not change the wait for a paste | TODO |
 | `0074-find-an-app-by-its-name-in-another-language-on-windows` | Windows | `LaunchNameTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
 | `0075-bring-a-window-forward-without-a-key-on-windows` | Windows | `ForegroundActivationTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |

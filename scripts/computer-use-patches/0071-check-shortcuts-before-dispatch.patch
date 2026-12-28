@@ -5,7 +5,7 @@ Default behaviour changed: no. The host supplies the list per call.
 Systems: all.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
-Remove when: both pinned drivers check host restrictions at dispatch.
+Remove when: the pinned driver checks host restrictions at dispatch.
 Test: tests/unit_tests/test_ask_first.py
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py

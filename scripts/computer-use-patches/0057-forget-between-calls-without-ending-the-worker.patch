@@ -11,7 +11,7 @@ What: a host can have the worker forget between calls, instead of ending it with
   on an element that became another one.
 Default behaviour changed: no; nothing is forgotten unless a host asks. openSkydive asks at the end of a task that ended as
   usual, and resets after a stop, a pause or a failure.
-Systems: the MCP client, session and worker (Python); used on macOS and Windows.
+Systems: the MCP client, session and worker (Python); used on all three.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0056)
 Upstream: TODO
 Remove when: the pinned commit can drop a session's names without ending its worker.

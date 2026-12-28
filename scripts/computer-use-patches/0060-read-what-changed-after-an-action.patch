@@ -3,7 +3,7 @@ What: the tool's text no longer teaches a whole read after every action. Its exa
   the whole window every time. The example now reads without it: the tool displays what changed, and the observation's text in
   code is still the whole tree, so a search of it finds the same. The text says when full=True is for.
 Default behaviour changed: only the text that models read. A read with full=True gives the whole window, as before.
-Systems: the tool description and the agent's instructions; used on macOS and Windows.
+Systems: the tool description and the agent's instructions; used on all three.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0058)
 Upstream: TODO
 Remove when: the pinned commit's example reads what changed after an action.
