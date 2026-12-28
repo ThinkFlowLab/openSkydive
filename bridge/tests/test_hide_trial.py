@@ -21,4 +21,4 @@ async def test_trial_refuses_a_personal_session(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(live_hide, "PLATFORM", "darwin")
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     with pytest.raises(RuntimeError, match="hosted Mac"):
-        await live_hide.test_hide_app()
+        await live_hide.test_hide_app(monkeypatch)
