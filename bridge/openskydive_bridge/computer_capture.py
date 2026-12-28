@@ -1,4 +1,6 @@
-"""Local PNG capture on Windows and X11."""
+"""Save one screenshot as a private PNG."""
+
+from __future__ import annotations
 
 import importlib.util
 import os
@@ -9,10 +11,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
+from . import screen_stream as screen
 from .windows_folders import known_folder
 
 if importlib.util.find_spec("PIL"):
-    from PIL import ImageGrab, features
+    from PIL import Image, ImageGrab, features
 
 Capture = Callable[[Callable[[], bool]], Path]
 _SCREENSHOTS = UUID("B7BEDE81-DF94-4682-A7D8-57A52620B86F").bytes_le
@@ -30,16 +33,36 @@ def _check(allowed: Callable[[], bool]) -> None:
 def save_screen(folder: Path, now: datetime, allowed: Callable[[], bool], display: str | None) -> Path:
     _check(allowed)
     with ImageGrab.grab(all_screens=True, xdisplay=display) as picture:
+        return _save(picture, folder, now, allowed)
+
+
+def save_mac_screen(allowed: Callable[[], bool]) -> Path:
+    _check(allowed)
+    main = next((display for display in screen.list_displays() if display["main"]), None)
+    if main is None:
+        raise screen.ScreenStreamUnavailable("No main display")
+    region = (main["x"], main["y"], main["width"], main["height"])
+    _check(allowed)
+    with screen.ScreenStream(region=region, extra_args=["--require-access"], start_timeout=1.5) as stream:
         _check(allowed)
-        folder.mkdir(parents=True, mode=0o700, exist_ok=True)
-        target = folder / f"Screenshot {now:%Y-%m-%d %H%M%S}.png"
-        with TemporaryDirectory(dir=folder) as staging:
-            pending = Path(staging) / "screen.png"
-            with open(pending, "xb", opener=_private) as stream:
-                _check(allowed)
-                picture.save(stream, "PNG")
+        frame = stream.wait_newer(0, 0.6)
+        if frame is None:
+            raise TimeoutError("No screen frame")
+    with frame.image() as picture:
+        return _save(picture, Path.home() / "Desktop", datetime.now(), allowed)
+
+
+def _save(picture: Image.Image, folder: Path, now: datetime, allowed: Callable[[], bool]) -> Path:
+    _check(allowed)
+    folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+    target = folder / f"Screenshot {now:%Y-%m-%d %H%M%S}.png"
+    with TemporaryDirectory(dir=folder) as staging:
+        pending = Path(staging) / "screen.png"
+        with open(pending, "xb", opener=_private) as stream:
             _check(allowed)
-            target.hardlink_to(pending)
+            picture.save(stream, "PNG")
+        _check(allowed)
+        target.hardlink_to(pending)
     return target
 
 
