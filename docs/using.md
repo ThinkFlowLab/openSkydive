@@ -438,14 +438,15 @@ These commands run on your computer without calling a model when the window in f
 - **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
 - **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
-On macOS, say `menu Export as PDF` or `菜单 导出为 PDF` to choose a command in the menu bar of the app in front.
+On macOS and Windows, say `menu Export as PDF` or `菜单 导出为 PDF` to choose a command in the menu bar of the app in front.
 Say the whole name as the menu shows it. You can leave out the dots at its end. Commands in submenus count too.
 openSkydive reads the menus on your computer without opening them. It leaves out the Apple menu and its own menus.
+On Windows it then opens the menus on the way, chooses the command and closes them. Your pointer stays in place. This works in apps with a classic menu bar, such as Registry Editor. Newer apps that draw their own menus go to the model.
 In Safe mode it asks first when the command closes, quits or reverts something, or has a name such as `Delete`. The question names the menu.
 In both modes it asks the task's model whether the command may delete for good or pay, as it does for a button that you name.
 It leaves that out for a fixed list of harmless commands, such as `New`, `Save` and `Zoom In`, and for a name that ends in dots, because such a command opens a dialog first. Entries of menus that list files, pages or scripts always get the question.
 If the command is greyed out, openSkydive says so. If no command has that name, or more than one, the request goes to the model.
-It also goes to the model in Private mode, when you share one app, and on Windows and Linux.
+It also goes to the model in Private mode, when you share one app, and on Linux.
 
 Ask `where is Export as PDF?` or `导出为 PDF在哪里？` to hear where a command is, such as `File > Export as PDF…`. Nothing is chosen, also in Guide and Dry run.
 openSkydive answers when exactly one command or submenu has that name and no window shows the same name.

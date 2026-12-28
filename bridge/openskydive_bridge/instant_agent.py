@@ -489,6 +489,9 @@ class InstantAgent:
     async def _ready(self, step: InstantStep, authorize: Authorize) -> InstantStep | str:
         return step
 
+    def _aborted(self, code: str, step: InstantStep) -> str:
+        return abort_message(code, cjk=step.cjk)
+
     def _refused(self, step: InstantStep, why: str) -> str:
         if self._mode != "act":
             return step.shown_summary(self._mode)
@@ -596,7 +599,7 @@ class InstantAgent:
                     self._on_invalidate_binding()
                 if code in NOT_FOUND:
                     raise WindowNotFound(code)
-                return self._worker.told(abort_message(code, cjk=step.cjk))
+                return self._worker.told(self._aborted(code, step))
             binding = _parse_binding(execution.content)
             if binding is not None and self._on_binding is not None:
                 if self._holds_epoch is None or self._holds_epoch() == start_holds:

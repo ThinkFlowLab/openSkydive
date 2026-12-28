@@ -12,9 +12,9 @@ from .controls import Control, controls, scoped_tree
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text, tree_labels
-from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, linux_window_root, not_done
+from .instant import ABORT_PREFIX, APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, linux_window_root, not_done
 from .instant_agent import InstantAgent, WindowNotFound
-from .menus import FURTHER
+from .menus import FURTHER, label_of
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 from .plan_steps import element_read_code
@@ -67,7 +67,7 @@ class AimedAgent(InstantAgent):
         if found is None or read_from is None or not words:
             raise WindowNotFound("unsure")
         authorize.saw(seen)
-        self._app = read_from[1]
+        self._app, self._window_ref = read_from[1], int(read_from[2])
         self._window, self._words = (read_from[0], seen.partition("\n")[0]), words
         self._control = found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
@@ -79,7 +79,7 @@ class AimedAgent(InstantAgent):
         if command.answers:
             return self._worded(f"done.{command.done}", command.done_zh, step.cjk)
         if not found.enabled:
-            return self._worded("done.menuOff", "菜单中的“{name}”现在不可用，没有选择任何菜单项。", step.cjk)
+            return self._aborted("greyed", step)
         if command.satisfied is not None and command.satisfied(found):
             return self._worded(f"done.{command.already}", command.already_zh, step.cjk)
         return None
@@ -91,6 +91,11 @@ class AimedAgent(InstantAgent):
         if self._mode == "act" and (why in (MENU_CLOSES, WRITE_THE_NUMBER) or self._authorize.not_done() is not None):
             raise WindowNotFound("unsure")
         return message
+
+    def _aborted(self, code: str, step: InstantStep) -> str:
+        if code != "greyed":
+            return super()._aborted(code, step)
+        return self._worded("done.menuOff", "菜单中的“{name}”现在不可用，没有选择任何菜单项。", step.cjk)
 
     def _worded(self, code: str, chinese: str, zh: bool) -> Message:
         message = Message(code, name=self._control.name)
@@ -114,7 +119,8 @@ class AimedAgent(InstantAgent):
             step, title=title, guide_summary=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,
             risky=any(map(command.can_lose, self._words)),
             harmless=command.known_names or all(command.harmless(words, control.name) for words in self._words),
-            code=f"computer.app({app}).element({control.number}).{press}\nprint({json.dumps(MARKER_PRESSED)})\nprint({json.dumps(MARKER_SENT)})",
+            code=f"computer.app({app}).element({control.number}).{press}\nprint({json.dumps(MARKER_PRESSED)})\nprint({json.dumps(MARKER_SENT)})"
+            if command.press is None else command.press(control, self._app, self._window_ref, (MARKER_PRESSED, MARKER_SENT, ABORT_PREFIX)),
             skip_postwrite_observe=bool(quick))
 
     async def _still_there(self) -> str | None:
@@ -138,9 +144,17 @@ class AimedAgent(InstantAgent):
         for look in command.looks if read_from else ():
             if code := look(seen, read_from[1], int(read_from[2])):
                 seen = f"{seen}{FURTHER}{await self._look(code)}"
+        if command.read_here is not None:
+            seen = f"{seen}{FURTHER}{await asyncio.to_thread(command.read_here, self._lookup.target.window)}"
         found = command.locate(seen, heard)
-        words = tree_labels(seen).get(found.number, []) if found else []
-        return seen, found, read_from, words
+        return seen, found, read_from, self._words_on(found, seen)
+
+    def _words_on(self, found: Control | None, seen: str) -> list[str]:
+        if found is None:
+            return []
+        if self._lookup.aim[0].read_here is not None:  # the driver gave it no number
+            return [label_of(found, seen)]
+        return tree_labels(seen).get(found.number, [])
 
     async def _proved(self) -> bool:
         expected = self._command.satisfied

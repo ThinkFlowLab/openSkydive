@@ -10,7 +10,7 @@ from .controls import Control, controls, plain, shown_name
 from .gate import risky_element
 
 _BAR, _SCOPE = "Application menu:", "Scope: application menu."
-_TOLD = "INSTANT_MENUS "
+_TOLD, _LISTED = "INSTANT_MENUS ", "INSTANT_ITEMS "
 BETWEEN = " > "
 FURTHER = "\nINSTANT_FURTHER\n"  # between the window and what was read besides
 # An app names these in its own language, except the bar in simplified Chinese.
@@ -30,6 +30,7 @@ _ENDS = re.compile(
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _PARTLY = re.compile(r"\b(?:partial|incomplete|unavailable|diff)\b")
 _ELLIPSIS = re.compile(r"\s*(?:…|\.\.\.)$")
+_KEY = re.compile(r"\s*\([A-Za-z0-9]\)$")  # as in "导出(E)...", which nobody says
 
 # Every other command gets the question to the model that a click on a button gets. Nothing here undoes, clears, closes or sends.
 _HARMLESS = frozenset(map(plain, (
@@ -117,8 +118,19 @@ def _items(menu: str, lines: list[str]) -> Iterator[Item]:
                        after is not None and len(after["tabs"]) > depth)
 
 
+Listed = tuple[tuple[str, ...], bool, str]  # the names of a command's menus and its own, whether it opens a menu, and its shortcut
+
+
+def listed(found: Iterable[Listed]) -> str:
+    """Commands that were read another way, for ``items``. An app may grey one out only when its menu opens."""
+    return _LISTED + json.dumps(list(found))
+
+
 def items(seen: str) -> tuple[Item, ...]:
     """Every command in the menus, or none when a part of them was not read: only then is one match the only one."""
+    for line in seen.split("\n"):
+        if line.startswith(_LISTED):
+            return tuple(Item(-1, tuple(path), True, opens) for path, opens, _ in json.loads(line.removeprefix(_LISTED)))
     match _told(seen):
         case [[bar], menus] if len(titles := _titles(bar)) == len(menus):
             shown = [menu.partition(f"\n{_SCOPE}\n") for menu in menus]
@@ -129,8 +141,14 @@ def items(seen: str) -> tuple[Item, ...]:
     return tuple(item for title, (_, _, rows) in zip(titles, shown) for item in _items(title, _commands(rows)))
 
 
+def label_of(control: Control, seen: str) -> str:
+    """How the driver would write a command of ``listed``."""
+    rows = (row for line in seen.split("\n") if line.startswith(_LISTED) for row in json.loads(line.removeprefix(_LISTED)))
+    return next(f"menu item {path[-1]}, Shortcut: {shortcut}" for path, _, shortcut in rows if BETWEEN.join(path) == control.name)
+
+
 def _bare(name: str) -> str:
-    return plain(_ELLIPSIS.sub("", name))
+    return plain(_KEY.sub("", _ELLIPSIS.sub("", name)))
 
 
 def _named(seen: str, name: str) -> Item | None:
@@ -171,7 +189,7 @@ def _name_on(label: str) -> str:
 def can_lose(label: str) -> bool:
     """Whether the command closes, quits or reverts, by its words or by its shortcut in any language, or is one that the gate asks about."""
     name, shortcut = _name_on(label), _SHORTCUT.search(label)
-    chord = "+".join(_GLYPHS.get(key, key) for key in (*shortcut[1], shortcut[2])) if shortcut else ""
+    chord = "+".join(_GLYPHS.get(key, key) for key in (*shortcut[1], shortcut[2])) if shortcut else label.partition(", Shortcut: ")[2].replace("Strg", "Ctrl")
     ends = _bare(name) not in _ENDS_NOTHING and _ENDS.search(name)
     return bool(ends or risky_element(f"menu item {name}") or chord and what_it_does(chord))
 
@@ -181,4 +199,4 @@ def harmless(label: str, path: str) -> bool:
     A menu that lists files or scripts can have any name in it."""
     name = _name_on(label)
     listed = _LISTS.intersection(map(_bare, path.split(BETWEEN)[:-1]))
-    return not listed and (bool(_ELLIPSIS.search(name)) or _bare(name) in _HARMLESS)
+    return not listed and (bool(_ELLIPSIS.search(_KEY.sub("", name))) or _bare(name) in _HARMLESS)

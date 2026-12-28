@@ -1,6 +1,6 @@
 import re
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 
 from ..controls import SAID, Control
 
@@ -37,7 +37,10 @@ class Aimed:
     answers: bool = False  # a question: what was found is the answer, in every mode
     systems: frozenset[str] = frozenset({"darwin", "win32", "linux"})
     looks: tuple[Callable[[str, str, int], str | None], ...] = ()  # the code of further looks, each from what was seen, the app and the window
+    read_here: Callable[[int], str] | None = None  # what the bridge itself reads of the window, beside the driver
+    press: Callable[[Control, str, int, tuple[str, str, str]], str] | None = None  # the code, where one click on an element is not enough
     can_lose: Callable[[str], bool] = lambda label: False  # whether what the app writes on it asks first
+    on: Mapping[str, "Aimed"] = field(default_factory=dict)  # the same command where a system does it another way
 
     @property
     def may_mean_the_answer(self) -> bool:

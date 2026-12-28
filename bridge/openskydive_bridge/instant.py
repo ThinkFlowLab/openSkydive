@@ -1156,6 +1156,7 @@ def _excluded(target: Target, command: Aimed, platform: str) -> bool:
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
     if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command, platform):
         return None
+    command = command.on.get(platform, command)
     if platform == "linux":
         code = _build_linux_code(target, target.clean_title, None, command)
     else:

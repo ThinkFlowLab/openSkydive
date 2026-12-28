@@ -104,10 +104,10 @@ SHOP = Target("Shop", 7, "Shop", visible_count=1)
 
 
 @pytest.mark.parametrize("target, scope, platform, starts", (
-    (SHOP, EveryApp(), "darwin", True), (SHOP, EveryApp(), "win32", False), (SHOP, EveryApp(), "linux", False),
+    (SHOP, EveryApp(), "darwin", True), (SHOP, EveryApp(), "win32", True), (SHOP, EveryApp(), "linux", False),
     (SHOP, OneApp("Shop"), "darwin", False), (Target("openSkydive", 7, "Settings"), EveryApp(), "darwin", False), (None, EveryApp(), "darwin", False),
 ))
-def test_it_is_for_the_app_in_front_on_a_mac_and_not_openskydive(target, scope, platform, starts):
+def test_it_is_for_the_app_in_front_and_not_openskydive(target, scope, platform, starts):
     assert (plan("menu Save", target=target, scope=scope, platform=platform) is not None) is starts
 
 
@@ -272,7 +272,7 @@ async def test_every_command_that_is_not_known_to_be_harmless_is_put_to_the_mode
     *((f"菜单项 {name}", True) for name in ("全部关闭", "强制退出", "断开连接", "结束任务", "删除")),
     *((f"選單項目 {name}", True) for name in ("關閉", "結束", "登出", "強制結束", "中斷連線", "重新啟動")),
     *((f"menu item {name}", False) for name in ("Exit Full Screen", "Close-Up", "Restart Playback", "退出全屏幕", "跳到结束", "還原", "還原, Shortcut: ⌘Z")),
-    ("check menu item Delete mail after download", True), ("menu item Disclose", False), ("menu item Move All Old Messages and Delete Them", False),
+    ("check menu item Delete mail after download", True), ("menu item Disclose", False), ("menu item Weg, Shortcut: Alt+F4", True), ("menu item Weg, Shortcut: Strg+W", True), ("menu item Neu, Shortcut: Strg+N", False), ("menu item Move All Old Messages and Delete Them", False),
 ))
 def test_a_command_that_closes_is_known_by_its_words_or_its_shortcut(label, asks):
     assert can_lose(label) is asks
