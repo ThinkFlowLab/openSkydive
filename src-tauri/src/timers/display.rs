@@ -93,7 +93,11 @@ impl Alarm {
             Answer::Stop => self.file.change(|timers| self.ringing.stop(timers))?,
             Answer::Snooze => self.file.change(|timers| self.ringing.snooze(timers, now))?,
         }
-        self.look(now);
+        // A clock rollback can give a snoozed alarm its original deadline.
+        self.ringing = Ringing::default();
+        if !self.look(now) {
+            self.revision += 1;
+        }
         Ok(())
     }
 }
@@ -115,6 +119,19 @@ mod tests {
 
     fn now(seconds: u64) -> Now {
         Now::at(Duration::from_secs(seconds)).unwrap()
+    }
+
+    #[test]
+    fn snoozing_after_rollback_can_reuse_the_original_deadline() {
+        let (_dir, mut alarm) = alarm(DUE);
+        assert!(alarm.look(&now(1000)));
+        assert!(!alarm.look(&now(460)));
+        alarm.answer(Answer::Snooze, 1, &now(460)).unwrap();
+        assert!(alarm.shown().rings.is_empty());
+        assert_eq!(alarm.shown().revision, 2);
+        assert!(!alarm.look(&now(999)));
+        assert!(alarm.look(&now(1000)));
+        assert_eq!(alarm.shown().rings.len(), 1);
     }
 
     #[test]
