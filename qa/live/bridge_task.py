@@ -63,9 +63,10 @@ TEXT_LINE = re.compile(r"^\s*\d+ text (?:Description: .*?, Value: )?(.*)$", re.M
 
 
 def calc_display(tree: str):
-    """The main display: the last text element above the keypad (the one before is the previous expression)."""
+    """The main display: the last text element above the keypad (the one before is the previous expression).
+    The driver quotes a value that has a comma in it."""
     texts = [t.replace("\u200e", "").replace("\u200f", "").strip() for t in TEXT_LINE.findall(tree)]
-    return texts[-1] if texts else None
+    return re.sub(r'^"(.*)"$', r"\1", texts[-1]) if texts else None
 
 
 def windows(*owners):
