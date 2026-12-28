@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from openskydive_bridge import window_size
+from openskydive_bridge import instant, window_size
 from openskydive_bridge.computer_media import settled
 from tests.live_desktop import hosted
 from tests.live_switch import request_switch
@@ -29,16 +29,21 @@ def shown(window: int) -> set[str]:
     return states(subprocess.check_output(["xprop", "-id", str(window), "_NET_WM_STATE"], text=True, timeout=2))
 
 
-async def says(words: str) -> None:
+def on_this_desktop() -> Told:
     trial = Told()
     trial.session.use_window_size(window_size.for_platform(PLATFORM))
+    trial.session._instant_target = instant.desktop_target_reader(PLATFORM)
+    return trial
+
+
+async def says(words: str) -> None:
+    trial = on_this_desktop()
     await request_switch(trial, words)
     assert not trial.planner.queries and not trial.desktop.calls
 
 
 async def hands_over(words: str) -> None:
-    trial = Told()
-    trial.session.use_window_size(window_size.for_platform(PLATFORM))
+    trial = on_this_desktop()
     await request_switch(trial, words)
     assert len(trial.planner.queries) == 1 and trial.planner.queries[0].endswith(words)
     print("Verified one planner handoff for", words)

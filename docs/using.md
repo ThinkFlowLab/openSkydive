@@ -389,6 +389,7 @@ The model gets the request when that window is minimized or waits for a dialog, 
 On Linux with X11, say `maximize`, `restore this window`, `full screen`, `exit full screen`, `minimize` or `next window`,
 or `最大化`, `还原窗口`, `全屏`, `退出全屏`, `最小化` or `下一个窗口`. The bridge asks the window manager and then reads the result.
 Halves, the other screen and `put it back` go to the model there, and on Wayland every command does.
+In a browser `exit full screen` goes to the model too, because a video on the page can be what is full screen.
 
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
 The local command asks before closing the app's only window. It checks the app and window again

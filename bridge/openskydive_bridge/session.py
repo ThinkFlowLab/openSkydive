@@ -763,11 +763,19 @@ class Session:
         if self._answers:
             self._size_window = resolve
 
+    async def _may_show_a_video(self, command: Command) -> bool:
+        """A browser's window is full screen too while its video is, and the video stays over the page when only the window leaves."""
+        try:
+            target = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
+        except Exception:  # noqa: BLE001 - an unread window may be a browser
+            return True
+        return target is None or instant_mod.is_browser(target.app)
+
     async def _window_size(self, command: Command) -> bool:
         if not self._size_window or not self._remote_request_allowed(command):
             return False
         kind = window_size.asked(command.text, self._window_kind)
-        if not kind:
+        if not kind or kind == "leaveFullScreen" and await self._may_show_a_video(command):
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         for page in window_size.pages(kind, chinese):

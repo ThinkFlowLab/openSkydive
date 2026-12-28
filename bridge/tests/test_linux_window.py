@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from unittest.mock import Mock
 
 import pytest
 
@@ -87,9 +88,10 @@ def manager(monkeypatch: pytest.MonkeyPatch) -> Manager:
     return manager
 
 
-async def asks(*words: str) -> Told:
+async def asks(*words: str, app: str | None = "editor") -> Told:
     trial = Told()
     trial.session.use_window_size(window_size.for_platform("linux"))
+    trial.session._instant_target = lambda: app and instant.Target(app, EDITOR, "Notes", x11_pid=501)
     return await trial.says(*words)
 
 
@@ -108,6 +110,25 @@ async def test_the_window_manager_sizes_the_window(manager: Manager, words: str,
     assert trial.said == [said] and not trial.planner.queries
     assert manager.states == {EDITOR: after, NOTES: set()} and manager.opened == 0
     assert len(manager.asked) == int(before != after)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app", ("Google Chrome", "Firefox", None))
+@pytest.mark.parametrize("words", ("exit full screen", "退出全屏"))
+async def test_the_model_leaves_full_screen_where_a_video_can_be_what_is_full_screen(manager: Manager, words: str, app: str | None) -> None:
+    manager.states[EDITOR] = {FULL}
+    trial = await asks(words, app=app)
+    assert len(trial.planner.queries) == 1 and not manager.asked and manager.states[EDITOR] == {FULL}
+
+
+@pytest.mark.asyncio
+async def test_the_model_leaves_full_screen_when_the_window_cannot_be_read(manager: Manager) -> None:
+    manager.states[EDITOR] = {FULL}
+    trial = Told()
+    trial.session.use_window_size(window_size.for_platform("linux"))
+    trial.session._instant_target = Mock(side_effect=OSError("the display is gone"))
+    await trial.says("exit full screen")
+    assert len(trial.planner.queries) == 1 and not manager.asked
 
 
 @pytest.mark.asyncio
