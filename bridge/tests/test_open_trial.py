@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from openskydive_bridge import session
 from openskydive_bridge.agent_port import Authorize
 from openskydive_bridge.open_first import UNFINISHED_NOTE, noted
 from tests import live_open as trial
@@ -60,3 +61,16 @@ def test_failed_read_exposes_only_fixed_diagnostics(reason: str) -> None:
 def test_launch_note_cannot_supply_the_error_category() -> None:
     text = "launch returned an error" + noted(UNFINISHED_NOTE, "Mousepad")
     assert trial.category(({}, {"content": text})) == "unknown"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", ["en", "zh"])
+@pytest.mark.parametrize("system", ["win32", "linux", "darwin"])
+async def test_platform_handoffs(monkeypatch: pytest.MonkeyPatch, language: str, system: str) -> None:
+    monkeypatch.setattr(session, "PLATFORM", system)
+    app, _ = trial.request(system, language)
+    words = await trial.handoffs(system, language, app)
+    english = language == "en"
+    hide = ("hide " if english else "隐藏") + app
+    close = ("close " if english else "关闭") + app
+    assert words == {"win32": [hide], "linux": [hide, close], "darwin": []}[system]

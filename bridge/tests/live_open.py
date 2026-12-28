@@ -5,13 +5,14 @@ import sys
 
 import pytest
 
-from openskydive_bridge import app_switch, foreground
+from openskydive_bridge import app_hide, app_switch, foreground
 from openskydive_bridge.computer_media import settled
 from openskydive_bridge.open_first import only_answer
 from openskydive_bridge.real_desktop import ComputerUseDesktop
 from tests.live_desktop import hosted
 from tests.live_windows_places import Driver, Folders, first_request
 from tests.live_windows_switch import active_app
+from tests.test_local_answers import Told
 from tests.test_open_first import act, agent_with
 
 
@@ -57,6 +58,21 @@ async def verify(connection: Driver, app: str, words: str) -> None:
     print("Verified foreground app and zero planner calls for", words)
 
 
+async def handoffs(system: str, language: str, app: str) -> list[str]:
+    requests = []
+    if system in {"win32", "linux"}:
+        requests.append(("hide " if language == "en" else "隐藏") + app)
+    if system == "linux":
+        requests.append(("close " if language == "en" else "关闭") + app)
+    for words in requests:
+        trial = Told()
+        trial.session.use_hide(app_hide.for_platform(system))
+        await trial.says(words)
+        assert len(trial.planner.queries) == 1 and trial.planner.queries[0].endswith(words)
+        assert not trial.desktop.calls and "confirm" not in trial.kinds
+    return requests
+
+
 @pytest.mark.asyncio
 async def test_open_app() -> None:
     if not hosted(os.environ):
@@ -66,5 +82,7 @@ async def test_open_app() -> None:
     try:
         await desktop.prepare()
         await verify(desktop._connected(), app, words)
+        for handed in await handoffs(sys.platform, os.environ["DESKTOP_LANGUAGE"], app):
+            print("Verified one planner handoff for", handed)
     finally:
         await desktop.close()
