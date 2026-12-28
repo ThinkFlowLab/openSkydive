@@ -19,3 +19,13 @@ async def test_trial_rejects_non_matching_desktops(monkeypatch, event: str, runn
     monkeypatch.setattr(live_switch.subprocess, "run", Mock(side_effect=AssertionError("unexpected launch")))
     with pytest.raises(RuntimeError, match="hosted"):
         await live_switch.test_switch_between_apps()
+
+
+@pytest.mark.parametrize("finder,editor,front,ready", [
+    (True, True, 2, True), (False, True, 2, False), (True, False, 2, False),
+    (True, True, 1, False), (True, True, 3, False),
+])
+def test_both_apps_must_be_running_with_the_editor_in_front(monkeypatch, finder, editor, front, ready) -> None:
+    apps = {"Finder": Mock(pid=1) if finder else None, "TextEdit": Mock(pid=2) if editor else None}
+    monkeypatch.setattr(live_switch, "lookup", apps.get)
+    assert live_switch.prepared(front) is ready
