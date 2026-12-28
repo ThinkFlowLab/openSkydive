@@ -392,6 +392,13 @@ Window or View menu of the app in front, in English or Simplified Chinese. `Maxi
 or with menus in another language, goes to the model. A command takes a few seconds, because the menu is read first.
 Say `put it back` to undo the last half or Fill. It works while the window and the screens are as the command left them.
 
+On a Mac, say `Safari left, Notes right` or `Notes 放右边，Safari 放左边` to put two apps side by side. Use the names that macOS shows
+or the names of the apps in the Applications folder. Each app needs exactly one open window. A minimized one and one on another
+desktop count too. Both windows have to be on the same screen.
+Before a window moves, each app comes to the front once, because an app offers its halves only there. If the second window then does not follow, the first one stays on its half.
+`Put it back` undoes the move of the left window only, and the answer names that app. If you swap the two sides with a second
+request, macOS keeps only the place from before the first one. `Put it back` then goes to the model.
+
 On Linux with X11, say `maximize`, `restore this window`, `full screen`, `exit full screen`, `minimize` or `next window`,
 or `最大化`, `还原窗口`, `全屏`, `退出全屏`, `最小化` or `下一个窗口`. The bridge asks the window manager and then reads the result.
 Halves, the other screen and `put it back` go to the model there, and on Wayland every command does.

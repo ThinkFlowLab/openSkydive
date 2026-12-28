@@ -7723,9 +7723,14 @@ data-chip: Collapse · K1
 - Moved the window to the right half.
 + Returned the window to its previous position.
 
-## done.otherWindow
+## done.backWindowOf
 (as before, but)
 - Returned the window to its previous position.
++ Returned “E1” to its previous position.
+
+## done.otherWindow
+(as before, but)
+- Returned “E1” to its previous position.
 + Moved the window to the other screen.
 
 ## done.maximizeAlready

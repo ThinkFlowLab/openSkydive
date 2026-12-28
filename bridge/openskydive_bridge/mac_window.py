@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from . import instant, mac_frames, window_size
+from . import app_switch, foreground, instant, mac_frames, window_size
 from .agent_port import Authorize, OnEvent
 from .commands.websites import Page
 from .local_agent import CommandPreview, LocalAccess, PermissionAgent
@@ -163,6 +163,19 @@ class Desk:
             return None
         return self._placed(target.app, target.window, mac_frames.frame(target.window))
 
+    def front_app(self) -> app_switch.MacTarget | None:
+        target = self._read() if self._read else None
+        return app_switch.lookup(target.app) if target else None
+
+    def only_window(self, name: str) -> Front | None:
+        """The one window on screen of the one running app with this name, without a dialog in front of it."""
+        app = app_switch.lookup(name)
+        shown = instant._mac_front_window(app.pid) if app else None
+        if shown is None:
+            return None
+        owner, window, _, count, _ = shown
+        return None if count != 1 or mac_frames.covered(window) else self._placed(owner, window, mac_frames.frame(window))
+
     def _placed(self, app: str, window: int, box: Box | None) -> Front | None:
         displays = mac_frames.displays()
         display = display_of(box, displays) if box else None
@@ -219,6 +232,9 @@ class MacWindow(PermissionAgent):
         after = await self.place(before, tiled, on_event)
         if after is None:
             return Message("done.interrupted")
+        if self._kind == "back":
+            named = Message("done.backWindowOf", app=before.app)
+            return named.worded(f"已把“{before.app}”放回原位。") if self._page.chinese else named
         return self._unchanged if after.box == before.box else self._page.result
 
     def _item(self, before: Front) -> str | None:

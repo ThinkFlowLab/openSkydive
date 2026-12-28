@@ -11,6 +11,15 @@ async def test_no_personal_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     with pytest.raises(RuntimeError, match="manual hosted"):
         await live_mac_window.test_place_a_window("en")
+    with pytest.raises(RuntimeError, match="manual hosted"):
+        await live_mac_window.test_two_apps_side_by_side()
+
+
+@pytest.mark.parametrize("box,sides", [
+    ((0, 31, 513, 708), ["left"]), ((512, 31, 1024, 708), ["right"]), ((229, 31, 1024, 710), ["right"]), ((0, 31, 1024, 708), []), ((90, 31, 700, 708), []),
+])
+def test_the_side_of_a_wide_window(box: Box, sides: list[str]) -> None:
+    assert [half for half in ("left", "right") if live_mac_window.on_side(box, SCREEN, half)] == sides
 
 
 @pytest.mark.parametrize("box,place", [

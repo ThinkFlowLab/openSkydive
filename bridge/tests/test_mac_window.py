@@ -40,7 +40,9 @@ class Mac(FakeDesktop):
     covered: bool = False
     displays: tuple[Box, ...] = (SCREEN,)
     disabled: set[str] = field(default_factory=set)
+    refused: set[str] = field(default_factory=set)
     more: list[str] = field(default_factory=list)
+    listed: tuple[str, ...] = ("note.txt",)
     pressed: list[str] = field(default_factory=list)
     obeys: bool = True
     broken: bool = False
@@ -59,7 +61,8 @@ class Mac(FakeDesktop):
         shown = [f"{role} " + ("(disabled) " if name in self.disabled else "") + (WORDS.get(name, name) if self.chinese else name)
                  for name in names + self.more]
         minimize = WORDS["Minimize"] if self.chinese else "Minimize"
-        return [*shown, f"{role} {minimize}, Shortcut: ⌘M"]
+        windows = [f"{role} (disabled)", *(f"{role} {title}" for title in self.listed)] if tuple(path) == (window,) else []
+        return [*shown, f"{role} {minimize}, Shortcut: ⌘M", *windows]
 
     def read(self, view: str, menu_path: list[str], full: bool) -> SimpleNamespace:
         self.rows = self.items(menu_path)
@@ -154,7 +157,13 @@ async def test_leave_full_screen_and_restore(mac: Mac) -> None:
 async def test_put_it_back_undoes_the_last_move(mac: Mac, steps: tuple[str, ...], pressed: list[str], box: Box) -> None:
     trial = await asks(mac, *steps)
     assert mac.pressed == pressed and mac.box == box and not trial.planner.queries
-    assert trial.said[-1] == "Returned the window to its previous position."
+    assert trial.said[-1] == "Returned “TextEdit” to its previous position."
+
+
+@pytest.mark.asyncio
+async def test_put_it_back_names_the_app_in_chinese(mac: Mac) -> None:
+    trial = await asks(mac, "左半屏", "把窗口放回原位")
+    assert trial.said[-1] == "已把“TextEdit”放回原位。"
 
 
 @pytest.mark.asyncio
@@ -334,7 +343,7 @@ async def test_put_it_back_is_about_the_window_that_was_placed_last(mac: Mac, mo
     mac.before_press = typed_before
     if back:
         await trial.says(before, "put it back")
-        assert mac.box == START and trial.said[-1] == "Returned the window to its previous position."
+        assert mac.box == START and trial.said[-1] == "Returned “TextEdit” to its previous position."
     else:
         with pytest.raises(RuntimeError, match="put the text back"):
             await trial.says(before, "put it back")

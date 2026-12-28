@@ -1538,6 +1538,7 @@
       "leftWindow": "已把窗口移到左半屏。",
       "rightWindow": "已把窗口移到右半屏。",
       "backWindow": "已把窗口放回原位。",
+      "backWindowOf": "已把“{app}”放回原位。",
       "otherWindow": "已把窗口移到另一个屏幕。",
       "maximizeAlready": "窗口已经是最大化状态。",
       "leftAlready": "窗口已经在左半屏。",

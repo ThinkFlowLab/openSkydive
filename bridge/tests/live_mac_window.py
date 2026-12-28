@@ -12,7 +12,7 @@ from threading import Event, Thread
 
 import pytest
 
-from openskydive_bridge import foreground, mac_frames, mac_window
+from openskydive_bridge import foreground, mac_frames, mac_pair, mac_window
 from openskydive_bridge.computer_media import settled
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.real_desktop import ComputerUseDesktop
@@ -181,5 +181,71 @@ async def test_place_a_window(language: str) -> None:
                     problems.append(f"{words} after minimize: {len(trial.planner.queries)} planner calls")
                 assert not any(problems), "\n".join(filter(None, problems))
                 print("Verified one planner handoff for a minimized window and", words)
+    finally:
+        await driver.close()
+
+
+def on_side(box: mac_frames.Box, display: mac_frames.Box, half: str) -> bool:
+    """Finder is wider than a half of the hosted screen at its smallest size."""
+    edge = 0 if half == "left" else 2
+    return abs(box[edge] - display[edge]) <= HALF_SLACK and (box[0], box[2]) != (display[0], display[2])
+
+
+async def pair_problem(desk: mac_window.Desk, driver: ComputerUseDesktop, words: str, left: str, right: str) -> str:
+    began = time.monotonic()
+    try:
+        trial = await asks(desk, driver, words)
+    except AssertionError as error:
+        return f"{words}: {error}"
+    took, windows = time.monotonic() - began, [desk.only_window(name) for name in (left, right)]
+    places, front = [window.box if window else None for window in windows], desk.front("left")
+    placed = all(window and on_side(window.box, window.display, half) for window, half in zip(windows, ("left", "right")))
+    if trial.planner.queries or front is None or front != windows[0] or not placed:
+        return f"{words}: {places}, front {front}, {len(trial.planner.queries)} planner calls"
+    print(f"Verified {left} at {places[0]} in front, {right} at {places[1]} and zero planner calls for {words} in {took:.1f} s")
+    return ""
+
+
+async def background_problem(driver: ComputerUseDesktop, app: str) -> str:
+    """Its windows can be counted there. Its halves are read for the log only: macOS may not offer them there."""
+    offers = [mac_window.came_of(await driver.call("Read a menu in the background", mac_window.menu_code(app, half, False))) for half in ("left", "right")]
+    count = mac_window.came_of(await driver.call("Count its windows", mac_pair.count_code(app)))
+    if count != "1":
+        return f"{app} in the background: {count} windows"
+    print(f"Verified one window of {app} while it is in the background. Its halves there: {offers}")
+    return ""
+
+
+async def back_problem(desk: mac_window.Desk, driver: ComputerUseDesktop, start: mac_window.Front) -> str:
+    trial = await asks(desk, driver, "put it back")
+    said, box = trial._events[-1].fields.get("summary"), mac_frames.frame(start.window)
+    if trial.planner.queries or not box or place_of(box, start.box, start.display) != "start" or start.app not in str(said):
+        return f"put it back after the pair: {box}, {len(trial.planner.queries)} planner calls, said {said}"
+    print(f"Verified {start.app} back at {box}:", said)
+    return ""
+
+
+@pytest.mark.asyncio
+async def test_two_apps_side_by_side() -> None:
+    if PLATFORM != "darwin" or not hosted(os.environ):
+        raise RuntimeError("requires a manual hosted Mac session")
+    driver = ComputerUseDesktop()
+    await driver.prepare()
+    desk = mac_window.for_platform(PLATFORM)
+    assert desk
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "pair.txt"
+            note.write_text("test")
+            subprocess.run(["/usr/bin/open", "-a", "Finder", folder], check=True, timeout=5)
+            with text_edit(note, "en"):
+                assert settled(lambda: desk.only_window("Finder") is not None), "Finder has no single window"
+                start = desk.front("left")
+                assert start and start.app == "TextEdit"
+                problems = [await background_problem(driver, "Finder"),
+                            await pair_problem(desk, driver, "TextEdit left, Finder right", "TextEdit", "Finder"),
+                            await back_problem(desk, driver, start),
+                            await pair_problem(desk, driver, "TextEdit放右边，Finder放左边", "Finder", "TextEdit")]
+                assert not any(problems), "\n".join(filter(None, problems))
     finally:
         await driver.close()

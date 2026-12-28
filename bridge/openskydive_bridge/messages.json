@@ -611,6 +611,7 @@
     "leftWindow": "Moved the window to the left half.",
     "rightWindow": "Moved the window to the right half.",
     "backWindow": "Returned the window to its previous position.",
+    "backWindowOf": "Returned “{app}” to its previous position.",
     "otherWindow": "Moved the window to the other screen.",
     "maximizeAlready": "The window is already maximized.",
     "leftAlready": "The window is already on the left half.",

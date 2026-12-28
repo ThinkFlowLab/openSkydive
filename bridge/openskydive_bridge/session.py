@@ -22,7 +22,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, mac_player, mac_window, open_first, typed_close, window_pair, window_size
+from . import app_hide, app_switch, close_app, mac_pair, mac_player, mac_window, open_first, typed_close, window_pair, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -798,12 +798,15 @@ class Session:
     async def _mac_window(self, command: Command) -> bool:
         if self._mac_desk is None or self._driving is None or not self._remote_request_allowed(command):
             return False
-        kind = mac_window.asked(command.text, self._window_kind)
-        if not kind:
-            return False
+        pair, kind = window_pair.requested(command.text), mac_window.asked(command.text, self._window_kind)
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        self._window_kind = kind
-        agent = mac_window.MacWindow(kind, chinese, self._mac_desk, self._local_access(command), self._preview(), self._ask_driver)
+        given = self._mac_desk, self._local_access(command), self._preview(), self._ask_driver
+        if pair:
+            agent: PermissionAgent = mac_pair.MacPair(pair, chinese, *given)
+        elif kind:
+            agent, self._window_kind = mac_window.MacWindow(kind, chinese, *given), kind
+        else:
+            return False
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True
