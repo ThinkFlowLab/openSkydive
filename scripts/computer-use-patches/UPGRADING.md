@@ -15,8 +15,8 @@ Right after a release, so that the new driver has the longest time on `main` bef
 2. In a scratch checkout of the driver, commit each patch in name order on the old pin, then
    `git rebase --onto <new commit> <old pin>`. Resolve each conflict by reading what upstream changed.
 3. Find the patches that are no longer needed. For each one, check out the commit before it, take only its test files
-   from the commit after it, and run them, with `-o asyncio_mode=auto` and the driver's Rust reader built:
-   `git checkout <patch commit>^ && git checkout <patch commit> -- <its test files> && python -m pytest -o addopts= <them>`.
+   from the commit after it, and run them with the driver's Rust reader built:
+   `git checkout <patch commit>^ && git checkout <patch commit> -- <its test files> && python -m pytest -o addopts= -o asyncio_mode=auto <them>`.
    - They fail: the patch is still needed.
    - They pass: upstream may have fixed it. Read the upstream change, then delete the patch or write a test that shows the
      need.
@@ -39,7 +39,10 @@ Right after a release, so that the new driver has the longest time on `main` bef
    window for "84" also matched the application's random ID in 2 of 8 replays.
 10. The pull request runs `driver-patches`, `bridge-jiuwen`, `demo-replay`, `instant-browser`, `background-mode` and
    `slow-click`. Also start `instant-browser` and `Build installers` by hand on the branch, for all three systems.
-11. After the merge and before a tag, run `release-check` on `main` for all systems and compare it with step 1. If it is
+11. Compare the release check's task runs step by step with the old driver, and not only how many were right. On 2026-12-28
+    all calculator runs were right, but on Linux the first read failed in each task after the first, and the model spent more
+    steps to recover (patch 0096). A system that gets a patch for the first time needs this most: 0057 was new there.
+12. After the merge and before a tag, run `release-check` on `main` for all systems and compare it with step 1. If it is
     worse, revert the pull request.
 
 ## Is each patch still needed?
@@ -126,3 +129,9 @@ Issue: the upstream issue that reports the problem.
 | `0088-refuse-unsafe-windows-shortcuts` | Windows | `test_real_keys.py` | Keep: it also switches off develop's menu route (`1545db3`), which runs a shortcut's command without asking the host | TODO |
 | `0089-leave-empty-store-app-frames-out-of-the-windows` | Windows | `EmptyFrameTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
 | `0090-close-a-window-after-its-menu-or-a-title-bar-click` | Windows | `test_windows_close_window.py` | Keep: develop did not change the menu and title bar code that it corrects | TODO |
+| `0091-type-each-character-with-a-key-press-on-windows` | Windows | `WindowKeyboardTests.cs` (`CharactersComeWithAKey`) | Keep: develop still sends the characters alone | TODO |
+| `0092-say-whether-the-field-took-the-text-on-windows` | Windows | `WindowKeyboardTests.cs` (`TextWithoutEffect`) | Keep: develop's receipt still says only that the keys were sent | TODO |
+| `0093-focus-the-named-field-before-typing-on-windows` | Windows | `FocusFirstTests.cs` | Keep: develop still refuses a named field that has no focus | TODO |
+| `0094-send-an-approved-shortcut-to-ordinary-programs-in-front-on-windows` | Windows | `ForegroundChordTests.cs` (`OrdinaryWindow`), `bridge/tests/live_notepad_keys.py` | Keep: develop has no approval of a shortcut by the host | TODO |
+| `0095-ask-before-a-published-command-in-front-on-windows` | Windows | `ForegroundChordTests.cs` (`MenuCommands`), `bridge/tests/live_menu_command.py` | Keep: develop still runs a published command in front without asking. Its menu route passes this check by, and 0088 switches it off | TODO |
+| `0096-report-closed-apps-on-linux` | Linux | `test_linux_ended_apps.py` | Keep: develop reports closed apps on macOS only, and 0059 adds Windows | TODO |

@@ -11,8 +11,7 @@ Privacy: only lengths are compared. The text is not kept, logged or returned. A 
  say whether it is one, is not read through UI Automation; a standard Windows field gives its length only.
 Default behaviour changed: only the words of the receipt, and up to 300 ms more when nothing changes.
 Systems: Windows only (C#). Needs 0091.
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it has no window-directed keyboard on Windows)
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit says whether the field took the text.
 Test: tests/native/windows/WindowKeyboardTests.cs (TextWithoutEffect)

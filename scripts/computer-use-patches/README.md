@@ -230,20 +230,21 @@ Each patch's note says what it does in full. In short:
   after its menu was opened, and a click on its close, minimize, maximize or help button does what the button does.
 - `0091-type-each-character-with-a-key-press-on-windows.patch`: on Windows, each character sent straight to a window
   comes with a key press. Chromium dropped all characters that followed a key it had handled itself. Text that goes
-  through a window's message queue is sent as before. Not for the Linux driver commit.
+  through a window's message queue is sent as before.
 - `0092-say-whether-the-field-took-the-text-on-windows.patch`: on Windows, the receipt for typed text says when the field
   did not change, or that this cannot be told. Only the length and the selection are compared. Nothing is typed again.
-  Needs 0091. Not for the Linux driver commit.
+  Needs 0091.
 - `0093-focus-the-named-field-before-typing-on-windows.patch`: on Windows, text and keys for a named text field reach
   it without a click first. When the field has no focus and its window is in front, the driver gives it the focus,
   checks that the focus is there, and checks again before every character. Otherwise nothing is typed. A password field
-  gets no focus. A field that takes its whole text at once is replaced without it. Needs 0092. Not for the Linux driver
-  commit.
+  gets no focus. A field that takes its whole text at once is replaced without it. Needs 0092.
 - `0094-send-an-approved-shortcut-to-ordinary-programs-in-front-on-windows.patch`: a shortcut that the host approved for one
   window also reaches Notepad and other ordinary desktop programs. Before, only a browser or a Windows app got it. Consoles,
   remote desktops, virtual machines, Windows prompts and windows that cannot be identified get none. Needs 0087.
 - `0095-ask-before-a-published-command-in-front-on-windows.patch`: without an approval, a shortcut with Ctrl, Alt or Win does not
   run the button or menu item behind it in the window in front. Windows at the back keep it. Needs 0094.
+- `0096-report-closed-apps-on-linux.patch`: on Linux the driver reports which apps have closed, as on macOS and Windows. The
+  name of an app that was closed and started again then means the new one. Before, each read by that name failed.
 
 ## Adding a patch
 

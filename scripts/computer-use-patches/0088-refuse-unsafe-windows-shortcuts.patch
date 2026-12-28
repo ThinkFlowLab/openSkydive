@@ -4,8 +4,10 @@ What: While the driver marked Ctrl as down, a test window received Ctrl+X in thr
   (KeyboardPreparation.PrepareCommand). A host that asks before a shortcut was not told, so Ctrl+S could save a file with no
   question. That route is switched off for shortcuts. The driver's direct lookup also finds no command in an open menu's popup.
   A key for an app is refused when Windows does not report which window has the focus, also when the app has one window.
+  A handle opened with window_title is not covered: it still accepts a key without that report, as it did before.
 Default behaviour changed: the driver refuses a shortcut that would require posting a key with temporary
-  modifiers. Commands with a direct menu binding and approved foreground input retain their existing paths.
+  modifiers. Commands with a direct menu binding and approved foreground input retain their existing paths (0095 asks before such a
+  command runs in front).
 Systems: Windows.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO

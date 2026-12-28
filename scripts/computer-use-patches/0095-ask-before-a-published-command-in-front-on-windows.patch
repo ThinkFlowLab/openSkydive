@@ -8,8 +8,7 @@ Default behaviour changed: yes. A chord with Ctrl, Alt or Win runs no published 
   mode and Private mode start it with global input. They are refused in front, and neither can get an approval. Select all by
   text range is unchanged.
 Systems: Windows.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patch 0094)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (no Windows directed keyboard)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patch 0094)
 Upstream: TODO
 Remove when: the driver asks its host before it runs the command of a shortcut in the window in front.
 Test: MenuCommands in ForegroundChordTests (dotnet run --project tests/native/windows/IntentTests.csproj), and
@@ -17,8 +16,7 @@ Test: MenuCommands in ForegroundChordTests (dotnet run --project tests/native/wi
 Relies on: NativeUiaKeyboard.Command being the only way to a published command: FindCommand finds one button or menu item
   under FrameControl, and NativeWindowKeyboard.Execute falls back to a posted key, which 0088 refuses. All cases of
   live_menu_command.py show it: ctrl+s and ctrl+alt+s in front, ctrl+s at the back, and ctrl+s without the keyboard. The
-  pinned driver has no other route. A later one has KeyboardPreparation.PrepareCommand (seen at 0f3daaae), which passes
-  this check by and would need it too.
+  driver's other route, KeyboardPreparation.PrepareCommand, passes this check by. Patch 0088 switches it off.
 
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
 index d449ff4..32a83ab 100644
