@@ -147,19 +147,27 @@ def _new(request: Request, now: datetime) -> Entry:
 
 
 def _existing(items: list[Entry], request: Request, now: datetime) -> Result:
-    wanted = "alarm" if request.kind == "snooze" else "timer"
-    matches = [item for item in items if item.kind == wanted]
+    if request.kind == "snooze":
+        return _snooze(items, now)
+    matches = [item for item in items if item.kind == "timer"]
     if len(matches) != 1:
         return Result(status="ambiguous" if matches else "missing", count=len(items))
     item = matches[0]
     if request.kind == "remaining":
         return Result(status="ok", count=len(items), seconds=max(0, item.remaining(now)))
-    if request.kind == "stop":
-        items.remove(item)
-    elif item.remaining(now) > 0:
-        return Result(status="not_ringing", count=len(items))
-    else:
-        items[items.index(item)] = item.model_copy(update={"due": int(now.timestamp()) + SNOOZE_SECONDS, "at": None})
+    items.remove(item)
+    return Result(status="ok", count=len(items))
+
+
+def _snooze(items: list[Entry], now: datetime) -> Result:
+    alarms = [item for item in items if item.kind == "alarm"]
+    due = [item for item in alarms if item.remaining(now) <= 0]
+    if not due:
+        return Result(status="not_ringing" if alarms else "missing", count=len(items))
+    if len(due) != 1:
+        return Result(status="ambiguous", count=len(items))
+    item = due[0]
+    items[items.index(item)] = item.model_copy(update={"due": int(now.timestamp()) + SNOOZE_SECONDS, "at": None})
     return Result(status="ok", count=len(items))
 
 

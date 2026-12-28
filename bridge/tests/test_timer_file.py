@@ -239,3 +239,22 @@ def test_alarm_uses_wall_time_across_clock_changes(month: int, day: int, hour: i
     zone = timezone(timedelta(hours=offset))
     assert alarm.remaining(stamp.replace(tzinfo=zone, fold=1)) == 0
     assert alarm.remaining(stamp.replace(tzinfo=zone, minute=29, second=59, microsecond=500000)) == 1
+
+
+@pytest.mark.parametrize("hour,status", [(5, "not_ringing"), (6, "ok"), (7, "ambiguous")])
+def test_snooze_chooses_only_a_single_due_alarm(tmp_path: Path, hour: int, status: str) -> None:
+    path = tmp_path / "timers.json"
+    run(path, "set an alarm for 06:30")
+    run(path, "set an alarm for 07:30")
+    request = parse("snooze the alarm")
+    assert request is not None
+    now = datetime(2026, 12, 28, hour, 30)
+    before = timer_file.load(path).timers
+    result = timer_file.execute(path, request, now, lambda: True)
+    assert result.status == status
+    first, second = timer_file.load(path).timers
+    assert second == before[1]
+    if status == "ok":
+        assert first.due == int(now.timestamp()) + 540
+    else:
+        assert first == before[0]
