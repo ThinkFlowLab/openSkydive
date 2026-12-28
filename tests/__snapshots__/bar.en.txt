@@ -6512,10 +6512,17 @@ data-chip: Expand · K1
 + title: Show the latest download
 + Show the latest download
 
-## step.openSite
+## step.showScreenshot
 (as before, but)
 - title: Show the latest download
 - Show the latest download
++ title: Show the latest screenshot
++ Show the latest screenshot
+
+## step.openSite
+(as before, but)
+- title: Show the latest screenshot
+- Show the latest screenshot
 + title: Open a website
 + Open a website
 
@@ -7112,9 +7119,14 @@ data-chip: Collapse · K1
 - Opening “E1”.
 + Showing the latest download.
 
-## done.siteOpened
+## done.showScreenshot
 (as before, but)
 - Showing the latest download.
++ Showing the latest screenshot.
+
+## done.siteOpened
+(as before, but)
+- Showing the latest screenshot.
 + Opening E1 in your browser.
 
 ## done.siteSearched

@@ -43,8 +43,12 @@ def save_screen(folder: Path, now: datetime, allowed: Callable[[], bool], displa
     return target
 
 
+def windows_screenshots(flags: int) -> Path:
+    return known_folder(_SCREENSHOTS, flags, "Screenshots")
+
+
 def _windows_folder() -> Path:
-    return known_folder(_SCREENSHOTS, 0x8000, "Screenshots")
+    return windows_screenshots(0x8000)
 
 
 def _linux_folder() -> Path:
