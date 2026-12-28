@@ -120,3 +120,4 @@ Issue: the upstream issue that reports the problem.
 | `0087-bind-a-windows-shortcut-to-its-approved-window` | Windows | `test_real_keys.py` | Keep: its tests fail without it | TODO |
 | `0088-refuse-unsafe-windows-shortcuts` | Windows | `test_real_keys.py` | Keep: it also switches off develop's menu route (`1545db3`), which runs a shortcut's command without asking the host | TODO |
 | `0089-leave-empty-store-app-frames-out-of-the-windows` | Windows | `EmptyFrameTests.cs` | Keep: its tests do not build without it, and develop has no such code | TODO |
+| `0090-close-a-window-after-its-menu-or-a-title-bar-click` | Windows | `test_windows_close_window.py` | Keep: develop did not change the menu and title bar code that it corrects | TODO |
