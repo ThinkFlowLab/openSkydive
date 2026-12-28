@@ -7,8 +7,9 @@ from zipfile import ZipFile
 import pytest
 
 from openskydive_bridge.computer_folders import download_revealer
+from openskydive_bridge.computer_media import settled
 from openskydive_bridge.selected_zip import for_platform
-from tests.live_folders import _require_hosted, request_selection, selection_sample
+from tests.live_folders import _check_selection, _require_hosted, request_selection, selection_sample
 from tests.test_local_answers import Told
 
 
@@ -32,6 +33,7 @@ async def test_selected_download() -> None:
             choose = Told()
             choose.session.use_downloads(reveal)
             await request_selection(choose, "show my latest download")
+            assert settled(lambda: _check_selection(item))
             app = Told()
             app.session.use_zip(pack)
             await request_selection(app, words)
