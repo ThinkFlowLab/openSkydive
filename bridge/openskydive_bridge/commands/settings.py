@@ -32,6 +32,16 @@ _SLEEP = Setting("sleep", sentence(rf"put {_COMPUTER} to sleep", rf"make {_COMPU
                                    r"(?:让|使)电脑(?:进入)?睡眠(?:状态|模式)?", r"把电脑(?:设为|切换到)睡眠(?:状态|模式)?"),
                  _TO_SLEEP, Reply(Message("done.sleep"), "已请求电脑进入睡眠。"), _TO_SLEEP)
 
+_ON, _OFF = r"(?:打开|开启|启用)", r"(?:关闭|关掉|禁用)"
+
+
+def _radio(name: str, words: str, words_zh: str, on: tuple[Reply, Reply], off: tuple[Reply, Reply], off_question: Reply) -> tuple[Setting, Setting]:
+    return (Setting(f"{name}_on", sentence(rf"(?:turn|switch) (?:the |my )?(?:{words}) (?:back )?on", rf"(?:turn on|switch on|enable) (?:the |my )?(?:{words})",
+                                           rf"(?:{words}) on", rf"{_ON}(?:{words_zh})", rf"把(?:{words_zh})打开"), *on, None),
+            Setting(f"{name}_off", sentence(rf"(?:turn|switch) (?:the |my )?(?:{words}) off", rf"(?:turn off|switch off|disable) (?:the |my )?(?:{words})",
+                                            rf"(?:{words}) off", rf"{_OFF}(?:{words_zh})", rf"把(?:{words_zh})(?:关闭|关掉)"), *off, off_question))
+
+
 SETTINGS = (
     _output("headphones", "headphones?|earphones|earbuds", "耳机", Reply(Message("step.useHeadphones"), "使用耳机播放声音"),
             Reply(Message("done.useHeadphones"), "声音输出已设为耳机。")),
@@ -42,6 +52,12 @@ SETTINGS = (
     Setting("dnd_off", sentence(rf"(?:turn off|disable) {_DND}", rf"(?:turn )?{_DND} off", rf"(?:关闭|关掉|退出){_DND_ZH}"),
             Reply(Message("step.dndOff"), "关闭勿扰模式"), Reply(Message("done.dndOff"), "勿扰模式已关闭。"), None),
     _SLEEP,
+    *_radio("wifi", "wi-?fi", "wi-?fi|无线网络|无线网", (Reply(Message("step.wifiOn"), "打开 Wi-Fi"), Reply(Message("done.wifiOn"), "Wi-Fi 已打开。")),
+            (Reply(Message("step.wifiOff"), "关闭 Wi-Fi"), Reply(Message("done.wifiOff"), "Wi-Fi 已关闭。")),
+            Reply(Message("step.wifiOffAsked"), "关闭 Wi-Fi，没有其他网络连接时云端语音和模型会停止工作，要继续吗")),
+    *_radio("bluetooth", "bluetooth", "蓝牙", (Reply(Message("step.bluetoothOn"), "打开蓝牙"), Reply(Message("done.bluetoothOn"), "蓝牙已打开。")),
+            (Reply(Message("step.bluetoothOff"), "关闭蓝牙"), Reply(Message("done.bluetoothOff"), "蓝牙已关闭。")),
+            Reply(Message("step.bluetoothOffAsked"), "关闭蓝牙，蓝牙键盘、鼠标和耳机会断开连接，要继续吗")),
 )
 
 

@@ -26,6 +26,7 @@ from .computer_lock import lock_for
 from .computer_media import computer_media
 from .computer_output import for_platform as outputs_for
 from .do_not_disturb import for_platform as do_not_disturb_for
+from .computer_radios import for_platform as radios_for
 from .computer_sleep import for_platform as sleep_for
 from .computer_sound import output_for
 from .desk_input import desk_pointer, desk_presses, own_devices
@@ -314,7 +315,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_lock(lock_for(sys.platform, os.environ))
     session.use_capture(capture_for(sys.platform, os.environ))
     session.use_appearance(appearance_control(sys.platform, os.environ))
-    session.use_settings(outputs_for(sys.platform) | do_not_disturb_for(sys.platform, os.environ) | sleep_for(sys.platform))
+    session.use_settings(outputs_for(sys.platform) | do_not_disturb_for(sys.platform, os.environ) | sleep_for(sys.platform) | radios_for(sys.platform))
     session.use_dimmer(dimmer_for(sys.platform))
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.

@@ -111,10 +111,9 @@ class LinuxMedia:
         return asked("dbus-send", "--session", "--print-reply=literal", "--reply-timeout=2000", f"--dest={name}", path, *words)
 
 
-_ASK_WINDOWS = r"""
+WAIT_ANSWER = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$managers = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
 $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
   $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
 function Wait-Answer($operation, $type) {
@@ -122,6 +121,9 @@ function Wait-Answer($operation, $type) {
   if (-not $task.Wait(3000)) { throw 'no answer' }
   $task.Result
 }
+"""
+_ASK_WINDOWS = WAIT_ANSWER + r"""
+$managers = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
 $player = (Wait-Answer ($managers::RequestAsync()) $managers).GetCurrentSession()
 if ($null -eq $player) { 'none'; exit }
 if ($wanted -and [string]$player.GetPlaybackInfo().PlaybackStatus -eq $wanted) { 'yes'; exit }

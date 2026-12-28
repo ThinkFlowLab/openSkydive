@@ -6596,10 +6596,52 @@ data-chip: Expand · K1
 + title: Put the computer to sleep
 + Put the computer to sleep
 
-## step.brighter
+## step.wifiOn
 (as before, but)
 - title: Put the computer to sleep
 - Put the computer to sleep
++ title: Turn Wi-Fi on
++ Turn Wi-Fi on
+
+## step.wifiOff
+(as before, but)
+- title: Turn Wi-Fi on
+- Turn Wi-Fi on
++ title: Turn Wi-Fi off
++ Turn Wi-Fi off
+
+## step.wifiOffAsked
+(as before, but)
+- title: Turn Wi-Fi off
+- Turn Wi-Fi off
++ title: Turn Wi-Fi off, even though Cloud voice and the model stop working without another network connection
++ Turn Wi-Fi off, even though Cloud voice and the model stop working without another network connection
+
+## step.bluetoothOn
+(as before, but)
+- title: Turn Wi-Fi off, even though Cloud voice and the model stop working without another network connection
+- Turn Wi-Fi off, even though Cloud voice and the model stop working without another network connection
++ title: Turn Bluetooth on
++ Turn Bluetooth on
+
+## step.bluetoothOff
+(as before, but)
+- title: Turn Bluetooth on
+- Turn Bluetooth on
++ title: Turn Bluetooth off
++ Turn Bluetooth off
+
+## step.bluetoothOffAsked
+(as before, but)
+- title: Turn Bluetooth off
+- Turn Bluetooth off
++ title: Turn Bluetooth off, even though a Bluetooth keyboard, mouse or headset disconnects
++ Turn Bluetooth off, even though a Bluetooth keyboard, mouse or headset disconnects
+
+## step.brighter
+(as before, but)
+- title: Turn Bluetooth off, even though a Bluetooth keyboard, mouse or headset disconnects
+- Turn Bluetooth off, even though a Bluetooth keyboard, mouse or headset disconnects
 + title: Turn the screen brightness up
 + Turn the screen brightness up
 
@@ -7488,9 +7530,29 @@ data-chip: Collapse · K1
 - Do Not Disturb is off.
 + The computer was asked to sleep.
 
-## done.brightness
+## done.wifiOn
 (as before, but)
 - The computer was asked to sleep.
++ Wi-Fi is on.
+
+## done.wifiOff
+(as before, but)
+- Wi-Fi is on.
++ Wi-Fi is off.
+
+## done.bluetoothOn
+(as before, but)
+- Wi-Fi is off.
++ Bluetooth is on.
+
+## done.bluetoothOff
+(as before, but)
+- Bluetooth is on.
++ Bluetooth is off.
+
+## done.brightness
+(as before, but)
+- Bluetooth is off.
 + The screen brightness is at E1%.
 
 ## done.screenshot

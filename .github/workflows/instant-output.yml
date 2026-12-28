@@ -14,6 +14,9 @@ on:
       - bridge/tests/live_output.py
       - bridge/openskydive_bridge/commands/settings.py
       - bridge/openskydive_bridge/computer_output.py
+      - bridge/openskydive_bridge/computer_radios.py
+      - bridge/tests/test_computer_radios.py
+      - bridge/tests/simulated_radios.sh
       - bridge/openskydive_bridge/computer_sleep.py
       - bridge/tests/test_computer_sleep.py
       - bridge/openskydive_bridge/do_not_disturb.py
@@ -194,6 +197,11 @@ jobs:
         env:
           OSD_OUTPUT_TEST_RUNNER: ${{ runner.environment }}
           XDG_CURRENT_DESKTOP: GNOME
+      - if: runner.os == 'Linux'
+        name: Try nmcli and busctl on a simulated NetworkManager and BlueZ
+        run: tests/simulated_radios.sh python -m pytest -q -s tests/live_settings.py -k simulated_radio
+        env:
+          OSD_OUTPUT_TEST_RUNNER: ${{ runner.environment }}
 
   sites:
     if: github.event_name == 'workflow_dispatch'

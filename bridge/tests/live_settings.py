@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from openskydive_bridge import computer_brightness, computer_media, computer_sleep
+from openskydive_bridge import computer_brightness, computer_media, computer_radios, computer_sleep
 from openskydive_bridge.app_switch import Resolver
 from openskydive_bridge.computer_media import powershell
 from openskydive_bridge.computer_output import for_platform
@@ -153,3 +153,45 @@ def test_sleep_is_asked_first_and_no_leaves_the_machine_awake(words: str) -> Non
 def test_windows_lets_this_user_switch_the_privilege_on() -> None:
     assert computer_sleep._enable_shutdown()
     print("Switched SeShutdownPrivilege on. Sleep states from S1 to S3:", computer_sleep._windows_can())
+
+
+@pytest.mark.parametrize("words", ("turn wifi off", "关闭wifi", "turn bluetooth off", "关闭蓝牙"))
+def test_a_radio_is_asked_about_first_and_no_leaves_it_on(words: str) -> None:
+    question = asyncio.run(answered_no(words, computer_radios.for_platform(sys.platform)))
+    print(words, f"asked {question!r} and took no for an answer" if question else "reached the model stand-in: no radio that may be switched")
+
+
+# A radio in place of the one that Windows lists: PowerShell itself runs the rest of the script.
+RADIO = r"""
+$access = $null
+$states = [Windows.Devices.Radios.RadioState, Windows.Devices.Radios, ContentType=WindowsRuntime]
+function Wait-Answer($operation, $type) { $operation }
+$radio = [pscustomobject]@{ State = 'On' } | Add-Member -PassThru ScriptMethod SetStateAsync { param($state) if ('TAKES') { $this.State = [string]$state }; 'Allowed' }
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 5.1")
+def test_powershell_runs_the_radio_scripts(monkeypatch: pytest.MonkeyPatch) -> None:
+    said = computer_media.windows_says(computer_radios._RADIO.replace("if ($found.Count -ne 1) { exit }", "\"$(@($all).Count) radios\"; exit"))
+    assert said.endswith("radios")
+    print("Windows allowed the access and listed", said)
+    monkeypatch.setattr(computer_radios, "_RADIO", RADIO.replace("TAKES", "yes"))
+    change = computer_radios.for_platform("win32")["wifi_off"]("wifi_off")
+    assert change is not None and change(lambda: True) is True
+    monkeypatch.setattr(computer_radios, "_RADIO", RADIO.replace("TAKES", ""))
+    with pytest.raises(TimeoutError):
+        computer_radios.for_platform("win32")["wifi_off"]("wifi_off")(lambda: True)
+    print("A simulated radio went off, and one that ignores the change is told as unsure")
+
+
+@pytest.mark.skipif(not os.environ.get("OSD_SIMULATED_RADIOS"), reason="needs stand-ins for NetworkManager and BlueZ on a bus of their own")
+@pytest.mark.parametrize("key, on, off, kind", (("wifi_off", "turn wifi on", "turn wifi off", "Wi-Fi"),
+                                                ("bluetooth_off", "turn bluetooth on", "turn bluetooth off", "Bluetooth")))
+def test_the_linux_tools_switch_a_simulated_radio(key: str, on: str, off: str, kind: str) -> None:
+    ways = computer_radios.for_platform("linux")
+    turn_off = ways[key](key)
+    assert turn_off is not None and turn_off(lambda: True) is True
+    told = ask(on, ways)
+    assert told.said == [f"{kind} is on."] and not told.planner.queries
+    assert asyncio.run(answered_no(off, ways)).startswith(f"Turn {kind} off, even though")
+    print(kind, "went off and on again on the simulated bus")
