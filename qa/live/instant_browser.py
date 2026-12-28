@@ -47,6 +47,8 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
             session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
             warm_up(session)
             steps = named_steps(sys.platform, chrome_flags) if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true" else steps_for(sys.platform)
+            if os.environ.get("OPENSKYDIVE_TEST_NAMED") == "true":
+                steps = (*steps[:16], *(steps[14:16] * 5), *steps[16:])
             if os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "brave":
                 report_selectors()
                 steps = brave_steps(steps)
