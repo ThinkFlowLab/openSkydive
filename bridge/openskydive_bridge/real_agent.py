@@ -369,15 +369,18 @@ class RealAgent:
             return False
         try:
             async with asyncio.timeout(left):
-                code = open_first.foreground_code(app)
-                if sys.platform == "linux":
-                    if await self._may_look(code) is not None:
-                        return False
-                    active = await asyncio.to_thread(app_switch.linux_in_front, app)
-                    return active and await self._may_look(code) is None
-                reply = await self._bridge_look(code)
+                return await self._in_foreground(app)
         except (OSError, TimeoutError):
             return False
+
+    async def _in_foreground(self, app: str) -> bool:
+        code = open_first.foreground_code(app)
+        if sys.platform == "linux":
+            if await self._may_look(code) is not None:
+                return False
+            active = await asyncio.to_thread(app_switch.linux_in_front, app)
+            return active and await self._may_look(code) is None
+        reply = await self._bridge_look(code)
         return not isinstance(reply, str) and reply.ok and reply.text.strip() == "True"
 
     def took_first_look(self) -> tuple[dict, dict] | None:

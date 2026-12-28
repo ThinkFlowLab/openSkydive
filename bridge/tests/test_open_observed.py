@@ -169,3 +169,13 @@ async def test_x11_confirms_identity_without_a_driver_foreground_flag(monkeypatc
     assert len(sent) == int(change != "active")
     if change == "active":
         assert answer.startswith(open_first.only_answer("Mousepad", words))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("opening,hint", [("Calculator", "given"), (None, "typed")])
+async def test_only_a_typed_launch_can_request_verification(monkeypatch: pytest.MonkeyPatch, opening: str | None, hint: str) -> None:
+    agent = agent_with(Toolkit(), [])
+    verify = AsyncMock(return_value=True)
+    monkeypatch.setattr(agent, "_verified_launch", verify)
+    assert not await agent._opened_after_read(False, "Error", opening, hint, real_agent._Preparing(1))
+    verify.assert_not_awaited()
