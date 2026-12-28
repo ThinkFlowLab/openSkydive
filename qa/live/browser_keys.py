@@ -40,6 +40,8 @@ setInterval(() => { document.title = `${name}: ${box.value}|${box.selectionStart
 </script>"""
 OPENS_WITHIN_S = 40.0
 SETTLES_IN_S = 0.8
+LOOKS = 13  # for some ten seconds
+LAST_LOOK_AFTER_S = 3.0
 MANY, FEW = 20, 3
 NOT_SENT = "Effect: none"
 THEIRS = {TEXT: text("the person's own"), "HTML Format": b"<b>the person's own</b>\0", "a program's own format": bytes(range(9))}
@@ -80,6 +82,9 @@ class Desk:
     def __init__(self, browser: str, computer, clipboard: Clipboard, show: Callable[[str, tuple[str, ...]], bool], held: Callable, clock: Clock, approve: Callable) -> None:
         self.approve = approve
         self.browser, self.computer, self.clipboard, self.show, self.held, self.clock = browser, computer, clipboard, show, held, clock
+        self.just_opened = True
+        self.left: dict[str, str] = {}  # the fields as the trial before left them
+        self.strays: list[str] = []
 
     def rows(self) -> dict[str, object]:
         rows = self.computer.list_windows(app_name=self.browser).windows
@@ -103,11 +108,18 @@ class Desk:
 
         self.until(shown, f"{name} did not come to the front")
 
+    def look_for_strays(self) -> None:
+        """Something that came after its trial was judged would count as the state before the next one."""
+        if self.left and (now := self.fields()) != self.left:
+            self.strays.append(f"after a trial had left {self.left}, the fields became {now}")
+            self.left = now
+
     @contextmanager
     def at(self, place: Place) -> Iterator[None]:
         for name in place.front:
             self.bring(name)
         self.clock.sleep(SETTLES_IN_S)
+        self.look_for_strays()
         if not place.held:
             yield
             return
@@ -183,6 +195,17 @@ def delivery_errors(name: str, before: str, after: str) -> list[str]:
     return []
 
 
+def wait_for_it(desk: Desk, place: Place, name: str, before: dict[str, str]) -> None:
+    """A browser that has just opened can take a key seconds after it was pressed. One that never comes is judged by the caller."""
+    for look in range(LOOKS if desk.just_opened else 0):
+        now = desk.fields()
+        if changed(before, now) and not delivery_errors(name, before["A"], now["A"]):
+            if look:
+                print(f"LATE {desk.browser}, {name} for A, {place.name}: about {look * SETTLES_IN_S:.1f} s after the driver's answer")
+            return
+        desk.clock.sleep(SETTLES_IN_S)
+
+
 def try_act(desk: Desk, place: Place, name: str, initial: dict[str, bytes]) -> list[str]:
     """What is wrong after one act for A: it arrives there, or it is refused and changes nothing."""
     arrives = expects_input(place, name)
@@ -191,10 +214,12 @@ def try_act(desk: Desk, place: Place, name: str, initial: dict[str, bytes]) -> l
         before = desk.fields()
         with desk.approve() if name == "ctrl+a" else nullcontext():
             answer = desk.ask(ACTS[name])
+    if arrives and not nothing_sent(answer):
+        wait_for_it(desk, place, name, before)
     desk.clock.sleep(SETTLES_IN_S)
     now, found = desk.fields(), lost(desk.clipboard, initial)
     if changed(before, now) != (["A"] if arrives else []):
-        found.append(f"before {before}, after {now}")
+        found.append(f"before {before}, after {now}, the driver says {answer[:300]!r}")
     if arrives:
         found.extend(delivery_errors(name, before["A"], now["A"]))
     if nothing_sent(answer) == arrives:
@@ -262,10 +287,20 @@ def trials(browser: str) -> Iterator[tuple[str, int, Callable[[Desk], list[str]]
 def try_all(desk: Desk) -> int:
     failed = 0
     for what, times, trial in trials(desk.browser):
-        wrong = [found for found in (trial(desk) for _ in range(times)) if found]
+        wrong = [found for found in (one(desk, trial) for _ in range(times)) if found]
         failed += len(wrong)
         print(f"{'FAIL' if wrong else 'PASS'} {desk.browser}, {what}: {times - len(wrong)} of {times}", *("; ".join(found) for found in wrong[:3]), sep="\n    ")
-    return failed
+    desk.clock.sleep(LAST_LOOK_AFTER_S)
+    desk.look_for_strays()
+    if desk.strays:
+        print(f"FAIL {desk.browser}, keys that came after their trial: {len(desk.strays)}", *desk.strays[:3], sep="\n    ")
+    return failed + len(desk.strays)
+
+
+def one(desk: Desk, trial: Callable[[Desk], list[str]]) -> list[str]:
+    found = trial(desk)
+    desk.just_opened, desk.left = False, desk.fields()
+    return found
 
 
 def commands(browser: str, folder: Path) -> tuple[list[str], list[str]]:

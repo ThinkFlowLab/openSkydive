@@ -5,6 +5,8 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from functools import partial
+from itertools import chain, repeat
 from types import SimpleNamespace
 
 import pytest
@@ -144,6 +146,74 @@ def test_a_driver_that_keeps_to_the_window_passes_everywhere(browser, capsys):
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == f"PASS {browser}, ctrl+a for A, A in front: 1 of 1" and lines[3] == f"PASS {browser}, paste for A, A in front: 20 of 20"
     assert len(lines) == (27 if browser == "firefox" else 26) and all(line.startswith("PASS") for line in lines)
+
+
+class Slow(World):
+    """A browser that shows what it was sent only after a while."""
+
+    def __init__(self, after: float) -> None:
+        super().__init__(fixed)
+        self.after, self.sent_at, self.old = after, 0.0, dict(self.selected)
+
+    def _key(self, key: str, window: str) -> str:
+        self.sent_at, self.old = self.at, dict(self.selected)
+        return super()._key(key, window)
+
+    def list_windows(self, app_name: str) -> SimpleNamespace:
+        now = self.selected
+        if self.at - self.sent_at < self.after:
+            self.selected = self.old
+        shown = super().list_windows(app_name)
+        self.selected = now
+        return shown
+
+
+@pytest.mark.parametrize("after, faults, late", ((0.0, 0, None), (2.5, 0, "3.2"), (60.0, 2, None)))
+def test_a_key_may_arrive_late_and_must_arrive(after, faults, late, capsys):
+    found = try_act(Slow(after).desk, FRONT, "ctrl+a", THEIRS)
+    told = f"LATE chrome, ctrl+a for A, A in front: about {late} s after the driver's answer\n" if late else ""
+    assert len(found) == faults and capsys.readouterr().out == told
+
+
+def test_only_the_first_trial_of_a_browser_waits_long():
+    slow = Slow(1.2)
+    slow.desk.just_opened = False
+    assert len(try_act(slow.desk, FRONT, "ctrl+a", THEIRS)) == 2
+    fresh = World(fixed)
+    assert try_all(fresh.desk) == 0 and not fresh.desk.just_opened
+
+
+@pytest.mark.parametrize("during", ("a trial", "the last look"))
+def test_a_key_that_comes_after_its_trial_fails_the_check(during, monkeypatch, capsys):
+    world = World(fixed)
+    trial = partial(try_act, place=HELD, name="paste", initial=THEIRS)
+    monkeypatch.setattr(browser_keys, "trials", lambda browser: [("a paste that is refused", 1, trial)] * (2 if during == "a trial" else 1))
+    sleep, sleeps_so_far = world.sleep, []
+
+    def sleeps(seconds: float) -> None:
+        sleep(seconds)
+        sleeps_so_far.append(seconds)
+        if len(sleeps_so_far) == 4:  # after the first trial was judged
+            world.text["B"] += "x"
+
+    world.desk.clock = Clock(lambda: world.at, sleeps)
+    assert try_all(world.desk) == 1
+    assert "FAIL chrome, keys that came after their trial: 1" in capsys.readouterr().out
+
+
+def test_a_late_letter_is_waited_for_too():
+    slow = Slow(2.5)
+    before = slow.text["A"]
+    slow.list_windows = lambda app_name: World.list_windows(slow, app_name) if slow.at - slow.sent_at >= 2.5 else shown_before
+    shown_before = World.list_windows(slow, "chrome")
+    assert try_act(slow.desk, FRONT, "a", THEIRS) == [] and slow.text["A"] == f"{before}a"
+
+
+@pytest.mark.parametrize("place, gives", ((FRONT, lambda world, what: None), (B_FRONT, lambda world, what: None), (B_FRONT, lambda world, what: "B")))
+def test_nothing_is_waited_for_where_nothing_was_sent_or_may_arrive(place, gives, capsys):
+    world = World(gives)
+    try_act(world.desk, place, "a", THEIRS)
+    assert world.at < 5 and "LATE" not in capsys.readouterr().out
 
 
 def test_paste_trials_detect_a_lost_read_only_when_the_clipboard_started_empty() -> None:
@@ -324,7 +394,7 @@ def test_the_script_opens_each_browser_and_closes_it_again(monkeypatch, tmp_path
 ])
 def test_paste_is_checked_at_the_previous_selection(before: str, after: str, accepted: bool):
     world = World(lambda world, what: "A")
-    observations = iter([before, after])
+    observations = chain([before], repeat(after))
     world.desk.fields = lambda: {"A": next(observations)}
     assert try_act(world.desk, FRONT, "paste", THEIRS) == ([] if accepted else [f"the text is not there: {after!r}"])
 
