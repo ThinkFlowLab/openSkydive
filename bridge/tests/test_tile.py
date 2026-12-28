@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from itertools import chain, repeat
 from unittest.mock import Mock
 
 import pytest
@@ -61,6 +62,10 @@ FRONT = ("Example", "11:22")
 LEFT, RIGHT = (-1601, 25, -801, 900), (-801, 25, 0, 900)
 
 
+def shared(area: window_tile.Box, box: window_tile.Box) -> int:
+    return max(0, min(area[2], box[2]) - max(area[0], box[0])) * max(0, min(area[3], box[3]) - max(area[1], box[1]))
+
+
 class Desk:
     """Two displays and one window. Its resize border of 7 pixels on three sides is invisible, as on Windows 10 and 11."""
 
@@ -71,7 +76,10 @@ class Desk:
         self.sent: list[window_tile.Box] = []
         self.lands: Callable[[window_tile.Box], window_tile.Box] = lambda box: box
         self.accepts, self.reads = True, True
-        self.IsZoomed = Mock(return_value=False)
+        self.IsZoomed = Mock(side_effect=lambda handle: self.maximized)
+        self.maximized, self.obeys = False, True
+        self.normal = OLD
+        self.shown: list[int] = []
 
     def SetThreadDpiAwarenessContext(self, context: int) -> int:
         before, self.context = self.context, context
@@ -89,6 +97,19 @@ class Desk:
         rect = out._obj
         rect.left, rect.top, rect.right, rect.bottom = x - self.border, y, right + self.border, bottom + self.border
         return self.reads
+
+    def ShowWindowAsync(self, handle: int, how: int) -> bool:
+        assert handle == 22
+        self.shown.append(how)
+        if not self.obeys:
+            return True
+        if how == 3:  # Windows takes the screen that has most of the window
+            self.normal, self.box = self.box, max(self.areas, key=lambda area: shared(area, self.box))
+        else:
+            assert how == 9
+            self.box = self.normal
+        self.maximized = how == 3
+        return True
 
     def SetWindowPos(self, handle: int, after: None, x: int, y: int, width: int, height: int, flags: int) -> bool:
         assert (handle, after, flags, self.context) == (22, None, 0x4214, -4)
@@ -164,7 +185,7 @@ def test_change_before_move_or_failed_move(desk: Desk, event: str) -> None:
         case "layout":
             desk.areas = (AREA,)
         case "maximized":
-            desk.IsZoomed.return_value = True
+            desk.maximized = True
         case "disabled":
             desk.eligible = False
         case "refused":
@@ -276,6 +297,154 @@ def test_a_window_that_left_its_half_is_not_there_already(desk: Desk, change: st
     assert desk.context == 7
 
 
+@pytest.fixture
+def maximized(desk: Desk) -> Desk:
+    desk.maximized, desk.box = True, AREA
+    return desk
+
+
+@pytest.mark.parametrize("kind,box,normal", [("left", LEFT, LEFT), ("right", RIGHT, RIGHT), ("other", SECOND, (163, 13, 731, 379))])
+def test_a_maximized_window_moves_and_goes_back(maximized: Desk, kind: str, box: window_tile.Box, normal: window_tile.Box) -> None:
+    move = window_size.for_user(maximized)
+    assert move(kind)(lambda: True)
+    assert maximized.box == box and maximized.maximized == (kind == "other")
+    assert maximized.sent == [normal]
+    assert move("back")(lambda: True)
+    assert (maximized.box, maximized.normal, maximized.maximized) == (AREA, OLD, True)
+    assert move("back") is None
+
+
+@pytest.mark.parametrize("change", ["ignored", "permission", "closed", "stays normal"])
+def test_a_maximized_window_that_does_not_follow(maximized: Desk, change: str) -> None:
+    move = window_size.for_user(maximized)
+    apply = move("other" if change == "stays normal" else "left")
+    real = maximized.ShowWindowAsync
+    allowed = Mock(return_value=True)
+
+    def shows(handle: int, how: int) -> bool:
+        maximized.obeys = change != "ignored" and (change, how) != ("stays normal", 3)
+        real(handle, how)
+        allowed.return_value = change != "permission"
+        maximized.eligible = change != "closed"
+        return True
+
+    maximized.ShowWindowAsync = shows
+    assert not apply(allowed)
+    assert len(maximized.sent) == int(change == "stays normal")
+    assert move("back") is None
+
+
+SMALL, LARGE = (0, 0, 1280, 720), (1280, 0, 3200, 1080)
+
+
+@pytest.mark.parametrize("kind,box,maximized_there", [("other", SMALL, True), ("left", (1280, 0, 2240, 1080), False), ("right", (2240, 0, 3200, 1080), False)])
+@pytest.mark.parametrize("normal", [(300, 300, 2200, 1000), (100, 100, 900, 600), (1400, 100, 2000, 600), (5000, 0, 5400, 300)])
+def test_the_screen_is_the_one_where_the_window_is_maximized(desk: Desk, kind: str, box: window_tile.Box, maximized_there: bool,
+                                                             normal: window_tile.Box) -> None:
+    """The restored place can be on another screen or on two."""
+    desk.areas, desk.box, desk.normal, desk.maximized = (SMALL, LARGE), LARGE, normal, True
+    move = window_size.for_user(desk)
+    assert move(kind)(lambda: True)
+    assert (desk.box, desk.maximized) == (box, maximized_there)
+    assert not maximized_there or shared(SMALL, desk.normal) == (desk.normal[2] - desk.normal[0]) * (desk.normal[3] - desk.normal[1])
+    assert move("back")(lambda: True)
+    assert (desk.box, desk.maximized) == (LARGE, True)
+    if shared(LARGE, normal) > shared(SMALL, normal):
+        assert desk.normal == normal
+
+
+def test_a_window_that_is_maximized_on_the_wrong_screen_is_not_done(maximized: Desk) -> None:
+    move = window_size.for_user(maximized)
+    apply = move("other")
+    real = maximized.ShowWindowAsync
+
+    def shows(handle: int, how: int) -> bool:
+        real(handle, how)
+        if how == 3:
+            maximized.box = AREA
+        return True
+
+    maximized.ShowWindowAsync = shows
+    assert not apply(lambda: True) and move("back") is None
+
+
+@pytest.mark.parametrize("change", ["focus", "layout"])
+def test_a_change_while_the_window_is_restored_stops_the_move(maximized: Desk, change: str) -> None:
+    move = window_size.for_user(maximized)
+    apply = move("left")
+    real = maximized.ShowWindowAsync
+
+    def shows(handle: int, how: int) -> bool:
+        real(handle, how)
+        if change == "focus":
+            maximized.active = ("Other", "12:23")
+        else:
+            maximized.areas = (AREA,)
+        return True
+
+    maximized.ShowWindowAsync = shows
+    assert not apply(lambda: True) and not maximized.sent
+
+
+@pytest.mark.parametrize("change", ["other window", "no window"])
+def test_a_change_while_the_window_is_maximized_again_is_not_done(maximized: Desk, change: str) -> None:
+    move = window_size.for_user(maximized)
+    apply = move("other")
+    real = maximized.ShowWindowAsync
+
+    def shows(handle: int, how: int) -> bool:
+        real(handle, how)
+        if how == 3:
+            maximized.active = ("Other", "12:23") if change == "other window" else None
+        return True
+
+    maximized.ShowWindowAsync = shows
+    assert not apply(lambda: True)
+    maximized.active = FRONT
+    assert move("back") is None
+
+
+@pytest.mark.parametrize("box,wanted", [
+    ((120, 230, 300, 400), (120, 230, 300, 400)), ((0, 0, 200, 100), (100, 200, 300, 300)), ((1000, 900, 1300, 1100), (800, 600, 1100, 800)),
+    ((0, 0, 5000, 5000), (100, 200, 1100, 800)), ((900, 100, 1200, 900), (800, 200, 1100, 800)),
+])
+def test_all_of_a_restored_place_on_one_screen(box: window_tile.Box, wanted: window_tile.Box) -> None:
+    assert window_tile._inside((100, 200, 1100, 800), box) == wanted
+
+
+@pytest.mark.parametrize("box,stays", [
+    ((1100, 10, 1500, 110), True), ((1000, 10, 1560, 110), False), ((1000, 10, 1561, 110), True), ((1300, 730, 1500, 1200), True),
+    ((100, 100, 900, 600), False), ((5000, 0, 5400, 300), False), ((1200, 700, 1300, 800), True), ((1200, 600, 1300, 800), False),
+    ((1280, -200, 1281, 100), True), ((1180, 720, 1281, 730), True),
+])
+def test_where_windows_maximizes_a_window(box: window_tile.Box, stays: bool) -> None:
+    """The screen with most of the window. Side by side, 1280 is the edge between them."""
+    back = window_tile._maximizes_on(LARGE, box, (SMALL, LARGE))
+    assert (back == box) == stays
+    assert stays or shared(LARGE, back) == (box[2] - box[0]) * (box[3] - box[1])
+
+
+def test_a_window_that_is_not_maximized_goes_back_exactly(desk: Desk) -> None:
+    """Its middle is on the lower screen, and most of it on the other one."""
+    start = (1000, 0, 1600, 700)
+    desk.areas, desk.box = (SMALL, (1280, 300, 3200, 1380)), start
+    move = window_size.for_user(desk)
+    assert move("left")(lambda: True) and desk.box == (1280, 300, 2240, 1380)
+    assert move("back")(lambda: True) and desk.box == start
+
+
+def test_stop_after_the_move_leaves_the_window_as_it_is(maximized: Desk) -> None:
+    move = window_size.for_user(maximized)
+    assert not move("other")(lambda: not maximized.sent)
+    assert maximized.sent and maximized.shown == [9] and not maximized.maximized
+
+
+def test_a_maximized_window_that_looks_like_a_half_is_moved(maximized: Desk) -> None:
+    maximized.box = LEFT
+    move = window_size.for_user(maximized)
+    assert move("already left") is None and move("left") is not None
+
+
 def test_windows_bindings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(window_tile.ctypes, "WINFUNCTYPE", window_tile.ctypes.CFUNCTYPE, raising=False)
     user = Mock()
@@ -326,7 +495,7 @@ def test_query_failure_and_last_permission_check(desk: Desk, event: str) -> None
         desk.IsZoomed.side_effect = OSError
     if event in ("window", "pid", "sent"):
         active = FRONT if event == "sent" else None
-        calls = iter([FRONT, active, ("Example", "99:22")])
+        calls = chain([FRONT, active, active], repeat(("Example", "99:22")))
         if event == "pid":
             calls = iter([FRONT, ("Example", "99:22")])
         with pytest.MonkeyPatch.context() as patch:
