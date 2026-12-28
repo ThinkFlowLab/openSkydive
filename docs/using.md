@@ -444,8 +444,8 @@ with Ctrl only after you agree: the question names the keys and the program, and
 mode the model gets these requests there.
 
 Select a text and say `read this to me`, `read it aloud`, `read the selected text out loud`, `读给我听` or `朗读选中的文字`. A voice of your
-computer reads it: `say` on macOS, and `spd-say` on Linux with X11, when it is installed. Nothing leaves the computer and the clipboard
-stays as it is. On Windows the request goes to the model.
+computer reads it: `say` on macOS, the Windows speech voices, and `spd-say` on Linux with X11, when it is installed. Nothing leaves the
+computer and the clipboard stays as it is.
 
 - **Stop**, **Pause** and **Esc Esc** end the sound at once. Resume does not go on with it: ask again. Your mouse and keyboard do not
   pause it, so you can scroll along.

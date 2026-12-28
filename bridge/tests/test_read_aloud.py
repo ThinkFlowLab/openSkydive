@@ -308,7 +308,7 @@ def test_each_system_has_a_voice_and_the_text_is_not_in_its_command(platform, th
 
 def test_without_a_speech_program_linux_leaves_it_to_the_model(monkeypatch):
     monkeypatch.setattr(computer_voice.shutil, "which", lambda name: None)
-    assert speech_for("linux") is None and speech_for("win32") is None
+    assert speech_for("linux") is None and speech_for("beos") is None
 
 
 class X11:

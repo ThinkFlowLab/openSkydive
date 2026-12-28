@@ -7,7 +7,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from ctypes import POINTER, byref, c_int, c_long, c_ubyte, c_uint16, c_uint32, c_void_p, cast
 from dataclasses import dataclass
+from typing import TypeVar
 
+Answer = TypeVar("Answer")
 FocusReader = Callable[[], int | None]  # the kind of the control that has the keyboard, by Windows' number for it
 
 # Home and End scroll the page while one of these has the keyboard. Any other control is for the agent.
@@ -61,6 +63,8 @@ _AUTOMATION = "{ff48dba4-60ef-4201-aa87-54103eef594e}"  # CUIAutomation
 _AUTOMATION_FACE = "{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}"  # IUIAutomation
 # Places in the interfaces' tables: of every object, the automation, a walker in the tree, and an element.
 _RELEASE, _FOCUSED_ELEMENT, _WALKER, _PARENT, _CONTROL_TYPE = 2, 8, 14, 3, 21
+_PATTERN_AS, _IS_PASSWORD, _SELECTION, _COUNT, _ITEM, _TEXT = 14, 35, 5, 3, 4, 12  # of an element, its text pattern, a list of ranges, a range
+_TEXT_PATTERN, _TEXT_PATTERN_FACE = 10014, "{32eba289-3583-42c9-9c59-3b6d9a1e9b6a}"
 _DEEPEST = 100  # levels of a page that are looked through
 
 
@@ -77,13 +81,22 @@ def _guid(text: str) -> _Guid:
 
 
 def _focused_kind() -> int | None:
+    return _asked(_kind_in_the_page)
+
+
+def selected_text() -> str | None:
+    """What is selected where the keyboard is, "" when nothing is. None: it is a password, or the control does not say."""
+    return _asked(_selected_in_focus)
+
+
+def _asked(question: Callable[[c_void_p], Answer]) -> Answer:
     """Asks UI Automation. Raises an OSError when Windows does not offer it."""
     ole, automation = ctypes.OleDLL("ole32"), c_void_p()
     ole.CoInitializeEx(None, 0)
     try:
         ole.CoCreateInstance(byref(_guid(_AUTOMATION)), None, 1, byref(_guid(_AUTOMATION_FACE)), byref(automation))
         with _given_back(automation):
-            return _kind_in_the_page(automation)
+            return question(automation)
     finally:
         ole.CoUninitialize()
 
@@ -110,6 +123,36 @@ def _kind_in_the_page(automation: c_void_p) -> int | None:
             return None
         with _given_back(walker):
             return kind if _in_a_page(walker, element) else ELSEWHERE
+
+
+def _selected_in_focus(automation: c_void_p) -> str | None:
+    element, pattern, ranges = c_void_p(), c_void_p(), c_void_p()
+    if _call(automation, _FOCUSED_ELEMENT, byref(element)):
+        return None
+    with _given_back(element):
+        secret = c_int()
+        if not element or _call(element, _IS_PASSWORD, byref(secret)) or secret.value:
+            return None
+        if _call(element, _PATTERN_AS, c_void_p(_TEXT_PATTERN), byref(_guid(_TEXT_PATTERN_FACE)), byref(pattern)) or not pattern:
+            return None
+        with _given_back(pattern):
+            if _call(pattern, _SELECTION, byref(ranges)) or not ranges:
+                return None
+            with _given_back(ranges):
+                return _joined(ranges)
+
+
+def _joined(ranges: c_void_p) -> str:
+    count, texts = c_int(), []
+    _call(ranges, _COUNT, byref(count))
+    for index in range(count.value):
+        one, text = c_void_p(), c_void_p()
+        _call(ranges, _ITEM, c_void_p(index), byref(one))
+        with _given_back(one):
+            _call(one, _TEXT, c_void_p(-1), byref(text))
+            texts.append(ctypes.wstring_at(text) if text else "")
+            ctypes.WinDLL("oleaut32").SysFreeString(text)
+    return "\n".join(texts)
 
 
 def _kind_of(element: c_void_p) -> int | None:
