@@ -50,7 +50,7 @@ def requested(text: str) -> str | None:
 
 
 BY_THE_MODEL = "by the model"
-_WEB = re.compile(r"chrom|firefox|navigator|vivaldi|opera|brave|edge|librewolf|waterfox|epiphany|falkon|konqueror|browser|\bzen\b", re.IGNORECASE)
+_WEB = re.compile(r"chrom|firefox|navigator|vivaldi|opera|brave|edge|librewolf|waterfox|epiphany|falkon|floorp|konqueror|midori|browser|\bzen\b", re.IGNORECASE)
 
 
 def shows_web_pages(*names: str | None) -> bool:
