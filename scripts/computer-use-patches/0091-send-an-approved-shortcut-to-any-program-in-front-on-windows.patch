@@ -1,0 +1,129 @@
+What: a host can approve one shortcut for one window (patch 0087). The driver then still sent it to a browser or to a
+  Windows app such as Calculator only. For Notepad and other desktop programs it answered "real keys go only to a browser
+  or a Windows app that is in front", and patch 0088 refuses to post such a shortcut, so an approved Ctrl+S never arrived.
+  An approval that names the window now reaches any program. The chord is pressed once. The process, the window handle,
+  the window in front and held keys are checked as before, and an open menu still stops it.
+Default behaviour changed: no. The host must name the window for this one call. A chord named without a window still goes
+  to a browser or a Windows app only.
+Systems: Windows. The revision number in the Python client is read on all three.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0087 and 0088)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (no Windows directed keyboard)
+Upstream: TODO
+Remove when: the driver sends an approved shortcut to any program in front.
+Test: OrdinaryWindow in ForegroundChordTests (dotnet run --project tests/native/windows/IntentTests.csproj).
+
+diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
+index 0bf6e10..456cab5 100644
+--- a/computer_use_engine/session/real_keys.py
++++ b/computer_use_engine/session/real_keys.py
+@@ -19,7 +19,7 @@ from typing import Any, Mapping
+ from computer_use.protocol.validation import normalize_key
+ 
+ Permission = str | dict[str, str]
+-REVISION = 4
++REVISION = 5
+ META_KEY = "computer-use-real-keys"  # the request metadata a host names the chord with
+ FRONT_META_KEY = "computer-use-front-keys"  # and the one it allows front keys with: true
+ FRONT_ARGUMENT = "_front_keys"  # how a host gives that to the client, which sends it as metadata, never as an argument
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+index d8afa8a..da0b9c2 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+@@ -11,8 +11,9 @@ namespace ComputerUse.Windows
+         // This window is in front and does nothing with the messages of a key. Windows apps such as Calculator are like that.
+         bool OnlyRealKeys { get; }
+         string WindowIdentity { get; }
+-        // Fails when this window may not get real keys: it is not in front, or neither a browser nor a Windows app.
+-        INativeGlobalKeyboardAuthority ForegroundInput(Request request);
++        // Fails when this window may not get real keys: it is not in front, or it is no browser, no Windows app and not the one
++        // that the host approved.
++        INativeGlobalKeyboardAuthority ForegroundInput(Request request, bool approved);
+     }
+ 
+     // Real keys for one window that is in front. A browser reads Ctrl and Alt from the keyboard's own state, and gets them for a
+@@ -43,9 +44,10 @@ namespace ComputerUse.Windows
+             var window = contract.WindowKeyboard as INativeWindowForegroundChord;
+             if (window == null || op.Original["node"] != null && Asked(op)) throw new Failure("input_unavailable", Refused);
+             var parameters = Wire.Object(op.Intent["parameters"]);
+-            if (parameters.ContainsKey("approvedWindow") && Wire.Str(parameters, "approvedWindow") != window.WindowIdentity)
++            bool approved = parameters.ContainsKey("approvedWindow");
++            if (approved && Wire.Str(parameters, "approvedWindow") != window.WindowIdentity)
+                 throw new Failure("input_unavailable", "the approved window changed. The shortcut was not sent.");
+-            return window.ForegroundInput(r);
++            return window.ForegroundInput(r, approved);
+         }
+ 
+         // Messages stay the way for every other window and key, and for a call whose host did not allow this.
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index c912e32..ed9d034 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -747,10 +747,10 @@ namespace ComputerUse.Windows
+                 get { return !menuQueue && WindowsApp && Native.GetForegroundWindow() == root.Handle; }
+             }
+ 
+-            public INativeGlobalKeyboardAuthority ForegroundInput(Request request)
++            public INativeGlobalKeyboardAuthority ForegroundInput(Request request, bool approved)
+             {
+                 Func<bool> inFront = () => Native.GetForegroundWindow() == root.Handle;
+-                if (menuQueue || !inFront() || !WindowsApp && !ForegroundChord.Browser(Native.Class(root.Handle)))
++                if (menuQueue || !inFront() || !approved && !WindowsApp && !ForegroundChord.Browser(Native.Class(root.Handle)))
+                     throw new Failure("input_unavailable", ForegroundChord.Refused);
+                 var desktop = new NativeDesktopKeyboard(request.GlobalInputAllowed);
+                 return new ForegroundChordInput(desktop, () => { desktop.RequireIdle(null, request); root.Validate(); }, inFront);
+diff --git a/tests/native/windows/ForegroundChordTests.cs b/tests/native/windows/ForegroundChordTests.cs
+index d7b92cf..5bbd3f8 100644
+--- a/tests/native/windows/ForegroundChordTests.cs
++++ b/tests/native/windows/ForegroundChordTests.cs
+@@ -14,7 +14,7 @@ namespace ComputerUse.Windows
+         readonly List<uint> messages = new List<uint>();
+         readonly List<string> sent = new List<string>();
+         readonly HashSet<int> held = new HashSet<int>();
+-        bool browserInFront = true, allowed = true, owned = true, element, asked = true, front = true, windowsApp, menuCommand;
++        bool browserInFront = true, allowed = true, owned = true, element, asked = true, front = true, windowsApp, menuCommand, ordinary;
+         string approvedWindow;
+         public string WindowIdentity { get { return "17:33"; } }
+ 
+@@ -28,6 +28,7 @@ namespace ComputerUse.Windows
+             Check(new[] { "Chrome_WidgetWin_1", "Chrome_WidgetWin_0", "MozillaWindowClass" }.All(ForegroundChord.Browser) &&
+                   !new[] { "Notepad", "MozillaDialogClass", "", "XChrome_WidgetWin_1" }.Any(ForegroundChord.Browser), "window classes");
+             BoundShortcut();
++            OrdinaryWindow();
+             SentToTheWindowInFront();
+             AddressedUnlessAsked();
+             RefusedNeverAddressed();
+@@ -116,6 +117,22 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // Notepad, Word and other desktop programs: only a permission that names the window reaches them.
++        static void OrdinaryWindow()
++        {
++            var approved = new ForegroundChordTests { ordinary = true, approvedWindow = "17:33" };
++            approved.Expect(approved.Press("ctrl+s"), "dispatched", null, 4, null);
++            Check(approved.sent.SequenceEqual(new[] { "+17 +83 -83 -17" }) && approved.messages.Count == 0, "one approved shortcut");
++            var behind = new ForegroundChordTests { ordinary = true, approvedWindow = "17:33", browserInFront = false };
++            var other = new ForegroundChordTests { ordinary = true, approvedWindow = "17:34" };
++            var unnamed = new ForegroundChordTests { ordinary = true };
++            foreach (var window in new[] { behind, other, unnamed })
++            {
++                window.Expect(window.Press("ctrl+s"), "notDispatched", "input_unavailable", 0, "unavailable");
++                Check(window.sent.Count == 0 && window.messages.Count == 0, "nothing without a permission for the window in front");
++            }
++        }
++
+         static void BoundShortcut()
+         {
+             foreach (string key in new[] { "ctrl+a", "ctrl+F8", "ctrl+F9" })
+@@ -264,9 +281,9 @@ namespace ComputerUse.Windows
+             return new NativeWriteOperation(target, intent, intentEvidence: true, sameOwner: () => owned) { DispatchEvidence = true };
+         }
+ 
+-        public INativeGlobalKeyboardAuthority ForegroundInput(Request request)
++        public INativeGlobalKeyboardAuthority ForegroundInput(Request request, bool approved)
+         {
+-            if (!browserInFront) throw new Failure("input_unavailable", ForegroundChord.Refused);
++            if (!browserInFront || ordinary && !approved) throw new Failure("input_unavailable", ForegroundChord.Refused);
+             return new ForegroundChordInput(this, () => { }, () => looks++ < looksInFront);
+         }
+ 

@@ -234,6 +234,8 @@ Each patch's note says what it does in full. In short:
   waits up to a second for the content. Not for the Linux driver commit.
 - `0090-close-a-window-after-its-menu-or-a-title-bar-click.patch`: on Windows a window in the background closes also
   after its menu was opened, and a click on its close, minimize, maximize or help button does what the button does.
+- `0091-send-an-approved-shortcut-to-any-program-in-front-on-windows.patch`: a shortcut that the host approved for one
+  window also reaches Notepad and other desktop programs. Before, only a browser or a Windows app got it. Needs 0087.
 
 ## Adding a patch
 
