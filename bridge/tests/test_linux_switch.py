@@ -209,3 +209,28 @@ def test_focus_arriving_after_an_interruption_cannot_confirm_the_switch(desktop:
 
     assert not show(stop_then_resume)
     activate.assert_not_called()
+
+
+@pytest.mark.parametrize("pid", [0, 111])
+@pytest.mark.parametrize("when", ["lookup", "before", "after"])
+def test_a_second_window_with_unverified_identity_makes_the_name_ambiguous(desktop: Desktop, activate: Mock, pid: int, when: str) -> None:
+    def conflict() -> None:
+        desktop.classes[10] = "Thunar"
+        desktop.pids[10] = pid
+
+    if when == "lookup":
+        conflict()
+        assert resolve("Thunar") is None
+        return
+    show = resolve("Thunar")
+    assert show
+    if when == "before":
+        conflict()
+    else:
+        def change(*args, **kwargs) -> None:
+            desktop.active = 20
+            conflict()
+
+        activate.side_effect = change
+    assert not show(lambda: True)
+    assert activate.call_count == int(when == "after")

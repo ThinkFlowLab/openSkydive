@@ -109,13 +109,17 @@ class LinuxTarget:
     app_class: str
 
 
-def _candidate(display: x11.Display, front: foreground.X11Front, window: int) -> LinuxTarget | None:
+def _candidate(display: x11.Display, front: foreground.X11Front, window: int, name: str) -> LinuxTarget | None:
     pid = front._pid(window)
     program = instant._linux_program(pid) if pid else None
+    app_class = next(reversed(display.texts(window, "WM_CLASS")), "")
     if not program or not pid or program.casefold() == foreground.OWN_PROGRAM:
+        if app_class.casefold() == name:
+            raise ValueError("unverified window with matching class")
         return None
-    classes = display.texts(window, "WM_CLASS")
-    return LinuxTarget(window, pid, program, next(reversed(classes), ""))
+    if name not in (program.casefold(), app_class.casefold()):
+        return None
+    return LinuxTarget(window, pid, program, app_class)
 
 
 def _named(display: x11.Display, name: str) -> LinuxTarget | None:
@@ -126,8 +130,7 @@ def _named(display: x11.Display, name: str) -> LinuxTarget | None:
     front = foreground.X11Front(display)
     matches = [
         target for window in windows
-        if (target := _candidate(display, front, window)) is not None
-        and name in (target.program.casefold(), target.app_class.casefold())
+        if (target := _candidate(display, front, window, name)) is not None
     ]
     return matches[0] if len(matches) == 1 else None
 
