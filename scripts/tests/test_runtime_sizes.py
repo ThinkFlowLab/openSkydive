@@ -1,6 +1,8 @@
-"""Runs scripts/runtime_sizes.py on small fake runtimes in the Windows and the POSIX layout."""
+"""Tests scripts/runtime_sizes.py on small fake runtimes in the Windows and the POSIX layout and on hand-built rows."""
 
+import contextlib
 import importlib.util
+import io
 import os
 import shutil
 import subprocess
@@ -8,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "runtime_sizes.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -19,6 +22,7 @@ from runtime_sizes import (  # noqa: E402
     STDLIB,
     Row,
     append_markdown,
+    main,
     markdown_table,
     measure,
     system_name,
@@ -73,7 +77,7 @@ class FakeRuntime(unittest.TestCase):
     windows = True
 
     def setUp(self) -> None:
-        self.base = Path(tempfile.mkdtemp(prefix="runtime-sizes-"))
+        self.base = Path(tempfile.mkdtemp(prefix="runtime-sizes-")).resolve()
         self.addCleanup(shutil.rmtree, self.base, True)
         self.root = self.base / "runtime"
         if self.windows:
@@ -227,6 +231,36 @@ class SystemName(unittest.TestCase):
     def test_other_systems_keep_their_name(self) -> None:
         self.assertEqual(system_name("Windows"), "Windows")
         self.assertEqual(system_name("Linux"), "Linux")
+
+
+class Main(FakeRuntime):
+    """main() in process on a fake macOS runtime, as a build runs it with --summary."""
+
+    windows = False
+
+    def test_main_prints_the_text_table_and_appends_the_markdown_to_the_summary(self) -> None:
+        self.add({f"{SP_POSIX}/torch/lib/libtorch.dylib": 3 * MIB})
+        rows = measure(self.layout)
+        summary = self.base / "summary.md"
+        kept = "# Earlier step\n\nkept line\n"
+        summary.write_text(kept, encoding="utf-8")
+        stdout = io.StringIO()
+        argv = ["runtime_sizes.py", str(self.root), "--summary", str(summary)]
+        with (
+            mock.patch("runtime_sizes.own_layout", return_value=self.layout),
+            mock.patch.object(sys, "prefix", sys.base_prefix),
+            mock.patch.object(sys, "argv", argv),
+            mock.patch("platform.system", return_value="Darwin"),
+            mock.patch("platform.machine", return_value="arm64"),
+            contextlib.redirect_stdout(stdout),
+        ):
+            main()
+        self.assertEqual(stdout.getvalue(), text_table(rows))
+        written = summary.read_text(encoding="utf-8")
+        self.assertEqual(written, kept + markdown_table(rows, "macOS arm64"))
+        lines = written.removeprefix(kept).splitlines()
+        self.assertEqual(lines[0], "### Agent runtime sizes on macOS arm64")
+        self.assertIn("| 3.00 | 1 | torch |", lines)
 
 
 class PosixLayout(FakeRuntime):
