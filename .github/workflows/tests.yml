@@ -451,7 +451,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -m pip install --quiet -e ".[dev]" numpy
+      # test_stdin_reader.py shows that the old reader hangs while numpy loads. With numpy 2.6 it does not hang.
+      - run: python -m pip install --quiet -e ".[dev]" "numpy<2.6"
       - run: ../scripts/build-screen-stream-win.ps1
       - run: >-
           python -m pytest -q tests/test_windows_reliability.py tests/test_voice_p0.py tests/test_task_boundaries.py
