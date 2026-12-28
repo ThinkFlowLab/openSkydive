@@ -217,7 +217,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xauth dbus-x11 gsettings-desktop-schemas dconf-gsettings-backend
+          sudo apt-get install -y -qq xvfb xauth dbus-x11 gsettings-desktop-schemas dconf-gsettings-backend xss-lock i3lock
           unset WAYLAND_DISPLAY XDG_SESSION_TYPE
           export XDG_CURRENT_DESKTOP=GNOME
           xvfb-run -a dbus-run-session -- python -m pytest -q -s tests/live_desktop.py
+          sudo systemd-run --wait --pipe --collect --uid="$(id -u)" --property=PAMName=login \
+            --working-directory="$PWD" --setenv=XDG_SESSION_TYPE=x11 --setenv=PATH="$PATH" \
+            --setenv=GITHUB_ACTIONS="$GITHUB_ACTIONS" --setenv=RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            --setenv=GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" --setenv=DESKTOP_LANGUAGE="$DESKTOP_LANGUAGE" \
+            /usr/bin/xvfb-run -a "$(command -v python)" -m pytest -q -s tests/live_linux_lock.py
