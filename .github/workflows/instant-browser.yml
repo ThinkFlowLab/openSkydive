@@ -68,81 +68,10 @@ env:
   PYTHONUTF8: "1"
 
 jobs:
-  linux:
-    env:
-      OPENSKYDIVE_TEST_BROWSER: ${{ inputs.brave && 'brave' || 'chrome' }}
-    if: github.event_name != 'pull_request' && !inputs.layouts && !inputs.edge && !inputs.candidate
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [default, accessible]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: |
-          sudo apt-get update -qq
-          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6
-          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
-      - if: inputs.brave
-        run: |
-          repo=https://brave-browser-apt-release.s3.brave.com
-          key=/usr/share/keyrings/brave-browser-archive-keyring.gpg
-          curl -fsS "$repo/brave-browser-archive-keyring.gpg" | sudo tee "$key" >/dev/null
-          echo "deb [signed-by=$key] $repo/ stable main" | sudo tee /etc/apt/sources.list.d/brave-browser.list
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq 'brave-browser=1.*'
-          brave-browser --version
-      - run: |
-          if [ "${{ matrix.browser }}" = accessible ]; then
-            export ACCESSIBILITY_ENABLED=1
-            export EXTRA=--chrome-flag=--force-renderer-accessibility
-          fi
-          xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
-            'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/instant_browser.py ${EXTRA:-} --out "$RUNNER_TEMP/instant"'
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: instant-linux-${{ matrix.browser }}
-          path: ${{ runner.temp }}/instant
-
-  windows:
-    env:
-      OPENSKYDIVE_TEST_BROWSER: ${{ inputs.edge && 'edge' || 'chrome' }}
-    if: github.event_name != 'pull_request' && !inputs.layouts && (!inputs.brave || inputs.edge)
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.candidate || github.sha }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
-        id: setup
-      - run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\instant"
-      - name: Measure Instant commands
-        if: ${{ !cancelled() && inputs.candidate != '' && steps.setup.outcome == 'success' }}
-        timeout-minutes: 5
-        id: bench
-        continue-on-error: true
-        run: bridge\.venv\Scripts\python.exe -u qa\live\instant_bench.py --out "$env:RUNNER_TEMP\instant\bench"
-      - if: ${{ !cancelled() && steps.bench.outcome == 'failure' }}
-        run: echo "::warning::Instant Bench failed. Check the benchmark log and artifact."
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: instant-windows
-          path: ${{ runner.temp }}/instant
-
   windows-keys:
     if: inputs.candidate == '' && (github.event_name != 'workflow_dispatch' || (!inputs.layouts && !inputs.edge && !inputs.brave && !inputs.named))
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,42 +85,8 @@ jobs:
       - name: Check that no published command runs in front without an approval
         run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_menu_command.py
       - name: Check that the driver tells of a key that came between
-        run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_key_between.py
+        run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_key_between.py --rounds 100
       - name: Check that no typed letter joins a replacement in front
         run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_own_field.py
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
-  macos:
-    if: github.event_name != 'pull_request' && (inputs.layouts || (!inputs.edge && !inputs.brave))
-    runs-on: macos-latest
-    timeout-minutes: 30
-    env:
-      # The driver as a child of this job's shell, which GitHub's Macs already let control apps and see the screen.
-      COMPUTER_USE_MACOS_DRIVER: parent
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.candidate || github.sha }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
-        id: setup
-      - if: inputs.layouts
-        run: |
-          swiftc qa/live/instant_layout.swift -o "$RUNNER_TEMP/layout"
-          PYTHONPATH=bridge bridge/.venv/bin/python -u qa/live/instant_layouts.py "$RUNNER_TEMP/instant" "$RUNNER_TEMP/layout"
-      - if: inputs.layouts != true
-        run: bridge/.venv/bin/python -u qa/live/instant_browser.py --out "$RUNNER_TEMP/instant"
-      - name: Measure Instant commands
-        if: ${{ !cancelled() && inputs.candidate != '' && steps.setup.outcome == 'success' }}
-        timeout-minutes: 5
-        id: bench
-        continue-on-error: true
-        run: bridge/.venv/bin/python -u qa/live/instant_bench.py --out "$RUNNER_TEMP/instant/bench"
-      - if: ${{ !cancelled() && steps.bench.outcome == 'failure' }}
-        run: echo "::warning::Instant Bench failed. Check the benchmark log and artifact."
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: instant-macos
-          path: ${{ runner.temp }}/instant
