@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from openskydive_bridge import foreground, window_size, window_tile
+from openskydive_bridge import foreground, session, window_size, window_tile
 from tests.test_local_answers import Told
 
 
@@ -25,6 +25,33 @@ async def test_whole_request(text: str, kind: str) -> None:
 @pytest.mark.parametrize("words", ["right", "go back", "put this on the left half and delete it", "Notes left", "左半屏然后关闭", "take it back"])
 def test_other_requests(words: str) -> None:
     assert window_size.requested(words) is None
+
+
+class TextUndo(session.UndoAgent):
+    def __init__(self, *given: object, **named: object) -> None:
+        raise RuntimeError("put the text back")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before,back", [("left half", True), ("move to the other screen", True), ("minimize", False)])
+async def test_put_it_back_is_about_the_window_when_that_was_moved_last(before: str, back: bool) -> None:
+    trial = Told()
+    asked: list[str] = []
+    trial.session._undo = Mock(typed=[], fields=[])
+
+    def typed_before(key: str) -> bool:
+        trial.session._undo.typed = ["a text typed by the task before"]
+        return True
+
+    trial.session.use_window_size(lambda key: asked.append(key) or (lambda allowed: typed_before(key)))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(session, "UndoAgent", TextUndo)
+        if back:
+            await trial.says(before, "put it back")
+            assert asked[-1] == "back" and trial.said[-1] == "Returned the window to its previous position."
+        else:
+            with pytest.raises(RuntimeError, match="put the text back"):
+                await trial.says(before, "put it back")
 
 
 AREA = (-1601, 25, 0, 900)
