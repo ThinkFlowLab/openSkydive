@@ -1,0 +1,26 @@
+Element 4:
+Tree: full
+4 menu (selectable) File, Selected children: 0, Description: File menu, Secondary Actions: Clicks the menuitem [name: "click"]
+	53 menu item (selectable) "New      ", Selected children: 0, Description: Create a new document, Secondary Actions: Clicks the menuitem [name: "click"]
+	54 menu item (selectable) "New Window      ", Selected children: 0, Description: Create a new document in a new window, Secondary Actions: Clicks the menuitem [name: "click"]
+	55 menu (selectable) "New From Template      ", Selected children: 0, Description: Create a new document from a template, Secondary Actions: Clicks the menuitem [name: "click"]
+	56 separator (selectable) Selected children: 0
+	57 menu item (selectable) "Open...      ", Selected children: 0, Description: Open a file, Secondary Actions: Clicks the menuitem [name: "click"]
+	58 menu (selectable) "Open Recent      ", Selected children: 0, Description: Open a recently used file, Secondary Actions: Clicks the menuitem [name: "click"]
+		59 menu item (selectable) "Clear History      ", Selected children: 0, Description: Clear the recently used files history, Secondary Actions: Clicks the menuitem [name: "click"]
+	60 separator (selectable) Selected children: 0
+	61 menu item (disabled) "Save      ", Selected children: 0, Description: Save the current document
+	62 menu item (selectable) "Save As...      ", Selected children: 0, Description: Save current document as another file, Secondary Actions: Clicks the menuitem [name: "click"]
+	63 menu item (selectable) "Save All      ", Selected children: 0, Description: Save all document in this window, Secondary Actions: Clicks the menuitem [name: "click"]
+	64 menu item (selectable) "Reload      ", Selected children: 0, Description: Reload file from disk, Secondary Actions: Clicks the menuitem [name: "click"]
+	65 separator (selectable) Selected children: 0
+	66 menu item (selectable) "Print...      ", Selected children: 0, Description: Print the current document, Secondary Actions: Clicks the menuitem [name: "click"]
+	67 separator (selectable) Selected children: 0
+	68 menu item (disabled) "Detach Tab      ", Selected children: 0
+		Description: Move the current document to a new window
+	69 separator (selectable) Selected children: 0
+	70 menu item (selectable) "Close Tab      ", Selected children: 0, Description: Close the current document, Secondary Actions: Clicks the menuitem [name: "click"]
+	71 menu item (selectable) "Close Window      ", Selected children: 0, Description: Close this window, Secondary Actions: Clicks the menuitem [name: "click"]
+	72 menu item (selectable) "Quit      ", Selected children: 0, Description: Quit Mousepad, Secondary Actions: Clicks the menuitem [name: "click"]
+Window tree partial: Only the parent of the requested node was not read.
+Captured details available.

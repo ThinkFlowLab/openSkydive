@@ -1,0 +1,50 @@
+Element 5:
+Tree: full
+5 menu (selectable) Edit, Selected children: 0, Description: Edit menu, Secondary Actions: Clicks the menuitem [name: "click"]
+	73 menu item (disabled) "Undo      ", Selected children: 0, Description: Undo the last action
+	74 menu item (disabled) "Redo      ", Selected children: 0, Description: Redo the last undone action
+	75 separator (selectable) Selected children: 0
+	76 menu item (disabled) "Cut      ", Selected children: 0, Description: Cut the selection
+	77 menu item (disabled) "Copy      ", Selected children: 0, Description: Copy the selection
+	78 menu item (selectable) "Paste      ", Selected children: 0, Description: Paste the clipboard, Secondary Actions: Clicks the menuitem [name: "click"]
+	79 menu (selectable) "Paste Special      ", Selected children: 0, Description: Paste the clipboard in a special way, Secondary Actions: Clicks the menuitem [name: "click"]
+		80 menu item (selectable) "Paste from History      ", Selected children: 0, Description: Paste from the clipboard history, Secondary Actions: Clicks the menuitem [name: "click"]
+		81 menu item (selectable) "Paste as Column      ", Selected children: 0, Description: Paste the clipboard text into a column, Secondary Actions: Clicks the menuitem [name: "click"]
+	82 menu item (selectable) "Delete Selection      ", Selected children: 0, Description: Delete the current selection, Secondary Actions: Clicks the menuitem [name: "click"]
+	83 menu item (selectable) "Delete Line      ", Selected children: 0, Description: Delete the current line, Secondary Actions: Clicks the menuitem [name: "click"]
+	84 separator (selectable) Selected children: 0
+	85 menu item (selectable) "Select All      ", Selected children: 0, Description: Select the text in the entire document, Secondary Actions: Clicks the menuitem [name: "click"]
+	86 separator (selectable) Selected children: 0
+	87 menu (selectable) "Convert      ", Selected children: 0, Description: Convert text in different ways, Secondary Actions: Clicks the menuitem [name: "click"]
+		88 menu item (selectable) "To Lowercase      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: Change the case of the selection to lowercase
+		89 menu item (selectable) "To Uppercase      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: Change the case of the selection to uppercase
+		90 menu item (selectable) "To Title Case      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: Change the case of the selection to title case
+		91 menu item (selectable) "To Opposite Case      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: Change the case of the selection opposite case
+		92 separator (selectable) Selected children: 0
+		93 menu item (selectable) "Tabs to Spaces      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: Convert all tabs to spaces in the selection or document
+		94 menu item (selectable) "Leading Spaces to Tabs      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: Convert all the leading spaces to tabs in the selected line(s) or document
+		95 separator (selectable) Selected children: 0
+		96 menu item (selectable) "Strip Trailing Spaces      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: Remove all the trailing spaces from the selected line(s) or document
+		97 separator (selectable) Selected children: 0
+		98 menu item (selectable) "Transpose      ", Selected children: 0, Description: Reverse the order of something, Secondary Actions: Clicks the menuitem [name: "click"]
+	99 menu (selectable) "Move      ", Selected children: 0, Description: Move content in different ways, Secondary Actions: Clicks the menuitem [name: "click"]
+		100 menu item (selectable) "One Line Up      ", Selected children: 0, Description: Move lines one line up, Secondary Actions: Clicks the menuitem [name: "click"]
+		101 menu item (selectable) "One Line Down      ", Selected children: 0, Description: Move lines one line down, Secondary Actions: Clicks the menuitem [name: "click"]
+		102 menu item (selectable) "One Word Left      ", Selected children: 0, Description: Move words one word left, Secondary Actions: Clicks the menuitem [name: "click"]
+		103 menu item (selectable) "One Word Right      ", Selected children: 0, Description: Move words one word right, Secondary Actions: Clicks the menuitem [name: "click"]
+	104 menu item (selectable) "Duplicate Line / Selection      ", Selected children: 0, Description: Duplicate the current line or selection, Secondary Actions: Clicks the menuitem [name: "click"]
+	105 menu item (selectable) "Increase Indent      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+		Description: Increase the indentation of the selection or current line
+	106 menu item (selectable) "Decrease Indent      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+		Description: Decrease the indentation of the selection or current line
+	107 separator (selectable) Selected children: 0
+	108 menu item (selectable) "Preferences...      ", Selected children: 0, Description: Show the preferences dialog, Secondary Actions: Clicks the menuitem [name: "click"]
+Window tree partial: Only the parent of the requested node was not read.
+Captured details available.

@@ -3,7 +3,7 @@
 import re
 from dataclasses import replace
 
-from ..menus import bar_code, can_lose, find, find_place, harmless, menus_code
+from ..menus import bar_code, can_lose, find, find_place, harmless, linux_code, menus_code, press_on_linux
 from ..windows_menus import choose_code, read_here
 from .aimed import NAME, Aimed
 
@@ -24,5 +24,12 @@ _ON_A_MAC = (
     ),
 )
 
-COMMANDS = tuple(replace(command, systems=command.systems | {"win32"}, on={
-    "win32": replace(command, looks=(), read_here=read_here, press=None if command.answers else choose_code)}) for command in _ON_A_MAC)
+def _elsewhere(command: Aimed) -> dict[str, Aimed]:
+    """The same command on Windows and Linux."""
+    return {
+        "win32": replace(command, looks=(), read_here=read_here, press=None if command.answers else choose_code),
+        "linux": replace(command, looks=(linux_code,), press=None if command.answers else press_on_linux),
+    }
+
+
+COMMANDS = tuple(replace(command, systems=command.systems | {"win32", "linux"}, on=_elsewhere(command)) for command in _ON_A_MAC)

@@ -1,0 +1,7 @@
+Element 9:
+Tree: full
+9 menu (selectable) Help, Selected children: 0, Description: Help menu, Secondary Actions: Clicks the menuitem [name: "click"]
+	317 menu item (selectable) "Contents      ", Selected children: 0, Description: Display the Mousepad user manual, Secondary Actions: Clicks the menuitem [name: "click"]
+	318 menu item (selectable) "About      ", Selected children: 0, Description: About this application, Secondary Actions: Clicks the menuitem [name: "click"]
+Window tree partial: Related objects remain unread within this node/depth/time budget.
+Captured details available.

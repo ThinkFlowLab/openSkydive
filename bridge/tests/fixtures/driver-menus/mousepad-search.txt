@@ -1,0 +1,16 @@
+Element 6:
+Tree: full
+6 menu (selectable) Search, Selected children: 0, Description: Search menu, Secondary Actions: Clicks the menuitem [name: "click"]
+	109 menu item (selectable) "Find      ", Selected children: 0, Description: Search for text, Secondary Actions: Clicks the menuitem [name: "click"]
+	110 menu item (selectable) "Find Next      ", Selected children: 0, Description: Search forwards for the same text, Secondary Actions: Clicks the menuitem [name: "click"]
+	111 menu item (selectable) "Find Previous      ", Selected children: 0, Description: Search backwards for the same text, Secondary Actions: Clicks the menuitem [name: "click"]
+	112 menu item (selectable) "Find and Replace...      ", Selected children: 0, Description: Search for and replace text, Secondary Actions: Clicks the menuitem [name: "click"]
+	113 separator (selectable) Selected children: 0
+	114 menu item (selectable) "Incremental Search      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+		Description: Automatically select the search result and scroll the view
+	115 menu item (selectable) "Highlight All      ", Selected children: 0, Description: Highlight the search matches, Secondary Actions: Clicks the menuitem [name: "click"]
+	116 separator (selectable) Selected children: 0
+	117 menu item (selectable) "Go to...      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+		Description: Go to a specific location in the document
+Window tree partial: Related objects remain unread within this node/depth/time budget.
+Captured details available.

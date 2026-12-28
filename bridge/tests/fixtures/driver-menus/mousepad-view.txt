@@ -1,0 +1,32 @@
+Element 7:
+Tree: full
+7 menu (selectable) View, Selected children: 0, Description: View menu, Secondary Actions: Clicks the menuitem [name: "click"]
+	118 menu item (selectable) "Select Font...      ", Selected children: 0, Description: Change the editor font, Secondary Actions: Clicks the menuitem [name: "click"]
+	119 separator (selectable) Selected children: 0
+	120 menu (selectable) "Color Scheme      ", Selected children: 0, Description: Color scheme to use for the text view, Secondary Actions: Clicks the menuitem [name: "click"]
+		121 menu item (selectable) "None      ", Selected children: 0, Description: No style scheme, Secondary Actions: Clicks the menuitem [name: "click"]
+		122 separator (selectable) Selected children: 0
+		123 menu item (selectable) "Classic      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: "Classic color scheme | Authors: GtkSourceView team | Filename: /usr/share/gtksourceview-4/styles/classic.xml"
+		124 menu item (selectable) "Cobalt      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: "Blue based color scheme | Authors: Will Farrington | Filename: /usr/share/gtksourceview-4/styles/cobalt.xml"
+		125 menu item (selectable) "Kate      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: "Color scheme used in the Kate text editor | Authors: GtkSourceView team | Filename: /usr/share/gtksourceview-4/styles/kate.xml"
+		126 menu item (selectable) "Oblivion      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: "Dark color scheme using the Tango color palette | Authors: Paolo Borelli | Filename: /usr/share/gtksourceview-4/styles/oblivion.xml"
+		127 menu item (selectable) "Solarized Dark      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: "Color scheme using Solarized dark color palette | Authors: Craig Russell | Filename: /usr/share/gtksourceview-4/styles/solarized-dark.xml"
+		128 menu item (selectable) "Solarized Light      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: "Color scheme using Solarized light color palette | Authors: Craig Russell | Filename: /usr/share/gtksourceview-4/styles/solarized-light.xml"
+		129 menu item (selectable) "Tango      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+			Description: "Color scheme using Tango color palette | Authors: Michael Monreal | Filename: /usr/share/gtksourceview-4/styles/tango.xml"
+	130 menu item (selectable) "Line Numbers      ", Selected children: 0, Description: Show line numbers, Secondary Actions: Clicks the menuitem [name: "click"]
+	131 separator (selectable) Selected children: 0
+	132 menu item (selectable) "Menubar      ", Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+		Description: Change the visibility of the main menubar
+	133 menu item (selectable) "Toolbar      ", Selected children: 0, Description: Change the visibility of the toolbar, Secondary Actions: Clicks the menuitem [name: "click"]
+	134 menu item (selectable) "Statusbar      ", Selected children: 0, Description: Change the visibility of the statusbar, Secondary Actions: Clicks the menuitem [name: "click"]
+	135 separator (selectable) Selected children: 0
+	136 menu item (selectable) "Fullscreen      ", Selected children: 0, Description: Make the window fullscreen, Secondary Actions: Clicks the menuitem [name: "click"]
+Window tree partial: Related objects remain unread within this node/depth/time budget.
+Captured details available.

@@ -1,0 +1,74 @@
+Window 0, App: "org.xfce.mousepad" (window scope); computer.app('application:a').read(window=0).
+Reported input window: unknown
+Tree: full
+AX: collected; Image: not requested.
+0 window /tmp/trial/menu-note.txt - Mousepad
+	1 container
+		2 container
+			3 menu bar Selected children: 0
+				4 menu (selectable) File, Selected children: 0, Description: File menu, Secondary Actions: Clicks the menuitem [name: "click"]
+					Children: 0/19 read; partial: "observed children partly collected; see Relation details"
+					Inspect subtree: app.element(4).read()
+				5 menu (selectable) Edit, Selected children: 0, Description: Edit menu, Secondary Actions: Clicks the menuitem [name: "click"]
+					Children: 0/19 read; partial: "observed children partly collected; see Relation details"
+					Inspect subtree: app.element(5).read()
+				6 menu (selectable) Search, Selected children: 0, Description: Search menu, Secondary Actions: Clicks the menuitem [name: "click"]
+					Children: 0/9 read; partial: "observed children partly collected; see Relation details"
+					Inspect subtree: app.element(6).read()
+				7 menu (selectable) View, Selected children: 0, Description: View menu, Secondary Actions: Clicks the menuitem [name: "click"]
+					Children: 0/10 read; partial: "observed children partly collected; see Relation details"
+					Inspect subtree: app.element(7).read()
+				8 menu (selectable) Document, Selected children: 0, Description: Document menu, Secondary Actions: Clicks the menuitem [name: "click"]
+					Children: 0/12 read; partial: "observed children partly collected; see Relation details"
+					Inspect subtree: app.element(8).read()
+				9 menu (selectable) Help, Selected children: 0, Description: Help menu, Secondary Actions: Clicks the menuitem [name: "click"]
+					Children: 0/2 read; partial: "observed children partly collected; see Relation details"
+					Inspect subtree: app.element(9).read()
+		10 container
+			Toolbar: 11 toolbar (hidden)
+				12 container
+					13 button New, Description: Create a new document
+				14 container
+					15 button Open..., Description: Open a file
+				16 container
+					17 button (disabled) Save, Description: Save the current document
+				18 container
+					19 button Save As..., Description: Save current document as another file
+				20 container
+					21 button Reload, Description: Reload file from disk
+				22 container
+					23 button Close Tab, Description: Close the current document
+				24 container
+				25 container
+					26 button (disabled) Undo, Description: Undo the last action
+				27 container
+					28 button (disabled) Redo, Description: Redo the last undone action
+				29 container
+					30 button (disabled) Cut, Description: Cut the selection
+				31 container
+					32 button (disabled) Copy, Description: Copy the selection
+				33 container
+					34 button Paste, Description: Paste the clipboard
+				35 container
+				36 container
+					37 button Find, Description: Search for text
+				38 container
+					39 button Find and Replace..., Description: Search for and replace text
+				40 container
+					41 button Go to...
+						Description: Go to a specific location in the document
+				42 container
+				43 container
+					44 button Fullscreen, Description: Make the window fullscreen
+		Region: 45 tab group Selected children: 1
+			46 tab (selected)
+				Region: 47 scroll area (focusable)
+					48 text field (text-input, reports focus) Value: "one two three\none two three\none two three\none two three\none two three\n"
+					49 scroll bar Minimum: 0.0, Maximum: 0.0, Small step: 63.800000000000004, Value: 0.0
+					50 scroll bar Minimum: 0.0, Maximum: 0.0, Small step: 44.900000000000006, Value: 0.0
+		51 unknown (hidden)
+Text selection [48] (complete; 0 ranges): none
+Selected children of 45: 46
+Window bounds of element 0 (reported geometry): outside: 11–44, 51; unknown: 46.
+More in captured details.
+Window 0 tree partial: Related objects remain unread within this node/depth/time budget.

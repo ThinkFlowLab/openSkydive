@@ -104,7 +104,7 @@ SHOP = Target("Shop", 7, "Shop", visible_count=1)
 
 
 @pytest.mark.parametrize("target, scope, platform, starts", (
-    (SHOP, EveryApp(), "darwin", True), (SHOP, EveryApp(), "win32", True), (SHOP, EveryApp(), "linux", False),
+    (SHOP, EveryApp(), "darwin", True), (SHOP, EveryApp(), "win32", True), (Target("Shop", 7, "Shop", program="shop"), EveryApp(), "linux", True), (SHOP, EveryApp(), "linux", False),
     (SHOP, OneApp("Shop"), "darwin", False), (Target("openSkydive", 7, "Settings"), EveryApp(), "darwin", False), (None, EveryApp(), "darwin", False),
 ))
 def test_it_is_for_the_app_in_front_and_not_openskydive(target, scope, platform, starts):
