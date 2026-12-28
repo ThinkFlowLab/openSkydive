@@ -272,3 +272,13 @@ def test_check_permission_after_the_last_directory_lookup(downloads: Path, monke
     create = computer_folders.folder_creator("darwin")
     assert create and not create("Trip", lambda: next(allowed))
     assert not list(downloads.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_new_request_after_leaving_private_mode(downloads: Path) -> None:
+    app = Told()
+    app.session.use_create_folder(computer_folders.folder_creator("darwin"))
+    for value in (True, False):
+        await app.session.handle(Command("private_mode", {"on": value}))
+    await app.says("make a folder named Plans in Downloads")
+    assert (downloads / "Plans").is_dir() and not app.planner.queries
