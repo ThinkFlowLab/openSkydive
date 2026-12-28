@@ -41,6 +41,7 @@ import contextvars
 import logging
 import re
 from collections import Counter
+from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 from .gate import INPUT_METHODS, is_input
@@ -593,10 +594,22 @@ def _names_in(worker: "Worker | None") -> KeptNames:
     return worker.kept if worker is not None else KeptNames()
 
 
+@dataclass(frozen=True)
+class WhenReady:
+    target: Callable[[], Awaitable[str | None]]
+    admission: Callable[..., str | None] | None
+
+    async def refusal(self) -> str | None:
+        note = await self.target()
+        if note is not None and self.admission is not None:
+            self.admission(cancelled=True)
+        return note
+
+
 async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable[[], Awaitable[Any]] | None,
                   *, offers_watch: bool = False, reset: Callable[[], Awaitable[Any]] | None = None,
                   plan_step: bool = False, worker: "Worker | None" = None,
-                  before_dispatch: Callable[..., str | None] | None = None,
+                  before_dispatch: Callable[..., str | None] | WhenReady | None = None,
                   prepare: float | None = None, after_pause: bool = False) -> Any:
     """The call's own result, or a ``Cut`` when it ran past its limit or ``held()`` came first.
 
@@ -613,11 +626,16 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
     if preparing:
         limit = max(prepare, 0.0)
     started = False
+    ready = before_dispatch if isinstance(before_dispatch, WhenReady) else None
+    if ready is not None:
+        before_dispatch = ready.admission
 
     async def dispatch():
         nonlocal started
         # Check after the worker finishes a previous reset. A competing held()
         # task may not have woken up yet, even if the user already resumed.
+        if ready is not None and (note := await ready.refusal()) is not None:
+            return Cut(note, started=False)
         if before_dispatch is not None and (note := before_dispatch()):
             return Cut(note, started=False)
         started = True

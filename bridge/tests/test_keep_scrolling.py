@@ -365,3 +365,51 @@ async def test_subtle_motion_on_a_long_page(monkeypatch: pytest.MonkeyPatch, dif
         assert len(page.scrolled) == turns
     finally:
         await said.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("system", ["win32", "darwin"])
+async def test_page_change_during_worker_start_cancels_the_next_turn(monkeypatch: pytest.MonkeyPatch, system: str) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser()
+    current = CHROME
+    said = Conversation(monkeypatch, system, Desktop(page), instant_target=lambda: current)
+    worker = said.session._driving.worker
+    original = worker.running
+
+    async def delayed(start: Callable[[], Awaitable[object]]) -> object:
+        nonlocal current
+        if len(page.scrolled) == 1:
+            current = replace(CHROME, title="Another page")
+            page.windows[0].title = current.title
+        return await original(start)
+
+    monkeypatch.setattr(worker, "running", delayed)
+    try:
+        done = await said.say("keep scrolling")
+        assert done.fields["summary"].code == "done.keptDown"
+        assert len(page.scrolled) == 1 and not said.planner.queries
+    finally:
+        await said.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after", [0, 1])
+async def test_continuous_scroll_never_brings_a_window_over_a_popup(monkeypatch: pytest.MonkeyPatch, after: int) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser()
+    said = Conversation(monkeypatch, "win32", Desktop(page), instant_target=lambda: replace(CHROME, small_window=99) if len(page.scrolled) >= after else CHROME)
+    raised: list[int] = []
+
+    class Show:
+        def bring(self, window: int, wanted: Callable[[], bool]) -> bool:
+            raised.append(window)
+            return wanted()
+
+    monkeypatch.setattr(said.session, "_show", Show())
+    try:
+        await said.say("keep scrolling")
+        assert not raised and not said.planner.queries
+        assert len(page.scrolled) == after
+    finally:
+        await said.session.close()

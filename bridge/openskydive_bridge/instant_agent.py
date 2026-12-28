@@ -13,7 +13,7 @@ from .agent_port import Authorize, OnEvent
 from .arbiter import VOICE_SOFT
 from .commands.scroll import CONTINUOUS, Scrolling
 from .authorizer import INTERRUPTED, NOT_RUN
-from .code_loop import Worker, begin_run, reset_when_held
+from .code_loop import WhenReady, Worker, begin_run, reset_when_held
 from .confirmation import STEERED_NOTE
 from .driver import Desktop, StepExecution, log_words, plain_failure, run_step
 from .error_kind import error_kind
@@ -337,10 +337,10 @@ class InstantAgent:
     def _desktop_for_the_step(self) -> Desktop | _WithRealKeys:
         return self._desktop if self._step.real_keys is None else _WithRealKeys(self._desktop, self._step.real_keys)
 
-    def _recheck(self, authorize: Authorize) -> Callable[[], Awaitable[str | None] | str | None] | None:
+    def _recheck(self, authorize: Authorize) -> Callable[[], Awaitable[str | None] | str | None] | WhenReady | None:
         """The last look at the target before the step is sent; for real keys, once the bar gave the keyboard back."""
         if self._scroll:
-            return self._still_scrolling
+            return WhenReady(self._still_scrolling, getattr(authorize, "before_dispatch", None))
         if _turned_once(self._step) and self._focus is not None:
             return self._before_middle
         if self._step.real_keys is None:

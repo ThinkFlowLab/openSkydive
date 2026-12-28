@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable, Mapping, Protocol
 from .agent_port import Authorize, OnEvent
 from .app_bindings import Bindings
 from .code_check import KNOWN, check
-from .code_loop import Cut, Worker, begin_run, kept_may_send, limited, reset_when_held
+from .code_loop import Cut, WhenReady, Worker, begin_run, kept_may_send, limited, reset_when_held
 from .element_labels import result_text
 from .messages import Message, sentence_of
 from .openjiuwen_shapes import AgentFailed
@@ -162,7 +162,7 @@ async def run_step(
     known: dict[str, str] | None = None,
     risky: bool = False,
     always_ask: bool = False,
-    recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
+    recheck_target: Callable[[], Awaitable[str | None] | str | None] | WhenReady | None = None,
     on_error: Callable[[], None] | None = None,
     timings: dict[str, float] | None = None,
     bridge_owned: bool = False,
@@ -199,7 +199,9 @@ async def run_step(
     check_step = getattr(authorize, "before_dispatch", None)
     held = getattr(authorize, "held", None)
 
-    if recheck_target is not None:
+    if isinstance(recheck_target, WhenReady):
+        check_step = recheck_target
+    elif recheck_target is not None:
         t_recheck = time.perf_counter() if timings is not None else 0.0
         try:
             try:

@@ -888,6 +888,8 @@ class Session:
             return self._changed_window(step, current, changed)
         if current.small_window is None:
             return None
+        if isinstance(self._instant_agent, InstantAgent) and self._instant_agent.scrolling:
+            return Message("done.notInFront")
         if step.aim is not None:
             return LeftToTheAgent("done.notInFront")
         show, held = self._show, self._arbiter.epoch
