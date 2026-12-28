@@ -23,6 +23,13 @@ pytestmark = pytest.mark.skipif(
 OUTPUTS = (("use my headphones", "headphones"), ("use the speakers", "speakers"), ("使用耳机", "headphones"), ("切换到扬声器", "speakers"))
 
 
+@pytest.fixture(scope="module", autouse=True)
+def started_powershell() -> None:
+    """The first start on a slow machine takes longer than a command waits for it."""
+    if sys.platform == "win32":
+        subprocess.run(powershell("1"), stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+
+
 def ask(words: str, settings: dict) -> Told:
     told = Told()
     told.session.use_settings(settings)
