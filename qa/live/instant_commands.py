@@ -28,6 +28,8 @@ class Tab:
     pressed: tuple[str, ...] = ()
     ticked: tuple[str, ...] = ()
     side: int = 0
+    active: str = ""  # what has the keyboard on the page Two with named controls
+    texts: tuple[str, ...] = ()  # those of the texts far down the page Two that are wholly in view
 
     @property
     def position(self) -> tuple[int, int]:
@@ -352,7 +354,8 @@ def lost_bookmarks(steps: Iterable[Step], kept: int) -> list[str]:
 def presses(name: str, *, ticked: tuple[str, ...] | None = None) -> Change:
     def change(first: Window, before: Window, now: Window) -> str:
         checked = before.front.ticked if ticked is None else ticked
-        expected = replace(before.front, pressed=(*before.front.pressed, name), ticked=checked, focused=now.front.focused)
+        expected = replace(before.front, pressed=(*before.front.pressed, name), ticked=checked, focused=now.front.focused,
+                           active=now.front.active)
         return nothing(first, replace(before, front=expected), now)
     return change
 
@@ -388,7 +391,35 @@ BY_NAME = (
 )
 
 
+def reveals(*names: str) -> Change:
+    def change(first: Window, before: Window, now: Window) -> str:
+        return (_said(now.front.scroll != before.front.scroll, "the page did not move") or _said(now.front.texts == names, f"{now.front.texts} in view, not {names}")
+                or nothing(first, replace(before, front=replace(before.front, scroll=now.front.scroll, texts=now.front.texts)), now))
+    return change
+
+
+def reveal_steps(platform: str) -> tuple[Step, ...]:
+    """Texts far down the page Two. A Mac does not say whether a text is in view."""
+    told, told_zh = ("is in view", "已在可见区域") if platform == "win32" else ("did not confirm", "未能确认")
+    return (
+        Step("scroll to delivery dates", reveals("Delivery dates"), contains=told),
+        Step("滚动到“运费说明”", reveals("运费说明"), contains=told_zh),
+        Step("scroll to “Delivery dates”", reveals("Delivery dates"), contains=told),
+        Step("scroll to folded words", reveals(), contains="did not confirm"),
+        Step("scroll to delivery dates", nothing, mode="dry", contains="Delivery dates"),
+        Step("scroll to twin", nothing, asks_model=True),
+        Step("scroll to delivery dates and click it", nothing, asks_model=True),
+    )
+
+
+def _by_the_model(steps: Iterable[Step]) -> tuple[Step, ...]:
+    return tuple(Step(step.words, nothing, asks_model=True, mode=step.mode) for step in steps)
+
+
 def named_steps(platform: str, flags: tuple[str, ...]) -> tuple[Step, ...]:
-    if platform != "linux" or "--force-renderer-accessibility" in flags:
-        return BY_NAME
-    return (BY_NAME[0], *(Step(step.words, nothing, asks_model=True, mode=step.mode) for step in BY_NAME[1:]))
+    reveal = reveal_steps(platform)
+    if platform != "linux":
+        return (*BY_NAME, *reveal)
+    if "--force-renderer-accessibility" in flags:
+        return (*BY_NAME, *_by_the_model(reveal))
+    return (BY_NAME[0], *_by_the_model((*BY_NAME[1:], *reveal)))

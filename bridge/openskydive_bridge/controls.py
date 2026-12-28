@@ -5,8 +5,9 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Set
 from dataclasses import dataclass, replace
+from itertools import chain
 
 from .element_labels import MAX_LABEL, labels_at_capacity, own_words, tree_labels
 from .plan_steps import unusable, window_state
@@ -33,7 +34,7 @@ SAID = {
 LIKE = {"checkbox": {"checkbox", "switch"}}
 _WORDS = re.compile(
     rf"(?:[\[(](?P<mark>[ x*-])[\])] )?(?P<role>(?<=\) )tab|{'|'.join(sorted(map(re.escape, KINDS), key=len, reverse=True))}|\S+)"
-    r"(?= |$)(?: \((?P<states>(?-i:[a-z, -]+))\))?(?: (?P<name>.*))?", re.IGNORECASE | re.DOTALL)
+    r"(?= |$)(?: \((?P<states>(?-i:[a-z, -]*heading level \d[a-z, -]*|[a-z, -]+))\))?(?: (?P<name>.*))?", re.IGNORECASE | re.DOTALL)
 _INLINE_ACTION = re.compile(
     rf"\[\d+ (?:[\[(][ x*\-][\])] )?(?:{'|'.join(re.escape(role) for roles in PRESSED.values() for role in roles)})(?=[\s,\]]|$)",
     re.IGNORECASE,
@@ -42,6 +43,7 @@ _ATTRIBUTES = re.compile(
     r"(?:^|, )(?:Actions|Click|Activate|ID|Help|Landmark|Control value|Description|Document text|Document|Has popup|Maximum|Minimum|Multiple selection|"
     r"Offscreen|Placeholder|Protected|Range value|Secondary Actions|Selected children|Selection required|Shortcut|URL|Value): ",
 )
+_OUTLINE = re.compile(r", Outline level: \d+(?=, |$)")  # macOS, of a heading
 _FIELD = re.compile(r", [A-Z][A-Za-z ()-]*: ")
 _UNAVAILABLE = re.compile(r"(?:^|, )Click: unavailable\b")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -59,6 +61,7 @@ _TOKEN = re.compile(r"[^\s()\[\]|/,:;·—–-]+")
 _NO_SPACES = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 _MEMORY = re.compile(r" - [^-]+ - [\d.,]+ [KMG]B$")  # what a browser adds to the title of a tab now and then
 _JUMPS = re.compile(r", Secondary Actions: (?:.*, )?jump\b")
+_OFFSCREEN = re.compile(r"(?:^|, )Offscreen: true\b")
 _NOWHERE = re.compile(r'(?m)^(?:Window|Viewport) bounds of element \d+ .*\bunknown: (?=[^"\n]*$)([\d–, ]+)')
 _SPAN = re.compile(r"(\d+)(?:–(\d+))?")
 
@@ -80,6 +83,7 @@ class Control:
     on: bool | None  # whether a checkbox or a switch is ticked; None where the driver does not say
     selected: bool
     jumps: bool  # a link that Linux opens by an action of its own: a click there needs the pointer on the link's text
+    offscreen: bool  # the app reports that none of it is in view
 
 
 def _conflicting(kind: str, mark: str | None, states: set[str], flags: set[str]) -> bool:
@@ -105,7 +109,7 @@ def _control(number: int, words: str) -> Control | None:
     fields = _fields(rest)
     blocked = _UNAVAILABLE.search(fields)
     return Control(number, kind, _caption(kind, rest), not (states & _OFF or blocked), on, "selected" in states,
-                   kind == "link" and _JUMPS.search(fields) is not None)
+                   kind == "link" and _JUMPS.search(fields) is not None, _OFFSCREEN.search(fields) is not None)
 
 
 def _fields(rest: str) -> str:
@@ -116,7 +120,7 @@ def _fields(rest: str) -> str:
 
 
 def _caption(kind: str, rest: str) -> str:
-    name = _name(rest)
+    name = _name(_OUTLINE.sub("", rest) if kind == "shown" else rest)
     return _MEMORY.sub("", name) if kind == "tab" else name
 
 
@@ -310,3 +314,76 @@ def titled(tree: str, words: str, kind: str | None) -> Control | None:
                 and (said in _apart(control.name) or inside and plain(words) in plain(control.name)))
 
     return _the_one(tree, matches)
+
+
+_PAGE = re.compile(r"(?:Region: )?\d+ (?:HTML content|HTML 内容|web area|document web|document)(?= |$)", re.IGNORECASE)
+_INSIDE = re.compile(r" \[(?=\d+ )")  # where the driver writes a child on the row of its parent
+
+
+def _page_rows(tree: str) -> Iterator[tuple[int, str, list[int]]]:
+    """How deep each row of a web page is, its words and the elements on it. The page's own row has its title and is left out."""
+    page = None
+    for line in tree.splitlines():
+        row = line.lstrip("\t")
+        depth, numbers = len(line) - len(row), [item.number for item in elements_on(row)]
+        if not numbers:
+            continue
+        if page is not None and depth > page:
+            yield depth, row, numbers
+        else:
+            page = depth if _PAGE.match(row) else None
+
+
+def _shows(control: Control, wanted: set[str]) -> bool:
+    if control.kind == "other":
+        return plain(control.name).endswith(tuple(wanted))
+    return any(plain(one.name) in wanted for one in (control, *_parents(control)))
+
+
+def _places(rows: list[tuple[int, str, list[int]]], shown: Set[int]) -> list[int]:
+    """The elements that show the words, without one that opens with another of them: a heading and its text are one place."""
+    places: list[int] = []
+    opened = None  # how deep the row above is, while each row since such an element has been the first in the one before
+    for depth, _, numbers in rows:
+        here = shown & set(numbers)
+        first = opened is not None and depth > opened and len(numbers) == 1
+        if here and first:
+            places.pop()
+        places += here
+        opened = depth if first or here and len(numbers) == 1 else None
+    return places
+
+
+def _says(text: str, wanted: set[str]) -> bool:
+    return any(words in plain(text) for words in wanted)
+
+
+def _elsewhere(rows: list[tuple[int, str, list[int]]], place: int, wanted: set[str]) -> bool:
+    """Whether a row also has a child that shows the words."""
+    children = [(_INSIDE.search(row), row) for _, row, numbers in rows if place not in numbers]
+    return any(_says(row[child.end():], wanted) for child, row in children if child)
+
+
+def _leads_there(on_page: list[Control], shown: Mapping[int, Control], wanted: set[str]) -> bool:
+    """Whether the words are a link or a button, and more of the page has them: "Comments" can lead to "42 comments"."""
+    return any(one.kind in PRESSED for one in shown.values()) and any(
+        _says(one.name, wanted) for one in on_page if one.number not in shown)
+
+
+def on_the_page(tree: str, name: str, kind: str | None, literal: str) -> Control | None:
+    """The one element of the web page whose words are these, in a complete observation of its window."""
+    wanted = {plain(name), plain(literal)} - {""}
+    if not wanted or not is_whole(tree):
+        return None
+    rows = list(_page_rows(tree))
+    numbers = set(chain.from_iterable(row[2] for row in rows))
+    on_page = [control for control in controls(tree) if control.number in numbers]
+    shown = {control.number: control for control in on_page if _shows(control, wanted)}
+    places = _places(rows, shown.keys())
+    if len(places) != 1 or _elsewhere(rows, places[0], wanted) or _leads_there(on_page, shown, wanted):
+        return None
+    return _in_words(shown[places[0]])
+
+
+def _in_words(control: Control) -> Control | None:
+    return control if control.enabled and control.kind != "other" and " [" not in control.name else None

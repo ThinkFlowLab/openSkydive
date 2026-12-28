@@ -1,0 +1,269 @@
+Window 0, App: "chrome" (window scope); computer.app('application:0e5db09ce5b94438bcb6d0a32c7297bd').read(window=0).
+Reported input window: unknown
+Window 1: "Other - Google Chrome" (outside read scope); window=1
+Tree: full
+AX: collected; Image: not requested.
+0 window (reports focus) Probe - Google Chrome, Secondary Actions: "Window.Close"
+	1 pane (reported disabled) Click: deferred
+	2 region Probe - Google Chrome
+		3 region
+			4 region
+				5 region
+					6 button Minimize | 7 button Maximize
+					8 button Restore
+					9 button Close
+				10 region
+					11 region
+					12 region
+						Toolbar: 13 tool bar Multiple selection: false, Selection required: false
+							14 button Back
+								Description: "Press to go back, context menu to see history"
+							15 button (reported disabled) Forward, Click: deferred, Secondary Actions: "Invoke.Invoke"
+								Description: "Press to go forward, context menu to see history"
+							16 button Reload, Description: Reload this page
+							17 button Home, Description: Open the home page
+							18 button Open tab in split view
+							19 container
+								20 button
+								21 button View site information | 22 edit (text-input) Address and search bar, Value: 127.0.0.1:54824/One, Shortcut: Ctrl+L
+									Help: Ask Google or type a URL
+								23 text (read-only) ""
+								24 text (read-only) ""
+								25 button
+									26 alert
+								Elements [alert]: 27–33
+								34 button
+									35 alert
+								Elements [alert]: 36–45
+								46 region
+									47 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										48 alert (reported disabled) Click: deferred
+									49 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										50 alert (reported disabled) Click: deferred
+									51 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										52 alert (reported disabled) Click: deferred
+									53 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										54 alert (reported disabled) Click: deferred
+									55 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										56 alert (reported disabled) Click: deferred
+									57 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										58 alert (reported disabled) Click: deferred
+									59 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										60 alert (reported disabled) Click: deferred
+									61 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										62 alert (reported disabled) Click: deferred
+									63 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										64 alert (reported disabled) Click: deferred
+									65 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										66 alert (reported disabled) Click: deferred
+									67 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										68 alert (reported disabled) Click: deferred
+									69 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										70 alert (reported disabled) Click: deferred
+									71 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										72 alert (reported disabled) Click: deferred
+									73 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										74 alert (reported disabled) Click: deferred
+									75 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										76 alert (reported disabled) Click: deferred
+									77 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										78 alert (reported disabled) Click: deferred
+									79 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										80 alert (reported disabled) Click: deferred
+									81 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										82 alert (reported disabled) Click: deferred
+									83 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										84 alert (reported disabled) Click: deferred
+									85 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										86 alert (reported disabled) Click: deferred
+									87 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										88 alert (reported disabled) Click: deferred
+									89 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										90 alert (reported disabled) Click: deferred
+									91 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										92 alert (reported disabled) Click: deferred
+									93 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										94 alert (reported disabled) Click: deferred
+									95 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										96 alert (reported disabled) Click: deferred
+									97 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										98 alert (reported disabled) Click: deferred
+									99 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										100 alert (reported disabled) Click: deferred
+									101 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										102 alert (reported disabled) Click: deferred
+									103 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										104 alert (reported disabled) Click: deferred
+									105 button Bookmark this tab
+								106 button Clear input
+								107 text (read-only) ""
+							108 region
+								109 button (collapsed) Extensions, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								110 button Close side panel
+							111 region
+							112 region
+								113 region
+							114 button (leaf) Energy Saver is on, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							115 button Performance issue alert
+							116 button (leaf) "Control your music, videos, and more", Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							117 region
+								118 region
+								119 button (collapsed) Check your tasks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							120 button Open Gemini in Chrome
+							121 button (collapsed) Sign in to Chrome?, Description: You, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							122 button (collapsed) Hidden toolbar buttons, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							123 button (collapsed) Chrome, Description: Customize and control Google Chrome, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+						Toolbar: 124 tool bar Bookmarks, Multiple selection: false, Selection required: false
+							125 Bookmark button Apps, Description: Show apps
+							126 Bookmark folder button (collapsed) Managed bookmarks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							Toolbar: 127 tool bar Saved Tab Groups, Multiple selection: false, Selection required: false
+								128 button (collapsed) Tab groups, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							129 separator Separator
+							130 button (collapsed) Menu containing hidden bookmarks, Description: Hidden bookmarks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							131 Bookmark folder button (collapsed) All Bookmarks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							132 separator Separator
+						133 region
+					134 region
+						135 region
+						136 region
+							Region: 137 document
+								138 region
+							139 region
+							140 region
+							141 pane Chrome Legacy Window
+								Region: 142 document (value read-only, focusable, reports focus) Probe, Text read-only: "mixed", Document text: "Top bar Questions\nProbe heading\nDelivery dates\nWe deliver on weekdays. See Delivery dates above.\nReturns\nSend it back.\nSplit headingwords\nAsk Far link now\n• List entry\nFar button\nCell words\n运费说明\nMore details\nFolded words\nClear words\nTwice here\nTwice here\nInner words\nEmail \n￼\nLast words", Control value: http://127.0.0.1:54824/One
+									143 header (read-only, custom landmark) Landmark: banner, Value: Top bar Questions
+										144 text (read-only) "Top bar "
+										145 link (read-only) Questions, Value: http://127.0.0.1:54824/One#q, Document text: Questions
+											146 text (read-only)
+									147 heading (read-only, heading level 1) Probe heading
+										148 text (read-only)
+									149 heading (read-only, heading level 2) Delivery dates, Offscreen: true
+										150 text (read-only) Offscreen: true
+									151 container (read-only) Offscreen: true, Value: We deliver on weekdays. See Delivery dates above.
+										152 text (read-only) We deliver on weekdays. See Delivery dates above., Offscreen: true
+									153 region (read-only, custom landmark) Returns, Offscreen: true, Landmark: region, Value: "Returns\nSend it back."
+										154 heading (read-only, heading level 2) Offscreen: true
+											155 text (read-only) Returns, Offscreen: true
+										156 container (read-only) Offscreen: true, Value: Send it back.
+											157 text (read-only) Send it back., Offscreen: true
+									158 heading (read-only, heading level 2) Split heading words, Offscreen: true, Value: Split headingwords
+										159 text (read-only) "Split ", Offscreen: true
+										160 text (read-only) heading, Offscreen: true
+										161 text (read-only) " words", Offscreen: true, Value: words
+									162 container (read-only) Offscreen: true, Value: Ask Far link now
+										163 text (read-only) "Ask ", Offscreen: true
+										164 link (read-only) Far link, Offscreen: true, Value: http://127.0.0.1:54824/One#x, Document text: Far link
+											165 text (read-only) Offscreen: true
+										166 text (read-only) " now", Offscreen: true
+									167 list (read-only) Offscreen: true, Value: • List entry
+										168 list item (read-only) List entry, Offscreen: true, Value: • List entry
+											169 text (read-only) "• ", Offscreen: true
+											170 text (read-only) Offscreen: true
+									171 button (read-only) Far button, Offscreen: true
+									172 container (read-only) Offscreen: true, Value: Cell words
+										173 container (read-only) Offscreen: true, Value: Cell words
+											174 container (read-only) Cell words, Offscreen: true
+												175 text (read-only) Offscreen: true
+									176 heading (read-only, heading level 2) 运费说明, Offscreen: true
+										177 text (read-only) Offscreen: true
+									178 details (read-only) Offscreen: true, Value: More details
+										179 disclosure triangle (read-only, collapsed) More details, Offscreen: true, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+											180 text (read-only) Offscreen: true
+									181 container (read-only) Value: Folded words
+										182 container (read-only) Offscreen: true, Value: Folded words
+											183 text (read-only) Folded words, Offscreen: true
+									184 container (read-only) Offscreen: true, Value: Clear words
+										185 text (read-only) Clear words, Offscreen: true
+									186 container (read-only) Offscreen: true, Value: Twice here
+										187 text (read-only) Twice here, Offscreen: true
+									188 container (read-only) Offscreen: true, Value: Twice here
+										189 text (read-only) Twice here, Offscreen: true
+									190 container (read-only) Offscreen: true, Value: Inner words
+										191 container (read-only) Offscreen: true, Value: Inner words
+											192 text (read-only) Inner words, Offscreen: true
+									193 container Text read-only: "mixed", Offscreen: true, Value: "Email \n￼"
+										194 text (read-only) "Email ", Offscreen: true, Labels for: 195
+										195 edit (text-input) Email, Description: "Email ", Offscreen: true, Value: "", Document text: ￼
+									196 container (read-only) Offscreen: true, Value: Last words
+										197 text (read-only) Last words, Offscreen: true
+							198 region
+							Region: 199 document
+								200 region
+							Elements [region]: 201–206
+							207 region
+								208 text (read-only) 127.0.0.1:54824, Description: http://127.0.0.1:54824/One | 209 button Close this view
+							210 region
+							211 region
+						212 separator
+							213 slider (replace-only) Split View Resize Handle (draggable), Value: ""
+						214 region
+							Region: 215 document
+								216 region
+							217 region
+							218 region
+							Region: 219 document
+								220 region
+							221 region
+							Region: 222 document
+								223 region
+							Elements [region]: 224–229
+							230 region
+								231 text (read-only) ""
+								232 button Close this view
+							233 region
+							234 region
+						235 region
+							236 region
+								237 text (read-only) Create split view
+						Elements [region]: 238–242
+					243 container Infobar Container
+						244 region
+					245 region
+						Elements 246–249 [region]
+						246 | 247
+						248 | 249
+						250 region
+					251 region
+						252 region
+						253 slider (replace-only) Side Panel Resize Handle (draggable), Value: ""
+					254 region
+						256 button (collapsed) Tab search, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand" [255 region]
+						257 region
+							Region: 258 tab Multiple selection: true, Selection required: false
+								259 tab item (selected) Probe - Memory usage - 20.2 MB, Secondary Actions: "SelectionItem.AddToSelection", "SelectionItem.RemoveFromSelection", 1 more actions (details: element 259)
+									260 button (reported disabled) Mute tab, Click: deferred, Secondary Actions: "Invoke.Invoke"
+									261 button Close
+								262 tab item (selectable) Two, Secondary Actions: "SelectionItem.AddToSelection", "SelectionItem.RemoveFromSelection", 1 more actions (details: element 262)
+									263 button (reported disabled) Mute tab, Click: deferred, Secondary Actions: "Invoke.Invoke"
+									264 button Close
+								265 tab item (selectable) Three, Secondary Actions: "SelectionItem.AddToSelection", "SelectionItem.RemoveFromSelection", 1 more actions (details: element 265)
+									266 button (reported disabled) Mute tab, Click: deferred, Secondary Actions: "Invoke.Invoke"
+									267 button Close
+								268 region
+							269 region
+						270 button New Tab, Description: New tab | 271 region
+						272 region
+							273 region
+								274 region
+								275 button (collapsed) Check your tasks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							276 button Open Gemini in Chrome
+							277 region
+					278 region
+						279 region
+							280 button (reported disabled) Collapse tabs (Ctrl+Shift+L), Click: deferred, Secondary Actions: "Invoke.Invoke"
+							281 region
+								282 button (collapsed) Tab groups, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								283 button Tab search
+						284 region
+							285 region
+							287 button New tab [286 region]
+							288 region
+						289 slider (replace-only) Vertical Tab Strip Resize Handle (Draggable), Value: ""
+						290 region
+					Elements [region]: 291–295
+			296 region
+Text selection [142] (complete; 0/0 ranges): none
+Selected children of 258: 259
+Embedded objects of 142 (UTF-16): 167@155..167, 171@168..178
+More in captured details.

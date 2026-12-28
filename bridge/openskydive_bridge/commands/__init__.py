@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from . import answers, pages, press, scroll, sound, tabs, text, tick, titles, zoom
+from . import answers, pages, press, reveal, scroll, sound, tabs, text, tick, titles, zoom
 from .aimed import Aimed
 from .answers import Question
 from .shortcut import Shortcut
@@ -12,7 +12,7 @@ from .sound import Change
 
 _Kind = TypeVar("_Kind", Question, Change)
 GROUPS = (tabs, pages, scroll, text, zoom)
-AIMED = {command.action: command for group in (press, tick, titles) for command in group.COMMANDS}
+AIMED = {command.action: command for group in (press, tick, titles, reveal) for command in group.COMMANDS}
 ALL: dict[str, Shortcut] = {command.action: command for group in GROUPS for command in group.COMMANDS}
 QUESTIONS: dict[str, Question] = {question.action: question for question in answers.QUESTIONS}
 CHANGES: dict[str, Change] = {change.action: change for change in sound.CHANGES}

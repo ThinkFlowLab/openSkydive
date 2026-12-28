@@ -264,7 +264,7 @@ async def test_every_press_is_asked_about_where_the_person_wants_that():
 
 
 def test_control_is_what_the_tree_says():
-    assert list(controls(tree("3 [x] checkbox (collapsed) A, Actions: B"))) [-1] == Control(3, "checkbox", "A", True, True, False, False)
+    assert list(controls(tree("3 [x] checkbox (collapsed) A, Actions: B"))) [-1] == Control(3, "checkbox", "A", True, True, False, False, False)
 
 
 @pytest.mark.asyncio
