@@ -711,11 +711,10 @@ class Session:
         if not kind:
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        title, result = Message(f"step.{kind}Window"), Message(f"done.{kind}Window")
-        if chinese:
-            heading, summary = window_size.CHINESE[kind]
-            title, result = title.worded(heading), result.worded(summary)
-        return await self._run_app_command(command, Page(kind, title, result, chinese), self._size_window)
+        for page in window_size.pages(kind, chinese):
+            if await self._run_app_command(command, page, self._size_window):
+                return True
+        return False
 
     def use_switch(self, resolve: app_switch.Resolver | None) -> None:
         if self._answers:
