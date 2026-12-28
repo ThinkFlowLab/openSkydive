@@ -366,6 +366,11 @@ Use the process name or window class of one local window.
 On Windows, say `switch to Notepad` or `切换到Notepad`. Use the registered app name or the program name without `.exe`. The local command requires one matching window on the current desktop.
 If several apps match, the request goes to the model. Guide and Dry run leave the current app in front.
 
+On Windows, say `minimize this window` or `最小化当前窗口`. Say `maximize` or `最大化` to fill the work area.
+Use `restore this window` or `还原窗口` to return a maximized window to its previous size.
+The command checks the foreground window and its process again before sending the request.
+An app can finish a resize after you press Stop.
+
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
 The local command asks before closing the app's only window. It checks the app and window again
 after confirmation. If the app asks whether to save changes, answer that question yourself.
