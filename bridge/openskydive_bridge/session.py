@@ -713,8 +713,8 @@ class Session:
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         title, result = Message(f"step.{kind}Window"), Message(f"done.{kind}Window")
         if chinese:
-            verb = {"minimize": "最小化", "maximize": "最大化", "restore": "还原"}[kind]
-            title, result = title.worded(verb + "当前窗口"), result.worded("已" + verb + "窗口。")
+            heading, summary = window_size.CHINESE[kind]
+            title, result = title.worded(heading), result.worded(summary)
         return await self._run_app_command(command, Page(kind, title, result, chinese), self._size_window)
 
     def use_switch(self, resolve: app_switch.Resolver | None) -> None:

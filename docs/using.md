@@ -371,6 +371,12 @@ Use `restore this window` or `还原窗口` to return a maximized window to its 
 The command checks the foreground window and its process again before sending the request.
 An app can finish a resize after you press Stop.
 
+For a resizable window inside one Windows work area, say `left half` or `右半屏`.
+With two screens, say `move to the other screen` or `移到另一个屏幕`. The window must fit.
+Say `put it back` or `把窗口放回原位` to undo the last verified move in this session.
+The same window must be in front at the expected position and size. The work areas must still match.
+If the app changes the requested dimensions, openSkydive reports that it could not verify the move.
+
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
 The local command asks before closing the app's only window. It checks the app and window again
 after confirmation. If the app asks whether to save changes, answer that question yourself.
