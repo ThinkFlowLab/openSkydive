@@ -342,8 +342,6 @@ _TYPED_PLACES = _typed_places()
 
 
 def new_folder(words: str) -> str | None:
-    if len(words) > 160:
-        return None
     english = re.fullmatch(r'(?:please )?(?:make|create) a folder (?:named|called) (?:"([\w -]+)"|([\w-]+)) in downloads[.]?', words, re.I)
     if english:
         return english[1] or english[2]

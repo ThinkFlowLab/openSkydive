@@ -476,7 +476,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -684,17 +684,23 @@ class Session:
         if self._answers:
             self._downloads = reveal
 
+    async def _new_folder(self, command: Command) -> bool:
+        if self._create_folder is None or not self._remote_request_allowed(command):
+            return False
+        name = open_first.new_folder(command.text)
+        if not name or not portable_name(name):
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        title = Message("step.createFolder", name=name)
+        result = Message("done.folderCreated", name=name)
+        if chinese:
+            title, result = title.worded(f"在下载文件夹里新建“{name}”"), result.worded(f"已在下载文件夹里新建“{name}”。")
+        return await self._send_destination(command, Page(name, title, result, chinese), self._create_folder)
+
     async def _folder(self, command: Command) -> bool:
         if not self._remote_request_allowed(command):
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        name = open_first.new_folder(command.text)
-        if self._create_folder is not None and name and portable_name(name):
-            title = Message("step.createFolder", name=name)
-            result = Message("done.folderCreated", name=name)
-            if chinese:
-                title, result = title.worded(f"在下载文件夹里新建“{name}”"), result.worded(f"已在下载文件夹里新建“{name}”。")
-            return await self._send_destination(command, Page(name, title, result, chinese), self._create_folder)
         if self._downloads is not None and (recent := open_first.recent_item(command.text)):
             return await self._send_destination(command, _recent_page(recent, chinese), self._downloads)
         opener = self._open_folder

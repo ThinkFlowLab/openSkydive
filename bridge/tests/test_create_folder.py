@@ -141,7 +141,7 @@ def test_a_replacement_link_cannot_redirect_a_pending_write(downloads: Path) -> 
 
     create = computer_folders.folder_creator("darwin")
     assert create
-    create("Trip", allowed)
+    assert not create("Trip", allowed)
     assert not list(other.iterdir())
 
 
@@ -191,4 +191,40 @@ async def test_an_interruption_cancels_pending_creation(downloads: Path, monkeyp
         assert not list(downloads.iterdir()) and not app.planner.queries
     finally:
         release.set()
+        await app.session.close()
+
+
+def test_basic_mkdir_without_directory_descriptors(downloads: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    create = computer_folders.folder_creator("darwin")
+    assert create and create("Work", lambda: True)
+    assert (downloads / "Work").is_dir()
+
+
+def test_refuse_a_regular_file_at_the_downloads_path(downloads: Path) -> None:
+    downloads.rmdir()
+    downloads.write_text("unchanged")
+    create = computer_folders.folder_creator("darwin")
+    assert create and not create("Trip", lambda: True)
+    assert downloads.read_text() == "unchanged"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Uses POSIX directory descriptors")
+def test_recheck_after_opening_directory(downloads: Path) -> None:
+    allowed = iter([True, True, False])
+    create = computer_folders.folder_creator("darwin")
+    assert create and not create("Trip", lambda: next(allowed))
+    assert not list(downloads.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_desktop_permission_counter_survives_private_mode() -> None:
+    app = Told()
+    try:
+        assert app.session._desktop_epoch() == 0
+        await app.session.handle(Command("private_mode", {"on": True}))
+        assert app.session._desktop_epoch() is None
+        await app.session.handle(Command("private_mode", {"on": False}))
+        assert app.session._desktop_epoch() == 1
+    finally:
         await app.session.close()

@@ -161,12 +161,20 @@ def _create(platform: str, name: str, allowed: Callable[[], bool]) -> bool:
     home = Path.home()
     if folder is None or folder == home or not folder.is_relative_to(home) or ".." in folder.parts:
         return False
-    original = folder.stat(follow_symlinks=False)
-    if not stat.S_ISDIR(original.st_mode) or folder.resolve(strict=True) != home.resolve(strict=True) / folder.relative_to(home):
+    return _create_inside(folder, home, name, allowed)
+
+
+def _create_inside(folder: Path, home: Path, name: str, allowed: Callable[[], bool]) -> bool:
+    original = folder.lstat()
+    if not stat.S_ISDIR(original.st_mode) or folder.resolve() != home.resolve() / folder.relative_to(home):
         return False
-    if not allowed() or not os.path.samestat(original, folder.stat(follow_symlinks=False)):
+    if not allowed() or not os.path.samestat(original, folder.lstat()):
         return False
-    if os.name == "nt":
+    return _mkdir(folder, original, name, allowed)
+
+
+def _mkdir(folder: Path, original: os.stat_result, name: str, allowed: Callable[[], bool]) -> bool:
+    if os.mkdir not in os.supports_dir_fd:
         (folder / name).mkdir(mode=0o700)
         return True
     parent = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
