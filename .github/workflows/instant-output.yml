@@ -31,7 +31,7 @@ on:
         default: false
       text:
         type: boolean
-        description: Run just the text commands in TextEdit, Notepad and Mousepad
+        description: Run just the text commands and reading aloud in TextEdit, Notepad and Mousepad
         default: false
 
 permissions:
@@ -350,18 +350,29 @@ jobs:
         run: |
           scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
           bridge\.venv\Scripts\python.exe -u bridge\tests\live_text.py --out "$env:RUNNER_TEMP\text"
+      - if: runner.os == 'Windows' && !cancelled()
+        run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_read_aloud.py --out "$env:RUNNER_TEMP\text\aloud"
       - if: runner.os == 'macOS'
         run: |
           scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
           bridge/.venv/bin/python -u bridge/tests/live_text.py --out "$RUNNER_TEMP/text"
+      - if: runner.os == 'macOS' && !cancelled()
+        run: bridge/.venv/bin/python -u bridge/tests/live_read_aloud.py --out "$RUNNER_TEMP/text/aloud"
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6 mousepad xterm xclip
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6 mousepad xterm xclip speech-dispatcher speech-dispatcher-espeak-ng pulseaudio pulseaudio-utils
           scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
           xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
             'openbox & sleep 1; bridge/.venv/bin/python -u bridge/tests/live_text.py --out "$RUNNER_TEMP/text"'
+      - if: runner.os == 'Linux' && !cancelled()
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=fixture
+          pactl set-default-sink fixture
+          xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
+            'openbox & sleep 1; bridge/.venv/bin/python -u bridge/tests/live_read_aloud.py --out "$RUNNER_TEMP/text/aloud"'
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
