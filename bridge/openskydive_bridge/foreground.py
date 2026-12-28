@@ -471,6 +471,8 @@ class WindowsShow:
         return window is not None and self.bring(window, wanted)
 
     def _matches(self, name: str, window: int, program: str) -> bool:
+        if program.casefold() == "explorer" and _class_name(self._user32, window) not in {"CabinetWClass", "ExploreWClass"}:
+            return False
         if program.casefold() == "openskydive":
             return False
         return name == program.casefold() or any(name == alias.casefold() for alias in self._names_of(window))

@@ -202,3 +202,26 @@ def test_a_cancelled_restore_reports_failure(desktop: Desktop) -> None:
     granted = iter([True, False])
     assert not view.bring(33, lambda: next(granted))
     assert not desktop.calls
+
+
+@pytest.mark.parametrize("classes,expected", [
+    (["CabinetWClass", "Progman"], 41),
+    (["WorkerW", "ExploreWClass", "Shell_TrayWnd"], 42),
+    (["Progman"], None),
+    (["CabinetWClass", "CabinetWClass", "Progman"], None),
+    (["", "WorkerW"], None),
+])
+def test_explorer_selects_one_folder_without_the_desktop_or_taskbar(
+    desktop: Desktop, monkeypatch: pytest.MonkeyPatch, classes: list[str], expected: int | None
+) -> None:
+    kinds = dict(enumerate(classes, 41))
+    desktop.windows = [(handle, "Desktop", "explorer") for handle in kinds]
+    desktop.pids.update({handle: 310 for handle in kinds})
+    monkeypatch.setattr(foreground, "_class_name", lambda user32, hwnd: kinds[hwnd])
+    resolve = app_switch.for_platform("win32")
+    assert resolve
+    show = resolve("Explorer")
+    if expected is None:
+        assert show is None
+    else:
+        assert show and show(lambda: True) and desktop.front == expected
