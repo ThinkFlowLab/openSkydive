@@ -86,6 +86,14 @@ function button(root: HTMLElement, deps: AlarmDeps, label: string, answer: Alarm
   return made;
 }
 
+async function play(deps: AlarmDeps, repeat: boolean, note: HTMLElement): Promise<void> {
+  try {
+    await deps.tone.play(repeat);
+  } catch {
+    note.textContent = textIn(deps.locale()).alarm.silent;
+  }
+}
+
 function alarmSound(deps: AlarmDeps) {
   let known = new Set<string>();
   let repeating = false;
@@ -101,12 +109,6 @@ function alarmSound(deps: AlarmDeps) {
     const finished = repeating && !onTime.length;
     if (!keys.length || finished) deps.tone.stop();
     repeating = Boolean(onTime.length);
-    if (repeat || (fresh && !active)) {
-      try {
-        await deps.tone.play(repeat);
-      } catch {
-        note.textContent = textIn(deps.locale()).alarm.silent;
-      }
-    }
+    if (repeat || (fresh && !active)) await play(deps, repeat, note);
   };
 }

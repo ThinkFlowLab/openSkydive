@@ -232,6 +232,7 @@ describe("the tone", () => {
     output.state = "closed";
     expect(tone.repeating()).toBe(false);
     output.state = "running";
+    output.currentTime = 0;
     await tone.play(false);
     expect(tone.repeating()).toBe(false);
     await tone.play(true);
