@@ -18,6 +18,12 @@ export class Tone {
   private audio: AudioContext | null = null;
 
   private repeatUntil = 0;
+  private repeatRequested = false;
+
+  finishRepeats(): void {
+    this.repeatRequested = false;
+    if (this.repeatUntil) this.stop();
+  }
 
   repeating(): boolean {
     return this.audio?.state === "running" && this.audio.currentTime < this.repeatUntil;
@@ -30,14 +36,15 @@ export class Tone {
     this.stop();
     const audio = this.open();
     this.audio = audio;
+    this.repeatRequested = repeats;
     try {
       if (audio.state === "suspended") await resume(audio);
       if (audio !== this.audio) return;
       const begin = audio.currentTime + 0.05;
-      for (let chirp = 0; chirp < (repeats ? CHIRPS : 1); chirp++) {
+      for (let chirp = 0; chirp < (this.repeatRequested ? CHIRPS : 1); chirp++) {
         for (const beep of BEEPS) {
           const end = this.beep(audio, begin + chirp * 2 + beep);
-          if (repeats) this.repeatUntil = end;
+          if (this.repeatRequested) this.repeatUntil = end;
         }
       }
     } catch (error) {

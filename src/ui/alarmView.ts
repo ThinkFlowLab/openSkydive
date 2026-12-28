@@ -22,7 +22,7 @@ export type AlarmAnswer = "stop" | "snooze" | "close";
 
 export interface AlarmDeps {
   answer(answer: AlarmAnswer, revision: number): Promise<unknown>;
-  tone: { repeating(): boolean; play(repeats: boolean): Promise<void> | void; stop(): void };
+  tone: { finishRepeats(): void; repeating(): boolean; play(repeats: boolean): Promise<void> | void; stop(): void };
   locale(): UiLocale;
   now(): Date;
 }
@@ -121,10 +121,10 @@ function alarmSound(deps: AlarmDeps) {
     const fresh = keys.some((key) => !known.has(key));
     known = new Set(keys);
     const finished = repeating && !onTime.length;
-    if (!keys.length || finished) {
+    if (!keys.length) {
       deps.tone.stop();
       note.data = "";
-    }
+    } else if (finished) deps.tone.finishRepeats();
     repeating = Boolean(onTime.length);
     if (repeat || (fresh && !active)) await play(deps, repeat, note);
   };

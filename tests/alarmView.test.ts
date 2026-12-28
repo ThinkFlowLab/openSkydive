@@ -9,7 +9,7 @@ const ringing = (...rings: Ring[]): Ringing => ({ revision: 1, rings, unread: nu
 
 function setUp(locale: UiLocale = "en", answered: (answer: AlarmAnswer, revision: number) => Promise<unknown> = () => Promise.resolve()) {
   const root = document.createElement("div");
-  const tone = { repeating: vi.fn(() => true), play: vi.fn<(repeats: boolean) => void>(), stop: vi.fn<() => void>() };
+  const tone = { finishRepeats: vi.fn(), repeating: vi.fn(() => true), play: vi.fn<(repeats: boolean) => void>(), stop: vi.fn<() => void>() };
   const answer = vi.fn(answered);
   const show = createAlarmView(root, { answer, tone, locale: () => locale, now: () => NOON });
   const press = (which: AlarmAnswer): void => root.querySelector<HTMLButtonElement>(`[data-answer=${which}]`)?.click();
@@ -113,7 +113,7 @@ describe("the window that rings", () => {
     show({ ...ringing(late, due()), revision: 1 });
     expect(tone.stop).not.toHaveBeenCalled();
     show({ ...ringing(late), revision: 2 });
-    expect(tone.stop).toHaveBeenCalledTimes(1);
+    expect(tone.finishRepeats).toHaveBeenCalledTimes(1);
     expect(tone.play.mock.calls).toEqual([[true]]);
   });
 
@@ -241,6 +241,44 @@ describe("the tone", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("stops a scheduled repeat when only a late reminder remains", async () => {
+    const tone = new Tone(() => audio);
+    await tone.play(true);
+    tone.finishRepeats();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([150, 2100])("keeps the warning for a missed reminder when the timer leaves after %i ms", async (delay) => {
+    vi.useFakeTimers();
+    try {
+      const root = document.createElement("div");
+      const pending = { ...audio, state: "suspended", resume: () => new Promise<void>(() => {}) } as unknown as AudioContext;
+      const tone = new Tone(() => pending);
+      const show = createAlarmView(root, { answer: async () => {}, tone, locale: () => "en", now: () => NOON });
+      const late = due({ id: "b", kind: "reminder", late: true });
+      show(ringing(due(), late));
+      await vi.advanceTimersByTimeAsync(delay);
+      show({ ...ringing(late), revision: 2 });
+      await vi.advanceTimersByTimeAsync(2200 - delay);
+      expect(root.querySelector(".alarm-note")?.textContent).toContain("sound");
+      expect(started).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("plays just one chirp if permission arrives with only a missed reminder left", async () => {
+    const root = document.createElement("div");
+    const allowed = { ...audio, state: "suspended", resume: async () => {} } as unknown as AudioContext;
+    const tone = new Tone(() => allowed);
+    const show = createAlarmView(root, { answer: async () => {}, tone, locale: () => "en", now: () => NOON });
+    const late = due({ id: "b", late: true });
+    show(ringing(due(), late));
+    show({ ...ringing(late), revision: 2 });
+    await expect.poll(() => started.length).toBe(2);
+    expect(tone.repeating()).toBe(false);
   });
 
   it("reports a permission timeout on the alarm that remains after another timer disappears", async () => {
