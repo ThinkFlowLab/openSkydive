@@ -536,3 +536,25 @@ async def test_a_number_focused_during_approval_stops_the_second_turn(monkeypatc
     done = await _wait_for(said.events, "done")
     assert len(browser.scrolled) == 1 and done.fields["summary"].code == "done.notMoved"
     await said.session.close()
+
+
+@pytest.mark.parametrize("words, direction", [("scroll left", "left"), ("向左滚动", "left"), ("scroll right", "right"), ("往右滚", "right")])
+@pytest.mark.parametrize("platform, pages", [("darwin", 0.25), ("win32", 0.3)])
+@pytest.mark.parametrize("moves", [True, False])
+async def test_horizontal_wheel_turns_once_even_at_boundary(monkeypatch, words, direction, platform, pages, moves):
+    browser = Browser(tree=IN_THE_PAGE if platform == "darwin" else None, moves_at=(EDGE,) if moves else (MIDDLE,))
+    said = Conversation(monkeypatch, platform, Desktop(browser))
+    done = await said.say(words)
+    assert browser.scrolled == [(direction, EDGE, pages, 9)]
+    assert done.type == "done" and not browser.pressed and not said.planner.queries
+    assert said.desktop.real_keys == [None, None]
+    await said.session.close()
+
+
+@pytest.mark.parametrize("words", ["go left", "scroll left then right", "scroll right to find an email", "向左滚动然后点击"])
+async def test_sideways_requires_a_whole_scroll_request(monkeypatch, words):
+    browser = Browser()
+    said = Conversation(monkeypatch, "win32", Desktop(browser))
+    await said.say(words)
+    assert not browser.scrolled and not browser.pressed and len(said.planner.queries) == 1
+    await said.session.close()

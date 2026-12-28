@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    BY_NAME, STEPS, brave_steps, edge_steps, named_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
+    BY_NAME, SIDEWAYS, STEPS, brave_steps, edge_steps, named_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands, weather  # noqa: E402
@@ -136,7 +136,7 @@ UNTRIED = {"home_page", *(f"tab_{number}" for number in range(4, 9))}  # a windo
 
 
 def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
-    said = [step.words for step in STEPS if not step.asks_model and step.mode == "act"]
+    said = [step.words for step in (*STEPS, *SIDEWAYS) if not step.asks_model and step.mode == "act"]
     assert {found.action for words in said if (found := match(words))} == commands.ALL.keys() - UNTRIED
     assert {found[0].action for words in said if (found := commands.question(words.casefold()))} == commands.QUESTIONS.keys()
     assert all(match(step.words) is None for step in STEPS if step.asks_model)
@@ -186,7 +186,7 @@ def test_the_linux_run_checks_the_model_fallback_and_a_single_window(platform: s
         assert [s.words for s in steps] == [s.words for s in (*scrolling(platform), *STEPS)]
         return
     assert [step.words for step in steps if step.alone] == ["tab one", "tab 2", "find on this page"]
-    assert [step.words for step in steps if not step.alone] == [step.words for step in STEPS[:-1]]
+    assert [step.words for step in steps if not step.alone] == [step.words for step in (*STEPS[:-1], *SIDEWAYS)]
     for step in steps:
         intent = match(step.words)
         local_question = commands.question(step.words.casefold()) is not None or weather.asked(step.words) is not None
@@ -385,3 +385,13 @@ def test_time_limit_requires_a_measured_viewport(view: int, accepted: bool) -> N
     result = seen(now(view=view, scroll=1800), seconds=31)
     problems = faults(step, START, now(view=view, scroll=0), result)
     assert (not problems) == accepted
+
+
+@pytest.mark.parametrize("words, delta", [("scroll left", -80), ("向左滚动", -80), ("scroll right", 80), ("向右滚动", 80)])
+def test_horizontal_scroll_checks_direction_and_controls(words: str, delta: int) -> None:
+    step = next(s for s in scrolling("darwin") if s.words == words)
+    start = now(side=200)
+    assert not faults(step, START, start, seen(now(side=200 + delta)))
+    for bad in (start, now(side=200 - delta), now(side=200 + delta, values="changed"), now(side=200 + delta, scroll=0)):
+        assert faults(step, START, start, seen(bad))
+    assert next(s for s in steps_for("linux") if s.words == words).asks_model

@@ -27,6 +27,7 @@ class Tab:
     view: int = 0  # the height that is seen of the page
     pressed: tuple[str, ...] = ()
     ticked: tuple[str, ...] = ()
+    side: int = 0
 
 
 @dataclass(frozen=True)
@@ -243,9 +244,25 @@ TAKES_HOME_AND_END = ("list", "closed list", "number", "slider", "text")  # ther
 LETS_THEM_SCROLL = ("page", "button", "check box", "link", "radio")
 
 
+def sideways(right: bool) -> Change:
+    def change(first: Window, before: Window, now: Window) -> str:
+        distance = now.front.side - before.front.side
+        return (_said(distance > 0 if right else distance < 0, f"horizontal movement was {distance}")
+                or _same(now.front, before.front, but=("side",)))
+    return change
+
+
+SIDEWAYS = (
+    Step("scroll left", sideways(False), keyboard_in="wide slider"),
+    Step("向右滚动", sideways(True), keyboard_in="wide number"),
+    Step("向左滚动", sideways(False), keyboard_in="wide number"),
+    Step("scroll right", sideways(True), keyboard_in="wide slider"),
+)
+
+
 def scrolling(platform: str) -> tuple[Step, ...]:
     """Each way to scroll with each control that could take the keys instead. No control may change."""
-    steps = [Step("tab 2", shows("Two"))]
+    steps = [Step("tab 2", shows("Two")), *SIDEWAYS]
     for control in (*TAKES_HOME_AND_END, *LETS_THEM_SCROLL):
         to_the_model = platform == "win32" and control in TAKES_HOME_AND_END
         for words, way in (("scroll to the top", "top"), ("滚动到底部", "bottom")):
@@ -270,6 +287,7 @@ def steps_for(platform: str) -> tuple[Step, ...]:
         return (*scrolling(platform), *STEPS)
     wheel = {"keep scrolling", "继续向上滚动", "scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top"}
     steps = [replace(step, change=nothing, asks_model=True, continuous=None) if step.words in wheel else step for step in STEPS[:-1]]
+    steps.extend(Step(step.words, nothing, asks_model=True) for step in SIDEWAYS)
     return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
 
 
