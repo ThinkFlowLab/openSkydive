@@ -42,4 +42,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install --quiet -e ".[dev,live]"
+      - run: swiftc tests/probe.swift -o /tmp/probe
       - run: python -m pytest -q -s tests/live_hide.py
