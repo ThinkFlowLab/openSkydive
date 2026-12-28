@@ -4,6 +4,7 @@ They opened eight then. Each runs three ways: in the model's own code, through `
 open elsewhere. The apps are read by the reader the product uses, from made-up processes and windows.
 """
 
+import ast
 import re
 
 import pytest
@@ -112,8 +113,12 @@ async def task(folder, terminal, listed=True):
     assert run.step._commands.apps().open is terminal  # noqa: SLF001
 
     async def read_apps(code: str) -> Reply:
-        assert code == LIST
-        return Reply(True, EVERY)
+        """The list, and the whole window of an app before the first typing there: has it a field for a password?"""
+        if code == LIST:
+            return Reply(True, EVERY)
+        app = re.fullmatch(r"computer\.app\((.+)\)\.read\(view=\"tree\", full=True\)", code)
+        name = ast.literal_eval(app[1])
+        return Reply(True, TREES.get(name, f'Window 0: "x", App: "{name}"; window=0\nTree: full\n\t3 text Hello\n'))
 
     run.step.reads_with(read_apps)
     if listed:
@@ -598,7 +603,7 @@ async def test_a_key_that_may_delete_is_asked_about_whatever_is_shown_after_it(t
     'computer.app(1).type_text("cmd", window=1)', 'computer.app(1).press_key("enter", window=1)',
     f'{NAMES}app.type_text("cmd", window=1)\n{ENTER}\n{SHOW}', f"{NAMES}{ENTER}\n{SHOW}"])
 async def test_a_line_typed_while_the_address_bar_is_open_is_asked_about(tmp_path, code):
-    run = Run(computer(tmp_path, False, open_lines=[FOLDER]), confirm=False)
+    run = Run(computer(tmp_path, False, open_lines=[FOLDER]), confirm=True)
     await run.step("List the apps", LIST)
     run.step.step_ended("tool_result", {"result": EVERY})
     assert await run.asked(code) == 1
@@ -673,7 +678,7 @@ async def test_the_key_for_a_new_folder_asks_nothing_where_the_address_bar_canno
 
 @pytest.mark.parametrize("key", ["y", "space", "enter"])
 async def test_a_key_that_may_answer_explorers_question_about_files_is_asked_about(tmp_path, key):
-    run = Run(computer(tmp_path, False, answers=[QUESTION]), confirm=False)
+    run = Run(computer(tmp_path, False, answers=[QUESTION]), confirm=True)
     await run.step("List the apps", LIST)
     run.step.step_ended("tool_result", {"result": EVERY})
     assert await run.asked(f'computer.app(1).press_key("{key}", window=2)') == 1

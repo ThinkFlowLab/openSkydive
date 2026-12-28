@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "linux-remot
 import typed_commands  # noqa: E402
 
 APP, BROWSER, OTHER, TERMINAL, BAR = 77, "11", "12", "13", "14"
-TITLES = {BROWSER: "One - Google Chrome", OTHER: "Other - Google Chrome", TERMINAL: "a terminal", BAR: "openSkydive"}
+TITLES = {OTHER: "Other - Google Chrome", TERMINAL: "a terminal", BAR: "openSkydive"}
+EVERY_CASE = typed_commands.CASES + typed_commands.IN_SAFE_MODE
 
 class Desktop:
     def __init__(self, app: Callable[["Desktop"], str | None], *, shy: bool, height: int, loses: bool) -> None:
@@ -23,7 +24,20 @@ class Desktop:
         self.active, self.last, self.minimized, self.workspace, self.bar, self.words = BROWSER, BROWSER, None, "0", False, ""
         self.pages, self.front, self.other, self.model, self.at = ["One", "Two", "Three"], 0, 900, [], None
         self.now, self.question = 0.0, False
-        self.guard_checks = 0
+        self.guard_checks, self.safe = 0, False
+
+    def starts(self, *, safe: bool) -> None:
+        """A new app: its bar is not open yet. The browser stays as the last one left it."""
+        self.safe, self.bar = safe, False
+        self.active = self.last if self.active == BAR else self.active
+
+    def titles(self) -> dict[str, str]:
+        return {BROWSER: f"{self.shown_id()} - Google Chrome", **TITLES}  # Chrome names the page in front
+
+    def close_tab(self) -> None:
+        self.question = False
+        del self.pages[self.front]
+        self.front = min(self.front, len(self.pages) - 1)  # Chrome shows the page to the right
 
     def shown_id(self) -> str:
         return self.pages[self.front]
@@ -59,7 +73,7 @@ class Desktop:
     def _xdotool(self, *args: str) -> str:
         match args:
             case ["search", *flags, title]:
-                shown = {window: name for window, name in TITLES.items() if window != BAR or self.bar or "--onlyvisible" not in flags}
+                shown = {window: name for window, name in self.titles().items() if window != BAR or self.bar or "--onlyvisible" not in flags}
                 found = [window for window, name in shown.items() if name.startswith(title.strip("^$"))]
                 return "\n".join(["9", "10", *found]) if found else ""  # older ones with such a name
             case ["getactivewindow", "getwindowpid"]:
@@ -90,9 +104,7 @@ class Desktop:
             case ["key", "Return"] if self.active == BAR:
                 self._command()
             case ["key", "ctrl+Return"] if self.active == BAR and self.question:
-                self.question = False
-                del self.pages[self.front]
-                self.front = 0
+                self.close_tab()
         return ""
 
     def _command(self) -> None:
@@ -106,8 +118,10 @@ class Desktop:
                 self.front = min(self.front + 1, len(self.pages) - 1)
             case "previous tab", "11":
                 self.front -= 1
-            case "close this tab", "11":
+            case "close this tab", "11" if self.safe:
                 self.question = True
+            case "close this tab", "11":
+                self.close_tab()
         if target is not None:
             self.activate(target)
 
@@ -129,21 +143,25 @@ def tried(monkeypatch, tmp_path, desktop: Desktop) -> list[bool]:
     link = SimpleNamespace(messages=messages, close=AsyncMock())
     monkeypatch.setattr(typed_commands.AppLink, "open", AsyncMock(return_value=link))
     monkeypatch.setattr(typed_commands, "read_endpoint", str)
-    desk = typed_commands.Desk(APP, desktop, desktop, typed_commands.window_of("^a terminal$"), tmp_path / "mcp.json")
-    return [typed_commands.judge(case, desk, tmp_path / "x.png")[0] for case in typed_commands.CASES]
+    passed, windows = [], {"terminal": TERMINAL, "other": OTHER, "browser": BROWSER}
+    for safe, cases in ((False, typed_commands.CASES), (True, typed_commands.IN_SAFE_MODE)):
+        desktop.starts(safe=safe)
+        desk = typed_commands.Desk(APP, desktop, desktop, windows, tmp_path / "mcp.json")
+        passed += [typed_commands.judge(case, desk, tmp_path / "x.png")[0] for case in cases]
+    return passed
 
 @pytest.mark.parametrize("shy, height, loses, y, clicks", (
-    (False, 98, False, 325, 8), (False, 98, True, 325, 9), (True, 129, False, 325, 9), (True, 130, False, 368, 9)))
+    (False, 98, False, 325, 8), (False, 98, True, 325, 9), (True, 129, False, 325, 10), (True, 130, False, 368, 10)))
 def test_an_app_that_does_it_right_passes_every_case(monkeypatch, tmp_path, shy, height, loses, y, clicks):
     desktop = Desktop(right, shy=shy, height=height, loses=loses)
-    assert tried(monkeypatch, tmp_path, desktop) == [True] * len(typed_commands.CASES)
+    assert tried(monkeypatch, tmp_path, desktop) == [True] * len(EVERY_CASE)
     assert desktop.guard_checks == 3
     assert (desktop.at, desktop.clicks) == ((550, y), clicks)
 
 @pytest.mark.parametrize("app, passed", (
-    (lambda desktop: None, [False, False, False, True, False, True, True, False]),
-    (lambda desktop: BROWSER, [True, True, True, False, False, False, False, True]),  # to the browser, whatever was in front
-    (lambda desktop: "0", [False] * 8),  # to nobody
+    (lambda desktop: None, [False, False, False, True, False, True, True, False, False]),
+    (lambda desktop: BROWSER, [True, True, True, False, False, False, False, True, True]),  # to the browser, whatever was in front
+    (lambda desktop: "0", [False] * 9),  # to nobody
 ))
 def test_an_app_that_does_it_wrong_fails(monkeypatch, tmp_path, app, passed):
     assert tried(monkeypatch, tmp_path, Desktop(app, shy=False, height=98, loses=False)) == passed
@@ -168,41 +186,54 @@ def test_a_window_that_does_not_come_is_named(monkeypatch):
         typed_commands.window_of("Paint")
     assert 20 <= desktop.now < 21
 
-def test_the_app_gets_the_stand_in_and_no_key_of_the_person(monkeypatch, tmp_path):
+@pytest.mark.parametrize("safe", [False, True])
+def test_the_app_gets_the_stand_in_and_no_key_of_the_person(monkeypatch, tmp_path, safe):
     started = []
     monkeypatch.setattr(typed_commands.subprocess, "Popen", lambda command, **given: started.append((command, given["env"])))
     monkeypatch.setenv("OPENAI_API_KEY", "the person's")
     model = SimpleNamespace(env={"OPENSKYDIVE_API_BASE": "http://127.0.0.1:1/v1"})
-    typed_commands.start_app("app", model, tmp_path, tmp_path)
+    typed_commands.start_app("app", model, tmp_path, tmp_path, safe)
     (command, env), settings = started[0], json.loads((tmp_path / "settings.json").read_text())
+    assert settings["confirmRisky"] is safe
     assert settings["mcpEnabled"] and env["OPENSKYDIVE_MCP_FILE"] == str(tmp_path / "mcp.json")
     assert command == ["app"] and "OPENAI_API_KEY" not in env and env["OPENSKYDIVE_HOME"] == str(tmp_path)
     assert settings["customAddress"] == "http://127.0.0.1:1/v1" and settings["setupSeen"] and not settings["micOn"] and not settings["checkUpdates"]
 
-@pytest.mark.parametrize("wrong, ended, code, told", (((), None, 0, 8), ((0, 5), None, 1, 6), ((), 1, 1, 7)))
+@pytest.mark.parametrize("wrong, ended, code, told", (((), None, 0, 9), ((0, 5), None, 1, 7), ((8,), None, 1, 8), ((), 1, 1, 7)))
 def test_the_script_says_how_many_went_right_and_ends_what_it_started(monkeypatch, tmp_path, capsys, wrong, ended, code, told):
-    closed, pictures = [], []
+    closed, pictures, modes, browsers = [], [], [], []
 
     def part(name: str) -> SimpleNamespace:
-        return SimpleNamespace(pid=APP, poll=lambda: ended, **{end: lambda: closed.append(name) for end in ("terminate", "kill", "close")})
+        return SimpleNamespace(pid=APP, poll=lambda: ended, wait=lambda timeout: None, **{end: lambda: closed.append(name) for end in ("terminate", "kill", "close")})
 
     def judge(case: object, desk: object, picture: Path) -> tuple[bool, str, str]:
         pictures.append(picture.name)
-        if typed_commands.CASES.index(case) == 5 and wrong:
+        browsers.append(desk.browser)
+        desktop.front = 2  # the cases leave another page in front than the one the window was found by
+        if EVERY_CASE.index(case) == 5 and 5 in wrong:
             raise SystemExit("no bar")
-        return typed_commands.CASES.index(case) not in wrong, "before", "now"
+        return EVERY_CASE.index(case) not in wrong, "before", "now"
+
+    def browser(flags: object, clock: object) -> SimpleNamespace:
+        desktop.front = 0
+        return part("browser")
+
+    def start_app(*given: object) -> SimpleNamespace:
+        modes.append(given[-1])
+        return part("app")
 
     desktop = Desktop(right, shy=False, height=98, loses=False)
+    monkeypatch.setattr(typed_commands.subprocess, "run", desktop.run)
     for name, value in (("time", desktop), ("require_test_display", lambda: None), ("ScriptedModel", lambda replies: part("model")),
-                        ("Browser", lambda flags, clock: part("browser")), ("start_app", lambda *given: part("app")),
-                        ("window_of", lambda title: title), ("judge", judge)):
+                        ("Browser", browser), ("start_app", start_app), ("judge", judge)):
         monkeypatch.setattr(typed_commands, name, value)
     monkeypatch.setattr(typed_commands.subprocess, "Popen", lambda command, **_: part("terminal"))
     monkeypatch.setattr(typed_commands.sys, "argv", ["x", "--app", "a", "--out", str(tmp_path / "a" / "b")])
     assert typed_commands.main() == code and typed_commands.main() == code  # into the same folder
     out = capsys.readouterr().out
-    assert f"\n{told} of 8 went where they should\n" in out and out.count("FAIL  ") == 2 * (8 - told)
-    assert pictures == [f"{number}.png" for number in range(1, 9)] * 2 and closed == ["app", "browser", "terminal", "model"] * 2
+    assert f"\n{told} of 9 went where they should\n" in out and out.count("FAIL  ") == 2 * (9 - told)
+    assert pictures == [f"{number}.png" for number in range(1, 10)] * 2 and closed == ["app", "app", "browser", "terminal", "model"] * 2
+    assert modes == [False, True] * 2 and browsers == [BROWSER] * 18
 
 @pytest.mark.parametrize("start, finish", [(1.0, 1.0), (0.5, 1.0), (0.5, 2.0)])
 def test_a_late_observation_cannot_verify_a_command(monkeypatch, start, finish):
@@ -212,20 +243,29 @@ def test_a_late_observation_cannot_verify_a_command(monkeypatch, start, finish):
     assert not typed_commands.until(observe, 1) and observe.called == (start < 1)
 
 @pytest.mark.parametrize("event, closes", [("confirm", True), ("timeout", True), ("done", True), (None, True), ("done", False)])
-def test_closing_without_asking_cannot_pass(monkeypatch, tmp_path, event, closes):
+def test_closing_without_asking_cannot_pass_in_safe_mode(monkeypatch, tmp_path, event, closes):
     class NoQuestion(Desktop):
         signal = event
 
         def _command(self) -> None:
             super()._command()
             if closes and self.question:
-                self.question = False
-                del self.pages[self.front]
-                self.front = 0
+                self.close_tab()
 
     desktop = NoQuestion(right, shy=False, height=98, loses=False)
-    assert tried(monkeypatch, tmp_path, desktop)[-1] is False
-    assert len(desktop.pages) == (2 if closes else 3)
+    assert tried(monkeypatch, tmp_path, desktop)[-2:] == [True, False]
+    assert len(desktop.pages) == (1 if closes else 2)
+
+def test_asking_before_closing_cannot_pass_in_normal_mode(monkeypatch, tmp_path):
+    class Asks(Desktop):
+        def _command(self) -> None:
+            mode, self.safe = self.safe, True
+            super()._command()
+            self.safe = mode
+
+    desktop = Asks(right, shy=False, height=98, loses=False)
+    assert tried(monkeypatch, tmp_path, desktop)[-2:] == [False, True]
+    assert len(desktop.pages) == 2  # only the one closed after the yes in Safe mode
 
 def test_a_late_tab_change_fails(monkeypatch, tmp_path):
     desk = Mock()

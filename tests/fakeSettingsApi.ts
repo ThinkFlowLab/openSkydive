@@ -15,7 +15,7 @@ export const DEFAULTS: Settings = {
   showMascot: true,
   mode: "act",
   micOn: true, keepListening: false,
-  confirmRisky: true,
+  confirmRisky: false,
   confirmAll: false,
   pauseOnInput: true,
   voiceApprovals: true,

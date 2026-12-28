@@ -188,6 +188,19 @@ async def test_a_risky_step_goes_to_the_bridge_as_risky_and_runs_once_allowed():
     assert outcome.records[1]["risky"] == "marked risky" and outcome.records[1]["result"] == "ok"
 
 
+async def test_a_step_said_to_be_harmless_goes_to_the_bridge_as_that_and_one_not_judged_does_not():
+    desktop, words = Calculator(), []
+    act = desktop.act
+
+    async def noted(title, code, *, ready=None, **word):
+        words.append(word)
+        return await act(title, code, ready=ready)
+
+    desktop.act = noted
+    await runner(desktop)(plan(press(9, "7"), press(10, "8", risky=False), press(24, "等于", risky=True)))
+    assert words == [{}, {"harmless": True}, {"risky": True}]
+
+
 async def test_a_risky_step_the_user_refuses_ends_the_plan():
     note = "Not run: the user chose Skip. Do something else, or finish."
     desktop = Calculator(refuse={"Press 等于": note})

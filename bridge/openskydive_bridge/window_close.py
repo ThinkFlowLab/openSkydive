@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from .confirmation import instruction
+from .gate import input_taken, takes_over_input
 from .kept_names import KeptNames
 from .messages import Message
 
@@ -73,6 +74,45 @@ def _closes(code: str) -> int | str | Close:
         case [ast.Expr(value=ast.Call() as call), *_] if closes == [call.func]:
             return _direct(call)
     return Close.UNCERTAIN
+
+
+# All that code may be made of to be known to only close windows. What is not listed is not known.
+_PLAIN = (ast.Module, ast.Assign, ast.Expr, ast.For, ast.If, ast.Constant, ast.Name, ast.Attribute, ast.Call, ast.keyword,
+          ast.List, ast.Tuple, ast.Subscript, ast.JoinedStr, ast.FormattedValue, ast.Compare, ast.BoolOp, ast.UnaryOp,
+          ast.expr_context, ast.cmpop, ast.boolop, ast.unaryop)
+_CLOSES = frozenset({"close_window", "focus"})  # bringing a window to the front changes nothing in it
+_LOOKS = frozenset({"app", "list_apps", "list_windows"})  # of ``computer``
+_ON_TEXT = frozenset({"lower", "casefold", "strip", "startswith", "endswith"})
+_BUILT_IN = frozenset({"print", "range", "len", "str", "int", "enumerate"})
+
+
+def only_closes(tree: ast.AST, code: str) -> bool:
+    """Whether the code is known to close windows, however many and of whichever apps, and to do nothing else but look.
+    Every call in it must be one that is listed here, written out where it is called."""
+    taken = {getattr(node, "attr", None) for node in input_taken(tree)}
+    return ("close_window" in taken and taken <= _CLOSES and not takes_over_input(code)
+            and all(isinstance(node, _PLAIN) and _known(node) for node in ast.walk(tree)))
+
+
+def _known(node: ast.AST) -> bool:
+    match node:
+        case ast.Call(func=ast.Name(id=name)):
+            return name in _BUILT_IN
+        case ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr=name)):
+            return name in _LOOKS
+        case ast.Call(func=ast.Attribute(attr="read"), args=[], keywords=[]):
+            return True  # with anything given, it may open a menu or bring the window to the front
+        case ast.Call(func=ast.Attribute(attr=name)):
+            return name in _CLOSES | _ON_TEXT
+        case ast.Call():
+            return False
+        case ast.Attribute(attr=name, ctx=context):
+            return isinstance(context, ast.Load) and not name.startswith("_")
+        case ast.Subscript(ctx=context):
+            return isinstance(context, ast.Load)
+        case ast.Name(id=name, ctx=ast.Store()):
+            return name != "computer" and name not in _BUILT_IN
+    return True
 
 
 def requested_close(words: str, app: str) -> bool:

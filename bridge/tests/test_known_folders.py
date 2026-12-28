@@ -120,7 +120,7 @@ async def test_a_restricted_task_does_not_open_a_folder(restricted: str) -> None
     await app.session.handle(Command("start", {"task": "t", "text": "open Downloads", "mode": "act", restricted: True}))
     await _wait_for(app._events, "done", "failed", "incomplete")
     await app.session.close()
-    assert "acted" not in app.kinds
+    assert all(event.type != "acted" for event in app._events)
 
 
 @pytest.mark.asyncio

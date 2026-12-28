@@ -131,7 +131,7 @@ mod tests {
         let mut asked: Vec<&str> = plist.split("<key>").filter_map(|rest| rest.split_once("</key>")).map(|(key, _)| key).collect();
         asked.retain(|key| key.ends_with("UsageDescription"));
         asked.sort_unstable();
-        assert_eq!(asked, ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"]);
+        assert_eq!(asked, ["NSAppleEventsUsageDescription", "NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"]);
         let bundled = &serde_json::from_str::<Value>(&read("tauri.macos.conf.json")).unwrap()["bundle"]["resources"];
         for language in listed().into_iter().filter(|language| *language != UiLanguage::English) {
             let tag = serde_json::to_value(language).unwrap();

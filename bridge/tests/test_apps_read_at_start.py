@@ -70,8 +70,8 @@ class Writer:
 class Bridge:
     """The real start-up (``__main__._run``) with ``apps`` for this computer's reader and nothing of its desktop."""
 
-    def __init__(self, monkeypatch, apps, *flags):
-        self.agent, self.pipe, self.out, self.made = Writer(), Pipe(), io.StringIO(), 0
+    def __init__(self, monkeypatch, apps, *flags, agent=None, safe=False):
+        self.agent, self.pipe, self.out, self.made = agent or Writer(), Pipe(), io.StringIO(), 0
 
         def reader():
             self.made += 1
@@ -90,7 +90,7 @@ class Bridge:
         monkeypatch.setattr(bridge, "claim_stdout", lambda: self.out)
         monkeypatch.setattr(bridge, "end_within", lambda seconds: None)  # it ends the whole process, tests included
         monkeypatch.setattr(bridge, "let_go_within", lambda seconds, late: lambda: None)
-        self.running = asyncio.create_task(bridge._run(bridge._arguments(["--no-confirm", *flags]), Redactor.from_env({})))
+        self.running = asyncio.create_task(bridge._run(bridge._arguments([*([] if safe else ["--no-confirm"]), *flags]), Redactor.from_env({})))
 
     def said(self, kind):
         return [event for event in map(json.loads, self.out.getvalue().splitlines()) if event["type"] == kind]
@@ -107,7 +107,7 @@ class Bridge:
 
 async def test_the_first_command_waits_for_the_read_that_began_with_the_bridge(monkeypatch):
     apps = ColdApps(MAC)
-    app = Bridge(monkeypatch, apps)
+    app = Bridge(monkeypatch, apps, safe=True)
     await app.until(apps.begun.is_set)  # with no command yet
     app.pipe.write(START)
     await app.until(lambda: app.said("thinking"))  # the bridge starts and takes commands meanwhile
@@ -126,7 +126,7 @@ async def test_a_first_read_longer_than_the_limit_is_no_failure_when_it_began_be
         def __call__(self) -> Apps:
             threading.Timer(1.5, self.warm.set).start()
             return super().__call__()
-    app = Bridge(monkeypatch, SlowApps(MAC))
+    app = Bridge(monkeypatch, SlowApps(MAC), safe=True)
     await asyncio.sleep(1.0)
     app.pipe.write(START)
     await app.until(lambda: app.agent.notes)
@@ -137,7 +137,7 @@ async def test_a_first_read_longer_than_the_limit_is_no_failure_when_it_began_be
 async def test_a_first_command_is_still_not_run_when_the_read_does_not_end_in_time(monkeypatch):
     monkeypatch.setattr(authorizer, "READ_APPS_S", 0.05)
     apps = ColdApps(MAC)
-    app = Bridge(monkeypatch, apps)
+    app = Bridge(monkeypatch, apps, safe=True)
     await app.until(apps.begun.is_set)
     app.pipe.write(START)
     await app.until(lambda: app.agent.notes)
@@ -149,7 +149,7 @@ async def test_a_first_command_is_still_not_run_when_the_read_does_not_end_in_ti
 async def test_an_early_read_that_fails_is_logged_and_the_first_command_reads_again(monkeypatch, caplog):
     apps = ColdApps(OSError("lsappinfo named no running app"), MAC)
     apps.warm.set()
-    app = Bridge(monkeypatch, apps)
+    app = Bridge(monkeypatch, apps, safe=True)
     await app.until(lambda: "lsappinfo named no running app" in caplog.text)
     app.pipe.write(START)
     await app.until(lambda: app.said("done"))
@@ -167,7 +167,7 @@ async def test_the_demo_reads_no_apps(monkeypatch):
 
 
 def steps_with(apps) -> Steps:
-    steps = Steps("text area Note", confirm=False)
+    steps = Steps("text area Note", confirm=True)
     steps.authorize._commands._read = apps  # noqa: SLF001
     return steps
 

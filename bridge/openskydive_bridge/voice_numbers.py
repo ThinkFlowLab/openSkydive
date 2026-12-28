@@ -199,6 +199,11 @@ _SPOKEN = re.compile(rf"(?:(?P<millions>{_BELOW_1000}) MILLION\b ?)?(?:(?P<thous
                      rf"(?P<rest>{_BELOW_1000})?")
 
 
+def is_ordinal(text: str) -> bool:
+    words = text.upper().replace("-", " ")
+    return re.fullmatch(rf"(?:(?:{_ANY}|AND) )*(?:{_ORDINAL}|\d+(?:ST|ND|RD|TH))", words) is not None
+
+
 def _below_1000(words: str | None) -> int:
     total = 0
     for word in (words or "").split():

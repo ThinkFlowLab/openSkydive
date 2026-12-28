@@ -216,7 +216,8 @@ offered, and why ([where it is offered](local-model.md#where-it-is-offered)).
   inside an area of the window you agree to. Also needs the app in front and the pointer to be readable,
   and this app's overlay to show the question's picture.
 
-It asks you every time it starts, even with confirmations off (the area mode with a picture of the area).
+In [Safe mode](using.md#normal-and-safe-mode) it asks you every time it starts (the area mode with a picture of the area). In
+Normal mode it starts without asking.
 Default limits 30 s and 600 clicks, at most 120 s and 1000.
 
 **To stop it**: in the area mode, press **Esc** once or move the mouse (the pill says so; while it clicks,

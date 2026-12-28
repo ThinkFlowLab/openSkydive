@@ -26,8 +26,11 @@ INSTRUCTIONS = (
     "and shows each step in an overlay. There are two ways to use it. Drive: call begin, then observe and act "
     "one step at a time with your own judgment, then finish. Hand off: run_task gives openSkydive's own agent "
     "a task in plain words and returns its result. "
-    "Before a step that looks risky (sending, deleting, paying and the like) it asks the user in the overlay, "
-    "so a step may wait on the user. Spotting such steps is best effort; the user can make it ask before every step. "
+    "The user picks when it asks them in the overlay. In Normal mode, the default, it asks about a step you drive that "
+    "has words such as delete or send, or input that may run a command, and in a task you hand off before deleting for "
+    "good, or paying when the request did not say plainly how much and to whom. In Safe mode it also asks before other "
+    "steps that look risky. So a step may wait on the user. Spotting such steps is best effort; the user can make it ask "
+    "before every step. "
     "The user can stop any task with Esc Esc, and pauses it by using the mouse or keyboard."
 )
 
@@ -55,7 +58,7 @@ Call begin first. title is a short imperative phrase in the user's language that
 step does ("Click Send", "Type the subject"); the user sees it in openSkydive's overlay. If the step
 sends, deletes, pays, buys, submits, posts, publishes or transfers something, or types a password,
 start the title with that word: openSkydive reads titles and code to decide when it asks the user
-first, and such a step waits until the user picks Allow or Skip.
+first (in its Safe mode), and such a step waits until the user picks Allow or Skip.
 
 The first content block is JSON: outcome is "ran", "not_run" (with a note: the user chose Skip, or
 the task is a dry run or a guide, so the step was shown and not done), "stopped_by_user" (Esc Esc;
@@ -138,9 +141,9 @@ def _add_handoff_tools(server: FastMCP, remote: RemoteControl) -> None:
         returns the steps it would take; "guide" shows the user each step to do
         themselves.
 
-        Confirmations for steps that look risky (sending, deleting, paying,
-        entering a password) are answered by the user in the overlay, not by you,
-        so a run may wait on them. Spotting such steps is best effort. Only one task runs at a time.
+        When it asks before a step is up to the user's Normal or Safe mode. Its
+        questions are answered by the user in the overlay, not by you, so a run
+        may wait on them. Spotting risky steps is best effort. Only one task runs at a time.
 
         wait=True returns when the task is done, failed or stopped, with its
         outcome, summary and the titles of the steps taken; after 10 minutes it

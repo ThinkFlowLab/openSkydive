@@ -306,8 +306,11 @@ def _parts(text: str) -> _Parts:
 
 
 class TaskOutcome:
-    def __init__(self, request: str, shared_app: str | None = None):
+    def __init__(self, request: str, shared_app: str | None = None, *, results: bool = True):
+        """``results``: also check fields, boxes and sums, which reads macOS trees. Without it only the actions that the
+        words name, forbid or leave out are judged: save, submit, send, overwrite."""
         self.shared_app = shared_app
+        self.results = results
         self.request = request
         # Text being entered (for example “保存”) is not an instruction to press a button.
         instruction = _without_entered_text(request)
@@ -323,7 +326,7 @@ class TaskOutcome:
                                   for name in ("save", "overwrite"))
         if self.save_requested and "overwrite" not in denied:
             self.restricted.discard("overwrite")
-        self.edits, self.checks, required = _form_goals(request)
+        self.edits, self.checks, required = _form_goals(request) if results else ({}, {}, set())
         self.targets: dict[str, bool] = dict.fromkeys(required, False)
         self._owners: dict[str, str] = {}
         self._settled: set[str] = set()
@@ -337,14 +340,14 @@ class TaskOutcome:
         self.active = bool(self.restricted or self.save_requested or self.edits or self.checks
                            or "计算器" in request)
         calculations = []
-        if "计算器" in request:
+        if results and "计算器" in request:
             calculations = _CALC.findall(_arithmetic(request))
         self.calc = calculations[0] if len(calculations) == 1 else None
         self.longer = _longer(request, self.calc)
         # A keypad in an explicitly shared app can have a single "expression=result"
         # display. Do not infer the destination from the model or the window title.
         self.sum_display = ""
-        if (shared_app and shared_app not in ("计算器", "Calculator") and shared_app in request
+        if (results and shared_app and shared_app not in ("计算器", "Calculator") and shared_app in request
                 and "按等号" in request):
             sums = re.findall(r"计算\s*([0-9]{1,10}(?:\s*\+\s*[0-9]{1,10}){1,11})(?=\s*[,，。;；]|$)", request)
             if len(sums) == 1:
@@ -362,7 +365,7 @@ class TaskOutcome:
 
     def after(self, change: str) -> "TaskOutcome":
         """The check of the same task once the person has changed it. The change is read as a request is."""
-        said = TaskOutcome(change, self.shared_app)
+        said = TaskOutcome(change, self.shared_app, results=self.results)
         changed = self._with_values_of(said) if self._keeps_values(change) else said
         # Named without a ban, an action that was once forbidden is a question, and any other one runs.
         changed.once_forbidden = self.once_forbidden | said.forbidden

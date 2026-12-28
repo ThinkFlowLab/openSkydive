@@ -540,10 +540,9 @@ async def test_nothing_is_let_pass_before_a_step_the_bridge_would_ask_about():
 
 
 @pytest.mark.parametrize("app,ran", [("Windows Terminal", ["Type the sum"]), ("Notepad", ["Type the sum", "Press equals"])])
-@pytest.mark.parametrize("confirm", [True, False])
-async def test_the_real_bridge_says_which_app_runs_its_input_as_commands(app, ran, confirm):
+async def test_the_real_bridge_says_which_app_runs_its_input_as_commands(app, ran):
     desktop = Keypad(TAKEN, RESULT)
-    desktop.asks = Steps("text", confirm=confirm, apps=WINDOWS).authorize.asks
+    desktop.asks = Steps("text", confirm=True, apps=WINDOWS).authorize.asks
     await run(desktop, SUM, EQUALS | {"text": "enter"}, app=app)
     assert desktop.ran == ran
 

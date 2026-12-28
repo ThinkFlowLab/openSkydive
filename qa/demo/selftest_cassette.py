@@ -136,6 +136,23 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(plan(), plan(**changed), changed)
         self.assertNotEqual(plan(role="user"), plan(role="user", run=1341))  # only in the tool's words
 
+    def test_a_picture_is_compared_by_its_order_and_not_by_the_count_of_driver_calls(self):
+        def seen(*pictures, role="tool", line="Image {}"):
+            messages = []
+            for told, shown in pictures:
+                caption = self.screenshot(self.window("red", (1, 2)))["messages"][0]["content"]
+                caption = [dict(type="text", text=f"Image loaded from mcp: Image {shown}\nWindow reference: 0"), *caption]
+                messages += [dict(role=role, content=f"Window 0\n\n{line.format(told)}\nImage: window 1x2 px"),
+                             dict(role="user", content=caption)]
+            return fingerprint(dict(REQ, messages=messages))
+        run = seen(("4.1", "4.1"), ("13.1", "13.1"))
+        self.assertEqual(run, seen(("4.1", "4.1"), ("11.1", "11.1")))
+        for other in ([("4.1", "4.1")], [("4.1", "4.1"), ("4.1", "4.1")], [("4.1", "4.1"), ("13.1", "4.1")],
+                      [("4.1", "4.1"), ("13.2", "13.2")], [("4.1", "13.1"), ("13.1", "4.1")]):
+            self.assertNotEqual(run, seen(*other), other)
+        for kept in (dict(role="user"), dict(line="the page says Image {}"), dict(line="Image {} of the page")):
+            self.assertNotEqual(seen(("4.1", "4.1"), **kept), seen(("5.1", "5.1"), **kept), kept)
+
     def test_remove_service_metadata(self):
         message = dict(content="visible", reasoning_details=[dict(signature="opaque")],
                        tool_calls=[dict(id="external", function=dict(name="read", arguments="{}"))])

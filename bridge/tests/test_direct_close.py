@@ -15,8 +15,9 @@ CLOSE = 'computer.app("Calculator").close_window(window=0)'
     "", "Check the total", "Do not close Calculator", "Type 'close Calculator'",
     "Close Calendar", "Close Calculator if it is empty", "How do I close Calculator?",
 ])
-async def test_only_the_users_instruction_counts(words: str) -> None:
-    run = Run()
+@pytest.mark.parametrize("safe", [False, True])
+async def test_only_the_users_instruction_counts(words: str, safe: bool) -> None:
+    run = Run(confirm=safe)
     run.step.app_request = words
     assert await run.asked(CLOSE, "Close Calculator") == 1
 
@@ -27,8 +28,9 @@ async def test_only_the_users_instruction_counts(words: str) -> None:
     ("关闭计算器", 'computer.app("计算器").close_window(0)'),
     ("Close Notepad", "computer.app(3).close_window(0)"),
 ])
-async def test_requested_app(words: str, code: str) -> None:
-    run = Run()
+@pytest.mark.parametrize("safe", [False, True])
+async def test_requested_app(words: str, code: str, safe: bool) -> None:
+    run = Run(confirm=safe)
     await run.list_apps()
     run.step.reads_with(app_list)
     run.step.app_request = words
@@ -57,7 +59,7 @@ async def test_stored_close_requires_consent_at_use() -> None:
 
 async def test_close_setting_and_other_risks() -> None:
     run = Run(confirm=False)
-    assert await run.asked(CLOSE) == 0
+    assert await run.asked(CLOSE) == 1
     run = Run()
     run.step.app_request = "Close Calculator"
     assert await run.asked(CLOSE, "Discard changes") == 1
@@ -173,7 +175,7 @@ async def test_driver_restart_invalidates_the_lookup() -> None:
 
 
 @pytest.mark.parametrize(("mode", "confirm", "every", "lookup"), [
-    ("act", False, False, False), ("act", False, True, True),
+    ("act", False, False, True), ("act", False, True, True),
     ("dry", True, False, False), ("guide", True, False, False),
 ])
 async def test_lookup_only_for_a_possible_close_question(mode: str, confirm: bool, every: bool, lookup: bool) -> None:

@@ -6,15 +6,20 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Mapping
 
 from . import instant, weather
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
+from .app_hide import for_platform as app_hide_for
+from .app_switch import for_platform as app_switch_for
 from .computer_appearance import appearance_control
 from .computer_browser import page_opener
-from .computer_folders import folder_opener
+from .computer_capture import capture_for
+from .computer_folders import download_revealer, folder_creator, folder_opener
+from .computer_lock import lock_for
 from .computer_media import computer_media
 from .computer_sound import output_for
 from .desk_input import desk_pointer, desk_presses, own_devices
@@ -32,6 +37,8 @@ from .redact import Redactor, scrub_stderr
 from .runs_commands import ReadAhead, command_apps_reader
 from .scope import EveryApp, OneApp, Scope
 from .server import CLOSE_SECONDS, LET_GO_SECONDS, NOT_LET_GO, end_within, let_go_within, serve
+from .selected_rename import for_platform as rename_for
+from .selected_zip import for_platform as zip_for
 from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
@@ -176,7 +183,6 @@ def _live_voice(args, session):
     openai = bool(os.environ.get("OPENAI_API_KEY", "").strip())
     if not providers and not openai:
         return None
-    from pathlib import Path
 
     from .app_link import mcp_file
     from .live_voice import Ledger, LiveVoice
@@ -221,6 +227,11 @@ def _hands_off(args) -> HandsOff | None:
     return HandsOff(desktop_idle(), pointer=desk_pointer(), own=own_devices(), presses=desk_presses())
 
 
+def _timers(session: Session, env: Mapping[str, str]) -> None:
+    if (timer_path := env.get("OPENSKYDIVE_TIMERS_FILE")) is not None:
+        session.use_timers(Path(timer_path) if timer_path else None)
+
+
 def _run_log_folder():
     from .run_log import folder
 
@@ -245,7 +256,9 @@ async def _run(args, redactor: Redactor) -> None:
         print(encode_reply(step, redactor.scrub), file=events, flush=True)
 
     # First of all, so that what follows, the slow imports of the agent, is time this read gets before a command.
-    runs_commands = None if args.fake else ReadAhead(command_apps_reader())
+    runs_commands = None if args.fake else command_apps_reader()
+    if runs_commands is not None and (args.confirm_all or not args.no_confirm):  # only Safe mode reads the apps
+        runs_commands = ReadAhead(runs_commands)
     one_session = _one_session(args)
     plan_access = PlanAccess(write, time.time)
     agent = _agent(args, one_session, plan_access)
@@ -278,10 +291,20 @@ async def _run(args, redactor: Redactor) -> None:
         plan_access=plan_access,
     )
     session.use_output(output_for(sys.platform))
+    _timers(session, os.environ)
     session.use_browser(page_opener(sys.platform))
+    session.use_hide(app_hide_for(sys.platform))
+    session.use_switch(app_switch_for(sys.platform))
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
+    session.use_mac_music(sys.platform)
     session.use_folders(folder_opener(sys.platform))
+    session.use_rename(rename_for(sys.platform))
+    session.use_zip(zip_for(sys.platform))
+    session.use_create_folder(folder_creator(sys.platform))
+    session.use_downloads(download_revealer(sys.platform))
+    session.use_lock(lock_for(sys.platform, os.environ))
+    session.use_capture(capture_for(sys.platform, os.environ))
     session.use_appearance(appearance_control(sys.platform, os.environ))
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.

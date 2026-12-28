@@ -446,11 +446,11 @@ LINE = (100, 300, 400, 312)
     ((), ((100, 300, 400, 391),), True),
 ), ids=("nothing", "a line of the page", "a small window", "a caret", "the bars", "the ruler", "the ruler below", "the left edge", "too short", "enough"))
 def test_only_a_change_over_enough_of_the_page_counts_as_moving(before, after, moved):
-    assert page_moved(window_with(*before), window_with(*after)) is moved
+    assert page_moved(window_with(*before), window_with(*after), False) is moved
 
 
 def test_a_window_of_another_size_cannot_be_compared():
-    assert page_moved(window_with(LINE), window_with(LINE, size=(900, 638))) is None
+    assert page_moved(window_with(LINE), window_with(LINE, size=(900, 638)), False) is None
 
 
 def test_the_picture_of_the_window_is_not_the_one_of_a_small_window_over_it():

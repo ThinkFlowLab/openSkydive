@@ -445,7 +445,7 @@ GLOBAL = {"result": {"receipts": [{"transport": "globalHID", "state": "invoked"}
 
 
 @pytest.mark.parametrize("confirm", [False, True])
-async def test_with_the_bridges_authorizer_it_asks_once_and_no_click_is_taken_for_input_nobody_asked_about(confirm):
+async def test_with_the_bridges_authorizer_it_asks_once_in_safe_mode_alone_and_no_click_is_taken_for_input_nobody_asked_about(confirm):
     authorizer, _, questions = authorizer_for(confirm)
     desk = Desk()
 
@@ -457,11 +457,11 @@ async def test_with_the_bridges_authorizer_it_asks_once_and_no_click_is_taken_fo
     tool = DarwinClicker(desk.read, Model(desk), step, authorizer, run=inline, watch=Hands(), holds=lambda: 0,
                          sleep=nap, front=lambda: 5)
     done = await tool({"app": "Wizard", "target": "Next", "max_clicks": 4})
-    assert done.clicks == 4 and len(questions) == 1
+    assert done.clicks == 4 and len(questions) == confirm  # Normal mode: the user asked for the clicking
     assert not authorizer._missed  # noqa: SLF001 - the bug the review found: every later step taken as taking over
     # The task's next step through the app's own input is not taken as taking over the mouse.
     assert await authorizer("Type", 'computer.app("Wizard").element(3).type_text("x")') is None
-    assert len(questions) == 1 or confirm
+    assert questions == [] or confirm
 
 
 async def test_a_control_at_the_windows_own_buttons_is_never_asked_about():
@@ -532,7 +532,7 @@ async def test_a_picture_that_does_not_say_its_window_is_never_asked_about():
 async def test_with_the_real_authorizer_the_agreement_is_revoked_when_the_loop_ends():
     from openskydive_bridge.authorizer import REPEAT_ENDED
 
-    authorizer, _, questions = authorizer_for()
+    authorizer, _, questions = authorizer_for(confirm=True)
     desk, tokens = Desk([NEXT, NEXT, NEXT, page(Button("Install", 150, 200))]), []
 
     async def authorize(title, code, **keywords):
@@ -619,7 +619,7 @@ async def test_a_new_instruction_through_the_session_ends_the_agreement_at_once(
             answers.append(await authorize("Click Next", click_now(), repeat=token))
             return "done"
 
-    overlay = Overlay(Agent({}), confirm=False)
+    overlay = Overlay(Agent({}), confirm=True)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id=overlay.of("confirm")[0].fields["id"], allow=True)

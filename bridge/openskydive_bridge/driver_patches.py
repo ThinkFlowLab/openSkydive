@@ -139,7 +139,7 @@ def _ask(python: str) -> Mapping[str, list[str]]:
     wanted += [("computer_use", ELEMENT_BASELINE[0]), ("computer_use", CLOSED_APPS[0]),
                ("computer_use", AGREED_PASTE[0]), ("computer_use", ASK_FIRST[0]), ("computer_use", READ_WITHIN[0]),
                ("computer_use", BRING_FORWARD[0]), ("computer_use", FRONT_KEYS[0]),
-               ("computer_use", SOURCE)]
+               ("computer_use", LINUX_CLASSES[0]), ("computer_use", SOURCE)]
     try:
         found = json.loads(_run(python, _ASK_FILES, json.dumps(wanted)))
         names = [PREFIX, *(f"{package}/{marker}" for package, marker in wanted)]
@@ -195,6 +195,7 @@ def _revision(path: Path) -> int:
 # the driver's engine package (``computer_use``), and the lowest revision the bridge's marks fit.
 ELEMENT_BASELINE = ("session/element_baseline.py", 1)
 ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
+LINUX_CLASSES = ("native/query/directory.py", 1)
 # Patch 0011, the same way: ``computer.list_apps(closed=name)`` on Linux and Windows (open_first.py). It also
 # gives the installed apps with a longer name, which open_or_why needs to tell "Calculator (Beta)" from "Calculator".
 CLOSED_APPS = ("native/query/closed_apps.py", 3)
@@ -234,6 +235,14 @@ def opened_apps_env(other_apps: bool) -> dict[str, str]:
 def offers_element_baseline() -> bool:
     """Whether the installed driver has patch 0009 (read from its files, not by importing it)."""
     return _offers(*ELEMENT_BASELINE)
+
+
+def checks_linux_classes() -> bool:
+    # Planning must not start a subprocess on the session event loop.
+    python = driver_python()
+    if python is not None and python not in _answers:
+        return False
+    return _available(python, *LINUX_CLASSES)
 
 
 def offers_closed_apps() -> bool:
@@ -277,7 +286,10 @@ def offers_ask_first() -> bool:
 
 
 def _offers(marker: str, revision: int) -> bool:
-    python = driver_python()
+    return _available(driver_python(), marker, revision)
+
+
+def _available(python: str | None, marker: str, revision: int) -> bool:
     if python is not None and _highest(_asked(python)[f"computer_use/{marker}"]) < revision:
         return False
     try:

@@ -120,6 +120,12 @@ def _risky(words: str) -> bool:
     return verdict
 
 
+def labels_at_capacity(labels: list[str]) -> bool:
+    """A full list may omit another description of this element."""
+    risky = sum(map(_risky, labels))
+    return risky == RISKY_PER_ELEMENT or len(labels) - risky == PER_ELEMENT
+
+
 class _Line:
     """What one line of a tree says by itself, whatever stands above it."""
 
@@ -910,11 +916,16 @@ class _Tree(NamedTuple):
     newest: Mapping[int, str]  # of a result with several trees, the words in the last one that shows each number
 
 
+def apps_read(text: str) -> frozenset[str]:
+    """The apps whose windows this text shows, by the driver's line above each."""
+    return frozenset(name.casefold() for name in _APP_READ.findall(text))
+
+
 @ahead
 def _read_tree(text: str) -> _Tree | None:
     if "Tree:" not in text:
         return None
-    apps = frozenset(name.casefold() for name in _APP_READ.findall(text))
+    apps = apps_read(text)
     try:
         if len(text) > MAX_TEXT:
             raise TooMuch

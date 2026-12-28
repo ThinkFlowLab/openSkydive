@@ -6,6 +6,7 @@ from ..controls import SAID, Control
 
 KIND_OF = {word: kind for kind, words in SAID.items() for word in words}
 _SUFFIX = "|".join(("(?<= )" if word.isascii() else "") + re.escape(word) for word in KIND_OF)
+ARTICLE = r"(?P<article>the )?"
 KIND = rf"(?: ?(?P<kind>{_SUFFIX}))?"
 NAME = r"(?P<name>[^?？]+?)"
 # Words that point at something or count, which only the screen can tell.
@@ -22,15 +23,23 @@ class Aimed:
     may_mean_the_answer = False
     action: str
     words: re.Pattern[str]  # with a group ``name``, and ``kind`` where one may be said
-    find: Callable[[str, str, str | None], Control | None]  # in the driver's tree, by the name and the kind; None: for the agent
+    find: Callable[[str, str, str | None, str], Control | None]
     step: str
     step_zh: str
     done: str
     done_zh: str
+    satisfied: Callable[[Control], bool] | None = None
+    already: str = ""
+    already_zh: str = ""
     unless: Callable[[re.Match[str]], bool] = lambda heard: False  # words that fit and mean something else
+    only_browsers: bool = False
+
+    def locate(self, tree: str, heard: re.Match[str]) -> Control | None:
+        article = heard.groupdict().get("article") or ""
+        return self.find(tree, heard["name"], self.kind(heard), article + heard["name"])
 
     def kind(self, heard: re.Match[str]) -> str | None:
-        return KIND_OF.get(heard.groupdict().get("kind") or "")
+        return heard.groupdict().get("suffix") or KIND_OF.get(heard.groupdict().get("kind") or "")
 
     def heard(self, sentence: str) -> re.Match[str] | None:
         found = self.words.fullmatch(sentence)

@@ -106,7 +106,7 @@ The agent can use openSkydive in two ways:
 
 | Way | Tools | Who decides each click |
 | --- | --- | --- |
-| Drive | `begin`, `observe`, `act`, `finish` | The calling agent, with its own model. No openSkydive key needed. |
+| Drive | `begin`, `observe`, `act`, `finish` | The calling agent, with its own model. No openSkydive key needed; with one, openSkydive asks you less. |
 | Hand off | `run_task`, `set_mode` | openSkydive's own agent, with your key. The caller gets the result. |
 
 `set_mode` sets the mode of the tasks you start yourself next. An agent can change it to Dry run or Guide. It cannot
@@ -119,9 +119,14 @@ openSkydive's default agent, when exactly one installed app has that name. On Wi
 and Settings pages ("open the Downloads folder", "open Wi-Fi settings"). It asks first where the agent's step would.
 
 `task_status` and `stop` work for both. When driving, `act` takes a step title and computer-use Python code,
-such as `computer.app('Mail').read()`. Each step shows in the overlay like your own, risky ones wait for your
-Allow or Skip, using the mouse pauses it, and Esc Esc stops it: the agent's waiting `act` then returns
-`stopped_by_user`. Only one task runs at a time, whoever started it.
+such as `computer.app('Mail').read()`. Each step shows in the overlay like your own. Which ones wait for your Allow or
+Skip is up to [Normal or Safe mode](using.md#normal-and-safe-mode), as for your own tasks. The
+model you set up in openSkydive judges whether a step deletes for good or pays, so that step and the text of the app it works in
+[go to that model's provider](privacy.md). What the agent says of your wishes does not count, so openSkydive asks before every step
+judged to pay, before one it could not judge, and before input to an app that the agent has not read yet. In Private mode, or with
+no such model, nothing is sent and openSkydive asks as in Safe mode. When it reads the app again to judge a step, the
+agent gets that text with the step's answer. Using the mouse pauses it, and Esc Esc stops it: the agent's waiting `act` then returns `stopped_by_user`. Only one task runs at a time,
+whoever started it.
 
 A task that an agent drives, or waits for with `run_task`, does not outlive that agent. When the agent disconnects, the
 task is ended at once and the bar says why. Turning MCP off in Settings disconnects every agent, so it ends such a task

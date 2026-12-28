@@ -7,6 +7,7 @@ from typing import Any, Mapping, Sequence
 from .agent_port import Authorize, OnEvent
 from .messages import Message
 
+STEP_ASKED = "The assistant's next step:"  # in a question about one step, not about the whole task
 TOOL = "computer_use"
 
 DEMO_SCRIPT: tuple[tuple[str, str], ...] = (
@@ -23,6 +24,10 @@ class FakeAgent:
     def __init__(self, script: Sequence[tuple[str, str]], step_delay: float = 0.0):
         self._script = tuple(script)
         self._step_delay = step_delay
+
+    async def judge(self, question: str) -> str:
+        """No model, and a script that acts on nothing (ask_first.py): no step deletes or pays, nor would any."""
+        return '{"step": "no"}' if STEP_ASKED in question else "never"
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         made = 0

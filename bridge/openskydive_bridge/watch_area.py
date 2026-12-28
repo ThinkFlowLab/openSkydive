@@ -38,7 +38,7 @@ and how hard:
   ``NO_REACTION`` of them in a row stop it (the same cell lit twice is still clicked twice). With no
   target for ``ABSENT_FRAMES`` pictures or ``ABSENT_SECONDS``, it stops.
 
-As in the control mode: asked every time (``always_ask``), the reference taken after the yes and
+As in the control mode: asked every time in Safe mode (``always_ask``), the reference taken after the yes and
 held to the picture asked about, every click through the bridge with the agreement, pause, stop,
 a new instruction and your mouse or keyboard ending it within a cycle, and it never brings an app
 to the front itself. Offered where text recognition, the front app and the input by kind

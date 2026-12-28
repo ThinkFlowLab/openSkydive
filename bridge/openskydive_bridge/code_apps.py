@@ -118,6 +118,7 @@ class Site:
     window: object = None  # the window the call names; ``UNKNOWN`` when that is not a plain number
     plain: bool = False  # a left click, once
     path: tuple[int, ...] = ()  # the branches of the code it is in, from the outside in: () runs whenever the code does
+    quoted: bool = False  # the call itself writes the text or key: one a name holds may be spelled, a letter at a time
 
     def surely_after(self, other: "Site") -> bool:
         """Whether the other has run whenever this does. Only where the reading is ``ordered``."""
@@ -543,7 +544,8 @@ class _Reader:
         window = next((k.value for k in call.keywords if k.arg == "window"), None) if call is not None else None
         self.site(node, method, apps, text, pointed or _element_of(inner), _COMPUTER in base, elements,
                   self.number(window) if window is not None else None,
-                  call is not None and _plain_click(call))
+                  call is not None and _plain_click(call),
+                  call is not None and any(isinstance(a, ast.Constant) and a.value == text for a in _arguments(call)))
 
     def number(self, node: ast.expr) -> object:
         """The one number this is, or ``UNKNOWN``."""
@@ -563,8 +565,9 @@ class _Reader:
         return texts[0] if len(values) == 1 and texts else None
 
     def site(self, node: ast.AST, method: str, apps: Values, text: str | None, element: int | None,
-             shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False) -> None:
-        new = Site(method, apps, text, element, _place(node), shared, elements, window, plain)
+             shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False,
+             quoted: bool = False) -> None:
+        new = Site(method, apps, text, element, _place(node), shared, elements, window, plain, quoted=quoted)
         key = (id(node), method)
         self.sites[key] = _merged(self.sites.get(key), new)
 
@@ -955,7 +958,7 @@ def _merged(old: Site | None, new: Site) -> Site:
     text = new.text if old.text == new.text else None
     window = new.window if old.window == new.window else UNKNOWN
     return Site(new.method, old.apps | new.apps, text, new.element, new.place, new.shared,
-                old.elements | new.elements, window, old.plain and new.plain)
+                old.elements | new.elements, window, old.plain and new.plain, quoted=old.quoted and new.quoted)
 
 
 def _only_apps(values: Values) -> bool:

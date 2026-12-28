@@ -1,0 +1,245 @@
+Window 3, App: "Microsoft Edge"; computer.app("Microsoft Edge").read(window=3).
+Current window: unknown
+Reported input window: unknown
+Tree: full
+AX: collected; Image: not requested.
+37 窗口 (reports focus) 登录 - 个人 - Microsoft​ Edge, Secondary Actions: "Window.Close"
+	38 窗格 (reported disabled) Click: deferred
+	39 区域 登录 - Microsoft Edge
+		40 区域
+			41 区域
+				42 区域
+				43 文本 (read-only) 无标题 - 用户配置 1 - Microsoft​ Edge
+				44 区域
+					45 按钮 最小化 | 46 按钮 最大化
+					47 按钮 还原
+					48 按钮 关闭
+				49 区域
+					Description [elements 53, 268]: 工作区
+					50 区域
+					51 区域
+						52 区域
+							53 按钮 (leaf) 工作区按钮, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							54 按钮 默认窗口
+						Toolbar: 55 工具栏 (navigation landmark) 应用栏, Multiple selection: false, Selection required: false, Landmark: 导航
+							56 按钮 返回, Description: 按下以返回 (Alt+向左键)，或打开上下文菜单以查看历史记录
+							57 按钮 (reported disabled) 前进, Click: deferred, Description: 按下以向前 (Alt+向右键)，或打开上下文菜单以查看历史记录, Secondary Actions: "Invoke.Invoke"
+							58 按钮 刷新, Description: 刷新 (Ctrl+R)
+							59 按钮 主页, Description: "主页 "
+							60 container
+								61 按钮
+								62 按钮 (collapsed) Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									63 警报
+								64 图像 (collapsed) Copilot, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								65 按钮 (collapsed) 查看站点信息, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								66 编辑 (search landmark, text-input, collapsed) 地址和搜索栏, Landmark: 搜索, Value: chat.example/login, Shortcut: Ctrl+L, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									Help: 搜索或输入 Web 地址
+								67 区域
+									68 文本 (read-only) "" | 69 按钮 (collapsed) 在右侧打开左侧的链接, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand" | 70 图像 (collapsed) 搜索图标, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand" | 71 按钮 搜索或输入 Web 地址
+								72 文本 (read-only) ""
+								73 文本 (read-only) ""
+								74 按钮 (collapsed) Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									75 警报
+								76 container (clickable)
+									77 区域
+									78 文本 (read-only) ""
+								Elements [警报]: 79–85
+								86 按钮 (collapsed) Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									87 警报
+								Elements [警报]: 88–96
+								97 区域
+									98 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										99 警报 (reported disabled) Click: deferred
+									100 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										101 警报 (reported disabled) Click: deferred
+									102 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										103 警报 (reported disabled) Click: deferred
+									104 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										105 警报 (reported disabled) Click: deferred
+									106 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										107 警报 (reported disabled) Click: deferred
+									108 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										109 警报 (reported disabled) Click: deferred
+									110 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										111 警报 (reported disabled) Click: deferred
+									112 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										113 警报 (reported disabled) Click: deferred
+									114 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										115 警报 (reported disabled) Click: deferred
+									116 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										117 警报 (reported disabled) Click: deferred
+									118 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										119 警报 (reported disabled) Click: deferred
+									120 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										121 警报 (reported disabled) Click: deferred
+									122 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										123 警报 (reported disabled) Click: deferred
+									124 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										125 警报 (reported disabled) Click: deferred
+									126 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										127 警报 (reported disabled) Click: deferred
+									128 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										129 警报 (reported disabled) Click: deferred
+									130 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										131 警报 (reported disabled) Click: deferred
+									132 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										133 警报 (reported disabled) Click: deferred
+									134 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										135 警报 (reported disabled) Click: deferred
+									136 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										137 警报 (reported disabled) Click: deferred
+								138 区域
+									139 按钮 (collapsed) Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										140 警报
+									141 按钮 (collapsed) "应用程序可用。安装 ", Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									142 按钮 (collapsed) 详细了解 Microsoft Edge, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									143 按钮 进入阅读模式(F9)
+									144 按钮 (reported disabled, collapsed) Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+										145 警报 (reported disabled) Click: deferred
+									146 按钮 (collapsed) 更新此网站的自动配置文件切换首选项, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									147 按钮 (collapsed) 查看虚拟卡号, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									148 按钮 (collapsed) 立即购买，稍后支付, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									149 按钮 (collapsed) 保存地址？, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									150 按钮 (collapsed) 更多操作, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									151 区域
+										152 区域
+									153 按钮 (collapsed) 将此页面添加到收藏夹(Ctrl+D), Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								154 按钮 清除输入
+								155 文本 (read-only) ""
+							156 按钮 (reported disabled, leaf) 合成, Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							157 区域
+								158 按钮 (collapsed) 扩展, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								159 区域
+							160 区域
+								161 区域
+							162 按钮 分屏
+							163 按钮 (leaf) 控制你的音乐、视频等内容, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							164 区域
+								165 按钮 (leaf) 收藏夹, Description: "收藏夹 ", Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								166 按钮 (leaf) 历史记录, Description: "历史记录 ", Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								167 按钮 (collapsed) 下载, Description: "下载 ", Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								168 按钮 性能
+								169 按钮 Microsoft Edge 安全网络已连接
+								170 按钮 自定义 Edge
+							171 按钮 (leaf) 屏幕截图, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							172 按钮 阅读模式
+							173 按钮 (leaf) 发送反馈, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							174 按钮 (leaf) 应用, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							175 按钮 (collapsed) 登录，个人 个人资料。, Description: 个人, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							176 按钮 (leaf) 设置及更多(Alt+F)。有些事项需要注意。, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+						Toolbar: 177 工具栏 (navigation landmark) 收藏夹栏, Multiple selection: false, Selection required: false, Landmark: 导航
+							178 书签文件夹按钮 (reported disabled, collapsed) 未命名文件夹, Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							179 分隔符 分隔符
+							180 书签文件夹按钮 (reported disabled, collapsed) 未命名文件夹, Click: deferred, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							181 书签按钮 应用, Description: 显示应用
+							182 书签文件夹按钮 (collapsed) 管理的收藏夹, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							Toolbar: 183 工具栏 保存的选项卡组, Multiple selection: false, Selection required: false
+								184 按钮 (collapsed) 标签页组, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							185 分隔符 分隔符
+							186 书签按钮 导入收藏夹
+							187 分隔符 分隔符
+							188 按钮 (collapsed) 包含隐藏的收藏夹的菜单, Description: 隐藏的收藏项, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							189 书签文件夹按钮 (collapsed) 其他收藏夹, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							190 分隔符 分隔符
+							191 区域
+								192 文本 (read-only) 若要进行快速访问，请将你的网址收藏放在此收藏夹栏上。 | 193 链接 (read-only) 立即管理收藏夹, Value: ""
+						194 区域
+					195 区域
+					196 区域
+						197 区域
+							198 区域
+								199 container 信息栏容器
+								200 区域
+								201 区域
+									202 区域
+									203 区域
+										Region: 204 文档
+											205 区域
+										206 区域
+										207 区域
+										208 窗格 Chrome Legacy Window
+											Region: 209 文档 (value read-only, focusable, reports focus) 登录, Text read-only: "mixed", Document text: "登录\n用户名 \ntester\n密码 \n￼\n登录", Control value: http://chat.example/login
+												210 标题 (read-only, heading level 1) 登录
+													211 文本 (read-only)
+												Records (visual grouping) [container]:
+													212 Text read-only: "mixed", Value: "用户名 \ntester"
+														213 container Text read-only: "mixed", Value: "用户名 \ntester"
+															Field: 214 文本 (read-only) "用户名 ", Labels for: 215
+																215 编辑 (text-input) 用户名, Description: "用户名 ", Value: tester
+													216 Text read-only: "mixed", Value: "密码 \n￼"
+														217 container Text read-only: "mixed", Value: "密码 \n￼"
+															Field: 218 文本 (read-only) "密码 ", Labels for: 219
+																219 编辑 (text-input) 密码, Description: "密码 ", Protected: true, Value: <unavailable>
+												220 按钮 (read-only) 登录
+										Elements [区域]: 221–224
+									225 区域
+										Region: 226 文档
+											227 区域
+										228 区域
+										229 区域
+										Region: 230 文档
+											231 区域
+										Elements [区域]: 232–235
+									236 区域
+										237 区域
+											238 文本 (read-only) 在拆分屏幕中打开
+									Elements [区域]: 239–241
+								Navigation: 242 区域 (navigation landmark) 侧窗格, Landmark: 导航
+									243 区域
+										244 按钮
+										245 编辑 (read-only) Value: ""
+									Region: 246 文档
+										247 区域
+									248 区域
+							Navigation: 249 区域 (navigation landmark) 侧窗格, Landmark: 导航
+								250 区域
+						Navigation: 251 区域 (navigation landmark) 侧窗格, Landmark: 导航
+							Region: 252 文档
+								253 区域
+							254 区域
+					255 区域
+						257 区域 | 256 区域
+						259 区域 | 258 区域
+						260 区域
+					261 区域
+						262 区域
+						263 滑块 (replace-only) 侧面板大小调整控点(可拖动), Value: ""
+						264 区域
+					Navigation: 265 选项卡 (navigation landmark) 标签页栏, Multiple selection: false, Selection required: true, Landmark: 导航
+						266 按钮 (collapsed) 搜索标签页, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+						267 区域
+							268 按钮 (leaf) 工作区按钮, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							269 按钮 默认窗口
+						270 区域
+							271 按钮 标签页搜索
+						272 区域
+							Region: 273 选项卡 Multiple selection: true, Selection required: true
+								274 选项卡项目 (selected) 登录 - 内存使用量 - 19.1 MB, Description: chat.example, Secondary Actions: "SelectionItem.AddToSelection", "SelectionItem.RemoveFromSelection", 1 more actions (details: element 274)
+									275 按钮 (reported disabled) 对此标签页静音, Click: deferred, Secondary Actions: "Invoke.Invoke"
+									276 按钮 (collapsed) 协作者个人资料照片, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									277 按钮 (collapsed) 协作者个人资料照片, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									278 按钮 (collapsed) 协作者个人资料照片, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									279 按钮 (collapsed) 协作者个人资料照片, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+									280 按钮 关闭标签页, Description: 关闭标签页 (Ctrl+W), Shortcut: Ctrl+W
+								281 区域
+								282 区域
+									283 区域
+										284 区域
+									Elements [区域]: 285–290
+								291 区域
+							292 区域
+						293 按钮 新建标签页, Description: 新建标签页 (Ctrl+T), Shortcut: Ctrl+T
+						294 区域
+					Navigation: 295 选项卡 (navigation landmark) 标签页栏, Multiple selection: false, Selection required: true, Landmark: 导航
+						296 区域
+						297 区域
+						298 区域
+							299 区域
+								300 按钮 (collapsed) 搜索标签页, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								301 区域
+								302 按钮 固定窗格
+					Elements [区域]: 303–306
+			307 区域
+Text selection [209] (complete; 0/0 ranges): none
+Selected children of 265: 274
+Selected children of 273: 274

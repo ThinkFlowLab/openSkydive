@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-"""``always_ask``: repeated clicking that holds your mouse and keyboard is asked about even with confirmations off."""
+"""``always_ask``: a step that is asked about in Normal mode too, and what covers the later clicks of repeated clicking."""
 
 from openskydive_bridge.gate import Decision, Gate, OutOfScope
 from openskydive_bridge.scope import EveryApp, OneApp
@@ -115,7 +115,7 @@ async def test_a_pause_ends_the_agreement_even_one_already_resumed():
     from openskydive_bridge.arbiter import pause_button, resume_button
     from openskydive_bridge.authorizer import REPEAT_ENDED
 
-    authorizer, arbiter, questions = authorizer_for()
+    authorizer, arbiter, questions = authorizer_for(confirm=True)
     token = agreement()
     assert await authorizer("Click Next repeatedly", CLICK, always_ask=True, repeat=token) is None
     assert await authorizer("Click Next", CLICK, repeat=token) is None
@@ -239,7 +239,7 @@ async def test_a_probe_asks_nothing_and_notes_nothing():
 async def test_a_question_with_a_picture_shows_it_and_the_windows_text_and_the_assistants_words_apart():
     from openskydive_bridge.authorizer import valid_preview
 
-    authorizer, _, questions = authorizer_for()
+    authorizer, _, questions = authorizer_for(confirm=True)
     events = []
     shown_to = authorizer._run._emit  # noqa: SLF001
 
@@ -282,13 +282,13 @@ async def test_a_question_whose_text_the_scrub_would_lengthen_past_its_limits_is
     key = "ab12cd34"  # "[redacted]" is two characters longer
     scrub = Redactor((key,)).scrub
     for options in ({"screen_text": ["x" * 72 + key]}, {"target": "y" * 192 + key}):
-        authorizer, _, questions = authorizer_for()
+        authorizer, _, questions = authorizer_for(confirm=True)
         authorizer.scrub = scrub
         token = agreement()
         assert await authorizer("Click", CLICK, always_ask=True, repeat=token, preview=good, **options) == PICTURE_NOT_MADE
         assert questions == []
     # One character less and the scrubbed line is 80, the target 200: asked.
-    authorizer, _, questions = authorizer_for()
+    authorizer, _, questions = authorizer_for(confirm=True)
     authorizer.scrub = scrub
     assert await authorizer("Click", CLICK, always_ask=True, repeat=agreement(), preview=good,
                             screen_text=["x" * 70 + key], target="y" * 190 + key) is None

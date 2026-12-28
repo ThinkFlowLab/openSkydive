@@ -197,7 +197,8 @@ def test_quoted_attribute_values_do_not_set_click_flags() -> None:
 
 @pytest.mark.parametrize("mark", ["( )", "(*)"])
 def test_tab_name_can_start_with_item(mark: str) -> None:
-    shown = tree(f"1 {mark} tab Item Three")
+    selected = " (selected)" if mark == "(*)" else ""
+    shown = tree(f"1 {mark} tab{selected} Item Three")
     assert named(shown, "Three", "tab") is None
     assert named(shown, "Item Three", "tab").number == 1
 

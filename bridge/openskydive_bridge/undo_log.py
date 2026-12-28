@@ -28,12 +28,14 @@ KEEP_S = 600.0  # seconds that the texts stay after their request ended
 
 _PASSWORD_NAME = re.compile(
     r"pass(?:word|wd|code|phrase)|(?<![a-z])(?:pass|pwd|pin|cvv|cvc|otp)(?![a-z])"
-    r"|(?:security|verification|one[- ]time) code|验证码|驗證碼|安全码", re.IGNORECASE)
+    r"|(?:security|verification|authentication|confirmation|sms|one[- ]time) code|(?<![a-z0-9])2fa(?![a-z])"
+    r"|验证码|驗證碼|安全码|安全碼|校验码|校驗碼|确认码|確認碼|动态码|動態碼|口令", re.IGNORECASE)
 # A control for longer, maybe formatted text, whose formatting typing would not bring back.
 _AREA = re.compile(r"(?:text (?:entry )?area|document|文本区域?|文本输入区|文稿)(?!\w)", re.IGNORECASE)
 _NOT_TYPED = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # what the driver's type_text refuses (protocol/validation.py)
 # A field's text as the driver writes it on the field's line; one with line breaks may follow on lines of its own.
 _SHOWN = re.compile(r'\bValue: (?:("(?:[^"\\]|\\.)*")|([^"].*?))(?=, [A-Z][A-Za-z ]*: |$)')
+_CUT_TEXT = re.compile(r'\bValue: "(?:[^"\\]|\\.)*\\?$')  # one whose line was cut at MAX_LABEL: a text is no name of a field
 # The two notes that the driver writes of a field under a tree (its content/readable.rs), neither with the field's text.
 _NOTE = re.compile(r'[^,:]+: (?:Selected text: ""$|Secondary Actions: )')
 _WINDOW = re.compile(r'^Window \S+: ("(?:[^"\\]|\\.)*")', re.MULTILINE)
@@ -181,7 +183,12 @@ def _shown_text(line: str) -> str | None:
 
 def may_be_secret(words: Sequence[str]) -> bool:
     """Whether a field may hold a password, by the driver's mark or by its name. One nothing is known of may."""
-    return not words or any(_SECRET.search(each) or _names_a_password(_SHOWN.sub("", each)) for each in words)
+    return not words or any(_SECRET.search(each) or _names_a_password(_CUT_TEXT.sub("", _SHOWN.sub("", each))) for each in words)
+
+
+def speaks_of_a_password(text: str) -> bool:
+    """Whether a password is marked or named anywhere in a text: without one, no field in it needs a closer look."""
+    return bool(_SECRET.search(text)) or _names_a_password(text)
 
 
 def _names_a_password(name: str) -> bool:

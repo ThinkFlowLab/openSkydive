@@ -21,8 +21,8 @@ from .test_session import CLICK, NO_ASKING, READ, FakeAgent, Overlay, Scripted, 
 GLOBAL_CLICK = ("Open the folder", "computer.click(at=computer.point((640, 700)))")
 
 
-def overlay_with_bar(agent, **options):
-    overlay = Overlay(agent, confirm=NO_ASKING, **options)
+def overlay_with_bar(agent, confirm=NO_ASKING, **options):
+    overlay = Overlay(agent, confirm=confirm, **options)
     overlay.session._bar = True  # noqa: SLF001
     return overlay
 
@@ -104,7 +104,7 @@ async def test_a_click_of_agreed_repeated_clicking_does_not_ask_for_itself():
         assert await authorize("Click Next", code, repeat=token) is None
         return "Done"
 
-    overlay = overlay_with_bar(Scripted(run), keys_timeout=0.01)
+    overlay = overlay_with_bar(Scripted(run), confirm=True, keys_timeout=0.01)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=True)
@@ -136,11 +136,16 @@ def test_the_bridge_asks_for_the_bar_only_when_the_app_says_it_has_one(bar):
         while not kinds or kinds[-1] != "done":
             line = bridge.stdout.readline()
             assert line, "the bridge closed its output before finishing"
-            kinds.append(json.loads(line)["type"])
+            told = json.loads(line)
+            kinds.append(told["type"])
+            if told["type"] == "confirm":  # no model judges the steps of this bridge, so it asks
+                bridge.stdin.write(json.dumps({"dir": "command", "type": "answer", "task": "t1", "id": told["id"], "allow": True}) + "\n")
+                bridge.stdin.flush()
     finally:
         bridge.kill()
         bridge.stdin.close()
         bridge.stdout.close()
+    assert kinds.count("confirm") == 1
     assert ("pointer" in kinds) is (bar is not None)
 
 
