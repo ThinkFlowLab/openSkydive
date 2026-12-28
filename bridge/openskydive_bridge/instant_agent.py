@@ -39,6 +39,8 @@ from .page_wheel import PLACES, Seen, page_moved, picture_in
 from .run_log import RunLog
 
 
+# On Linux the driver goes on with the process that first had a name, also once it ended. Nothing was sent then.
+ENDED_APP = "The observed running application is no longer in the directory."
 # The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
 NOT_FOUND = frozenset({"missing", "incomplete"})
 
@@ -587,6 +589,7 @@ class InstantAgent:
                 outcome, failed_with = "error", _kind(_joined_text(execution.content))
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
+                await self._let_go_of_an_ended_app(execution.content)
                 return self._worker.told(_after_driver_error(step, execution.content))
 
             script_timings = _parse_script_timings(execution.content)
@@ -615,6 +618,10 @@ class InstantAgent:
                 abort_code=abort_code,
                 failed_with=failed_with,
             )
+
+    async def _let_go_of_an_ended_app(self, content: tuple[Mapping[str, Any], ...]) -> None:
+        if ENDED_APP in _joined_text(content):
+            await self._worker.clear()  # a new worker finds the app that has the name now
 
     async def close(self) -> None:
         await self._worker.clear()
