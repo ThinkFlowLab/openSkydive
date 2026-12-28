@@ -2,7 +2,8 @@
 
 import ctypes
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
@@ -31,19 +32,36 @@ def downloads() -> Path | None:
     return path if path != home and path.is_relative_to(home) and ".." not in path.parts else None
 
 
+@contextmanager
+def _parsed(path: Path, allowed: Callable[[], bool]) -> Iterator[ctypes.c_void_p | None]:
+    item = ctypes.c_void_p()
+    try:
+        if allowed() and ctypes.windll.shell32.SHParseDisplayName(str(path), None, ctypes.byref(item), 0, None) == 0:
+            yield item if item.value else None
+        else:
+            yield None
+    finally:
+        if item.value:
+            ctypes.windll.ole32.CoTaskMemFree(item)
+
+
 def select_item(path: Path, allowed: Callable[[], bool]) -> bool:
     shell = ctypes.windll.shell32
     ole = ctypes.windll.ole32
     if ole.CoInitializeEx(None, 2) not in (0, 1):
         return False
-    item = ctypes.c_void_p()
     try:
-        if not allowed():
-            return False
-        if shell.SHParseDisplayName(str(path), None, ctypes.byref(item), 0, None) != 0 or not item.value:
-            return False
-        return allowed() and shell.SHOpenFolderAndSelectItems(item, 0, None, 0) == 0
+        with _parsed(path, allowed) as item:
+            if item is None:
+                return False
+            with _parsed(path.parent, allowed) as folder:
+                if folder is None:
+                    return False
+                shell.ILFindLastID.restype = ctypes.c_void_p
+                child = shell.ILFindLastID(item)
+                if not child or not allowed():
+                    return False
+                children = (ctypes.c_void_p * 1)(child)
+                return shell.SHOpenFolderAndSelectItems(folder, 1, children, 0) == 0
     finally:
-        if item.value:
-            ole.CoTaskMemFree(item)
         ole.CoUninitialize()

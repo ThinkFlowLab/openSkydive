@@ -24,13 +24,14 @@ def explorer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
         return 0
 
     def parse(path, context, result, flags, attributes) -> int:
-        assert path == str(folder / "test, file.exe")
+        assert path in (str(folder), str(folder / "test, file.exe"))
         assert context is None and flags == 0 and attributes is None
-        ctypes.cast(result, ctypes.POINTER(ctypes.c_void_p))[0] = 0x1000004D2
+        ctypes.cast(result, ctypes.POINTER(ctypes.c_void_p))[0] = 0x1000004D1 if path == str(folder) else 0x1000004D2
         return 0
 
     api.shell32.SHGetKnownFolderPath.side_effect = locate
     api.shell32.SHParseDisplayName.side_effect = parse
+    api.shell32.ILFindLastID.return_value = 0x1000004D3
     api.shell32.SHOpenFolderAndSelectItems.return_value = 0
     monkeypatch.setattr(ctypes, "windll", api, raising=False)
     return api
@@ -42,10 +43,13 @@ def test_explorer_selects_the_exact_download(explorer: Mock, initialized: int) -
     show = download_revealer("win32")
     assert show is not None and show("downloads", lambda: True)
     item, count, children, flags = explorer.shell32.SHOpenFolderAndSelectItems.call_args.args
-    assert (item.value, count, children, flags) == (0x1000004D2, 0, None, 0)
+    assert (item.value, count, flags) == (0x1000004D1, 1, 0)
+    assert children[0] == 0x1000004D3
+    assert explorer.shell32.ILFindLastID.call_args.args[0].value == 0x1000004D2
+    assert explorer.shell32.ILFindLastID.restype is ctypes.c_void_p
     explorer.ole32.CoInitializeEx.assert_called_once_with(None, 2)
     explorer.ole32.CoUninitialize.assert_called_once_with()
-    assert explorer.ole32.CoTaskMemFree.call_count == 2
+    assert explorer.ole32.CoTaskMemFree.call_count == 3
 
 
 def test_failed_initialization_never_selects(explorer: Mock) -> None:
@@ -70,7 +74,7 @@ def test_explorer_refusal_is_not_success(explorer: Mock) -> None:
     explorer.shell32.SHOpenFolderAndSelectItems.return_value = -1
     show = download_revealer("win32")
     assert show is not None and not show("downloads", lambda: True)
-    assert explorer.ole32.CoTaskMemFree.call_count == 2
+    assert explorer.ole32.CoTaskMemFree.call_count == 3
 
 
 def test_interrupted_while_resolving_an_item(explorer: Mock) -> None:
@@ -104,3 +108,18 @@ def test_interrupted_while_initializing_explorer_never_parses_file(explorer: Moc
     explorer.shell32.SHParseDisplayName.assert_not_called()
     explorer.shell32.SHOpenFolderAndSelectItems.assert_not_called()
     explorer.ole32.CoUninitialize.assert_called_once_with()
+
+
+def test_unresolved_child_does_not_select(explorer: Mock) -> None:
+    explorer.shell32.ILFindLastID.return_value = None
+    show = download_revealer("win32")
+    assert show is not None and not show("downloads", lambda: True)
+    explorer.shell32.SHOpenFolderAndSelectItems.assert_not_called()
+    assert explorer.ole32.CoTaskMemFree.call_count == 3
+
+
+def test_interrupted_while_resolving_the_parent_does_not_select(explorer: Mock) -> None:
+    show = download_revealer("win32")
+    assert show is not None and not show("downloads", lambda: explorer.shell32.SHParseDisplayName.call_count < 2)
+    explorer.shell32.SHOpenFolderAndSelectItems.assert_not_called()
+    assert explorer.ole32.CoTaskMemFree.call_count == 3
