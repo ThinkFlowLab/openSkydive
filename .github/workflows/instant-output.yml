@@ -44,6 +44,7 @@ jobs:
       - run: python -m pip install --quiet -e ".[dev,live]"
       - run: python -m pytest -q -s tests/live_switch.py
       - run: python -m pytest -q -s tests/live_mac_theme.py
+      - run: python -m pytest -q -s tests/live_mac_playback.py
 
   folders:
     if: github.event_name == 'workflow_dispatch'
