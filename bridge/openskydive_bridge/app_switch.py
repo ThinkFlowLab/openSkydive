@@ -41,19 +41,24 @@ def _records(listing: str) -> Iterator[tuple[str, str]]:
             yield entry[1], block
 
 
+def _target(label: str, path: str, block: str) -> MacTarget | None:
+    bundle = foreground._value(foreground._ENTRY_ID.search(block))
+    pid = foreground._value(foreground._PID.search(block))
+    if not bundle or bundle == foreground.OWN_BUNDLE_ID or not pid or not int(pid):
+        return None
+    if not path.startswith("/") or not path.endswith(".app"):
+        return None
+    return MacTarget(label, int(pid), path, bundle)
+
+
 def named_mac(listing: str, name: str) -> MacTarget | None:
     found = None
     for label, block in _records(listing):
         path = foreground._value(foreground._ENTRY_PATH.search(block)) or ""
         if name.casefold() not in (label.casefold(), Path(path).stem.casefold()):
             continue
-        bundle = foreground._value(foreground._ENTRY_ID.search(block))
-        pid = foreground._value(foreground._PID.search(block))
-        if found or not bundle or bundle == foreground.OWN_BUNDLE_ID or not pid or not int(pid):
+        if found is not None or (found := _target(label, path, block)) is None:
             return None
-        if not path.startswith("/") or not path.endswith(".app"):
-            return None
-        found = MacTarget(label, int(pid), path, bundle)
     return found
 
 
@@ -87,3 +92,7 @@ def resolve(name: str) -> Switch | None:
         return allowed() and lookup(name) == target and activate(target, allowed)
 
     return show
+
+
+def for_platform(platform: str) -> Resolver | None:
+    return resolve if platform == "darwin" else None

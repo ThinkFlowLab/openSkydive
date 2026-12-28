@@ -1,3 +1,4 @@
+import subprocess
 from dataclasses import replace
 from unittest.mock import Mock
 
@@ -112,6 +113,9 @@ def test_action_observes_system_focus(monkeypatch) -> None:
         ["/usr/bin/lsappinfo", "list"], ["/usr/bin/lsappinfo", "list"], ["/usr/bin/open", "-a", NOTES.path],
     ]
     assert front.call_count == 2
+    for call in shell.call_args_list:
+        assert call.kwargs["check"] and call.kwargs["capture_output"] and call.kwargs["timeout"] == 1
+    assert shell.call_args_list[0].kwargs["text"]
 
 
 def test_withdrawal_during_focus_read_blocks_launch(monkeypatch) -> None:
@@ -129,3 +133,36 @@ def test_matching_front_needs_no_launch(monkeypatch) -> None:
     monkeypatch.setattr(app_switch.subprocess, "run", Mock(side_effect=AssertionError("launch")))
     show = app_switch.resolve("Notes")
     assert show is not None and show(lambda: True)
+
+
+@pytest.mark.parametrize("path", ["Notes.app", "/Applications/Notes", "/Applications/Sample.txt"])
+def test_launch_requires_an_absolute_bundle_path(path: str) -> None:
+    assert named_mac(LISTING.replace(NOTES.path, path), "Notes") is None
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux", "other"])
+def test_unsupported_desktops_have_no_mac_resolver(platform: str) -> None:
+    assert app_switch.for_platform(platform) is None
+    assert app_switch.for_platform("darwin") is app_switch.resolve
+
+
+@pytest.mark.asyncio
+async def test_an_unrelated_sentence_still_reaches_the_planner() -> None:
+    app = Told()
+    app.session.use_switch(Mock(side_effect=AssertionError("unnecessary app list")))
+    await app.says("tell me about Notes")
+    assert app.planner.queries
+
+
+@pytest.mark.parametrize("fault", [OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError])
+def test_unavailable_launch_services_returns_no_target(monkeypatch, fault) -> None:
+    error = fault("read", 1) if fault is subprocess.TimeoutExpired else fault(1, "read")
+    monkeypatch.setattr(app_switch.subprocess, "run", Mock(side_effect=error))
+    assert app_switch.resolve("Notes") is None
+
+
+def test_a_failed_activation_is_reported(monkeypatch) -> None:
+    monkeypatch.setattr(app_switch.foreground.MacForeground, "front", Mock(return_value=99))
+    monkeypatch.setattr(app_switch.subprocess, "run", Mock(side_effect=subprocess.CalledProcessError(1, "open")))
+    with pytest.raises(OSError):
+        app_switch.activate(NOTES, lambda: True)

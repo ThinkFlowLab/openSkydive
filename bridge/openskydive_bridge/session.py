@@ -581,7 +581,7 @@ class Session:
         await self._run_local(command, LocalAgent(deliver))
         return True
 
-    def use_switch(self, resolve: app_switch.Resolver) -> None:
+    def use_switch(self, resolve: app_switch.Resolver | None) -> None:
         if self._answers:
             self._switch = resolve
 
