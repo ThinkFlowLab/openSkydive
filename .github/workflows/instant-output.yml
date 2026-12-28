@@ -251,4 +251,5 @@ jobs:
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s --log-level=INFO bridge/tests/live_windows_switch.py
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_window_size.py
+      - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_tile.py
       - run: bridge\.venv\Scripts\python.exe -m pytest -q -s bridge/tests/live_windows_places.py
