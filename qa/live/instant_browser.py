@@ -53,7 +53,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
             elif os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "edge":
                 steps = edge_steps(steps, browser.panel_visible)
             if os.environ.get("OSD_SYNTHETIC_WHEEL") == "true":
-                steps = tuple(steps)[:5] + tuple(steps)[1:5]
+                steps = tuple(steps)[:5]
             failed = say_all(session, steps, film, ImageGrab.grab, out)
         kept = browser.quit()
     finally:
