@@ -1,8 +1,9 @@
 import asyncio
 import json
 import re
-import sys
 import os
+import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 from .agent_port import OnEvent
@@ -116,6 +117,18 @@ class AimedAgent(InstantAgent):
             return Message("done.controlChanged", name=self._control.name)
         return await self._still_in_front()
 
+    @staticmethod
+    async def _detail(look: Callable[[str], Awaitable[str]], seen: str, read_from: re.Match[str] | None) -> None:
+        if read_from is None:
+            return
+        label = re.search(r"(?m)^\s*(\d+) text .*OSDScrollMarkerParagraph", seen)
+        if label is None:
+            return
+        detail = await look(element_read_code(read_from[1], int(label[1])))
+        for line in detail.splitlines():
+            if "OSDScrollMarkerParagraph" in line or "Actions:" in line or "scroll" in line.casefold():
+                print("ScrollMarker", line[:330], file=sys.stderr)
+
     async def _match(self) -> tuple[str, Control | None, re.Match[str] | None, list[str]]:
         command, heard = self._lookup.aim
         seen = await self._look(self._lookup.code)
@@ -124,13 +137,7 @@ class AimedAgent(InstantAgent):
         else:
             read_from = _READ_FROM.search(seen)
         if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
-            for row in seen.splitlines():
-                if "OSDScrollMarkerParagraph" in row and read_from and (label := re.match(r"\s*(\d+) text ", row)):
-                    detail = await self._look(element_read_code(read_from[1], int(label[1])))
-                    for line in detail.splitlines():
-                        if "OSDScrollMarkerParagraph" in line or "Actions:" in line or "scroll" in line.casefold():
-                            print("ScrollMarker", line[:330], file=sys.stderr)
-                    break
+            await self._detail(self._look, seen, read_from)
         found = command.locate(seen, heard)
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words
