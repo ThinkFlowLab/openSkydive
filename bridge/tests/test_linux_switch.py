@@ -195,3 +195,17 @@ def test_stop_while_awaiting_focus_ends_the_wait(desktop: Desktop, activate: Moc
     activate.side_effect = None
     show = resolve("thunar")
     assert show and not show(lambda: not activate.called)
+
+
+def test_focus_arriving_after_an_interruption_cannot_confirm_the_switch(desktop: Desktop, activate: Mock) -> None:
+    show = resolve("thunar")
+    assert show
+
+    def stop_then_resume() -> bool:
+        if desktop.active == 20:
+            return True
+        desktop.active = 20
+        return False
+
+    assert not show(stop_then_resume)
+    activate.assert_not_called()
