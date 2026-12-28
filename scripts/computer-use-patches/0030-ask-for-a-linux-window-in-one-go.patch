@@ -30,8 +30,7 @@ Default behaviour changed: no. The same content is returned, sooner. Nothing is 
   0.5 s later than before, still within the 5 s of a read.
 Systems: Linux only (Python); applied on all three.
 Not covered: large Qt and GTK 3 applications (a small test window was measured); other versions of Qt.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit reads a Linux window without waiting for each reply.
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/accessibility_bus.py b/os_adapter/linux/src/computer_use_linux/objects/accessibility_bus.py

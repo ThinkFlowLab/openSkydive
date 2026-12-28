@@ -8,18 +8,19 @@ What: `App.click` takes the place of the click by position, as `app.click(p)` an
   `Computer.click` stays as it was: its place is `at` or `target`, which do different things, so it must be named.
 Default behaviour changed: only for calls that failed before. Every call that worked sends the same request.
 Systems: Python only, on all three.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0052)
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the lines above the method differ there, so they are
-  left out of the hunk)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0052)
 Upstream: TODO
 Remove when: the pinned commits take the place by position.
 Test: tests/unit_tests/test_app_click_place.py (in this patch).
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 21b6547..834e6ac 100644
+index 99f2258..f129c9e 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -1037,6 +1037,10 @@ class App:
+@@ -1079,9 +1079,13 @@ class App:
+ 
+     @_on_bound_app
+     @synchronous
 -    def click(self, options=None, *, at, window=None, force_pointer=False):
 -        """Click an image location or retained element; force_pointer requires an image location."""
 +    def click(self, *given, at=None, options=None, window=None, force_pointer=False):
@@ -60,10 +61,21 @@ index 521a149..c32538a 100644
      if options is None:
          options = ClickOption()
 diff --git a/tests/regression/background/test_background_interface_parity.py b/tests/regression/background/test_background_interface_parity.py
-index 840f80c..902406b 100644
+index 840f80c..459cfb1 100644
 --- a/tests/regression/background/test_background_interface_parity.py
 +++ b/tests/regression/background/test_background_interface_parity.py
-@@ -68,6 +68,9 @@ def test_sync_handle_methods_and_defaults_match_declarations(stub, name):
+@@ -43,6 +43,10 @@ def test_public_sdk_declarations_and_exports(stub):
+             assert getattr(sdk, name) == eval(ast.unparse(item.value), scope), name
+ 
+ 
++# Options for a host that skips the driver's waits. The declarations that code is written against leave them out.
++HOST_OPTIONS = {"settle", "observe"}
++
++
+ @pytest.mark.parametrize("name", ("Computer", "App", "Element", "Target", "Observation", "TouchGesture"))
+ def test_sync_handle_methods_and_defaults_match_declarations(stub, name):
+     cls = getattr(sdk, name)
+@@ -68,14 +72,26 @@ def test_sync_handle_methods_and_defaults_match_declarations(stub, name):
          # Computer.app implements its public overloads with a single dispatch signature.
          if name == "Computer" and item.name == "app":
              expected = "(self, selector=None, *, window_title=None, app_class=None)"
@@ -73,15 +85,36 @@ index 840f80c..902406b 100644
          else:
              args = deepcopy(item.args)
              for parameter in ast.walk(args):
+                 if isinstance(parameter, ast.arg):
+                     parameter.annotation = None
++            named = sorted(zip(args.kwonlyargs, args.kw_defaults), key=lambda pair: pair[0].arg)
++            args.kwonlyargs, args.kw_defaults = [arg for arg, _ in named], [default for _, default in named]
+             expected = f"({ast.unparse(args)})"
+         sig = inspect.signature(method)
+-        arguments = [parameter.replace(annotation=inspect.Parameter.empty) for parameter in sig.parameters.values()]
++        arguments = [
++            parameter.replace(annotation=inspect.Parameter.empty)
++            for parameter in sig.parameters.values()
++            if parameter.name not in HOST_OPTIONS
++        ]
++        if not (name, item.name) in {("Computer", "app"), ("App", "click")}:
++            # The order of keyword-only parameters means nothing to a caller.
++            arguments.sort(key=lambda parameter: (parameter.kind, parameter.name if parameter.kind == parameter.KEYWORD_ONLY else ""))
+         assert str(sig.replace(parameters=arguments, return_annotation=inspect.Signature.empty)) == expected, (
+             name,
+             item.name,
 diff --git a/tests/regression/desktop/test_background_public_contract.py b/tests/regression/desktop/test_background_public_contract.py
-index 74c4dfc..7a744b2 100644
+index 74c4dfc..05f21d3 100644
 --- a/tests/regression/desktop/test_background_public_contract.py
 +++ b/tests/regression/desktop/test_background_public_contract.py
-@@ -1675,7 +1675,7 @@ def test_background_selection_has_no_agent_arguments():
+@@ -1674,8 +1674,9 @@ def test_background_gate_verifies_the_attachment_and_preserves_the_existing_canv
+ def test_background_selection_has_no_agent_arguments():
      expected = {
          Computer: "(*, allow_global_input=True, app_provider=None)",
-         App.read: "(self, *, view='tree', full=False, menu_path=None, allow_foreground=False, window=None, visual='never')",
+-        App.read: "(self, *, view='tree', full=False, menu_path=None, allow_foreground=False, window=None, visual='never')",
 -        App.click: "(self, options=None, *, at, window=None, force_pointer=False)",
++        App.read: "(self, *, view='tree', full=False, menu_path=None, allow_foreground=False, window=None, "
++        "settle='default', until_text=None, timeout_ms=5000, visual='never')",
 +        App.click: "(self, *given, at=None, options=None, window=None, force_pointer=False)",
          App.paste: "(self, text, *, window=None)",
          Element.paste: "(self, text)",

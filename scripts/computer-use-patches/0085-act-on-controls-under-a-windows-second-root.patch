@@ -6,8 +6,7 @@ What: on Linux, a click by number on a LibreOffice toolbar button (Bold, Italic)
   control outside a requested ancestor.
 Default behaviour changed: yes, on Linux, only for controls that were always refused.
 Systems: Linux only.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit accepts such controls upstream.
 Test: tests/regression/test_linux_split_window_scope.py

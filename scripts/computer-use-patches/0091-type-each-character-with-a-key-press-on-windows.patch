@@ -10,8 +10,7 @@ Default behaviour changed: yes. A page gets a keydown and a keyup (key "Unidenti
  Standard Windows, Windows Forms and WPF fields took the same text as before, with no extra characters.
  Ten characters take about 4 to 12 ms instead of 1 to 3 ms to send.
 Systems: Windows only (C#).
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it has no window-directed keyboard on Windows)
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit sends a key press with each character.
 Test: tests/native/windows/WindowKeyboardTests.cs (CharactersComeWithAKey)

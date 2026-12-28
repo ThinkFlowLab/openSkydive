@@ -19,8 +19,7 @@ What: on Linux, every read gave the cells of a LibreOffice Calc sheet new elemen
 Default behaviour changed: yes, on Linux. Such numbers stay valid, for a click also after a pause, and an unchanged cell
   is not sent again.
 Systems: Linux only.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Needs: 0030 and 0032.
 Remove when: the pinned commit keeps these numbers upstream.

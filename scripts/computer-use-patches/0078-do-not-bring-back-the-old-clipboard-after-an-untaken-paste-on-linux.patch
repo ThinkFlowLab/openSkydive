@@ -12,8 +12,7 @@ Not covered: a clipboard manager that puts its last text back into an empty clip
   the X server while the paste keys are released: the earlier copy is put back then.
 Systems: Linux.
 Needs: 0041.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commits do not put the old clipboard back after a paste that was not taken.
 Test: tests/regression/test_linux_paste_not_taken.py (six of its tests fail without the patch).

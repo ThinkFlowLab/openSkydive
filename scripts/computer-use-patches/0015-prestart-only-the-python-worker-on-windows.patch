@@ -14,8 +14,7 @@ Default behaviour changed: no, unless the host sets COMPUTER_USE_PRESTART_WORKER
   Windows). With it on, one idle Python worker stays between tasks. A driver with patch 0008 only ignores "worker".
   On Windows the value 1 now starts the Python worker only. On macOS and Linux the value 1 does what it did.
 Systems: the MCP session (interface_adapter/mcp), on all three. The bridge uses "worker" on Windows only.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0009)
 Upstream: TODO (with patch 0008, whose prestart() it extends)
 Remove when: the pinned commit prestarts a worker after reset upstream without its native driver on Windows.
 Test: tests/unit_tests/test_prestart_python_worker.py; test_execution_session.py still covers patch 0008's prestart, now
