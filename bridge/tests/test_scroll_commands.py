@@ -183,7 +183,7 @@ async def test_only_a_turn_that_was_surely_not_sent_is_made_again_and_only_once(
     end = await said.say("scroll down")
     assert (len(browser.scrolled), browser.lists, end.type, len(said.planner.queries)) == (turns, turns, ended, asked)
     if ended == "failed":
-        assert end.fields["reason"] == "openSkydive could not finish this command: Scroll down."
+        assert end.fields["reason"] == "This command may or may not have run: Scroll down."
     await said.session.close()
 
 

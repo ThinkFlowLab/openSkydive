@@ -1,0 +1,365 @@
+What: Windows keeps the events of one SendInput call together, but only while no program has a low-level keyboard hook, as key
+  remappers and some input methods have. With one, another key can come between while they go out, in our test a millisecond:
+  x during Ctrl+S arrives as Ctrl+X. The driver then said that the shortcut was sent. Windows does not tell beforehand
+  whether a hook is there. The driver now marks its own events and looks at the order by raw input, for this one batch. If
+  another key came between, the receipt says so with execution_unknown, and nothing is sent again.
+  A key that goes down while the watch begins stops the shortcut, as a key held before does.
+  It counts events. It keeps no key and no time. It asks for the keyboard only: a mouse click in between is not seen. Where raw input is not offered, the batch is sent as before.
+Default behaviour changed: yes. A shortcut for a window in front can end as unknown, or be refused for a late key. Its events have extra information.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patch 0095)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (no Windows directed keyboard)
+Upstream: TODO
+Remove when: the driver says itself when another key came between the events of a batch.
+Test: AnotherKeyBetween in ForegroundChordTests (dotnet run --project tests/native/windows/IntentTests.csproj), and
+  bridge/tests/live_key_between.py on a desktop.
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+index 32a83ab..bfd44d0 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+@@ -69,6 +69,9 @@ namespace ComputerUse.Windows
+             return windowClass.StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal) || windowClass == "MozillaWindowClass";
+         }
+ 
++        internal const string KeyBetween = "another key came between the keys of this shortcut, because another program watches the keyboard. " +
++            "The window may have taken it as a shortcut. Read the window before going on, and do not repeat the shortcut on your own";
++
+         internal const string NotApproved = "a shortcut for the window in front needs the user's approval; " +
+             "send it as one literal press_key alone, so that the user can be asked. No command ran";
+ 
+@@ -140,15 +143,45 @@ namespace ComputerUse.Windows
+         }
+     }
+ 
++    // Windows keeps one batch together only while no program has a low-level keyboard hook, and does not tell whether one has. So the
++    // order is looked at afterwards. This counts events. It keeps no key and no time.
++    internal sealed class KeyBatchOrder
++    {
++        internal const uint Mark = 0x4F534B59; // in the driver's own events, as their extra information
++        readonly int own;
++        int seen;
++        internal KeyBatchOrder(int own) { this.own = own; }
++        internal bool Broken { get; private set; }
++        internal bool Complete { get { return seen >= own; } }
++
++        internal void Add(bool mine)
++        {
++            if (mine) seen++;
++            else if (seen > 0 && !Complete) Broken = true;
++        }
++    }
++
++    internal interface IKeyBatchWatch : IDisposable
++    {
++        bool CameBetween();
++    }
++
+     // Desktop input for one window. The last look is at the call itself: the user can switch windows at any time.
+     internal sealed class ForegroundChordInput : INativeGlobalKeyboardAuthority
+     {
+         readonly INativeGlobalKeyboardAuthority desktop;
+         readonly Action ready;
+         readonly Func<bool> inFront;
++        readonly Func<int, IKeyBatchWatch> watch;
++        readonly bool everyKey; // an approved shortcut is sent with no key held at all
++        readonly HashSet<int> known = new HashSet<int>();
++        internal bool CameBetween { get; private set; }
+ 
+-        internal ForegroundChordInput(INativeGlobalKeyboardAuthority desktop, Action ready, Func<bool> inFront)
++        internal ForegroundChordInput(INativeGlobalKeyboardAuthority desktop, Action ready, Func<bool> inFront, bool everyKey,
++                                      Func<int, IKeyBatchWatch> watch)
+         {
++            this.watch = watch;
++            this.everyKey = everyKey;
+             this.desktop = desktop;
+             this.ready = ready;
+             this.inFront = inFront;
+@@ -162,12 +195,31 @@ namespace ComputerUse.Windows
+                 throw new Failure("input_unavailable", "another window came to the front; the key was not sent");
+         }
+ 
+-        public bool Held(int code) { return desktop.Held(code); }
++        public bool Held(int code)
++        {
++            bool down = desktop.Held(code);
++            if (down) known.Add(code);
++            return down;
++        }
++
++        // The batch was made for the keys that were held then. One that went down since would change the chord.
++        bool PressedSince()
++        {
++            var codes = everyKey ? Enumerable.Range(8, 247) : new[] { 16, 17, 18, 91, 92 };
++            return codes.Any(code => desktop.Held(code) && !known.Contains(code));
++        }
+ 
+         // A release always goes out. It ends a press that was accepted.
+         public int Send(NativeKeyEvent[] events)
+         {
+-            return events.All(e => e.Up) || inFront() ? desktop.Send(events) : 0;
++            if (events.All(e => e.Up)) return desktop.Send(events);
++            using (var order = watch(events.Length))
++            {
++                if (PressedSince() || !inFront()) return 0;
++                int sent = desktop.Send(events);
++                CameBetween = order != null && sent == events.Length && order.CameBetween();
++                return sent;
++            }
+         }
+     }
+ }
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeKeyBatchWatch.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeKeyBatchWatch.cs
+new file mode 100644
+index 0000000..4baab16
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeKeyBatchWatch.cs
+@@ -0,0 +1,115 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.ComponentModel;
++using System.Runtime.InteropServices;
++using System.Threading;
++using System.Windows.Forms;
++
++namespace ComputerUse.Windows
++{
++    // Sees the order of the system's key events by raw input, for one batch. A keyboard hook would see it too, and would itself let
++    // other keys into the batch. Null when Windows does not offer it: the batch is then sent unwatched, as it is without this.
++    internal sealed class NativeKeyBatchWatch : NativeWindow, IKeyBatchWatch
++    {
++        const int RawInput = 0xff, WithinMs = 50;
++        const uint AlsoBehind = 0x100, Remove = 1, ReadInput = 0x10000003;
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Device
++        {
++            internal ushort Page, Usage;
++            internal uint Flags;
++            internal IntPtr Window;
++        }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Header
++        {
++            internal uint Type, Size;
++            internal IntPtr Device, Parameter;
++        }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Key
++        {
++            internal Header Header;
++            internal ushort Make, Flags, Reserved, Code;
++            internal uint Message, Extra;
++        }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Queued
++        {
++            internal IntPtr Window;
++            internal uint Message;
++            internal IntPtr First, Second;
++            internal uint Time;
++            internal int X, Y;
++            internal uint Private;
++        }
++
++        [DllImport("user32.dll", SetLastError = true)]
++        static extern bool RegisterRawInputDevices(Device[] devices, uint count, uint size);
++        [DllImport("user32.dll", SetLastError = true)]
++        static extern uint GetRawInputData(IntPtr input, uint command, out Key data, ref uint size, uint header);
++        [DllImport("user32.dll", EntryPoint = "PeekMessageW")]
++        static extern bool PeekMessage(out Queued message, IntPtr window, uint first, uint last, uint remove);
++
++        readonly KeyBatchOrder order;
++
++        NativeKeyBatchWatch(int events)
++        {
++            order = new KeyBatchOrder(events);
++            CreateHandle(new CreateParams { Caption = "Computer Use key order", Parent = new IntPtr(-3) });
++            if (!Register(AlsoBehind, Handle))
++            {
++                int error = Marshal.GetLastWin32Error();
++                DestroyHandle();
++                throw new Win32Exception(error);
++            }
++        }
++
++        internal static IKeyBatchWatch Start(int events)
++        {
++            try { return new NativeKeyBatchWatch(events); }
++            catch (Win32Exception) { return null; }
++        }
++
++        static bool Register(uint flags, IntPtr window)
++        {
++            var keyboard = new[] { new Device { Page = 1, Usage = 6, Flags = flags, Window = window } };
++            return RegisterRawInputDevices(keyboard, 1, (uint)Marshal.SizeOf(typeof(Device)));
++        }
++
++        // The events arrive a moment after they were sent.
++        public bool CameBetween()
++        {
++            double until = Wire.Now + WithinMs;
++            do
++            {
++                Queued message;
++                while (PeekMessage(out message, Handle, RawInput, RawInput, 1)) Take(message);
++                if (order.Complete) break;
++                Thread.Sleep(1);
++            } while (Wire.Now < until);
++            return order.Broken;
++        }
++
++        void Take(Queued queued)
++        {
++            Key key;
++            uint size = (uint)Marshal.SizeOf(typeof(Key));
++            uint read = GetRawInputData(queued.Second, ReadInput, out key, ref size, (uint)Marshal.SizeOf(typeof(Header)));
++            if (read != 0 && read != UInt32.MaxValue && key.Header.Type == 1) order.Add(key.Extra == KeyBatchOrder.Mark);
++            var message = Message.Create(queued.Window, (int)queued.Message, queued.First, queued.Second);
++            DefWndProc(ref message);
++        }
++
++        public void Dispose()
++        {
++            Register(Remove, IntPtr.Zero);
++            DestroyHandle();
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Control/NativeDesktopKeyboard.cs b/os_adapter/windows/Sources/Control/NativeDesktopKeyboard.cs
+index 7409852..cb94355 100644
+--- a/os_adapter/windows/Sources/Control/NativeDesktopKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/NativeDesktopKeyboard.cs
+@@ -78,7 +78,11 @@ namespace ComputerUse.Windows
+ 
+         public int Send(NativeKeyEvent[] events)
+         {
+-            var inputs = events.Select(e => Native.Key(e.Code, e.Up, e.Unicode, e.Extended)).ToArray();
++            var inputs = events.Select(e => {
++                var input = Native.Key(e.Code, e.Up, e.Unicode, e.Extended);
++                input.Data.Keyboard.Extra = new UIntPtr(KeyBatchOrder.Mark);
++                return input;
++            }).ToArray();
+             return (int)Native.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Native.INPUT)), globalInputAllowed);
+         }
+ 
+diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+index 611f804..e6e885e 100644
+--- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+@@ -371,6 +371,12 @@ namespace ComputerUse.Windows
+                     operation.CheckOwnership();
+                     front.RequireGlobalInput();
+                 });
++                var watched = front as ForegroundChordInput;
++                if (watched != null && watched.CameBetween)
++                {
++                    result["dispatch"] = "unknown";
++                    throw new Failure("execution_unknown", ForegroundChord.KeyBetween);
++                }
+                 result["detail"] = "Sent the key sequence to the original window, which is in front. Read the window to verify its effect.";
+             }
+             catch (Exception error)
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index b922884..2e7c89e 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -764,7 +764,8 @@ namespace ComputerUse.Windows
+                                  !NativeInputAccess.KnownNotHigher(root.Handle)))
+                     throw new Failure("input_unavailable", ForegroundChord.NotThere);
+                 var desktop = new NativeDesktopKeyboard(request.GlobalInputAllowed);
+-                return new ForegroundChordInput(desktop, () => { desktop.RequireIdle(null, request); root.Validate(); }, inFront);
++                return new ForegroundChordInput(desktop, () => { desktop.RequireIdle(null, request); root.Validate(); }, inFront, approved,
++                                                NativeKeyBatchWatch.Start);
+             }
+ 
+             public int KeyData(ushort code)
+diff --git a/tests/native/windows/ForegroundChordTests.cs b/tests/native/windows/ForegroundChordTests.cs
+index 7db7b49..6656c5d 100644
+--- a/tests/native/windows/ForegroundChordTests.cs
++++ b/tests/native/windows/ForegroundChordTests.cs
+@@ -36,6 +36,7 @@ namespace ComputerUse.Windows
+             MenuCommands();
+             NothingToAnotherWindow();
+             PartOfTheChord();
++            AnotherKeyBetween();
+             WindowsAppInFront();
+             WindowsAppKeepsItsMessages();
+             WindowsAppLosesTheFront();
+@@ -217,6 +218,59 @@ namespace ComputerUse.Windows
+             Check(Equals(result["retryReason"], null) && Equals(result["cleanup"], "complete"), "never sent twice");
+         }
+ 
++        sealed class Order : IKeyBatchWatch
++        {
++            internal bool Between, Ended;
++            public bool CameBetween() { return Between; }
++            public void Dispose() { Ended = true; }
++        }
++
++        IKeyBatchWatch order;
++        int pressedMeanwhile;
++        readonly List<int> watched = new List<int>();
++
++        // Another program watches the keyboard, and a key of the person came into the batch.
++        static void AnotherKeyBetween()
++        {
++            foreach (string approval in new[] { null, "17:33" })
++            {
++                var seen = new Order { Between = true };
++                var window = new ForegroundChordTests { order = seen, approvedWindow = approval };
++                var result = window.Press("ctrl+Tab");
++                window.Expect(result, "unknown", "execution_unknown", 0, "transport");
++                Check(window.sent.Count == 1 && window.messages.Count == 0 && window.watched.SequenceEqual(new[] { 4 }) && seen.Ended &&
++                      Equals(result["detail"], ForegroundChord.KeyBetween), "sent once, and told that a key came between");
++            }
++            var whole = new Order();
++            var fine = new ForegroundChordTests { order = whole };
++            fine.Expect(fine.Press("ctrl+Tab"), "dispatched", null, 4, null);
++            Check(whole.Ended, "the watch ends with the batch");
++            var gone = new Order { Between = true };
++            var behind = new ForegroundChordTests { order = gone, looksInFront = 1 };
++            behind.Expect(behind.Press("ctrl+Tab"), "notDispatched", "input_unavailable", 0, "unavailable");
++            Check(gone.Ended && behind.sent.Count == 0, "nothing sent, nothing said of other keys");
++
++            // A key that went down after the first look, while the watch began. A letter does not change a chord that needs no approval.
++            foreach (var late in new[] { new ForegroundChordTests { pressedMeanwhile = 16 }, new ForegroundChordTests { pressedMeanwhile = 18 },
++                                         new ForegroundChordTests { pressedMeanwhile = 16, approvedWindow = "17:33" },
++                                         new ForegroundChordTests { pressedMeanwhile = 88, approvedWindow = "17:33" } })
++            {
++                late.Expect(late.Press("ctrl+Tab"), "notDispatched", "input_unavailable", 0, "unavailable");
++                Check(late.sent.Count == 0 && late.messages.Count == 0, "a key pressed meanwhile stops the batch");
++            }
++            var letter = new ForegroundChordTests { pressedMeanwhile = 88 };
++            letter.Expect(letter.Press("ctrl+Tab"), "dispatched", null, 4, null);
++
++            // m: an event of the driver, k: another one.
++            foreach (var row in new Dictionary<string, bool> {
++                { "mmmm", false }, { "kmmmm", false }, { "kkmmmmkk", false }, { "mkmmm", true }, { "mmmkm", true }, { "kmmkkmm", true }, { "", false }, { "kk", false } })
++            {
++                var batch = new KeyBatchOrder(4);
++                foreach (char each in row.Key) batch.Add(each == 'm');
++                Check(batch.Broken == row.Value && batch.Complete == (row.Key.Count(each => each == 'm') == 4), "the order " + row.Key);
++            }
++        }
++
+         // Calculator, Settings and other Windows apps answer the messages of a key and do nothing with them.
+         static void WindowsAppInFront()
+         {
+@@ -313,7 +367,11 @@ namespace ComputerUse.Windows
+         public INativeGlobalKeyboardAuthority ForegroundInput(Request request, bool approved)
+         {
+             if (!browserInFront || ordinary && !approved) throw new Failure("input_unavailable", ForegroundChord.Refused);
+-            return new ForegroundChordInput(this, () => { }, () => looks++ < looksInFront);
++            return new ForegroundChordInput(this, () => { }, () => looks++ < looksInFront, approved, count => {
++                watched.Add(count);
++                if (pressedMeanwhile != 0) held.Add(pressedMeanwhile);
++                return order;
++            });
+         }
+ 
+         public bool OnlyRealKeys { get { return windowsApp && browserInFront; } }

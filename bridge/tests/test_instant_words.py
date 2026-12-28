@@ -5,6 +5,7 @@ import json
 import logging
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,8 +13,8 @@ import pytest
 from openskydive_bridge import authorizer, driver_patches, session as session_mod
 from openskydive_bridge.commands import ALL
 from openskydive_bridge.commands.shortcut import chord_of, shown_keys
-from openskydive_bridge.instant import Target, plan
-from openskydive_bridge.instant_agent import InstantAgent
+from openskydive_bridge.instant import MARKER_PRESSED, Target, plan
+from openskydive_bridge.instant_agent import InstantAgent, _failure
 from openskydive_bridge.messages import Message
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.runs_commands import Apps
@@ -25,6 +26,7 @@ KEY = "sk-" + "a1" * 12
 RAW = f"ComputerUseError: key_press failed in window 4242\nwith {KEY}\nEffect: possible"
 NOT_FINISHED = {"next tab": "openSkydive could not finish this command: Switch to next tab.",
                 "下一个标签页": "openSkydive 未能完成此命令：切换到下一个标签页。"}
+UNSURE = {"next tab": "This command may or may not have run: Switch to next tab.", "下一个标签页": "此命令可能已执行，也可能没有：切换到下一个标签页。"}
 
 
 @pytest.fixture(autouse=True)
@@ -64,20 +66,30 @@ async def ended(desktop: FakeDesktop, text: str, mode: str, kind: str) -> Event:
 
 
 @pytest.mark.parametrize("words", NOT_FINISHED)
-@pytest.mark.parametrize("desktop, detail, in_log", (
-    (lambda: FakeDesktop(is_error=True, error_text=RAW), "after.mayHaveChanged", True),
-    (lambda: FakeDesktop(is_error=True, error_text=""), "after.mayHaveChanged", False),
-    (lambda: DeadDriver(RuntimeError(RAW)), "after.mayHaveChanged", True),
-    (lambda: NoDriver(RAW), "after.nothingChanged", True),
+@pytest.mark.parametrize("desktop, said, detail, in_log", (
+    (lambda: FakeDesktop(is_error=True, error_text=RAW), UNSURE, "after.mayHaveChanged", True),
+    (lambda: FakeDesktop(is_error=True, error_text=""), UNSURE, "after.mayHaveChanged", False),
+    (lambda: DeadDriver(RuntimeError(RAW)), NOT_FINISHED, "after.mayHaveChanged", True),
+    (lambda: NoDriver(RAW), NOT_FINISHED, "after.nothingChanged", True),
 ), ids=("it says no", "it says nothing", "it is gone", "it does not start"))
-async def test_a_failed_command_says_which_one_was_not_finished_and_the_log_has_the_drivers_words(desktop, detail, in_log, words, caplog):
+async def test_a_failed_command_says_which_one_was_not_finished_and_the_log_has_the_drivers_words(desktop, said, detail, in_log, words, caplog):
     with caplog.at_level(logging.WARNING):
         failed = await ended(desktop(), words, "act", "failed")
     reason = failed.fields["reason"]
-    assert reason == NOT_FINISHED[words]
-    assert reason.say == {"code": "failed.instantFailed", "values": {"title": {"code": "step.nextTab", "values": {}}}}
+    assert reason == said[words]
+    assert reason.say == {"code": "failed.instantUnsure" if said == UNSURE else "failed.instantFailed", "values": {"title": {"code": "step.nextTab", "values": {}}}}
     assert failed.fields["detail"].code == detail
     assert ("window 4242" in caplog.text) is in_log and KEY not in caplog.text
+
+
+@pytest.mark.parametrize("words, code, said", (
+    ("Effect: none", "computer.app('A').press_key('x')", NOT_FINISHED), ("Effect: possible", "computer.app('A').press_key('x')", UNSURE), ("", "computer.app('A').press_key('x')", UNSURE),
+    (f"{MARKER_PRESSED}\nEffect: none", f"print('{MARKER_PRESSED}')", UNSURE),  # the key went out, and a later call did nothing
+))
+def test_only_a_command_that_surely_did_nothing_is_called_unfinished(words, code, said):
+    """Else the person says it again, and it runs twice."""
+    step = replace(plan("next tab", target=Target("Google Chrome", window=101, title="Docs"), scope=EveryApp(), platform="darwin"), code=code)
+    assert str(_failure(step, ({"type": "text", "text": f"another key came between\n{words}"},))) == said["next tab"]
 
 
 async def test_what_the_driver_needs_from_the_person_is_still_said():
@@ -185,7 +197,6 @@ async def test_words_of_the_driver_that_read_like_a_providers_choose_no_sentence
     assert failed.fields["reason"] == NOT_FINISHED["next tab"]
 
 
-UNSURE = {"next tab": "This command may or may not have run: Switch to next tab.", "下一个标签页": "此命令可能已执行，也可能没有：切换到下一个标签页。"}
 
 
 @pytest.mark.parametrize("words", UNSURE)

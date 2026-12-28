@@ -140,9 +140,10 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
     log_words("An instant command failed", " ".join(lines))
     if step.turn is not None:
         return WindowNotFound("unseen")  # a look sends nothing
-    if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
+    unsent = NOTHING_SENT in lines and MARKER_PRESSED not in lines
+    if MARKER_PRESSED in step.code and unsent:
         return WindowNotFound("refused")
-    return AgentFailed(step.failed_summary)
+    return AgentFailed(step.failed_summary if unsent else _unsure(step))  # after the first a person says it again
 
 
 def _sideways(step: InstantStep) -> bool:
