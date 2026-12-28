@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from openskydive_bridge import __main__, timer_file
+from openskydive_bridge.arbiter import voice_soft_hold
 from openskydive_bridge.commands.timers import Request
 from openskydive_bridge.protocol import Command
 from tests.test_instant import _said, _wait_for
@@ -201,7 +202,8 @@ async def test_only_a_configured_desktop_enables_the_route(tmp_path: Path) -> No
     assert path.exists() and not trial.planner.queries
 
 
-async def test_pause_while_waiting_for_the_schedule_cancels_the_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("voice", [True, False])
+async def test_pause_cancels_pending_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, voice: bool) -> None:
     trial = Told()
     path = tmp_path / "timers.json"
     trial.session.use_timers(path)
@@ -218,7 +220,10 @@ async def test_pause_while_waiting_for_the_schedule_cancels_the_write(tmp_path: 
     monkeypatch.setattr(timer_file, "execute", blocked)
     await trial.session.handle(Command("start", {"task": "t", "text": REMIND, "mode": "act"}))
     await asyncio.wait_for(started.wait(), 2)
-    await trial.session.handle(Command("pause", {"task": "t"}))
+    if voice:
+        assert trial.session._arbiter.signal(voice_soft_hold())
+    else:
+        await trial.session.handle(Command("pause", {"task": "t"}))
     release.set()
     await _wait_for(trial._events, "failed")
     if trial.session._worker is not None:
