@@ -431,17 +431,15 @@ async def test_a_task_of_several_steps_with_a_picture_and_a_steering_message(ser
 async def test_past_reopen_at_the_next_call_starts_a_new_conversation_from_a_record(server, monkeypatch):
     monkeypatch.setattr(live_brain, "REOPEN_AT", ChatWire.reopen_at, raising=False)
     server.will(streamed(*acted("m1", "look", tokens=ChatWire.reopen_at + 1, app=2)),
-                streamed(said("Read the window; nothing pressed yet."), *ended("stop")),
                 streamed(*acted("m2", "finish", answer="It shows 5.")))
     brain = seated(server)
     history = [SYSTEM, {"role": "user", "content": "Read the calculator"}]
     looked = (await brain.ask(history, TOOLS)).calls[0]
     history += result(looked["id"], "Window 0\nTree: full\n1 display 5", png(1001, 501))
     assert (await brain.ask(history, TOOLS)).text == "It shows 5."
-    one, note, again = server.bodies()
-    assert_grows(one, note)
+    again = server.bodies()[1]
     assert [m["role"] for m in again["messages"]] == ["system", "user", "user", "user"]
-    assert "nothing pressed yet" in again["messages"][1]["content"]
+    assert "1 display 5" in again["messages"][1]["content"]
     assert again["messages"][2]["content"][0]["type"] == "image_url"
 
 

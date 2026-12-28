@@ -19,7 +19,7 @@ Each reply the server owes belongs to the side that asked for it, kept in order 
 * a brain's reply that talks and does not act, or talks on after ``finish``, is over for the brain at once: the server
   sends speech only as fast as it is spoken. The brain's next turn cuts the rest of it.
 
-Context: compressed past 110,000 tokens back to 60,000. The brain starts again from a record past 100,000: a new start costs
+Context: compressed past 110,000 tokens back to 60,000. The brain starts again from a record past 50,000: a new start costs
 about a second and the window's controls. A reply bills the whole context: at 24,000 text tokens $0.018, at 100,000 $0.075.
 """
 
@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from . import live_gemini
 from .brain_port import Reply
-from .live_brain import ACTIONS, BRAIN_PROMPT, BRAIN_TOOLS, FINISH, NOTE, PRESS, STEPS
+from .live_brain import ACTIONS, BRAIN_PROMPT, BRAIN_TOOLS, FINISH, PRESS, STEPS
 from .live_gemini import GeminiLive, Sentence
 from .live_port import INTENT, INTENTS, START_TASK, STEER, LiveEvent, OnEvent
 from .voice_refusal import why
@@ -48,7 +48,8 @@ log = logging.getLogger(__name__)
 
 # The model reads 131,072 tokens. Its own count has about 3,000 for each picture and 6,000 that no part of it names.
 COMPRESS_AT, COMPRESS_TO = 110_000, 60_000
-REOPEN_AT = 100_000
+REOPEN_AT, REOPEN_MOST = 50_000, 100_000
+REOPEN_GROWTH = 15_000
 REOPEN_VARIABLE = "OPENSKYDIVE_LIVE_REOPEN_AT"
 REOPEN_LEAST = 20_000
 PICTURES_AT = 20
@@ -65,10 +66,6 @@ SPEAKS_S = 0.3  # a brain's reply that has spoken this long with no call is a ta
 
 MARK = "[DESKTOP TASK]"
 AGAIN = "Your last reply was cut and none of it was run. Decide the next step again from the latest result and picture."
-NOTE_BY_CALL = ("Stop acting for a moment and write a short progress note for yourself: which parts of the task are done (name "
-                "the items), which remain, what you tried that did not work and must not be repeated (where you pointed, what "
-                "happened), and what the screen showed that you must remember. Call finish now with the note "
-                "as its answer. This call does not end the task. Say nothing.")
 NEW_TASK = "A new record starts here. Nothing said before it about a desktop task counts."
 GO_ON = "Go on with the task."
 TAKEN = f"Taken. Its result comes as text in the next {MARK} turn. Do not repeat the call."
@@ -116,7 +113,7 @@ def reopen_at(env: Mapping[str, str]) -> int:
         asked = int((env.get(REOPEN_VARIABLE) or "").strip() or REOPEN_AT)
     except ValueError:
         return REOPEN_AT
-    return min(max(asked, REOPEN_LEAST), REOPEN_AT)
+    return min(max(asked, REOPEN_LEAST), REOPEN_MOST)
 
 
 class ConnectionClosed(ConnectionError):
@@ -634,7 +631,6 @@ class SessionVoice(GeminiLive):
 class SessionBrain:
     """The brain side: what it is given waits here until ``reply`` sends it as one turn."""
 
-    reopen_at = REOPEN_AT
     pictures_at = PICTURES_AT
 
     def __init__(self, session: OneSession, model: str):
@@ -645,7 +641,6 @@ class SessionBrain:
         self.answered = False
         self._session = session
         self._texts: list[str] = []
-        self._noting = False  # the next reply is the brain's note: asked for in a call, as words are spoken
         self._pictures: list[str] = []
         self._names: dict[str, str] = {}
         self._new_said = False
@@ -656,8 +651,7 @@ class SessionBrain:
         await self._session.join_brain(self, (instructions, tuple(tools)))
 
     async def text(self, text: str) -> None:
-        self._noting = text == NOTE
-        self._texts.append(NOTE_BY_CALL if self._noting else text)
+        self._texts.append(text)
 
     async def output(self, call_id: str, text: str) -> None:
         self._texts.append(f"Result of {self._names.get(call_id, 'a call')} ({call_id}):\n{text}")
@@ -674,20 +668,18 @@ class SessionBrain:
         try:
             owed = await self._asked(timeout)
             while owed.cut:
-                self._texts = [NOTE_BY_CALL if self._noting else AGAIN]
+                self._texts = [AGAIN]
                 owed = await self._asked(timeout)
         except TimeoutError:
             await self._session.drop(link, "TimeoutError")  # what it still owes is unknown: neither side can go on
             raise
+        if not self.answered:
+            self.reopen_at = max(self.reopen_at, min(owed.reply.input_tokens + REOPEN_GROWTH, REOPEN_MOST))
         self.answered, self._asked_again = True, False
         if owed.reply.calls:
             link.dropped = []
         self._guess_price(owed, link)
         reply, self.usd = replace(owed.reply, text=owed.reply.text.strip(), usd=self.usd), 0.0
-        if self._noting:
-            self._noting = False
-            said = next((c["args"].get("answer") for c in reply.calls if c["name"] == FINISH), None)
-            return replace(reply, text=str(said or reply.text).strip(), calls=[])
         return reply
 
     def _guess_price(self, owed: _Owed, link: _Link) -> None:
@@ -710,7 +702,7 @@ class SessionBrain:
                 turn.add_done_callback(_heard)
                 owed = await asyncio.shield(turn)  # stopped half-way, it would leave an activity open
         async with asyncio.timeout(timeout):
-            if not self._noting and not self._asked_again:
+            if not self._asked_again:
                 await self._end_if_silent(owed)
             await owed.over.wait()
         self._linked()
@@ -765,7 +757,7 @@ class SessionBrain:
         fresh = [NEW_TASK] if link.worked and not self._names and not self.answered and not self._new_said else []
         self._new_said = True
         names = " and ".join(dict.fromkeys(name for call_id, name in link.dropped if call_id not in link._cancelled))
-        dropped, link.dropped = [DROPPED.format(names=names)] if names and not self._noting else [], []
+        dropped, link.dropped = [DROPPED.format(names=names)] if names else [], []
         return "\n\n".join([MARK, *fresh, *dropped, *(self._texts or [GO_ON])])
 
     def takes(self, call: dict) -> bool:
@@ -900,7 +892,7 @@ class OneSession:
     async def _start_clean(self, old: _Link) -> None:
         """A second conversation of the brain's gets a new socket under the voice, which notices nothing. While a
         sentence is open or owed a reply the old one goes on, its context with it."""
-        # ponytail: a brain past ``reopen_at`` then asks to open again at its next call, until the voice is quiet
+        # ponytail: a brain past ``reopen_at`` then asks to open again some 15,000 tokens later
         ear = self.ear
         if not self._voice_quiet():
             return

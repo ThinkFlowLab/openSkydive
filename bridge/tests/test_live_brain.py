@@ -76,6 +76,8 @@ class FakeWire:
     async def reply(self, timeout):
         self.sent.append(("reply",))
         item = self.replies.pop(0)
+        if isinstance(item, Exception):
+            raise item
         if isinstance(item, live_brain.Reply):
             return item
         return live_brain.Reply(calls=[dict(c, args=dict(c["args"])) for c in item], usd=0.001, input_tokens=1000)
@@ -456,8 +458,7 @@ def test_a_result_left_unread_by_a_task_that_ended_does_not_count_for_the_next(s
 
 @pytest.mark.parametrize("said, asked", [(SENT, live_brain.NUDGE_AFTER_ACTIONS), (NOT_RUN["act"], live_brain.NUDGE)])
 def test_a_connection_opened_anew_within_a_task_keeps_the_reminder(said, asked):
-    b = brain([[act(1, "click", app=1, title="Save", element=3)], [act(2, "look", app=1)], live_brain.Reply(text="Clicked Save", input_tokens=10),
-               live_brain.Reply(text="Saved", input_tokens=10),
+    b = brain([[act(1, "click", app=1, title="Save", element=3)], [act(2, "look", app=1)], live_brain.Reply(text="Saved", input_tokens=10),
                [act(3, "finish", answer="Saved")]])
     history = [SYSTEM, {"role": "user", "content": "Save it"}]
     ask(b, history)
@@ -571,14 +572,12 @@ def test_a_rewritten_history_reopens_from_a_record_with_the_last_picture():
 
 
 def test_a_grown_context_or_too_many_pictures_reopens():
-    b = brain([live_brain.Reply(calls=[act(1, "apps")], input_tokens=live_brain.QwenWire.reopen_at + 1),
-               live_brain.Reply(text="Done: listed apps"), [act(2, "apps")]])
+    b = brain([live_brain.Reply(calls=[act(1, "apps")], input_tokens=live_brain.QwenWire.reopen_at + 1), [act(2, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
     ask(b, history + result("c1", "apps"))
     assert len(FakeWire.opened) == 2
     replies = [[act(i, "look", app=1)] for i in range(1, 9)]
-    replies.insert(live_brain.QwenWire.pictures_at + 1, live_brain.Reply(text="note"))
     b = brain(replies)
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
@@ -856,18 +855,80 @@ def test_a_record_shows_the_models_own_points_not_the_pixels_they_became():
     assert '"at": [100, 500]' in record and "(100, 250)" not in record
 
 
-def test_before_reopening_the_model_writes_a_note_that_the_new_connection_gets():
+def test_a_new_connection_starts_from_the_record_with_no_question_to_the_model_before():
     pic = png(10, 10)
-    b = brain([live_brain.Reply(calls=[act(1, "look", app=1)], input_tokens=live_brain.QwenWire.reopen_at + 1),
-               live_brain.Reply(text="Ticked rows 1-6; rows below remain."), [act(2, "apps")]])
+    b = brain([live_brain.Reply(calls=[act(1, "look", app=1)], input_tokens=live_brain.QwenWire.reopen_at + 1), [act(2, "apps")]])
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick the unread rows"}]
     ask(b, history)
-    assert sent(0)[0] == ("text", "Tick the unread rows")
-    ask(b, history + result("c1", "Tree: full\nw", pic))
-    old = sent(0)
-    assert ("output", "c1", "Tree: full\nw") in old and ("picture", pic) in old and ("text", live_brain.NOTE) in old
+    assert ask(b, history + result("c1", "Tree: full\nw", pic)).calls[0]["id"] == "c2" and b.calls == 2
+    assert sent(0) == [("text", "Tick the unread rows"), ("reply",), ("output", "c1", "Tree: full\nw"), ("picture", pic)]
     record = sent(1)[0][1]
-    assert live_brain.YOUR_NOTE in record and "Ticked rows 1-6" in record and "Give each computer_use" not in record
+    assert "[user] Tick the unread rows" in record and "Tree: full\nw" in record and "Give each computer_use" not in record
+
+
+def test_a_new_connection_gets_the_windows_of_the_other_apps_read_too():
+    gone = ["ComputerUseError: read [computer.app]: application is no longer running\nEffect: none", "ComputerUseError: click [Window 0]: Window identity no longer exists",
+            "Sent.\nAfter action: no newly observed window entries; catalogue complete.\nOriginal window: closed.\nTree: diff",
+            live_brain.HAS_CLOSED.format(window=0) + "\nTree: not expanded; directory only.", "Stopped."]
+    said = ["Tree: full\n0 window List\n" + "\t1 text Momentum\n" * 400, "Tree: full\n0 window Rates\n\t2 text 7714", *["Tree: full\n0 window Gone"] * 6,
+            *gone, "\n".join(f"app={n} 'App' (running) \u00b7 1 window 'App'" for n in range(1, 9)), "Tree: full\n0 window Shop"]
+    calls = [*(act(app, "look", app=app) for app in range(2, 10)), *(act(app + 6, "click", app=app, title="Close", element=0) for app in range(5, 9)), act(15, "apps"), act(16, "apps")]
+    b = brain([*([call] for call in calls), live_brain.Reply(calls=[act(17, "look", app=1)], input_tokens=FULL), [act(18, "apps")]])
+    history, b._kept_ids = [SYSTEM, {"role": "user", "content": "Install what the list names"}], {"c4"}
+    for one in said:
+        history += result(ask(b, history).calls[0]["id"], one)
+    assert ask(b, history).calls[0]["id"] == "c18" and len(FakeWire.opened) == 2
+    listed, rates = (said[1] for said in sent(1) if said[0] == "text" and said[1].startswith("The tree of app"))
+    assert "app 2," in listed and "text Momentum" in listed and "app 3," in rates and rates.endswith("2 text 7714")
+    assert len(listed) < live_brain.QwenWire.reopen_at // 20 + 50 and re.search(r"\n\t1 text Momentum\n\[\d+ more characters are not shown\.\]$", listed)
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_new_connection_is_told_which_actions_of_the_last_reply_were_not_run(lost):
+    b = brain([[act(1, "look", app=1)], live_brain.Reply(calls=[act(2, "drag", app=1, title="Move the row", **{"from": [5, 5], "to": [5, 50]}),
+               act(3, "click", app=1, title="Press OK", at=[50, 50])], input_tokens=FULL), *[ConnectionClosedOK("1000")] * lost,
+               live_brain.Reply(calls=[act(4, "look", app=1)], input_tokens=FULL), [act(5, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Move the row"}]
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n0 window Page\n\t3 button Open", png(10, 10))
+    history += result(ask(b, history).calls[0]["id"], SENT + "\nTree: full\n0 window Form", png(10, 11))
+    if lost:
+        FakeWire.opened[0].output = None
+    assert ask(b, history).calls[0]["id"] == "c4" and len(FakeWire.opened) == 2 + lost
+    assert len(re.findall(r"\n\[you: click\] Press OK \[result\] Not run: ", sent(-1)[0][1])) == 1
+    assert ask(b, history + result("c4", "Tree: full\n0 window Form")).calls[0]["id"] == "c5" and "Press OK" not in _words(-1)
+
+
+CLICKED_TWICE = [act(n, "click", app=1, title="Tick", element=n) for n in (2, 3)]
+
+
+@pytest.mark.parametrize("before, said, again, why", [
+    ([act(2, "click", app=1, title="Save", element=3)], "Not run: the button is off.", act(9, "finish", answer="Done"), live_brain.REFUSED_LAST),
+    ([act(2, "apps")], "app=1 'Shop' (running) \u00b7 1 window 'Shop'", act(9, "click", app=2, title="Buy", element=3), live_brain.NOT_RUNNING.format(app=2)),
+    (CLICKED_TWICE, "Tree: full\n0 scroll area", act(9, "click", app=1, title="Archive", element=3), live_brain.NOT_SCROLLED)])
+def test_a_new_connection_hears_again_what_is_refused_once_and_the_next_does_not(before, said, again, why):
+    looks = [live_brain.Reply(calls=[act(n, "look", app=1)], input_tokens=FULL) for n in (4, 5)]
+    b = brain([[act(1, "look", app=1)], before, [again], looks[0], [again], looks[1], [again], [act(6, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Do it"}]
+    for one in ("Tree: full\n0 scroll area", said, *["Tree: full\n0 scroll area"] * 2):
+        history += result(ask(b, history).calls[0]["id"], one)
+    ask(b, history)
+    assert [sent(i).count(("output", "c9", why)) for i in range(3)] == [1, 1, 0]
+
+
+@pytest.mark.parametrize("closed, height, told", [(False, 10, 1), (True, 10, 1), (False, 11, 0)])
+def test_a_new_connection_is_told_that_the_last_scroll_moved_nothing(monkeypatch, closed, height, told):
+    async def output(self, call_id, text):
+        raise ConnectionClosedOK("1000")
+
+    b = brain([[act(1, "look", app=1)], live_brain.Reply(calls=[act(2, "scroll", app=1, title="Down", direction="down")], input_tokens=FULL), [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Read the list"}]
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n0 window Page", png(10, 10))
+    history += result(ask(b, history).calls[0]["id"], SENT + "\nTree: unchanged", png(10, 10))
+    if closed:
+        monkeypatch.setattr(FakeWire, "output", output)
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n0 window Page", png(10, height))
+    assert ask(b, history).calls[0]["id"] == "c3" and len(FakeWire.opened) == 2
+    assert sent(1).count(("text", live_brain.UNMOVED)) == told
 
 
 def test_a_reopened_connection_gets_the_stored_numbered_tree():
@@ -879,7 +940,7 @@ def test_a_reopened_connection_gets_the_stored_numbered_tree():
     b = brain([[act(1, "look", app=1)],
                live_brain.Reply(calls=[act(2, "click", app=1, title="2", element=38)],
                                 input_tokens=live_brain.QwenWire.reopen_at + 1),
-               live_brain.Reply(text="Pressed 2."), [act(3, "click", app=1, title="3", element=44)],
+               [act(3, "click", app=1, title="3", element=44)],
                [act(4, "click", app=1, title="2", element=38)]])
     history = [SYSTEM, {"role": "user", "content": "23"}]
     ask(b, history)
@@ -1524,9 +1585,12 @@ def test_a_point_that_only_rippled_counts_as_missed():
     assert ("text", live_brain.NO_EFFECT) in sent()  # and names no point as one that worked
 
 
-def test_the_same_click_is_not_made_a_third_time_when_the_window_went_back_each_time():
+@pytest.mark.parametrize("tokens", [0, live_brain.QwenWire.reopen_at + 1])
+def test_the_same_click_is_not_made_a_third_time_when_the_window_went_back_each_time(tokens):
     plain, ticked = painted((250, 250, 250), 60), painted((0, 200, 0), 60)
-    b = brain([[act(1, "look", app=1)], *([act(n, "click", app=1, title="Tick", element=4)] for n in (2, 3, 4)), [act(5, "apps")]])
+    twice, thrice = ([act(n, "click", app=1, title="Tick", element=4)] for n in (3, 4))
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)], live_brain.Reply(calls=twice, input_tokens=tokens), thrice,
+               [act(5, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
     history += result("c1", TICK, plain)
@@ -1535,6 +1599,10 @@ def test_the_same_click_is_not_made_a_third_time_when_the_window_went_back_each_
         history += result(call_id, DONE + "\nTree: unchanged", ticked)
         reply = unanswered(b, history, plain)
     assert "element(4).click()" not in reply.calls[0]["args"]["code"]  # a look, as the same click was made twice
+    if tokens:
+        again = ask(b, history + result(reply.calls[0]["id"], TICK, plain))
+        assert "element(4).click()" not in again.calls[0]["args"]["code"] and live_brain.DONE_BEFORE.strip() in sent(1)[0][1]
+        return
     told = [said[1] for said in sent() if said[0] == "text" and "looks as it did" in said[1]]
     assert [words.startswith(live_brain.DONE_BEFORE) for words in told] == [False, True]
     assert pictures() == [plain, ticked, ticked]
@@ -2611,9 +2679,9 @@ def _steps_in(record):
 def test_a_long_tasks_record_has_every_step_the_old_ones_in_a_few_words():
     history, names, args = _long_task(100)
     history[-1]["content"] = "Result 99. " + "y" * 9000
-    record, _ = live_brain.recap(history, names, args, "All is done.", len(history))
+    record, _ = live_brain.recap(history, names, args)
     lines = record.splitlines()
-    assert "[user] Sort the list" in record and record.endswith(live_brain.YOUR_NOTE + "\nAll is done.")
+    assert "[user] Sort the list" in record
     assert "Result 99. " + "y" * 9000 in record and len(record) < 9000 + 17_000
     assert [json.loads(line.split("] ", 1)[1].split(", \"title")[0] + "}")["at"][0] for line in lines if line.startswith("[you: ")] == list(range(100))
     assert sum(line.startswith("[result] ") for line in lines) == 100
@@ -2639,22 +2707,11 @@ def test_a_short_tasks_record_is_whole():
     assert _steps_in(record) == list(range(5)) and "left out" not in record
 
 
-@pytest.mark.parametrize("memo", ["Sure.", "Okay, so the first", "Steps 0 to 79 are done."])
-def test_a_note_stands_where_it_was_written_and_takes_the_place_of_no_step(memo):
-    history, names, args = _long_task(100)
-    record, _ = live_brain.recap(history, names, args, memo, 161)
-    assert record.count("[you: click]") == 100 and record.count("[result]") == 100
-    assert record.index('"at": [79, 79]') < record.index(f"{live_brain.YOUR_NOTE}\n{memo}") < record.index('"at": [80, 80]')
-    older, _ = live_brain.recap(history, names, args, memo)
-    assert live_brain.YOUR_NOTE not in older and older.index(live_brain.OLDER_NOTE) < older.index('"at": [0, 0]')
-
-
 def test_a_step_of_several_actions_says_where_the_first_pointed_and_how_many_followed():
     items = [{"do": "click", "title": f"Tick the row of customer number {n}", "element": 40 + n} for n in range(3)]
     replies = [[act(1, "steps", app=1, actions=items)], *[[act(n, "look", app=1)] for n in range(2, 40)], ConnectionClosedOK("1000"),
                [act(999, "look", app=1)]]
-    FakeWire.opened = []
-    b = live_brain.LiveBrain(ENV, wire=lambda: DropsWire(replies), start=False)
+    b = brain(replies)
     history = [{"role": "user", "content": "Tick them"}]
     for _ in range(40):
         history = history + result(ask(b, history).calls[0]["id"], 'Window 0: "Chat", App: "Chat"\nTree: full\n' + "\t1 text Row\n" * 30)
@@ -2675,81 +2732,20 @@ class ConnectionClosedOK(Exception):
     pass
 
 
-class DropsWire(FakeWire):
-    reopen_at = 100_000
-
-    async def reply(self, timeout):
-        if isinstance(self.replies[0], Exception):
-            raise self.replies.pop(0)
-        return await super().reply(timeout)
-
-
-@pytest.mark.parametrize("noted_after", [0, 20, 60])
-def test_after_a_lost_connection_every_step_is_in_the_record(noted_after):
-    replies = []
-    for i in range(1, 61):
-        step = act(i, "click", app=1, title=f"Step {i}.", element=i)
-        replies.append([step])
-        if i == noted_after:
-            replies[-1] = live_brain.Reply(calls=[step], input_tokens=100_001)
-            replies.append(live_brain.Reply(text=f"Steps 1 to {i} are done."))
+def test_after_a_lost_connection_every_step_is_in_the_record():
+    replies = [[act(i, "click", app=1, title=f"Step {i}.", element=i)] for i in range(1, 61)]
     replies += [ConnectionClosedOK("1000"), [act(999, "look", app=1)]]
-    FakeWire.opened = []
-    b = live_brain.LiveBrain(ENV, wire=lambda: DropsWire(replies), start=False)
+    b = brain(replies)
     history = [{"role": "user", "content": "Send hello to every person"}]
     read = 'Action [dispatched]: #1 Window 0 / click.\nWindow 0: "Chat", App: "Chat"\nTree: full\n' + "\t1 text Row\n" * 30
     for _ in range(61):
         history = history + result(ask(b, history).calls[0]["id"], read)
     record = FakeWire.opened[-1].sent[0][1]
     assert [int(n) for n in re.findall(r'"element": (\d+)', record)] == list(range(1, 61))
-    assert (f"{live_brain.YOUR_NOTE}\nSteps 1 to {noted_after} are done." in record) is bool(noted_after)
-
-
-def test_a_note_of_another_history_is_called_an_older_one():
-    b = brain([[act(1, "look", app=1)]])
-    history, b._names, b._args = _long_task(100)
-    b._memo, b._noted = "Rows are done.", ["another history"] * 50
-    ask(b, history)
-    record = sent()[0][1]
-    assert record.count("[you: click]") == 100 and live_brain.OLDER_NOTE in record
-
-
-def test_a_note_keeps_its_place_when_a_look_before_it_is_not_in_the_record():
-    b = brain([[act(1, "look", app=1)]])
-    history, b._names, b._args = _long_task(10)
-    history[5:7] = result("c2", "Private.", png(4, 4))
-    b._kept_ids = {"c2"}
-    b._memo, b._noted = "Four are done.", [live_brain.fingerprint(m) for m in history[:10]]
-    ask(b, history)
-    record = sent()[0][1]
-    assert record.index("Step 3.") < record.index("Four are done.") < record.index("Step 4.") and "Private." not in record
-
-
-def test_a_long_note_is_kept_and_a_cut_one_shows_it():
-    b = brain([live_brain.Reply(text="n" * 2900), live_brain.Reply(text="n" * 4000)])
-    b._wire = FakeWire(b._wire_factory().replies)
-    asyncio.run(b._write_memo([]))
-    assert b._memo == "n" * 2900
-    asyncio.run(b._write_memo([]))
-    assert len(b._memo) == live_brain.MEMO_KEEP and b._memo.endswith("\u2026")
-
-
-@pytest.mark.parametrize("nothing", [ConnectionClosedOK("1000"), live_brain.Reply(text="")])
-def test_an_earlier_note_stays_in_its_place_when_the_next_one_does_not_come(nothing):
-    replies = [[act(1, "click", app=1, title="Step 1.", element=1)], live_brain.Reply(text="Code 7714 was on the card."),
-               [act(2, "click", app=1, title="Step 2.", element=2)], nothing, [act(3, "look", app=1)]]
-    FakeWire.opened, history = [], [{"role": "user", "content": "Sort the list"}]
-    b = live_brain.LiveBrain(ENV, wire=lambda: DropsWire(replies), start=False)
-    for _ in range(2):
-        history += result(ask(b, history).calls[0]["id"], SENT + "\nTree: full\n1 button One")
-        b._context = 10 ** 9
-    ask(b, history)
-    record = FakeWire.opened[-1].sent[0][1]
-    assert record.index("Step 1.") < record.index("Code 7714 was on the card.") < record.index("Step 2.")
 
 
 def test_a_move_tries_again_after_a_name_lookup_that_failed(monkeypatch):
-    b = brain([[act(1, "apps")], live_brain.Reply(text="Noted."), [act(2, "apps")]])
+    b = brain([[act(1, "apps")], [act(2, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Go"}]
     history += result(ask(b, history).calls[0]["id"], "One window.")
     b._context, fails, opens = 10 ** 9, [OSError("Name or service not known")], FakeWire.open
@@ -2765,7 +2761,7 @@ def test_a_move_tries_again_after_a_name_lookup_that_failed(monkeypatch):
 
 @pytest.mark.parametrize("click", [act(2, "click", app=1, title="Add", element=3), steps(2, 1, *[{"do": "click", "title": "Add", "element": n} for n in (3, 4)])])
 def test_after_a_refusal_the_new_connection_has_the_list_of_the_window(click):
-    b = brain([[act(1, "look", app=1)], [click], live_brain.Reply(text="Nothing is added."), [act(3, "apps")]])
+    b = brain([[act(1, "look", app=1)], [click], [act(3, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Add both"}]
     history += result(ask(b, history).calls[0]["id"], "Tree: full\n0 window Page\n\t3 button Add\n\t4 button Add more")
     history += result(ask(b, history).calls[0]["id"], "Not run: the user said no.")
@@ -2776,19 +2772,13 @@ def test_after_a_refusal_the_new_connection_has_the_list_of_the_window(click):
 
 @pytest.mark.parametrize("error, given", [("application is no longer running", False), ("window reference is unknown", True)])
 def test_the_list_of_an_app_that_has_closed_is_not_given_to_a_new_connection(error, given):
-    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Quit", element=3)], live_brain.Reply(text="It has quit."), [act(3, "apps")]])
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Quit", element=3)], [act(3, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Quit the app"}]
     history += result(ask(b, history).calls[0]["id"], "Tree: full\n0 window Page\n\t3 button Quit")
     history += result(ask(b, history).calls[0]["id"], f"{SENT}\nComputerUseError: read [computer.app]: {error}\nEffect: none")
     b._context = 10 ** 9
     assert ask(b, history).calls[0]["id"] == "c3" and len(FakeWire.opened) == 2
     assert any("the element numbers still hold" in str(said) for said in sent(1)) is given and error in str(sent(1))
-
-
-def test_the_progress_note_asks_for_what_did_not_work():
-    from openskydive_bridge.one_session import NOTE_BY_CALL
-
-    assert all("did not work" in note for note in (live_brain.NOTE, NOTE_BY_CALL))
 
 
 def test_text_the_driver_saw_in_the_field_counts_as_sent_and_the_reply_goes_on():
@@ -2923,8 +2913,7 @@ FULL = live_brain.QwenWire.reopen_at + 1
 
 
 def _grows_after(said, *then, tokens=FULL, click=None):
-    b = brain([[act(1, "look", app=1)], live_brain.Reply(calls=[click or act(2, "click", app=1, title="Open it", element=5)], input_tokens=tokens),
-               *([live_brain.Reply(text="Opened the page.")] if tokens == FULL else []), *then])
+    b = brain([[act(1, "look", app=1)], live_brain.Reply(calls=[click or act(2, "click", app=1, title="Open it", element=5)], input_tokens=tokens), *then])
     history = [SYSTEM, {"role": "user", "content": "Buy the game"}]
     history += result(ask(b, history).calls[0]["id"], OLD_PAGE, png(10, 10))
     return b, history + result(ask(b, history).calls[0]["id"], said, png(10, 11))
@@ -3008,13 +2997,13 @@ def test_the_window_is_looked_at_before_the_next_new_connection_again():
 
 
 @pytest.mark.parametrize("read", [WHOLE_PAGE, "ComputerUseError: read: failed."])
-def test_the_old_connection_writes_its_note_first_and_never_gets_the_look(read):
+def test_the_old_connection_never_gets_the_look(read):
     b, history = _grows_after(NEW_PAGE.format("unchanged"), WAIT)
     look = ask(b, history).calls[0]
     old = list(sent(0))
-    assert ("text", live_brain.NOTE) in old and [s for s in old if s[0] == "picture"] == [("picture", png(10, 10)), ("picture", png(10, 11))]
+    assert [s for s in old if s[0] == "picture"] == [("picture", png(10, 10)), ("picture", png(10, 11))]
     ask(b, history + result(look["id"], read, png(10, 12)))
-    assert sent(0) == old and "Opened the page." in _words(1) and "button Buy" not in str(old)
+    assert sent(0) == old and "Open it" in _words(1) and "button Buy" not in str(old)
 
 
 def test_a_look_that_failed_leaves_nothing_behind_in_the_bridge():
@@ -3032,7 +3021,7 @@ def test_the_new_connection_gets_the_part_the_model_worked_in_when_the_window_is
     whole = "Window 0\nTree: full\n0 window {}\n" + rows
     assert "part 2 of" in live_brain.slim(whole, 2)
     b = brain([[act(1, "look", app=1, part=2)], live_brain.Reply(calls=[act(2, "click", app=1, title="Open it", at=[5, 5])], input_tokens=FULL),
-               live_brain.Reply(text="A note."), WAIT])
+               WAIT])
     history = [SYSTEM, {"role": "user", "content": "Go"}]
     history += result(ask(b, history).calls[0]["id"], whole.replace("{}", "Long list"), png(10, 10))
     history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1\nTree: unchanged", png(10, 11))
@@ -3125,7 +3114,7 @@ def test_a_name_in_the_part_read_before_does_not_stay_beside_the_new_list():
     whole = "Window 0\nTree: full\n0 window Long list\n" + rows + "\n\t{} button Send"
     last = len(live_brain._in_parts(live_brain._slimmed(whole.replace("{}", "6000"))))
     b = brain([[act(1, "look", app=1, part=last)], live_brain.Reply(calls=[act(2, "click", app=1, title="Open it", at=[5, 5])], input_tokens=FULL),
-               live_brain.Reply(text="A note."), [act(3, "press", app=1, names=["Send"])], [act(4, "wait", app=1, seconds=1)]])
+               [act(3, "press", app=1, names=["Send"])], [act(4, "wait", app=1, seconds=1)]])
     history = [SYSTEM, {"role": "user", "content": "Go"}]
     history += result(ask(b, history).calls[0]["id"], whole.replace("{}", "6000"), png(10, 10))
     history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1\nTree: unchanged", png(10, 11))
@@ -3135,8 +3124,7 @@ def test_a_name_in_the_part_read_before_does_not_stay_beside_the_new_list():
 
 
 def test_a_later_new_connection_that_made_no_look_keeps_the_last_action_s_result():
-    b, history = _grows_after(NEW_PAGE.format("unchanged"), live_brain.Reply(calls=[act(3, "click", app=1, title="Buy", element=90)], input_tokens=FULL),
-                              live_brain.Reply(text="Bought."), WAIT)
+    b, history = _grows_after(NEW_PAGE.format("unchanged"), live_brain.Reply(calls=[act(3, "click", app=1, title="Buy", element=90)], input_tokens=FULL), WAIT)
     history += result(ask(b, history).calls[0]["id"], WHOLE_PAGE, png(10, 12))
     history += result(ask(b, history).calls[0]["id"], NEW_PAGE.format("diff\n+91 text Thank you"), png(10, 13))
     ask(b, [*history, {"role": "user", "content": "[STEERING] Now close it"}])
@@ -3368,7 +3356,7 @@ def test_after_a_group_of_actions_the_window_is_read_too():
 
 
 def test_the_comparison_is_asked_on_a_new_connection_too():
-    b, history, look = _said_done(DONE_IN_2, then=[live_brain.Reply(text="Half is done", input_tokens=10), [act(9, "finish", answer="Saved")]])
+    b, history, look = _said_done(DONE_IN_2, then=[[act(9, "finish", answer="Saved")]])
     b._context = 10 ** 9
     assert ask(b, history + result(look.calls[0]["id"], WHOLE, png(100, 51))).text == "Saved"
     assert len(FakeWire.opened) == 2 and not _reminders(0) and _reminders(1) == [live_brain.NUDGE_AFTER_ACTIONS]
@@ -3922,6 +3910,22 @@ NOT_TAKEN = (f"Action [dispatched]: #2 Window 0 / Element 4 / paste. {WENT_IN}{U
              f"ComputerUseError: [Element 4]: {live_brain.NOT_CONFIRMED}\nEffect: possible")
 
 
+@pytest.mark.parametrize("call, said, told", [
+    (act(2, "type", app=1, title="Name", text="a[1]", element=4), NOT_TAKEN, live_brain.LOOK_FIRST),
+    (act(2, "click", app=1, title="Tick", element=4), DONE + "\nTree: unchanged", live_brain.AS_BEFORE.format(seconds=3.0))])
+def test_a_new_connection_is_told_what_the_last_action_came_to(on_linux, call, said, told):
+    plain, ticked = painted((250, 250, 250), 60), painted((0, 200, 0), 60)
+    b = brain([[act(1, "look", app=1)], [act(9, "scroll", app=1, title="Down", direction="down")],
+               live_brain.Reply(calls=[call], input_tokens=FULL), [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Do it"}]
+    for one, shown in ((TICK, plain), (DONE + "\nTree: unchanged", plain), (said, ticked)):
+        history += result(ask(b, history).calls[0]["id"], one, shown)
+    while (look := unanswered(b, history, plain).calls[0]["id"]) != "c3":
+        history += result(look, TICK, plain)
+    assert len(FakeWire.opened) == 2 and told.strip() in sent(1)[0][1] and live_brain.DONE_BEFORE.strip() not in sent(1)[0][1]
+    assert [("text", live_brain.UNMOVED) in sent(i) for i in (0, 1)] == [True, False]
+
+
 @pytest.mark.parametrize("said, told", [
     (REFUSED_CLIPBOARD, True), (REFUSED_CLIPBOARD.replace("Effect: none", "Effect: possible (preparation or cleanup)"), True),
     (REFUSED_CLIPBOARD.replace("Effect: none", "Effect: possible"), True), (NOT_TAKEN, False),
@@ -4233,8 +4237,7 @@ def test_an_answer_that_the_opened_window_shows_is_held_against_the_window_not_t
 
 @pytest.mark.parametrize("how", ["closed", "grown"])
 def test_a_new_connection_right_after_an_open_has_the_window_its_picture_and_the_number(how):
-    note = [live_brain.Reply(text="A note.")] if how == "grown" else []
-    b, history = _open_then(*note, [act(2, "wait", app=67, seconds=1)], said=TERMINAL + "\nx" * 400 + "\nThe end")
+    b, history = _open_then([act(2, "wait", app=67, seconds=1)], said=TERMINAL + "\nx" * 400 + "\nThe end")
     if how == "closed":
         b._clean = False
     else:
@@ -4805,6 +4808,16 @@ def test_nothing_that_was_read_in_the_task_before_is_left_in_a_new_one(kept_driv
     assert not any((b._trees, b._newest, b._trees_given, b._newest_given, b._parts, b._outdated, b._sizes, b._looks, b._chosen, b._shown_app))
 
 
+def test_a_connection_lost_in_a_new_task_brings_back_nothing_of_the_task_before(kept_driver):
+    b, _ = _first_task(ConnectionClosedOK("1000"), [act(4, "apps")])
+    b.run_over()
+    b._unrun, b._hints, b._remarks = {"c2": "Old words"}, {"c3": "Old words"}, {png(100, 100): "Old words"}
+    b._start, b._told_before, history = True, {live_brain.OFF}, [SYSTEM, {"role": "user", "content": "What is the total?"}]
+    for said, picture in (("app=1 'Shop' (running) \u00b7 1 window 'Sheet'", None), (SHEET, png(100, 100))):
+        history += result(ask(b, history).calls[0]["id"], said, picture)
+    assert ask(b, history).calls[0]["id"] == "c4" and len(FakeWire.opened) == 3 and "Old words" not in str(sent(-1)) and not b._told_before
+
+
 def test_in_a_new_task_a_point_needs_a_picture_of_that_task_and_is_no_number_of_the_task_before(kept_driver):
     b, history = _second_task([act(4, "click", app=1, at=[500, 500], title="Close")], [act(5, "apps")])
     assert ask(b, history).calls[0]["id"] == "c5" and live_brain.NO_PICTURE in str(every_sent())
@@ -4869,15 +4882,6 @@ def test_a_button_that_the_task_before_listed_is_still_asked_about_until_the_win
     b._outdated.update([1] * ("deferred" in shown))
     args = asyncio.run(b._click_args(1, {"app": 1, "at": [500, 500], "title": "Confirm"}))
     assert args["title"] == title and args.get("element") is None
-
-
-def test_a_new_connection_is_not_given_the_progress_note_of_the_task_before(kept_driver):
-    b, history = _first_task([act(2, "finish", answer="Done")], [act(3, "apps")])
-    ask(b, history)
-    b.run_over()
-    b._memo, b._clean = "The total is 1235", False
-    ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}])
-    assert b._memo == "" and "The total is 1235" not in str(sent(-1))
 
 
 def test_a_new_task_after_a_stop_in_a_group_starts_as_any_other(kept_driver):
@@ -5383,7 +5387,7 @@ def test_a_point_is_not_moved_to_an_element_that_was_left_out_of_the_tree():
 
 
 def test_a_number_shown_for_its_action_is_in_the_stored_tree_of_a_reopened_connection_too():
-    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Go", element=5)], live_brain.Reply(text="Clicked", input_tokens=10),
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Go", element=5)],
                [act(3, "finish", answer="Done")]])
     history = [SYSTEM, {"role": "user", "content": "Go"}]
     ask(b, history)
@@ -5393,7 +5397,7 @@ def test_a_number_shown_for_its_action_is_in_the_stored_tree_of_a_reopened_conne
     history += result("c2", SENT_CLICK, png(100, 51))
     history += result(ask(b, history).calls[0]["id"], "ComputerUseError: read: failed.")
     ask(b, history)
-    stored = next(said[1] for i in range(len(FakeWire.opened)) for said in sent(i) if said[0] == "text" and said[1].startswith("The record's last read"))
+    stored = next(said[1] for i in range(len(FakeWire.opened)) for said in sent(i) if said[0] == "text" and said[1].startswith("The tree of app"))
     assert "\t5 container\n\t6 button Stop" in stored
 
 
@@ -5602,8 +5606,8 @@ def test_named_checkbox_does_not_guess_a_duplicate_or_partial_name():
 def test_three_point_misses_survive_a_fresh_look_at_the_same_picture(update: bool) -> None:
     pic = png(524, 310)
     click = lambda i: act(i, "click", app=1, title="Click here", at=[59, 613])
-    extra = [[act(7, "click", app=1, title="Tock", element=5)], [act(8, "look", app=1)]] if update else []
-    last = 7 + len(extra)
+    extra = [[act(7, "click", app=1, title="Tock", element=5)]] if update else []
+    last = 7 + 2 * len(extra)
     b = brain([[act(1, "look", app=1)], [click(2)], [click(3)], [act(4, "look", app=1)],
                [click(5)], [act(6, "look", app=1)], *extra, [click(last)], [act(last + 1, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Check Verified"}]

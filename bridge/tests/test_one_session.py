@@ -605,18 +605,17 @@ async def test_a_dropped_call_is_named_once(monkeypatch):
         assert [one_session.DROPPED.format(names="click") in turn.text for turn in server.last.turns] == [False, True, False]
 
 
-async def test_a_dropped_call_is_not_asked_for_after_a_new_one_nor_in_a_note(monkeypatch):
+async def test_a_dropped_call_is_not_asked_for_after_a_new_one(monkeypatch):
     late = asyncio.Event()
-    async with gemini(Model([Say("Well"), late, Call("click")], [Call("finish", {"answer": "The sum remains"})], [Call("open")], [Say("Hm")])) as server:
+    async with gemini(Model([Say("Well"), late, Call("click")], [Call("open")], [Say("Hm")])) as server:
         session, brain = await _dropped(monkeypatch, server, late)
-        assert (await ask(brain, live_brain.NOTE)).text == "The sum remains"
         session.link.dropped = [("c9", "click")]
         session.link._cancelled.add("c9")
         assert (await ask(brain, live_brain.NUDGE)).calls
         session.link.dropped = [("c8", "click")]
         brain.link.owed.clear()
         await ask(brain, live_brain.NUDGE)
-        assert ["came too late" in turn.text for turn in server.last.turns] == [False, False, False, True]
+        assert ["came too late" in turn.text for turn in server.last.turns] == [False, False, True]
 
 
 async def test_a_call_that_comes_with_the_answer_to_the_next_question_clears_the_dropped_ones(monkeypatch):
@@ -786,32 +785,6 @@ async def test_a_brain_that_opens_again_knows_what_the_last_reply_cost():
         assert (await ask(await hands_on(session))).usd == pytest.approx(cost) and cost
 
 
-async def test_a_note_s_late_finish_does_not_end_the_task_when_the_connection_could_not_be_renewed(monkeypatch):
-    _nothing_is_cut(monkeypatch)
-    note = [Say("Half is"), _Later(0.35), Say(" done"), _Later(0.3), Call("finish", {"answer": "Half is done"})]
-    steps = [[Call("click", {"app": 1, "title": "Go", "element": 3})], note]
-
-    def model(turn):
-        if steps:
-            return steps.pop(0)
-        return [Call("finish", {"answer": "Half is done"})] if "came too late" in turn.text else [Call("click", {"app": 1,
-            "title": "Fill it in", "element": 4})]
-    async with gemini(model) as server:
-        session = session_on(server)
-        await Ear(session, lambda: True).open()
-        brain = live_brain.LiveBrain({"OPENSKYDIVE_BRAIN": "gemini-live", "GEMINI_API_KEY": "k"}, wire=session.brain, start=False)
-        history = [SYSTEM, {"role": "user", "content": "Open the form and fill in Ann"}]
-        first = await brain.ask(history, TOOLS)
-        history += result(first.calls[0]["id"], "Window 0 step", png(100, 50))
-        _no_new_connection(monkeypatch)
-        monkeypatch.setattr(live_brain.LiveBrain, "_grown", lambda self: self.calls == 1 and self._context > 0)
-        look = await asyncio.wait_for(brain.ask(history, TOOLS), 20)
-        history += result(look.calls[0]["id"], "ComputerUseError: read: failed.")
-        second = await asyncio.wait_for(brain.ask(history, TOOLS), 20)
-        assert [c["args"]["title"] for c in second.calls] == ["Fill it in"]
-        await brain.close()
-
-
 def _long_typed_task(monkeypatch, connect):
     real, tries = live_gemini.connect, []
 
@@ -822,8 +795,7 @@ def _long_typed_task(monkeypatch, connect):
 
     monkeypatch.setattr(live_gemini, "connect", counted)
     monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 0.0)
-    steps = [[Call("click", {"app": 1, "title": "Save", "element": 3})], [Call("finish", {"answer": "The form is saved"})],
-             [Call("finish", {"answer": "Saved"})]]
+    steps = [[Call("click", {"app": 1, "title": "Save", "element": 3})], [Call("finish", {"answer": "Saved"})]]
     history = [SYSTEM, {"role": "user", "content": "Save the form"}]
 
     async def moves(server):
@@ -846,9 +818,9 @@ async def test_a_move_whose_connection_does_not_open_tries_once_more_and_asks_on
     async with gemini(lambda turn: steps.pop(0)) as server:
         _, brain = await moves(server)
         assert (await brain.ask(history, TOOLS)).text == "Saved"
-        assert len(tries) == 3 and not steps and [len(s.turns) for s in server.sessions] == [2, 1]
+        assert len(tries) == 3 and not steps and [len(s.turns) for s in server.sessions] == [1, 1]
         record = server.last.turns[0].text
-        assert record.count("[user] Save the form") == record.count("The form is saved") == 1 and not server.wrong
+        assert record.count("[user] Save the form") == 1 and not server.wrong
         await brain.close()
 
 
@@ -890,8 +862,8 @@ async def test_a_stop_while_a_move_connects_leaves_nothing_open_and_the_next_req
         assert len(tries) == stopped_at and len(server.sessions) == 1 and session.link is None and session.hands is None
         history.append({"role": "user", "content": "Go on"})
         assert (await brain.ask(history, TOOLS)).text == "Saved"
-        assert len(tries) == stopped_at + 1 and [len(s.turns) for s in server.sessions] == [2, 1]
-        assert server.last.turns[0].text.count("The form is saved") == 1 and not server.wrong
+        assert len(tries) == stopped_at + 1 and [len(s.turns) for s in server.sessions] == [1, 1]
+        assert not server.wrong
         await brain.close()
         assert session.link is None
 
@@ -1020,36 +992,6 @@ async def test_a_voice_tool_that_came_too_late_is_refused_and_not_asked_for(monk
         _, brain = await _dropped(monkeypatch, server, late)
         await ask(brain, live_brain.NUDGE)
         assert server.last.answers["c0"]["response"]["result"] == one_session.REFUSED and "came too late" not in server.last.turns[1].text
-
-
-async def test_the_brain_s_note_comes_in_a_call_not_in_speech():
-    """Live, 2026-12-22: a spoken note took 15 s."""
-    model = Model([Call("finish", {"answer": "Calculator is open. The sum remains."})], [Call("open")])
-    async with gemini(model) as server:
-        brain = await hands_on(session_on(server))
-        note = await ask(brain, live_brain.NOTE)
-        assert (note.text, note.calls) == ("Calculator is open. The sum remains.", [])
-        assert one_session.NOTE_BY_CALL in server.last.turns[0].text and live_brain.NOTE not in server.last.turns[0].text
-        await brain.output("c9", "Tree: full")
-        assert [c["name"] for c in (await brain.reply(3)).calls] == ["open"]  # the reply after it is a step again
-
-
-async def test_a_brain_given_only_a_picture_gets_a_step_not_a_note():
-    async with gemini(Model([Call("open")])) as server:
-        brain = await hands_on(session_on(server))
-        await brain.picture("/9j/AAAA")
-        assert [c["name"] for c in (await brain.reply(3)).calls] == ["open"]
-
-
-async def test_a_note_the_person_speaks_over_is_asked_for_again_as_a_note():
-    async with gemini(Model([asyncio.Event()], [Call("finish", {"answer": "Half done."})])) as server:
-        session = session_on(server)
-        ear, brain = await Ear(session, lambda: True).open(), await hands_on(session)
-        asking = asyncio.create_task(ask(brain, live_brain.NOTE))
-        await until(lambda: server.last.turns)
-        await ear.say("wait")
-        assert (await asking).text == "Half done."
-        assert one_session.NOTE_BY_CALL in server.last.turns[-1].text
 
 
 async def test_a_sentence_does_not_wait_for_a_talking_reply_that_was_ended(monkeypatch):
@@ -1570,10 +1512,22 @@ async def test_a_typed_task_goes_to_the_server_the_setting_names():
     assert server.wrong == []
 
 
-@pytest.mark.parametrize("asked, used", [(None, 100_000), ("40000", 40_000), ("5", 20_000), ("900000", 100_000), ("many", 100_000)])
+@pytest.mark.parametrize("asked, used", [(None, 50_000), ("40000", 40_000), ("5", 20_000), ("900000", 100_000), ("many", 50_000)])
 def test_where_the_brain_starts_again_can_be_lowered(asked, used):
     env = {"GEMINI_API_KEY": KEY, **({} if asked is None else {"OPENSKYDIVE_LIVE_REOPEN_AT": asked})}
     assert OneSession(env).brain().reopen_at == used
+
+
+@pytest.mark.parametrize("setting, first, used", [(None, 0, 50_000), (None, 120_000, 100_000), ("20000", 12_000, 27_000)])
+async def test_a_connection_that_begins_long_is_not_left_after_a_step(setting, first, used):
+    async with gemini(lambda turn: [Call("look", {"app": 1})]) as server:
+        server.usage = {"promptTokenCount": first}
+        brain = await hands_on(session_on(server, **({} if setting is None else {"OPENSKYDIVE_LIVE_REOPEN_AT": setting})))
+        for _ in range(2):
+            await ask(brain)
+            assert brain.reopen_at == used
+            server.usage = {"promptTokenCount": first + 14_000}
+        await brain.close()
 
 
 async def test_the_words_wait_until_the_model_has_the_picture(monkeypatch):

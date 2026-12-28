@@ -151,12 +151,6 @@ def test_archive_waits_for_a_scroll_only_where_the_window_scrolls():
         assert ("element(9)" in ask(b, history).calls[0]["args"]["code"]) is runs
 
 
-def test_a_task_of_usual_length_stays_on_one_connection():
-    from openskydive_bridge.one_session import SessionBrain
-
-    assert SessionBrain.reopen_at >= 90_000  # a recorded mail task reached 45,000
-
-
 CALCULATOR = 'App: "Calculator".\nTree: full\n0 window Calculator\n\t18 button 1\n\t19 button 2 | 21 button Add\n\t25 button Equals'
 MAILBOX = ('App: "Mail".\nTree: full\n0 window Mail\n\t39 [ ] Tick box Select all, Minimum: 0 | 40 button (disabled) Archive, Value: ""\n'
            '\t41 button Send\n\t50 button Star\n\t51 button Star\n\t60 text Archive')
