@@ -93,7 +93,7 @@ function button(root: HTMLElement, deps: AlarmDeps, label: string, answer: Alarm
     if (answer !== "close") deps.tone.stop();
     deps.answer(answer, revision).catch((error: unknown) => {
       buttons.forEach((button) => { button.disabled = false; });
-      note.textContent = fill(textIn(deps.locale()).alarm.notChanged, { error: String(error) });
+      note.textContent = fill(textIn(deps.locale()).alarm.notChanged, { error: String(error) }) + " ";
     });
   });
   return made;

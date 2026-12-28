@@ -87,6 +87,14 @@ describe("the window that rings", () => {
     expect(answer).toHaveBeenCalledTimes(2);
   });
 
+  it("separates a failed Stop from the sound warning", async () => {
+    const { show, press, tone, root } = setUp("en", () => Promise.reject(new Error("timed out")));
+    tone.play.mockImplementation(() => { throw new Error("no audio"); });
+    show(ringing(due()));
+    press("stop");
+    await expect.poll(() => root.querySelector(".alarm-note")?.textContent).toContain("timed out Alarm sound unavailable");
+  });
+
   it("ignores an older initial snapshot and answers only for the displayed revision", () => {
     const { show, names, press, answer } = setUp();
     show({ ...ringing(due({ text: "latest" })), revision: 9 });
