@@ -27,8 +27,10 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Callable, Iterable, Protocol, TypeVar, runtime_checkable
 
+from . import driver_patches
 from .window_app import names_of_window
 
 log = logging.getLogger(__name__)
@@ -399,14 +401,12 @@ def is_cloaked(window: int) -> bool:
 
 
 def _helper_command(target: int, front: int) -> list[str] | None:
-    """The driver's own short program for a refused window (patch 0075); None where the driver does not have it."""
-    from . import driver_patches
-
     if not driver_patches.offers_bring_forward():
         return None
-    from computer_use.native import bring_forward
+    # End the executable itself on cancellation, without a virtual environment launcher in between.
+    python = os.path.join(sys.base_prefix, "python.exe")
+    return [python, "-I", "-S", str(Path(__file__).with_name("windows_activation.py")), str(target), str(front)]
 
-    return bring_forward.command(target, front)
 
 
 def ask_a_new_process(target: int, front: int, wanted: Wanted) -> None:
@@ -447,8 +447,8 @@ class WindowsShow:
     """Restores the app's window if it is minimized and makes it the foreground window (user32, through ctypes).
 
     Windows lets a process that has not had the last input take the foreground only in some cases. When
-    ``SetForegroundWindow`` is refused, ``ask`` has a process that has just started make the call, the same way and
-    with the same program as the driver. Joining the input of the window in front (``AttachThreadInput``) does not
+    ``SetForegroundWindow`` is refused, ``ask`` has a process that has just started make the call, with the same
+    foreground check as the driver. Joining the input of the window in front (``AttachThreadInput``) does not
     do: Windows denies it for a Store app such as Settings or Calculator. No key or click is sent, and nothing is
     asked when another window came forward since, as the person may have gone there, or once ``wanted`` says no.
     ``windows`` lists the top-level windows, front-most first (given for tests, as the others are).
