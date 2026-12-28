@@ -20,12 +20,12 @@ _SCALE = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "秒": 1, "分�
 _EN = r"([0-9]{1,6}|[a-z]+(?:[ -][a-z]+){0,4}) (second|minute|hour|day)s?"
 _ZH = r"([0-9]{1,6}|[零一二两三四五六七八九十百千万]{1,10}) *(秒|分钟|小时|天)"
 _TIMER = (
-    re.compile(rf"(?:(?:set|start) a )?timer for {_EN}", re.I),
+    re.compile(rf"(?:(?:set|start) a )?timer for {_EN}", re.I | re.ASCII),
     re.compile(rf"设置(?:一个)? *{_ZH}的?(?:计时器|倒计时)"),
     re.compile(rf"倒计时 *{_ZH}"),
 )
-_REMINDER = (re.compile(rf"remind me in {_EN} to (.+)", re.I), re.compile(rf"{_ZH}后提醒我 *(.+)"))
-_ALARM = (re.compile(r"set an alarm for (.+)", re.I), re.compile(r"设置(.+?)的?闹钟"))
+_REMINDER = (re.compile(rf"remind me in {_EN} to (.+)", re.I | re.ASCII), re.compile(rf"{_ZH}后提醒我 *(.+)"))
+_ALARM = (re.compile(r"set an alarm for (.+)", re.I | re.ASCII), re.compile(r"设置(.+?)的?闹钟"))
 
 
 class Request(BaseModel):

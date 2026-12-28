@@ -75,3 +75,8 @@ def test_reminder_length_limit_preserves_the_whole_text() -> None:
     result = parse(reminder)
     assert result is not None and result.text == reminder[len(prefix):]
     assert parse(reminder + "x") is None
+
+
+@pytest.mark.parametrize("words", ["timer for 3 mİnutes", "remind me in 5 mİnutes to call", "timer for 2 ſeconds"])
+def test_unrecognized_units_do_not_crash(words: str) -> None:
+    assert parse(words) is None

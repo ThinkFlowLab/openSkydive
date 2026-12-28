@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -115,11 +115,11 @@ def test_lock_deadline_and_retry_do_not_drop_alarms(tmp_path: Path, monkeypatch)
         try:
             with monkeypatch.context() as patch:
                 timer = Mock()
-                timer.monotonic.side_effect = [10.0, 11.99, 12.0]
+                timer.monotonic.side_effect = [10.0, 10.1, 11.999, 12.0]
                 patch.setattr(timer_file, "time", timer)
                 with pytest.raises(TimeoutError):
                     run(path, "timer for 10 minutes")
-                timer.sleep.assert_called_once_with(0.02)
+                timer.sleep.assert_called_once_with(pytest.approx(0.001))
         finally:
             release()
     assert path.read_bytes() == original
@@ -188,3 +188,52 @@ def test_last_second_before_alarm_cannot_snooze_it(tmp_path: Path) -> None:
     assert request is not None
     outcome = timer_file.execute(path, request, NOW.replace(second=59), lambda: True)
     assert outcome.status == "not_ringing"
+
+
+@pytest.mark.parametrize("data", [
+    b'{"version":true,"timers":[]}', b'{"version":1.0,"timers":[]}',
+    b'{"version":1,"timers":[{"id":"a","kind":"timer","due":1}],"timers":[]}',
+    b'{"version":1,"timers":[{"id":"a","kind":"timer","due":1,"due":2}]}',
+    b'{"version":1,"timers":[{"id":"a","kind":"timer","due":1,"at":null}]}',
+    b'{"version":1,"timers":[{"id":"a","kind":"alarm","due":null,"at":"2026-12-27T06:30"}]}',
+    b'{"version":1,"timers":[{"id":"a","kind":"timer","due":1,"text":"\\udc00"}]}',
+    b'\xff\xfe', b'[' * 1600 + b']' * 1600,
+])
+def test_unreadable_json_stays_intact(tmp_path: Path, data: bytes) -> None:
+    path = tmp_path / "timers.json"
+    path.write_bytes(data)
+    with pytest.raises(timer_file.Unreadable):
+        run(path, "timer for 10 minutes")
+    assert path.read_bytes() == data
+
+
+def test_snooze_compares_the_wall_clock_before_rounding(tmp_path: Path) -> None:
+    path = tmp_path / "timers.json"
+    run(path, "set an alarm for 21:01")
+    request = parse("snooze the alarm")
+    assert request is not None
+    outcome = timer_file.execute(path, request, NOW.replace(second=59, microsecond=500000), lambda: True)
+    assert outcome.status == "not_ringing"
+
+
+def test_lock_deadline_expires_before_another_attempt(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "timers.json"
+    clock = Mock()
+    clock.monotonic.side_effect = [10.0, 10.0, 11.999, 12.0]
+    take = Mock(side_effect=[BlockingIOError, Mock()])
+    monkeypatch.setattr(timer_file, "time", clock)
+    monkeypatch.setattr(timer_file, "_hold", take)
+    with pytest.raises(TimeoutError):
+        run(path, "timer for 3 minutes")
+    take.assert_called_once()
+    clock.sleep.assert_called_once_with(pytest.approx(0.001))
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("month,day,hour,offset", [(3, 8, 2, -4), (11, 1, 1, -5)])
+def test_alarm_uses_wall_time_across_clock_changes(month: int, day: int, hour: int, offset: int) -> None:
+    stamp = datetime(2026, month, day, hour, 30)
+    alarm = timer_file.Entry(id="clock", kind="alarm", at=stamp.strftime(timer_file.STAMP))
+    zone = timezone(timedelta(hours=offset))
+    assert alarm.remaining(stamp.replace(tzinfo=zone, fold=1)) == 0
+    assert alarm.remaining(stamp.replace(tzinfo=zone, minute=29, second=59, microsecond=500000)) == 1

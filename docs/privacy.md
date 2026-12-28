@@ -242,6 +242,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
 | `app-notes.json` | The notes you wrote for each app. |
 | `history.jsonl` | Your history, described below. |
+| `timers.json` | Scheduled times, identifiers and local reminder text. The timer writer removes the file when the last entry is dismissed. |
+| `timers.lock` | The desktop app and bridge use this empty file to take turns updating the schedule. |
+| `.timers-*` | A temporary copy beside `timers.json` during a write. A crash can leave a copy with reminder text in this folder. |
 | `mcp.json` | The port and token for other agents, described below. |
 | `running.lock`, `running.json` | Windows and Linux only: an empty file that is locked while openSkydive runs, and the port and token with which a second start opens the bar of the running app, described below. |
 | `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |

@@ -1,5 +1,7 @@
 """Local schedules shared with the desktop alarm window."""
 
+import json
+import math
 import os
 import tempfile
 import time
@@ -10,7 +12,7 @@ from pathlib import Path
 from typing import Literal, Self
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .commands.timers import Request
 from .voice_models import _hold
@@ -36,7 +38,7 @@ class Entry(BaseModel):
 
     @model_validator(mode="after")
     def valid_time(self) -> Self:
-        if (self.due is None) == (self.at is None):
+        if (self.due is None) == (self.at is None) or {"due", "at"} <= self.model_fields_set:
             raise ValueError("one time required")
         if self.at is not None and datetime.strptime(self.at, STAMP).strftime(STAMP) != self.at:
             raise ValueError("invalid wall time")
@@ -46,12 +48,12 @@ class Entry(BaseModel):
         if self.due is not None:
             return self.due - int(now.timestamp())
         assert self.at is not None
-        return int(datetime.strptime(self.at, STAMP).timestamp() - now.timestamp())
+        return math.ceil((datetime.strptime(self.at, STAMP) - now.replace(tzinfo=None)).total_seconds())
 
 
 class Schedule(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
-    version: Literal[1]
+    version: int = Field(ge=1, le=1)
     timers: list[Entry] = Field(max_length=CAPACITY)
 
     @model_validator(mode="after")
@@ -67,6 +69,13 @@ class Result(BaseModel):
     seconds: int | None = None
 
 
+def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise Unreadable("duplicate schedule key")
+    return record
+
+
 def load(path: Path) -> Schedule:
     try:
         with path.open("rb") as stream:
@@ -76,8 +85,9 @@ def load(path: Path) -> Schedule:
     if len(raw) > MAX_BYTES:
         raise Unreadable("schedule exceeds size limit")
     try:
-        return Schedule.model_validate_json(raw)
-    except ValidationError:
+        record = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+        return Schedule.model_validate(record)
+    except (ValueError, RecursionError):
         raise Unreadable("unrecognized schedule") from None
 
 
@@ -90,15 +100,15 @@ def _check(allowed: Allowed) -> None:
 def _locked(path: Path, allowed: Allowed) -> Iterator[None]:
     deadline = time.monotonic() + 2
     with path.with_suffix(".lock").open("a+b") as lock:
-        while True:
+        while time.monotonic() < deadline:
             _check(allowed)
             try:
                 release = _hold(lock)
                 break
             except (BlockingIOError, PermissionError):
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("timer schedule busy") from None
-                time.sleep(0.02)
+                time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
+        else:
+            raise TimeoutError("timer schedule busy")
         try:
             yield
         finally:
@@ -110,7 +120,7 @@ def _save(path: Path, schedule: Schedule, allowed: Allowed) -> None:
     if not schedule.timers:
         path.unlink()
         return
-    file = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    file = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".timers-", delete=False)
     staged = Path(file.name)
     try:
         with file:
@@ -128,7 +138,7 @@ def _new(request: Request, now: datetime) -> Entry:
     if request.kind == "alarm":
         assert request.at is not None
         at = datetime.combine(now.date(), request.at)
-        if at <= now:
+        if at <= now.replace(tzinfo=None):
             at += timedelta(days=1)
         return Entry(id=key, kind="alarm", at=at.strftime(STAMP))
     if request.seconds is None or request.kind not in ("timer", "reminder"):
