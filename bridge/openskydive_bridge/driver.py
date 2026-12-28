@@ -40,7 +40,7 @@ class Desktop(Protocol):
         ...
 
     async def call(self, title: str, code: str, *, real_keys: str | None = None,
-                   front_keys: bool | dict[str, str] = ..., ask_first: list[str] | None = ...) -> Mapping[str, Any]:
+                   front_keys: bool | dict[str, str] | dict[str, bool | str] = ..., ask_first: list[str] | None = ...) -> Mapping[str, Any]:
         """The computer_use tool's result as MCP sends it: ``content`` blocks and ``isError``.
 
         ``real_keys``: the chord this call may press once on the person's keyboard, which only Instant's own step names.
@@ -142,9 +142,9 @@ def plain_failure(error: Exception, failed: Message | None) -> Exception:
     return AgentFailed(failed)
 
 
-def _key_options(authorize: Authorize, code: str) -> dict[str, bool | dict[str, str] | list[str]]:
+def _key_options(authorize: Authorize, code: str) -> dict[str, bool | dict[str, str] | dict[str, bool | str] | list[str]]:
     permission = getattr(authorize, "front_keys", lambda _: False)(code)
-    allowed: dict[str, bool | dict[str, str] | list[str]] = {"front_keys": permission} if permission else {}
+    allowed: dict[str, bool | dict[str, str] | dict[str, bool | str] | list[str]] = {"front_keys": permission} if permission else {}
     blocked = getattr(authorize, "not_asked", lambda _: None)(code)
     if blocked is not None:
         allowed["ask_first"] = blocked

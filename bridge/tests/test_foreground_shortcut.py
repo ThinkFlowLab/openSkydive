@@ -237,3 +237,68 @@ async def test_the_window_warning_includes_the_localized_risk(windows):
     assert question.say == {"code": "ask.presses", "values": {
         "question": {"code": "ask.shortcut", "values": {"app": "chrome", "keys": "Ctrl+W", "step": "Close tab"}},
         "keys": "Ctrl+W", "does": {"code": "shortcut.closes", "values": {}}}}
+
+
+PASTE = 'computer.app("Chrome").element(3).paste("one\\ntwo")'
+
+
+@pytest.mark.parametrize("code, keys", (
+    (PASTE, False), (f'{PASTE}\ncomputer.app("Chrome").press_key("Return")', True), ('put = computer.app("Chrome").paste\nput("a")', False),
+))
+async def test_a_paste_names_the_window_in_front_and_asks_nothing(windows, code, keys):
+    allow, _, questions = authorizer_for()
+    assert await allow("Fill in", code) is None
+    assert _key_options(allow, code)["front_keys"] == {"keys": keys, "paste": "17:33"}
+    assert not questions and not isinstance(allow.front_keys(code), dict)
+
+
+async def test_a_name_an_earlier_step_left_may_paste_too(windows):
+    allow, _, _ = authorizer_for()
+    assert await allow("Keep it", 'put = computer.app("Chrome").paste') is None
+    assert await allow("Fill in", 'put("a")') is None
+    assert allow.front_keys('put("a")') == {"keys": True, "paste": "17:33"}
+
+
+async def test_a_step_without_a_paste_reads_no_window(windows):
+    allow, _, _ = authorizer_for()
+    assert await allow("Type", 'computer.app("Chrome").type_text("paste")') is None
+    windows.assert_not_called()
+
+
+async def test_a_paste_is_for_its_own_step_until_a_pause_or_a_new_instruction(windows):
+    allow, _, _ = authorizer_for()
+    assert await allow("Fill in", PASTE) is None
+    assert not allow.front_keys(PASTE.replace("two", "three")) and not allow.front_keys(PASTE)
+    assert await allow("Fill in", PASTE) is None
+    allow._confirmations.withdraw()
+    assert not allow.front_keys(PASTE)
+    assert await allow("Fill in", PASTE) is None
+    assert await allow("Look", 'computer.app("Chrome").read()') is None
+    assert not allow.front_keys(PASTE)
+
+
+async def test_the_bar_or_an_unknown_window_in_front_gets_no_paste_and_the_step_goes_on(windows, monkeypatch):
+    """The driver then sends the paste to a window at the back, or refuses."""
+    allow, _, _ = authorizer_for()
+    windows.return_value = None
+    assert await allow("Fill in", PASTE) is None and not allow.front_keys(PASTE)
+    windows.return_value = FRONT
+    monkeypatch.setattr(allow, "_bar_let_go", AsyncMock(return_value=False))
+    assert await allow("Fill in", PASTE) is None and not allow.front_keys(PASTE)
+
+
+@pytest.mark.parametrize("limit", ("one app", "background", "hands", "system"))
+async def test_where_the_keyboard_is_not_for_the_agent_no_window_is_read_for_a_paste(windows, monkeypatch, limit):
+    allow, _, _ = authorizer_for()
+    match limit:
+        case "one app":
+            allow._gate = Gate("act", OneApp("Chrome"), confirm=False)
+        case "background":
+            monkeypatch.setenv("OPENSKYDIVE_BACKGROUND_INPUT", "1")
+        case "hands":
+            allow._hands_only_taking_over = True
+        case "system":
+            monkeypatch.setattr(authorizer.sys, "platform", "darwin")
+    await allow("Fill in", PASTE)
+    windows.assert_not_called()
+    assert not allow.front_keys(PASTE)

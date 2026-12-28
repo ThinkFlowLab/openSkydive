@@ -52,7 +52,7 @@ class ComputerUseDesktop:
                 self._turn = None
 
     async def call(self, title: str, code: str, *, real_keys: str | None = None,
-                   front_keys: bool | dict[str, str] = False, ask_first: list[str] | None = None) -> Mapping[str, Any]:
+                   front_keys: bool | dict[str, str] | dict[str, bool | str] = False, ask_first: list[str] | None = None) -> Mapping[str, Any]:
         await self._driver_checked()
         connection = self._connected()
         allowed = {} if real_keys is None else {"real_keys": real_keys}  # a driver without patch 0063 takes no such word

@@ -1,0 +1,264 @@
+What: the host can name the window in front that the pastes of one call may go to, as {"keys": ..., "paste": "process:window"}
+  beside the word for front keys (patch 0069). It goes as request metadata, never as an argument, and ends with the call. The
+  Windows driver gets it with each paste as "approvedWindow", as an approved shortcut names its window. A key never gets it.
+  The driver does nothing with it yet: patch 0100 sends the paste with it.
+  The clipboard backup is told whether the window reads the text late, as a browser does. It took that from the reserved input
+  before, and patch 0100 pastes without one. The answer is the same for every paste of today.
+Default behaviour changed: no.
+Systems: Windows.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patch 0098)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (no real_keys.py)
+Upstream: TODO
+Remove when: patch 0100 goes.
+Test: tests/unit_tests/test_real_keys.py.
+
+diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+index a201867..484ad18 100644
+--- a/computer_use_agent/connection.py
++++ b/computer_use_agent/connection.py
+@@ -232,8 +232,8 @@ class McpConnection:
+         if isinstance(arguments, dict) and "_front_keys" in arguments:
+             arguments = dict(arguments)
+             front = arguments.pop("_front_keys")
+-            if name == "computer_use" and front is True:
+-                meta["computer-use-front-keys"] = True
++            if name == "computer_use" and (front is True or isinstance(front, dict) and "paste" in front):
++                meta["computer-use-front-keys"] = front
+             elif name == "computer_use" and isinstance(front, dict) and real_keys is None:
+                 meta["computer-use-real-keys"] = front
+         # So does the time its reads may go on collecting (computer_use.session.read_within).
+diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
+index 456cab5..9d5b182 100644
+--- a/computer_use_engine/session/real_keys.py
++++ b/computer_use_engine/session/real_keys.py
+@@ -8,6 +8,9 @@ this chord in that call. Code cannot ask for it: no argument of press_key or of
+ 
+ A Windows app, such as Calculator, does nothing with the driver's messages for Return or Escape. A host may say, for one
+ call in the same way, that such keys go to the keyboard while that app's window is in front ("front keys").
++
++A paste by Ctrl+V into the window in front goes to the keyboard too. The host names the one window that may get it, beside
++the front keys: {"keys": whether front keys are allowed, "paste": "process:window"}. It lasts for the pastes of that call.
+ """
+ 
+ from __future__ import annotations
+@@ -19,25 +22,28 @@ from typing import Any, Mapping
+ from computer_use.protocol.validation import normalize_key
+ 
+ Permission = str | dict[str, str]
+-REVISION = 5
++Front = bool | dict[str, bool | str]
++WINDOW = re.compile(r"[1-9][0-9]{0,9}:[1-9][0-9]{0,18}")  # process:window
++REVISION = 6
+ META_KEY = "computer-use-real-keys"  # the request metadata a host names the chord with
+-FRONT_META_KEY = "computer-use-front-keys"  # and the one it allows front keys with: true
++FRONT_META_KEY = "computer-use-front-keys"  # and the one it allows front keys with: true, or both words for a paste
+ FRONT_ARGUMENT = "_front_keys"  # how a host gives that to the client, which sends it as metadata, never as an argument
+ 
+ # In the MCP server: the chord of the call being sent to the worker.
+ CALL_CHORD: ContextVar[Permission | None] = ContextVar("computer_use_real_keys", default=None)
+ 
+-CALL_FRONT: ContextVar[bool] = ContextVar("computer_use_front_keys", default=False)
++CALL_FRONT: ContextVar[Front] = ContextVar("computer_use_front_keys", default=False)
+ 
+ _chord: Permission | None = None  # in the worker: of the call under way, until it is pressed
+ _front = False  # in the worker: whether the call under way allows front keys
++_paste: str | None = None  # in the worker: the window in front that the pastes of the call under way may go to
+ 
+ 
+ def _permission(value: object) -> Permission | None:
+     if isinstance(value, str):
+         return value
+     match value:
+-        case {"chord": str(chord), "window": str(window)} if re.fullmatch(r"[1-9][0-9]{0,9}:[1-9][0-9]{0,18}", window):
++        case {"chord": str(chord), "window": str(window)} if WINDOW.fullmatch(window):
+             try:
+                 return {"chord": normalize_key(chord, windows=True), "window": window}
+             except ValueError:
+@@ -49,22 +55,31 @@ def chord_of(metadata: Mapping[str, object] | None) -> Permission | None:
+     return _permission((metadata or {}).get(META_KEY))
+ 
+ 
+-def front_of(metadata: Mapping[str, Any] | None) -> bool:
+-    return (metadata or {}).get(FRONT_META_KEY) is True
++def _front_words(value: object) -> Front:
++    match value:
++        case {"keys": bool(), "paste": str(window)} if len(value) == 2 and WINDOW.fullmatch(window):
++            return value
++    return value is True
++
++
++def front_of(metadata: Mapping[str, Any] | None) -> Front:
++    return _front_words((metadata or {}).get(FRONT_META_KEY))
+ 
+ 
+ def message_fields() -> dict[str, Any]:
+     """What the server adds to the message that sends a call to the worker."""
+     chord = CALL_CHORD.get()
+     fields: dict[str, Any] = {} if chord is None else {"realKeys": chord}
+-    if CALL_FRONT.get():
+-        fields["frontKeys"] = True
++    if front := CALL_FRONT.get():
++        fields["frontKeys"] = front
+     return fields
+ 
+ 
+ def run_started(chord: object, front: object = False) -> None:
+-    global _chord, _front
+-    _chord, _front = _permission(chord), front is True
++    global _chord, _front, _paste
++    words = _front_words(front)
++    _chord = _permission(chord)
++    _front, _paste = (words["keys"], words["paste"]) if isinstance(words, dict) else (words, None)
+ 
+ 
+ def run_ended() -> None:
+@@ -84,8 +99,10 @@ def take(key: str) -> dict[str, bool | str]:
+     return {"realKeys": True}
+ 
+ 
+-def intent_fields(platform: str, intent: Any) -> dict[str, bool]:
+-    """What a key press for an app or an element tells the Windows driver, which looks at the window itself."""
++def intent_fields(platform: str, intent: Any) -> dict[str, bool | str]:
++    """What a key press or a paste for an app or an element tells the Windows driver, which looks at the window itself."""
++    if platform == "windows" and intent.kind == "paste" and _paste is not None:
++        return {"approvedWindow": _paste}
+     if not _front or platform != "windows" or intent.kind != "key":
+         return {}
+     modifiers = intent.parameters["key"].casefold().split("+")[:-1]
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs b/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs
+index ea5488b..16663d8 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedClipboard.cs
+@@ -10,6 +10,8 @@ namespace ComputerUse.Windows
+     {
+         Window ClipboardReceiver { get; }
+         string ClipboardSession { get; }
++        // A frame can take Ctrl+V before its renderer reads the text.
++        bool ReadsLate { get; }
+     }
+ 
+     // A new message-only window in the backup process owns the temporary
+@@ -36,7 +38,11 @@ namespace ComputerUse.Windows
+         {
+             var command = Wire.Obj("op", op, "id", protectionId, "owner", actor.Handle.ToInt64().ToString(),
+                                    "sequence", (long)sequence);
+-            if (op == "protectClipboard") command["source"] = DirectedInputClient.Identity(consumer);
++            if (op == "protectClipboard")
++            {
++                command["source"] = DirectedInputClient.Identity(consumer);
++                command["readsLate"] = documentPaste;
++            }
+             return protect(Wire.Obj("command", command, "timeout", 500), request);
+         }
+ 
+@@ -46,7 +52,7 @@ namespace ComputerUse.Windows
+             if (protect == null || window == null) throw new Failure("input_unavailable", "clipboard backup unavailable");
+             consumer = window.ClipboardReceiver;
+             string session = window.ClipboardSession;
+-            documentPaste = session != null;
++            documentPaste = window.ReadsLate;
+             protectionId = session ?? Guid.NewGuid().ToString("N");
+             var reply = Wire.Object(ProtectCommand("protectClipboard", 0, request));
+             Wire.Keys(reply, "window,sequence");
+diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+index e6e885e..55d2ecb 100644
+--- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+@@ -161,7 +161,7 @@ namespace ComputerUse.Windows
+             }
+             else if (SupportsPaste && kind == "paste")
+             {
+-                Wire.Keys(p, "text");
++                Wire.Keys(p, "text", "approvedWindow");
+                 NativePaste.Validate(Wire.Str(p, "text", true));
+             }
+             else
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index 2e7c89e..3d76ba7 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -504,7 +504,8 @@ namespace ComputerUse.Windows
+             }
+ 
+             public Window ClipboardReceiver { get { return recipient; } }
+-            public string ClipboardSession { get { return pasteChord ? pair.PasteSession :
++            public bool ReadsLate { get { return document != null || pasteChord; } }
++            public string ClipboardSession { get { return pair == null ? null : pasteChord ? pair.PasteSession :
+                 document == null ? null : pair.ClipboardSession; } }
+ 
+             public Func<bool> ObservePaste(Request r)
+diff --git a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
+index 399da74..4a7a1b7 100644
+--- a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
++++ b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
+@@ -84,7 +84,7 @@ namespace ComputerUse.Windows
+                     EndClipboard();
+                     return true;
+                 }
+-                Wire.Keys(command, op == "protectClipboard" ? "op,id,owner,sequence,source" : "op,id,owner,sequence");
++                Wire.Keys(command, op == "protectClipboard" ? "op,id,owner,sequence,source,readsLate" : "op,id,owner,sequence");
+                 var handle = new IntPtr(Int64.Parse(Wire.Str(command, "owner")));
+                 var sequence = (uint)Wire.Num(command, "sequence", 0, UInt32.MaxValue, true);
+                 if (remaining <= 0 || active != null && (!active.Pasting || active.Id != id))
+@@ -101,7 +101,7 @@ namespace ComputerUse.Windows
+                         throw new Failure("stale_target", "local paste must retain its document receiver");
+                     var backup = new NativeClipboardWin32();
+                     object reservation;
+-                    try { reservation = backup.Backup(id, handle, consumer, request, document: active != null); }
++                    try { reservation = backup.Backup(id, handle, consumer, request, document: Wire.Bool(command, "readsLate")); }
+                     catch { backup.Dispose(); throw; }
+                     clipboardId = id;
+                     clipboardUntil = NativeDragSession.Uptime + remaining + 1000;
+diff --git a/tests/unit_tests/test_real_keys.py b/tests/unit_tests/test_real_keys.py
+index 5f153c7..7bd5ba5 100644
+--- a/tests/unit_tests/test_real_keys.py
++++ b/tests/unit_tests/test_real_keys.py
+@@ -235,6 +235,48 @@ def test_front_keys_are_for_key_presses_on_windows_in_the_call_that_allows_them(
+         assert _payload("windows") == {"key": "Return"}
+ 
+ 
++PASTE = {"keys": False, "paste": "17:33"}
++
++
++def _pasted(platform, target=None):
++    transport = SimpleNamespace(platform=platform)
++    intent = SimpleNamespace(kind="paste", parameters={"text": "a"}, global_input=True)
++    return ConnectionPort._intent_payload(transport, intent, target)["parameters"]
++
++
++def test_a_paste_names_its_window_on_windows_in_the_call_that_allows_it():
++    real_keys.run_started(None, PASTE)
++    assert _pasted("windows") == _pasted("windows") == {"text": "a", "approvedWindow": "17:33"}
++    assert [_pasted("macos"), _pasted("linux"), _pasted("windows", GlobalTarget("s"))] == [{"text": "a"}] * 3
++    assert _payload("windows") == {"key": "Return"} and real_keys.take("ctrl+v") == {}, "it is for a paste, never for a key"
++    real_keys.run_started(None, {**PASTE, "keys": True})
++    assert _payload("windows") == {"key": "Return", "frontKeys": True} and "approvedWindow" in _pasted("windows")
++    real_keys.run_ended()
++    assert _pasted("windows") == {"text": "a"}
++
++
++@pytest.mark.parametrize("bad", ({"paste": "17:33"}, {**PASTE, "paste": "0:33"}, {**PASTE, "paste": None}, {**PASTE, "keys": 1}, {**PASTE, "more": 1}, "17:33"))
++def test_a_malformed_word_allows_no_paste(bad):
++    real_keys.run_started(None, bad)
++    assert _pasted("windows") == {"text": "a"} and _payload("windows") == {"key": "Return"}
++
++
++def test_the_window_of_a_paste_is_host_metadata():
++    async def run():
++        host = ComputerUseServer()
++        try:
++            async with create_connected_server_and_client_session(host.server) as client:
++                connection = _connection(client)
++                code = "from computer_use.session import real_keys\nprint('window', real_keys._paste)"
++                for allowed, window in (({"_front_keys": PASTE}, "17:33"), ({}, "None"), ({"_front_keys": True}, "None")):
++                    result = await connection._invoke("computer_use", {"code": code, **allowed})
++                    assert f"window {window}" in "".join(part.text for part in result.content if part.type == "text")
++        finally:
++            await host.close()
++
++    asyncio.run(run())
++
++
+ @pytest.mark.parametrize("ending", ("pass", "raise ValueError('later')", "this is no Python"))
+ def test_front_keys_end_with_their_call(ending):
+     async def run():

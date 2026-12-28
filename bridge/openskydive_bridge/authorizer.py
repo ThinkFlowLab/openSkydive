@@ -215,6 +215,7 @@ MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu c
                "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
 MENU_MAY_CLOSE = MENU_CLOSES + (" If the menu is closed already, press Escape first. If that would close a window "
                                 "that has opened since, click there by element number, or first click something there that asks nothing.")
+_PASTE = re.compile(r"\.paste\b")
 _RIGHT_CLICK = re.compile(r"ClickOption\([^()\n]*[\"']right[\"']")
 _ESCAPE = re.compile(r"['\"]esc(?:ape)?['\"]", re.I)
 _A_MENU = re.compile(r"^(?:Menu|Popup) (?:for window\b|source \d+:)(?![^\n]*\(main\b)", re.M)
@@ -692,6 +693,7 @@ class Authorizer:
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
         self._driver_blocks = None if driver_patches.driver_python() else driver_patches.offers_ask_first()
         self._shortcut: tuple[str, tuple[int, int], dict[str, str]] | None = None
+        self._paste_window: tuple[str, tuple[int, int], str] | None = None  # the one in front that the step may paste into by Ctrl+V
         self._asked_keys: tuple[str, tuple[int, int], tuple[str, ...]] | None = None  # see ``not_asked``
 
     async def __call__(
@@ -765,7 +767,7 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
-        self._agreed_paste = self._shortcut = None
+        self._agreed_paste = self._shortcut = self._paste_window = None
         self._typed_secrets.drop()
         if self.outcome and (why := self._refused(self.outcome, title, code)):
             return why
@@ -1058,28 +1060,42 @@ class Authorizer:
             return True
 
     async def _keys_ready(self, code: str, bridge_owned: bool, shortcut: _Shortcut | None) -> bool:
-        if bridge_owned or not self._allows_front(code):
+        if bridge_owned or not (self._may_paste(code) or self._allows_front(code)):
             return shortcut is None
         released = await self._bar_let_go()
         if shortcut is None:
+            self._paste_window = self._takes_paste(code) if released else None
             return True
         return released and foreground.shortcut_window() == shortcut.window and not await self._withheld(shortcut.window[0])
+
+    def _takes_paste(self, code: str) -> tuple[str, tuple[int, int], str] | None:
+        window = foreground.shortcut_window() if self._may_paste(code) else None
+        return (code, self._moment, window[1]) if window else None
 
     def _permission(self, code: str, shortcut: _Shortcut | None) -> tuple[str, tuple[int, int], dict[str, str]] | None:
         if shortcut is None:
             return None
         return code, self._moment, {"chord": shortcut.chord, "window": shortcut.window[1]}
 
-    def front_keys(self, code: str) -> bool | dict[str, str]:
-        """Consume this step's permission for one shortcut or allow ordinary foreground keys."""
+    def front_keys(self, code: str) -> bool | dict[str, str] | dict[str, bool | str]:
+        """Consume this step's permission for one shortcut or for pasting into one window, or allow ordinary foreground keys."""
         permission, self._shortcut = self._shortcut, None
+        paste, self._paste_window = self._paste_window, None
         if permission and permission[:2] == (code, self._moment):
             return permission[2]
-        return self._allows_front(code) and not app_shortcut(code)
+        keys = self._allows_front(code) and not app_shortcut(code)
+        return {"keys": keys, "paste": paste[2]} if paste and paste[:2] == (code, self._moment) else keys
 
     def _allows_front(self, code: str) -> bool:
-        return (sys.platform == "win32" and not self._hands_only_taking_over
-                and (presses_keys(code) or self._kept.used_by(code)))
+        return self._shares_keyboard and (presses_keys(code) or self._kept.used_by(code))
+
+    def _may_paste(self, code: str) -> bool:
+        return (self._shares_keyboard and self._gate.allows_foreground_shortcut
+                and (_PASTE.search(code) is not None or self._kept.used_by(code)))
+
+    @property
+    def _shares_keyboard(self) -> bool:
+        return sys.platform == "win32" and not self._hands_only_taking_over
 
     def _shown_paste(self, code: str, reading: Reading, command: Found | None) -> str | None:
         """The step's one paste, if a question about it shows exactly that text and the app, and the step does it once

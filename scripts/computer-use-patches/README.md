@@ -254,6 +254,8 @@ Each patch's note says what it does in full. In short:
   can come between the keys of a shortcut. The driver then says that the result is unknown. Needs 0095.
 - `0098-borrow-no-ctrl-in-front-to-select-the-old-text-on-windows.patch`: to replace a text, the driver sends no Ctrl+A to a
   field in the window in front, where a letter typed meanwhile would join it. Needs 0097.
+- `0099-name-the-window-that-a-paste-may-go-to-on-windows.patch`: the bridge names the window in front that the pastes of one
+  step may go to. The driver does nothing with it by itself. Needs 0069 and 0098.
 
 ## Adding a patch
 
