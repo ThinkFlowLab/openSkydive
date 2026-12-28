@@ -122,11 +122,13 @@ def _reveal(platform: str, key: str, allowed: Callable[[], bool]) -> bool:
     item = latest_file(folder, allowed, key)
     if item is None or not allowed():
         return False
-    return _select_item(platform, item, allowed)
+    return _select_item(platform, item, allowed, key)
 
 
-def _select_item(platform: str, item: Path, allowed: Callable[[], bool]) -> bool:
+def _select_item(platform: str, item: Path, allowed: Callable[[], bool], key: str) -> bool:
     if platform == "win32":
+        if key == "screenshots":
+            return windows_folders.select_screenshot(item, allowed)
         return windows_folders.select_item(item, allowed)
     command = ["/usr/bin/open", "-R", str(item)] if platform == "darwin" else [
         "gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",

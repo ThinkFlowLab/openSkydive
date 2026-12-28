@@ -35,6 +35,7 @@ async def test_only_whole_selection_commands_scan(words: str) -> None:
 
 @pytest.mark.parametrize("platform,leaf,name", [
     ("win32", "Pictures/Screenshots", "Screenshot (52).png"),
+    ("win32", "Pictures/Screenshots", "Screenshot (53).JpEg"),
     ("darwin", "Desktop", "Screenshot 2026-12-27 at 10.02.33 AM.png"),
     ("darwin", "Desktop", "截屏2026-12-27 10.02.33.png"),
     ("linux", "Pictures/Screenshots", "Screenshot 2026-12-27 100233.png"),
