@@ -3,6 +3,7 @@
 What it works with is handed in: the bridge, the browser, the model's stand-in, a camera and a clock."""
 
 import json
+import os
 import queue
 import threading
 from collections.abc import Callable, Iterable
@@ -235,6 +236,8 @@ def say_all(session: Session, steps: Iterable[Step], film: Film, picture: Callab
             small(picture()).save(out / f"{number:02}.png")
             results.write(json.dumps(row, ensure_ascii=False) + "\n")
             print(told(number, row))
+            if os.environ.get("OSD_SYNTHETIC_WHEEL") == "true":
+                print("Motion", number, session.browser.media_probe("movement.slice(0,40)"))
             if row["faults"]:
                 failed.append(step.words)
     return failed

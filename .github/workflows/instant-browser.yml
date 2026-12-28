@@ -105,6 +105,7 @@ jobs:
 
   windows:
     env:
+      OSD_SYNTHETIC_WHEEL: "true"
       OPENSKYDIVE_TEST_BROWSER: ${{ inputs.edge && 'edge' || 'chrome' }}
     if: github.event_name != 'pull_request' && !inputs.layouts && (!inputs.brave || inputs.edge)
     runs-on: windows-latest
