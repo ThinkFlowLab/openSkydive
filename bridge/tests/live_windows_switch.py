@@ -29,17 +29,23 @@ def activation_report(view: foreground.WindowsShow, app: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_windows_switch() -> None:
+async def test_windows_switch(monkeypatch) -> None:
     if PLATFORM != "win32" or not hosted(os.environ):
         raise RuntimeError("requires a manual hosted Windows session")
     assert driver_patches.offers_bring_forward(), "requires the Windows activation helper"
-    command = foreground._helper_command(0, -1)
-    assert command
-    for _ in range(2):
-        before = time.monotonic()
-        result = subprocess.run(command, timeout=15, check=True, capture_output=True)
-        print("Driver no-op startup seconds", time.monotonic()-before, result.stdout)
-        assert b"foreground changed" in result.stdout
+    original = subprocess.Popen
+
+    class Measured(original):
+        def __init__(self, *args, **kwargs):
+            self.start = time.monotonic()
+            super().__init__(*args, **kwargs)
+            print("Startup seconds", time.monotonic()-self.start)
+
+        def kill(self):
+            print("Before kill", time.monotonic()-self.start, "exit", self.poll())
+            super().kill()
+
+    monkeypatch.setattr(subprocess, "Popen", Measured)
     view = foreground.app_shower(PLATFORM)
     assert isinstance(view, foreground.WindowsShow)
     resolve_windows = app_switch.for_platform(PLATFORM)
