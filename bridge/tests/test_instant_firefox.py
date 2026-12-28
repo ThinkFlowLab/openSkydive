@@ -16,7 +16,7 @@ import instant_firefox  # noqa: E402
 import instant_pages  # noqa: E402
 from instant_live import Clock  # noqa: E402
 
-LOOK = {"width": 900, "side": 0, "scroll": 5, "bottom": 4000, "loaded": 1.5, "ready": True, "text": "abc", "values": "5,50", "view": 600, "pressed": [], "ticked": []}
+LOOK = {"width": 900, "side": 0, "scroll": 5, "bottom": 4000, "loaded": 1.5, "ready": True, "text": "abc", "values": "5,50", "view": 600, "pressed": [], "ticked": [], "active": "BODY", "texts": []}
 
 
 class FakeFirefox:
