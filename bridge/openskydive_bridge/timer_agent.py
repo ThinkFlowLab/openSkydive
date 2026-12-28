@@ -73,13 +73,16 @@ class TimerAgent(PreviewAgent):
                 return Message("done.interrupted")
             on_event("acted", {})
         result = await self._execute(self._request, epoch)
+        return self._result(result, self._request.kind)
+
+    def _result(self, result: timer_file.Result, kind: str) -> Message:
         if result.status != "ok":
             raise AgentFailed(self._label("failed", result.status))
         if result.seconds is not None:
             return self._label("done", "remaining", seconds=result.seconds)
-        if self._request.kind == "list":
+        if kind == "list":
             return self._label("done", "list", count=result.count)
-        return self._label("done", self._request.kind)
+        return self._label("done", kind)
 
     async def _execute(self, request: Request, epoch: int) -> timer_file.Result:
         expired = Event()

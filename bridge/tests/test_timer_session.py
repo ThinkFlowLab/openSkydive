@@ -1,8 +1,13 @@
+import asyncio
+import threading
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
-from openskydive_bridge import timer_file
+from openskydive_bridge import __main__, timer_file
+from openskydive_bridge.commands.timers import Request
 from openskydive_bridge.protocol import Command
 from tests.test_instant import _said, _wait_for
 from tests.test_local_answers import Told
@@ -92,17 +97,21 @@ async def test_unreadable_schedule_stays_intact(tmp_path: Path) -> None:
     assert path.read_text() == SECRET and not trial.planner.queries
 
 
-async def test_reminder_while_an_agent_runs_is_not_a_model_instruction(tmp_path: Path) -> None:
+@pytest.mark.parametrize("text,taken", [(REMIND, False), ("Use the PDF format", True)])
+async def test_steering_only_sends_ordinary_instructions(tmp_path: Path, text: str, taken: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     agent = Steerable([READ, CLICK], step_delay=0.02)
     overlay = Overlay(agent)
     path = tmp_path / "timers.json"
     overlay.session.use_timers(path)
+    callback = Mock(return_value=True)
+    monkeypatch.setattr(overlay.session, "_voice_steer_sent", callback)
     await overlay.start()
     await overlay.until("step")
-    await overlay.send("follow_up", task="t1", text=REMIND)
-    assert overlay.of("steer")[-1].fields["state"] == "not_taken"
+    await overlay.send("follow_up", task="t1", text=text, steer=True)
     await overlay.until("done")
-    assert not agent.instructions and not path.exists()
+    assert callback.call_args.args[1] is taken
+    assert agent.instructions == ([text] if taken else [])
+    assert not path.exists()
     await overlay.session.close()
 
 
@@ -112,6 +121,8 @@ async def test_partial_speech_neither_schedules_nor_sends_a_reminder(tmp_path: P
     trial.session.use_timers(path)
     await trial.session.handle(Command("start", {"task": "t", "text": REMIND, "mode": "act", "early": True}))
     await _wait_for(trial._events, "failed")
+    if trial.session._worker is not None:
+        await trial.session._worker
     assert not path.exists() and not trial.planner.queries and SECRET not in repr(trial._events)
     await trial.session.close()
 
@@ -169,3 +180,48 @@ async def test_instant_off_preserves_normal_requests(tmp_path: Path) -> None:
     trial.session.use_timers(path)
     await trial.says("set a timer for two hours")
     assert not path.exists() and len(trial.planner.queries) == 1
+
+
+async def test_recap_preserves_ordinary_requests() -> None:
+    trial = Told()
+    await _said(trial.session, trial._events, "follow_up", "describe it", previous_request="open Notes", previous_summary="Opened Notes")
+    assert "open Notes" in trial.planner.queries[0] and "Opened Notes" in trial.planner.queries[0]
+    await trial.session.close()
+
+
+async def test_only_a_configured_desktop_enables_the_route(tmp_path: Path) -> None:
+    path = tmp_path / "timers.json"
+    absent = Told()
+    __main__._timers(absent.session, {})
+    await absent.says("set a timer for five minutes")
+    assert len(absent.planner.queries) == 1
+    trial = Told()
+    __main__._timers(trial.session, {"OPENSKYDIVE_TIMERS_FILE": str(path)})
+    await trial.says("set a timer for five minutes")
+    assert path.exists() and not trial.planner.queries
+
+
+async def test_pause_while_waiting_for_the_schedule_cancels_the_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    trial = Told()
+    path = tmp_path / "timers.json"
+    trial.session.use_timers(path)
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    execute = timer_file.execute
+
+    def blocked(path: Path, request: Request, now: datetime, allowed: timer_file.Allowed) -> timer_file.Result:
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(2)
+        return execute(path, request, now, allowed)
+
+    monkeypatch.setattr(timer_file, "execute", blocked)
+    await trial.session.handle(Command("start", {"task": "t", "text": REMIND, "mode": "act"}))
+    await asyncio.wait_for(started.wait(), 2)
+    await trial.session.handle(Command("pause", {"task": "t"}))
+    release.set()
+    await _wait_for(trial._events, "failed")
+    if trial.session._worker is not None:
+        await trial.session._worker
+    assert not path.exists()
+    await trial.session.close()

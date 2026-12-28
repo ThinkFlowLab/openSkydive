@@ -442,9 +442,7 @@ class Session:
             await self._ask(command, command.text)
 
     async def _without_model(self, command: Command) -> bool:
-        if await self._undone(command):
-            return True
-        if self._timer_path is not None and await self._schedule(command, self._timer_path):
+        if await self._local_request(command):
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
@@ -460,6 +458,11 @@ class Session:
         step, lookup_ms, build_ms = planned
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
         return True
+
+    async def _local_request(self, command: Command) -> bool:
+        if await self._undone(command):
+            return True
+        return self._timer_path is not None and await self._schedule(command, self._timer_path)
 
     def use_timers(self, path: Path) -> None:
         self._timer_path = path

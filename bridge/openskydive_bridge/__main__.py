@@ -224,6 +224,11 @@ def _hands_off(args) -> HandsOff | None:
     return HandsOff(desktop_idle(), pointer=desk_pointer(), own=own_devices(), presses=desk_presses())
 
 
+def _timers(session: Session, env: Mapping[str, str]) -> None:
+    if timer_path := env.get("OPENSKYDIVE_TIMERS_FILE"):
+        session.use_timers(Path(timer_path))
+
+
 def _run_log_folder():
     from .run_log import folder
 
@@ -281,8 +286,7 @@ async def _run(args, redactor: Redactor) -> None:
         plan_access=plan_access,
     )
     session.use_output(output_for(sys.platform))
-    if timer_path := os.environ.get("OPENSKYDIVE_TIMERS_FILE"):
-        session.use_timers(Path(timer_path))
+    _timers(session, os.environ)
     session.use_browser(page_opener(sys.platform))
     session.use_switch(app_switch_for(sys.platform))
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
