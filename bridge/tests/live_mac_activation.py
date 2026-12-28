@@ -25,7 +25,8 @@ def shown(pid: int) -> int:
 
 @pytest.mark.parametrize("bring", [lambda pid: MacShow()("Google Chrome"), lambda pid: MacForeground().bring_back(pid)],
                          ids=["show", "bring back"])
-def test_chrome_opens_no_window_when_it_comes_forward(bring: Callable[[int], bool]) -> None:
+def test_chrome_opens_no_window_when_it_comes_forward(bring: Callable[[int], bool], caplog) -> None:
+    caplog.set_level("INFO")  # what the script answered
     if sys.platform != "darwin" or not hosted(os.environ):
         raise RuntimeError("requires a manual hosted Mac session")
     front = MacForeground()

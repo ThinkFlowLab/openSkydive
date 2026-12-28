@@ -25,7 +25,8 @@ function run(argv) {
     .filter((w) => w.kCGWindowLayer === 0 && w.kCGWindowAlpha > 0
       && w.kCGWindowBounds.Width >= 200 && w.kCGWindowBounds.Height >= 140)
     .map((w) => w.kCGWindowOwnerPID);
-  if (wait && !owners(false).some((pid) => pids.includes(pid))) return "no window";
+  const shows = (onScreen) => owners(onScreen).some((pid) => pids.includes(pid));
+  if (wait && !shows(false)) return "no window";
   const activate = $.NSAppleEventDescriptor
     .appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(0x6d697363, 0x61637476, $(), -1, 0);
   const how = $.NSDictionary.dictionaryWithObjectForKey(activate, $.NSWorkspaceLaunchConfigurationAppleEvent);
@@ -36,7 +37,7 @@ function run(argv) {
     $.NSThread.sleepForTimeInterval(0.02);
     if (pids.includes(owners(true)[0])) return "shown";  // the list is front to back
   }
-  return "no window";
+  return shows(true) ? "shown" : "no window";  // a slow Mac: on screen, though not in front yet
 }
 """
 
@@ -61,7 +62,7 @@ def _open(path: str, limit: float) -> None:
 
 
 def _activated(path: str, window_within: float, limit: float, wanted: Callable[[], bool]) -> bool:
-    """Whether macOS activated the app and, unless ``window_within`` is 0, a window of it was in front within that time."""
+    """Whether macOS activated the app and, unless ``window_within`` is 0, a window of it was on screen within that time."""
     try:
         answer = _script_says([path, str(window_within)], limit, wanted)
     except (OSError, subprocess.SubprocessError) as error:
