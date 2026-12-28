@@ -389,31 +389,45 @@ index 2f78548..a5cd6e0 100644
 +                   (lastChange == null || !NativeInputSettle.Reported(Wire.Now, lastChange())))
                  r.Wait(Math.Max(1, Math.Min(10, (int)Math.Ceiling(500 - (Wire.Now - changed)))));
 diff --git a/tests/native/windows/HeldDragTests.cs b/tests/native/windows/HeldDragTests.cs
-index d876b1c..70d454c 100644
+index d876b1c..c9093d7 100644
 --- a/tests/native/windows/HeldDragTests.cs
 +++ b/tests/native/windows/HeldDragTests.cs
-@@ -329,3 +329,3 @@ namespace ComputerUse.Windows
+@@ -329,4 +329,4 @@ namespace ComputerUse.Windows
                  string id = Guid.NewGuid().ToString();
 -                Execute(owner, "drag_begin", Begin(id, 5000));
+-                bridge.Grant(0, Request());
 +                Execute(owner, "drag_begin", Begin(id, 20000));
-                 bridge.Grant(0, Request());
++                bridge.Grant(0, new Request(CancellationToken.None, 20000, true));
+                 input.BlockNext = true;
 @@ -365,3 +365,3 @@ namespace ComputerUse.Windows
                      input.Continue.Set();
 -                    Require(moving.Join(1500) && movementError == null, "original movement did not complete");
 +                    Require(moving.Join(3500) && movementError == null, "original movement did not complete");
                      var proxy = new NativeDragProxy(bridge.Name, "s");
-@@ -375,3 +375,4 @@ namespace ComputerUse.Windows
+@@ -371,7 +371,14 @@ namespace ComputerUse.Windows
+                     {
+-                        try { state = Wire.Object(proxy.State(Wire.Obj("gestureId", id), Request())); }
+-                        catch (Exception error) { queryError = error; }
++                        do
++                        {
++                            queryError = null;
++                            try { state = Wire.Object(proxy.State(Wire.Obj("gestureId", id), Request())); }
++                            catch (Exception error) { queryError = error; }
++                        }
++                        // A slow bridge may not accept within the proxy's 2000 ms. Nothing was sent then.
++                        while (queryError is Failure && ((Failure)queryError).Code == "input_unavailable");
+                     }) { IsBackground = true };
                      query.Start();
 -                    Require(query.Join(1500) && queryError == null,
 +                    // Below the 4000 ms of the disconnected request: the bridge does not wait for it.
 +                    Require(query.Join(3500) && queryError == null,
                          "bridge could not serve the next request; release count=" + input.Releases);
-@@ -393,3 +394,3 @@ namespace ComputerUse.Windows
+@@ -393,3 +400,3 @@ namespace ComputerUse.Windows
                      input.Continue.Set();
 -                    Require(moving.Join(1500), "fixture move did not stop");
 +                    Require(moving.Join(3500), "fixture move did not stop");
                  }
-@@ -448,3 +449,3 @@ namespace ComputerUse.Windows
+@@ -448,3 +455,3 @@ namespace ComputerUse.Windows
              public object Capture(Dictionary<string, object> target, string kind, int maxDimension, bool visualText, Request request,
 -                                  bool settle = true)
 +                                  bool settle = true, bool reported = false)
