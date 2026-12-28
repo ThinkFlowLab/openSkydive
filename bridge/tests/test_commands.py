@@ -101,6 +101,13 @@ def test_a_browser_gets_its_own_keys(app, words, mac, others):
     assert step is None if mac is None else f'press_key("{mac}"' in step.code
 
 
+@pytest.mark.parametrize("app, keys", (("Safari", None), ("Safari浏览器", None), ("Safari Technology Preview", None), ("Firefox", "cmd+d"), ("Google Chrome", "cmd+d")))
+def test_a_bookmark_that_only_opens_a_dialog_is_for_the_model(app, keys):
+    """Safari asks where to put it, and has no bookmark until someone presses Add."""
+    step = plan("bookmark this page", target=replace(CHROME, app=app), scope=EveryApp(), platform="darwin")
+    assert step is None if keys is None else f'press_key("{keys}"' in step.code
+
+
 def test_chrome_keeps_its_keys_for_tabs():
     pressed = {words: plan(words, target=CHROME, scope=EveryApp(), platform="win32").real_keys for words in ("next tab", "上一个标签页", "the last tab")}
     assert pressed == {"next tab": "ctrl+tab", "上一个标签页": "ctrl+shift+tab", "the last tab": "ctrl+9"}
