@@ -46,6 +46,11 @@ on:
         description: Run just the video commands with a page and a video of the test's own
         type: boolean
         default: false
+      numbered:
+        description: Show numbers on Chrome's controls and press by them on this system, and run nothing else
+        type: choice
+        options: ["", all, ubuntu-latest, windows-latest, macos-latest]
+        default: ""
   workflow_call:
     inputs:
       candidate:
@@ -66,10 +71,50 @@ env:
   PYTHONUTF8: "1"
 
 jobs:
+  numbered:
+    if: inputs.numbered
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.numbered == 'all' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || format('["{0}"]', inputs.numbered)) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - if: runner.os == 'Linux'
+        env:
+          ACCESSIBILITY_ENABLED: "1"
+        run: |
+          sudo apt-get update -qq
+          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+          xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
+            'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/numbered_controls.py --chrome-flag=--force-renderer-accessibility --out "$RUNNER_TEMP/numbered"'
+      - if: runner.os == 'Windows'
+        run: |
+          scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+          bridge\.venv\Scripts\python.exe -u qa\live\numbered_controls.py --out "$env:RUNNER_TEMP\numbered"
+          exit $LASTEXITCODE
+      - if: runner.os == 'macOS'
+        env:
+          COMPUTER_USE_MACOS_DRIVER: parent
+        run: |
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+          bridge/.venv/bin/python -u qa/live/numbered_controls.py --out "$RUNNER_TEMP/numbered"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: numbered-${{ matrix.os }}
+          path: ${{ runner.temp }}/numbered
+
   linux:
     env:
       OPENSKYDIVE_TEST_BROWSER: ${{ inputs.brave && 'brave' || 'chrome' }}
-    if: github.event_name != 'pull_request' && !inputs.layouts && !inputs.edge && !inputs.candidate
+    if: github.event_name != 'pull_request' && !inputs.layouts && !inputs.edge && !inputs.candidate && !inputs.numbered
     strategy:
       fail-fast: false
       matrix:
@@ -111,7 +156,7 @@ jobs:
   windows:
     env:
       OPENSKYDIVE_TEST_BROWSER: ${{ inputs.edge && 'edge' || 'chrome' }}
-    if: github.event_name != 'pull_request' && !inputs.layouts && (!inputs.brave || inputs.edge)
+    if: github.event_name != 'pull_request' && !inputs.layouts && (!inputs.brave || inputs.edge) && !inputs.numbered
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -138,7 +183,7 @@ jobs:
           path: ${{ runner.temp }}/instant
 
   windows-keys:
-    if: inputs.candidate == '' && (github.event_name != 'workflow_dispatch' || (!inputs.layouts && !inputs.edge && !inputs.brave && !inputs.named && !inputs.video))
+    if: inputs.candidate == '' && (github.event_name != 'workflow_dispatch' || (!inputs.layouts && !inputs.edge && !inputs.brave && !inputs.named && !inputs.video && !inputs.numbered))
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -152,7 +197,7 @@ jobs:
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:
-    if: github.event_name != 'pull_request' && (inputs.layouts || (!inputs.edge && !inputs.brave))
+    if: github.event_name != 'pull_request' && (inputs.layouts || (!inputs.edge && !inputs.brave)) && !inputs.numbered
     runs-on: macos-latest
     timeout-minutes: 30
     env:

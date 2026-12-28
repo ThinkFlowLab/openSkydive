@@ -73,13 +73,15 @@ function values() {
 </script>""" % (_OPTIONS, _OPTIONS)
 LINES = "".join(f'<p style="padding:0 40px;color:#0006">{number}</p>' for number in range(1, 30))
 NAMED = """<style>button, input, label, a {font: 24px sans-serif; margin: 0 8px}</style><div style="padding:0 32px;font:24px sans-serif">
-<button>Count up</button><button>Delete draft</button><button>Twin</button><button>Twin</button><button disabled>Locked</button>
+<button>Count up</button><button data-is="Delete draft">Delete draft</button><button data-is="first twin">Twin</button><button data-is="second twin">Twin</button>
+<button data-is="unnamed" style="width:40px;height:34px"></button><button disabled>Locked</button>
 <a href="#here">More news</a></div><div style="padding:20px 32px;font:24px sans-serif">
 <label><input type="checkbox">Rush order</label><label><input type="checkbox" checked>Gift wrap</label>
 <input type="password" aria-label="Secret code" size="8"></div>
 <script>window.pressed = []; document.addEventListener('click', event => {
   const el = event.target;
-  if (el.matches('button, a, [type=password], [type=checkbox]')) pressed.push(el.labels?.[0]?.textContent || el.textContent || el.ariaLabel) })</script>"""
+  if (el.matches('button, a, [type=password], [type=checkbox]')) pressed.push(el.dataset.is || el.labels?.[0]?.textContent || el.textContent || el.ariaLabel) });
+document.addEventListener('contextmenu', event => { event.preventDefault(); pressed.push('menu of ' + event.target.dataset.is) })</script>"""
 COLOURS = {"Before": "#d8b4fe", "One": "#93c5fd", "Two": "#86efac", "Three": "#fcd34d", "Other": "#d1d5db"}
 LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: document.title, width: innerWidth,
  view: innerHeight, values: typeof values === 'function' ? values() : '',

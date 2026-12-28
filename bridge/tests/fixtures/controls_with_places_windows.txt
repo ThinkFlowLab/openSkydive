@@ -1,0 +1,247 @@
+app=0 window=0 'Two - Google Chrome' (foreground app)
+app=0 window=1 'Other - Google Chrome' (foreground app)
+Window 0, App: "chrome" (window scope); computer.app('application:1c43c5ca9a5a4d8ebaa099a838e95bbf').read(window=0).
+Reported input window: unknown
+Window 1: "Other - Google Chrome" (outside read scope); window=1
+Tree: full
+AX: collected; Image: not requested.
+0 window (reports focus) Two - Google Chrome, Secondary Actions: "Window.Close"
+	1 pane (reported disabled) Click: deferred
+	2 region Two - Google Chrome
+		3 region
+			4 region
+				5 region
+					6 button Minimize | 7 button Maximize
+					8 button Restore
+					9 button Close
+				10 region
+					11 region
+					12 region
+						Toolbar: 13 tool bar Multiple selection: false, Selection required: false
+							14 button (reported disabled) Back, Click: deferred, Secondary Actions: "Invoke.Invoke"
+								Description: "Press to go back, context menu to see history"
+							15 button (reported disabled) Forward, Click: deferred, Secondary Actions: "Invoke.Invoke"
+								Description: "Press to go forward, context menu to see history"
+							16 button Reload, Description: Reload this page
+							17 button Home, Description: Open the home page
+							18 button Open tab in split view
+							19 container
+								20 button
+								21 button View site information | 22 edit (text-input) Address and search bar, Value: 127.0.0.1:64889/Two, Shortcut: Ctrl+L
+									Help: Ask Google or type a URL
+								23 text (read-only) ""
+								24 text (read-only) ""
+								25 button
+									26 alert
+								Elements [alert]: 27–33
+								34 button
+									35 alert
+								Elements [alert]: 36–45
+								46 region
+									47 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										48 alert (reported disabled) Click: deferred
+									49 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										50 alert (reported disabled) Click: deferred
+									51 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										52 alert (reported disabled) Click: deferred
+									53 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										54 alert (reported disabled) Click: deferred
+									55 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										56 alert (reported disabled) Click: deferred
+									57 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										58 alert (reported disabled) Click: deferred
+									59 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										60 alert (reported disabled) Click: deferred
+									61 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										62 alert (reported disabled) Click: deferred
+									63 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										64 alert (reported disabled) Click: deferred
+									65 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										66 alert (reported disabled) Click: deferred
+									67 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										68 alert (reported disabled) Click: deferred
+									69 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										70 alert (reported disabled) Click: deferred
+									71 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										72 alert (reported disabled) Click: deferred
+									73 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										74 alert (reported disabled) Click: deferred
+									75 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										76 alert (reported disabled) Click: deferred
+									77 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										78 alert (reported disabled) Click: deferred
+									79 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										80 alert (reported disabled) Click: deferred
+									81 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										82 alert (reported disabled) Click: deferred
+									83 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										84 alert (reported disabled) Click: deferred
+									85 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										86 alert (reported disabled) Click: deferred
+									87 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										88 alert (reported disabled) Click: deferred
+									89 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										90 alert (reported disabled) Click: deferred
+									91 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										92 alert (reported disabled) Click: deferred
+									93 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										94 alert (reported disabled) Click: deferred
+									95 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										96 alert (reported disabled) Click: deferred
+									97 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										98 alert (reported disabled) Click: deferred
+									99 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										100 alert (reported disabled) Click: deferred
+									101 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										102 alert (reported disabled) Click: deferred
+									103 button (reported disabled) Click: deferred, Secondary Actions: "Invoke.Invoke"
+										104 alert (reported disabled) Click: deferred
+									105 button Bookmark this tab
+								106 button Clear input
+								107 text (read-only) ""
+							108 region
+								109 button (collapsed) Extensions, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								110 button Close side panel
+							111 region
+							112 region
+								113 region
+							114 button (leaf) Energy Saver is on, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							115 button Performance issue alert
+							116 button (leaf) "Control your music, videos, and more", Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							117 region
+								118 region
+								119 button (collapsed) Check your tasks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							120 button Open Gemini in Chrome
+							121 button (collapsed) Sign in to Chrome?, Description: You, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							122 button (collapsed) Hidden toolbar buttons, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							123 button (collapsed) Chrome, Description: Customize and control Google Chrome, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+						Toolbar: 124 tool bar Bookmarks, Multiple selection: false, Selection required: false
+							125 Bookmark button Apps, Description: Show apps
+							126 Bookmark folder button (collapsed) Managed bookmarks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							Toolbar: 127 tool bar Saved Tab Groups, Multiple selection: false, Selection required: false
+								128 button (collapsed) Tab groups, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							129 separator Separator
+							130 button (collapsed) Menu containing hidden bookmarks, Description: Hidden bookmarks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							131 Bookmark folder button (collapsed) All Bookmarks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							132 separator Separator
+						133 region
+					134 region
+						135 region
+						136 region
+							Region: 137 document
+								138 region
+							139 region
+							140 region
+							141 pane Chrome Legacy Window
+								Region: 142 document (value read-only, focusable, reports focus) Two, Text read-only: "mixed", Document text: "Two\nCount upDelete draftTwinTwin\n￼\nLockedMore news\n￼\n￼\nSecret code\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29", Control value: http://127.0.0.1:64889/Two
+									143 container (read-only) Value: Two
+										144 text (read-only) Two
+									145 container (read-only) Value: "Count upDelete draftTwinTwin\n￼\nLockedMore news"
+										146 button (read-only) Count up | 147 button (read-only) Delete draft | 148 button (read-only) Twin | 149 button (read-only) Twin | 150 button (read-only) Value: ￼
+										151 button (reported disabled, read-only) Locked, Click: deferred, Secondary Actions: "Invoke.Invoke"
+										152 link (read-only) More news, Value: http://127.0.0.1:64889/Two#here, Document text: More news
+											153 text (read-only)
+									154 container Value: Secret code
+										155 check box (off, replace-only) Rush order, Value: "", Document text: ￼, Secondary Actions: "Toggle.Toggle" | 156 check box (on, replace-only) Gift wrap, Value: "", Document text: ￼, Secondary Actions: "Toggle.Toggle" | 157 edit (text-input) Secret code, Protected: true, Value: <unavailable>
+							216 region
+							Region: 217 document
+								218 region
+							Elements [region]: 219–224
+							225 region
+								226 text (read-only) 127.0.0.1:64889, Description: http://127.0.0.1:64889/Two | 227 button Close this view
+							228 region
+							229 region
+						230 separator
+							231 slider (replace-only) Split View Resize Handle (draggable), Value: ""
+						232 region
+							Region: 233 document
+								234 region
+							235 region
+							236 region
+							Region: 237 document
+								238 region
+							239 region
+							Region: 240 document
+								241 region
+							Elements [region]: 242–247
+							248 region
+								249 text (read-only) ""
+								250 button Close this view
+							251 region
+							252 region
+						253 region
+							254 region
+								255 text (read-only) Create split view
+						Elements [region]: 256–260
+					261 container Infobar Container
+						262 region
+					263 region
+						Elements 264–267 [region]
+						264 | 265
+						266 | 267
+						268 region
+					269 region
+						270 region
+						271 slider (replace-only) Side Panel Resize Handle (draggable), Value: ""
+					272 region
+						274 button (collapsed) Tab search, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand" [273 region]
+						275 region
+							Region: 276 tab Multiple selection: true, Selection required: false
+								277 tab item (selectable) One - Memory usage - 19.2 MB, Secondary Actions: "SelectionItem.AddToSelection", "SelectionItem.RemoveFromSelection", 1 more actions (details: element 277)
+									278 button (reported disabled) Mute tab, Click: deferred, Secondary Actions: "Invoke.Invoke"
+									279 button Close
+								280 tab item (selected) Two, Secondary Actions: "SelectionItem.AddToSelection", "SelectionItem.RemoveFromSelection", 1 more actions (details: element 280)
+									281 button (reported disabled) Mute tab, Click: deferred, Secondary Actions: "Invoke.Invoke"
+									282 button Close
+								283 tab item (selectable) Three, Secondary Actions: "SelectionItem.AddToSelection", "SelectionItem.RemoveFromSelection", 1 more actions (details: element 283)
+									284 button (reported disabled) Mute tab, Click: deferred, Secondary Actions: "Invoke.Invoke"
+									285 button Close
+								286 region
+							287 region
+						288 button New Tab, Description: New tab | 289 region
+						290 region
+							291 region
+								292 region
+								293 button (collapsed) Check your tasks, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+							294 button Open Gemini in Chrome
+							295 region
+					296 region
+						297 region
+							298 button (reported disabled) Collapse tabs (Ctrl+Shift+L), Click: deferred, Secondary Actions: "Invoke.Invoke"
+							299 region
+								300 button (collapsed) Tab groups, Secondary Actions: "ExpandCollapse.Collapse", "ExpandCollapse.Expand"
+								301 button Tab search
+						302 region
+							303 region
+							305 button New tab [304 region]
+							306 region
+						307 slider (replace-only) Vertical Tab Strip Resize Handle (Draggable), Value: ""
+						308 region
+					Elements [region]: 309–313
+			314 region
+Text selection [142] (complete; 0/0 ranges): none
+Selected children of 276: 280
+Window bounds of element 0 (reported geometry): outside: 162–215; intersect edge: 160, 161, 250; unknown: 8, 17, 18, 20, 23–45, 47–104, 106–108, 110–120, 122, …
+Captured details (same observation):
+Captured element 6:
+
+Source: {"backend":"windows","session":"b28600b3-5c4e-40b8-9990-7ff03865ee55","observation":"observation:ba043ec7ca334e63a214972dad4ec8d6","node":"node:6e8b895974504659b02967dacb0787d0","scope":["b28600b3-5c4e-40b8-9990-7ff03865ee55","instance:9a81ffec14d74fe19f3d05b98b84cc96","window:efa3cdbc2253498bbbbdd9ef98c65c79","surface:6871641ae02f4b8a888f2bd7d6bf0f9a","node:5bb1937044584c08ad85f239da3146c6"],"observed":{"id":"observation:ba043ec7ca334e63a214972dad4ec8d6","startedAt":1798450266460,"completedAt":1798450267952}}
+6 native element
+	"role": "button"
+	"identifier": "view_1"
+	"role_description": "button"
+	"name": "Minimize"
+	"description": ""
+	"control_value.value" status: {"state":"unsupported","issues":[{"path":["nodes","node:6e8b895974504659b02967dacb0787d0","control_value","value"],"state":"unsupported","alternatives":[]}]}
+	"text.content" status: {"state":"unsupported","issues":[{"path":["nodes","node:6e8b895974504659b02967dacb0787d0","text","content"],"state":"unsupported","detail":"UIA does not expose TextPattern or a child text range","alternatives":[]}],"detail":"UIA does not expose TextPattern or a child text range"}
+	"numeric_value.value" status: {"state":"unsupported","issues":[{"path":["nodes","node:6e8b895974504659b02967dacb0787d0","numeric_value","value"],"state":"unsupported","alternatives":[]}]}
+	"states.enabled": true
+	"states.focusable": true
+	"states.focused": false
+	"states.protected": false
+	"states.offscreen": false
+	"states.virtualized": false
+	"geometry.bounds": {"space":"windows:screen","x":595,"y":61,"width":45,"height":39,"valid":true}
+	"supplements[0]": {"key":"collection.detail","value":"Raw children describe exposed objects, not all logical items or pixels. No realization or scrolling performed."}
+	"supplements[1]": {"key":"windows.is_control_element","value":true}
+INSTANT_PLACES {"places": [[0, "windows:screen", 40, 60, 700, 600], [6, "windows:screen", 595, 61, 45, 39], [7, "windows:screen", 640, 61, 46, 39], [9, "windows:screen", 686, 61, 46, 39], [14, "windows:screen", 54, 106, 34, 34], [15, "windows:screen", 90, 106, 34, 34], [16, "windows:screen", 126, 106, 34, 34], [21, "windows:screen", 174, 111, 24, 24], [105, "windows:screen", 492, 111, 24, 24], [109, "windows:screen", 48, 100, 28, 28], [121, "windows:screen", 537, 106, 150, 34], [123, "windows:screen", 692, 106, 34, 34], [128, "windows:screen", 54, 146, 28, 28], [130, "windows:screen", 682, 146, 28, 28], [146, "windows:screen", 88, 302, 114, 34], [147, "windows:screen", 217, 302, 141, 34], [148, "windows:screen", 373, 302, 66, 34], [149, "windows:screen", 454, 302, 67, 34], [150, "windows:screen", 542, 296, 41, 34], [151, "windows:screen", 88, 336, 94, 34], [152, "windows:screen", 204, 339, 118, 27], [155, "windows:screen", 96, 402, 13, 13], [156, "windows:screen", 259, 402, 14, 13], [227, "windows:screen", 708, 628, 24, 24], [250, "windows:screen", 36, 146, 24, 24], [274, "windows:screen", 54, 66, 28, 28], [276, "windows:screen", 76, 60, 443, 41], [277, "windows:screen", 76, 60, 160, 41], [279, "windows:screen", 194, 66, 28, 28], [280, "windows:screen", 218, 60, 160, 41], [282, "windows:screen", 336, 66, 28, 28], [283, "windows:screen", 360, 60, 159, 41], [285, "windows:screen", 477, 66, 28, 28], [288, "windows:screen", 513, 60, 28, 41], [298, "windows:screen", 60, 67, 32, 32], [300, "windows:screen", 62, 107, 28, 28], [301, "windows:screen", 62, 137, 28, 28], [305, "windows:screen", 60, 182, 32, 32]], "unread": 0}
