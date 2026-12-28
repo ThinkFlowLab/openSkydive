@@ -58,6 +58,7 @@ from .local_agent import AskingAgent, BrowserAgent, CaptureAgent, CommandPreview
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said
 from .run_log import RunLog
 from .routine_agent import Asks, RoutineAgent, RoutineStep, presses_once, worded
+from .routine_run import RoutineRun
 from .timer_agent import TimerAgent
 from .undo_agent import UndoAgent
 from .undo_log import KEEP_S, UndoLog
@@ -75,6 +76,7 @@ SETTING_READ_TIMEOUT_S = 5.0
 _Found = TypeVar("_Found")
 TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
 BRAIN_PRIVATE = Message("failed.privateMode")
+KEEPS_ITS_WORDS = (TimerAgent, RoutineAgent, RoutineRun)  # what was asked of these goes to no model
 
 log = logging.getLogger(__name__)
 
@@ -105,7 +107,7 @@ VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to a
 
 def _voice_and_task_text(agent: AgentPort, request: str, asked_for: str) -> tuple[str, str]:
     """Only voice needs the original request for a timer or a routine to match a pending pause or stop."""
-    if isinstance(agent, (TimerAgent, RoutineAgent)):
+    if isinstance(agent, KEEPS_ITS_WORDS):
         return request, asked_for
     return asked_for, request
 
@@ -117,7 +119,7 @@ def _recap(command: Command) -> str:
     if not isinstance(request, str) or not request.strip():
         return ""
     previous = now_said(request.strip())
-    if timers.reminder(previous) or timers.lists_schedule(previous) or routines.parse(previous) is not None:
+    if timers.reminder(previous) or timers.lists_schedule(previous):
         return ""
     summary = summary.strip() if isinstance(summary, str) and summary.strip() else "no summary"
     return RECAP.format(request=request.strip(), summary=summary)
@@ -577,32 +579,80 @@ class Session:
 
     async def _routine(self, command: Command) -> bool:
         path = self._routine_path
+        if path is None or command.fields.get("early") is True:
+            return False
         request = routines.parse(now_said(command.text))
-        if path is None or request is None or command.fields.get("early") is True:
-            return False
-        if request.kind == "delete" and self._no_routine(path, request.name):
-            return False
+        return request is not None and await self._routine_asked(command, path, request)
+
+    async def _routine_asked(self, command: Command, path: Path, request: routines.Request) -> bool:
+        kept = self._kept_routines(path)
+        routine = routine_file.named(kept or [], request.name)
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        match request.kind:
+            case "run":
+                return routine is not None and await self._do_routine(command, routine, chinese)
+            case "delete" if routine is None and kept is not None:
+                return False
+        return await self._keep_routines(command, path, request, chinese)
+
+    async def _keep_routines(self, command: Command, path: Path, request: routines.Request, chinese: bool) -> bool:
         refused = await self._no_steps(command, request.steps, chinese) if request.kind == "make" else None
         asks = Asks(lambda: self._timer_epoch(agent), self._confirm_local)
         agent = RoutineAgent(path, request, refused, chinese, self._preview(), asks)
+        return await self._begin_routine(command, agent)
+
+    async def _do_routine(self, command: Command, routine: routine_file.Routine, chinese: bool) -> bool:
+        refused = None if self._routines_work() else worded(chinese, "failed.routineNotHere")
+        perform = partial(self._perform, command, self._privacy_changes)
+        return await self._begin_routine(command, RoutineRun(routine, refused, chinese, self._preview(), perform))
+
+    async def _begin_routine(self, command: Command, agent: RoutineAgent | RoutineRun) -> bool:
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True
 
     @staticmethod
-    def _no_routine(path: Path, name: str) -> bool:
-        """Whether no routine has this name. A file that cannot be read does not tell."""
+    def _kept_routines(path: Path) -> list[routine_file.Routine] | None:
+        """None when the file cannot be read."""
         try:
-            return routine_file.named(routine_file.load(path), name) is None
+            return routine_file.load(path)
         except (kept_file.Unreadable, OSError):
-            return False
+            return None
+
+    def _routines_work(self) -> bool:
+        return not self._background and self._local_change_allowed()
+
+    async def _perform(self, command: Command, privacy: int, words: str, conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
+        """Does one step of a routine as if it were said now, with the run, the checks and the questions of the routine."""
+        if blocked := await self._handoff_block():
+            return blocked
+        if self._privacy_changes != privacy:
+            return Message("done.privateNow")
+        step = self._step_of(command, words, trial=False)
+        self._desktop_start = self._arbiter.epoch + privacy
+        if not await self._without_model(step):
+            raise self._needs_model(step)
+        agent = step.agents[0]
+        self._instant_agent = agent
+        self._bind_permission(agent)
+        authorize.new_app_request(words)
+        authorize.bring_forward_with(self._shower_for(agent))
+        return await agent.run(words, conversation_id, on_event, authorize)
+
+    @staticmethod
+    def _needs_model(step: RoutineStep) -> AgentFailed:
+        return AgentFailed(worded(instant_mod.answer_in_chinese(step.text, _language_name(step)), "failed.routineNeedsModel"))
+
+    def _shower_for(self, agent: AgentPort) -> Shower | None:
+        """Guiding or a dry run acts on no app; Background mode acts on it where it is; Instant acts only on the
+        already-bound window and never raises the old browser back over a switch."""
+        return self._show if self._mode == "act" and not self._background and not isinstance(agent, InstantAgent) else None
 
     async def _no_steps(self, command: Command, steps: tuple[str, ...], chinese: bool) -> Message | None:
         """Why these cannot be the steps of a routine."""
         if not 1 <= len(steps) <= routines.MOST_STEPS:
             return worded(chinese, "failed.routineSteps", most=routines.MOST_STEPS)
-        if self._background or not self._local_change_allowed():
+        if not self._routines_work():
             return worded(chinese, "failed.routineNotHere")
         before, self._window_kind = self._window_kind, None
         try:
@@ -1044,12 +1094,9 @@ class Session:
             return None
 
     async def _run_local(self, command: Command, agent: LocalAgent) -> None:
-        if isinstance(command, RoutineStep):
-            command.agents.append(agent)
-            return
-        self._asked_for = str(agent.title()) if isinstance(agent, (TimerAgent, RoutineAgent)) else command.text
+        self._asked_for = str(agent.title()) if isinstance(agent, KEEPS_ITS_WORDS) else command.text
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
-        await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
+        await self._run_or_give(command, agent)
 
     def _instant_intent(self, command: Command) -> instant_mod.Intent | None:
         """The instant command that is asked for, unless its words can mean what was just done or answered."""
@@ -1113,6 +1160,8 @@ class Session:
 
     def _requested_window(self, command: Command) -> Target | None:
         read = self._instant_target
+        if isinstance(command, RoutineStep) and isinstance(read, instant_mod.X11Reader):
+            return read.settled()
         if "x11_target" not in command.fields:
             return read() if read is not None else None
         if not isinstance(read, instant_mod.X11Reader):
@@ -1209,6 +1258,8 @@ class Session:
         return Message("done.privateNow") if self._private else None
 
     async def _hand_over(self, command: Command, conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
+        if isinstance(command, RoutineStep):
+            raise self._needs_model(command)
         if blocked := await self._handoff_block():
             return blocked
         if self._mode == "act" and not self._background:
@@ -1298,7 +1349,14 @@ class Session:
             steer=getattr(self._agent, "steer", None),
             hold_changed=getattr(self._agent, "hold_changed", None),
         )
-        await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
+        await self._run_or_give(command, agent)
+
+    async def _run_or_give(self, command: Command, agent: InstantAgent | LocalAgent) -> None:
+        """Begins the run of a request; the agent of one step goes to the routine that runs."""
+        if isinstance(command, RoutineStep):
+            command.agents.append(agent)
+        else:
+            await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
 
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
@@ -1358,7 +1416,8 @@ class Session:
         if command.task not in self._conversations:  # a bridge started since, for example after a model change
             self._conversations[command.task] = uuid4().hex
             self._unheard[command.task] = deque(maxlen=UNHEARD_MOST)
-        recap = _recap(self._with_words_before(command))
+        before = self._with_words_before(command)
+        recap = "" if self._about_routines(before.fields.get("previous_request")) else _recap(before)
         came_with = command.task, recap
         again = came_with == self._came_with and not self._last_request  # Retry: the failed request, with the recap it had
         self._came_with = came_with
@@ -1367,6 +1426,12 @@ class Session:
         if await self._done_here(self._said_again(command)):
             return
         await self._ask(command, self._with_recaps(command))
+
+    def _about_routines(self, previous: object) -> bool:
+        request = routines.parse(now_said(previous.strip())) if isinstance(previous, str) else None
+        if request is None or request.kind != "run":
+            return request is not None
+        return self._routine_path is not None and routine_file.named(self._kept_routines(self._routine_path) or [], request.name) is not None
 
     def _with_recaps(self, command: Command) -> str:
         """The request, after a recap of the turns that the agent, which gets it now, has not seen."""
@@ -2087,9 +2152,7 @@ class Session:
             foreground=self._foreground,
             bar_in_front=self._bar_in_front,
             pictures=pictures,
-            # Guiding or a dry run acts on no app; Background mode acts on it where it is;
-            # Instant acts only on the already-bound window and never raises the old browser back over a switch.
-            show=self._show if self._mode == "act" and not self._background and not isinstance(agent, InstantAgent) else None,
+            show=self._shower_for(agent),
             acts_on_apps=self._mode == "act",
             bar=self._bar,
             runs_commands=self._runs_commands,

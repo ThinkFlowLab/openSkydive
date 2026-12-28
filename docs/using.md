@@ -427,6 +427,12 @@ openSkydive checks that when you make the routine. It names a step that is none 
 A reminder, `keep scrolling`, `again` and another routine cannot be a step. Opening an app (`open Calculator`) cannot be one either:
 that request can need the model. `Show my routines` or `查看例程` lists the names and steps. `Delete the routine morning` or `删除例程早晨` asks first.
 Routines cannot be made in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
+Say `run morning` or `运行早晨` to do the steps in order. The name has to be that of a routine; other words after `run` go to the model.
+Each step is done as if you said it then: in the window that is in front at that moment, with the same checks and, where the command has one, the same question.
+The routine ends at the first step that fails, that you skip, or that would need the model. openSkydive then names that step, says why it ended and lists the steps that did not run.
+What the steps before it changed stays changed. **Stop**, a pause, your mouse and keyboard, and Private mode work as in any task. During a pause between two steps the next one waits.
+A pause during a step can end the routine. A name that is also a command changes nothing: `mute` still mutes, and `run mute` runs the routine.
+
 The [file with your routines](privacy.md#files-openskydive-keeps-on-your-computer) stays on this computer.
 
 Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.

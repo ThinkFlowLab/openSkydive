@@ -18,9 +18,11 @@ from .routine_file import Routine
 
 _CHINESE = {
     "step.routineMake": "保存例程“{name}”",
+    "step.routineRun": "运行例程“{name}”",
     "step.routineShow": "显示例程",
     "step.routineDelete": "删除例程“{name}”",
     "done.routineMake": "已保存例程“{name}”，共 {count} 步。",
+    "done.routineRun": "已运行例程“{name}”。",
     "done.routineShow": "你有 {count} 个例程。\n{routines}",
     "done.routineNone": "你还没有例程。",
     "done.routineDelete": "已删除例程“{name}”。",
@@ -29,6 +31,9 @@ _CHINESE = {
     "failed.routineExists": "已经有名为“{name}”的例程，请先删除它。",
     "failed.routineFull": "已经有 {most} 个例程，请先删除一个。",
     "failed.routineUnavailable": "无法读取或保存本机的例程。",
+    "failed.routineEnded": "例程“{name}”在第 {number} 步“{step}”结束。{why}",
+    "failed.routineEndedEarly": "例程“{name}”在第 {number} 步“{step}”结束。{why} 未执行的步骤：{left}。",
+    "failed.routineNeedsModel": "这个命令现在需要模型才能执行。",
     "failed.routineNotHere": "在后台模式、隐私模式、只共享一个应用或每一步都先询问时，不能新建或运行例程。",
 }
 

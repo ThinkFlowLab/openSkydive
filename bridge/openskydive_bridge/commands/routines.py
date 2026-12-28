@@ -1,4 +1,4 @@
-"""Whole requests that make, show or delete a routine: a name for the words of several commands."""
+"""Whole requests that make, run, show or delete a routine: a name for the words of several commands."""
 
 import re
 import unicodedata
@@ -23,13 +23,17 @@ _DELETE = (
     re.compile(rf"(?:删除|删掉)例程{_NAME}"),
     re.compile(rf"(?:删除|删掉)(?:名为|名叫|叫做?)?{_NAME}的?例程"),
 )
+_RUN = (
+    re.compile(rf"run (?:the |my )?(?:routine (?:called |named )?)?{_NAME}", re.I),
+    re.compile(rf"(?:运行|执行)(?:例程)?(?:名为|名叫|叫做?)?{_NAME}(?:的?例程)?"),
+)
 _SHOW = sentence(r"(?:show|list)(?: me)?(?: all)?(?: of)?(?: my| the)? routines", r"what routines do i have\??", r"(?:查看|显示|列出)(?:我的)?(?:所有|全部)?(?:的)?例程")
 _FIRST_WORDS = re.compile(r"^(?:(?:and then|and|then) |然后|最后)", re.I)
 
 
 class Request(BaseModel):
     model_config = ConfigDict(frozen=True)
-    kind: Literal["make", "show", "delete"]
+    kind: Literal["make", "run", "show", "delete"]
     name: str = ""
     steps: tuple[str, ...] = Field(default=(), repr=False)
 
@@ -57,4 +61,6 @@ def parse(text: str) -> Request | None:
         return Request(kind="show")
     if gone := _heard(_DELETE, said):
         return Request(kind="delete", name=gone[1].strip())
+    if ran := _heard(_RUN, said):
+        return Request(kind="run", name=ran[1].strip())
     return None

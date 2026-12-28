@@ -33,6 +33,19 @@ def test_deleting_one(words, name):
     assert parse(words) == Request(kind="delete", name=name)
 
 
+@pytest.mark.parametrize("words, name", (
+    ("run morning", "morning"), ("Run my Good Morning routine.", "Good Morning routine"), ("please run the routine called “morning”", "morning"), ("run routine morning", "morning"), ("run mute", "mute"),
+    ("运行早晨", "早晨"), ("运行早晨例程", "早晨"), ("执行名为早晨的例程。", "早晨"), ("请运行例程早晨", "早晨")))
+def test_running_one(words, name):
+    asked = parse(words)
+    assert (asked.kind, key(asked.name)) == ("run", key(name))
+
+
+@pytest.mark.parametrize("words", ("run", "don't run morning", "run morning, then mute", "start morning", "morning", "运行", "早晨", "不要运行早晨", "run “”"))
+def test_what_runs_none(words):
+    assert parse(words) is None
+
+
 @pytest.mark.parametrize("words", (
     "show my routines", "List the routines.", "show me all of my routines", "show all routines", "list routines", "what routines do I have?", "查看例程", "显示我的例程", "列出所有的例程", "查看全部例程"))
 def test_showing_them(words):

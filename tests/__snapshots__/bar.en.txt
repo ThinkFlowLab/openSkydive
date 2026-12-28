@@ -3582,9 +3582,24 @@ data-chip: Collapse · K1
 - openSkydive could not read or save the routines on this computer.
 + Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
 
-## failed.instantFailed, panel
+## failed.routineEnded, panel
 (as before, but)
 - Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
++ The routine “E1” ended at step E1, “E1”. E1
+
+## failed.routineEndedEarly, panel
+(as before, but)
+- The routine “E1” ended at step E1, “E1”. E1
++ The routine “E1” ended at step E1, “E1”. E1 Steps that did not run: E1.
+
+## failed.routineNeedsModel, panel
+(as before, but)
+- The routine “E1” ended at step E1, “E1”. E1 Steps that did not run: E1.
++ This command needs a model right now.
+
+## failed.instantFailed, panel
+(as before, but)
+- This command needs a model right now.
 + openSkydive could not finish this command: E1.
 
 ## failed.radioAccess, panel
@@ -4105,10 +4120,31 @@ data-chip: Expand · K1
 + title: Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
 + Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
 
-## failed.instantFailed, pill
+## failed.routineEnded, pill
 (as before, but)
 - title: Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
 - Routines cannot be made or run in Background, in Private mode, with one shared app, or when openSkydive asks before every step.
++ title: The routine “E1” ended at step E1, “E1”. E1
++ The routine “E1” ended at step E1, “E1”. E1
+
+## failed.routineEndedEarly, pill
+(as before, but)
+- title: The routine “E1” ended at step E1, “E1”. E1
+- The routine “E1” ended at step E1, “E1”. E1
++ title: The routine “E1” ended at step E1, “E1”. E1 Steps that did not run: E1.
++ The routine “E1” ended at step E1, “E1”. E1 Steps that did not run: E1.
+
+## failed.routineNeedsModel, pill
+(as before, but)
+- title: The routine “E1” ended at step E1, “E1”. E1 Steps that did not run: E1.
+- The routine “E1” ended at step E1, “E1”. E1 Steps that did not run: E1.
++ title: This command needs a model right now.
++ This command needs a model right now.
+
+## failed.instantFailed, pill
+(as before, but)
+- title: This command needs a model right now.
+- This command needs a model right now.
 + title: openSkydive could not finish this command: E1.
 + openSkydive could not finish this command: E1.
 
@@ -6820,10 +6856,17 @@ data-chip: Expand · K1
 + title: Save the routine “E1”
 + Save the routine “E1”
 
-## step.routineShow
+## step.routineRun
 (as before, but)
 - title: Save the routine “E1”
 - Save the routine “E1”
++ title: Run the routine “E1”
++ Run the routine “E1”
+
+## step.routineShow
+(as before, but)
+- title: Run the routine “E1”
+- Run the routine “E1”
 + title: Show your routines
 + Show your routines
 
@@ -7721,9 +7764,14 @@ data-chip: Collapse · K1
 - The alarm will ring again in nine minutes.
 + Saved the routine “E1”. Steps: E1.
 
-## done.routineShow
+## done.routineRun
 (as before, but)
 - Saved the routine “E1”. Steps: E1.
++ Ran the routine “E1”.
+
+## done.routineShow
+(as before, but)
+- Ran the routine “E1”.
 + Routines: E1.
 + E1
 
