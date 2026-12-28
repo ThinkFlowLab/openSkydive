@@ -50,23 +50,28 @@ async def test_hosted_folders() -> None:
         print(words, name)
 
 
+_EXPLORER = """
+$ErrorActionPreference = 'Stop'
+foreach ($window in (New-Object -ComObject Shell.Application).Windows()) {
+    if ($window.FullName -like '*\\explorer.exe') {
+        foreach ($item in $window.Document.SelectedItems()) { $item.Path }
+    }
+}
+"""
+
+
 def selected(platform: str, expected: Path) -> bool:
     if platform == "darwin":
         command = ["osascript", "-e", 'tell application "Finder" to get POSIX path of (selection as alias)']
         wanted = str(expected)
     elif platform == "win32":
-        command = ["cscript.exe", "//Nologo", "//U", str(Path(__file__).with_name("windows_selection.js"))]
+        command = ["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command", _EXPLORER]
         wanted = str(expected)
     else:
         command = ["xclip", "-selection", "clipboard", "-o", "-t", "text/uri-list"]
         wanted = expected.as_uri()
     try:
-        encoding = "utf-16-le" if platform == "win32" else "utf-8"
-        reply = subprocess.check_output(command, encoding=encoding, timeout=2).splitlines()
-        print([row for row in reply if row.startswith(("Windows: ", "Explorer: ", "Selected: "))])
-        reply = [row for row in reply if not row.startswith(("Windows: ", "Explorer: ", "Selected: "))]
-        print("Rows", len(reply), "same path", [Path(path) == expected for path in reply], "BOM", any(path.startswith("\ufeff") for path in reply))
-        return reply == [wanted]
+        return subprocess.check_output(command, encoding="utf-8", timeout=2).splitlines() == [wanted]
     except subprocess.CalledProcessError:
         return False
 
