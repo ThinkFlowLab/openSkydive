@@ -824,7 +824,7 @@ class Session:
         def grant() -> bool:
             nonlocal epoch
             epoch = self._foreground_epoch()
-            return epoch is not None and epoch == self._desktop_start
+            return epoch == self._desktop_start
 
         def allowed() -> bool:
             return self._instant_agent is agent and self._running() and self._foreground_epoch() == epoch
