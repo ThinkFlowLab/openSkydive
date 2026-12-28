@@ -42,6 +42,7 @@ async def test_hide_app(monkeypatch: pytest.MonkeyPatch) -> None:
         cmd[2] = script
         start = time.monotonic()
         try:
+            kwargs["timeout"] = 20
             result = original(cmd, **kwargs)
             print("native result", result.stdout.strip())
             return result
