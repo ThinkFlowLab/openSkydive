@@ -32,12 +32,15 @@ _RISKY = re.compile(
 )
 # The same in the languages a request or an app's own labels are most often in, since the model may write
 # a title in the request's language and a button's label is in the app's (desktop 12-16: a Spanish form
-# task's "Envía el formulario" ran unasked). Spanish, French, German, Portuguese, Italian, Russian, Dutch, Polish,
-# and Hindi below (its own patterns: Devanagari needs different word boundaries). Read in
+# task's "Envía el formulario" ran unasked). Spanish, French, German, Portuguese, Italian, Russian, Ukrainian, Dutch,
+# Polish, and Hindi below (its own patterns: Devanagari needs different word boundaries). Read in
 # the title, the code and an element's label (see risky_element). German "zahlen" alone is not here: it is
 # also the noun "numbers" ("Zahlen eingeben"); "bezahlen" is. "leeren" before a noun is "empty" ("einen leeren
 # Ordner öffnen") and does not count in a title. Polish "prześlij" is not here: it also means "upload".
 # Russian "перевести" and "перевод" are not here: they also mean "translate" ("Перевести текст на английский").
+# Ukrainian "переказати" and "переказ" are not here: they also mean "retell" ("Переказати текст своїми словами");
+# nor "перерахувати" (also "recount"), "плачу" (also "I cry": "Плачу від сміху"), "відправлення" (also a parcel in
+# tracking and a train's departure: "Статус відправлення") or "подати" (also "serve": "Подати каву").
 # Dutch "indien" alone is not here: it also means "if" ("Indien nodig"); "indienen" is. Dutch "delen" (share/divide) and "plaatsen" (place) are
 # not here either. A Dutch compound ending in "knop" (button) counts ("Verwijderknop"), but other joined
 # words do not ("verzendkosten", shipping costs).
@@ -69,6 +72,13 @@ _RISKY_ELSEWHERE = re.compile(
     r"|verwerp(?:en)?|afrekenen|résilie[rz]|abbestellen|kündige|subskryb(?:uj|ować)|отписаться|отпиш(?:ись|итесь)"
     r"|leeren(?!\s+(?!Sie\b)(?-i:[A-ZÄÖÜ][a-zäöüß]))|abonnieren|kündigen|verwerfen|deinstallieren"
     r"|подписаться|подпиш(?:ись|итесь)|списать|спиши(?:те)?"
+    r"|надіслати|надішл(?:и|іть)|надсила(?:ти|ю|ємо|ння)|відправ(?:ити|те|ляти|ляю|ляємо|к[ау])?"
+    r"|видал(?:ити|и|іть|ення)|видаля(?:ти|ю|ємо)|стерти|зітр(?:и|іть)|вилуч(?:ити|и|іть)|прибрати|прибер(?:и|іть)"
+    r"|очист(?:ити|іть)|очищення|спорожн(?:ити|и|іть)"
+    r"|оплат(?:ити|іть)|оплачу(?:вати|ю|ємо)|сплат(?:ити|и|іть|а|у)|сплачу(?:вати|ю|ємо)|заплат(?:ити|іть)"
+    r"|куп(?:ити|іть|івл[яю])|купу(?:вати|ю|ємо)|придба(?:ти|й|йте)|замов(?:ити|те)?"
+    r"|о?публікувати|опублікуй(?:те)?|публіку(?:ю|ємо)|публікаці[яю]"
+    r"|підписатися|підпиш(?:ись|іться)|відписатися|відпиш(?:ись|іться)|списати|спишіть"
     r"|wyślij|wysłać|usuń|usunąć|opróżni(?:j|ć)|odinstal(?:uj|ować)|zapła(?:ć|cić)|płacę|kup(?:ić|uję)?"
     r"|zamów(?:ić)?|zamawiam|opublik(?:uj|ować))\b",
     re.IGNORECASE,
@@ -78,7 +88,8 @@ _RISKY_ELSEWHERE = re.compile(
 # something away and ending a subscription. "Оформить" alone is not risky ("Оформить документ"), nor is "Commander" (a name in English), Italian "ordina" (also "sort"), Dutch "legen"
 # (German for "put"), or "vide", "vacía" and "leeg" ("empty") without what is emptied after them.
 _CHECKOUT = re.compile(
-    r"\b(?:оформи(?:ть|те)?\s+заказ|plac(?:e|es|ing)\s+(?:(?:an|the|my|your)\s+)?order"
+    r"\b(?:оформи(?:ть|те)?\s+заказ|оформ(?:ити|и|іть)\s+замовлення|скасу(?:вати|й|йте)\s+підписку"
+    r"|plac(?:e|es|ing)\s+(?:(?:an|the|my|your)\s+)?order"
     r"|(?:reali[zc](?:ar|a|e)|hacer|haz|tramitar?|finaliz(?:ar|a|e)|fazer|faça|concluir)"
     r"\s+(?:(?:un|el|mi|tu|su|um|o|meu|seu)\s+)?pedido|(?:złóż|złożyć)\s+zamówienie"
     r"|pass(?:er|ez)\s+(?:(?:une|la|ma|votre)\s+)?commande|commande[rz]\s+maintenant"
@@ -99,7 +110,8 @@ _CHECKOUT = re.compile(
 )
 # The first word of one of these phrases, for _may_be_risky.
 _CHECKOUT_STARTS = frozenset((
-    "оформи", "оформить", "оформите", "place", "places", "placing", "złóż", "złożyć",
+    "оформи", "оформить", "оформите", "оформити", "оформіть", "скасувати", "скасуй", "скасуйте",
+    "place", "places", "placing", "złóż", "złożyć",
     "realizar", "realiza", "realice", "realize", "hacer", "haz", "tramitar", "tramita", "finalizar", "finaliza",
     "finalize", "fazer", "faça", "concluir", "passer", "passez", "commander", "commandez", "effettua", "effettuare",
     "concludi", "invia",
@@ -151,7 +163,7 @@ _COVERS_A_FILE = re.compile(
 # these are read only in an element's label.
 _CONFIRM = re.compile(
     r"\b(?:confirm(?:s|ing|ation)?|confirm(?:ar|a|e|er|ez)|valid(?:er|ez)|bestätig(?:en|e)|conferm(?:are|a)"
-    r"|подтверд(?:ить|и|ите)|bevestig(?:en|knop)?|bevestiging|akkoord)\b",
+    r"|подтверд(?:ить|и|ите)|підтверд(?:ити|и|іть)|bevestig(?:en|knop)?|bevestiging|akkoord)\b",
     re.IGNORECASE,
 )
 _CONFIRM_CJK = re.compile("确认|確認|确定|確定|확인")
