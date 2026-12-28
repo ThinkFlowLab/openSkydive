@@ -48,13 +48,17 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 pcmanfm xdg-user-dirs xdg-utils xdotool
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 thunar xdg-user-dirs xdg-utils xdotool xclip x11-utils
           xvfb-run -a dbus-run-session -- bash -ec '
             openbox &
             export XDG_CONFIG_HOME="$(mktemp -d)"
             xdg-user-dirs-update --set DOWNLOAD "$HOME/Downloads"
             xdg-user-dirs-update --set DOCUMENTS "$HOME/Documents"
-            xdg-mime default pcmanfm.desktop inode/directory
+            xdg-mime default thunar.desktop inode/directory
+            test "$(xdg-mime query default inode/directory)" = thunar.desktop
+            thunar --daemon &
+            gdbus wait --session --timeout 15 org.freedesktop.FileManager1
+            gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.DBus.Peer.Ping
             python -m pytest -q -s tests/live_folders.py'
 
   volume:

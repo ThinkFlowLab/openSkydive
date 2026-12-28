@@ -3,11 +3,12 @@
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
-from openskydive_bridge.computer_folders import folder_opener
+from openskydive_bridge.computer_folders import download_revealer, folder_opener
 from openskydive_bridge.computer_media import settled
 from tests.test_local_answers import Told
 
@@ -20,13 +21,18 @@ def showing(platform: str, folder: Path) -> bool:
         shown = subprocess.check_output(command, text=True, timeout=3).rstrip("\n")
     except subprocess.CalledProcessError:
         return False
-    return Path(shown) == folder if platform == "darwin" else shown == folder.name
+    return Path(shown) == folder if platform == "darwin" else shown in {folder.name, f"{folder.name} - Thunar"}
+
+
+def _require_hosted() -> None:
+    if (os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_ACTIONS") != "true"
+            or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"):
+        raise RuntimeError("Requires a manual GitHub hosted runner")
 
 
 @pytest.mark.asyncio
 async def test_hosted_folders() -> None:
-    if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_ACTIONS") != "true":
-        raise RuntimeError("Requires a GitHub hosted runner")
+    _require_hosted()
     opener = folder_opener(sys.platform)
     assert opener is not None
     for words, name in (("open Downloads", "Downloads"), ("打开文档文件夹", "Documents")):
@@ -38,3 +44,45 @@ async def test_hosted_folders() -> None:
         assert not trial.planner.queries and not trial.desktop.calls and "done" in trial.kinds
         assert settled(lambda: showing(sys.platform, expected))
         print(words, name)
+
+
+def selected(platform: str, expected: Path) -> bool:
+    if platform == "darwin":
+        command = ["osascript", "-e", 'tell application "Finder" to get POSIX path of (selection as alias)']
+        wanted = str(expected)
+    else:
+        command = ["xclip", "-selection", "clipboard", "-o", "-t", "text/uri-list"]
+        wanted = expected.as_uri()
+    try:
+        return subprocess.check_output(command, text=True, timeout=2).splitlines() == [wanted]
+    except subprocess.CalledProcessError:
+        return False
+
+
+def _check_selection(expected: Path) -> bool:
+    if sys.platform == "linux":
+        try:
+            active = subprocess.check_output(["xdotool", "getactivewindow"], text=True, timeout=2).strip()
+            window = subprocess.check_output(["xprop", "-id", active, "WM_CLASS"], text=True, timeout=2)
+        except subprocess.CalledProcessError:
+            return False
+        if not window.strip().casefold().endswith(', "thunar"'):
+            return False
+        subprocess.run(["xdotool", "key", "ctrl+c"], check=True, timeout=2)
+    return selected(sys.platform, expected)
+
+
+@pytest.mark.asyncio
+async def test_latest_download() -> None:
+    _require_hosted()
+    reveal = download_revealer(sys.platform)
+    assert reveal is not None
+    for words in ("show my latest download", "显示我最近下载的文件"):
+        with tempfile.NamedTemporaryFile(dir=Path.home() / "Downloads", prefix="selection ", suffix=".txt") as member:
+            expected = Path(member.name)
+            trial = Told()
+            trial.session.use_downloads(reveal)
+            await trial.says(words)
+            assert not trial.planner.queries and not trial.desktop.calls and "done" in trial.kinds
+            assert settled(lambda: _check_selection(expected))
+            print("Verified selection for", words)
