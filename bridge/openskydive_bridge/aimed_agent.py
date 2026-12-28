@@ -125,8 +125,12 @@ class AimedAgent(InstantAgent):
             read_from = _READ_FROM.search(seen)
         if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
             for row in seen.splitlines():
-                if "OSDScrollMarker" in row:
-                    print("ScrollMarker", row[:330], file=sys.stderr)
+                if "OSDScrollMarkerParagraph" in row and read_from and (label := re.match(r"\s*(\d+) text ", row)):
+                    detail = await self._look(element_read_code(read_from[1], int(label[1])))
+                    for line in detail.splitlines():
+                        if "OSDScrollMarkerParagraph" in line or "Actions:" in line or "scroll" in line.casefold():
+                            print("ScrollMarker", line[:330], file=sys.stderr)
+                    break
         found = command.locate(seen, heard)
         words = tree_labels(seen).get(found.number, []) if found else []
         return seen, found, read_from, words
