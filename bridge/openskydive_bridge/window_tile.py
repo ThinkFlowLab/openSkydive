@@ -15,6 +15,7 @@ Box = tuple[int, int, int, int]
 Layout = tuple[Box, ...]
 _SW_FLAGS = 0x4000 | 0x0200 | 0x0010 | 0x0004  # Queue without activating or reordering windows.
 _PER_MONITOR_V2 = -4
+SW_MAXIMIZE = 3
 _VISIBLE_FRAME = 9  # DWMWA_EXTENDED_FRAME_BOUNDS leaves out the invisible resize borders that GetWindowRect counts.
 _SLACK = 2  # Windows rounds the pixels of an app that does not scale itself.
 
@@ -28,6 +29,8 @@ def declare(user: ctypes.CDLL) -> None:
     user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Monitor)]
     user.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.c_void_p, ctypes.c_void_p, wintypes.LPARAM]
     user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *([ctypes.c_int] * 4), wintypes.UINT]
+    user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user.ShowWindowAsync.restype = wintypes.BOOL
     user.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
     user.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
 
@@ -99,10 +102,17 @@ def _across(area: Box, other: Box, box: Box) -> Box:
 
 
 @dataclass(frozen=True)
+class Spot:
+    box: Box  # for a maximized window the one it has once restored
+    maximized: bool
+
+
+@dataclass(frozen=True)
 class Position:
     active: tuple[str, str]
     handle: int
     box: Box
+    maximized: bool
     layout: Layout
 
     def destination(self, kind: str) -> Box | None:
@@ -122,11 +132,14 @@ class Position:
         return None
 
 
+Undo = tuple[Position, Spot]  # where a move left the window, and where it was before
+
+
 class Moves:
     def __init__(self, user: ctypes.CDLL, eligible: Callable[[int], bool]) -> None:
         self._user = user
         self._eligible = eligible
-        self._undo: tuple[Position, Box] | None = None
+        self._undo: Undo | None = None
         self._lock = Lock()
 
     def _read(self) -> Position | None:
@@ -134,9 +147,9 @@ class Moves:
         if active is None:
             return None
         handle = int(active[1].split(":")[1])
-        if self._user.IsZoomed(handle) or not self._eligible(handle):
+        if not self._eligible(handle):
             return None
-        return Position(active, handle, bounds(handle), workspaces(self._user))
+        return Position(active, handle, bounds(handle), bool(self._user.IsZoomed(handle)), workspaces(self._user))
 
     def resolve(self, kind: str, there: bool) -> app_switch.Switch | None:
         """The move, or with ``there`` the check that the window is in that half already."""
@@ -145,24 +158,29 @@ class Moves:
                 before = self._read()
         except OSError:
             return None
-        if before is None:
-            return None
+        return self._planned(before, kind, there) if before else None
+
+    def _planned(self, before: Position, kind: str, there: bool) -> app_switch.Switch | None:
         undo = self._undo
         if kind == "back":
-            return partial(self._move, before, undo[1], True) if undo and undo[0] == before else None
+            return partial(self._move, before, kind, undo) if undo and undo[0] == before else None
         target = before.destination(kind)
-        if target is None or _near(before.box, target) != there:
+        if target is None or (not before.maximized and _near(before.box, target)) != there:
             return None
-        return partial(self._stays, before) if there else partial(self._move, before, target, False)
+        return partial(self._stays, before) if there else partial(self._move, before, kind, undo)
 
     def _stays(self, before: Position, allowed: Callable[[], bool]) -> bool:
         with physical_pixels(self._user):
             return allowed() and self._read() == before
 
-    def _current(self, before: Position, target: Box, undo: bool) -> bool:
-        if undo and self._undo != (before, target):
-            return False
+    def _current(self, before: Position) -> bool:
         return self._read() == before and foreground.shortcut_window() == before.active
+
+    def _show(self, handle: int, maximized: bool) -> bool:
+        if bool(self._user.IsZoomed(handle)) == maximized:
+            return True
+        self._user.ShowWindowAsync(handle, SW_MAXIMIZE if maximized else foreground.SW_RESTORE)
+        return settled(lambda: bool(self._user.IsZoomed(handle)) == maximized)
 
     def _arrives(self, handle: int, target: Box, allowed: Callable[[], bool]) -> bool:
         """A screen with other scaling makes the app resize itself once it is there, so it may need a second request."""
@@ -182,22 +200,37 @@ class Moves:
 
         return settled(look)
 
-    def _request(self, before: Position, target: Box, undo: bool, allowed: Callable[[], bool]) -> Position | None:
-        """Where the window is afterwards, or None when it did not get to ``target``."""
-        with physical_pixels(self._user):
-            if not allowed() or not self._current(before, target, undo) or not allowed():
-                return None
-            self._undo = None
-            after = self._read() if self._arrives(before.handle, target, allowed) else None
-        same = after and (after.active, after.layout) == (before.active, before.layout) and _near(after.box, target)
-        return after if same else None
+    def _spot(self, start: Position, kind: str, was_maximized: bool, undo: Undo | None) -> Spot | None:
+        if kind == "back":
+            return undo[1] if undo else None
+        box = start.destination(kind)
+        return Spot(box, was_maximized and kind == "other") if box else None
 
-    def _move(self, before: Position, target: Box, undo: bool, allowed: Callable[[], bool]) -> bool:
+    def _ready(self, before: Position, undo: Undo | None, allowed: Callable[[], bool]) -> bool:
+        return allowed() and self._undo == undo and self._current(before) and allowed()
+
+    def _reaches(self, before: Position, kind: str, undo: Undo | None, allowed: Callable[[], bool]) -> Undo | None:
+        """What undoes this move, or None when the window did not get there."""
+        if not self._show(before.handle, False) or (start := self._read()) is None or not allowed():
+            return None
+        spot = self._spot(start, kind, before.maximized, undo)
+        if spot is None or not self._arrives(before.handle, spot.box, allowed) or not self._show(before.handle, spot.maximized):
+            return None
+        after = self._read()
+        if after is None or (after.active, after.layout) != (before.active, before.layout):
+            return None
+        return after, Spot(start.box, before.maximized)
+
+    def _move(self, before: Position, kind: str, undo: Undo | None, allowed: Callable[[], bool]) -> bool:
         with self._lock:
             try:
-                after = self._request(before, target, undo, allowed)
+                with physical_pixels(self._user):
+                    if not self._ready(before, undo, allowed):
+                        return False
+                    self._undo = None
+                    moved = self._reaches(before, kind, undo, allowed)
             except OSError:
                 return False
-            if after and not undo:
-                self._undo = after, before.box
-            return after is not None
+            if kind != "back":
+                self._undo = moved
+            return moved is not None
