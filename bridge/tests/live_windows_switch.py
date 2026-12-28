@@ -3,14 +3,16 @@
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
 
-from openskydive_bridge import app_switch, driver_patches, foreground, window_size
+from openskydive_bridge import app_switch, driver_patches, foreground, window_pair, window_size, window_tile
 from openskydive_bridge.computer_media import settled
 from tests.live_desktop import hosted
 from tests.live_switch import request_switch
+from tests.live_tile import halves
 from tests.test_local_answers import Told
 
 PLATFORM = sys.platform
@@ -69,3 +71,28 @@ async def test_windows_switch() -> None:
             assert not trial.planner.queries and not trial.desktop.calls
             assert active_app(view, app), activation_report(view, app)
             print("Verified foreground process and window for", words)
+        await check_pairs(view, resize)
+
+
+async def check_pairs(view: foreground.WindowsShow, resize: app_switch.Resolver | None) -> None:
+    user = view._user32
+    window_tile.declare(user)
+    with window_tile.physical_pixels(user):
+        area, = window_tile.workspaces(user)
+    for words, apps in 3 * (("Notepad left, Explorer right", ("Notepad", "Explorer")), ("Explorer放左边，Notepad放右边", ("Explorer", "Notepad"))):
+        trial = Told()
+        trial.session.use_window_pair(window_pair.for_platform(PLATFORM, resize))
+        began = time.monotonic()
+        try:
+            await request_switch(trial, words)
+        except AssertionError as error:
+            places = {app: window_tile.bounds(window[1]) for app in apps if (window := view.named_window(app))}
+            raise AssertionError(f"{places} {activation_report(view, apps[0])}") from error
+        took = time.monotonic() - began
+        assert not trial.planner.queries and not trial.desktop.calls
+        for app, half in zip(apps, halves(area)):
+            window = view.named_window(app)
+            assert window is not None
+            with window_tile.physical_pixels(user):
+                assert window_tile.bounds(window[1]) == half, (app, half, window_tile.bounds(window[1]))
+        print(f"Verified both places and zero planner calls for {words} in {took:.1f} s")

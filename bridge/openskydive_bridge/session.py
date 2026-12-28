@@ -21,7 +21,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, mac_player, open_first, typed_close, window_size
+from . import app_hide, app_switch, close_app, mac_player, open_first, typed_close, window_pair, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -345,6 +345,7 @@ class Session:
         self._hide: app_switch.Resolver | None = None
         self._size_window: app_switch.Resolver | None = None
         self._switch: app_switch.Resolver | None = None
+        self._pair_windows: window_pair.Resolver | None = None
         self._rename: FolderOpener | None = None
         self._zip: FolderOpener | None = None
         self._create_folder: FolderOpener | None = None
@@ -492,7 +493,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._window_size, self._switch_app, self._typed_close):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._window_size, self._window_pair, self._switch_app, self._typed_close):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -715,6 +716,20 @@ class Session:
             if await self._run_app_command(command, page, self._size_window):
                 return True
         return False
+
+    def use_window_pair(self, resolve: window_pair.Resolver | None) -> None:
+        if self._answers:
+            self._pair_windows = resolve
+
+    async def _window_pair(self, command: Command) -> bool:
+        resolve = self._pair_windows
+        if resolve is None or not self._remote_request_allowed(command):
+            return False
+        pair = window_pair.requested(command.text)
+        if not pair:
+            return False
+        page = window_pair.page(pair, instant_mod.answer_in_chinese(command.text, _language_name(command)))
+        return await self._run_app_command(command, page, lambda _: resolve(pair))
 
     def use_switch(self, resolve: app_switch.Resolver | None) -> None:
         if self._answers:

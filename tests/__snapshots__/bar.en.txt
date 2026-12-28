@@ -6701,10 +6701,17 @@ data-chip: Expand · K1
 + title: Leave full screen
 + Leave full screen
 
-## step.nextWindow
+## step.windowPair
 (as before, but)
 - title: Leave full screen
 - Leave full screen
++ title: Put “E1” on the left and “E1” on the right
++ Put “E1” on the left and “E1” on the right
+
+## step.nextWindow
+(as before, but)
+- title: Put “E1” on the left and “E1” on the right
+- Put “E1” on the left and “E1” on the right
 + title: Switch to the next window
 + Switch to the next window
 
@@ -7516,9 +7523,14 @@ data-chip: Collapse · K1
 - The window is full screen.
 + Left full screen.
 
-## done.nextWindow
+## done.windowPair
 (as before, but)
 - Left full screen.
++ “E1” is on the left and “E1” on the right.
+
+## done.nextWindow
+(as before, but)
+- “E1” is on the left and “E1” on the right.
 + Switched to the next window.
 
 ## done.minimizeWindow

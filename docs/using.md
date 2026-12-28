@@ -378,6 +378,10 @@ Say `put it back` or `把窗口放回原位` to undo the last move. This works w
 where the move left it and the screens are unchanged. Otherwise the model gets the request.
 If the app keeps a size of its own, openSkydive says that the move failed.
 
+On Windows, say `Notepad left, Explorer right` or `Notepad放左边，Explorer放右边` to put two apps side by side.
+Each name needs exactly one open window, as for `switch to`, and both windows have to be on the same screen.
+`Put it back` then undoes the move of the left window only.
+
 On Windows, say `next window` or `下一个窗口` to bring the window behind the one in front forward, as Alt+Tab does once.
 The model gets the request when that window is minimized or waits for a dialog, or when a window is kept on top of the others.
 `Full screen` also goes to the model on Windows. Each app has its own way to fill the whole screen.

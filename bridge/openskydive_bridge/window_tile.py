@@ -92,6 +92,22 @@ def _holds_middle(area: Box, box: Box) -> bool:
     return area[0] <= x < area[2] and area[1] <= y < area[3]
 
 
+def _screen_of(box: Box, layout: Layout) -> Box | None:
+    matches = [area for area in layout if _holds_middle(area, box)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def on_one_screen(user: ctypes.CDLL, handles: tuple[int, int]) -> bool:
+    declare(user)
+    try:
+        with physical_pixels(user):
+            layout = workspaces(user)
+            first, second = (_screen_of(bounds(handle), layout) for handle in handles)
+    except OSError:
+        return False
+    return first is not None and first == second
+
+
 def _across(area: Box, other: Box, box: Box) -> Box:
     """The same share of the other work area."""
     def edge(index: int) -> int:
@@ -116,10 +132,9 @@ class Position:
     layout: Layout
 
     def destination(self, kind: str) -> Box | None:
-        matches = [area for area in self.layout if _holds_middle(area, self.box)]
-        if len(matches) != 1:
+        area = _screen_of(self.box, self.layout)
+        if area is None:
             return None
-        area = matches[0]
         x, y, right, bottom = area
         middle = (x + right) // 2
         match kind:
