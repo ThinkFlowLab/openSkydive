@@ -495,7 +495,6 @@ jobs:
           python -m pip install --quiet -e "bridge[dev]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common
           python -c "from computer_use_native_tools.native import build_windows; build_windows()"
           python -m pytest -q -rs bridge/tests/test_background_input.py
-      # The bridge tests that need this commit: bridge-jiuwen has Linux's older one.
       - name: Check the bridge against the pinned driver's own code
         if: runner.os == 'Windows'
         shell: bash

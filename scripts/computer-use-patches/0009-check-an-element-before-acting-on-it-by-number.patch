@@ -27,8 +27,7 @@ Not covered: an element found by name (matched just before), a Target passed to 
   an earlier call is compared with the latest delivered read of its number; a "judged" read that finished just before
   the host gave up waiting and cancelled the call still counts; the whole read counts, though a host may give its
   model a trimmed copy of it.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0006; also applies after 0007 and 0008
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0006; also applies after 0007 and 0008
   of claude/latency-on-main)
 Upstream: TODO
 Remove when: the pinned commit checks an element against its last delivered read upstream.

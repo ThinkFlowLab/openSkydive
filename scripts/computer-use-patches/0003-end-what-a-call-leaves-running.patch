@@ -32,8 +32,7 @@ What: a computer_use call's code can leave a thread or another program running a
 Default behaviour changed: yes, only for code that leaves threads or processes running: its call is marked an
   error and the worker is reset (its Python variables are cleared). A call that leaves nothing behaves as before.
 Systems: macOS (libproc), Linux (/proc), Windows (job listing, Toolhelp parent and image map).
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (scripts/computer-use.ref).
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (scripts/computer-use.ref).
 Upstream: issue/PR: TODO (not filed yet).
 Remove when: the pinned commit ends what a call leaves running, upstream.
 Order: independent of 0002 (click-and-read-without-waits): no file in common; applies with or without it.

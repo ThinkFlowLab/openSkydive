@@ -2,11 +2,10 @@
 
 # Build the installers
 
-Installers use the same computer-use commit as local setup on each platform. Windows and macOS use
-`ref` in `scripts/computer-use.ref`. Linux uses `linux_ref` until the five desktop demos are recorded again
-with the new driver's prompts and tool descriptions. Both versions use the patches in
-`scripts/computer-use-patches` applied; a patch that does not apply stops the build. How to add a patch, and what
-to do when the pinned commit changes: [scripts/computer-use-patches/README.md](../scripts/computer-use-patches/README.md).
+Installers use the same computer-use commit as local setup on every platform: `ref` in `scripts/computer-use.ref`,
+with the patches in `scripts/computer-use-patches` applied. A patch that does not apply stops the build. How to add a
+patch: [README.md](../scripts/computer-use-patches/README.md). How to move to a newer commit:
+[UPGRADING.md](../scripts/computer-use-patches/UPGRADING.md).
 
 ## macOS app and DMG
 

@@ -9,8 +9,7 @@ Default behaviour changed: on Linux only, the text is on the clipboard until it 
 target first took it, and then the clipboard holds again what it held before; a
 paste into a control that reports nothing takes up to 1 s longer. Who may take it is unchanged: only the target process.
 Systems: Linux.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commits have it upstream.
 

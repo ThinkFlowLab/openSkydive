@@ -14,8 +14,7 @@ Default behaviour changed: no, unless the host sets COMPUTER_USE_PRESTART_WORKER
 Systems: the MCP session and worker (interface_adapter/mcp), on all three. Applied on all three; the bridge turns it
   on on macOS and Linux only. On Windows the prestarted worker's native driver would start before the session's
   input guard is set (it is set around each call), so it starts without COMPUTER_USE_WINDOWS_INPUT_GUARD.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0007)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0007)
 Upstream: TODO (made from computer-use commit 5d1b2e3, which is written against the unpatched driver)
 Remove when: the pinned commit prestarts a worker after reset upstream.
 Test: tests/unit_tests/test_execution_session.py (prestart cases) and test_worker_prepare_native.py; the fake

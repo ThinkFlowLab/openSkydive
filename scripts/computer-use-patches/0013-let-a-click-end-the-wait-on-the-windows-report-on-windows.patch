@@ -29,8 +29,7 @@ Depends on: patch 0002 (the settle lines in NativeCapture.cs and beside them).
 Not covered: with the option, a page that never stops changing does not always take the whole 500 ms: one that changed
   every 20 ms was pictured after a median 328 ms in Edge. An application that shows its result more than 500 ms after
   the input is pictured too early, as before.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned commit has such an option, or ends this wait on the application's own result.
 Test: tests/unit_tests/test_element_click_settle.py for the option, and CheckInputSettle in

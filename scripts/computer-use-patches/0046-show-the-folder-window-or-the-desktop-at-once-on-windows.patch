@@ -20,9 +20,7 @@ Limits: a minimized folder window, or a small window of the Shell such as the tr
   read(window=...).
 Systems: Windows (native C#); the shared Python code accepts one new optional field that only the Windows driver
   sends. Without it the choice is as before.
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it leaves out 0025, whose Shell window
-  classes this patch uses).
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0041)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0041)
 Upstream: TODO
 Remove when: the pinned commit expands the only folder window, or the desktop, on a first read of File Explorer.
 Test: tests/native/windows/ShellWindowTests.cs (which role a window has) and
@@ -102,10 +100,10 @@ index dabcd4e..844aa50 100644
 +    # Shown only because the application had no other window; nobody chose it.
 +    by_default: bool = False
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
-index cf2e5b9..77667e7 100644
+index 4d6039c..af84943 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
-@@ -86,7 +86,10 @@ _schemas = {
+@@ -88,7 +88,10 @@ _schemas = {
              kind=enum("surfaces"),
              application=identity,
              appChange=app_change.nullable().optional(),
@@ -139,7 +137,7 @@ index 459c25f..33d166b 100644
  
  class DesktopWindowInfo(TypedDict):
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index b0e432d..0ce124d 100644
+index 7a9d9b1..46b0897 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
 @@ -460,6 +460,20 @@ namespace ComputerUse.Windows
@@ -164,10 +162,10 @@ index b0e432d..0ce124d 100644
          // window of any process is on the screen or in the taskbar.
          internal static bool OnlyDesktop(IEnumerable<NativeWindowRecord> application)
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 786aaf2..08489c9 100644
+index fe93774..2f7b515 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -1704,6 +1704,8 @@ namespace ComputerUse.Windows
+@@ -1778,6 +1778,8 @@ namespace ComputerUse.Windows
                                    : owner == IntPtr.Zero ? "none"
                                                           : "unknown",
                                    "modal", modal, "nativeWindow", true, "accessibility", node != null);
@@ -234,11 +232,11 @@ index 3984637..94175e1 100644
          {
              return new NativeFolderWindow { Handle = new IntPtr(handle), Visible = visible, Minimized = minimized,
 diff --git a/tests/regression/test_compat_d34_read_contracts.py b/tests/regression/test_compat_d34_read_contracts.py
-index 7015228..d19a8f1 100644
+index 91018a6..34fe4aa 100644
 --- a/tests/regression/test_compat_d34_read_contracts.py
 +++ b/tests/regression/test_compat_d34_read_contracts.py
-@@ -275,6 +275,64 @@ def test_window_reads_and_related_diffs_publish_the_confirmed_ax_focus(monkeypat
-         assert text.count("Reported AX focus in window") == int(seed == "confirmed" and focused)
+@@ -330,6 +330,64 @@ def test_windows_delivered_document_without_focus_report_pins_app_key(catalogue,
+         set_observation_handler(None)
  
  
 +TASKBAR = {**window("taskbar", title=""), "modal": None, "shellRole": "background"}
