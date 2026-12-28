@@ -260,7 +260,7 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
 
 /// A monitor's work area in logical pixels. On macOS and Linux those are the desktop's coordinates too; on Windows the
 /// desktop counts in physical pixels.
-fn logical_work_area(monitor: &tauri::Monitor) -> Area {
+pub(crate) fn logical_work_area(monitor: &tauri::Monitor) -> Area {
     let scale = monitor.scale_factor();
     let rect = monitor.work_area();
     Area {
@@ -519,7 +519,7 @@ fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement, area: Area) {
 
 /// Where a window goes for a point of `area`. Tauri turns a logical position into pixels by the scale of the screen the
 /// window comes from, so on Windows it gets physical ones.
-fn desktop_position(area: Area, x: f64, y: f64) -> tauri::Position {
+pub(crate) fn desktop_position(area: Area, x: f64, y: f64) -> tauri::Position {
     let (x, y) = area.on_desktop(x, y);
     if cfg!(windows) {
         PhysicalPosition::new(x, y).into()

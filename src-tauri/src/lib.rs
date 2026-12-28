@@ -2,6 +2,7 @@
 pub mod said;
 pub mod agent;
 mod app;
+pub mod alarm_window;
 pub mod backend;
 pub mod bar_spot;
 pub mod brain;
