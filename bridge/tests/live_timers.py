@@ -1,6 +1,7 @@
 """Use the system clock and a temporary schedule for each local command."""
 
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -37,13 +38,23 @@ async def test_local_schedule(tmp_path: Path, language: str, words: tuple[str, .
     timer, = timer_file.load(path).timers
     assert timer.kind == "timer" and timer.due is not None
     assert before + 600 <= timer.due <= time.time() + 601
+    assert trial.said[0].code == "done.scheduleTimer"
+    listing = trial.said[1]
+    if listing.code == "done.scheduleList":
+        assert listing.values == {"count": 1}
+    else:
+        assert listing.code == "done.scheduleDetails"
+        assert listing.values["timers"] == datetime.fromtimestamp(timer.due).strftime("%Y-%m-%d %H:%M:%S")
     assert trial.said[-1].code == "done.scheduleRemaining"
+    assert timer.due - int(time.time()) <= trial.said[-1].values["seconds"] <= timer.due - int(before)
     await _commands(path, words[3])
     assert not path.exists()
+    before = time.time()
     trial = await _commands(path, *words[4:6])
     alarm, reminder = timer_file.load(path).timers
     assert alarm.kind == "alarm" and alarm.at is not None and alarm.at.endswith("T06:30")
     assert reminder.kind == "reminder" and reminder.text == note
+    assert reminder.due is not None and before + 7200 <= reminder.due <= time.time() + 7201
     assert note not in repr(trial._events)
     path.write_bytes((Path(__file__).parents[2] / "protocol/timers.json").read_bytes())
     before = time.time()
