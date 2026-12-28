@@ -93,6 +93,13 @@ VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send i
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
 
+def _voice_and_task_text(agent: AgentPort, request: str, asked_for: str) -> tuple[str, str]:
+    """Only voice needs the original timer request to match a pending pause or stop."""
+    if isinstance(agent, TimerAgent):
+        return request, asked_for
+    return asked_for, request
+
+
 def _recap(command: Command) -> str:
     """What the app says the turn before this one asked for and how it ended; "" when it does not say."""
     request = command.fields.get("previous_request")
@@ -1677,9 +1684,7 @@ class Session:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
-        spoken = asked_for
-        if isinstance(agent, TimerAgent):
-            spoken, request = request, asked_for
+        spoken, request = _voice_and_task_text(agent, request, asked_for)
         first_task, self._first_task = self._first_task == task, None
         if self.live is not None:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
