@@ -155,6 +155,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Switching apps on macOS
+
+In Act mode, the local command reads the list of running apps from Launch Services. It checks the name, bundle path,
+bundle identifier and process ID before switching. macOS can reopen a window when it brings an app forward.
+
 ## Screen lock
 
 The local lock command asks Windows or Linux to lock the current session. It reads the session's lock status. The command sends no session information to a model.

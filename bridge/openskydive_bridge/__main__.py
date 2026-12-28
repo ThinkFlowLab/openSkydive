@@ -12,6 +12,7 @@ from . import instant, weather
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
+from .app_switch import resolve as resolve_mac_app
 from .computer_appearance import appearance_control
 from .computer_browser import page_opener
 from .computer_capture import capture_for
@@ -281,6 +282,8 @@ async def _run(args, redactor: Redactor) -> None:
     )
     session.use_output(output_for(sys.platform))
     session.use_browser(page_opener(sys.platform))
+    if sys.platform == "darwin":
+        session.use_switch(resolve_mac_app)
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
     session.use_folders(folder_opener(sys.platform))

@@ -19,7 +19,7 @@ from .agent_port import AgentPort, OnEvent
 from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
-from . import close_app, open_first
+from . import app_switch, close_app, open_first
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
@@ -301,6 +301,7 @@ class Session:
         self._capture: Capture | None = None
         self._appearance: Appearance | None = None
         self._player: Media | None = None
+        self._switch: app_switch.Resolver | None = None
         self._open_folder: FolderOpener | None = None
         self._downloads: FolderOpener | None = None
         self._open_page: Callable[[str], bool] | None = None
@@ -442,7 +443,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme, self._screenshot, self._lock_requested):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -580,6 +581,27 @@ class Session:
         await self._run_local(command, LocalAgent(deliver))
         return True
 
+    def use_switch(self, resolve: app_switch.Resolver) -> None:
+        if self._answers:
+            self._switch = resolve
+
+    async def _switch_app(self, command: Command) -> bool:
+        if self._switch is None or not self._remote_request_allowed(command):
+            return False
+        name = app_switch.switch_name(command.text)
+        if not name:
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        title = Message("step.switchApp", app=name)
+        result = Message("done.switchedApp", app=name)
+        if chinese:
+            title, result = title.worded(f"切换到“{name}”"), result.worded(f"已切换到“{name}”。")
+        destination = Page(name, title, result, chinese)
+        show = await asyncio.to_thread(self._switch, name) if self._mode == "act" else None
+        if show is None and self._mode == "act":
+            return False
+        return await self._send_destination(command, destination, lambda _, allowed: show is not None and show(allowed))
+
     def use_folders(self, opener: FolderOpener | None) -> None:
         if self._answers:
             self._open_folder = opener
@@ -596,7 +618,7 @@ class Session:
             title, result = Message("step.showDownload"), Message("done.showDownload")
             if chinese:
                 title, result = title.worded("显示最近下载的文件"), result.worded("正在显示最近下载的文件。")
-            return await self._send_folder(command, Page("downloads", title, result, chinese), self._downloads)
+            return await self._send_destination(command, Page("downloads", title, result, chinese), self._downloads)
         opener = self._open_folder
         if opener is None:
             return False
@@ -609,9 +631,9 @@ class Session:
         result = Message("done.folderOpened", folder=label)
         if chinese:
             title, result = title.worded(f"打开{place.chinese}"), result.worded(f"正在打开{place.chinese}。")
-        return await self._send_folder(command, Page(key, title, result, chinese), opener)
+        return await self._send_destination(command, Page(key, title, result, chinese), opener)
 
-    async def _send_folder(self, command: Command, destination: Page, opener: FolderOpener) -> bool:
+    async def _send_destination(self, command: Command, destination: Page, opener: FolderOpener) -> bool:
         def allowed() -> bool:
             return self._instant_agent is agent and self._running() and self._local_change_allowed() and self._arbiter.free
 

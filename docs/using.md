@@ -286,6 +286,9 @@ It goes through the same safety gate, Private mode, Pause and **Esc Esc** as eve
 
 ## Instant commands (no model call)
 
+On macOS, say `switch to Notes` or `切换到备忘录`. Use the name of one running app.
+If several apps match, the request goes to the model. Guide and Dry run leave the current app in front.
+
 On macOS and Linux, say `open Downloads`, `open the Pictures folder` or `打开文档文件夹`.
 Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. On macOS, Videos opens Movies.
 Linux needs `xdg-user-dir` and `xdg-open`. The local command skips symbolic links and locations outside your home folder.
