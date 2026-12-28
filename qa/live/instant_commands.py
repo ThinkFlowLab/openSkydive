@@ -43,6 +43,7 @@ class Seen:
     said: str  # what the bar says at the end
     others_changed: bool  # another window of the browser shows something else than before
     moments: tuple[datetime, ...] = ()
+    seconds: float = 0
 
 
 # (at the start of the run, before the command, after it) -> what is wrong, or ""
@@ -145,6 +146,7 @@ class Step:
     calendar: Callable[[datetime], str] | None = None
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
+    continuous: Literal["up", "down"] | None = None
 
 
 def december(now: datetime) -> tuple[str, int]:
@@ -190,8 +192,8 @@ STEPS = (
     Step("scroll up", scrolls("up")),
     Step("滚动到底部", scrolls("bottom")),
     Step("scroll to the top", scrolls("top")),
-    Step("keep scrolling", scrolls("bottom")),
-    Step("继续向上滚动", scrolls("top")),
+    Step("keep scrolling", scrolls("bottom"), continuous="down"),
+    Step("继续向上滚动", scrolls("top"), continuous="up"),
     Step("What is 12 times 7?", nothing, says="84."),
     Step("80的百分之15是多少", nothing, says="12。"),
     Step("5 miles in km", nothing, says="8.04672 km."),
@@ -251,8 +253,8 @@ def scrolling(platform: str) -> tuple[Step, ...]:
     for control in (*TAKES_HOME_AND_END, "radio"):
         steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in=control))
         steps.append(Step("往上一点", scrolls("up"), keyboard_in=control))
-    steps.append(Step("keep scrolling up", scrolls("top"), keyboard_in="slider"))
-    steps.append(Step("继续向下滚动", scrolls("bottom"), keyboard_in="number"))
+    steps.append(Step("keep scrolling up", scrolls("top"), continuous="up", keyboard_in="slider"))
+    steps.append(Step("继续向下滚动", scrolls("bottom"), continuous="down", keyboard_in="number"))
     steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in="number at right"))
     to_write_in = platform == "win32"
     steps.append(Step("scroll to the top", nothing if to_write_in else scrolls("top"), asks_model=to_write_in, keyboard_in="a page to write in"))
@@ -267,7 +269,7 @@ def steps_for(platform: str) -> tuple[Step, ...]:
     if platform != "linux":
         return (*scrolling(platform), *STEPS)
     wheel = {"keep scrolling", "继续向上滚动", "scroll down", "scroll down a little", "往上一点", "scroll up", "滚动到底部", "scroll to the top"}
-    steps = [replace(step, change=nothing, asks_model=True) if step.words in wheel else step for step in STEPS[:-1]]
+    steps = [replace(step, change=nothing, asks_model=True, continuous=None) if step.words in wheel else step for step in STEPS[:-1]]
     return (*steps, Step("tab one", shows("One"), alone=True), Step("tab 2", shows("Two"), alone=True), replace(STEPS[-1], alone=True))
 
 
@@ -293,13 +295,23 @@ def _reply_matches(step: Step, now: Seen) -> bool:
     return now.said.startswith(step.says) if step.says.endswith(" ") else not step.says or step.says == now.said
 
 
+def _movement(step: Step, first: Window, before: Window, now: Seen) -> str:
+    problem = step.change(first, before, now.window)
+    if problem and step.continuous and now.seconds >= 30:
+        moved = now.window.front.scroll - before.front.scroll
+        distance = moved if step.continuous == "down" else -moved
+        if distance >= before.front.view > 0:
+            return scrolls(step.continuous)(first, before, now.window)
+    return problem
+
+
 def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     """What is wrong after ``step``; ``first``: the window as the run began."""
     correct = _reply_matches(step, now)
     found = [
         _said(now.ending == "done", f"it ended with {now.ending}"),
         _said(step.contains in now.said, f"unexpected reply: {now.said!r}"),
-        step.change(first, before, now.window),
+        _movement(step, first, before, now),
         _said(not now.others_changed, "another window changed"),
         _said(correct, f"unexpected calendar answer: {now.said!r}" if step.calendar else f"it said {now.said!r}, not {step.says!r}"),
     ]

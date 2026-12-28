@@ -354,3 +354,26 @@ def test_named_switch_keeps_the_same_tabs(words: str, title: str) -> None:
     switched = now(name=title)
     assert not faults(step, START, START, seen(switched))
     assert faults(step, START, START, seen(replace(switched, tabs=("a", "b", "replacement"))))
+
+
+@pytest.mark.parametrize("words,start,end,took,accepted", [
+    ("keep scrolling", 0, 4096, 24.53, False),
+    ("继续向下滚动", 1500, 4082, 15.38, False),
+    ("继续向上滚动", 4096, 3945, 0.66, False),
+    ("继续向下滚动", 1500, 2700, 32.07, True),
+    ("keep scrolling up", 3000, 1800, 30, True),
+    ("keep scrolling up", 3000, 1800, 29.99, False),
+    ("keep scrolling", 0, 599, 30, False),
+    ("keep scrolling", 0, 600, 30, True),
+    ("keep scrolling", 2000, 1000, 30, False),
+    ("继续向上滚动", 2200, 3000, 30, False),
+    ("keep scrolling up", 500, 0, 2, True),
+    ("scroll to the top", 3000, 1800, 30, False),
+])
+def test_keep_scrolling_reaches_the_edge_or_runs_to_the_limit(words: str, start: int, end: int, took: float, accepted: bool) -> None:
+    step = next(s for s in steps_for("darwin") if s.words == words)
+    result = seen(now(bottom=4495, scroll=end), seconds=took)
+    problems = faults(step, START, now(bottom=4495, scroll=start), result)
+    assert (not problems) == accepted
+    assert faults(step, START, now(bottom=4495, scroll=start), replace(result, model_calls=1))
+    assert faults(step, START, now(bottom=4495, scroll=start), replace(result, window=now(bottom=4495, scroll=end, values="changed")))
