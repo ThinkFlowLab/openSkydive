@@ -1673,6 +1673,10 @@ class X11Reader:
                     return target
         return None
 
+    def settled(self) -> Target | None:
+        """The window in front once the bar has given up the focus."""
+        return self._read(True)
+
     def _read(self, wait: bool) -> Target | None:
         try:
             active = self.display.cardinals(self.display.root, "_NET_ACTIVE_WINDOW")

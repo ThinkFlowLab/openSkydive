@@ -6701,10 +6701,24 @@ data-chip: Expand · K1
 + title: Previous song
 + Previous song
 
-## step.nextWindow
+## step.fullScreenWindow
 (as before, but)
 - title: Previous song
 - Previous song
++ title: Show the front window full screen
++ Show the front window full screen
+
+## step.leaveFullScreenWindow
+(as before, but)
+- title: Show the front window full screen
+- Show the front window full screen
++ title: Leave full screen
++ Leave full screen
+
+## step.nextWindow
+(as before, but)
+- title: Leave full screen
+- Leave full screen
 + title: Switch to the next window
 + Switch to the next window
 
@@ -7516,9 +7530,19 @@ data-chip: Collapse · K1
 - Requested the next song.
 + Requested the previous song.
 
-## done.nextWindow
+## done.fullScreenWindow
 (as before, but)
 - Requested the previous song.
++ The window is full screen.
+
+## done.leaveFullScreenWindow
+(as before, but)
+- The window is full screen.
++ Left full screen.
+
+## done.nextWindow
+(as before, but)
+- Left full screen.
 + Switched to the next window.
 
 ## done.minimizeWindow
