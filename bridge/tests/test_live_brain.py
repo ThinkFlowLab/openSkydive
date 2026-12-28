@@ -1043,6 +1043,18 @@ def test_a_steps_call_takes_only_actions_on_its_app():
     assert any(x[0] == "output" and x[1] == "c2" and x[2].startswith("Not run: steps takes") for x in sent())
 
 
+@pytest.mark.parametrize("said, spoken", [
+    ("\n".join(["Action [dispatched]: #1"] * 4), [{"role": "user", "content": live_brain.STEERING + "Use the blue one"}]),
+    ("Action [dispatched]: #1\nComputerUseError: click [Window 0 / Element 41]: element is disabled\nEffect: none", [])])
+def test_the_model_is_told_of_each_action_of_a_long_group_that_was_dropped(said, spoken):
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, *({"do": "click", "title": f"Press {n}", "element": 40 + n} for n in range(6)))], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n" + "\n".join(f"\t{40 + n} button {n}" for n in range(6)), png(10, 10))
+    ask(b, history + result(ask(b, history).calls[0]["id"], said) + spoken)
+    told = next(s[2] for s in sent() if s[0] == "output" and s[1] == "c2")
+    assert told.endswith(f"5. Press 4: {live_brain.DROPPED}\n6. Press 5: {live_brain.DROPPED}")
+
+
 def test_several_actions_in_one_reply_run_as_one_call_with_their_titles_and_one_picture():
     pic, older = png(1001, 501), png(1001, 502)
     b = brain([[act(1, "look", app=1)],
@@ -2720,6 +2732,57 @@ def test_a_long_note_is_kept_and_a_cut_one_shows_it():
     assert b._memo == "n" * 2900
     asyncio.run(b._write_memo([]))
     assert len(b._memo) == live_brain.MEMO_KEEP and b._memo.endswith("\u2026")
+
+
+@pytest.mark.parametrize("nothing", [ConnectionClosedOK("1000"), live_brain.Reply(text="")])
+def test_an_earlier_note_stays_in_its_place_when_the_next_one_does_not_come(nothing):
+    replies = [[act(1, "click", app=1, title="Step 1.", element=1)], live_brain.Reply(text="Code 7714 was on the card."),
+               [act(2, "click", app=1, title="Step 2.", element=2)], nothing, [act(3, "look", app=1)]]
+    FakeWire.opened, history = [], [{"role": "user", "content": "Sort the list"}]
+    b = live_brain.LiveBrain(ENV, wire=lambda: DropsWire(replies), start=False)
+    for _ in range(2):
+        history += result(ask(b, history).calls[0]["id"], SENT + "\nTree: full\n1 button One")
+        b._context = 10 ** 9
+    ask(b, history)
+    record = FakeWire.opened[-1].sent[0][1]
+    assert record.index("Step 1.") < record.index("Code 7714 was on the card.") < record.index("Step 2.")
+
+
+def test_a_move_tries_again_after_a_name_lookup_that_failed(monkeypatch):
+    b = brain([[act(1, "apps")], live_brain.Reply(text="Noted."), [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    history += result(ask(b, history).calls[0]["id"], "One window.")
+    b._context, fails, opens = 10 ** 9, [OSError("Name or service not known")], FakeWire.open
+
+    async def fails_once(self, *given):
+        if fails:
+            raise fails.pop()
+        await opens(self, *given)
+
+    monkeypatch.setattr(FakeWire, "open", fails_once)
+    assert ask(b, history).calls[0]["id"] == "c2" and len(FakeWire.opened) == 3
+
+
+@pytest.mark.parametrize("click", [act(2, "click", app=1, title="Add", element=3), steps(2, 1, *[{"do": "click", "title": "Add", "element": n} for n in (3, 4)])])
+def test_after_a_refusal_the_new_connection_has_the_list_of_the_window(click):
+    b = brain([[act(1, "look", app=1)], [click], live_brain.Reply(text="Nothing is added."), [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Add both"}]
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n0 window Page\n\t3 button Add\n\t4 button Add more")
+    history += result(ask(b, history).calls[0]["id"], "Not run: the user said no.")
+    b._context = 10 ** 9
+    assert ask(b, history).calls[0]["id"] == "c3" and len(FakeWire.opened) == 2
+    assert "Not run: the user said no." in str(sent(1)) and any("the element numbers still hold" in str(said) for said in sent(1))
+
+
+@pytest.mark.parametrize("error, given", [("application is no longer running", False), ("window reference is unknown", True)])
+def test_the_list_of_an_app_that_has_closed_is_not_given_to_a_new_connection(error, given):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Quit", element=3)], live_brain.Reply(text="It has quit."), [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Quit the app"}]
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n0 window Page\n\t3 button Quit")
+    history += result(ask(b, history).calls[0]["id"], f"{SENT}\nComputerUseError: read [computer.app]: {error}\nEffect: none")
+    b._context = 10 ** 9
+    assert ask(b, history).calls[0]["id"] == "c3" and len(FakeWire.opened) == 2
+    assert any("the element numbers still hold" in str(said) for said in sent(1)) is given and error in str(sent(1))
 
 
 def test_the_progress_note_asks_for_what_did_not_work():

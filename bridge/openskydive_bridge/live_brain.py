@@ -354,7 +354,7 @@ ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it 
 NOT_RUNNING = ("Not run: app {app} is not running (no window), so this would start a second copy. Use the running "
                "app with a window from apps; use open only if the task is to start an app that is not running.")
 # A reply's actions run in order as one group (``LiveBrain._queue``), one model call for all of them.
-DROPPED = "Not run: an earlier action of this reply did not go through (see its result)."
+DROPPED = "Not run: an earlier action of this reply did not go through (see its result), or the user spoke."
 ASK_LATER = ("Not run: a step the user may be asked to confirm runs on its own, aimed at the picture the actions "
              "before it return. Call it again from that picture if it is still right.")
 AFTER_CHANGE = ("Not run: it came after an action that changes what the picture shows ({title!r}). Decide it from "
@@ -1886,13 +1886,13 @@ class LiveBrain:
     async def _write_memo(self, new: list[dict]) -> None:
         """Before a grown connection closes, the model's own note of where the task stands (after the latest
         results, given on this connection first), for the next connection to start from."""
-        self._memo = ""
         try:
             self._clean = False
             await self._send_new(new, opening=False)
             await self._wire.text(NOTE)
             reply = await self._reply()
-            self._memo = _cut(reply.text, MEMO_KEEP)
+            if reply.text:
+                self._memo, self._noted = _cut(reply.text, MEMO_KEEP), [fingerprint(m) for m in self._rest]
         except Exception as error:  # noqa: BLE001 - the record alone still lets the task go on
             self._note({"memo_failed": type(error).__name__})
 
@@ -1953,13 +1953,18 @@ class LiveBrain:
             aim = self._to_look_at(rest)
             if self._clean and prints[:len(self._sent)] == self._sent:
                 await self._write_memo(rest[len(self._sent):])
-                self._noted = prints
             if aim is not None:
                 look = self._look_first(aim)
                 self._reread = look["id"]
                 return Reply(calls=[look])
         if fresh:
-            await self._open(signature)
+            try:
+                await self._open(signature)
+            except OSError as error:
+                if not grown:
+                    raise
+                self._note({"open_again": type(error).__name__})
+                await self._open(signature)
         new = rest[len(self._sent):]
         self._trace({"fresh": fresh, "new": [{"role": m.get("role"), "text": text_of(parts_of(m.get("content")))[:6000],
                                               "pictures": len(pictures_of(parts_of(m.get("content"))))} for m in new]})
@@ -2353,7 +2358,7 @@ class LiveBrain:
             return call
         self._cut = None if last is None else last.get("tool_call_id")
         for call in self._queue:
-            self._unrun[call["id"]] = DROPPED
+            self._unrun.update(dict.fromkeys(self._members.get(call["id"], [call["id"]]), DROPPED))
         self._queue, self._handed = [], None
         return None
 
@@ -3015,7 +3020,7 @@ class LiveBrain:
                 record, picture = await on_a_thread(recap, history, self._names, self._args, self._memo, noted, self._groups)
                 await self._wire.text(record + self._no_list())
                 last_id = next((m.get("tool_call_id") for m in reversed(history) if m.get("role") == "tool"), None)
-                last_app = self._acting.get(last_id)
+                last_app = self._acting.get(self._groups.get(last_id, [last_id])[-1])
                 last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
                             "")
                 # The record's last result is in it in full, but may show no whole tree.
@@ -3386,7 +3391,7 @@ class LiveBrain:
         if app is None or _TREE_WHOLE.search(last) or _NO_TREE.search(last) or app not in self._trees:
             await self._keep_tree(app, last, part)
             return None
-        if app in self._kept_trees or app in self._outdated:
+        if app in self._kept_trees or app in self._outdated or _APP_CLOSED.search(last):
             return None
         return STORED_TREE.format(app=app) + "\n" + await aside(_slim_tree, self._trees[app], self._parts[app])
 

@@ -797,6 +797,90 @@ async def test_a_note_s_late_finish_does_not_end_the_task_when_the_connection_co
         await brain.close()
 
 
+def _long_typed_task(monkeypatch, connect):
+    real, tries = live_gemini.connect, []
+
+    async def counted(*args, **kwargs):
+        tries.append(1)
+        await connect(len(tries))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(live_gemini, "connect", counted)
+    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 0.0)
+    steps = [[Call("click", {"app": 1, "title": "Save", "element": 3})], [Call("finish", {"answer": "The form is saved"})],
+             [Call("finish", {"answer": "Saved"})]]
+    history = [SYSTEM, {"role": "user", "content": "Save the form"}]
+
+    async def moves(server):
+        session = session_on(server)
+        brain = live_brain.LiveBrain({"OPENSKYDIVE_BRAIN": "gemini-live", "GEMINI_API_KEY": "k"}, wire=session.brain, start=False)
+        first = await brain.ask(history, TOOLS)
+        history.extend(result(first.calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.\nTree: full\n0 window Form\n\t3 button Save", png(100, 50)))
+        brain._wire.reopen_at = 500
+        return session, brain
+    return tries, steps, history, moves
+
+
+@pytest.mark.parametrize("error", [ConnectionError, TimeoutError])
+async def test_a_move_whose_connection_does_not_open_tries_once_more_and_asks_once(monkeypatch, error):
+    async def connect(n):
+        if n == 2:
+            raise error("gaierror")
+
+    tries, steps, history, moves = _long_typed_task(monkeypatch, connect)
+    async with gemini(lambda turn: steps.pop(0)) as server:
+        _, brain = await moves(server)
+        assert (await brain.ask(history, TOOLS)).text == "Saved"
+        assert len(tries) == 3 and not steps and [len(s.turns) for s in server.sessions] == [2, 1]
+        record = server.last.turns[0].text
+        assert record.count("[user] Save the form") == record.count("The form is saved") == 1 and not server.wrong
+        await brain.close()
+
+
+@pytest.mark.parametrize("fails, tried", [((1,), 1), ((2, 3), 3)])
+async def test_only_a_move_tries_to_connect_again_and_only_once(monkeypatch, fails, tried):
+    async def connect(n):
+        if n in fails:
+            raise ConnectionError("gaierror")
+
+    tries, steps, history, moves = _long_typed_task(monkeypatch, connect)
+    async with gemini(lambda turn: steps.pop(0)) as server:
+        with pytest.raises(ConnectionError):
+            _, brain = await moves(server)
+            await brain.ask(history, TOOLS)
+        assert len(tries) == tried
+
+
+@pytest.mark.parametrize("stopped_at", [2, 3])
+async def test_a_stop_while_a_move_connects_leaves_nothing_open_and_the_next_request_goes_on(monkeypatch, stopped_at):
+    connecting = asyncio.Event()
+
+    async def connect(n):
+        if n == stopped_at:
+            connecting.set()
+            await asyncio.Event().wait()
+        if n == 2:
+            raise ConnectionError("gaierror")
+
+    tries, steps, history, moves = _long_typed_task(monkeypatch, connect)
+    async with gemini(lambda turn: steps.pop(0)) as server:
+        session, brain = await moves(server)
+        asking = asyncio.create_task(brain.ask(history, TOOLS))
+        await asyncio.wait_for(connecting.wait(), 5)
+        asking.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asking
+        await brain.close()
+        await settle()
+        assert len(tries) == stopped_at and len(server.sessions) == 1 and session.link is None and session.hands is None
+        history.append({"role": "user", "content": "Go on"})
+        assert (await brain.ask(history, TOOLS)).text == "Saved"
+        assert len(tries) == stopped_at + 1 and [len(s.turns) for s in server.sessions] == [2, 1]
+        assert server.last.turns[0].text.count("The form is saved") == 1 and not server.wrong
+        await brain.close()
+        assert session.link is None
+
+
 async def test_a_call_that_comes_after_the_question_was_asked_again_is_told_as_that(monkeypatch):
     _nothing_is_cut(monkeypatch)
     monkeypatch.setattr(one_session, "SILENT_ALONE_S", 0.05)
