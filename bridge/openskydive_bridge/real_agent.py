@@ -343,6 +343,8 @@ class RealAgent:
                    **({"cut": True} if preparing.cut else {}), **seen)
         content = _content(output)
         opened = ok and (sys.platform != "win32" or names_a_window(content))
+        if not ok and opening and hinted == "typed" and hint.only:
+            opened = await self._verified_launch(opening, preparing)
         behind = opened and sys.platform == "win32" and kept_behind(content)
         if opening and content.strip():
             note = (open_first.BEHIND_NOTE if behind else open_first.OPENED_NOTE if opened else
@@ -353,6 +355,16 @@ class RealAgent:
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
         # A reply with nothing in it is not given: some providers refuse an empty tool result.
         return exchange(call.code, call.title, content) if content.strip() else None
+
+    async def _verified_launch(self, app: str, preparing: _Preparing) -> bool:
+        if sys.platform not in ("darwin", "linux") or preparing.cut or open_first.is_place(app):
+            return False
+        try:
+            async with asyncio.timeout(preparing.until - time.monotonic()):
+                reply = await self._bridge_look(open_first.foreground_code(app))
+        except (OSError, TimeoutError):
+            return False
+        return not isinstance(reply, str) and reply.ok and reply.text.strip() == "True"
 
     def took_first_look(self) -> tuple[dict, dict] | None:
         """The first look not yet given to the model, once (the agent's first-look rail gives it)."""

@@ -226,6 +226,15 @@ CARRIED_NOTE = ("(Earlier in this conversation openSkydive opened {app} and read
                 "the element numbers of that read are not current: read {app} again before acting on it.)")
 
 
+def foreground_code(app: str) -> str:
+    """Verify one running app and its unique foreground window without activating anything."""
+    return f"""name = {app!r}
+matches = [a.id for a in computer.list_apps() if a.is_running and a.display_name == name]
+catalogue = computer.list_windows(app_name=name)
+windows = catalogue.windows
+print(not catalogue.stop_reasons and len(windows) == 1 and matches == [windows[0].app_id] and windows[0].app_is_foreground is True)"""
+
+
 def carried(app: str) -> tuple[dict, dict]:
     """The open-only task's open, for the conversation's next run: the call, and what was done instead of the
     window it read."""
