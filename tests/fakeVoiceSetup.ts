@@ -45,6 +45,13 @@ export class FakeVoiceSetup implements VoiceSetupApi {
     this.stored.push([variable, key]);
     for (const found of Object.values(this.keys)) if (found.variables[0] === variable) found.state = "found";
   };
+  chat: { address: string; model: string } | null = null;
+  chatServer = async () => this.chat;
+  saveChatServer = async (address: string, model: string, _key: string): Promise<void> => {
+    if (this.refuse !== null) throw new Error(this.refuse);
+    this.chat = address ? { address, model } : null;
+    this.keys["asr-chat"] = { state: address ? "found" : "missing", variables: [], demo: false };
+  };
   saved: QwenWorkspace | null = null;
   refuseWorkspace: string | null = null;
   workspace = async (): Promise<QwenWorkspace | null> => this.saved;

@@ -155,3 +155,32 @@ async def test_an_address_that_is_not_allowed_gets_no_key_and_its_variable_is_na
     said = await voice_check.problem("gemini", {"GEMINI_API_KEY": "k", "OPENSKYDIVE_GEMINI_URL": url})
     assert said.startswith("OPENSKYDIVE_GEMINI_URL must be a wss:// address") and "network" not in said
     assert "example.com" not in said and "secret" not in said
+
+
+@pytest.mark.parametrize(("status", "body", "expected"), [
+    (200, {"choices": [{"message": {"content": "Hello"}}]}, None),
+    (200, {"error": SECRET}, "no usable answer"),
+    (401, {"error": SECRET}, "HTTP 401"),
+    (307, {}, "HTTP 307"),
+])
+async def test_chat_check_sends_only_a_fixed_greeting_and_never_repeats_the_server_text(monkeypatch, status, body, expected):
+    import httpx
+    from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, CHAT_MODEL_VARIABLE, Server
+
+    sent = []
+
+    def answer(request):
+        sent.append((str(request.url), json.loads(request.content)))
+        return httpx.Response(status, json=body, headers={"Location": "https://other.example/"})
+
+    client = Server.client
+    monkeypatch.setattr(Server, "client", lambda server, transport, timeout_s: client(server, httpx.MockTransport(answer), timeout_s))
+    result = await voice_check.problem("asr-chat", {API_BASE_VARIABLE: "http://localhost:8080/v1", CHAT_MODEL_VARIABLE: "local"})
+    assert sent == [("http://localhost:8080/v1/chat/completions", {
+        "model": "local", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 1,
+    })]
+    assert SECRET not in str(result)
+    if expected is None:
+        assert result is None
+    else:
+        assert expected in str(result)

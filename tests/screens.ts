@@ -559,6 +559,12 @@ const SETTINGS: [string, Screen][] = [
       pressNamed((text) => text.voiceSetup.save)(item);
     } }),
   ]),
+  ["voice, set up a chat server", page({ pane: "voice", set: (api) => { api.voiceSetup.source = "asr-chat"; api.voiceSetup.keys["asr-chat"] = { state: "missing", variables: [], demo: false }; } })],
+  ["voice, edit a saved chat server", page({ pane: "voice", set: (api) => {
+    api.voiceSetup.source = "asr-chat";
+    api.voiceSetup.keys["asr-chat"] = { state: "ready", variables: [], demo: false };
+    api.voiceSetup.chat = { address: "https://your-server/v1", model: "qwen3.5:9b" };
+  }, after: pressNamed((text) => text.voiceSetup.chat.edit) })],
   ["voice, own server found", page({ pane: "voice", set: (api) => { api.voiceSetup.source = "asr-chat"; api.voiceSetup.key = async () => ({ state: "found", variables: [], demo: false }); } })],
   ["voice, demo model", page({ pane: "voice", set: (api) => { api.settings.voiceSource = "openai"; api.voiceSetup.source = "openai"; api.voiceSetup.keys["openai"] = { state: "missing", variables: [], demo: true }; } })],
   ["voice, still checking", page({ pane: "voice", set: (api) => { api.settings.voiceSource = "openai"; api.voiceSetup.source = "openai"; api.voiceSetup.key = () => new Promise(() => {}); } })],

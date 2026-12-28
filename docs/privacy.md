@@ -163,8 +163,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   these checks. They use the addresses in `OPENSKYDIVE_GATEWAY_URL` and `OPENSKYDIVE_GEMINI_URL` where those are set.
   Connection tests are disabled in Private mode and Demo.
 - **Test connection** in **Settings → Voice** connects to the provider of the voice in use, with its key, when you click it
-  and sends the standing instructions Cloud voice begins with, and no sound, picture or task, and then
-  closes the connection. It does not run in Private mode.
+  and closes the connection. For Local ASR + Chat it sends the configured model name and the fixed message
+  “Hi” to the chat server and requests one output token. This may incur a charge. Other voices send the standing
+  instructions Cloud voice begins with. The test sends no sound, picture or task and cannot run in Private mode.
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
   kept in `~/.cache/openskydive/voice`, with an empty `download.lock` that keeps two downloads apart.

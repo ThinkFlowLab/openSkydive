@@ -21,7 +21,7 @@ type VoiceSettings = Pick<Settings, "voiceOn" | "voicePictures" | "privateMode">
 
 const SOURCES: VoiceSource[] = ["dictation", "gemini", "openai", "openrouter", "qwen", "gpt-live", "asr-chat"];
 /** The voices the bridge can open a session with just to see whether it opens (`voice_check.NAMES`). */
-const TESTED: VoiceSource[] = ["gemini", "openai", "openrouter", "qwen"];
+const TESTED: VoiceSource[] = ["gemini", "openai", "openrouter", "qwen", "asr-chat"];
 
 type VoiceText = UiText["settings"]["voice"];
 
@@ -46,6 +46,7 @@ class Tick {
 
 /** One session opened and closed on a click, and how that ended. */
 class ConnectionTest {
+  private readonly hint = el("p", { class: "hint" });
   private readonly said = el("p", { role: "status" });
   private readonly button = el("button", { type: "button", class: "btn" });
   readonly node: HTMLElement;
@@ -54,11 +55,12 @@ class ConnectionTest {
 
   constructor(private readonly check: VoiceSetupApi["check"], private readonly source: () => VoiceSource, private readonly changed: () => void, private readonly text: VoiceText, private readonly locale: UiLocale) {
     this.button.textContent = text.test;
-    this.node = el("div", { "data-part": "voice-check" }, [this.button, this.said, el("p", { class: "hint" }, [text.aboutTest])]);
+    this.node = el("div", { "data-part": "voice-check" }, [this.button, this.said, this.hint]);
     this.button.addEventListener("click", () => void this.run());
   }
 
   draw(usable: boolean): void {
+    setText(this.hint, this.source() === "asr-chat" ? this.text.aboutChatTest : this.text.aboutTest);
     this.button.disabled = !usable || this.running !== null;
   }
 
@@ -232,7 +234,8 @@ export class VoicePane {
     const inUse = this.saved === source.id;
     setText(this.goes, `${fill(textIn(this.deps.locale).cloudVoice.sentence, { words: speechGoes(source, this.deps.locale) })} ${inUse ? textIn(this.deps.locale).cloudVoice.sources[source.id].billing : this.text.notInUse}`);
     setShown(this.test.node, TESTED.includes(source.id));
-    this.test.draw(inUse && this.checklist.keyReady);
+    if (this.checklist.editingChat) this.test.forget();
+    this.test.draw(inUse && this.checklist.keyReady && !this.checklist.editingChat);
     // GPT-Live asks before each session.
     setShown(this.listens.row, this.deps.startsWithBar && source.id !== "gpt-live");
     this.drawListening(source, inUse);

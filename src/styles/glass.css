@@ -659,6 +659,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .voice-page .voice-item { padding: 10px 12px; background: #fff; border: 1px solid #e3e5ea; border-radius: 8px; }
 .voice-page .voice-item > span { flex-basis: 100%; }
 .voice-page .voice-item .btn { margin-top: 0; }
+.voice-page .chat-destination { overflow-wrap: anywhere; }
 .voice-page .voice-error { margin: 0; color: #b42318; }
 .voice-page .voice-error:empty { display: none; }
 .mode-row { padding: 10px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }

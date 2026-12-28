@@ -204,14 +204,15 @@ describe("the checklist", () => {
     api.keys["asr-chat"] = { state: "missing", variables: ["OPENSKYDIVE_LIVE_BACKEND"], demo: false };
     list.show(CLOUD_SOURCES["asr-chat"]);
     await settle();
-    expect(text("[data-part=voice-key]")).toContain("OPENSKYDIVE_LIVE variables in docs/live-voice.md");
+    expect(text("[data-part=voice-key]")).toContain("Use HTTPS");
     api.keys["asr-chat"] = { state: "found", variables: [], demo: false };
     list.show(CLOUD_SOURCES["asr-chat"]);
     await settle();
     expect(api.source).toBe("dictation");
     button("Use this server").click();
     await settle();
-    expect([api.source, text("[data-part=voice-key]")]).toEqual(["asr-chat", "Your chat server is set up"]);
+    expect(api.source).toBe("asr-chat");
+    expect(text("[data-part=voice-key]")).toContain("Your chat server is set up");
   });
 
   it("does not claim to know when it could not check", async () => {

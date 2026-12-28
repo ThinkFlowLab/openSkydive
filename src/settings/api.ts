@@ -47,6 +47,8 @@ export interface Settings {
   voiceApprovals: boolean;
   /** The voice the person picked, which may use its key; null until they pick one, and then their keys decide. */
   voiceSource: VoiceSource | null;
+  voiceChatAddress?: string | null;
+  voiceChatModel?: string | null;
   /** Where the person left cloud voice's switch; null until they click it. The core resets it with another voice. */
   voiceOn: boolean | null;
   /** The picture boxes ticked for each provider. The core forgets them in Private mode. */

@@ -96,3 +96,15 @@ it("says why there is no dictation in the language the person switches to in Set
   await view.show("voice");
   expect(root.textContent).toContain("这台 Mac 的听写未开启。");
 });
+
+it("reads only the saved public chat fields and never asks to listen after a save", async () => {
+  const calls: string[] = [];
+  mockIPC((command) => {
+    calls.push(command);
+    if (command === "get_settings") return { voiceChatAddress: "https://api.deepseek.com", voiceChatModel: null };
+    return undefined;
+  });
+  expect(await tauriVoiceSetup.chatServer()).toEqual({ address: "https://api.deepseek.com", model: "" });
+  await tauriVoiceSetup.saveChatServer("https://api.deepseek.com", "", "");
+  expect(calls).toEqual(["get_settings", "save_voice_chat"]);
+});

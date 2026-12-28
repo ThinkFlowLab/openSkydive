@@ -581,7 +581,19 @@
     "keyFound": "本机已检测到 {variables}，使用时由 {keyName} 账户付费。",
     "useKey": "使用此密钥",
     "serverReady": "你的对话服务器已配置",
-    "serverMissing": "请按 docs/live-voice.md 设置以 OPENSKYDIVE_LIVE 开头的变量来配置对话服务器，然后重新启动 openSkydive。",
+    "chat": {
+      "address": "对话服务器地址",
+      "model": "对话模型",
+      "key": "对话 API 密钥",
+      "edit": "编辑服务器",
+      "save": "保存并使用此服务器",
+      "update": "保存服务器",
+      "reset": "改用环境变量",
+      "cancel": "取消",
+      "about": "请使用 HTTPS，本机也可使用 HTTP。只有 api.deepseek.com 可以留空模型名，默认使用 deepseek-flash。",
+      "keep": "密钥留空可保留此地址原有的密钥。本机服务器可以不填密钥。",
+      "needed": "远程服务器需要密钥。密钥按地址保存在系统钥匙串中。"
+    },
     "serverFound": "已在本机找到对话服务器的变量。",
     "useServer": "使用此服务器",
     "save": "保存",
@@ -747,6 +759,7 @@
       "showScreen": "没有任务时发送屏幕画面",
       "test": "测试连接",
       "aboutTest": "测试会建立连接并立即关闭，不发送声音。",
+      "aboutChatTest": "向已配置的对话模型发送“Hi”，服务器可能收费。不会发送语音或图片。",
       "connecting": "正在连接…",
       "connected": "连接成功，并已重新关闭。"
     },

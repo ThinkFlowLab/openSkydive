@@ -1873,8 +1873,11 @@ Voice is not available here.
 - While no task runs, send OpenAI up to 1 frame per second of your whole screen.
 + The text of your speech goes to your chat server. This computer transcribes your speech. You can start, change and stop tasks by voice. Replies appear in the panel. Click to approve steps.
 + Your chat server is set up
++ Edit server
 + Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
 + Download
++ Test connection
++ Sends “Hi” to the saved chat model. Your server may charge for this test. No speech or pictures are sent.
 + Listen when the bar opens
 + Finish the setup above first.
 + With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
@@ -1894,10 +1897,19 @@ Voice is not available here.
 (as before, but)
 - Cloud voice is ready
 - Your chat server is set up
+- Edit server
 - Speech models are on this computer
 - Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
 + Cloud voice is off. 2 things left to set up
-+ Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.
++ Use HTTPS, or HTTP on this computer. Only api.deepseek.com has a default model (deepseek-flash).
++ placeholder: Chat server address
++ aria-label: Chat server address
++ placeholder: Chat model
++ aria-label: Chat model
++ Remote servers require a key. It stays in the system keychain for this address.
++ placeholder: Chat API key
++ aria-label: Chat API key
++ Save and use this server
 + Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
 + Download
 + Finish the setup above first.
@@ -1905,13 +1917,21 @@ Voice is not available here.
 ## voice, picked but not set up
 (as before, but)
 - The text of your speech goes to your chat server. This computer transcribes your speech. You can start, change and stop tasks by voice. Replies appear in the panel. Click to approve steps.
-- Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.
+- Use HTTPS, or HTTP on this computer. Only api.deepseek.com has a default model (deepseek-flash).
+- placeholder: Chat server address
+- aria-label: Chat server address
+- placeholder: Chat model
+- aria-label: Chat model
+- Remote servers require a key. It stays in the system keychain for this address.
+- placeholder: Chat API key
+- aria-label: Chat API key
+- Save and use this server
+- Sends “Hi” to the saved chat model. Your server may charge for this test. No speech or pictures are sent.
 - With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
 - With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
 + Speech goes to OpenAI. Not in use yet: finish the setup below.
 + Found OPENAI_API_KEY on this computer. Your OpenAI account is billed for its use.
 + Use this key
-+ Test connection
 + The test opens a connection and closes it. It sends no sound.
 + With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
 + With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
@@ -1978,7 +1998,7 @@ Voice is not available here.
 - Paste your DashScope key.
 + Pick a region.
 
-## voice, own server found
+## voice, set up a chat server
 (as before, but)
 - Speech goes to Qwen. Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.
 - Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
@@ -1992,26 +2012,64 @@ Voice is not available here.
 - aria-label: Workspace ID
 - Save
 - Pick a region.
-- Test connection
 - The test opens a connection and closes it. It sends no sound.
 - With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.
 - With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.
 + The text of your speech goes to your chat server. This computer transcribes your speech. You can start, change and stop tasks by voice. Replies appear in the panel. Click to approve steps.
-+ Found your chat server's variables on this computer.
-+ Use this server
++ Use HTTPS, or HTTP on this computer. Only api.deepseek.com has a default model (deepseek-flash).
++ placeholder: Chat server address
++ aria-label: Chat server address
++ placeholder: Chat model
++ aria-label: Chat model
++ Remote servers require a key. It stays in the system keychain for this address.
++ placeholder: Chat API key
++ aria-label: Chat API key
++ Save and use this server
++ Sends “Hi” to the saved chat model. Your server may charge for this test. No speech or pictures are sent.
 + With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
 + With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
+
+## voice, edit a saved chat server
+(as before, but)
+- Cloud voice is off. 2 things left to set up
+- Remote servers require a key. It stays in the system keychain for this address.
+- Save and use this server
++ Cloud voice is off. 1 thing left to set up
++ Leave the key blank to keep this address’s key. A local server can work without one.
++ Save server
++ Use environment settings
++ Cancel
+
+## voice, own server found
+(as before, but)
+- Cloud voice is off. 1 thing left to set up
+- Use HTTPS, or HTTP on this computer. Only api.deepseek.com has a default model (deepseek-flash).
+- placeholder: Chat server address
+- aria-label: Chat server address
+- placeholder: Chat model
+- aria-label: Chat model
+- Leave the key blank to keep this address’s key. A local server can work without one.
+- placeholder: Chat API key
+- aria-label: Chat API key
+- Save server
+- Use environment settings
+- Cancel
++ Cloud voice is off. 2 things left to set up
++ Found your chat server's variables on this computer.
++ Use this server
++ Edit server
 
 ## voice, demo model
 (as before, but)
 - The text of your speech goes to your chat server. This computer transcribes your speech. You can start, change and stop tasks by voice. Replies appear in the panel. Click to approve steps.
 - Found your chat server's variables on this computer.
 - Use this server
+- Edit server
+- Sends “Hi” to the saved chat model. Your server may charge for this test. No speech or pictures are sent.
 - With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
 - With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
 + Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
 + Cloud voice does not work with the Demo model. Pick another in Settings → Models.
-+ Test connection
 + The test opens a connection and closes it. It sends no sound.
 + With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
 + With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.

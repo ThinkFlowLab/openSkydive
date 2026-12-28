@@ -338,9 +338,16 @@ answers without a gap can still confuse playback.
    | **GPT Realtime** | `OPENAI_API_KEY` |
    | **OpenRouter** | `OPENROUTER_API_KEY` ([OpenRouter](https://openrouter.ai/keys)) |
    | **Qwen** | `DASHSCOPE_API_KEY`, a region and a workspace ID (Alibaba Cloud Model Studio). A region and ID saved in Settings are used before `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID` |
+   | **Local ASR + Chat** | A chat server address, a model name (optional for api.deepseek.com) and a key for a remote server |
 
-   **Test connection** then opens a session with the ear and closes it. It says when the key was refused, the account has
-   no credit, or the provider does not answer. No sound is sent.
+   For **Local ASR + Chat**, enter the base address, including any path such as `/v1`, in **Settings → Voice**.
+   Choose **Edit server** to change it. Leave the key blank to keep the key saved for that address.
+   **Use environment settings** clears the saved address and model and leaves the keys in the system keychain.
+   With **Listen when the bar opens** on, the picked voice starts each time the bar opens.
+
+   **Test connection** sends “Hi” to the configured chat model and asks for one output token. The server may
+   charge for the request. For the other voices with a test, it opens a session and closes it.
+   No test sends sound, a picture or a task.
 
    On macOS, an app opened from the Dock or Finder does not see variables you set in a terminal. Start it with them,
    for example `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`. From source,
