@@ -48,28 +48,19 @@ async def test_hosted_folders() -> None:
         print(words, name)
 
 
-_EXPLORER = """
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-foreach ($window in (New-Object -ComObject Shell.Application).Windows()) {
-    if ($window.FullName -like '*\\explorer.exe') {
-        foreach ($item in $window.Document.SelectedItems()) { $item.Path }
-    }
-}
-"""
-
-
 def selected(platform: str, expected: Path) -> bool:
     if platform == "darwin":
         command = ["osascript", "-e", 'tell application "Finder" to get POSIX path of (selection as alias)']
         wanted = str(expected)
     elif platform == "win32":
-        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _EXPLORER]
+        command = ["cscript.exe", "//Nologo", "//U", str(Path(__file__).with_name("windows_selection.js"))]
         wanted = str(expected)
     else:
         command = ["xclip", "-selection", "clipboard", "-o", "-t", "text/uri-list"]
         wanted = expected.as_uri()
     try:
-        return subprocess.check_output(command, encoding="utf-8", timeout=2).splitlines() == [wanted]
+        encoding = "utf-16-le" if platform == "win32" else "utf-8"
+        return subprocess.check_output(command, encoding=encoding, timeout=2).splitlines() == [wanted]
     except subprocess.CalledProcessError:
         return False
 

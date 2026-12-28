@@ -64,7 +64,8 @@ def test_explorer_reads_the_selection_without_sending_keys(monkeypatch, tmp_path
     monkeypatch.setattr(live_folders.subprocess, "check_output", run)
     monkeypatch.setattr(live_folders.subprocess, "run", Mock(side_effect=AssertionError("unexpected input")))
     assert live_folders.selected("win32", expected)
-    assert run.call_args.args[0][0] == "powershell.exe"
+    assert run.call_args.args[0][0] == "cscript.exe"
+    assert run.call_args.kwargs["encoding"] == "utf-16-le"
 
 
 @pytest.mark.asyncio
