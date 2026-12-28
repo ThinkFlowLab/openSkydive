@@ -123,6 +123,12 @@ _CODE = (
     " Import nothing from computer_use: computer, ClickOption and ComputerUseError are already there. Code may import "
     f"only {', '.join(ALLOWED_MODULES)}; put import time before time.sleep."
 )
+# A page can draw its text as a picture. Code that looped until a read had the text "100%" then ran to the limit of 60 s,
+# while the download was ready after 15 s (release check of 12-28).
+_WAIT = (
+    " To wait for something, wait at most 10 seconds in one call, then look at the window's picture (view='image') and decide "
+    "what to do next. Never loop in code until a text appears: text that is drawn as a picture is in no read."
+)
 _NO_LIST_WINDOWS = " computer.list_windows does not work on this system: use computer.list_apps()."
 TEXT_INSIDE = ("A line such as `58 button Equals, Visual label: 59` is one button: act on 58. 59 is only the text inside it, "
                "and a click on 59 may do nothing.")
@@ -172,7 +178,7 @@ def mode_preamble(mode: str, language: str | None = None, *, user_language: str 
         text = _PREAMBLES[mode]
     if mode == "act":
         text = text.removesuffix(_LANGUAGE) + _APP_QUESTION + _LANGUAGE
-    code = _CODE if sys.platform == "darwin" else _CODE + _NO_LIST_WINDOWS
+    code = _CODE + _WAIT if sys.platform == "darwin" else _CODE + _WAIT + _NO_LIST_WINDOWS
     if sys.platform == "win32":
         code += f" {WINDOW_FOR_KEYS} {TEXT_INSIDE}"
     text = text.removesuffix(_LANGUAGE) + code + _LANGUAGE
