@@ -7,7 +7,7 @@ brings your app back at the edges of the task (see its docstring). Only macOS ca
 apps forward here; elsewhere nothing is read or brought back.
 
 In Act mode a task's app is brought forward, so you can see the agent work (in Background mode it is not), by
-the name computer-use gives it (``app_shower``): macOS opens the running app's bundle as the Dock does
+the name computer-use gives it (``app_shower``): macOS activates the running app through Launch Services
 (``MacShow``), Windows restores and raises its window (``WindowsShow``). Neither sends a key or a click, so it
 is no input of anyone's for hands_off to count. Elsewhere nothing is brought forward.
 
@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable, Protocol, TypeVar, runtime_checkable
 
-from . import driver_patches
+from . import driver_patches, mac_activation
 from .window_app import names_of_window
 
 log = logging.getLogger(__name__)
@@ -65,12 +65,11 @@ class Foreground(Protocol):
 
 
 class MacForeground:
-    """Reads the front app from Launch Services and brings one forward the way the Dock does.
+    """Reads the front app from Launch Services and brings one forward through it (``mac_activation``).
 
-    ``open -a`` goes through Launch Services, as clicking the app in the Dock would; an app with
-    no window open may open one. ``NSRunningApplication activateWithOptions:`` was tried first:
+    An app with no window open may open one. ``NSRunningApplication activateWithOptions:`` was tried first:
     from the bridge, a background process, it returned YES and left the other app in front
-    (macOS 26). Neither needs a permission: no Accessibility, no Automation and no Apple events.
+    (macOS 26). Neither needs a permission: no Accessibility and no Automation.
     """
 
     def front(self) -> int | None:
@@ -93,10 +92,9 @@ class MacForeground:
             path = _value(_BUNDLE.search(_lsappinfo("info", "-only", "bundlepath", asn))) if asn else None
             if path is None:
                 return False  # it has quit, or has no bundle to open
-            opened = subprocess.run(["/usr/bin/open", "-a", path], capture_output=True, timeout=_TIMEOUT)
+            return mac_activation.bring_forward(path, lambda: True)
         except (OSError, subprocess.SubprocessError):
             return False
-        return opened.returncode == 0
 
     def name(self, app: int) -> str | None:
         try:
@@ -315,18 +313,17 @@ def running_bundle(listing: str, name: str) -> str | None:
 
 
 class MacShow:
-    """Brings a running app forward by opening its bundle, as clicking it in the Dock does: macOS switches to the
-    Space its window is on and shows a minimized window again. An app that is not running is not started here."""
+    """Brings a running app forward (``mac_activation``): macOS switches to the Space its window is on, shows a hidden
+    app again, and a minimized window when the app shows no other. An app that is not running is not started here."""
 
     def __call__(self, name: str, titles: tuple[str, ...] = (), wanted: Wanted = lambda: True) -> bool:
         try:
             path = running_bundle(_lsappinfo("list"), name)
             if path is None or not wanted():
                 return False
-            opened = subprocess.run(["/usr/bin/open", "-a", path], capture_output=True, timeout=_TIMEOUT)
+            return mac_activation.bring_forward(path, wanted)
         except (OSError, subprocess.SubprocessError):
             return False
-        return opened.returncode == 0
 
 
 Window = tuple[int, str, str]  # the window, its title, its program's file name without .exe

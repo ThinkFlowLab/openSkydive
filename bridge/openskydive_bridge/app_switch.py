@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import foreground, instant, x11
+from . import foreground, instant, mac_activation, x11
 from .computer_media import TAKES_WITHIN_S, settled
 
 Switch = Callable[[Callable[[], bool]], bool]
@@ -81,7 +81,8 @@ def activate(name: str, target: MacTarget, allowed: Callable[[], bool]) -> bool:
     if active == target.pid:
         return front.front() == target.pid and allowed()
     try:
-        subprocess.run(["/usr/bin/open", "-a", target.path], check=True, capture_output=True, timeout=1)
+        if not mac_activation.bring_forward(target.path, allowed):
+            return False
     except subprocess.SubprocessError as error:
         raise OSError("cannot confirm activation") from error
     return settled(lambda: front.front() == target.pid) and allowed()

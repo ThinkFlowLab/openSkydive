@@ -298,19 +298,14 @@ def test_an_app_with_no_window_openskydive_itself_or_one_not_running_is_not_foun
     assert running_bundle(LISTING, name) is None
 
 
-def test_on_macos_the_app_is_brought_forward_by_opening_its_bundle(monkeypatch):
+def test_on_macos_the_running_app_is_brought_forward_by_its_bundle(monkeypatch):
     monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: LISTING if args == ("list",) else "")
-    opened = []
-
-    def run(command, **kwargs):
-        opened.append(command)
-        return foreground.subprocess.CompletedProcess(command, 0)
-
-    monkeypatch.setattr(foreground.subprocess, "run", run)
+    brought = []
+    monkeypatch.setattr(foreground.mac_activation, "bring_forward", lambda path, wanted: brought.append(path) or wanted())
     assert MacShow()("Notes")
     assert not MacShow()("Calculator")  # not running: not started here
     assert not MacShow()("Notes", (), lambda: False)  # stopped while it was looked up
-    assert opened == [["/usr/bin/open", "-a", "/System/Applications/Notes.app"]]
+    assert brought == ["/System/Applications/Notes.app"]
 
 
 def test_on_macos_and_windows_something_shows_apps_and_elsewhere_nothing():
