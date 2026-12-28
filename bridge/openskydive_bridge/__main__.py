@@ -15,6 +15,7 @@ from .agent_port import AgentPort
 from .area_stream import own_app_pid
 from .app_hide import for_platform as app_hide_for
 from .app_switch import for_platform as app_switch_for
+from .mac_window import for_platform as mac_desk_for
 from .window_size import for_platform as window_size_for
 from .computer_appearance import appearance_control
 from .computer_browser import page_opener
@@ -297,6 +298,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_hide(app_hide_for(sys.platform))
     session.use_switch(app_switch_for(sys.platform))
     session.use_window_size(window_size_for(sys.platform))
+    session.use_mac_windows(mac_desk_for(sys.platform))
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
     session.use_mac_music(sys.platform)

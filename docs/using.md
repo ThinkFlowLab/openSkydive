@@ -382,6 +382,12 @@ On Windows, say `next window` or `下一个窗口` to bring the window behind th
 The model gets the request when that window is minimized or waits for a dialog, or when a window is kept on top of the others.
 `Full screen` also goes to the model on Windows. Each app has its own way to fill the whole screen.
 
+On macOS 15 and later, say `left half`, `right half`, `maximize`, `minimize`, `restore this window`, `full screen` or `exit full screen`,
+or `左半屏`, `右半屏`, `最大化`, `最小化`, `还原窗口`, `全屏` or `退出全屏`. openSkydive chooses the item that macOS has for it in the
+Window or View menu of the app in front, in English or Simplified Chinese. `Maximize` is the item Fill. An app without that item,
+or with menus in another language, goes to the model. A command takes a few seconds, because the menu is read first.
+Say `put it back` to undo the last half or Fill. It works while the window and the screens are as the command left them.
+
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
 The local command asks before closing the app's only window. It checks the app and window again
 after confirmation. If the app asks whether to save changes, answer that question yourself.
