@@ -112,7 +112,8 @@ def selection_sample(folder: Path, prefix: str, suffix: str) -> Iterator[Path]:
     path = Path(member.name)
     try:
         with member:
-            member.write(b"selection")
+            icon = Path(__file__).parents[2] / "src-tauri" / "icons" / "32x32.png"
+            member.write(icon.read_bytes() if suffix == ".png" else b"selection")
         yield path
     finally:
         path.unlink(missing_ok=True)

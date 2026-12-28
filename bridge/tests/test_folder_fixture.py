@@ -116,6 +116,7 @@ async def test_screenshot_trial_reveals_distinct_files_per_language(monkeypatch,
 
     def selected(path: Path) -> bool:
         assert path.is_file() and path.parent == tmp_path / "Desktop"
+        assert path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         assert path.name.startswith("Screenshot ") and path.suffix == ".png"
         seen.append(path)
         return True
