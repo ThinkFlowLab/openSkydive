@@ -1,7 +1,6 @@
 """Place the window in front on a Mac through the items macOS itself puts into the app's menus."""
 
 import asyncio
-import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -42,15 +41,8 @@ _CHINESE = {
 }
 
 
-_REQUESTS = {
-    "fullScreen": re.compile(r"(?:(?:go|enter|make (?:it|this window)) )?full ?screen|(?:当前窗口)?(?:进入)?全屏(?:显示(?:当前窗口)?)?"),
-    "leaveFullScreen": re.compile(r"(?:exit|leave) full ?screen|退出全屏(?:模式)?"),
-}
-
-
 def requested(text: str) -> str | None:
-    command = (instant.whole_command(text) or "").casefold()
-    kind = next((kind for kind, pattern in _REQUESTS.items() if pattern.fullmatch(command)), None) or window_size.requested(text)
+    kind = window_size.requested(text)
     return kind if kind in _ITEMS else None
 
 

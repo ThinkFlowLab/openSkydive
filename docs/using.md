@@ -388,6 +388,10 @@ Window or View menu of the app in front, in English or Simplified Chinese. `Maxi
 or with menus in another language, goes to the model. A command takes a few seconds, because the menu is read first.
 Say `put it back` to undo the last half or Fill. It works while the window and the screens are as the command left them.
 
+On Linux with X11, say `maximize`, `restore this window`, `full screen`, `exit full screen`, `minimize` or `next window`,
+or `最大化`, `还原窗口`, `全屏`, `退出全屏`, `最小化` or `下一个窗口`. The bridge asks the window manager and then reads the result.
+Halves, the other screen and `put it back` go to the model there, and on Wayland every command does.
+
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
 The local command asks before closing the app's only window. It checks the app and window again
 after confirmation. If the app asks whether to save changes, answer that question yourself.

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from ctypes import wintypes
 from functools import partial
 
-from . import app_switch, foreground, instant, window_tile
+from . import app_switch, foreground, instant, linux_window, window_tile
 from .commands.websites import Page
 from .computer_media import settled
 from .messages import Message
@@ -17,6 +17,8 @@ _REQUESTS = {
     "right": re.compile(r"(?:put this window on the )?right half|(?:把当前窗口放到)?右半屏"),
     "back": re.compile(r"put (?:it|this window) back|把(?:当前)?窗口放回原位"),
     "other": re.compile(r"(?:move|put)(?: it| this window)? (?:on|to) the other screen|(?:把当前窗口)?移到另一个屏幕"),
+    "fullScreen": re.compile(r"(?:(?:go|enter|make (?:it|this window)) )?full ?screen|(?:当前窗口)?(?:进入)?全屏(?:显示(?:当前窗口)?)?"),
+    "leaveFullScreen": re.compile(r"(?:exit|leave) full ?screen|退出全屏(?:模式)?"),
     "minimize": re.compile(r"minimi[sz]e(?: this| this window| the window)?|最小化(?:当前窗口|窗口)?"),
     "maximize": re.compile(r"maximi[sz]e(?: this| this window| the window)?|最大化(?:当前窗口|窗口)?"),
     "restore": re.compile(r"restore (?:the|this) window|还原(?:当前)?窗口"),
@@ -114,6 +116,8 @@ def _change(user: ctypes.CDLL, kind: str, active: tuple[str, str], pid: int, han
 
 
 def for_platform(system: str) -> app_switch.Resolver | None:
+    if system == "linux":
+        return linux_window.for_session()
     if system != "win32":
         return None
     user, kernel = foreground._user32(), foreground._kernel32()
