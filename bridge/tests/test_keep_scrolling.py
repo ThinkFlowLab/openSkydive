@@ -9,6 +9,9 @@ from PIL import Image
 
 from openskydive_bridge import driver_patches
 from openskydive_bridge.arbiter import VOICE_SOFT
+from openskydive_bridge.authorizer import INTERRUPTED
+from openskydive_bridge.code_loop import Cut, WhenReady, limited
+from tests.test_always_ask import CLICK, authorizer_for
 from openskydive_bridge.commands import scroll
 from openskydive_bridge.instant import InstantStep, Target, build_step, match
 from openskydive_bridge.instant_agent import InstantAgent
@@ -413,3 +416,31 @@ async def test_continuous_scroll_never_brings_a_window_over_a_popup(monkeypatch:
         assert len(page.scrolled) == after
     finally:
         await said.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", [None, "window changed"])
+async def test_worker_returns_or_uses_the_grant_once(reason: str | None) -> None:
+    dispatch = AsyncMock(return_value="ok")
+    checks: list[bool] = []
+
+    def authorize(**kwargs: bool) -> str | None:
+        checks.append(kwargs.get("cancelled", False))
+        return None
+
+    result = await limited(dispatch, CLICK, None, before_dispatch=WhenReady(AsyncMock(return_value=reason), authorize))
+    if reason:
+        assert isinstance(result, Cut) and not result.started and checks == [True]
+        dispatch.assert_not_called()
+    else:
+        assert result == "ok" and checks == [False]
+        dispatch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", [True, False])
+async def test_a_withdrawn_scroll_or_an_explicit_cancellation_gives_back_control(cancelled: bool) -> None:
+    authorize, _, _ = authorizer_for()
+    assert await authorize("Click Next", CLICK) is None
+    authorize.dispatch_allowed = lambda: cancelled
+    assert authorize.before_dispatch(cancelled=cancelled) == INTERRUPTED

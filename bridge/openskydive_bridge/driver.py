@@ -151,6 +151,16 @@ def _key_options(authorize: Authorize, code: str) -> dict[str, bool | dict[str, 
     return allowed
 
 
+_TargetCheck = Callable[[], Awaitable[str | None] | str | None]
+_DispatchCheck = Callable[..., str | None] | WhenReady
+
+
+def _checks(authorize: Authorize, target: _TargetCheck | WhenReady | None) -> tuple[_DispatchCheck | None, _TargetCheck | None]:
+    if isinstance(target, WhenReady):
+        return target, None
+    return getattr(authorize, "before_dispatch", None), target
+
+
 async def run_step(
     desktop: Desktop,
     worker: Worker,
@@ -162,7 +172,7 @@ async def run_step(
     known: dict[str, str] | None = None,
     risky: bool = False,
     always_ask: bool = False,
-    recheck_target: Callable[[], Awaitable[str | None] | str | None] | WhenReady | None = None,
+    recheck_target: _TargetCheck | WhenReady | None = None,
     on_error: Callable[[], None] | None = None,
     timings: dict[str, float] | None = None,
     bridge_owned: bool = False,
@@ -196,12 +206,10 @@ async def run_step(
     if note is not None:
         return StepExecution("not_run", note=note)
 
-    check_step = getattr(authorize, "before_dispatch", None)
+    check_step, recheck_target = _checks(authorize, recheck_target)
     held = getattr(authorize, "held", None)
 
-    if isinstance(recheck_target, WhenReady):
-        check_step = recheck_target
-    elif recheck_target is not None:
+    if recheck_target is not None:
         t_recheck = time.perf_counter() if timings is not None else 0.0
         try:
             try:

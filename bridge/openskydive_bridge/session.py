@@ -879,6 +879,9 @@ class Session:
             return None
         return (step, lookup_ms, build_ms)
 
+    def _scrolling(self) -> bool:
+        return isinstance(self._instant_agent, InstantAgent) and self._instant_agent.scrolling
+
     async def _ready_for(self, step: InstantStep, current: Target | None) -> str | None:
         """Why the step may not go to the window found just before it, or None once that window is in front of its small one."""
         changed = instant_mod.target_matches(step.target, current, self._scope)
@@ -888,7 +891,7 @@ class Session:
             return self._changed_window(step, current, changed)
         if current.small_window is None:
             return None
-        if isinstance(self._instant_agent, InstantAgent) and self._instant_agent.scrolling:
+        if self._scrolling():
             return Message("done.notInFront")
         if step.aim is not None:
             return LeftToTheAgent("done.notInFront")
@@ -1015,7 +1018,7 @@ class Session:
         if self._desktop_timers and timers.reminder(now_said(command.text.strip())):
             self._run.say("steer", state="not_taken")
             return False
-        if isinstance(self._instant_agent, InstantAgent) and self._instant_agent.scrolling:
+        if self._scrolling():
             taken = self._arbiter.signal(new_instruction(command.text))
             if taken and not self._instant_agent.scroll_current():
                 self._confirmations.withdraw()
