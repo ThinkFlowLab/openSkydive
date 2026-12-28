@@ -444,3 +444,59 @@ async def test_a_withdrawn_scroll_or_an_explicit_cancellation_gives_back_control
     assert await authorize("Click Next", CLICK) is None
     authorize.dispatch_allowed = lambda: cancelled
     assert authorize.before_dispatch(cancelled=cancelled) == INTERRUPTED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("system,words", [("win32", "faster"), ("darwin", "慢点")])
+@pytest.mark.parametrize("change", ["resume", "target", "stop"])
+async def test_speed_request_overlapping_a_recheck(monkeypatch: pytest.MonkeyPatch, system: str, words: str, change: str) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser()
+    current = CHROME
+    said = Conversation(monkeypatch, system, Desktop(page), instant_target=lambda: current)
+    session = said.session
+    saved = session._ready_for
+    entered, finish, checked = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def delayed(step: InstantStep, target: Target | None) -> str | None:
+        if len(page.scrolled) == 1 and not entered.is_set():
+            entered.set()
+            await finish.wait()
+            checked.set()
+        return await saved(step, target)
+
+    monkeypatch.setattr(session, "_ready_for", delayed)
+    try:
+        await session.handle(Command("start", {"task": "t", "text": "keep scrolling", "mode": "act"}))
+        await asyncio.wait_for(entered.wait(), 2)
+        hands = session._voice_hands()
+        assert hands.soft_hold()
+        steer = asyncio.create_task(hands.steer(words))
+        await _wait_for(said.events, "voice_steer")
+        await session.handle(Command("follow_up", {"task": "t", "text": words, "steer": True}))
+        assert await steer
+        finish.set()
+        await asyncio.wait_for(checked.wait(), 2)
+        assert len(page.scrolled) == 1
+        if change == "target":
+            current = replace(CHROME, title="Another page")
+        if change == "stop":
+            await session.handle(Command("follow_up", {"task": "t", "text": "stop", "steer": True}))
+        else:
+            assert hands.release_soft_hold()
+        await _wait_for(said.events, "done")
+        assert (len(page.scrolled) > 1) == (change == "resume") and not said.planner.queries
+    finally:
+        finish.set()
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_speaking_cannot_extend_the_scroll_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scroll, "monotonic", lambda: 10.0)
+    active = scroll.Scrolling()
+    active.speaking(True)
+    monkeypatch.setattr(scroll, "monotonic", lambda: 39.99)
+    async with asyncio.timeout(0.25):
+        assert not await active.waited_for_voice()
+    assert not active.active()

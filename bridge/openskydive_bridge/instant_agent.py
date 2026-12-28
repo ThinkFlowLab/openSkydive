@@ -267,7 +267,9 @@ class InstantAgent:
 
     def hold_changed(self, event: str, by: str) -> None:
         """A pause or a resume, for the agent's run log once it has the request."""
-        if event == "paused" and by != VOICE_SOFT:
+        if self._scroll and by == VOICE_SOFT:
+            self._scroll.speaking(event == "paused")
+        elif event == "paused":
             self.stop_scrolling()
         if self._handed_over and self._tell_agent_hold is not None:
             self._tell_agent_hold(event, by)
@@ -277,8 +279,11 @@ class InstantAgent:
             self._scroll.stop()
 
     async def _still_scrolling(self) -> str | None:
+        assert self._scroll is not None
         refused = await self._target_refused()
-        if self._scroll and not self._scroll.active():
+        while refused is None and await self._scroll.waited_for_voice():
+            refused = await self._target_refused()
+        if not self._scroll.active():
             return Message("done.interrupted")
         return refused
 

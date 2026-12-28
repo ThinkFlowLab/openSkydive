@@ -891,6 +891,9 @@ class Session:
             return self._changed_window(step, current, changed)
         if current.small_window is None:
             return None
+        return await self._covered_window(step, current)
+
+    async def _covered_window(self, step: InstantStep, current: Target) -> str | None:
         if self._scrolling():
             return Message("done.notInFront")
         if step.aim is not None:

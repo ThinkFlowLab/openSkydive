@@ -27,11 +27,29 @@ INTERVALS = (0.25, 0.6, 1.2)
 class Scrolling:
     def __init__(self) -> None:
         self._stop = asyncio.Event()
+        self._quiet = asyncio.Event()
+        self._quiet.set()
         self._until = monotonic() + 30
         self._speed = 1
 
     def stop(self) -> None:
         self._stop.set()
+        self._quiet.set()
+
+    def speaking(self, paused: bool) -> None:
+        if paused:
+            self._quiet.clear()
+        else:
+            self._quiet.set()
+
+    async def waited_for_voice(self) -> bool:
+        if self._quiet.is_set() or not self.active():
+            return False
+        try:
+            await asyncio.wait_for(self._quiet.wait(), self._until - monotonic())
+        except TimeoutError:
+            self.stop()
+        return self.active()
 
     def active(self) -> bool:
         return not self._stop.is_set() and monotonic() < self._until
