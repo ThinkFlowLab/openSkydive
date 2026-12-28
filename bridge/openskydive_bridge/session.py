@@ -908,6 +908,8 @@ class Session:
             return False
         if self._mode != "act" or not self._undo.typed or not asks_undo(command.text):
             return False
+        if window_size.moves(self._asked_for) and window_size.requested(command.text) == "back":
+            return False
         self._asked_for = command.text
         self._clear_instant_cache()
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))

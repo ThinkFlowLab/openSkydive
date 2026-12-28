@@ -44,6 +44,10 @@ def requested(text: str) -> str | None:
     return next((kind for kind, pattern in _REQUESTS.items() if pattern.fullmatch(command)), None)
 
 
+def moves(text: str) -> bool:
+    return requested(text) in ("left", "right", "other")
+
+
 def pages(kind: str, chinese: bool) -> list[Page]:
     """The change, and for some the answer that the window is so already. The resolver takes the one that is true."""
     heading, summary = CHINESE[kind]
