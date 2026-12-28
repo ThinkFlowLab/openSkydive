@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -44,7 +45,7 @@ class ScriptedModel:
     that a step may, and that this one does not, delete for good or pay.
     """
 
-    def __init__(self, replies: list[dict], delay: float = 0.0, *, max_bytes: int | None = None,
+    def __init__(self, replies: list[dict | Callable[[dict], dict]], delay: float = 0.0, *, max_bytes: int | None = None,
                  window: int | None = None):
         self.replies = list(replies)
         self.delay = delay
@@ -74,6 +75,8 @@ class ScriptedModel:
                     return
                 time.sleep(owner.delay)
                 message = owner.replies.pop(0) if owner.replies else text_reply("Done.")
+                if callable(message):
+                    message = message(request)
                 finish = "tool_calls" if message.get("tool_calls") else "stop"
                 self._answer(200, _completion(message, finish, owner.tokens()))
 

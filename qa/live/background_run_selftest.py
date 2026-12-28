@@ -29,6 +29,17 @@ class FakeBridge:
 
 
 class Runner(unittest.TestCase):
+    def test_mac_script_uses_the_number_of_the_name_field_in_the_last_read(self):
+        def reply(tree):
+            return background.type_name("Google Chrome", {"messages": [{"role": "tool", "content": tree}]})
+        name = '13 text Name | 44 text field (text-input, collapsed) Name, Placeholder: Your name, Value: ""'
+        password = '17 secure text field Password, Protected: true'
+        step = reply(name + " | " + password)
+        args = json.loads(step["tool_calls"][0]["function"]["arguments"])
+        self.assertEqual(args["code"], 'computer.app("Google Chrome").element(44).type_text("Ada")')
+        for bad in (password, name + ", Protected: true", name + " | 77 text field Name", "12 text field Nameplate"):
+            self.assertNotIn("tool_calls", reply(bad))
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
