@@ -30,6 +30,8 @@ def show(app: CDispatch, image: Path, permit: Callable[[str], bool]) -> bool:
     if len(views) != 1:
         return False
     window = views[0]
+    if not permit("refresh") or window.Document.Folder.Self.Path != folder:
+        return False
     window.Refresh()
     while window.Busy:
         if time.monotonic() >= deadline:

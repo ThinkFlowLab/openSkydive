@@ -12,14 +12,16 @@ IMAGE = Path("Pictures/Screenshots/Screenshot $x' [文].png")
 
 
 @pytest.mark.parametrize("reply,code,permission,sent,ok", [
-    ("open\nselect\n", 0, [True, True, True], b"go\ngo\n", True),
-    ("open\nselect\n", 1, [True, True, True], b"go\ngo\n", False),
-    ("open\nselect\n", 0, [True, False], b"", False),
-    ("open\nselect\n", 0, [True, True, False], b"go\n", False),
+    ("open\nrefresh\nselect\n", 0, [True, True, True, True], b"go\ngo\ngo\n", True),
+    ("open\nrefresh\nselect\n", 1, [True, True, True, True], b"go\ngo\ngo\n", False),
+    ("open\nrefresh\nselect\n", 0, [True, False], b"", False),
+    ("open\nrefresh\nselect\n", 0, [True, True, False], b"go\n", False),
+    ("open\nrefresh\nselect\n", 0, [True, True, True, False], b"go\ngo\n", False),
+    ("open\nselect\n", 0, [True, True], b"go\n", False),
     ("select\n", 0, [True], b"", False),
     ("open\n", 0, [True, True], b"go\n", False),
 ])
-def test_explorer_requires_both_permissions_and_verified_selection(monkeypatch, reply, code, permission, sent, ok) -> None:
+def test_explorer_requires_all_permissions_and_verified_selection(monkeypatch, reply, code, permission, sent, ok) -> None:
     process = MagicMock()
     process.__enter__.return_value = process
     process.wait.return_value = code
@@ -86,7 +88,7 @@ def test_verify_the_exact_item_in_a_unique_folder_view(case: str, monkeypatch) -
     def permit(stage: str) -> bool:
         if stage == "select" and case == "gone":
             view.Folder.Self.Path = "another"
-        return case != "denied" or stage == "open"
+        return case != "denied" or stage != "select"
 
     assert explorer_selection.show(app, IMAGE, permit) == (case == "ok")
     assert view.SelectItem.call_count == int(case in ("ok", "empty", "extra", "another"))
@@ -160,7 +162,7 @@ def test_reused_explorer_view_has_to_refresh_before_selection(monkeypatch: pytes
     view.SelectItem.side_effect = lambda *_: calls.append("select")
     monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(return_value=1)))
     allowed = stage == "select"
-    assert explorer_selection.show(app, IMAGE, lambda step: step == "open" or allowed) == allowed
+    assert explorer_selection.show(app, IMAGE, lambda step: step != "select" or allowed) == allowed
     assert calls == (["refresh", "select"] if allowed else ["refresh"])
 
 
@@ -171,4 +173,23 @@ def test_busy_explorer_at_the_deadline_cannot_receive_a_selection(monkeypatch: p
     app.Windows.return_value = [explorer]
     monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 1, 2])))
     assert not explorer_selection.show(app, IMAGE, lambda _: True)
+    view.SelectItem.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["revoked", "navigated"])
+def test_refresh_requires_both_permission_and_the_requested_folder(change: str) -> None:
+    view = view_for(IMAGE)
+    explorer = MagicMock(FullName="explorer.exe", Document=view, Busy=False)
+    app = MagicMock()
+    app.Windows.return_value = [explorer]
+
+    def grant(stage: str) -> bool:
+        if stage == "refresh":
+            if change == "revoked":
+                return False
+            view.Folder.Self.Path = "other"
+        return True
+
+    assert not explorer_selection.show(app, IMAGE, grant)
+    explorer.Refresh.assert_not_called()
     view.SelectItem.assert_not_called()
