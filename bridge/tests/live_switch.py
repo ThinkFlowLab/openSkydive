@@ -19,7 +19,9 @@ PLATFORM = sys.platform
 
 def prepared(front: int | None) -> bool:
     editor = lookup("TextEdit")
-    return editor is not None and front == editor.pid and lookup("Finder") is not None
+    finder = lookup("Finder")
+    print("prepared front, editor, finder", front, editor and editor.pid, finder and finder.pid)
+    return editor is not None and front == editor.pid and finder is not None
 
 
 @pytest.mark.asyncio
