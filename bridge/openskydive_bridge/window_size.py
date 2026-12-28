@@ -31,7 +31,6 @@ CHINESE = {
 }
 ALREADY = {
     "maximize": "窗口已经是最大化状态。",
-    "restore": "窗口已经是正常大小。",
     "left": "窗口已经在左半屏。",
     "right": "窗口已经在右半屏。",
 }
@@ -42,6 +41,12 @@ _BOX = {"move": 0x40000, "minimize": 0x20000, "maximize": 0x10000, "restore": 0x
 def requested(text: str) -> str | None:
     command = (instant.whole_command(text) or "").casefold()
     return next((kind for kind, pattern in _REQUESTS.items() if pattern.fullmatch(command)), None)
+
+
+def asked(text: str, last: str | None) -> str | None:
+    """The command in ``text``. ``last``: the window command before it. A window that was minimized is not the one in front."""
+    kind = requested(text)
+    return None if kind == "restore" and last == "minimize" else kind
 
 
 def moves(text: str) -> bool:

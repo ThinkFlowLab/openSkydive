@@ -348,6 +348,7 @@ class Session:
         self._player: Media | None = None
         self._hide: app_switch.Resolver | None = None
         self._size_window: app_switch.Resolver | None = None
+        self._window_kind: str | None = None  # the last window command that ran here
         self._switch: app_switch.Resolver | None = None
         self._rename: FolderOpener | None = None
         self._zip: FolderOpener | None = None
@@ -738,12 +739,13 @@ class Session:
     async def _window_size(self, command: Command) -> bool:
         if not self._size_window or not self._remote_request_allowed(command):
             return False
-        kind = window_size.requested(command.text)
+        kind = window_size.asked(command.text, self._window_kind)
         if not kind:
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         for page in window_size.pages(kind, chinese):
             if await self._run_app_command(command, page, self._size_window):
+                self._window_kind = kind
                 return True
         return False
 

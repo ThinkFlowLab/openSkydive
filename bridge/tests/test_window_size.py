@@ -193,7 +193,6 @@ def still(monkeypatch: pytest.MonkeyPatch) -> Mock:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("zoomed,words,said", [
     (True, "maximize", "The window is already maximized."), (True, "最大化", "窗口已经是最大化状态。"),
-    (False, "restore this window", "The window is already at its normal size."), (False, "还原窗口", "窗口已经是正常大小。"),
 ])
 async def test_say_that_the_window_has_the_size_already(still: Mock, zoomed: bool, words: str, said: str) -> None:
     still.IsZoomed.return_value = zoomed
@@ -202,6 +201,37 @@ async def test_say_that_the_window_has_the_size_already(still: Mock, zoomed: boo
     await trial.says(words)
     assert trial.said == [said] and not trial.planner.queries
     still.ShowWindowAsync.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", ["restore the window", "还原窗口"])
+async def test_restore_can_mean_a_window_that_was_minimized(still: Mock, words: str) -> None:
+    """After "minimize" another window is in front. That one has its normal size, and it is not the one that is meant."""
+    still.IsZoomed.return_value = False
+    trial = Told()
+    trial.session.use_window_size(window_size.for_user(still))
+    await trial.says(words)
+    assert len(trial.planner.queries) == 1 and trial.planner.queries[0].endswith(words)
+    still.ShowWindowAsync.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("between", [(), ("What is 12 times 7?",), ("What is 12 times 7?", "What is 2 times 3?")])
+async def test_restore_after_minimize_is_not_for_the_maximized_window_behind(still: Mock, between: tuple[str, ...]) -> None:
+    trial = Told()
+    asked: list[str] = []
+    trial.session.use_window_size(lambda key: asked.append(key) or (lambda allowed: True))
+    await trial.says("minimize this window", *between, "restore the window")
+    assert asked == ["minimize"] and len(trial.planner.queries) == 1
+
+
+@pytest.mark.asyncio
+async def test_restore_after_another_window_command_is_for_the_window_in_front(still: Mock) -> None:
+    trial = Told()
+    asked: list[str] = []
+    trial.session.use_window_size(lambda key: asked.append(key) or (lambda allowed: True))
+    await trial.says("minimize", "maximize", "restore the window")
+    assert asked == ["minimize", "maximize", "restore"] and not trial.planner.queries
 
 
 @pytest.mark.parametrize("change", ["permission", "focus", "size"])
