@@ -17,5 +17,7 @@ manager=(--system --dest org.freedesktop.NetworkManager --object-path /org/freed
 gdbus call "${manager[@]}" org.freedesktop.DBus.Mock.AddWiFiDevice wlan0 wlan0 30
 gdbus call "${manager[@]}" org.freedesktop.DBus.Mock.AddMethod org.freedesktop.NetworkManager GetPermissions '' 'a{ss}' \
   'ret = {"org.freedesktop.NetworkManager.enable-disable-wifi": "yes"}'
+# Without this flag nmcli says that the Wi-Fi hardware is missing.
+gdbus call "${manager[@]}" org.freedesktop.DBus.Mock.AddProperty org.freedesktop.NetworkManager RadioFlags '<uint32 1>'
 gdbus call --system --dest org.bluez --object-path / --method org.bluez.Mock.AddAdapter hci0 simulated
 OSD_SIMULATED_RADIOS=1 "$@"

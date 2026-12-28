@@ -137,6 +137,7 @@ def test_windows_switches_the_one_radio_of_the_kind(windows, key, kind, wanted, 
     read, reply, ways = windows(says)
     change, names = ways[key](key), f"$kind = '{kind}'; $wanted = '{wanted}'\n"
     assert read.call_args.args[0].startswith(names) and "SetStateAsync" not in read.call_args.args[0] and not reply.called
+    assert "RequestAccessAsync" not in read.call_args.args[0]
     assert change(lambda: True) is True
     command = reply.call_args.args[0][-1]
     assert command.startswith(names) and command.index("RequestAccessAsync") < command.index("ReadLine") < command.index("SetStateAsync")

@@ -185,6 +185,10 @@ can see the identifiers in the helper's command line if they can inspect local p
 
 The local lock command asks Windows or Linux to lock the current session. It reads the session's lock status. The command sends no session information to a model.
 
+## Wi-Fi and Bluetooth
+
+The local commands for Wi-Fi and Bluetooth read whether the radio is on and send nothing. On Windows, openSkydive asks for access to the radios directly before it switches one, after your yes when it turns one off. Windows can show its own question the first time.
+
 ## Screenshots by request
 
 On macOS, the screen helper uses existing Screen Recording permission to save the main display to your Desktop. If access or the helper is missing, the request goes to the model. On Windows and Linux with X11, a local screenshot includes all displays. Windows saves the PNG in your Screenshots folder. Linux uses Screenshots inside your Pictures folder. Your folder settings may sync the image to another device or service. The command reports the filename and the last folder name. It sends no image to a model.

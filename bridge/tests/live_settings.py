@@ -164,6 +164,8 @@ def test_a_radio_is_asked_about_first_and_no_leaves_it_on(words: str) -> None:
 # A radio in place of the one that Windows lists: PowerShell itself runs the rest of the script.
 RADIO = r"""
 $access = $null
+class Radios { static [string] RequestAccessAsync() { return 'Allowed' } }
+$radios = [Radios]
 $states = [Windows.Devices.Radios.RadioState, Windows.Devices.Radios, ContentType=WindowsRuntime]
 function Wait-Answer($operation, $type) { $operation }
 $radio = [pscustomobject]@{ State = 'On' } | Add-Member -PassThru ScriptMethod SetStateAsync { param($state) if ('TAKES') { $this.State = [string]$state }; 'Allowed' }
@@ -174,7 +176,8 @@ $radio = [pscustomobject]@{ State = 'On' } | Add-Member -PassThru ScriptMethod S
 def test_powershell_runs_the_radio_scripts(monkeypatch: pytest.MonkeyPatch) -> None:
     said = computer_media.windows_says(computer_radios._RADIO.replace("if ($found.Count -ne 1) { exit }", "\"$(@($all).Count) radios\"; exit"))
     assert said.endswith("radios")
-    print("Windows allowed the access and listed", said)
+    asked = computer_radios._RADIO.partition("$all")[0] + "[string](Wait-Answer ($radios::RequestAccessAsync()) $access)"
+    print("Windows listed", said, "and answered the request for access with", computer_media.windows_says(asked))
     monkeypatch.setattr(computer_radios, "_RADIO", RADIO.replace("TAKES", "yes"))
     change = computer_radios.for_platform("win32")["wifi_off"]("wifi_off")
     assert change is not None and change(lambda: True) is True

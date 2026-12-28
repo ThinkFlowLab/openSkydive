@@ -90,7 +90,6 @@ _RADIO = WAIT_ANSWER + r"""
 $radios = [Windows.Devices.Radios.Radio, Windows.Devices.Radios, ContentType=WindowsRuntime]
 $access = [Windows.Devices.Radios.RadioAccessStatus, Windows.Devices.Radios, ContentType=WindowsRuntime]
 $states = [Windows.Devices.Radios.RadioState, Windows.Devices.Radios, ContentType=WindowsRuntime]
-if ([string](Wait-Answer ($radios::RequestAccessAsync()) $access) -ne 'Allowed') { exit }
 $all = Wait-Answer ($radios::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
 $found = @($all | Where-Object { [string]$_.Kind -eq $kind })
 if ($found.Count -ne 1) { exit }
@@ -98,6 +97,7 @@ $radio = $found[0]
 """
 _TURN = r"""
 if (@('On', 'Off') -notcontains [string]$radio.State) { exit }
+if ([string](Wait-Answer ($radios::RequestAccessAsync()) $access) -ne 'Allowed') { exit }
 [Console]::WriteLine('ready')
 if ([Console]::ReadLine() -ne 'send') { exit }
 if ([string](Wait-Answer ($radio.SetStateAsync([Enum]::Parse($states, $wanted))) $access) -ne 'Allowed') { 'no'; exit }
