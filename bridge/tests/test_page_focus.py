@@ -1,7 +1,7 @@
 """How the bridge asks Windows what has the keyboard, with a made-up UI Automation behind real tables of functions."""
 
 import ctypes
-from ctypes import CFUNCTYPE, POINTER, c_int, c_long, c_void_p, cast
+from ctypes import CFUNCTYPE, POINTER, c_int, c_int16, c_long, c_void_p, cast
 
 import pytest
 
@@ -20,17 +20,19 @@ class Thing:
         self.pointer = ctypes.addressof(self._start)
 
 
-PAGE, BUTTON, LINK, SLIDER, GROUP = 50030, 50000, 50005, 50015, 50026
+PAGE, BUTTON, LINK, SLIDER, GROUP, EDIT = 50030, 50000, 50005, 50015, 50026, 50004
+TRUTH, OBJECT = 11, 13  # the kinds of an answer: a yes or no, and what Windows gives for a question that a control does not know
 
 
 class Automation:
-    """``kinds``: of the focused control and of what it lies in, from the inside out. ``fails``: the question that gets no answer."""
+    """``kinds``: of the focused control and of what it lies in, from the inside out. ``fails``: the question that gets no answer.
+    ``read_only``: what each says about being so, as (kind of the answer, answer)."""
 
-    def __init__(self, *kinds: int, fails: str = "") -> None:
+    def __init__(self, *kinds: int, fails: str = "", read_only: tuple[int, int] = (TRUTH, -1)) -> None:
         self.calls: list[object] = []
         self._fails = fails
         asks, looks = CFUNCTYPE(c_long, c_void_p, c_void_p), CFUNCTYPE(c_long, c_void_p, c_void_p, c_void_p)
-        released = CFUNCTYPE(c_long, c_void_p)
+        released, tells = CFUNCTYPE(c_long, c_void_p), CFUNCTYPE(c_long, c_void_p, c_void_p, c_void_p, c_void_p)
         self.given: dict[int, int] = {}
 
         def giving(question: str, what):
@@ -47,11 +49,16 @@ class Automation:
                 return FAILED if fails == "kind" else 0
             return asks(answer)
 
+        def value_of(_: int, wanted: int, only_if_known: int, out: int) -> int:
+            assert (wanted, only_if_known) == (30046, 1)
+            cast(out, POINTER(c_int16))[0], cast(out, POINTER(c_int16))[4] = read_only
+            return FAILED if fails == "value" else 0
+
         def parent_of(_: int, element: int, out: int) -> int:
             place = [each.pointer for each in self._elements].index(element) + 1
             return self._gives("parent", self._elements[place] if place < len(self._elements) else None, out)
 
-        self._elements = [thing(f"element {n}", _21=kind_of(number)) for n, number in enumerate(kinds)]
+        self._elements = [thing(f"element {n}", _21=kind_of(number), _11=tells(value_of)) for n, number in enumerate(kinds)]
         self._walker = thing("walker", _3=looks(parent_of))
         self._root = thing("automation", _8=giving("focus", lambda: self._elements[0] if kinds else None), _14=giving("walker", lambda: self._walker))
 
@@ -60,8 +67,11 @@ class Automation:
         return FAILED if self._fails == question else 0
 
     def OleDLL(self, name: str) -> "Automation":  # noqa: N802 - named as in ctypes
-        assert name == "ole32"
+        assert name in ("ole32", "oleaut32")
         return self
+
+    def VariantClear(self, answer: object) -> None:  # noqa: N802
+        self.calls.append("answer cleared")
 
     def CoInitializeEx(self, reserved: None, model: int) -> None:  # noqa: N802
         self.calls.append(("started", model))
@@ -102,6 +112,14 @@ def test_a_button_counts_only_inside_a_page(asked, kinds, kind):
     assert asked(windows) == kind
     assert sorted(call for call in windows.calls if str(call).endswith("released")) == sorted(
         [*(f"element {n} released" for n in range(len(kinds))), *["walker released"] * (kinds[0] != PAGE), "automation released"])
+
+
+@pytest.mark.parametrize("read_only, fails, kind", (
+    ((TRUTH, 0), "", EDIT), ((TRUTH, -1), "", PAGE), ((OBJECT, 0), "", PAGE), ((TRUTH, 0), "value", PAGE)))
+def test_a_page_to_write_in_is_a_text_field(asked, read_only, fails, kind):
+    """There Home and End move the caret. Firefox calls it a page all the same."""
+    windows = Automation(PAGE, read_only=read_only, fails=fails)
+    assert asked(windows) == kind and windows.calls.count("answer cleared") == 1
 
 
 @pytest.mark.parametrize("levels, kind", ((98, BUTTON), (99, page_focus.ELSEWHERE)))

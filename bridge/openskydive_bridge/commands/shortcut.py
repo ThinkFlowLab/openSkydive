@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 
@@ -38,11 +38,17 @@ class Shortcut:
     retitles: bool = False  # it shows another page, so a new window title is the proof that it worked
     may_mean_the_answer: bool = False  # right after the model's turn, "copy that" can mean what it did or said
     only_in: frozenset[str] = frozenset()  # browsers, in lower case, where the keys mean this; empty: in all
+    keys_in: Mapping[str, Mapping[str, Way]] = field(default_factory=dict)  # of browsers with keys of their own, by system; left out: none that work
 
-    def runs_in(self, browser: str) -> bool:
-        return not self.only_in or browser.casefold() in self.only_in
+    def way(self, browser: str, system: str) -> Way | None:
+        """What does this in ``browser``, or None where only the model can."""
+        name = browser.casefold()
+        if self.only_in and name not in self.only_in:
+            return None
+        return self.keys_in.get(name, self.keys).get(system)
 
 
+OPERA = ("opera", "opera gx")
 CHROMIUM = frozenset({
     "chrome", "google chrome", "google chrome beta", "google chrome canary", "google chrome dev", "chromium",
     "msedge", "edge", "microsoft edge", "microsoft edge beta", "microsoft edge dev", "microsoft edge canary",
@@ -59,7 +65,7 @@ def ctrl_or_cmd(key: str) -> dict[str, str]:
     return by_system(f"cmd+{key}", f"ctrl+{key}")
 
 
-_WRITTEN = {"left": "←", "right": "→"}
+_WRITTEN = {"left": "←", "right": "→", "page_down": "PgDn", "page_up": "PgUp"}
 
 
 def shown_keys(keys: str) -> str:

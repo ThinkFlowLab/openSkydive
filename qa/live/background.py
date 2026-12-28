@@ -314,10 +314,17 @@ def spoken(place: Desk, args: argparse.Namespace, label: str) -> Outcome:
     return Outcome(*by_voice((place.app, front_name), label, args.timeout, args.out))
 
 
+def front_app_reader() -> Callable[[], int | None]:
+    """The window manager may still be starting."""
+    for _ in range(50):
+        if (reader := front_reader()) is not None:
+            return reader
+        time.sleep(0.2)
+    raise SystemExit("the app in front cannot be read here (on Linux: X11 with a window manager is needed)")
+
+
 def run_case(case: str, args: argparse.Namespace, label: str) -> Evidence:
-    front_app = front_reader()
-    if front_app is None:
-        raise SystemExit("the app in front cannot be read here (on Linux: X11 with a window manager is needed)")
+    front_app = front_app_reader()
     with desk(case, args.browser, front_app) as place:
         watch = Watch(front_app, place.front.pid, case == "typing")
         with watch.running():
